@@ -14,7 +14,7 @@ data · 8 later features · 9 open questions.
 
 | Topic | Rule |
 |---|---|
-| Engine | SQLite 3.46+ (the base of SQLCipher 4.6, so the file can later be encrypted: D12), every table `STRICT`, WAL mode, `PRAGMA foreign_keys = ON` on every connection. Tables, views, triggers and checks use only built-in SQLite functions: no loadable extensions, no driver-registered functions (so no SQL `REGEXP`; alias regexes run in Java) |
+| Engine | SQLite 3.46+ (the base of SQLCipher 4.6.1, so the file can later be encrypted: D12), every table `STRICT`, WAL mode, `PRAGMA foreign_keys = ON` on every connection. Tables, views, triggers and checks use only built-in SQLite functions: no loadable extensions, no driver-registered functions (so no SQL `REGEXP`; alias regexes run in Java) |
 | Primary key | `id INTEGER PRIMARY KEY AUTOINCREMENT`, so ids are never reused after a delete. Never a Money id (decision D10) |
 | Global id | `uid TEXT NOT NULL UNIQUE`, a UUIDv7 made by the app, on every user-data table. Sync, export and undo refer to rows by `uid` |
 | Row times | `created_at_ms`, `updated_at_ms`: `INTEGER` Unix epoch milliseconds, UTC. Set by triggers (D7) |
@@ -963,7 +963,7 @@ verify an import and never joined on by app code. Other importers add their own 
 ### D12. Readiness for whole-file encryption (SQLCipher)
 
 Nothing in the schema needs a feature that SQLCipher lacks:
-- SQLite 3.46 is the floor, matching SQLCipher 4.6. `STRICT`, `WITHOUT ROWID`, partial indexes, deferred keys,
+- SQLite 3.46 is the floor, matching SQLCipher 4.6.1 (4.6.0 was still on 3.45). `STRICT`, `WITHOUT ROWID`, partial indexes, deferred keys,
   `AUTOINCREMENT`, the JSON functions and `unixepoch('subsec')` (3.42) are all within it.
 - Only built-in functions are used, and nothing relies on loadable extensions or driver-registered functions
   (neither may exist in an encrypted build). The ICU extension is not used either: `NOCASE` only folds ASCII,
@@ -982,7 +982,8 @@ JDBC driver:
 | Zetetic's commercial SQLCipher for Java | Official SQLCipher | Licence cost; awkward for an MIT project |
 
 **Recommendation:** use sqlite-jdbc-crypt from the start, unencrypted. This keeps the encryption path tested in CI
-(one test opens a keyed file) and avoids a driver swap later. Code uses only `java.sql` and jOOQ, never `org.sqlite`
+(one test opens a keyed file; another reads a file written by SQLCipher's own CLI with `cipher = sqlcipher`, `legacy = 4`, since
+the two projects have disagreed on SQLCipher settings before) and avoids a driver swap later. Code uses only `java.sql` and jOOQ, never `org.sqlite`
 classes outside the connection factory, so falling back to xerial stays a one-line dependency change.
 
 Related, outside the schema: the importer's `raw.sqlite` and `staging.sqlite` are unencrypted copies of the Money
