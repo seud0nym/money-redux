@@ -19,9 +19,10 @@ data · 8 later features · 9 open questions.
 | Global id | `uid TEXT NOT NULL UNIQUE`, a UUIDv7 made by the app, on every user-data table. Sync, export and undo refer to rows by `uid` |
 | Row times | `created_at_ms`, `updated_at_ms`: `INTEGER` Unix epoch milliseconds, UTC. Set by triggers (D7) |
 | Money | `INTEGER` minor units of the row's currency, suffix `_cents` (for JPY, `_cents` holds yen) |
-| Quantities | `INTEGER` units x 1,000,000, suffix `_e6` |
-| Prices | `INTEGER` price x 1,000,000, suffix `_micros` |
-| Rates | interest: percent x 1,000,000, `annual_rate_e6` (6.5% = 6,500,000). Exchange: `rate_e12` (D9; a new scale suffix, to be added to `CLAUDE.md`) |
+| Quantities | `INTEGER` units x 10^8, suffix `_e8` (staging uses `_e6`; D14). Loyalty points stay `units_e6` |
+| Prices | `INTEGER` price x 10^10, suffix `_e10` (staging uses `_micros`; D14) |
+| Arithmetic | No SQL expression multiplies two scaled values (quantity x price, amount x rate). SQLite turns an overflowing integer product into a floating-point value without an error (checked: `typeof(100000000000*100000000)` is `real`). Such products are computed in Java with exact arithmetic (`Math.multiplyHigh` or `BigInteger`) and rounded half-up. Sums in SQL are safe: `sum()` raises an error on overflow |
+| Rates | interest: percent x 1,000,000, `annual_rate_e6` (6.5% = 6,500,000). Exchange: `rate_e12` (D9) |
 | Sign | From the owning account's point of view: positive into the account, negative out. Budgets: income positive, spending negative (as Money) |
 | Dates | `TEXT` `YYYY-MM-DD`, `CHECK (date(x) IS x)`. No times on financial dates |
 | Flags | `INTEGER` 0/1, `is_*`, with `CHECK (x IN (0, 1))` |
@@ -163,8 +164,8 @@ erDiagram
     int txn_id PK
     int security_id FK
     text activity
-    int quantity_e6
-    int price_micros
+    int quantity_e8
+    int price_e10
     int total_cents
     int transfer_txn_id FK
   }
@@ -182,20 +183,20 @@ erDiagram
   security_price {
     int security_id PK
     text as_of PK
-    int price_micros
+    int price_e10
   }
   investment_lot {
     int id PK
     int account_id FK
     int security_id FK
     int open_txn_id FK
-    int quantity_e6
+    int quantity_e8
   }
   lot_disposal {
     int id PK
     int lot_id FK
     int close_txn_id FK
-    int quantity_e6
+    int quantity_e8
   }
   txn ||--o| investment_txn : "investment detail"
   investment_txn ||--o| txn_split : "cash leg (often in the linked cash account)"
@@ -603,7 +604,7 @@ Unique `(account_id, statement_on)`; unique `(account_id) WHERE status = 'open'`
 | `v_register` | rows with running balance per account |
 | `v_split_effective` | each split with its effective category, tax flag, expense type and classifications |
 | `v_holding` | quantity per account and security from `investment_txn` (section 3.5) |
-| `v_holding_value`, `v_account_value` | as staging: holdings at latest price; investment account value includes its related cash account |
+| `v_holding_price` | each holding with its latest price; the value (quantity x price) is computed in Java, not in the view (see Arithmetic in section 1). Investment account value adds the related cash account's balance, as staging does |
 | `v_chk_*` | must return no rows: split totals; transfer pairs (opposite signs; equal size when the currencies match); every `investment` txn has exactly one `investment_txn` and no other kind has one; investment cash legs (sign matches the activity); statement links; category depth and kind; lot disposals not exceeding their lot |
 
 ### 3.5 Investments
@@ -616,7 +617,7 @@ Unique `(account_id, statement_on)`; unique `(account_id) WHERE status = 'open'`
 | `name` | TEXT NOCASE | no | |
 | `symbol` | TEXT NOCASE | yes | |
 | `exchange` | TEXT | yes | for later price downloads |
-| `kind` | TEXT enum | no | `share`, `etf`, `managed_fund`, `term_deposit`, `bond`, `option`, `index`, `cash`, `super`, `other` (staging's list) |
+| `kind` | TEXT enum | no | `share`, `etf`, `managed_fund`, `term_deposit`, `bond`, `option`, `index`, `cash`, `super`, `crypto`, `other` (staging's list plus `crypto`, D14) |
 | `currency_code` | FK `currency` RESTRICT | no | currency of its prices |
 | `is_hidden` | INTEGER | no | |
 | `is_closed` | INTEGER | no | no longer held or traded |
@@ -631,7 +632,7 @@ Unique `(account_id, statement_on)`; unique `(account_id) WHERE status = 'open'`
 |---|---|---|---|
 | `security_id` | FK `security` CASCADE | no | |
 | `as_of` | TEXT date | no | |
-| `price_micros` | INTEGER | no | `>= 0` |
+| `price_e10` | INTEGER | no | `>= 0` |
 | `source` | TEXT enum | no | `manual`, `import`, `transaction`, `download` |
 | `updated_at_ms` | INTEGER | no | |
 
@@ -657,8 +658,8 @@ Detail of a `txn` with `kind = 'investment'`, one to one.
 | `txn_id` | INTEGER PK, FK `txn` CASCADE | no | the header: account, date, payee, memo, void, cleared state |
 | `security_id` | FK `security` RESTRICT | yes | null only for cash-only activities without a security |
 | `activity` | TEXT enum | no | the 23 Money activities (table below) |
-| `quantity_e6` | INTEGER | yes | unsigned; the activity gives the direction |
-| `price_micros` | INTEGER | yes | |
+| `quantity_e8` | INTEGER | yes | unsigned; the activity gives the direction |
+| `price_e10` | INTEGER | yes | |
 | `total_cents` | INTEGER | no | Money's amount for the activity, unsigned as stored |
 | `commission_cents` | INTEGER | yes | |
 | `accrued_interest_cents` | INTEGER | yes | Money's `amtInt` |
@@ -705,11 +706,11 @@ Tax lots. A lot opens on an add activity; disposals close all or part of it.
 
 `investment_lot`: std; `account_id` FK `account` RESTRICT; `security_id` FK `security` RESTRICT; `open_txn_id` FK
 `investment_txn` RESTRICT (null for lots Money kept without an opening transaction); `opened_on` date;
-`quantity_e6` (> 0); `cost_cents` (null: from the opening transaction); `mny_id` (`hlot`). Index `(account_id,
+`quantity_e8` (> 0); `cost_cents` (null: from the opening transaction); `mny_id` (`hlot`). Index `(account_id,
 security_id)`.
 
 `lot_disposal`: std; `lot_id` FK `investment_lot` CASCADE; `close_txn_id` FK `investment_txn` RESTRICT (nullable:
-a Money lot whose closing transaction cannot be found); `closed_on` date; `quantity_e6` (> 0). The sum of
+a Money lot whose closing transaction cannot be found); `closed_on` date; `quantity_e8` (> 0). The sum of
 disposals per lot must not exceed the lot's quantity: a `CHECK` cannot say that, so `v_chk_lots` checks it and the
 data layer enforces it. Index `(lot_id)`, `(close_txn_id)`.
 
@@ -849,6 +850,10 @@ one-line transaction in the other account. `v_chk_transfers` checks the pair: di
 equal size when both accounts have the same currency. Tested on SQLite 3.53: the deferred self-reference and the
 `UNIQUE` work as intended.
 
+Dates: each side has its own `posted_on`. The UI enters and edits both sides with one date, as Money does; the
+user can separate them, and downloaded or reconciled sides can differ (a card payment leaves the bank on the 1st and
+reaches the card on the 3rd).
+
 ### D2. Splits and single-category transactions
 
 | Option | For | Against |
@@ -929,8 +934,9 @@ an opening balance of 0 gets no opening row.
 ### D9. Exchange rates
 
 Rates are `rate_e12` (x 10^12, units of `to` per 1 of `from`), dated, history kept. Micros are too coarse for small
-rates (IDR to AUD is about 0.0001: six decimals keep one significant figure); 10^12 keeps 8 or more and still fits
-64 bits for rates up to about 9,000,000. A transfer between accounts in different currencies stores both amounts;
+rates (IDR to AUD is about 0.0001: six decimals keep one significant figure); 10^12 keeps 8 or more and the rate
+itself fits 64 bits up to about 9,000,000. The product amount x rate does not fit (it overflows from about 92,000.00
+upwards), so conversions are done in Java (section 1, Arithmetic). A transfer between accounts in different currencies stores both amounts;
 its rate is implied and not stored.
 
 ### D10. Keys and import references
@@ -1030,6 +1036,19 @@ password the user chooses.
 | D7 keys | No, with a note | UUIDv7 embeds the creation time. That is acceptable: the export is encrypted and the file can be. Exports refer by `uid`, so integer ids never leave the book |
 | D8 opening balance as a transaction | No | No sensitive data involved |
 
+### D14. Crypto and quantity and price precision
+
+| Option | For | Against |
+|---|---|---|
+| A. Crypto out of v1, scales unchanged (`_e6`, `_micros`) | No change now | Adding later means re-scaling every quantity and price column, the import mapping, the API and the web code |
+| B. Crypto as currencies (accounts in BTC) | A wallet looks like a bank account | `_cents` would need 8 decimals for BTC and 18 for ETH (wei overflows 64 bits at 9.2 ETH); gains, lots and tax reports would not apply |
+| **C. Crypto as securities in investment accounts; finer scales now** | Holdings, lots, gains and prices work as for shares, priced in a fiat currency; currencies stay fiat (`minor_units` 0–4) | Quantities need 8 decimals (1 satoshi); prices of small coins need more than 6 (a price of 0.000012 keeps 2 significant figures in micros). Both scales change from staging's |
+
+**Decided: C.** Quantities are `_e8` (1 satoshi; the largest quantity is about 92 billion units), prices `_e10`
+(the largest price is about 920 million per unit). `security.kind` gains `crypto`. Coins with more than 8 decimals
+(ETH has 18) are rounded to 8; the dust is below any exchange's minimum. The import multiplies staging quantities
+by 100 and prices by 10,000, so nothing is lost.
+
 ## 5. MoneyRedux review
 
 | Feature | Verdict | Why |
@@ -1054,7 +1073,7 @@ password the user chooses.
 | `AccountType` rows with headings | **Drop** | Kinds are a fixed enum; headings are i18n keys |
 | `InvestmentTransactionType` / `InvestmentType` rows | **Change** | Enums in code with i18n labels; the activity list grows to Money's 23 |
 | `ExpenseType` with `Income`, `Investments`, `Taxes`, `Ignored` | **Change** | Only `necessary` and `discretionary` remain (Money's meaning); income is the category's `kind`; tax is the tax flag |
-| `DECIMAL`/`DOUBLE` amounts | **Drop** | Integer cents, `_e6`, `_micros` |
+| `DECIMAL`/`DOUBLE` amounts | **Drop** | Integer cents; quantities `_e8`, prices `_e10`, rates `_e6`/`_e12` |
 | `IsUserModifiable` on categories | **Change** | `role` marks the categories code needs; those cannot be deleted, but can be renamed |
 
 ## 6. Staging to app mapping
@@ -1080,13 +1099,13 @@ Staging version 5. The importer creates one `import_run`, maps each staging row 
 | `classification_value` | `classification_value` | null `classification_id`: the classification of the one slot it is used in. Used in both slots, or in none: stop and report counts (no rule yet). A slot whose `src_fld` is -1 or unknown: stop |
 | `txn_classification` | `txn_classification` | `slot` → the classification with that `mny_slot` |
 | `txn_split_classification` | `split_classification` | as above |
-| `investment_txn` | `txn` `kind = 'investment'`, `amount_cents` 0, no splits + `investment_txn` | header: `account_id`, `posted_on`, `payee_id`, `memo`, `is_void` as is, `cleared_state` `uncleared`. Detail: `src_security_id` → `security_id`; `src_act` → `activity` (table in 3.5); `amount_cents` → `total_cents`; `quantity_e6`, `price_micros`, `commission_cents` as is; `interest_cents` → `accrued_interest_cents`; `src_lot_type` → `lot_method` once its codes are known, else null and counted. An unknown `src_act` stops the import |
+| `investment_txn` | `txn` `kind = 'investment'`, `amount_cents` 0, no splits + `investment_txn` | header: `account_id`, `posted_on`, `payee_id`, `memo`, `is_void` as is, `cleared_state` `uncleared`. Detail: `src_security_id` → `security_id`; `src_act` → `activity` (table in 3.5); `amount_cents` → `total_cents`; `quantity_e6` x 100 → `quantity_e8`; `price_micros` x 10,000 → `price_e10`; `commission_cents` as is; `interest_cents` → `accrued_interest_cents`; `src_lot_type` → `lot_method` once its codes are known, else null and counted. An unknown `src_act` stops the import |
 | `investment_txn.transfer_txn_id` | `txn_split.investment_txn_id` on the cash txn's split | that cash `txn` must have exactly one uncategorised split; otherwise counted and stopped |
 | `investment_txn.transfer_investment_id` | `investment_txn.transfer_txn_id` | |
 | `security` | `security` | `is_hidden`, `is_closed` as is; `kind` stays `other` until staging maps `SEC.sct`; currency = base |
-| `security_price` | `security_price` | `source` `list` → `import`, `transaction` → `transaction` |
-| `holding` | not stored | used as an import check: `v_holding` must equal it |
-| `investment_lot` | `investment_lot` (+ `lot_disposal` when `src_close_htrn` is set) | unverified mapping of Money's lot chains (open question 9) |
+| `security_price` | `security_price` | `price_micros` x 10,000 → `price_e10`; `source` `list` → `import`, `transaction` → `transaction` |
+| `holding` | not stored | used as an import check: `v_holding` must equal `quantity_e6` x 100 |
+| `investment_lot` | `investment_lot` (+ `lot_disposal` when `src_close_htrn` is set) | `quantity_e6` x 100; unverified mapping of Money's lot chains |
 | `schedule` | `schedule` | `amount_method` `loan` for monthly x 1 and weekly x n loan payments (staging computed their split), else `fixed` (open question 6); dates, counts, `auto_enter`, `is_active` as is |
 | `schedule.transfer_account_id` | `schedule_split.transfer_account_id` on the uncategorised line; if the schedule has no uncategorised line, a synthesised one carrying the whole amount (counted) | for a loan payment, the transfer line gets `loan_part = 'principal'` and the line in the loan's interest category `interest` |
 | `schedule_split` | `schedule_split` | |
@@ -1156,23 +1175,31 @@ seeded: they are fixed enums with i18n labels.
 
 ## 9. Open questions
 
-1. ~~Keys: integer `id` plus `uid` UUIDv7, or UUID as the primary key everywhere?~~ **Decided 2026-12-04:** integer `id` (`AUTOINCREMENT`) plus app-made UUIDv7 `uid` (D7).
-2. Opening balance as a dated `kind = 'opening'` transaction (recommended), or a column on `account`?
-3. Financial-year start and first day of week: per user (as the brief says) or per book?
-4. Users and credentials: user list in the book file, credentials in a separate server file (recommended)?
-5. Money files with more than one currency: extend staging to read `CRNC` and per-account currency before v1 import?
-6. Raise staging issues for the gaps in 6.3 (FI, category tax/hidden/expense type, bill links, estimates)?
-7. Crypto or other currencies with more than 4 decimal places: out of v1?
-8. Leftover (not live) Money budgets: drop on import, as proposed?
-9. Lots: model `lot_disposal` for partial sales (proposed), or keep Money's lots as read-only history?
-10. Stock splits: does your Money file have any, so staging needs to read them?
-11. Advanced-mode Money budgets: import their lines as-is into the one monthly budget?
-12. Exchange rates at 10^12 scale: acceptable?
-13. Account-number encryption (later): in server mode, which users may reveal full numbers? (Proposed: each user who opts in gets their own wrap, plus one recovery key.)
-14. Classification values: one level, or sub-values as Money allows?
-15. Transfer sides: may their dates differ (proposed: yes, each side is its own row)?
-16. Add `_e12` (exchange rates) to the scale suffixes in `CLAUDE.md`?
-17. When the book is encrypted, delete the importer's `raw.sqlite` and `staging.sqlite` after import (proposed), or keep them encrypted too?
-18. JDBC driver: xerial now, with a CI job against sqlite-jdbc-crypt (proposed), or sqlite-jdbc-crypt from day one?
-19. Export container: `age` with a passphrase (proposed), or a custom Argon2id + AES-GCM format?
-20. Opt-in full account numbers in v1, before encryption exists (proposed: yes, with a warning), or only once encryption ships?
+Decided on 2026-12-04:
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | Keys | integer `id` (`AUTOINCREMENT`) + app-made UUIDv7 `uid` (D7) |
+| 2 | Opening balance | a dated `kind = 'opening'` transaction (D8) |
+| 3 | Financial-year start, first day of week | per user (`user_setting`) |
+| 4 | Users and credentials | user list in the book file; credentials in a separate server file |
+| 5 | Money files with several currencies | extend staging to read `CRNC`, `CRNC_EXCHG` and account and security currencies (staging issue) |
+| 6 | Staging gaps in 6.3 | raise staging issues |
+| 7 | Crypto and precision | crypto as securities; quantities `_e8`, prices `_e10` (D14) |
+| 8 | Leftover Money budgets | dropped on import, counted |
+| 9 | Lots | `investment_lot` + `lot_disposal` |
+| 12 | Exchange-rate scale | `rate_e12` (D9) |
+| 13 | Who may reveal full account numbers | each opted-in user has their own wrap of the data key, plus one recovery key (D11) |
+| 14 | Classification values | sub-values (`classification_value.parent_id`) |
+| 15 | Transfer sides' dates | may differ; the UI keeps them equal unless the user separates them (D1) |
+| 16 | `_e12` and the new scales in `CLAUDE.md` | yes |
+| 17 | Importer's plain-text files when the book is encrypted | written to a temporary folder and deleted after import |
+| 18 | JDBC driver | xerial now; CI job against sqlite-jdbc-crypt; choose again when encryption is built (D12) |
+| 19 | Export container | `age` with a passphrase (D13) |
+| 20 | Opt-in full account numbers before encryption exists | yes, with a warning (D11) |
+
+Still open:
+
+10. Stock splits: add a synthetic sample with a split, and have staging read Money's split records, before the v1
+    import (recommended)? Without it, the import's holding check stops a file whose securities have split.
+11. Advanced-mode Money budgets: import their lines as they are (frequency, custom months, groups), as recommended?

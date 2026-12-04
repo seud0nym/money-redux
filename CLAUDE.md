@@ -27,8 +27,11 @@ non-negotiable.
 
 ## Rules: data and behaviour
 
-- **Money is integer cents.** Quantities are x1e6 integers, prices are micros; the scale is in the column name
-  (`_cents`, `_e6`, `_micros`). Never use floating point for money, in Java, SQL or TypeScript.
+- **Money is integer cents.** Quantities, prices and rates are scaled integers with the scale in the column name:
+  `_cents` (minor units), quantities `_e8` in the app and `_e6` in staging, prices `_e10` in the app and `_micros`
+  in staging, interest rates `_e6`, exchange rates `_e12`. Never use floating point for money, in Java, SQL or
+  TypeScript. Never multiply two scaled values in SQL: SQLite silently turns an overflowing integer product into
+  a float. Do it in Java with exact arithmetic.
 - **SQLite, `STRICT` tables, WAL mode**, one database file per user's books. The file must be on local disk.
 - **Flyway migrations are append-only.** A migration that has reached `main` is never edited
   (`.claude/hooks/guard_migrations.py` enforces it); add a new one. Only the data-model stream writes migrations,
