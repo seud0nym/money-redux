@@ -192,7 +192,7 @@ class CanaryTest {
         }));
         s.add(new Scenario("balances with canary input", Main.EXIT_PASS, "event=stage.balance_summary", () -> {
             Path[] d = dirs();
-            Path priv = Files.createDirectories(d[0].resolve("p"));
+            Path priv = ownerOnlyDir(d[0].resolve("p"));
             Files.writeString(priv.resolve("money-balances.csv"), "1,98765.43\n" + SyntheticMoney.ACCOUNT
                     + ",-98765.43\n" + SyntheticMoney.PAYEE + ",1.00\n2," + SyntheticMoney.MEMO + "\n");
             return TestRun.run(ENV, Faults.NONE, d[1], "extract", "--money", money.toString(),
@@ -200,7 +200,7 @@ class CanaryTest {
         }));
         s.add(new Scenario("values with canary input", Main.EXIT_PASS, "event=stage.qty_rule", () -> {
             Path[] d = dirs();
-            Path priv = Files.createDirectories(d[0].resolve("p"));
+            Path priv = ownerOnlyDir(d[0].resolve("p"));
             Files.writeString(priv.resolve("money-values.csv"), "6,98765.43\n\"" + SyntheticMoney.SECURITY
                     + "\",1.00\n1," + SyntheticMoney.MEMO + "\n");
             return TestRun.run(ENV, Faults.NONE, d[1], "extract", "--money", money.toString(),
@@ -208,7 +208,7 @@ class CanaryTest {
         }));
         s.add(new Scenario("schedule check with canary input", Main.EXIT_PASS, "event=stage.schedule_date_rule", () -> {
             Path[] d = dirs();
-            Path priv = Files.createDirectories(d[0].resolve("p"));
+            Path priv = ownerOnlyDir(d[0].resolve("p"));
             Files.writeString(priv.resolve("money-schedules.csv"), "4,15/1/2099,98765.43\n5,"
                     + SyntheticMoney.MEMO + "\n" + SyntheticMoney.PAYEE + ",1/1\n");
             return TestRun.run(ENV, Faults.NONE, d[1], "extract", "--money", money.toString(),
@@ -272,5 +272,12 @@ class CanaryTest {
         f.printStackTrace(new java.io.PrintWriter(sw));
         assertNoCanary(sw.toString());
         assertEquals("java.lang.IllegalStateException>java.io.IOException", Exceptions.classChain(f));
+    }
+
+    /** The importer refuses a private directory that anyone but the owner can access, so tests create it 0700. */
+    static Path ownerOnlyDir(Path dir) throws java.io.IOException {
+        Path created = Files.createDirectories(dir);
+        Files.setPosixFilePermissions(created, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        return created;
     }
 }

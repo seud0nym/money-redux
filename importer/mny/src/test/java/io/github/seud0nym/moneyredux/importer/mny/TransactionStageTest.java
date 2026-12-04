@@ -317,7 +317,7 @@ class TransactionStageTest {
     @Test
     void accountValuesAreComparedAndTheDefaultQuantityRuleIsChecked() throws Exception {
         Path o = Files.createDirectories(tmp.resolve("values"));
-        Path priv = Files.createDirectories(o.resolve("private"));
+        Path priv = CanaryTest.ownerOnlyDir(o.resolve("private"));
         long cash4 = expectedBalances().get(4L);
         Files.writeString(priv.resolve("money-values.csv"), "6,28.00\n" + SyntheticMoney.ACCOUNT + ",1.00\n"
                 + "3," + BigDecimal.valueOf(cash4, 2) + "\n");   // investment account 3 shown with its cash account 4
@@ -399,7 +399,7 @@ class TransactionStageTest {
     @Test
     void balanceInputIsComparedAndOnlyDigitsAreLogged() throws Exception {
         Path o = Files.createDirectories(tmp.resolve("bal"));
-        Path priv = Files.createDirectories(o.resolve("private"));
+        Path priv = CanaryTest.ownerOnlyDir(o.resolve("private"));
         Map<Long, Long> e = expectedBalances();
         String acct4 = SyntheticMoney.ACCOUNT + "_CASH";
         Files.writeString(priv.resolve("money-balances.csv"), String.join("\n",
