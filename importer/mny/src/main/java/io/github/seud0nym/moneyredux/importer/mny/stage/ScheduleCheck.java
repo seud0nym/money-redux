@@ -195,7 +195,7 @@ public final class ScheduleCheck {
             List<Payment> ps = new ArrayList<>(paid.getOrDefault(e.id(), List.of()));
             ps.sort(Comparator.comparing(Payment::date).thenComparingLong(Payment::htrn));
             ScheduleRules.Frequency lf = ScheduleRules.frequency(latest.frq(), latest.cFrqInst());
-            ScheduleRules.Frequency hf = ScheduleRules.frequency(head.frq(), head.cFrqInst());
+            // ScheduleRules.Frequency hf = ScheduleRules.frequency(head.frq(), head.cFrqInst());
             LocalDate headDt = MoneyValues.usableDate(head.dt());
             LocalDate latestDt = MoneyValues.usableDate(latest.dt());
             if (lf != null && headDt != null) {

@@ -106,7 +106,7 @@ public final class Stager {
     private List<BalanceSearch.RowCandidate> lastCandidates = List.of();
     private BalanceCheck.Outcome lastValues;
     private List<ValueSearch.Rule> lastQtyRules = List.of();
-    private Map<Long, Long> lastValueCents = Map.of();
+    // private Map<Long, Long> lastValueCents = Map.of();
     private ScheduleCheck.Outcome lastScheduleCheck;
 
     public Stager(Log log) {
@@ -1234,7 +1234,7 @@ public final class Stager {
                 }
             }
         }
-        lastValueCents = staged;
+        //lastValueCents = staged;
         Map<Long, String> names = new HashMap<>();
         Map<Long, AccountKind> kinds = new HashMap<>();
         t.accounts().accounts().forEach(a -> {
