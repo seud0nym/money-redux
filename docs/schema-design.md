@@ -7,14 +7,14 @@ Sources: `CLAUDE.md`, `docs/architecture.md`, `importer/mny/docs/staging-schema.
 version 5), `importer/mny/docs/money-notes.md`, and the original MoneyRedux schema (`MoneyRedux.DB/Resources/Schema`).
 Worked only from schemas, docs and synthetic examples.
 
-Contents: 1 conventions · 2 diagrams · 3 tables · 4 decisions · 5 MoneyRedux review · 6 staging mapping · 7 seed
+Contents: 1 conventions · 2 diagrams · 3 tables · 4 decisions (D11–D13: security) · 5 MoneyRedux review · 6 staging mapping · 7 seed
 data · 8 later features · 9 open questions.
 
 ## 1. Conventions
 
 | Topic | Rule |
 |---|---|
-| Engine | SQLite 3.45+, every table `STRICT`, WAL mode, `PRAGMA foreign_keys = ON` on every connection |
+| Engine | SQLite 3.46+ (the base of SQLCipher 4.6, so the file can later be encrypted: D12), every table `STRICT`, WAL mode, `PRAGMA foreign_keys = ON` on every connection. Tables, views, triggers and checks use only built-in SQLite functions: no loadable extensions, no driver-registered functions (so no SQL `REGEXP`; alias regexes run in Java) |
 | Primary key | `id INTEGER PRIMARY KEY AUTOINCREMENT`, so ids are never reused after a delete. Never a Money id (decision D10) |
 | Global id | `uid TEXT NOT NULL UNIQUE`, a UUIDv7 made by the app, on every user-data table. Sync, export and undo refer to rows by `uid` |
 | Row times | `created_at_ms`, `updated_at_ms`: `INTEGER` Unix epoch milliseconds, UTC. Set by triggers (D7) |
@@ -390,7 +390,8 @@ Download settings (OFX URL, FID) are added with that feature.
 | `is_favourite` | INTEGER | no | |
 | `include_in_forecast` | INTEGER | no | default 1 for bank, cash, credit card |
 | `sort_order` | INTEGER | no | |
-| `account_number` | TEXT | yes | as the institution shows it; later used to match downloads (open question 13) |
+| `account_number_last4` | TEXT | yes | last four characters as the institution shows them; for display and download matching (D11). `CHECK (length(account_number_last4) <= 4)` |
+| `account_number_secret` | BLOB | yes | the full number, only if the user opts in, as a versioned envelope (D11). Never indexed, never logged, never in a query predicate |
 | `credit_limit_cents` | INTEGER | yes | credit card, `>= 0` |
 | `minimum_payment_cents` | INTEGER | yes | credit card, `>= 0` |
 | `payment_due_day` | INTEGER | yes | 1–31 or -1 (last day) |
@@ -938,6 +939,79 @@ App rows get their own keys. Money handles go only into `mny_id` columns (unique
 verify an import and never joined on by app code. Other importers add their own columns or use `external_id`
 (transactions) when they come.
 
+### D11. Account numbers
+
+| Option | For | Against |
+|---|---|---|
+| A. Full number in a `TEXT` column | Simple; exact download matching | A copied database file, a backup or a support screenshot exposes it |
+| B. Last four only | Nothing sensitive stored | Two accounts at one institution with the same last four cannot be told apart automatically |
+| **C. Last four always; full number only on opt-in, in an envelope column ready for encryption** | Safe by default; the full number is available when the user wants it; encryption added later changes no column | One extra column and an envelope format to define now |
+
+**Recommendation: C.**
+- `account_number_last4` (TEXT) is shown in the UI and used to match downloads together with the institution.
+- `account_number_secret` (BLOB) holds the full number when the user opts in, as an envelope:
+  `version (1 byte) ‖ key_id (16 bytes, zero in v0) ‖ nonce ‖ payload`.
+  - Version 0 (v1 of the app): the payload is the number in UTF-8. The column only exists for users who opt in.
+  - Version 1 (later): AES-256-GCM, with a data key wrapped by a key derived from the user's password (Argon2id).
+    That later migration re-writes version 0 values in place; nothing else changes.
+- The secret column is never in an index, a view, an export in clear, a log event or an error parameter. The
+  data layer returns it only from one explicit "reveal" call. `privacy-and-logging.md` gets a "sensitive columns"
+  list naming both columns. The last four digits are also never logged.
+- A later key table (`book_key`: purpose, KDF name and parameters, salt, wrapped data key) is added with
+  encryption. It is shared with encrypted exports (D13), so one password scheme covers both.
+
+### D12. Readiness for whole-file encryption (SQLCipher)
+
+Nothing in the schema needs a feature that SQLCipher lacks:
+- SQLite 3.46 is the floor, matching SQLCipher 4.6. `STRICT`, `WITHOUT ROWID`, partial indexes, deferred keys,
+  `AUTOINCREMENT`, the JSON functions and `unixepoch('subsec')` (3.42) are all within it.
+- Only built-in functions are used, and nothing relies on loadable extensions or driver-registered functions
+  (neither may exist in an encrypted build). The ICU extension is not used either: `NOCASE` only folds ASCII,
+  so case-insensitive search of non-ASCII names is done in Java.
+- WAL mode works under SQLCipher. Each connection must set the key as its first statement. Every connection is
+  opened in one connection factory, so encryption is a change in one place.
+- Backups use the driver's online backup or `VACUUM INTO`, which keep the source's encryption. Never copy the
+  file while it is open.
+
+JDBC driver:
+
+| Option | For | Against |
+|---|---|---|
+| `org.xerial:sqlite-jdbc` | The standard; jOOQ and Flyway are tested with it | No encryption: moving later is a driver swap |
+| **`io.github.willena:sqlite-jdbc` (sqlite-jdbc-crypt)** | A fork of xerial with the same API and `org.sqlite.JDBC` class. Built on SQLite3 Multiple Ciphers, which can read and write SQLCipher 4 files. With no key set, the file is plain SQLite | Smaller project; its releases trail xerial's |
+| Zetetic's commercial SQLCipher for Java | Official SQLCipher | Licence cost; awkward for an MIT project |
+
+**Recommendation:** use sqlite-jdbc-crypt from the start, unencrypted. This keeps the encryption path tested in CI
+(one test opens a keyed file) and avoids a driver swap later. Code uses only `java.sql` and jOOQ, never `org.sqlite`
+classes outside the connection factory, so falling back to xerial stays a one-line dependency change.
+
+Related, outside the schema: the importer's `raw.sqlite` and `staging.sqlite` are unencrypted copies of the Money
+data. When the book is encrypted, the import writes them to a temporary folder and deletes them afterwards
+(open question 17).
+
+### D13. Encrypted exports and backups
+
+The architecture's portable export is a versioned zip of JSON. Every export and backup is encrypted with a
+password the user chooses.
+
+| Need | Design |
+|---|---|
+| Container | The zip is encrypted as a stream inside an outer container. Not zip's own AES (WinZip AE-2), which leaves entry names and sizes in clear. **Recommended:** the `age` v1 format with a passphrase (scrypt) recipient: an open specification, streamed in 64 KiB authenticated chunks (exports of any size, no full copy in memory), and readable with the `age` CLI without the app. Java implementation: `jagged`. Alternative: a custom header (magic, version, Argon2id parameters, salt) + AES-256-GCM in chunks; this matches D11's KDF but has to be specified and reviewed by us |
+| Inside the zip | `manifest.json`: export format version, app schema version, book `uid`, created time, and each file's name, row count and SHA-256. One JSON file per table, rows keyed by `uid`, references by `uid` (integer ids are local). Attachments later under `attachments/<uid>`, never under the user's file name |
+| Left out | `deleted_row`, `import_run.counts_json`, user credentials |
+| Secrets | `account_number_secret` is exported as stored (an envelope). An encrypted envelope stays encrypted, and its wrapped key goes in the export (`book_key`), so restoring needs the book password as well as the export password |
+| Full backup | `VACUUM INTO` a temporary file, then the same container. A SQLCipher book is backed up with its own key and encrypted again for transport |
+| Wrong password, damage, tampering | Detected by the container's authentication before any row is read. Restore checks the manifest hashes and the `v_chk_*` views, and only then replaces the live book |
+
+### Security review of the least certain decisions
+
+| Decision | Change? | Why |
+|---|---|---|
+| D1 transfers at the split line | No | No sensitive data involved |
+| D3 investment detail table | No | No sensitive data involved |
+| D7 keys | No, with a note | UUIDv7 embeds the creation time. That is acceptable: the export is encrypted and the file can be. Exports refer by `uid`, so integer ids never leave the book |
+| D8 opening balance as a transaction | No | No sensitive data involved |
+
 ## 5. MoneyRedux review
 
 | Feature | Verdict | Why |
@@ -948,6 +1022,7 @@ verify an import and never joined on by app code. Other importers add their own 
 | Account groups | **Keep** | `account_group`, seeded and localisable |
 | Financial institutions (held at) | **Keep** | `institution`; download settings added later |
 | Favourite accounts | **Keep** | `account.is_favourite` |
+| `Account.AccountNumber` (plain text) | **Change** | Last four digits by default; the full number only on opt-in, in an envelope column ready for encryption (D11) |
 | Credit limit, minimum payment, payment due day | **Keep** | As integer cents and a day (−1 for last day added) |
 | Last statement date | **Change** | Derived from `statement`, which v1 adds; a stored copy would drift |
 | Account interest rate (`DOUBLE`) | **Change** | `annual_rate_e6`; loans get dated `loan_rate` history |
@@ -1021,7 +1096,7 @@ archive has the data) or stays empty:
 |---|---|---|
 | `account.currency_code`, `security.currency_code`, `exchange_rate` | `CRNC`, `CRNC_EXCHG`, `ACCT`/`SEC` currency | every account in the base currency |
 | `institution`, `account.institution_id` | `FI`, `ACCT` | empty |
-| `account.is_favourite`, credit limit, account number, notes | `ACCT` | empty |
+| `account.is_favourite`, credit limit, notes, `account_number_last4` | `ACCT` (`mNum`, scrambled with the `_Twilite` key) | empty. The full number is never imported: the user opts in and enters it |
 | `category.is_tax_related`, `expense_type`, `is_hidden` | `CAT.fTax`, `lType`, `fHidden` | not tax-related, no expense type, hidden categories shown |
 | `txn.schedule_id`, `schedule_occurrence_on` | `TRN.hbillHead` | entered bills not linked to their schedule |
 | `schedule.amount_method`, `estimate_count` | `BILL.cEstInst`, `TRN.fCCPmt` | treated as fixed amounts |
@@ -1058,6 +1133,8 @@ seeded: they are fixed enums with i18n labels.
 | Sync and undo | `uid`, `updated_at_ms`, `deleted_row` | `change_log`, `device` |
 | Attachments | anything with a `uid` | `attachment` (owner table + uid, sha256, mime, size); files outside the database |
 | QIF, OFX, other importers | `import_run`, `external_id` | per-importer reference columns if needed |
+| Column encryption (account numbers) | `account_number_secret` envelope version byte (D11) | `book_key`; a migration that re-writes version 0 values |
+| Whole-file encryption | SQLite 3.46 floor, built-ins only, sqlite-jdbc-crypt (D12) | none: a key at connection open, and a one-time `sqlcipher_export` re-key |
 
 ## 9. Open questions
 
@@ -1073,7 +1150,11 @@ seeded: they are fixed enums with i18n labels.
 10. Stock splits: does your Money file have any, so staging needs to read them?
 11. Advanced-mode Money budgets: import their lines as-is into the one monthly budget?
 12. Exchange rates at 10^12 scale: acceptable?
-13. Account numbers: store in full (needed later for download matching), last four digits only, or not at all?
+13. Account-number encryption (later): in server mode, whose password protects the full numbers? (Proposed: a book password, separate from login passwords.)
 14. Classification values: one level, or sub-values as Money allows?
 15. Transfer sides: may their dates differ (proposed: yes, each side is its own row)?
 16. Add `_e12` (exchange rates) to the scale suffixes in `CLAUDE.md`?
+17. When the book is encrypted, delete the importer's `raw.sqlite` and `staging.sqlite` after import (proposed), or keep them encrypted too?
+18. JDBC driver: sqlite-jdbc-crypt from day one (proposed), or xerial now and swap when encryption ships?
+19. Export container: `age` with a passphrase (proposed), or a custom Argon2id + AES-GCM format?
+20. Opt-in full account numbers in v1, before encryption exists (proposed: yes, with a warning), or only once encryption ships?
