@@ -1156,7 +1156,7 @@ seeded: they are fixed enums with i18n labels.
 
 ## 9. Open questions
 
-1. Keys: integer `id` plus `uid` UUIDv7 (recommended), or UUID as the primary key everywhere?
+1. ~~Keys: integer `id` plus `uid` UUIDv7, or UUID as the primary key everywhere?~~ **Decided 2026-12-04:** integer `id` (`AUTOINCREMENT`) plus app-made UUIDv7 `uid` (D7).
 2. Opening balance as a dated `kind = 'opening'` transaction (recommended), or a column on `account`?
 3. Financial-year start and first day of week: per user (as the brief says) or per book?
 4. Users and credentials: user list in the book file, credentials in a separate server file (recommended)?
