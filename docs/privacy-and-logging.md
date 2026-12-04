@@ -37,7 +37,7 @@ rows, and hashes of data values (amounts and dates are low-entropy, so such hash
    - `logs/` is safe by construction. This is what an assistant may read and what may be pasted into chat.
    - `private/report.txt` holds the full detail (exact differences, names) for the user to read themselves. It is ignored by
      git and denied to Claude Code by `.claude/settings.json`. The private directory is created 0700; an existing one
-     that is writable by group or others, or owned by another user, stops the run before any work
+     that grants any access to group or others (read, write or traversal), or is owned by another user, stops the run before any work
      (`reason=PRIVATE_DIR_PERMISSIONS`). The report is written to a temporary file created 0600 and opened in one call
      that refuses an existing file or symlink, then renamed into place.
 6. **Secrets.** The Money password comes from an environment variable or a prompt, never from an argument or a file in

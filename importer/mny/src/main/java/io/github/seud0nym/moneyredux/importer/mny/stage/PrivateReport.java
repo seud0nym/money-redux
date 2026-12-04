@@ -407,8 +407,9 @@ final class PrivateReport {
         } catch (UnsupportedOperationException notPosix) {
             return;
         }
-        boolean shared = perms.contains(java.nio.file.attribute.PosixFilePermission.GROUP_WRITE)
-                || perms.contains(java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE);
+        // Owner-only (0700): any group or other access, read or traversal included, would let other local
+        // users read the private inputs (such as money-balances.csv) and the report.
+        boolean shared = perms.stream().anyMatch(p -> p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_"));
         java.nio.file.attribute.UserPrincipal owner = Files.getOwner(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS);
         java.nio.file.attribute.UserPrincipal me = dir.getFileSystem().getUserPrincipalLookupService()
                 .lookupPrincipalByName(System.getProperty("user.name"));

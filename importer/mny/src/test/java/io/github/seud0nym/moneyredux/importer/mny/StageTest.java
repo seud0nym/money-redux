@@ -317,6 +317,18 @@ class StageTest {
     }
 
     @Test
+    void readablePrivateDirectoryStopsTheRunBeforeAnyWork() throws Exception {
+        Path out = Files.createDirectories(tmp.resolve("readable-private"));
+        Path priv = Files.createDirectories(out.resolve("private"));
+        Files.setPosixFilePermissions(priv, PosixFilePermissions.fromString("rwxr-xr-x"));
+        TestRun.Result r = stage(out, goodOut.resolve("raw.sqlite"));
+        assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
+        assertTrue(r.console().contains("reason=PRIVATE_DIR_PERMISSIONS"), r.console());
+        assertFalse(Files.exists(out.resolve("staging.sqlite")), "nothing staged");
+        assertFalse(Files.exists(priv.resolve("report.txt")), "no report written");
+    }
+
+    @Test
     void reportIsOwnerOnlyInAnOwnerOnlyDirectory() throws Exception {
         Path report = goodOut.resolve("private").resolve("report.txt");
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(report)));
