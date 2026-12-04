@@ -957,8 +957,23 @@ verify an import and never joined on by app code. Other importers add their own 
 - The secret column is never in an index, a view, an export in clear, a log event or an error parameter. The
   data layer returns it only from one explicit "reveal" call. `privacy-and-logging.md` gets a "sensitive columns"
   list naming both columns. The last four digits are also never logged.
-- A later key table (`book_key`: purpose, KDF name and parameters, salt, wrapped data key) is added with
-  encryption. It is shared with encrypted exports (D13), so one password scheme covers both.
+- Keys (added with encryption, version 1). There are two layers, so changing a password never re-encrypts any data:
+
+  | Table | Holds |
+  |---|---|
+  | `book_key` | one row per data key: `key_id` (the 16 bytes in each envelope), `purpose` (`account_number`), `status` (`active`, `retiring`), created time. Never the key itself |
+  | `book_key_wrap` | the data key encrypted ("wrapped") once per way to unlock it: `key_id`, `holder` (a user, or `recovery`), KDF name and parameters (Argon2id memory, iterations, parallelism), salt, nonce, wrapped key |
+
+  | Event | What happens |
+  |---|---|
+  | Unlock | Derive a key from the password with that wrap's KDF and salt, unwrap the data key, hold it in memory for the session only |
+  | Password change | Unwrap with the old password, wrap again with the new one (new salt), and replace that one `book_key_wrap` row in one transaction. Envelopes are untouched. Raising the KDF parameters happens at the same moment |
+  | Forgotten password | Unlock with the recovery key: a random key shown once when encryption is turned on, for the user to print or put in a password manager, with its own wrap row. Then set a new password. With neither, the full numbers are lost; last four digits and everything else are unaffected |
+  | Several users (server mode) | Each user allowed to reveal numbers gets their own wrap of the same data key; removing a user deletes their wrap. Who may reveal is open question 13 |
+  | Suspected key exposure (rotation) | A new data key is made; envelopes are re-encrypted under it in one transaction, and the old key is deleted. `key_id` in each envelope says which key it uses, so a rotation interrupted part-way still decrypts |
+  | Earlier exports | Each export carries the wraps that existed when it was made (D13), so it opens with the password in use then. The app says so when the password is changed |
+
+  The same KDF and wrap format protects encrypted exports (D13), so one password scheme covers both.
 
 ### D12. Readiness for whole-file encryption (SQLCipher)
 
@@ -977,14 +992,16 @@ JDBC driver:
 
 | Option | For | Against |
 |---|---|---|
-| `org.xerial:sqlite-jdbc` | The standard; jOOQ and Flyway are tested with it | No encryption: moving later is a driver swap |
-| **`io.github.willena:sqlite-jdbc` (sqlite-jdbc-crypt)** | A fork of xerial with the same API and `org.sqlite.JDBC` class. Built on SQLite3 Multiple Ciphers, which can read and write SQLCipher 4 files. With no key set, the file is plain SQLite | Smaller project; its releases trail xerial's |
-| Zetetic's commercial SQLCipher for Java | Official SQLCipher | Licence cost; awkward for an MIT project |
+| **`org.xerial:sqlite-jdbc`** | The standard, actively developed; jOOQ and Flyway are tested with it; SQLite security fixes arrive first | No encryption |
+| `io.github.willena:sqlite-jdbc` (sqlite-jdbc-crypt) | A fork of xerial with the same API and `org.sqlite.JDBC` class, on SQLite3 Multiple Ciphers, which can read and write SQLCipher 4 files | One maintainer; maintained (it follows SQLite versions) but not actively developed: releases come in bursts with gaps of months, so SQLite security fixes can wait; its native binaries come from one person's build |
+| Zetetic's SQLCipher for Java | Official SQLCipher; follows xerial releases | Commercial licence; awkward for an MIT project |
 
-**Recommendation:** use sqlite-jdbc-crypt from the start, unencrypted. This keeps the encryption path tested in CI
-(one test opens a keyed file; another reads a file written by SQLCipher's own CLI with `cipher = sqlcipher`, `legacy = 4`, since
-the two projects have disagreed on SQLCipher settings before) and avoids a driver swap later. Code uses only `java.sql` and jOOQ, never `org.sqlite`
-classes outside the connection factory, so falling back to xerial stays a one-line dependency change.
+**Recommendation: xerial now; choose the encryption driver when encryption is built.** What keeps the option open
+is the schema and code discipline above, not the driver: the SQLite floor, built-in functions only, and `org.sqlite`
+classes used only inside the connection factory. Swapping to a fork with the same API is then a dependency change.
+A non-blocking CI job runs the test suite against sqlite-jdbc-crypt (opening one keyed file, and one written by
+SQLCipher's own CLI with `cipher = sqlcipher`, `legacy = 4`), so drift shows up early. When encryption ships, the
+choice is made again on the state of both forks at that time.
 
 Related, outside the schema: the importer's `raw.sqlite` and `staging.sqlite` are unencrypted copies of the Money
 data. When the book is encrypted, the import writes them to a temporary folder and deletes them afterwards
@@ -1135,7 +1152,7 @@ seeded: they are fixed enums with i18n labels.
 | Attachments | anything with a `uid` | `attachment` (owner table + uid, sha256, mime, size); files outside the database |
 | QIF, OFX, other importers | `import_run`, `external_id` | per-importer reference columns if needed |
 | Column encryption (account numbers) | `account_number_secret` envelope version byte (D11) | `book_key`; a migration that re-writes version 0 values |
-| Whole-file encryption | SQLite 3.46 floor, built-ins only, sqlite-jdbc-crypt (D12) | none: a key at connection open, and a one-time `sqlcipher_export` re-key |
+| Whole-file encryption | SQLite 3.46 floor, built-ins only, `org.sqlite` confined to the connection factory (D12) | none: a key at connection open, and a one-time `sqlcipher_export` re-key |
 
 ## 9. Open questions
 
@@ -1151,11 +1168,11 @@ seeded: they are fixed enums with i18n labels.
 10. Stock splits: does your Money file have any, so staging needs to read them?
 11. Advanced-mode Money budgets: import their lines as-is into the one monthly budget?
 12. Exchange rates at 10^12 scale: acceptable?
-13. Account-number encryption (later): in server mode, whose password protects the full numbers? (Proposed: a book password, separate from login passwords.)
+13. Account-number encryption (later): in server mode, which users may reveal full numbers? (Proposed: each user who opts in gets their own wrap, plus one recovery key.)
 14. Classification values: one level, or sub-values as Money allows?
 15. Transfer sides: may their dates differ (proposed: yes, each side is its own row)?
 16. Add `_e12` (exchange rates) to the scale suffixes in `CLAUDE.md`?
 17. When the book is encrypted, delete the importer's `raw.sqlite` and `staging.sqlite` after import (proposed), or keep them encrypted too?
-18. JDBC driver: sqlite-jdbc-crypt from day one (proposed), or xerial now and swap when encryption ships?
+18. JDBC driver: xerial now, with a CI job against sqlite-jdbc-crypt (proposed), or sqlite-jdbc-crypt from day one?
 19. Export container: `age` with a passphrase (proposed), or a custom Argon2id + AES-GCM format?
 20. Opt-in full account numbers in v1, before encryption exists (proposed: yes, with a warning), or only once encryption ships?
