@@ -1188,6 +1188,8 @@ Decided on 2026-12-04:
 | 7 | Crypto and precision | crypto as securities; quantities `_e8`, prices `_e10` (D14) |
 | 8 | Leftover Money budgets | dropped on import, counted |
 | 9 | Lots | `investment_lot` + `lot_disposal` |
+| 10 | Stock splits | staging reads Money's split records, from a synthetic sample with a split, before the v1 import (issue #8) |
+| 11 | Advanced-mode Money budgets | lines imported as they are (frequency, custom months, groups) |
 | 12 | Exchange-rate scale | `rate_e12` (D9) |
 | 13 | Who may reveal full account numbers | each opted-in user has their own wrap of the data key, plus one recovery key (D11) |
 | 14 | Classification values | sub-values (`classification_value.parent_id`) |
@@ -1198,8 +1200,4 @@ Decided on 2026-12-04:
 | 19 | Export container | `age` with a passphrase (D13) |
 | 20 | Opt-in full account numbers before encryption exists | yes, with a warning (D11) |
 
-Still open:
-
-10. Stock splits: add a synthetic sample with a split, and have staging read Money's split records, before the v1
-    import (recommended)? Without it, the import's holding check stops a file whose securities have split.
-11. Advanced-mode Money budgets: import their lines as they are (frequency, custom months, groups), as recommended?
+All open questions are answered. The design is ready for confirmation.
