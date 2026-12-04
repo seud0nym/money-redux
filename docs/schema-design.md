@@ -417,7 +417,7 @@ frequency and next date.
 | `payment_cents` | INTEGER | yes | regular payment, unsigned |
 | `payment_count` | INTEGER | yes | payments in the term |
 | `balloon_cents` | INTEGER | yes | unsigned |
-| `interest_rule` | TEXT enum | no | `monthly_rate` (balance x rate / 12), `daily_365` (balance x rate x days / 365), `manual` (user enters the split). Rules from money-notes |
+| `interest_rule` | TEXT enum | no | `monthly_rate`: interest_cents = balance_cents x annual_rate_e6 / (100 x 1,000,000 x 12). `daily_365`: interest_cents = balance_cents x annual_rate_e6 x days / (100 x 1,000,000 x 365), days = 7 per week of the payment interval. Both rounded half-up to cents, computed in Java (section 1, Arithmetic). `manual`: user enters the split. Rules from money-notes |
 | `interest_category_id` | FK `category` SET NULL | yes | |
 | `updated_at_ms` | INTEGER | no | |
 
@@ -569,7 +569,7 @@ cash leg of an investment activity.
 | `line_no` | INTEGER | no | 0, 1, 2… display order; unique per `txn_id` |
 | `amount_cents` | INTEGER | no | signed as the transaction |
 | `category_id` | FK `category` RESTRICT | yes | null and no other link: uncategorised |
-| `transfer_split_id` | FK `txn_split` SET NULL, `DEFERRABLE INITIALLY DEFERRED`, UNIQUE | yes | the other side of a transfer (D1) |
+| `transfer_split_id` | FK `txn_split` `ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED`, UNIQUE | yes | the other side of a transfer (D1). Deleting one side alone fails at commit; both sides are deleted together, or the pointer cleared first |
 | `investment_txn_id` | FK `investment_txn` RESTRICT, UNIQUE | yes | this line is the cash for that investment activity (D3) |
 | `memo` | TEXT | yes | |
 | `is_tax_related` | INTEGER | yes | null: the category's flag |
@@ -664,7 +664,7 @@ Detail of a `txn` with `kind = 'investment'`, one to one.
 | `commission_cents` | INTEGER | yes | |
 | `accrued_interest_cents` | INTEGER | yes | Money's `amtInt` |
 | `category_id` | FK `category` RESTRICT | yes | income or expense category for income/expense activities; null: the default `role` category for the activity |
-| `transfer_txn_id` | FK `investment_txn` SET NULL, deferred, UNIQUE | yes | the other side of a transfer between investment accounts |
+| `transfer_txn_id` | FK `investment_txn` `ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED`, UNIQUE | yes | the other side of a transfer between investment accounts; deleted together, as for `transfer_split_id` |
 | `lot_method` | TEXT enum | yes | `fifo`, `lifo`, `specific`, `average`; null: the account's default (FIFO). Money's `lott` mapping unverified |
 | `updated_at_ms` | INTEGER | no | |
 
@@ -847,7 +847,10 @@ std; `program_id` FK CASCADE; `account_id` FK SET NULL; `txn_id` FK `txn` SET NU
 `txn_split.transfer_split_id` (unique, deferred foreign key, so both rows insert in one transaction). A plain
 transfer is two one-line transactions. A transfer from a split line is one line of a split transaction pointing at a
 one-line transaction in the other account. `v_chk_transfers` checks the pair: different accounts, opposite signs,
-equal size when both accounts have the same currency. Tested on SQLite 3.53: the deferred self-reference and the
+equal size when both accounts have the same currency. Deleting a transfer deletes both transactions in one database
+transaction: the key is `ON DELETE NO ACTION` and deferred, so deleting only one side fails at commit instead of
+leaving the other as an unlinked, uncategorised row. Tested on SQLite 3.53: deleting one side alone fails, deleting
+both succeeds; the deferred self-reference and the
 `UNIQUE` work as intended.
 
 Dates: each side has its own `posted_on`. The UI enters and edits both sides with one date, as Money does; the
@@ -1113,7 +1116,7 @@ Staging version 5. The importer creates one `import_run`, maps each staging row 
 | `budget_group` | `budget_group` | live budget's groups only; `other` kind: stop and report |
 | `budget_item` | `budget_line` | live budget's items only; `monthly_cents` not stored: used as a check against the computed figure; `linked_item_id`, `src_*` dropped and counted |
 | `budget_item_month` | `budget_line_month` | |
-| `savings_goal` | `savings_goal` | null `name` gets a stand-in, counted; null `amount_cents` stops (target required) |
+| `savings_goal` | `savings_goal` | null `name` gets a stand-in, counted; null `amount_cents` maps to null `target_cents` (Money allows a goal with no amount) |
 | `loyalty_program` | `loyalty_program` | `memo` → `notes`, `url` → `website`, `is_closed` as is. `unit` from `src_unit`: unknown code → `other`, counted. `expiry_months` = `src_period_expire` rounded half-up when it is a whole number of months, else null and counted (unit of the REAL unverified) |
 | `loyalty_award` | `loyalty_award` | `expire_entered` → `is_expiry_entered`; `txn_id` null (not in staging); `src_type` counted |
 | `v_chk_*` | app `v_chk_*` | re-run after import; any row fails the import |
