@@ -1,0 +1,1079 @@
+# App schema design (draft for review)
+
+Status: **proposed, not confirmed.** No migration is written until this document is confirmed. Once it is,
+migrations follow it, and any later departure updates this document in the same PR.
+
+Sources: `CLAUDE.md`, `docs/architecture.md`, `importer/mny/docs/staging-schema.md` and `schema/*.sql` (staging
+version 5), `importer/mny/docs/money-notes.md`, and the original MoneyRedux schema (`MoneyRedux.DB/Resources/Schema`).
+Worked only from schemas, docs and synthetic examples.
+
+Contents: 1 conventions · 2 diagrams · 3 tables · 4 decisions · 5 MoneyRedux review · 6 staging mapping · 7 seed
+data · 8 later features · 9 open questions.
+
+## 1. Conventions
+
+| Topic | Rule |
+|---|---|
+| Engine | SQLite 3.45+, every table `STRICT`, WAL mode, `PRAGMA foreign_keys = ON` on every connection |
+| Primary key | `id INTEGER PRIMARY KEY AUTOINCREMENT`, so ids are never reused after a delete. Never a Money id (decision D10) |
+| Global id | `uid TEXT NOT NULL UNIQUE`, a UUIDv7 made by the app, on every user-data table. Sync, export and undo refer to rows by `uid` |
+| Row times | `created_at_ms`, `updated_at_ms`: `INTEGER` Unix epoch milliseconds, UTC. Set by triggers (D7) |
+| Money | `INTEGER` minor units of the row's currency, suffix `_cents` (for JPY, `_cents` holds yen) |
+| Quantities | `INTEGER` units x 1,000,000, suffix `_e6` |
+| Prices | `INTEGER` price x 1,000,000, suffix `_micros` |
+| Rates | interest: percent x 1,000,000, `annual_rate_e6` (6.5% = 6,500,000). Exchange: `rate_e12` (D9; a new scale suffix, to be added to `CLAUDE.md`) |
+| Sign | From the owning account's point of view: positive into the account, negative out. Budgets: income positive, spending negative (as Money) |
+| Dates | `TEXT` `YYYY-MM-DD`, `CHECK (date(x) IS x)`. No times on financial dates |
+| Flags | `INTEGER` 0/1, `is_*`, with `CHECK (x IN (0, 1))` |
+| Enums | `TEXT` with a `CHECK (x IN (...))`. Labels are i18n keys in the web app, never stored text. SQLite cannot alter a `CHECK`, so a new value means a table rebuild: values known to be coming are listed now |
+| Names | `COLLATE NOCASE` on names users search or must keep unique |
+| Import refs | `mny_id INTEGER UNIQUE` (nullable) on tables imported from Money: the Money handle (`hacct`, `htrn`...). Never used as a key or join in app code |
+| Deletes | Hard delete, recorded in `deleted_row` by trigger. "Hidden" and "closed" are states, not deletes (D7). Anything history refers to (payee, category, classification value, security, account) is `RESTRICT`: hide it, or merge it into another first |
+| `ON DELETE` | `RESTRICT` where history would be lost, `CASCADE` only for children owned by the deleted row (a transaction's splits), `SET NULL` for references that are not history (a default category) |
+
+"Std" in a table below means the four standard columns: `id`, `uid`, `created_at_ms`, `updated_at_ms`. Link
+tables without their own `id` carry `updated_at_ms` only and sync with their parent row.
+
+Enums used in several tables:
+
+| Enum | Values |
+|---|---|
+| `frequency` | `once`, `daily`, `weekly`, `semi_monthly`, `monthly`, `yearly` (with `interval_count`: fortnightly = `weekly` 2, quarterly = `monthly` 3) |
+| `cleared_state` | `uncleared`, `cleared`, `reconciled` |
+| `category_kind` | `income`, `expense` |
+| `expense_type` | `necessary`, `discretionary` (Money's `CAT.lType` 0 and 1) |
+
+## 2. Diagrams
+
+### 2.1 Whole schema (relationships only)
+
+```mermaid
+erDiagram
+  book ||--|| currency : "base currency"
+  app_user ||--|| user_setting : has
+  currency ||--o{ exchange_rate : "from / to"
+  account_group ||--o{ account : groups
+  institution ||--o{ account : "held at"
+  currency ||--o{ account : "denominated in"
+  account ||--o| account : "related cash account"
+  account ||--o| loan : "loan terms"
+  loan ||--o{ loan_rate : "rate history"
+  loyalty_program ||--o{ account : "earns into"
+  account ||--o{ txn : holds
+  account ||--o{ statement : reconciles
+  statement ||--o{ txn : "cleared by"
+  payee ||--o{ payee_alias : "matched by"
+  payee ||--o{ txn : paid
+  txn ||--|{ txn_split : "split into"
+  txn_split ||--o| txn_split : "transfer pair"
+  category ||--o{ category : "parent of"
+  category ||--o{ txn_split : categorises
+  classification ||--o{ classification_value : "has values"
+  classification_value ||--o{ txn_classification : tags
+  classification_value ||--o{ split_classification : tags
+  txn ||--o{ txn_classification : tagged
+  txn_split ||--o{ split_classification : tagged
+  txn ||--o| investment_txn : "investment detail"
+  investment_txn ||--o| txn_split : "cash leg"
+  investment_txn ||--o| investment_txn : "transfer pair"
+  security ||--o{ investment_txn : traded
+  security ||--o{ security_price : priced
+  security ||--o{ security_split : "stock splits"
+  security ||--o{ investment_lot : "lots"
+  investment_lot ||--o{ lot_disposal : "closed by"
+  schedule ||--|{ schedule_split : "split into"
+  schedule ||--o{ schedule_exception : exceptions
+  schedule ||--o{ txn : entered
+  budget_group ||--o{ budget_line : contains
+  budget_line ||--o{ budget_line_month : "custom months"
+  category ||--o{ budget_line : budgeted
+  account ||--o{ savings_goal : "saved in"
+  loyalty_program ||--o{ loyalty_program_payee : "earn rates"
+  loyalty_program ||--o{ loyalty_award : awards
+  payee ||--o{ loyalty_program_payee : earns
+  import_run ||--o{ txn : imported
+```
+
+### 2.2 Ledger (accounts, transactions, splits, transfers, reconciliation)
+
+```mermaid
+erDiagram
+  account {
+    int id PK
+    text uid
+    text name
+    text kind
+    text currency_code FK
+    int related_account_id FK
+    int is_value_only
+  }
+  txn {
+    int id PK
+    int account_id FK
+    text posted_on
+    text kind
+    int payee_id FK
+    int amount_cents
+    text cleared_state
+    int statement_id FK
+    int is_void
+    int schedule_id FK
+  }
+  txn_split {
+    int id PK
+    int txn_id FK
+    int line_no
+    int amount_cents
+    int category_id FK
+    int transfer_split_id FK
+    int investment_txn_id FK
+  }
+  statement {
+    int id PK
+    int account_id FK
+    text statement_on
+    int closing_balance_cents
+    text status
+  }
+  category {
+    int id PK
+    int parent_id FK
+    text kind
+    int depth
+  }
+  account ||--o{ txn : holds
+  txn ||--|{ txn_split : "split into"
+  txn_split ||--o| txn_split : "transfer pair"
+  category ||--o{ txn_split : categorises
+  account ||--o{ statement : reconciles
+  statement ||--o{ txn : "cleared by"
+```
+
+### 2.3 Investments
+
+```mermaid
+erDiagram
+  txn {
+    int id PK
+    int account_id FK
+    text kind
+    int amount_cents
+  }
+  investment_txn {
+    int txn_id PK
+    int security_id FK
+    text activity
+    int quantity_e6
+    int price_micros
+    int total_cents
+    int transfer_txn_id FK
+  }
+  txn_split {
+    int id PK
+    int txn_id FK
+    int investment_txn_id FK
+  }
+  security {
+    int id PK
+    text name
+    text kind
+    text currency_code FK
+  }
+  security_price {
+    int security_id PK
+    text as_of PK
+    int price_micros
+  }
+  investment_lot {
+    int id PK
+    int account_id FK
+    int security_id FK
+    int open_txn_id FK
+    int quantity_e6
+  }
+  lot_disposal {
+    int id PK
+    int lot_id FK
+    int close_txn_id FK
+    int quantity_e6
+  }
+  txn ||--o| investment_txn : "investment detail"
+  investment_txn ||--o| txn_split : "cash leg (often in the linked cash account)"
+  security ||--o{ investment_txn : traded
+  security ||--o{ security_price : priced
+  investment_lot ||--o{ lot_disposal : "closed by"
+```
+
+### 2.4 Schedules, loans and budget
+
+```mermaid
+erDiagram
+  schedule {
+    int id PK
+    int account_id FK
+    int amount_cents
+    text amount_method
+    text frequency
+    int interval_count
+    text next_due_on
+  }
+  schedule_split {
+    int id PK
+    int schedule_id FK
+    int category_id FK
+    int transfer_account_id FK
+    text loan_part
+  }
+  loan {
+    int account_id PK
+    int payment_cents
+    int payment_count
+    text interest_rule
+  }
+  loan_rate {
+    int account_id PK
+    text effective_on PK
+    int annual_rate_e6
+  }
+  budget_group {
+    int id PK
+    text kind
+  }
+  budget_line {
+    int id PK
+    int group_id FK
+    int category_id FK
+    int amount_cents
+    text frequency
+  }
+  savings_goal {
+    int id PK
+    int target_cents
+    text target_on
+  }
+  schedule ||--|{ schedule_split : "split into"
+  schedule_split }o--o| loan : "principal to"
+  loan ||--o{ loan_rate : "rate history"
+  budget_group ||--o{ budget_line : contains
+```
+
+## 3. Tables
+
+### 3.1 Book, users and settings
+
+#### `book`
+
+One row: settings of this set of books.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | INTEGER PK | no | `CHECK (id = 1)` |
+| `uid` | TEXT | no | the book's identity across devices |
+| `name` | TEXT | no | |
+| `base_currency_code` | TEXT FK `currency` RESTRICT | no | reports and net worth convert to this |
+| `budget_start_month` | INTEGER | no | 1–12, default 1 |
+| `created_at_ms`, `updated_at_ms` | INTEGER | no | |
+
+#### `app_user`
+
+People who use this book. Credentials and OIDC configuration are not stored here (open question 4).
+Standalone mode has one row.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `subject` | TEXT UNIQUE | no | `local` in standalone; local account name or OIDC `sub` in server mode |
+| `display_name` | TEXT | no | |
+
+#### `user_setting`
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `user_id` | INTEGER PK, FK `app_user` CASCADE | no | |
+| `locale` | TEXT | no | BCP 47, e.g. `en-AU` |
+| `fy_start_month`, `fy_start_day` | INTEGER | no | financial-year start, e.g. 7 and 1 |
+| `first_day_of_week` | INTEGER | no | 1 = Monday … 7 = Sunday (ISO) |
+| `updated_at_ms` | INTEGER | no | |
+
+#### `currency`
+
+Reference data, seeded (section 7). Display names and symbols come from `Intl`, so are not stored.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `code` | TEXT NOT NULL PK | no | ISO 4217, `CHECK (length(code) = 3)` (explicit `NOT NULL`: SQLite allows NULL in a non-integer key otherwise) |
+| `minor_units` | INTEGER | no | 0–4; what `_cents` means for this currency |
+| `is_historic` | INTEGER | no | e.g. DEM; usable on old rows, hidden in pickers |
+| `is_enabled` | INTEGER | no | shown in the user's pickers |
+| `updated_at_ms` | INTEGER | no | |
+
+Natural key: ISO codes are stable and identical on every device, so no `uid`.
+
+#### `exchange_rate`
+
+Dated rates. A conversion on date D uses the latest rate with `as_of <= D`.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `from_code`, `to_code` | TEXT FK `currency` RESTRICT | no | `CHECK (from_code != to_code)` |
+| `as_of` | TEXT date | no | |
+| `rate_e12` | INTEGER | no | units of `to` per 1 unit of `from`, x 10^12, `> 0` |
+| `source` | TEXT enum | no | `manual`, `import`, `download` |
+
+Unique `(from_code, to_code, as_of)`. Index on the same columns serves the lookup.
+
+#### `import_run`
+
+One row per import (Money, later QIF/OFX). Lets the user see and undo what an import added.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `source` | TEXT enum | no | `mny`, `qif`, `ofx`, `csv`, `download` (all listed now; only `mny` used in v1) |
+| `source_version` | TEXT | yes | e.g. staging `schema_version` and `extractor_version` |
+| `started_at_ms`, `finished_at_ms` | INTEGER | no / yes | |
+| `status` | TEXT enum | no | `running`, `done`, `failed` |
+| `counts_json` | TEXT | yes | per-entity counts and counted exclusions; never data values |
+
+#### `deleted_row`
+
+Tombstones for sync and export. Written by an `AFTER DELETE` trigger on every user-data table.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `table_name` | TEXT | no | |
+| `row_key` | TEXT | no | the row's `uid`; for a link table without one, its key as a JSON array of the parent `uid`s and values, e.g. `["<txn uid>","<classification uid>"]` |
+| `deleted_at_ms` | INTEGER | no | |
+
+PK `(table_name, row_key)`, `WITHOUT ROWID`.
+
+### 3.2 Accounts
+
+#### `account_group`
+
+User-editable grouping for the account list, seeded per locale (Bank accounts, Credit cards…).
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `name` | TEXT UNIQUE NOCASE | no | |
+| `sort_order` | INTEGER | no | |
+
+#### `institution`
+
+Financial institutions ("held at").
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `name` | TEXT UNIQUE NOCASE | no | |
+| `website`, `phone`, `contact_name`, `notes` | TEXT | yes | |
+| `mny_id` | INTEGER UNIQUE | yes | Money `FI` handle (needs a staging addition, section 6.3) |
+
+Download settings (OFX URL, FID) are added with that feature.
+
+#### `account`
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `name` | TEXT UNIQUE NOCASE | no | |
+| `kind` | TEXT enum | no | `bank`, `credit_card`, `cash`, `asset`, `liability`, `loan`, `investment`. Fixed: behaviour depends on it |
+| `account_group_id` | FK `account_group` SET NULL | yes | null: shown under the kind's default group |
+| `institution_id` | FK `institution` SET NULL | yes | |
+| `currency_code` | FK `currency` RESTRICT | no | |
+| `opened_on` | TEXT date | no | |
+| `closed_on` | TEXT date | yes | `>= opened_on`; closed accounts keep history and drop out of pickers |
+| `related_account_id` | FK `account` SET NULL | yes | an investment account's linked cash account. `CHECK (related_account_id != id)` |
+| `is_value_only` | INTEGER | no | value kept by valuation adjustments (D5), for asset and investment accounts |
+| `is_favourite` | INTEGER | no | |
+| `include_in_forecast` | INTEGER | no | default 1 for bank, cash, credit card |
+| `sort_order` | INTEGER | no | |
+| `account_number` | TEXT | yes | as the institution shows it; later used to match downloads (open question 13) |
+| `credit_limit_cents` | INTEGER | yes | credit card, `>= 0` |
+| `minimum_payment_cents` | INTEGER | yes | credit card, `>= 0` |
+| `payment_due_day` | INTEGER | yes | 1–31 or -1 (last day) |
+| `annual_rate_e6` | INTEGER | yes | informational rate for bank or card accounts. Loans use `loan_rate` |
+| `loyalty_program_id` | FK `loyalty_program` SET NULL | yes | the program this card earns into |
+| `notes` | TEXT | yes | |
+| `mny_id` | INTEGER UNIQUE | yes | `hacct` |
+
+`CHECK`: `credit_limit_cents`, `minimum_payment_cents` and `payment_due_day` are null unless `kind = 'credit_card'`; `annual_rate_e6` is null for `loan` and `investment`; `is_value_only` is 0 unless `kind` is `asset` or `investment`.
+Last statement date is not stored: it is the latest `statement.statement_on` (D6). Balance is derived (section
+3.4 views). Indexes: `(kind)`, `(related_account_id)`.
+
+#### `loan`
+
+Terms of a `loan` account. The payment schedule (the schedule whose principal line transfers to this account) owns
+frequency and next date.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `account_id` | INTEGER PK, FK `account` CASCADE | no | `kind = 'loan'` (trigger) |
+| `original_principal_cents` | INTEGER | yes | `>= 0` |
+| `payment_cents` | INTEGER | yes | regular payment, unsigned |
+| `payment_count` | INTEGER | yes | payments in the term |
+| `balloon_cents` | INTEGER | yes | unsigned |
+| `interest_rule` | TEXT enum | no | `monthly_rate` (balance x rate / 12), `daily_365` (balance x rate x days / 365), `manual` (user enters the split). Rules from money-notes |
+| `interest_category_id` | FK `category` SET NULL | yes | |
+| `updated_at_ms` | INTEGER | no | |
+
+#### `loan_rate`
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `account_id` | FK `loan` CASCADE | no | |
+| `effective_on` | TEXT date | no | |
+| `annual_rate_e6` | INTEGER | no | `>= 0` |
+| `updated_at_ms` | INTEGER | no | |
+
+PK `(account_id, effective_on)`, `WITHOUT ROWID`. The rate for a payment is the latest with
+`effective_on <= due date`.
+
+### 3.3 Payees, categories, classifications
+
+#### `payee`
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `name` | TEXT NOCASE | no | display name. Not unique: Money allows duplicates |
+| `is_hidden` | INTEGER | no | |
+| `default_category_id` | FK `category` SET NULL | yes | used to pre-fill new transactions |
+| `notes` | TEXT | yes | |
+| `mny_id` | INTEGER UNIQUE | yes | `hpay` |
+
+Index: `(name)`.
+
+#### `payee_alias`
+
+Other names a payee goes by, for matching downloaded and imported text. The display name always matches exactly
+and needs no alias row.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `payee_id` | FK `payee` CASCADE | no | |
+| `match_type` | TEXT enum | no | `exact`, `starts_with`, `contains`, `ends_with`, `regex` |
+| `pattern` | TEXT NOCASE | no | |
+| `priority` | INTEGER | no | lower wins; ties broken by longer pattern |
+
+Unique `(match_type, pattern)`. Index: `(payee_id)`.
+
+#### `category`
+
+Up to three levels. Income or expense is a column, not a top-level row (D4).
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `parent_id` | FK `category` RESTRICT | yes | null: top level |
+| `depth` | INTEGER | no | 0, 1 or 2; trigger: parent's depth + 1 |
+| `kind` | TEXT `category_kind` | no | trigger: same as parent |
+| `name` | TEXT NOCASE | no | leaf name only |
+| `expense_type` | TEXT enum | yes | `necessary`, `discretionary`; expense only |
+| `is_tax_related` | INTEGER | no | default for splits |
+| `is_hidden` | INTEGER | no | kept for old transactions, hidden in pickers |
+| `role` | TEXT UNIQUE | yes | system meaning, e.g. `investment_dividend`, `investment_interest`, `loan_interest`. Lets code find a category whatever its name or language |
+| `sort_order` | INTEGER | yes | null: alphabetical |
+| `mny_id` | INTEGER UNIQUE | yes | `hcat` |
+
+Unique `(parent_id, name)` (with a partial unique index for `parent_id IS NULL`). Index: `(parent_id)`.
+
+#### `classification`
+
+A tagging dimension beside the category (Money's Classification 1 and 2). Any number.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `name` | TEXT UNIQUE NOCASE | no | |
+| `sort_order` | INTEGER | no | |
+| `mny_slot` | INTEGER | yes | 1 or 2: Money's slot, for import |
+| `mny_id` | INTEGER UNIQUE | yes | `CT.hct` |
+
+#### `classification_value`
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `classification_id` | FK `classification` RESTRICT | no | |
+| `parent_id` | FK `classification_value` RESTRICT | yes | sub-values (open question 14) |
+| `name` | TEXT NOCASE | no | |
+| `is_hidden` | INTEGER | no | |
+| `mny_id` | INTEGER UNIQUE | yes | `hcat` of the value |
+
+Unique `(classification_id, parent_id, name)`, plus a partial unique index on `(classification_id, name) WHERE parent_id IS NULL` (SQLite treats NULL parents as distinct); unique `(id, classification_id)` (target of the composite keys
+below).
+
+#### `txn_classification`, `split_classification`
+
+At most one value per classification on a transaction, and on a split. A split's value overrides the transaction's
+for that classification.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `txn_id` (or `split_id`) | FK CASCADE | no | |
+| `classification_id` | INTEGER | no | |
+| `value_id` | INTEGER | no | FK `(value_id, classification_id)` → `classification_value (id, classification_id)` RESTRICT, so a value cannot be used under another classification |
+| `updated_at_ms` | INTEGER | no | |
+
+PK `(txn_id, classification_id)` / `(split_id, classification_id)`, `WITHOUT ROWID`. Index: `(value_id)`.
+
+### 3.4 Transactions
+
+#### `txn`
+
+The header of every register row, cash or investment, in one account.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `account_id` | FK `account` RESTRICT | no | |
+| `posted_on` | TEXT date | no | |
+| `kind` | TEXT enum | no | `standard`, `opening` (D8), `valuation` (D5), `investment` (D3) |
+| `number` | TEXT NOCASE | yes | cheque or reference number |
+| `payee_id` | FK `payee` RESTRICT | yes | deleting a payee in use means merging it into another |
+| `memo` | TEXT | yes | |
+| `amount_cents` | INTEGER | no | cash effect on this account, signed. 0 for an investment activity whose cash is elsewhere |
+| `cleared_state` | TEXT enum | no | `uncleared`, `cleared`, `reconciled` |
+| `statement_id` | FK `statement` SET NULL | yes | set ⇒ `cleared_state != 'uncleared'` |
+| `is_void` | INTEGER | no | kept and shown, counts nowhere |
+| `schedule_id` | FK `schedule` SET NULL | yes | entered from this schedule |
+| `schedule_occurrence_on` | TEXT date | yes | the occurrence it paid; set with `schedule_id` |
+| `external_id` | TEXT | yes | institution's id (OFX FITID) for later downloads; unique per account |
+| `import_run_id` | FK `import_run` SET NULL | yes | |
+| `mny_id` | INTEGER UNIQUE | yes | `htrn` |
+
+Indexes: `(account_id, posted_on, id)` (register, balances), `(payee_id)`, `(statement_id)`, `(schedule_id,
+schedule_occurrence_on)`, unique `(account_id, external_id) WHERE external_id IS NOT NULL`, unique `(account_id)
+WHERE kind = 'opening'`.
+
+Rules (checked by the data layer and by `v_chk_*` views):
+- A non-void `txn` with `kind` `standard`, `opening` or `valuation` has at least one split, and its splits sum to
+  `amount_cents`. An `investment` txn has splits only if its cash moves within the same account.
+- Running balance of an account = sum of non-void `amount_cents` in `(posted_on, id)` order. The importer inserts in Money id order so same-day rows keep Money's order.
+
+#### `txn_split`
+
+A line of a transaction. Each line is exactly one of: a category (or uncategorised), one side of a transfer, or the
+cash leg of an investment activity.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `txn_id` | FK `txn` CASCADE | no | |
+| `line_no` | INTEGER | no | 0, 1, 2… display order; unique per `txn_id` |
+| `amount_cents` | INTEGER | no | signed as the transaction |
+| `category_id` | FK `category` RESTRICT | yes | null and no other link: uncategorised |
+| `transfer_split_id` | FK `txn_split` SET NULL, `DEFERRABLE INITIALLY DEFERRED`, UNIQUE | yes | the other side of a transfer (D1) |
+| `investment_txn_id` | FK `investment_txn` RESTRICT, UNIQUE | yes | this line is the cash for that investment activity (D3) |
+| `memo` | TEXT | yes | |
+| `is_tax_related` | INTEGER | yes | null: the category's flag |
+| `expense_type` | TEXT enum | yes | null: the category's |
+
+`CHECK`: at most one of `category_id`, `transfer_split_id`, `investment_txn_id` is set; `transfer_split_id != id`.
+Indexes: unique `(txn_id, line_no)`, `(category_id)`.
+
+#### `statement`
+
+A reconciliation against one bank or card statement.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `account_id` | FK `account` CASCADE | no | |
+| `statement_on` | TEXT date | no | statement ending date |
+| `opening_balance_cents` | INTEGER | no | as printed on the statement |
+| `closing_balance_cents` | INTEGER | no | as printed |
+| `status` | TEXT enum | no | `open` (in progress), `done` |
+| `finished_at_ms` | INTEGER | yes | |
+| `adjustment_txn_id` | FK `txn` SET NULL | yes | balancing adjustment, if the user accepted one |
+| `notes` | TEXT | yes | |
+
+Unique `(account_id, statement_on)`; unique `(account_id) WHERE status = 'open'`.
+
+#### Views (derived, not tables)
+
+| View | Gives |
+|---|---|
+| `v_account_balance` | balance per account (sum of non-void `amount_cents`), plus cleared and reconciled balances |
+| `v_register` | rows with running balance per account |
+| `v_split_effective` | each split with its effective category, tax flag, expense type and classifications |
+| `v_holding` | quantity per account and security from `investment_txn` (section 3.5) |
+| `v_holding_value`, `v_account_value` | as staging: holdings at latest price; investment account value includes its related cash account |
+| `v_chk_*` | must return no rows: split totals; transfer pairs (opposite signs; equal size when the currencies match); every `investment` txn has exactly one `investment_txn` and no other kind has one; investment cash legs (sign matches the activity); statement links; category depth and kind; lot disposals not exceeding their lot |
+
+### 3.5 Investments
+
+#### `security`
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `name` | TEXT NOCASE | no | |
+| `symbol` | TEXT NOCASE | yes | |
+| `exchange` | TEXT | yes | for later price downloads |
+| `kind` | TEXT enum | no | `share`, `etf`, `managed_fund`, `term_deposit`, `bond`, `option`, `index`, `cash`, `super`, `other` (staging's list) |
+| `currency_code` | FK `currency` RESTRICT | no | currency of its prices |
+| `is_hidden` | INTEGER | no | |
+| `is_closed` | INTEGER | no | no longer held or traded |
+| `is_tax_exempt` | INTEGER | no | |
+| `maturity_on` | TEXT date | yes | |
+| `notes` | TEXT | yes | |
+| `mny_id` | INTEGER UNIQUE | yes | `hsec` |
+
+#### `security_price`
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `security_id` | FK `security` CASCADE | no | |
+| `as_of` | TEXT date | no | |
+| `price_micros` | INTEGER | no | `>= 0` |
+| `source` | TEXT enum | no | `manual`, `import`, `transaction`, `download` |
+| `updated_at_ms` | INTEGER | no | |
+
+PK `(security_id, as_of)`, `WITHOUT ROWID`.
+
+#### `security_split`
+
+Stock splits and consolidations (open question 10).
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `security_id` | FK `security` CASCADE | no | |
+| `effective_on` | TEXT date | no | |
+| `new_units`, `old_units` | INTEGER | no | `> 0`; 2-for-1 is 2 and 1 |
+
+#### `investment_txn`
+
+Detail of a `txn` with `kind = 'investment'`, one to one.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `txn_id` | INTEGER PK, FK `txn` CASCADE | no | the header: account, date, payee, memo, void, cleared state |
+| `security_id` | FK `security` RESTRICT | yes | null only for cash-only activities without a security |
+| `activity` | TEXT enum | no | the 23 Money activities (table below) |
+| `quantity_e6` | INTEGER | yes | unsigned; the activity gives the direction |
+| `price_micros` | INTEGER | yes | |
+| `total_cents` | INTEGER | no | Money's amount for the activity, unsigned as stored |
+| `commission_cents` | INTEGER | yes | |
+| `accrued_interest_cents` | INTEGER | yes | Money's `amtInt` |
+| `category_id` | FK `category` RESTRICT | yes | income or expense category for income/expense activities; null: the default `role` category for the activity |
+| `transfer_txn_id` | FK `investment_txn` SET NULL, deferred, UNIQUE | yes | the other side of a transfer between investment accounts |
+| `lot_method` | TEXT enum | yes | `fifo`, `lifo`, `specific`, `average`; null: the account's default (FIFO). Money's `lott` mapping unverified |
+| `updated_at_ms` | INTEGER | no | |
+
+Index: `(security_id)`. The cash leg is the split that points here (`txn_split.investment_txn_id`).
+
+Activities (effect on the holding; cash leg; income category role):
+
+| `activity` | Money `act` | Shares | Cash leg | Default category role |
+|---|---|---|---|---|
+| `buy` | 1 | add | out | — |
+| `sell` | 2 | remove | in | — (gain computed from lots) |
+| `dividend` | 3 | — | in | `investment_dividend` |
+| `interest` | 4 | — | in | `investment_interest` |
+| `other_income` | 6 | — | in | `investment_other_income` |
+| `other_expense` | 7 | — | out | `investment_other_expense` |
+| `return_of_capital` | 8 | — (lowers cost) | in | — |
+| `reinvest_dividend` | 9 | add | none | `investment_dividend` |
+| `reinvest_interest` | 10 | add | none | `investment_interest` |
+| `add_shares` | 12 | add | none | — |
+| `remove_shares` | 13 | remove | none | — |
+| `short_sell` | 21 | short (lowers net) | in | — |
+| `cover_short` | 22 | short (raises net) | out | — |
+| `cap_gain_untaxed` | 24 | — | in | `investment_cap_gain` |
+| `cap_gain_tapered` | 25 | — | in | `investment_cap_gain` |
+| `cap_gain_taxed` | 26 | — | in | `investment_cap_gain` |
+| `reinvest_cap_gain_untaxed` | 27 | add | none | `investment_cap_gain` |
+| `reinvest_cap_gain_tapered` | 28 | add | none | `investment_cap_gain` |
+| `reinvest_cap_gain_taxed` | 29 | add | none | `investment_cap_gain` |
+| `transfer_in` | 32 | add | none | — |
+| `transfer_out` | 33 | remove | none | — |
+| `transfer_in_short` | 34 | short (lowers) | none | — |
+| `transfer_out_short` | 35 | short (raises) | none | — |
+
+The effect table lives in code (an enum), not in the database. Holdings are derived (`v_holding`), not stored.
+
+#### `investment_lot`, `lot_disposal`
+
+Tax lots. A lot opens on an add activity; disposals close all or part of it.
+
+`investment_lot`: std; `account_id` FK `account` RESTRICT; `security_id` FK `security` RESTRICT; `open_txn_id` FK
+`investment_txn` RESTRICT (null for lots Money kept without an opening transaction); `opened_on` date;
+`quantity_e6` (> 0); `cost_cents` (null: from the opening transaction); `mny_id` (`hlot`). Index `(account_id,
+security_id)`.
+
+`lot_disposal`: std; `lot_id` FK `investment_lot` CASCADE; `close_txn_id` FK `investment_txn` RESTRICT (nullable:
+a Money lot whose closing transaction cannot be found); `closed_on` date; `quantity_e6` (> 0). The sum of
+disposals per lot must not exceed the lot's quantity: a `CHECK` cannot say that, so `v_chk_lots` checks it and the
+data layer enforces it. Index `(lot_id)`, `(close_txn_id)`.
+
+### 3.6 Schedules
+
+#### `schedule`
+
+Scheduled bills, deposits and transfers (Money's frequency rules).
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `account_id` | FK `account` CASCADE | yes | null: a reminder with no pay-from account (Money allows it) |
+| `payee_id` | FK `payee` SET NULL | yes | |
+| `memo`, `number` | TEXT | yes | |
+| `amount_cents` | INTEGER | no | next payment, signed for `account_id` |
+| `amount_method` | TEXT enum | no | `fixed`, `average` (of the last `estimate_count` payments), `card_spending` (Money's planner spending), `loan` (worked out from `loan`) |
+| `estimate_count` | INTEGER | yes | for `average` |
+| `frequency` | TEXT enum | no | |
+| `interval_count` | INTEGER | no | `>= 1` |
+| `month_day`, `month_day_2` | INTEGER | yes | 1–31 or -1 (last day); `month_day_2` for `semi_monthly` |
+| `start_on` | TEXT date | no | |
+| `next_due_on` | TEXT date | yes | next unpaid occurrence, stored (Money lets users skip and move it). Null once ended |
+| `end_on` | TEXT date | yes | |
+| `max_occurrences` | INTEGER | yes | |
+| `occurrences_done` | INTEGER | no | |
+| `auto_enter` | INTEGER | no | |
+| `is_active` | INTEGER | no | 0: ended or abandoned; kept for history |
+| `mny_id` | INTEGER UNIQUE | yes | `hbill` of the head row |
+
+Index: `(is_active, next_due_on)` (forecast, bill list).
+
+#### `schedule_split`
+
+Same shape as `txn_split`, but a transfer line names the account (the other side does not exist yet).
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `schedule_id` | FK `schedule` CASCADE | no | |
+| `line_no` | INTEGER | no | unique per schedule |
+| `amount_cents` | INTEGER | no | for the next due occurrence |
+| `category_id` | FK `category` SET NULL | yes | |
+| `transfer_account_id` | FK `account` RESTRICT | yes | `CHECK` not both with `category_id` |
+| `loan_part` | TEXT enum | yes | `principal`, `interest`, `extra`: recomputed for each occurrence from `loan` |
+| `memo` | TEXT | yes | |
+
+#### `schedule_exception`
+
+One changed occurrence (moved, different amount, or skipped) without changing the series.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `schedule_id` | FK `schedule` CASCADE | no | |
+| `occurrence_on` | TEXT date | no | the date the rule gives |
+| `action` | TEXT enum | no | `skip`, `change` |
+| `moved_to_on` | TEXT date | yes | |
+| `amount_cents` | INTEGER | yes | |
+| `updated_at_ms` | INTEGER | no | |
+
+PK `(schedule_id, occurrence_on)`, `WITHOUT ROWID`.
+
+The cash-flow forecast is computed (balances + schedule occurrences + exceptions, for accounts with
+`include_in_forecast`); it is not stored.
+
+### 3.7 Budget
+
+One monthly budget per book, Essential style: lines per category, any frequency, shown as a monthly figure.
+
+#### `budget_group`
+
+std; `kind` enum `income`, `expense`, `debt`, `transfer_in`, `transfer_out`; `name` TEXT NOCASE; `sort_order`;
+`mny_id` (`hbgtbkt`).
+
+#### `budget_line`
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| std | | | |
+| `group_id` | FK `budget_group` SET NULL | yes | null: shown under "Other" (Money allows lines without a group) |
+| `category_id` | FK `category` RESTRICT | yes | null: a named line with no category |
+| `name` | TEXT | yes | `CHECK (category_id IS NOT NULL OR name IS NOT NULL)` |
+| `amount_cents` | INTEGER | yes | per period; income positive, spending negative. `CHECK (is_custom = 1 OR amount_cents IS NOT NULL)` |
+| `frequency` | TEXT `frequency` | yes | null only when `is_custom = 1` |
+| `interval_count` | INTEGER | yes | `>= 1`; null only when `is_custom = 1` |
+| `starts_on` | TEXT date | yes | |
+| `is_custom` | INTEGER | no | 1: amounts by month in `budget_line_month`; `amount_cents` ignored |
+| `alert_cents` | INTEGER | yes | |
+| `mny_id` | INTEGER UNIQUE | yes | `hbgtitm` |
+
+Not unique per category: Money's Advanced budget can hold more than one line for a category. The monthly figure is computed with Money's rule (365.25-day
+year, half-up), not stored.
+
+#### `budget_line_month`
+
+`line_id` FK `budget_line` CASCADE; `month` 1–12 (calendar month); `amount_cents`; `updated_at_ms`. PK
+`(line_id, month)`.
+
+#### `savings_goal`
+
+std; `name` TEXT no null; `target_cents` (> 0, nullable: Money allows a goal with no amount); `target_on` date (nullable); `account_id` FK `account` SET NULL
+(nullable: where the money is saved); `notes`; `mny_id` (`hsavgoal`).
+
+### 3.8 Loyalty programs
+
+#### `loyalty_program`
+
+std; `name` TEXT UNIQUE NOCASE; `member_number` TEXT (nullable; entered by the user, not imported); `unit` enum
+`points`, `miles`, `other`; `expiry_months` INTEGER (nullable: no expiry); `website`, `notes`; `is_closed`;
+`mny_id` (`hpgm`).
+
+#### `loyalty_program_payee`
+
+Earn rate at a payee: std; `program_id` FK CASCADE; `payee_id` FK CASCADE; `units_e6` per `spend_cents` (both
+`> 0`); `notes`. Unique `(program_id, payee_id)`.
+
+#### `loyalty_award`
+
+std; `program_id` FK CASCADE; `account_id` FK SET NULL; `txn_id` FK `txn` SET NULL (the purchase that earned it);
+`awarded_on` date; `units_e6` (signed: negative for redemptions); `expires_on` date; `is_expiry_entered`; `memo`;
+`mny_id` (`hawd`). Index `(program_id, awarded_on)`.
+
+## 4. Decisions
+
+### D1. Transfers
+
+| Option | For | Against |
+|---|---|---|
+| A. One row with from and to accounts (MoneyRedux) | One row per transfer | Each side needs its own cleared state, statement, date and amount (different currencies); every register and balance query needs `OR to_account_id = ?`; a transfer from a split line does not fit |
+| B. Two `txn` rows linked header to header (staging) | Each account owns its row | Split-line transfers need a second mechanism (staging's `split_transfer`) |
+| **C. Two `txn` rows linked at the split line** | One mechanism for plain and split transfers; each side reconciles on its own; different amounts allowed across currencies | Mutual pointer must be kept consistent |
+
+**Recommendation: C.** Each side is a `txn` in its own account; the linking split lines point at each other through
+`txn_split.transfer_split_id` (unique, deferred foreign key, so both rows insert in one transaction). A plain
+transfer is two one-line transactions. A transfer from a split line is one line of a split transaction pointing at a
+one-line transaction in the other account. `v_chk_transfers` checks the pair: different accounts, opposite signs,
+equal size when both accounts have the same currency. Tested on SQLite 3.53: the deferred self-reference and the
+`UNIQUE` work as intended.
+
+### D2. Splits and single-category transactions
+
+| Option | For | Against |
+|---|---|---|
+| A. Category on `txn`; split rows only when split | Fewer rows | Two places to read a category; every report unions both |
+| **B. Every transaction has at least one split (staging's rule)** | One place for category, tax flag, classifications, transfers; reports read splits only | One extra row per transaction |
+
+**Recommendation: B**, with `txn.amount_cents` kept on the header as well. The header amount makes balances and the
+register cheap; splits must sum to it (data layer and `v_chk_split_totals`).
+
+### D3. Investment transactions
+
+| Option | For | Against |
+|---|---|---|
+| A. Separate table, not a `txn` (staging) | Clean separation | Investment register is a union of two tables; reconciliation, classifications, attachments, sync need two code paths |
+| B. Columns on `txn` | One table | Many nullable columns on the hottest table |
+| **C. `txn` header + one-to-one `investment_txn` detail; cash leg is a `txn_split` pointing at it** | One register, one header for date, payee, memo, void, cleared state, statement, attachments; cash can be in the linked cash account or in the investment account itself | Reports must treat cash-leg splits as investment cash, not uncategorised (handled in `v_split_effective`) |
+
+**Recommendation: C.** An investment activity is a `txn` (`kind = 'investment'`) in the investment account with an
+`investment_txn` row. Its `amount_cents` is the cash effect on that account: 0 when the cash moves in the linked
+cash account, as Money does. The cash movement is a split, usually on a `txn` in the linked cash account, whose
+`investment_txn_id` names the activity. Activities with no cash (reinvest, add shares, transfers of shares) have no
+cash leg. Transfers of shares between investment accounts pair two `investment_txn` rows through `transfer_txn_id`.
+Income activities report under `investment_txn.category_id`, or the default role category.
+
+### D4. Categories and classifications
+
+| Option | For | Against |
+|---|---|---|
+| **Categories: adjacency list with `depth` 0–2 and `kind` per row** | Simple, small trees, recursive CTEs are enough; triggers enforce depth and kind | Path queries need a CTE |
+| Categories: closure table or materialised path | Fast subtree queries | More to maintain on move and rename, for trees of a few hundred rows |
+| Income/expense as top-level rows (MoneyRedux, Money) | As Money stores it | Wastes a level: Money's grouping rows become `kind`, so users get three real levels |
+| Classifications: two fixed columns (MoneyRedux) | As Money | Fixed at two; the columns point at the category table |
+| **Classifications: dimensions and values, link tables at transaction and split level** | Any number; a value cannot cross dimensions (composite key); lossless from Money's two slots | Two small link tables |
+
+**Recommendation:** adjacency list with `depth` and `kind`; classifications as `classification` /
+`classification_value` with `txn_classification` and `split_classification`. The split's value wins over the
+transaction's.
+
+### D5. Value-only accounts
+
+Valuation adjustments are `txn` rows with `kind = 'valuation'` and one uncategorised split. They change the balance
+but are left out of income and expense reports (they appear as a change in value in net worth). `account.is_value_only`
+switches the account's register to value updates. Alternative considered: a separate valuation table; rejected
+because it would split the balance across two tables.
+
+### D6. Schedules
+
+| Topic | Recommendation | Alternative considered |
+|---|---|---|
+| Recurrence | `frequency` + `interval_count` + `month_day`/`month_day_2`, as staging. Covers every Money frequency staging accepts | RFC 5545 RRULE text: more general, but harder to validate and to query |
+| Next due | Stored `next_due_on`, advanced when an occurrence is entered or skipped | Always derived from `start_on` and `occurrences_done`: cannot represent Money's moved dates (money-notes: segment rule) |
+| One-off changes | `schedule_exception` | Editing the series (loses the rule) |
+| Estimated amounts | `amount_method` + `estimate_count`; `amount_cents` holds the current figure | Recompute only: the forecast needs a stored figure |
+| Loan payment split | `schedule_split.loan_part`; principal and interest recomputed for each occurrence from `loan` and `loan_rate` with `interest_rule` | Store every future split: wrong as soon as a payment or rate changes |
+| Link to entered rows | `txn.schedule_id` + `schedule_occurrence_on` | — |
+
+### D7. Row history, sync and undo
+
+| Topic | Recommendation | Why |
+|---|---|---|
+| Identity | `id` INTEGER rowid for joins + `uid` UUIDv7 TEXT, made by the app | Compact keys and simple jOOQ `Long`s locally; a stable, collision-free identity for sync, export and undo. Sync translates `uid` to `id` at the edge |
+| Times | `created_at_ms`, `updated_at_ms`, set by `AFTER INSERT` / `AFTER UPDATE` triggers (guarded so the trigger's own update does not loop) | Every write path, the importer included, gets them; not money, so the float in `unixepoch('subsec')` is cast to an integer at once |
+| Delete | Hard delete + `deleted_row` tombstone by trigger | No `WHERE deleted_at IS NULL` in every query; sync still sees deletes. Hidden and closed are explicit states |
+| Undo (later) | A `change_log` table (before and after images as JSON, grouped per user action) filled by triggers, added by a later migration | Needs nothing from the v1 tables beyond `uid`; adding it rewrites nothing |
+| Sync (later) | Pull and push by `updated_at_ms` and tombstones, conflict per row by `uid`; the change log can replace timestamps then | Clock skew makes timestamps a weak cursor; the change log's sequence fixes that when sync is built |
+
+### D8. Opening balances
+
+| Option | For | Against |
+|---|---|---|
+| A. `account.opening_balance_cents` (staging, MoneyRedux) | Simple | Balance = column + transactions everywhere; no date, no cleared state, invisible in the register; partial-history imports (QIF, OFX) need it per import |
+| **B. One `txn` with `kind = 'opening'` per account** | Balances are one sum; dated; reconcilable; shown in the register | One row per account; must be unique (partial unique index) |
+
+**Recommendation: B**, dated `opened_on`, `cleared_state = 'reconciled'`, one uncategorised split. An account with
+an opening balance of 0 gets no opening row.
+
+### D9. Exchange rates
+
+Rates are `rate_e12` (x 10^12, units of `to` per 1 of `from`), dated, history kept. Micros are too coarse for small
+rates (IDR to AUD is about 0.0001: six decimals keep one significant figure); 10^12 keeps 8 or more and still fits
+64 bits for rates up to about 9,000,000. A transfer between accounts in different currencies stores both amounts;
+its rate is implied and not stored.
+
+### D10. Keys and import references
+
+App rows get their own keys. Money handles go only into `mny_id` columns (unique, nullable), used to re-run or
+verify an import and never joined on by app code. Other importers add their own columns or use `external_id`
+(transactions) when they come.
+
+## 5. MoneyRedux review
+
+| Feature | Verdict | Why |
+|---|---|---|
+| Payee aliases (`PayeeName`, match types, one default) | **Change** | Kept: several names per payee and the five match types. The display name moves to `payee.name`, so "exactly one default" needs no trigger. Added `priority`; aliases are unique per match type and pattern, not globally (MoneyRedux made every name globally unique) |
+| Per-split tax flag, expense type, notes | **Change** | Kept on the split, but as nullable overrides of the category's values, so changing a category's tax flag updates its transactions. Split notes are the split `memo` |
+| Classifications on transactions and splits | **Change** | Kept at both levels; any number of dimensions instead of two fixed columns pointing at the category table |
+| Account groups | **Keep** | `account_group`, seeded and localisable |
+| Financial institutions (held at) | **Keep** | `institution`; download settings added later |
+| Favourite accounts | **Keep** | `account.is_favourite` |
+| Credit limit, minimum payment, payment due day | **Keep** | As integer cents and a day (−1 for last day added) |
+| Last statement date | **Change** | Derived from `statement`, which v1 adds; a stored copy would drift |
+| Account interest rate (`DOUBLE`) | **Change** | `annual_rate_e6`; loans get dated `loan_rate` history |
+| Loyalty programs linked to accounts and payees | **Keep** | `loyalty_program`, `account.loyalty_program_id`, `loyalty_program_payee` (earn rate as scaled integers), `loyalty_award` |
+| Currency table with base currency | **Change** | ISO code as key, `minor_units`; prefix, suffix and separators dropped (`Intl` formats by locale); base currency on `book` rather than an `IsBaseCurrency` flag and trigger |
+| Exchange rates (one per pair, `DOUBLE`) | **Change** | Dated history, `rate_e12` integer |
+| Seed data separate from schema (`Values`, per culture) | **Keep** | Seed files per locale, loaded by the app when a book is created, never by migrations (section 7) |
+| Sync keys and last-updated by triggers | **Change** | `uid` made by the app (UUIDv7, sortable) instead of a v4 built in SQL; timestamps in epoch ms instead of .NET ticks; triggers still maintain them; MoneyRedux's "cannot change" guards dropped (the data layer owns these columns) |
+| `AccountTransaction.ToAccountID` transfers | **Drop** | Replaced by split-level transfer pairs (D1) |
+| Fixed two `Classification` columns | **Drop** | D4 |
+| `AccountType` rows with headings | **Drop** | Kinds are a fixed enum; headings are i18n keys |
+| `InvestmentTransactionType` / `InvestmentType` rows | **Change** | Enums in code with i18n labels; the activity list grows to Money's 23 |
+| `ExpenseType` with `Income`, `Investments`, `Taxes`, `Ignored` | **Change** | Only `necessary` and `discretionary` remain (Money's meaning); income is the category's `kind`; tax is the tax flag |
+| `DECIMAL`/`DOUBLE` amounts | **Drop** | Integer cents, `_e6`, `_micros` |
+| `IsUserModifiable` on categories | **Change** | `role` marks the categories code needs; those cannot be deleted, but can be renamed |
+
+## 6. Staging to app mapping
+
+Staging version 5. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
+"Counted" means the import logs a count by reason, as the extractor does.
+
+### 6.1 Entity by entity
+
+| Staging | App | Notes |
+|---|---|---|
+| `meta` | `import_run.source_version`, `counts_json` | refuse an unknown `schema_version` |
+| `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id` as is; `currency_code` = the book's base currency (open question 5) |
+| `account.opening_balance_cents` | `txn` `kind = 'opening'` + one split | skipped when 0 |
+| `loan` | `loan` + `loan_rate` | one `loan_rate` effective `opened_on`; `interest_rule` from the payment schedule's frequency: monthly x 1 → `monthly_rate`, weekly x n → `daily_365`, else `manual` |
+| `category` | `category` | `depth` = the staging row's level (0 for no parent); `kind` as staged. A staging category row whose id is also a `classification_value` id is skipped and counted (money-notes says staging may still carry Money's classification headers as childless top-level categories) |
+| `payee` | `payee` | no aliases from Money (Money has none) |
+| `txn` | `txn` `kind = 'standard'` | `cleared_state`, `is_void`, `number`, `memo`, `payee_id` as is; inserted in staging `id` order |
+| `txn.transfer_txn_id` | a synthesised one-line uncategorised split on each side (staging gives transfers no splits), the two lines linked by `transfer_split_id` | each synthesised split is counted |
+| `txn_split` | `txn_split` | `split_no` → `line_no`; `memo` as is |
+| `split_transfer` | `txn_split.transfer_split_id` pair: the split line ↔ a synthesised one-line split on `transfer_txn_id` | |
+| `classification` | `classification` | `mny_slot` from `src_fld` (unverified: check on import) |
+| `classification_value` | `classification_value` | null `classification_id`: the classification of the one slot it is used in. Used in both slots, or in none: stop and report counts (no rule yet). A slot whose `src_fld` is -1 or unknown: stop |
+| `txn_classification` | `txn_classification` | `slot` → the classification with that `mny_slot` |
+| `txn_split_classification` | `split_classification` | as above |
+| `investment_txn` | `txn` `kind = 'investment'`, `amount_cents` 0, no splits + `investment_txn` | header: `account_id`, `posted_on`, `payee_id`, `memo`, `is_void` as is, `cleared_state` `uncleared`. Detail: `src_security_id` → `security_id`; `src_act` → `activity` (table in 3.5); `amount_cents` → `total_cents`; `quantity_e6`, `price_micros`, `commission_cents` as is; `interest_cents` → `accrued_interest_cents`; `src_lot_type` → `lot_method` once its codes are known, else null and counted. An unknown `src_act` stops the import |
+| `investment_txn.transfer_txn_id` | `txn_split.investment_txn_id` on the cash txn's split | that cash `txn` must have exactly one uncategorised split; otherwise counted and stopped |
+| `investment_txn.transfer_investment_id` | `investment_txn.transfer_txn_id` | |
+| `security` | `security` | `is_hidden`, `is_closed` as is; `kind` stays `other` until staging maps `SEC.sct`; currency = base |
+| `security_price` | `security_price` | `source` `list` → `import`, `transaction` → `transaction` |
+| `holding` | not stored | used as an import check: `v_holding` must equal it |
+| `investment_lot` | `investment_lot` (+ `lot_disposal` when `src_close_htrn` is set) | unverified mapping of Money's lot chains (open question 9) |
+| `schedule` | `schedule` | `amount_method` `loan` for monthly x 1 and weekly x n loan payments (staging computed their split), else `fixed` (open question 6); dates, counts, `auto_enter`, `is_active` as is |
+| `schedule.transfer_account_id` | `schedule_split.transfer_account_id` on the uncategorised line; if the schedule has no uncategorised line, a synthesised one carrying the whole amount (counted) | for a loan payment, the transfer line gets `loan_part = 'principal'` and the line in the loan's interest category `interest` |
+| `schedule_split` | `schedule_split` | |
+| `budget` (live row) | `book.budget_start_month` from `starts_on` | `mode`, `frequency`, `ends_on` and `src_*` dropped and counted. Leftover (not live) budgets, with their groups and items, are counted and dropped: they hold nothing a user sees |
+| `budget_group` | `budget_group` | live budget's groups only; `other` kind: stop and report |
+| `budget_item` | `budget_line` | live budget's items only; `monthly_cents` not stored: used as a check against the computed figure; `linked_item_id`, `src_*` dropped and counted |
+| `budget_item_month` | `budget_line_month` | |
+| `savings_goal` | `savings_goal` | null `name` gets a stand-in, counted; null `amount_cents` stops (target required) |
+| `loyalty_program` | `loyalty_program` | `memo` → `notes`, `url` → `website`, `is_closed` as is. `unit` from `src_unit`: unknown code → `other`, counted. `expiry_months` = `src_period_expire` rounded half-up when it is a whole number of months, else null and counted (unit of the REAL unverified) |
+| `loyalty_award` | `loyalty_award` | `expire_entered` → `is_expiry_entered`; `txn_id` null (not in staging); `src_type` counted |
+| `v_chk_*` | app `v_chk_*` | re-run after import; any row fails the import |
+
+### 6.2 Checks after import
+
+Every account's balance equals staging's `v_account_balance`; every investment account's value equals
+`v_account_value`; `v_holding` equals `holding`; schedule totals and split totals pass. Counts reconcile with
+staging, by reason.
+
+### 6.3 What staging does not carry (and what is lost)
+
+Nothing staging holds is lost. These v1 fields have no source in staging; each needs a staging addition (raw
+archive has the data) or stays empty:
+
+| App field | Money source (raw archive) | Without it |
+|---|---|---|
+| `account.currency_code`, `security.currency_code`, `exchange_rate` | `CRNC`, `CRNC_EXCHG`, `ACCT`/`SEC` currency | every account in the base currency |
+| `institution`, `account.institution_id` | `FI`, `ACCT` | empty |
+| `account.is_favourite`, credit limit, account number, notes | `ACCT` | empty |
+| `category.is_tax_related`, `expense_type`, `is_hidden` | `CAT.fTax`, `lType`, `fHidden` | not tax-related, no expense type, hidden categories shown |
+| `txn.schedule_id`, `schedule_occurrence_on` | `TRN.hbillHead` | entered bills not linked to their schedule |
+| `schedule.amount_method`, `estimate_count` | `BILL.cEstInst`, `TRN.fCCPmt` | treated as fixed amounts |
+| `schedule_exception` | per-occurrence `BILL` rows | none (Money's next date is still right) |
+| `investment_txn.category_id`, classifications on investment rows | `TRN` | default role categories |
+| `security.kind` | `SEC.sct` | `other` |
+| `security_split` | Money's split records (table not yet identified) | holdings still right (staging nets them); split history absent |
+| `loyalty_award.txn_id`, `member_number` | `AWD`, `PGM` | empty (member numbers deliberately not staged) |
+| `statement` | — | none: Money keeps no statement history; reconciled flags are kept |
+
+## 7. Seed data
+
+Loaded by the app when it creates a new book, not by Flyway, so migrations stay data-free and seed files can be
+localised. A Money import creates the book with currencies, account groups and budget groups only; categories come
+from Money, plus any `role` categories it lacks.
+
+| File | Localised | Contents |
+|---|---|---|
+| `seed/currency.csv` | no | ISO 4217 code, minor units, historic flag (names from `Intl`) |
+| `seed/<locale>/account_group.csv` | yes | name, sort order, default for which kinds |
+| `seed/<locale>/category.csv` | yes | key path (`expense/food/groceries`), name, kind, expense type, tax flag, role |
+| `seed/<locale>/budget_group.csv` | yes | kind, name, sort order |
+
+Path: `server/src/main/resources/seed/`. Locale lookup falls back `en-AU` → `en`. Ships with `en` in v1 (and
+`en-AU` if the starter categories differ, e.g. superannuation). Account kinds and investment activities are not
+seeded: they are fixed enums with i18n labels.
+
+## 8. Later features: where they fit
+
+| Feature | Fits by | New tables or columns |
+|---|---|---|
+| Downloaded transactions | `txn.external_id` (unique per account), `payee_alias` matching, `import_run` | `download_connection` (per institution), `institution` OFX fields |
+| Automatic prices and rates | `security_price.source`, `exchange_rate.source = 'download'` | price source settings |
+| Sync and undo | `uid`, `updated_at_ms`, `deleted_row` | `change_log`, `device` |
+| Attachments | anything with a `uid` | `attachment` (owner table + uid, sha256, mime, size); files outside the database |
+| QIF, OFX, other importers | `import_run`, `external_id` | per-importer reference columns if needed |
+
+## 9. Open questions
+
+1. Keys: integer `id` plus `uid` UUIDv7 (recommended), or UUID as the primary key everywhere?
+2. Opening balance as a dated `kind = 'opening'` transaction (recommended), or a column on `account`?
+3. Financial-year start and first day of week: per user (as the brief says) or per book?
+4. Users and credentials: user list in the book file, credentials in a separate server file (recommended)?
+5. Money files with more than one currency: extend staging to read `CRNC` and per-account currency before v1 import?
+6. Raise staging issues for the gaps in 6.3 (FI, category tax/hidden/expense type, bill links, estimates)?
+7. Crypto or other currencies with more than 4 decimal places: out of v1?
+8. Leftover (not live) Money budgets: drop on import, as proposed?
+9. Lots: model `lot_disposal` for partial sales (proposed), or keep Money's lots as read-only history?
+10. Stock splits: does your Money file have any, so staging needs to read them?
+11. Advanced-mode Money budgets: import their lines as-is into the one monthly budget?
+12. Exchange rates at 10^12 scale: acceptable?
+13. Account numbers: store in full (needed later for download matching), last four digits only, or not at all?
+14. Classification values: one level, or sub-values as Money allows?
+15. Transfer sides: may their dates differ (proposed: yes, each side is its own row)?
+16. Add `_e12` (exchange rates) to the scale suffixes in `CLAUDE.md`?
