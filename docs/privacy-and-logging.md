@@ -1,0 +1,62 @@
+# Privacy and logging
+
+Goal: an AI coding assistant (or a person reading a pasted log) can diagnose and fix problems without ever seeing
+payees, memos, amounts, balances, account names, file names or any other financial or personal content.
+
+## What may appear in logs and errors
+
+Only these, as typed fields:
+
+- an event code from a fixed enum, for example `extract.table_read`, `transform.txn_skipped`, `load.apply_failed`
+- table and column names (they come from Money's schema, not from user data)
+- Money ids (`htrn`, `hacct`, ...): internal integers
+- counts and durations
+- an enum reason code, for example `EXCLUDED_FLAG`, `MISSING_ACCOUNT`, `SPLIT_SUM_MISMATCH`
+- an exception class name and the pipeline step where it happened
+- structural descriptions of a row (see below)
+
+## What must never appear
+
+Payee names, memos, categories or account names, amounts, balances, dates beyond year, account numbers, file names and
+paths (the Money file name contains personal names), passwords, raw exception messages, SQL with bound values, raw
+rows, and hashes of data values (amounts and dates are low-entropy, so such hashes can be reversed).
+
+## Mechanism
+
+1. **Typed event API only.** `log.event(Code.X, field=value, ...)`. Each code declares which fields it accepts, and each
+   field has a declared type that is a number, an enum or a table/column name. There is no way to pass a free string.
+2. **Exceptions are wrapped at module boundaries.** Catch, then log the class name, the step and the ids involved.
+   Do not call `getMessage()` / `.message` and do not log stack traces that include message text. Library errors
+   (Jackcess, SQLite, JDBC, the HTTP layer) can echo values.
+3. **Rows are described by shape.** A problem row is logged as: column names with type, null or non-null, string length
+   bucket (0, 1-8, 9-32, 33+), integer digit count, and flag bits. For example: `htrn=1234 hcat=NULL amt=int(5 digits)
+   grftt=0x100`. That is usually enough to find a mapping bug.
+4. **Verification reports carry counts and pass/fail.** A balance mismatch is logged as the account's Money id, the
+   sign of the difference and its digit count. The exact difference goes into the private report below.
+5. **Two outputs.**
+   - `logs/` is safe by construction. This is what an assistant may read and what may be pasted into chat.
+   - `private/report.txt` holds the full detail (exact differences, names) for the user to read themselves. It is ignored by
+     git and denied to Claude Code by `.claude/settings.json`. The private directory is created 0700; an existing one
+     that is writable by group or others, or owned by another user, stops the run before any work
+     (`reason=PRIVATE_DIR_PERMISSIONS`). The report is written to a temporary file created 0600 and opened in one call
+     that refuses an existing file or symlink, then renamed into place.
+6. **Secrets.** The Money password comes from an environment variable or a prompt, never from an argument or a file in
+   the repo, and is never logged.
+
+## Enforcement
+
+- **Canary test.** Synthetic fixtures contain obviously fake canary values in every text and numeric field (for example
+  payee `CANARY_PAYEE_7f3a`, memo `CANARY_MEMO_91bc`, amount `98765.43`). The test runs the whole pipeline, including
+  deliberately triggered failures of every kind, and fails if any canary string appears in any log line, console output
+  or exception text.
+- **Lint rule.** Direct use of `System.out`, `System.err`, `console.log`, `print` and `printStackTrace` is forbidden in
+  pipeline code; use the logger. CI fails on it.
+- **Repro tool** (`tools/`). Given a Money id and table, it emits a synthetic row with the same structure (types, nulls,
+  flag bits, length buckets) and fake content, so a bug can be reproduced without real data.
+
+## Limits
+
+This protects the logs, not the file. An assistant with shell access could still run a query against the Money file if
+it chose to. The mitigations are: keep the file outside the repo, keep the deny rules in `.claude/settings.json`, leave
+permission prompts on, and read what is being run. A few bugs, such as odd text encodings, may need a redacted example
+from the user.

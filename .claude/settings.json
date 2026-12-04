@@ -1,0 +1,57 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./private/**)",
+      "Read(./data/**)",
+      "Read(**/*.mny)",
+      "Read(**/*.mbf)",
+      "Edit(./private/**)",
+      "Edit(./data/**)"
+    ],
+    "allow": [
+      "Bash(mvn:*)",
+      "Bash(python3 -I importer/mny/schema/tests/:*)",
+      "Bash(python3 -I .claude/hooks/test_hooks.py)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git branch:*)",
+      "Bash(git switch:*)",
+      "Bash(git checkout:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git fetch:*)",
+      "Bash(git pull:*)",
+      "Bash(git push:*)",
+      "Bash(gh issue view:*)",
+      "Bash(gh issue list:*)",
+      "Bash(gh pr view:*)",
+      "Bash(gh pr list:*)",
+      "Bash(gh pr checks:*)",
+      "Bash(gh pr create:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_private.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_migrations.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

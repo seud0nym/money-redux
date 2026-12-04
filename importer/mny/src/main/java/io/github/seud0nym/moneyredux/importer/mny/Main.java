@@ -1,0 +1,163 @@
+package io.github.seud0nym.moneyredux.importer.mny;
+
+import io.github.seud0nym.moneyredux.importer.mny.log.Code;
+import io.github.seud0nym.moneyredux.importer.mny.log.Field;
+import io.github.seud0nym.moneyredux.importer.mny.log.Log;
+import io.github.seud0nym.moneyredux.importer.mny.raw.RawArchiver;
+import io.github.seud0nym.moneyredux.importer.mny.source.MoneySource;
+import io.github.seud0nym.moneyredux.importer.mny.stage.RawReader;
+import io.github.seud0nym.moneyredux.importer.mny.stage.Stager;
+
+import java.io.PrintStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Command line entry point.
+ *
+ * <pre>
+ * java -jar importer-mny.jar raw     --money &lt;file&gt; --out &lt;dir&gt; [--logs &lt;dir&gt;]
+ * java -jar importer-mny.jar stage   --out &lt;dir&gt; [--raw &lt;file&gt;] [--private &lt;dir&gt;] [--logs &lt;dir&gt;]
+ * java -jar importer-mny.jar extract --money &lt;file&gt; --out &lt;dir&gt; [--private &lt;dir&gt;] [--logs &lt;dir&gt;]
+ * java -jar importer-mny.jar columns --raw &lt;raw.sqlite&gt; --tables CT,PGM,AWD [--logs &lt;dir&gt;]
+ * </pre>
+ *
+ * {@code raw} writes {@code <out>/raw.sqlite}; {@code stage} reads it (or {@code --raw}) and writes
+ * {@code <out>/staging.sqlite} plus {@code <private>/report.txt}; {@code extract} does both. Defaults:
+ * {@code --logs logs}, {@code --private private}, relative to the working directory (both git-ignored at the repo root).
+ *
+ * <p>The Money password, if any, comes from the {@code MONEY_PASSWORD} environment variable, never from an argument.
+ * Arguments are never echoed: they contain paths, and paths contain personal names.
+ *
+ * <p>Exit codes: 0 pass, 1 verification failed (nothing published), 2 usage, 3 failure.
+ */
+public final class Main {
+
+    public static final String PASSWORD_ENV = "MONEY_PASSWORD";
+    static final int EXIT_PASS = 0;
+    static final int EXIT_VERIFY_FAILED = 1;
+    static final int EXIT_USAGE = 2;
+    static final int EXIT_FAILURE = 3;
+
+    private static final Map<Command, Set<String>> OPTIONS = Map.of(
+            Command.RAW, Set.of("--money", "--out", "--logs"),
+            Command.STAGE, Set.of("--raw", "--out", "--private", "--logs"),
+            Command.EXTRACT, Set.of("--money", "--out", "--private", "--logs"),
+            Command.COLUMNS, Set.of("--raw", "--tables", "--logs"));
+    private static final Map<Command, Set<String>> REQUIRED = Map.of(
+            Command.RAW, Set.of("--money", "--out"),
+            Command.STAGE, Set.of("--out"),
+            Command.EXTRACT, Set.of("--money", "--out"),
+            Command.COLUMNS, Set.of("--raw", "--tables"));
+
+    private Main() {
+    }
+
+    public static void main(String[] args) {
+        Log.silenceLibraryLogging();
+        PrintStream console = System.out; // lint-allow-console: handed to the logger, the only console writer
+        Thread.setDefaultUncaughtExceptionHandler((thread, t) ->
+                StepFailure.wrap(Step.UNKNOWN, t).log(Log.consoleOnly(console)));
+        System.exit(run(args, System.getenv(), console, Faults.NONE));
+    }
+
+    static int run(String[] args, Map<String, String> env, PrintStream console, Faults faults) {
+        Log early = Log.consoleOnly(console);
+        if (args.length == 0) {
+            return usage(early, Reason.NO_COMMAND);
+        }
+        Command command;
+        try {
+            command = Command.valueOf(args[0].toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            return usage(early, Reason.UNKNOWN_COMMAND);
+        }
+        Map<String, String> opts = new HashMap<>();
+        for (int i = 1; i < args.length; i += 2) {
+            String key = args[i];
+            if (!OPTIONS.get(command).contains(key)) {
+                return usage(early, Reason.UNKNOWN_OPTION);
+            }
+            if (i + 1 >= args.length || args[i + 1].isEmpty()) {
+                return usage(early, Reason.MISSING_VALUE);
+            }
+            if (opts.putIfAbsent(key, args[i + 1]) != null) {
+                return usage(early, Reason.DUPLICATE_OPTION);
+            }
+        }
+        if (!opts.keySet().containsAll(REQUIRED.get(command))) {
+            return usage(early, Reason.MISSING_OPTION);
+        }
+
+        Log log;
+        try {
+            log = Log.toConsoleAndDir(console, Path.of(opts.getOrDefault("--logs", "logs")), "extract");
+        } catch (Throwable t) {
+            StepFailure.wrap(Step.LOG_SETUP, t).log(early);
+            return EXIT_FAILURE;
+        }
+        try (log) {
+            return execute(command, opts, env.get(PASSWORD_ENV), log, faults);
+        }
+    }
+
+    private static int execute(Command command, Map<String, String> opts, String password, Log log, Faults faults) {
+        long started = System.nanoTime();
+        log.event(Code.RUN_START).with(Field.COMMAND, command)
+                .with(Field.PASSWORD_SET, password != null && !password.isEmpty()).emit();
+        int exit;
+        try {
+            if (command == Command.COLUMNS) {
+                try (RawReader raw = RawReader.open(Path.of(opts.get("--raw")), log)) {
+                    raw.describe(Arrays.stream(opts.get("--tables").split(",")).map(String::strip)
+                            .filter(x -> !x.isEmpty()).toList());
+                }
+                exit = EXIT_PASS;
+                log.event(Code.RUN_DONE).with(Field.RESULT, Result.PASS)
+                        .with(Field.MS, (System.nanoTime() - started) / 1_000_000).emit();
+                return exit;
+            }
+            Path outDir = Path.of(opts.get("--out"));
+            if (!Files.isDirectory(outDir)) {
+                throw StepFailure.of(Step.ARGS, Reason.OUT_DIR_NOT_A_DIRECTORY);
+            }
+            exit = EXIT_PASS;
+            if (command == Command.RAW || command == Command.EXTRACT) {
+                exit = raw(Path.of(opts.get("--money")), outDir, password, log, faults);
+            }
+            if (exit == EXIT_PASS && (command == Command.STAGE || command == Command.EXTRACT)) {
+                Path rawFile = Path.of(opts.getOrDefault("--raw", outDir.resolve(RawArchiver.FILE_NAME).toString()));
+                Path privateDir = Path.of(opts.getOrDefault("--private", "private"));
+                Stager.Summary s = new Stager(log).stage(rawFile, outDir, privateDir, LocalDate.now());
+                exit = s.result() == Result.PASS ? EXIT_PASS : EXIT_VERIFY_FAILED;
+            }
+        } catch (Throwable t) {
+            StepFailure.wrap(Step.UNKNOWN, t).log(log);
+            exit = EXIT_FAILURE;
+        }
+        log.event(Code.RUN_DONE).with(Field.RESULT, exit == EXIT_PASS ? Result.PASS : Result.FAIL)
+                .with(Field.MS, (System.nanoTime() - started) / 1_000_000).emit();
+        return exit;
+    }
+
+    private static int raw(Path money, Path outDir, String password, Log log, Faults faults) {
+        try (MoneySource source = MoneySource.open(money, password, log, faults)) {
+            RawArchiver.SourceFacts facts = new RawArchiver.SourceFacts(source.sizeBytes(), source.mtime(),
+                    Instant.now());
+            RawArchiver.Summary summary = new RawArchiver(log, faults).archive(source.database(), facts, outDir);
+            return summary.result() == Result.PASS ? EXIT_PASS : EXIT_VERIFY_FAILED;
+        }
+    }
+
+    private static int usage(Log log, Reason reason) {
+        log.event(Code.CLI_USAGE).with(Field.REASON, reason).emit();
+        return EXIT_USAGE;
+    }
+}

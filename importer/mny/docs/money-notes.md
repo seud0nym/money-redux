@@ -1,0 +1,275 @@
+# Money notes
+
+What the old C# importer (`seud0nym/MoneyRedux`, `MoneyRedux.DB/Services/MicrosoftMoneyImporterService.cs`) knows about the
+Money file format, and where it is wrong. Items marked **(unverified)** are assumptions to check against the real file
+using structure only (see `privacy-and-logging.md`).
+
+## Opening the file
+
+- The old importer copies the `.mny` to a temp file and opens it with a Jackcess port plus a Money codec provider and a
+  password. In Java use `jackcess-encrypt`, whose `CryptCodecProvider` has an MSISAM handler for Money files.
+- Copying a file Money currently has open is **(unverified)** as safe. Prefer to run with Money closed, or retry and
+  verify the copy opens cleanly.
+
+## Tables read
+
+`ACCT`, `CT`, `CAT`, `PAY`, `TRN`, `TRN_SPLIT`, `TRN_XFER`, `TRN_INV`, `BILL`, `SEC`, `SP`, `FI`, `CRNC`, `CRNC_EXCHG`,
+`DHD`, `PGM`, `AWD`. Staging needs the first nine or so; the rest (currencies, loyalty, institutions) are archive-only.
+
+## Accounts (`ACCT`)
+
+- `hacct` is the id; `szFull` the name; `at` the type code (map to `account.kind`, keep the raw value in `src_type`).
+- `dtOpen` can be the maximum date when unset: fall back to the account's earliest transaction date.
+- `amtOpen` can be null: treat as 0.
+- Related accounts come from `hacctRel`, or from a comment starting `TwiliteRelatedAccount:` followed by an account name
+  (a convention from a tool some users used). Not needed for Actual; carry `related_account_id` only if cheap.
+- A special row named `_Twilite` holds an XOR key used to scramble account numbers in `mNum`. Staging does not carry
+  account numbers, so skip this.
+- The old importer silently skipped accounts with duplicate names. Staging requires unique names: the extractor must
+  de-duplicate deterministically and log how many collisions it handled.
+
+- Accounts Money no longer shows (matured or sold investments, possibly deleted) are still ACCT rows with their full
+  history. The extractor stages them like any other account. Whether ACCT has a hidden or deleted flag beyond
+  `fClosed` is **(unverified)**; the loader may want one to decide what to show in Actual.
+- The extractor checks these columns exist with the expected types before transforming (`stage.column_missing`
+  otherwise), and logs a count per `at` code (`stage.account_kind`) so the code mapping can be checked against Money.
+
+## Transactions (`TRN`)
+
+- Rows with a null `hacct` are not account transactions: skip and count.
+- `amt` is a decimal; convert to integer cents exactly, never through floating point.
+- `dt` is the date. `szId` carries the cheque/reference number with a leading marker character that the old code strips
+  (`szId[1..]`). **(unverified)** what that first character means.
+- `lHpay` is the payee id, `-1` meaning none. `lHcls1` and `lHcls2` are classifications, `-1` meaning none.
+- `grftt` is a flag bit field. The old code uses bit 8 for voided and bits 14, 17, 18, 19 and 21 together for excluded.
+  Excluded rows are skipped (count them by reason); voided rows are kept with `is_void = 1`. Keep the raw value in
+  `src_flags`. Seen on synthetic sample (2026-12-02): bit 14 marks a loan payment's hidden template rows
+  (an account-less parent with Principal and Interest split lines, and its partner row in the loan account); bit 21
+  marks bill template and bill instance rows. Bit 8 (void) confirmed: Money shows the row as `**VOID**` and leaves
+  it out of the balance; staging keeps it with `is_void = 1`. Bits 17 and 18 are sub-flags of bill rows, settled
+  on the real file (2026-12-03) from structure counts (`stage.flag_feature`, `stage.flag_cobit`): every one of the
+  94 bit-17 rows and 75 bit-18 rows also has bit 21; 47 rows carry both. Half the bit-17 rows are the template a `BILL`
+  row points at (`lHtrn`); none is a bill payment, none is future-dated, and every bit-18 transfer's partner has bit 18
+  too, so no staged transfer loses its partner. Bit 21 already excludes them, so their exact meaning (bill state of
+  some kind) does not affect staging; all 44 balances match with them left out. Bit 19 occurs on no row.
+- Opening a file in Money enters the scheduled transactions due that day. A copy taken before Money last opened the
+  file lacks them, while balances read from Money include them (seen 2026-12-01 on three accounts). Copy the file after
+  closing Money, and read the balances in the same session.
+- `cs` is the cleared state: `2` is reconciled (Money shows `R`), `1` is cleared (Money shows `C`) and `0` is not
+  cleared. All three confirmed on the sample.
+- `sguid` is a per-row GUID. Not needed.
+- Categories referenced by transactions can be hidden. The old importer skipped hidden categories (`fHidden`) and then
+  threw "Unable to map hcat" for any transaction using one. The extractor must emit hidden categories too.
+
+- The extractor reads the memo from `mMemo`, a guess: the old importer's notes do not name the column. If it is wrong,
+  `stage.column_missing` will list TRN's real columns.
+- In the real file, `TRN_XFER` has 3,221 rows, an odd number, so Money does not always list both directions of a pair.
+  The extractor accepts either direction or both.
+
+- Seen in the real file (`columns` command): `lHcls1` is used on 1,906 rows with 2 distinct values; `lHcls2` and
+  `lHclsKak` are always -1. `CT` has 2 rows (`hct`, `szFull`, `fldTrn`, `szFullAlt`, `ctid`, `dtSerial`, `fBiz`); one has
+  `fldTrn = -1`, presumably the unused second classification. `PGM` (1 row) and `AWD` (265 rows: `hawd`, `hpgm`,
+  `lHacct`, `awdt` with 3 codes, `dt`, `dUnits` double, `mMemo`, `fExpireEntered`, `dtExpire`) hold the loyalty data.
+
+## Transfers (`TRN_XFER`, `hacctLink`)
+
+- `TRN_XFER(htrnFrom, htrnLink)` pairs two `TRN` rows, one per account. Rows also carry `hacctLink`.
+- The old importer collapsed each pair into one row, negating the amount when positive. The new design keeps **both** rows
+  with their own signs, and `v_chk_transfers` verifies the pair sums to zero. **(unverified)** that each row's sign is
+  from its own account's point of view; if not, the check will say so.
+- Transfers where both sides carry a security (`hsec`) are investment movements and were handled specially (the old code
+  records the security and activity on the pair and does not map the pair as an ordinary transfer). Their effect on cash
+  needs checking against Money's own account balances.
+
+## Splits (`TRN_SPLIT`)
+
+- `TRN_SPLIT(htrn, htrnParent, iSplit)`: each child is itself a `TRN` row with its own category and amount; the parent
+  amount is their sum. In staging, children become `txn_split` rows of the parent and are **not** emitted as `txn` rows.
+- A split child can itself be one side of a transfer. The old importer detects this (`toHtrn` found in the children map).
+  Staging has no per-split transfer link, so these need an explicit rule once the real data shows how common they are.
+- A transaction with no splits gets one split (`split_no = 0`) carrying its own category.
+
+## Categories (`CAT`, `CT`)
+
+- `hcat`, `hcatParent`, `nLevel` (0 to 2), `hct` (classification), `szFull` (full path), `fHidden`, `fTax`,
+  `lType` (0 necessary, 1 discretionary, 2 or 3 income). Staging keeps only `kind` (income or expense) and the parent link.
+- Seen in the real file: 4 top-level rows with `lType = -1`, and `lType` 0 to 3 on every other row. Kinds are
+  consistent from parent to child. Two of the four are the income and expense grouping rows. The other two have no
+  children and are Money **classifications** (the user confirmed): extra tags alongside the category, referenced from
+  `TRN.lHcls1` and `lHcls2`, not categories. `CT` (2 rows) probably describes them **(unverified)**. Staging keeps
+  them for now (as childless top-level categories defaulting to expense) until the target is decided; see the project decisions.
+- `fHidden` rows do not appear in Money's category list. the user reads them as deleted (63 in the real file). The
+  three rows where `szFull` repeated the parent's name are all hidden, so that rule is unverified on visible data.
+- The old importer must be called level by level (0, then 1, then 2) so parents exist first. Do the same, or insert with
+  foreign keys deferred.
+
+## Scheduled bills (`BILL`)
+
+Found on the real file (2026-12-01) and checked against the old importer's code (`ScheduledBill`, which reads only the
+head row):
+- One schedule per **head row** (`hbill == hbillHead`, always `iinst` 0). Other rows of the same head are
+  per-occurrence edits; they stay in the raw archive.
+- Each row's template transaction (`lHtrn`) is an excluded TRN row carrying the account, payee, amount, memo and
+  category. Its TRN_SPLIT children are the schedule's splits (these are the "orphaned" split children skipped in step
+  3), and its TRN_XFER partner gives the transfer account.
+- Frequency: `frq` 0 once, 1 daily, 2 weekly, 3 monthly, 4 quarterly, 5 yearly; `cFrqInst` is occurrences per period
+  (0.25 every 4, 0.5 every 2, 1 every period, 2 twice). Checked against the real file's bill list: every four weeks = 2/0.25,
+  every other week = 2/0.5, every three months = 4/1, monthly = 3/1, twice a year = 5/2, yearly = 5/1.
+- The **latest** row of a schedule (highest `iinst`) holds its current status, frequency, end markers and template;
+  the head row holds the start date and the unpaid-occurrence count. (The old importer read the head row only, so an
+  edited schedule kept its original frequency and template.)
+- Next due (segment rule, checked against the next dates of all 33 bills in Money's list: 32 match): the row with the
+  greatest `iinst` not above the head's `iinstNextUnpaid` carries the date of that occurrence. Advance from it by the
+  remaining occurrences. Money records a date change as a new row starting at that occurrence. (Projecting from the
+  head row's date, as before, got 24 of 33.) Ended: `cInstMax` set and reached, or `dtMax` in the past.
+- Active (in Money's bill list): not ended, next due not long past, and neither its account nor its transfer account
+  is closed (a closed-account schedule is staged as inactive). On the real file this selects exactly the 33
+  bills in Money's list, by frequency. The other schedules with status 1 are abandoned, with next due years ago.
+- The old importer's filter (`next < today`) only worked because of its `OffsetDate` bug (every `AddDays` and
+  `AddMonths` result is discarded, so `next` was always the start date). It therefore imported every schedule that had
+  not ended, abandoned ones included, with the start date as the next date.
+- A bill's amount can be an estimate (Money's average of recent payments; `cEstInst` 2, 3 or 12), stored on the
+  latest row's template with fractional cents. Schedule amounts are rounded half-even to cents and counted
+  (`SCHEDULE_AMOUNT_ROUNDED`); transaction amounts with fractional cents still stop the run.
+- An estimated bill can also hold 0.00 in its template (bill 975 in the real file) while Money's list shows an
+  amount. Staging then uses the average of the bill's last `cEstInst` payments (non-void transactions whose
+  `TRN.hbillHead` is the bill), half-even, counted as `SCHEDULE_AMOUNT_ESTIMATED`. Only used when the template is
+  0.00; every other bill keeps its template amount, which matches Money for the other 32 **(975: to confirm)**.
+- 975 turned out not to be estimated: it is a credit card payment (TRN has an `fCCPmt` flag) whose template holds
+  0.00. Money's list shows the card's Debt Reduction Planner "Estimated spending" (with "Pay balance each period"
+  set). It is stored in `ACCT.amtSpending` on the card account (found by the raw column search). Staging: a transfer
+  bill whose template holds 0.00 takes the planner spending of its partner account (negative: paying the card) or,
+  failing that, of its own account (positive), counted as `SCHEDULE_AMOUNT_CARD_SPENDING`. Verified on 975 (the only such bill in the active list).
+- Twice-monthly (`frq` 3 with `cFrqInst` 2) does not occur in the real file. On the sample (an estimated bill on the
+  1st and 16th) the segment rule gives Money's next date and the template gives its amount.
+- A bill whose template has no account (Money's list shows it with a "Write Cheque" payment method and no account,
+  e.g. a card payment reminder) is staged with `account_id` NULL (`SCHEDULE_NO_ACCOUNT`). On the sample, Money lists all
+  four such bills, with the dates and amounts staging gives them.
+
+## Loans
+
+- Loan accounts (`at` 6) hold their terms in ACCT: `rateUser` (annual rate in percent; `rateCalc` holds the same in the
+  sample, `dIntRate` is null), `amtPayment`, `amtBalloon`, `iPmtMax` (payments in the term) and `hcatInterest` (the
+  interest category). Staged as `loan`.
+- A loan payment's bill template splits into a Principal line (a transfer to the loan account) and an Interest line of
+  0.00. Money works out the split when the payment is due: interest = loan balance before the payment x rate / 100 /
+  12, rounded half-up to cents; principal = payment - interest. This reproduces every payment of the sample's two
+  loans to the cent (11 and 12 payments).
+- Weekly loans (ACCT `frq` 2; `cFrqInst` 1 weekly, 0.5 fortnightly) count days, not months: interest = balance x
+  rate / 100 x days / 365, where days is 7 per week of the payment interval (14 fortnightly), rounded half-up. This
+  reproduces a weekly loan (14 payments) and a fortnightly one (5 payments) on the sample to the cent. Monthly loans
+  do not use days: rate / 12 matches and actual days would not.
+- Staging applies these rules to the next due payment of monthly x 1 and weekly x n loan schedules
+  (`LOAN_INTEREST_COMPUTED`). Other frequencies (quarterly, yearly, twice-monthly) are kept as the template
+  (`LOAN_SPLIT_UNSUPPORTED`): their rule is **(unverified)**.
+
+## Investments (`TRN_INV`, `SEC`, `SP`)
+
+- Activity codes (`TRN.act`), named on the sample (2026-12-03), where every activity was entered once with its name
+  in the memo. `TRN_INV.qty` is unsigned; the effect on the holding is:
+
+  | `act` | Activity | Shares |
+  |---|---|---|
+  | 1 | Buy | add |
+  | 2 | Sell | remove |
+  | 3 | Dividend | none |
+  | 4 | Interest | none |
+  | 6 | Other Income | none |
+  | 7 | Other Expense | none |
+  | 8 | Return of Capital | none |
+  | 9 | Reinvest Dividend | add |
+  | 10 | Reinvest Interest | add |
+  | 12 | Add Shares | add |
+  | 13 | Remove Shares | remove |
+  | 21 | Short Sell | short (lowers the net holding) |
+  | 22 | Cover Short | short (raises it) |
+  | 24 | Untaxed Cap Gains Dist | none |
+  | 25 | Cap Gains with Taper Relief | none |
+  | 26 | Taxed Cap Gains Dist | none |
+  | 27 | Reinvest Untaxed Cap Gains | add |
+  | 28 | Reinvest Tapered Cap Gains | add |
+  | 29 | Reinvest Taxed Cap Gains | add |
+  | 32 | Transfer In | add |
+  | 33 | Transfer Out | remove |
+  | 34 | Transfer In Short | short (lowers it) |
+  | 35 | Transfer Out Short | short (raises it) |
+
+  Transfers between investment accounts are a pair (32/33 or 34/35) linked by `TRN_XFER`, with `grftt` bit 20 set
+  (1048592 and 1048596). Staging nets short positions into the holding, as Money's Portfolio Manager does (sample: 187
+  long and 1 short shows as 186; all 5 investment account values then match). `src_act` is staged, so a target can
+  keep them apart.
+- On the real file, the value search found the add/remove codes it holds (1, 9, 10, 32 add; 2, 13, 33 remove): the
+  sold-out accounts reach exactly zero shares and 7 of 8 investment account values match Money. Securities are valued
+  per unit; per-100 (bond) pricing is not needed.
+- Money shows an investment account's value including the cash of its linked cash account (`hacctRel`, either
+  direction, to a non-investment account). Verified on the real file: with this, all 8 investment accounts match.
+  The linked cash account still has its own balance in Money's account list.
+- Seen in the real file: `act` codes in use on investment (bit 4) rows are 1, 2, 3, 6, 8, 9, 10, 13, 32 and 33. Leaving
+  out rows with codes 1, 2, 3, 6, 9 and 10 makes Money's cash balance match for 4 of 6 investment accounts. Code 6
+  is Other Income: it moves cash, not shares.
+- A security with no price-list (`SP`) entry is valued by Money at its latest transaction price (sample: a savings
+  bond bought at 1.00). Staging stages that price with `source = 'transaction'` (`PRICE_FROM_TRANSACTION`).
+- Money keeps no lots for some securities (sample: a cash management trust, a savings bond and an "other" security),
+  so the lot check flags them even though the holding is right.
+
+- `TRN_INV` rows join to `TRN` by `htrn`; `act` is the activity type, `hsec` the security. `SP` holds prices over time.
+- Staging carries only today's holdings and the latest prices. The extractor computes quantities from the full history,
+  including splits, and the result is checked by comparing market value with what Money displays. **(unverified)**
+  `TRN_INV` columns for quantity and price; confirm by listing column names and types only.
+
+## Budgets (`BGT`, `BGT_BKT`, `BGT_ITM`, `SAV_GOAL`)
+
+Seen on synthetic samples (2026-12-04): one set up with the Essential budget, one with the Advanced budget, and the
+Advanced one again with custom monthly amounts, weekly and yearly lines, subcategory lines and two savings goals,
+checked against Money's budget screens.
+
+- `BGT`: `fSimple` 1 = Essential, 0 = Advanced. `frq` / `cFrqInst` use the schedule codes (3 / 1.0 = monthly).
+  `dtStart`, `dtEnd` hold Money's far-future placeholder (`+10000-02-28`) when unset. `szFull` is not a name (control
+  characters). A file can hold more than one: the second Advanced sample has budget 1 (`bf` 6, `grfBgtStep` 191, the
+  one Money shows) and budget 2 (`bf` 1, `grfBgtStep` 255, `dtStart` set, every amount 0, its own 14 groups and 36
+  items). Budget 1 is the Essential budget converted in place (same `sguid` as in the Essential file; only `fSimple`,
+  `bf` and `grfBgtStep` changed). Budget 2 was written in one instant (every row has the same `dtSerial`), four
+  minutes before budget 1 was last saved. It is not Autobudget: re-running Autobudget on Expenses (third Advanced
+  sample) added a 0.00 line for every expense category without one (67 lines) and a new "Tax" group to budget 1, the
+  live budget, left existing amounts alone, and did not touch budget 2. Budget 2 holds Money's default Advanced group
+  set at zero, and was written when the user switched the file to Advanced. Money keeps one
+  live budget: creating a new budget warns that it will delete the existing one. So a second `BGT` row is a leftover of
+  the switch, not a budget the user sees. `BGT.bf` bit 2 marks the live budget, on every file seen: Essential sample
+  `bf` 2; Advanced sample 6 (live) and 1 (leftover); the real file 14 (Essential, the budget in use) beside
+  12, 12 and 1. Staged as `budget.is_live`; `v_chk_budget_live` fails the run unless exactly one budget is live.
+  Bits 1, 4 and 8 of `bf` are not known. `stage.code_count entity=BUDGET column=bf` logs each row's flags.
+  What `bf` and `grfBgtStep` mean (Essential had `bf` 2, `grfBgtStep` 934) is unknown.
+- `BGT_BKT`: groups ("buckets"). `bbt` 0 income, 1 spending group, 4 debt, 5 transfers into budget accounts,
+  6 transfers out of budget accounts. 2 and 3 not seen.
+- `BGT_ITM`: one line per budgeted category: `hcat`, `hbgtbkt` (group), `amtPerFrq` (signed: income positive,
+  spending negative) per `frq` / `cFrqInst`, `amtAlert`, `grfFlags` (0), `hbgtitmLink` (-1 = none). `szFull` is set
+  only on lines created by the Essential set-up.
+- `BGT_ITM.bif`: bit 8 = the line is for a subcategory ("Wages & Salary : Bonus"); bit 16 = Custom, amounts entered by
+  month. A Custom line keeps its old `amtPerFrq` (Money shows it greyed out) but Money ignores it.
+- `BGT_ITM.amt1`..`amt12`: a Custom line's amounts by calendar month, 1 = January (a budget started in December still
+  stores January in `amt1`). Every month is stored, zeros included. Null on non-custom lines.
+- Money's monthly figure for a line, half-up, matched to the cent on the budget screen and the Annual Budget report
+  (2026-12-04, every frequency Money offers): a year is 365.25 days, and for every n periods
+  - daily: x 365.25 / n / 12 (5.00 daily shows 152.19);
+  - weekly: x 365.25 / (7 n) / 12 (200.00 weekly 869.64; every other week 434.82; 400.00 every four weeks 434.82);
+  - twice a month: x 2;
+  - monthly: / n (2,000.00 every other month 1,000.00; every four months 500.00; 10,000.00 every three months
+    3,333.33; 500.00 twice a year, `frq` 5 / `cFrqInst` 2, 83.33);
+  - yearly: / (12 n) (5,000.00 yearly 416.67; 10,000.00 every other year 416.67);
+  - Custom: sum of the 12 months / 12.
+  Group totals are the sum of the rounded line figures (83.33 + 833.33 shows 916.66). The Annual Budget report's yearly
+  total is the unrounded monthly figure x 12 (daily 5.00 gives 1,826.25, not 12 x 152.19). An earlier reading of
+  279.38 for a 128.50 every-other-week loan line was wrong: the later screen's Debt total (7,599.56) gives 279.37, as
+  the rule does.
+- The Annual Budget report for 2027 shows most February figures reduced by 28 / 30.4375 (434.82 becomes 400.00), while
+  2028 does not. A report quirk, not stored in the file; staging does not model it.
+- Money's budget screens also show lines that come from scheduled bills and deposits (loan payments under Debt, a
+  twice-a-month bill, a pay deposit under Regular income). They are not `BGT_ITM` rows; staging has them as schedules.
+- `SAV_GOAL`: savings goals (`szFull` name, `dt` target date, `amt` target amount, `hbgt`). Verified against Money's
+  Savings goals screen.
+- Switching modes in Money keeps the same item rows; only `BGT` changes.
+
+## Error handling in the old importer
+
+It wrapped most steps in `Debug.Print` and carried on, so failures were silent and left partial data. The new tool stops
+or reports, always with counts.
