@@ -1,0 +1,41 @@
+package io.github.seud0nym.moneyredux.server.book;
+
+import io.github.seud0nym.moneyredux.common.log.FailureWrapper;
+
+/**
+ * A book file could not be created or opened. Carries a reason and, for logging, the class names of
+ * the underlying library exception, never a message or a file path: both can hold personal data.
+ */
+public final class BookException extends RuntimeException implements FailureWrapper {
+
+  public enum Reason {
+    /** {@code open} on a file that does not exist. */
+    NOT_FOUND,
+    /** {@code create} on a file that already exists. */
+    ALREADY_EXISTS,
+    /** The file exists but has no migration history, so it is not one of our books. */
+    NOT_A_BOOK,
+    /** The path cannot be opened exactly as given (it contains {@code ?}). */
+    INVALID_PATH,
+    OPEN_FAILED,
+    MIGRATION_FAILED
+  }
+
+  private final Reason reason;
+  private final transient Throwable original;
+
+  BookException(Reason reason, Throwable original) {
+    super(null, null, false, false);
+    this.reason = reason;
+    this.original = original;
+  }
+
+  public Reason reason() {
+    return reason;
+  }
+
+  @Override
+  public Throwable original() {
+    return original;
+  }
+}
