@@ -23,18 +23,25 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
 7. **Request a review.** CodeRabbit is triggered by a comment while the repo has under 10 stars:
    `gh api repos/{owner}/{repo}/issues/<pr>/comments -f body="@coderabbitai review"`. Codex is triggered by the
    user, not by this command.
-8. **Answer the reviews.** Note the PR's head commit (`gh api repos/{owner}/{repo}/pulls/<pr> --jq .head.sha`).
-   Wait up to 10 minutes, checking every minute or two with
-   `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/reviews`. CodeRabbit has answered when a review by
-   `coderabbitai[bot]` whose `commit_id` is that head commit appears; its "Review triggered" comment is only an
-   acknowledgement, and a review of an older commit does not count. Then read every review comment on the PR,
-   from CodeRabbit, Codex (if the user has triggered it) or anyone else: the review bodies from `.../reviews`
-   (CodeRabbit puts nitpicks and comments outside the diff there), plus
-   `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments` and `.../issues/<pr>/comments`.
-   For each: fix it (inside the issue's scope, re-run step 5's checks) or reply on the PR saying why not. Push the
-   fixes as one commit. Do one round only: CodeRabbit reviews each push again, and its review of the fix commit
-   is for the user to read, not for this session to wait on. No review in time is not a failure; say so in the
-   report.
+8. **Answer the reviews, until there are none left.** Repeat this round, at most 4 times:
+   1. Note the PR's head commit (`gh api repos/{owner}/{repo}/pulls/<pr> --jq .head.sha`). Wait up to 10 minutes,
+      checking every minute or two with `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/reviews`, for a review
+      by `coderabbitai[bot]` whose `commit_id` is that head commit. Its "Review triggered" comment is only an
+      acknowledgement, and a review of an older commit does not count. CodeRabbit reviews each new push by itself;
+      if no review of the head arrives within 5 minutes, post `@coderabbitai review` once more.
+   2. Collect what is new since the last round: the review bodies from `.../reviews` (CodeRabbit puts nitpicks
+      and comments outside the diff there), `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments` and
+      `.../issues/<pr>/comments`, from CodeRabbit, Codex (if the user has triggered it) or anyone else. In a
+      cloud session, `gh api repos/{owner}/{repo}/pulls/<pr>/ccr/review_threads` lists the unresolved threads.
+   3. If nothing new needs an answer, stop: the PR is clean.
+   4. For each comment: fix it (inside the issue's scope) or decline it with a reason. Decline comments outside
+      the issue's scope (suggest a follow-up issue instead), and edge cases the code or command cannot reach
+      (say why). Re-run step 5's checks, push the fixes as one commit, reply to each comment saying what was done,
+      and resolve its thread where the session can (in a cloud session,
+      `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/comments/<comment id>/resolve`).
+
+   Stop early, and say so in the report, if a round brings only new comments on the previous round's fixes that
+   are nitpicks, or the same point again. No review within the wait is not a failure; say so in the report.
 9. **Report** in a few lines: the PR link, what changed, the check results, the review comments (by reviewer) and
    what was done about each, whether the fix commit is still awaiting review, and any suggested follow-up issues.
    Then stop; the user reviews and merges.
