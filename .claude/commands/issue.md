@@ -18,5 +18,11 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
    - schema-steward agent if any migration, table, column or the staging schema changed: fix everything it reports.
 6. **Commit and PR.** Commit with a message that says what changed and why. Push the branch, then
    `gh pr create --fill` with the PR template completed and `Closes #$ARGUMENTS`.
-7. **Report** in a few lines: the PR link, what changed, the check results, and any suggested follow-up issues.
-   Then stop; the user reviews and merges.
+7. **Request reviews.** Both bots are triggered by a comment on this repo:
+   `gh pr comment <pr> --body "@coderabbitai review"` and `gh pr comment <pr> --body "@codex review"`.
+8. **Answer reviews.** Wait up to 10 minutes, checking `gh pr view <pr> --comments` and
+   `gh api repos/{owner}/{repo}/pulls/<pr>/comments` every minute or two. For each review comment: fix it
+   (inside the issue's scope, re-run step 5's checks, push) or reply on the PR saying why not. A bot that has not
+   answered in time is not a failure; say so in the report.
+9. **Report** in a few lines: the PR link, what changed, the check results, the review comments and what was
+   done about each, and any suggested follow-up issues. Then stop; the user reviews and merges.
