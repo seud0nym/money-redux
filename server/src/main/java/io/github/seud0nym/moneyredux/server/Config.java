@@ -1,0 +1,173 @@
+package io.github.seud0nym.moneyredux.server;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.EnumMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Properties;
+
+/**
+ * Typed server configuration. Precedence, highest first: command-line flags ({@code --key=value}),
+ * {@code MONEYREDUX_*} environment variables, {@code money-redux.properties}, defaults.
+ *
+ * @param port 0 means a random free port (the standalone default)
+ */
+public record Config(Mode mode, String host, int port, Path dataDir, Path logDir) {
+
+  static final String PROPERTIES_FILE = "money-redux.properties";
+  private static final String APP_DIR = "money-redux";
+
+  /**
+   * @param osName {@code os.name}, to pick the per-user app-data folder
+   * @param home the user's home folder
+   * @throws ConfigException with a reason and the setting involved, never a value
+   */
+  public static Config load(
+      String[] args, Map<String, String> env, Path workDir, String osName, Path home)
+      throws ConfigException {
+    Map<ConfigKey, String> flags = parseFlags(args);
+
+    Map<ConfigKey, String> fromEnv = new EnumMap<>(ConfigKey.class);
+    for (ConfigKey k : ConfigKey.values()) {
+      String v = env.get(k.env());
+      if (v != null) {
+        fromEnv.put(k, v);
+      }
+    }
+
+    Properties props = readProperties(flags, fromEnv, workDir);
+
+    Mode mode = parseMode(pick(ConfigKey.MODE, flags, fromEnv, props));
+    String host = pick(ConfigKey.HOST, flags, fromEnv, props);
+    if (host == null) {
+      host = mode == Mode.STANDALONE ? "127.0.0.1" : "0.0.0.0";
+    } else if (host.isBlank()) {
+      throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.HOST);
+    }
+    String portText = pick(ConfigKey.PORT, flags, fromEnv, props);
+    int port = portText == null ? (mode == Mode.STANDALONE ? 0 : 8080) : parsePort(portText);
+
+    String data = pick(ConfigKey.DATA_DIR, flags, fromEnv, props);
+    Path dataDir =
+        data == null ? defaultDataDir(osName, env, home) : path(data, ConfigKey.DATA_DIR);
+    String logs = pick(ConfigKey.LOG_DIR, flags, fromEnv, props);
+    Path logDir = logs == null ? dataDir.resolve("logs") : path(logs, ConfigKey.LOG_DIR);
+    return new Config(mode, host.strip(), port, dataDir, logDir);
+  }
+
+  private static Map<ConfigKey, String> parseFlags(String[] args) throws ConfigException {
+    Map<ConfigKey, String> flags = new EnumMap<>(ConfigKey.class);
+    for (String arg : args) {
+      int eq = arg.indexOf('=');
+      String name = eq < 0 ? arg : arg.substring(0, eq);
+      ConfigKey key = null;
+      for (ConfigKey k : ConfigKey.values()) {
+        if (k.flag().equals(name)) {
+          key = k;
+        }
+      }
+      if (key == null) {
+        throw new ConfigException(ConfigException.Reason.UNKNOWN_FLAG, null);
+      }
+      if (eq < 0) {
+        throw new ConfigException(ConfigException.Reason.INVALID_VALUE, key);
+      }
+      flags.put(key, arg.substring(eq + 1));
+    }
+    return flags;
+  }
+
+  private static Properties readProperties(
+      Map<ConfigKey, String> flags, Map<ConfigKey, String> fromEnv, Path workDir)
+      throws ConfigException {
+    String named =
+        flags.containsKey(ConfigKey.CONFIG)
+            ? flags.get(ConfigKey.CONFIG)
+            : fromEnv.get(ConfigKey.CONFIG);
+    Path file;
+    if (named != null) {
+      file = path(named, ConfigKey.CONFIG);
+    } else {
+      file = workDir.resolve(PROPERTIES_FILE);
+      if (!Files.isRegularFile(file)) {
+        return new Properties();
+      }
+    }
+    Properties props = new Properties();
+    try (InputStream in = Files.newInputStream(file)) {
+      props.load(in);
+    } catch (IOException | IllegalArgumentException e) {
+      throw new ConfigException(ConfigException.Reason.CONFIG_FILE_UNREADABLE, ConfigKey.CONFIG);
+    }
+    return props;
+  }
+
+  private static String pick(
+      ConfigKey key, Map<ConfigKey, String> flags, Map<ConfigKey, String> env, Properties props) {
+    if (flags.containsKey(key)) {
+      return flags.get(key);
+    }
+    if (env.containsKey(key)) {
+      return env.get(key);
+    }
+    return props.getProperty(key.property());
+  }
+
+  private static Mode parseMode(String text) throws ConfigException {
+    if (text == null) {
+      return Mode.STANDALONE;
+    }
+    return switch (text.strip().toLowerCase(Locale.ROOT)) {
+      case "standalone" -> Mode.STANDALONE;
+      case "server" -> Mode.SERVER;
+      default -> throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.MODE);
+    };
+  }
+
+  private static int parsePort(String text) throws ConfigException {
+    try {
+      int port = Integer.parseInt(text.strip());
+      if (port >= 0 && port <= 65535) {
+        return port;
+      }
+    } catch (NumberFormatException e) {
+      // Fall through: report the setting, never the value.
+    }
+    throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.PORT);
+  }
+
+  private static Path path(String text, ConfigKey key) throws ConfigException {
+    if (text.isBlank()) {
+      throw new ConfigException(ConfigException.Reason.INVALID_VALUE, key);
+    }
+    try {
+      return Path.of(text.strip());
+    } catch (InvalidPathException e) {
+      throw new ConfigException(ConfigException.Reason.INVALID_VALUE, key);
+    }
+  }
+
+  /** The per-user app-data folder: see docs/architecture.md, Configuration. */
+  static Path defaultDataDir(String osName, Map<String, String> env, Path home) {
+    String os = osName == null ? "" : osName.toLowerCase(Locale.ROOT);
+    if (os.contains("win")) {
+      String local = env.get("LOCALAPPDATA");
+      Path base =
+          local == null || local.isBlank()
+              ? home.resolve("AppData").resolve("Local")
+              : Path.of(local);
+      return base.resolve(APP_DIR);
+    }
+    if (os.contains("mac")) {
+      return home.resolve("Library").resolve("Application Support").resolve(APP_DIR);
+    }
+    String xdg = env.get("XDG_DATA_HOME");
+    Path base =
+        xdg == null || xdg.isBlank() ? home.resolve(".local").resolve("share") : Path.of(xdg);
+    return base.resolve(APP_DIR);
+  }
+}

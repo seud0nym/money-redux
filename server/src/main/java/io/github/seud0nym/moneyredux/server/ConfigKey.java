@@ -1,0 +1,36 @@
+package io.github.seud0nym.moneyredux.server;
+
+/** The settings a user can give, named so a failure can say which one without echoing its value. */
+public enum ConfigKey {
+  MODE("mode", "--mode", "MONEYREDUX_MODE"),
+  HOST("host", "--host", "MONEYREDUX_HOST"),
+  PORT("port", "--port", "MONEYREDUX_PORT"),
+  DATA_DIR("data-dir", "--data-dir", "MONEYREDUX_DATA_DIR"),
+  LOG_DIR("log-dir", "--log-dir", "MONEYREDUX_LOG_DIR"),
+  CONFIG("config", "--config", "MONEYREDUX_CONFIG");
+
+  private final String property;
+  private final String flag;
+  private final String env;
+
+  ConfigKey(String property, String flag, String env) {
+    this.property = property;
+    this.flag = flag;
+    this.env = env;
+  }
+
+  /** Key in {@code money-redux.properties}. */
+  public String property() {
+    return property;
+  }
+
+  /** Command-line flag, used as {@code --flag=value}. */
+  public String flag() {
+    return flag;
+  }
+
+  /** Environment variable name. */
+  public String env() {
+    return env;
+  }
+}

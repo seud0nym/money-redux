@@ -32,7 +32,8 @@
   <modules>
     <module>common</module>
     <module>importer/mny</module>
-    <!-- server and web join here when the foundation stream creates them. -->
+    <module>server</module>
+    <!-- web joins here when the foundation stream creates it. -->
   </modules>
 
   <properties>
@@ -43,6 +44,8 @@
     <!-- Dependency versions, shared by every module. -->
     <jackcess.version>5.0.4</jackcess.version>
     <jackcess-encrypt.version>5.0.2</jackcess-encrypt.version>
+    <javalin.version>7.3.0</javalin.version>
+    <slf4j.version>2.0.17</slf4j.version>
     <sqlite-jdbc.version>3.54.1.0</sqlite-jdbc.version>
     <junit.version>5.11.4</junit.version>
     <spotless.version>2.44.5</spotless.version>
@@ -60,6 +63,26 @@
         <groupId>com.healthmarketscience.jackcess</groupId>
         <artifactId>jackcess-encrypt</artifactId>
         <version>${jackcess-encrypt.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.javalin</groupId>
+        <artifactId>javalin</artifactId>
+        <version>${javalin.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.javalin.community.openapi</groupId>
+        <artifactId>javalin-openapi-plugin</artifactId>
+        <version>${javalin.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.javalin.community.openapi</groupId>
+        <artifactId>openapi-annotation-processor</artifactId>
+        <version>${javalin.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.slf4j</groupId>
+        <artifactId>slf4j-nop</artifactId>
+        <version>${slf4j.version}</version>
       </dependency>
       <dependency>
         <groupId>org.xerial</groupId>
