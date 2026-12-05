@@ -25,8 +25,8 @@ All lettering is converted to outlines, so no font needs to be installed.
 ## Fonts
 
 Space Grotesk Bold ("money", "m") and Oswald Bold (the stamp), both under the SIL Open Font License 1.1, which allows
-using their outlines in a logo. The SVG logos keep a light "worn ink" filter on the stamp; renderers without SVG filters
-show a clean stamp.
+using their outlines in a logo. The logos have a light "worn ink" filter on the stamp. The logo PNGs are rendered in Chrome so they keep it;
+renderers without SVG filters show the SVGs with a clean stamp.
 
 ## Rebuilding
 
@@ -37,5 +37,8 @@ git clone --depth 1 --filter=blob:none --sparse https://github.com/google/fonts 
 pip install fonttools cairosvg pillow
 python3 docs/brand/make_brand.py fonts docs/brand
 ```
+
+`make_brand.py` renders the logo PNGs without the filter; re-render `logo-light.png` and `logo-dark.png` from their SVGs
+in a browser (1000 px wide, transparent background) to keep the worn edge.
 
 Microsoft Money is a trademark of Microsoft Corporation; this logo uses none of its artwork or lettering.
