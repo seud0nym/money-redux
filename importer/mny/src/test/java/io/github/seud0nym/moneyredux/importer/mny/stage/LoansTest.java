@@ -75,8 +75,30 @@ class LoansTest {
         assertEquals(662L, Loans.periodInterest(fortnightly, -250_000L, "weekly", 2));
         assertEquals(List.of(-12_350L, -500L),
                 Loans.split(List.of(-12_850L, 0L), 0, 1, fortnightly, -188_735L, "weekly", 2));
-        assertNull(Loans.periodInterest(fortnightly, -250_000L, "monthly", 3), "quarterly rule unknown");
-        assertNull(Loans.periodInterest(fortnightly, -250_000L, "yearly", 1), "yearly rule unknown");
+    }
+
+    @Test
+    void monthAndYearBasedLoansUseFractionsOfAYear() {
+        // Synthetic loans as on the sample, with Money's interest for each payment.
+        Loans.Loan twiceMonthly = loan(30, 5.0);
+        assertEquals(1_042L, Loans.periodInterest(twiceMonthly, -500_000L, "semi_monthly", 1));
+        assertEquals(982L, Loans.periodInterest(twiceMonthly, -471_446L, "semi_monthly", 1));
+        Loans.Loan quarterly = loan(31, 6.0);
+        assertEquals(1_500L, Loans.periodInterest(quarterly, -100_000L, "monthly", 3));
+        assertEquals(1_142L, Loans.periodInterest(quarterly, -76_106L, "monthly", 3));
+        Loans.Loan fourMonthly = loan(32, 3.0);
+        assertEquals(3_837L, Loans.periodInterest(fourMonthly, -383_655L, "monthly", 4));
+        Loans.Loan annual = loan(33, 10.0);
+        assertEquals(5_000L, Loans.periodInterest(annual, -50_000L, "yearly", 1));
+        assertEquals(List.of(-23_810L, -5_000L),
+                Loans.split(List.of(-28_810L, 0L), 0, 1, annual, -50_000L, "yearly", 1));
+        assertNull(Loans.periodInterest(annual, -50_000L, "daily", 1), "daily: no rule");
+        assertNull(Loans.periodInterest(loan(34, null), -50_000L, "monthly", 1), "no rate");
+    }
+
+    private static Loans.Loan loan(long id, Double rate) {
+        return Loans.transform(List.of(new Loans.Row(id, rate, null, "-1.0000", null, 20L, 202L)),
+                Set.of(id), Set.of(202L)).get(id);
     }
 
     @Test

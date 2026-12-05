@@ -71,7 +71,7 @@ public enum Adjustment {
     SCHEDULE_NO_ACCOUNT,
     /** Loan payment schedule: principal and interest worked out for the next due date from the loan's rate. */
     LOAN_INTEREST_COMPUTED,
-    /** Loan payment schedule whose split could not be worked out (not monthly, no rate); template lines kept. */
+    /** Loan payment schedule whose split could not be worked out (daily, no rate); template lines kept. */
     LOAN_SPLIT_UNSUPPORTED,
     /** Security with no price-list entry: its latest transaction price was staged as its price (Money's last price). */
     PRICE_FROM_TRANSACTION,
