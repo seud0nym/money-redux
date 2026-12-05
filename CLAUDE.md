@@ -52,6 +52,7 @@ non-negotiable.
 | Path | What |
 |---|---|
 | `pom.xml` | Maven parent: Java version, dependency and plugin versions, module list |
+| `common/` | Shared Java module: the privacy-safe typed logging API (`Log`, `Ident`, `Exceptions`, `LogCode`, `LogField`); every module logs through it |
 | `importer/mny/` | Microsoft Money importer (Java, Jackcess): raw archive and target-neutral staging database. `README.md`, `docs/money-notes.md` (verified Money facts), `docs/staging-schema.md` (output contract), `schema/` (staging SQL and tests) |
 | `server/` | Java, Javalin, jOOQ, Flyway: the app server and JSON API (not started) |
 | `web/` | React, TypeScript, Vite, Mantine: the UI, served by the server (not started) |
@@ -67,6 +68,7 @@ Requires JDK 25 and Maven 3.9 or later (and Python 3 for the schema tests and th
 ```
 mvn -B verify                                     # build and test everything
 mvn -B verify -pl importer/mny -am                # one module
+mvn spotless:apply                                # format Java (google-java-format); CI runs spotless:check
 for t in importer/mny/schema/tests/test_schema*.py; do python3 -I "$t"; done   # staging schema tests, 30/30
 python3 -I .claude/hooks/test_hooks.py            # privacy hook self-test
 ```

@@ -23,7 +23,10 @@ rows, and hashes of data values (amounts and dates are low-entropy, so such hash
 
 ## Mechanism
 
-1. **Typed event API only.** `log.event(Code.X, field=value, ...)`. Each code declares which fields it accepts, and each
+1. **Typed event API only, from `common/`.** `common/` (package `io.github.seud0nym.moneyredux.common.log`) is the only
+   logging API: `Log`, `Ident`, `Exceptions`, and the `LogCode` and `LogField` interfaces. A module declares its own
+   events and fields as enums implementing them (the importer's `Code` and `Field`); it never writes to the console or
+   a file any other way. `log.event(Code.X).with(Field.Y, value)...emit()`. Each code declares which fields it accepts, and each
    field has a declared type that is a number, an enum or a table/column name. There is no way to pass a free string.
 2. **Exceptions are wrapped at module boundaries.** Catch, then log the class name, the step and the ids involved.
    Do not call `getMessage()` / `.message` and do not log stack traces that include message text. Library errors

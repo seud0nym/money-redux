@@ -1,11 +1,12 @@
 package io.github.seud0nym.moneyredux.importer.mny;
 
-import io.github.seud0nym.moneyredux.importer.mny.fixtures.SyntheticMoney;
-import io.github.seud0nym.moneyredux.importer.mny.log.Log;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.importer.mny.fixtures.SyntheticMoney;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -20,319 +21,413 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class StageTest {
 
-    static final LocalDate D0 = SyntheticMoney.DATE.toLocalDate();
+  static final LocalDate D0 = SyntheticMoney.DATE.toLocalDate();
 
-    @TempDir
-    static Path tmp;
-    static Path money;
-    static Path goodOut;
-    static TestRun.Result good;
+  @TempDir static Path tmp;
+  static Path money;
+  static Path goodOut;
+  static TestRun.Result good;
 
-    @BeforeAll
-    static void extractOnce() throws Exception {
-        Log.silenceLibraryLogging();
-        money = SyntheticMoney.create(tmp);
-        goodOut = Files.createDirectories(tmp.resolve("good"));
-        good = extract(goodOut);
+  @BeforeAll
+  static void extractOnce() throws Exception {
+    Log.silenceLibraryLogging();
+    money = SyntheticMoney.create(tmp);
+    goodOut = Files.createDirectories(tmp.resolve("good"));
+    good = extract(goodOut);
+  }
+
+  static TestRun.Result extract(Path out) throws Exception {
+    Path logs = out.resolve("logs");
+    return TestRun.run(
+        Map.of(),
+        Faults.NONE,
+        logs,
+        "extract",
+        "--money",
+        money.toString(),
+        "--out",
+        out.toString(),
+        "--logs",
+        logs.toString(),
+        "--private",
+        out.resolve("private").toString());
+  }
+
+  static TestRun.Result stage(Path out, Path raw) throws Exception {
+    Path logs = out.resolve("logs-stage");
+    return TestRun.run(
+        Map.of(),
+        Faults.NONE,
+        logs,
+        "stage",
+        "--raw",
+        raw.toString(),
+        "--out",
+        out.toString(),
+        "--logs",
+        logs.toString(),
+        "--private",
+        out.resolve("private").toString());
+  }
+
+  /**
+   * A copy of the good raw archive, altered by SQL, in a fresh out directory that already has a
+   * good staging.
+   */
+  static Path[] alteredRaw(String name, String... sql) throws Exception {
+    Path out = Files.createDirectories(tmp.resolve(name));
+    Files.copy(goodOut.resolve("staging.sqlite"), out.resolve("staging.sqlite"));
+    Path raw = out.resolve("raw-altered.sqlite");
+    Files.copy(goodOut.resolve("raw.sqlite"), raw, StandardCopyOption.REPLACE_EXISTING);
+    try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + raw);
+        Statement st = c.createStatement()) {
+      for (String s : sql) {
+        st.execute(s);
+      }
     }
+    return new Path[] {out, raw};
+  }
 
-    static TestRun.Result extract(Path out) throws Exception {
-        Path logs = out.resolve("logs");
-        return TestRun.run(Map.of(), Faults.NONE, logs, "extract", "--money", money.toString(),
-                "--out", out.toString(), "--logs", logs.toString(), "--private", out.resolve("private").toString());
-    }
-
-    static TestRun.Result stage(Path out, Path raw) throws Exception {
-        Path logs = out.resolve("logs-stage");
-        return TestRun.run(Map.of(), Faults.NONE, logs, "stage", "--raw", raw.toString(),
-                "--out", out.toString(), "--logs", logs.toString(), "--private", out.resolve("private").toString());
-    }
-
-    /** A copy of the good raw archive, altered by SQL, in a fresh out directory that already has a good staging. */
-    static Path[] alteredRaw(String name, String... sql) throws Exception {
-        Path out = Files.createDirectories(tmp.resolve(name));
-        Files.copy(goodOut.resolve("staging.sqlite"), out.resolve("staging.sqlite"));
-        Path raw = out.resolve("raw-altered.sqlite");
-        Files.copy(goodOut.resolve("raw.sqlite"), raw, StandardCopyOption.REPLACE_EXISTING);
-        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + raw); Statement st = c.createStatement()) {
-            for (String s : sql) {
-                st.execute(s);
-            }
-        }
-        return new Path[] {out, raw};
-    }
-
-    static List<List<Object>> rows(String sql) throws Exception {
-        List<List<Object>> out = new ArrayList<>();
-        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + goodOut.resolve("staging.sqlite"));
-             Statement st = c.createStatement(); ResultSet rs = st.executeQuery(sql)) {
-            int n = rs.getMetaData().getColumnCount();
-            while (rs.next()) {
-                List<Object> r = new ArrayList<>();
-                for (int i = 1; i <= n; i++) {
-                    Object o = rs.getObject(i);
-                    r.add(o instanceof Integer x ? Long.valueOf(x) : o);
-                }
-                out.add(r);
-            }
-        }
-        return out;
-    }
-
-    static List<Object> row(Object... v) {
+  static List<List<Object>> rows(String sql) throws Exception {
+    List<List<Object>> out = new ArrayList<>();
+    try (Connection c =
+            DriverManager.getConnection("jdbc:sqlite:" + goodOut.resolve("staging.sqlite"));
+        Statement st = c.createStatement();
+        ResultSet rs = st.executeQuery(sql)) {
+      int n = rs.getMetaData().getColumnCount();
+      while (rs.next()) {
         List<Object> r = new ArrayList<>();
-        for (Object o : v) {
-            r.add(o instanceof Integer x ? Long.valueOf(x) : o);
+        for (int i = 1; i <= n; i++) {
+          Object o = rs.getObject(i);
+          r.add(o instanceof Integer x ? Long.valueOf(x) : o);
         }
-        return r;
+        out.add(r);
+      }
     }
+    return out;
+  }
 
-    @Test
-    void extractPublishesRawAndStaging() throws Exception {
-        assertEquals(Main.EXIT_PASS, good.exit(), good.console());
-        assertTrue(good.console().contains("event=raw.published"));
-        assertTrue(good.console().contains("event=stage.verified mismatches=0 checks_failed=0 result=PASS"),
-                good.console());
-        assertTrue(good.console().contains("event=stage.published rows="), good.console());
-        assertTrue(good.console().contains("event=report.written"));
-        assertTrue(good.console().contains("published=true"));
-        Path staging = goodOut.resolve("staging.sqlite");
-        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(staging)));
-        assertFalse(Files.exists(goodOut.resolve("staging.sqlite.tmp")));
-        Path report = goodOut.resolve("private").resolve("report.txt");
-        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(report)));
-        assertEquals("rwx------",
-                PosixFilePermissions.toString(Files.getPosixFilePermissions(goodOut.resolve("private"))));
+  static List<Object> row(Object... v) {
+    List<Object> r = new ArrayList<>();
+    for (Object o : v) {
+      r.add(o instanceof Integer x ? Long.valueOf(x) : o);
     }
+    return r;
+  }
 
-    @Test
-    void accountsAreMappedWithFallbacks() throws Exception {
-        LocalDate fileStart = D0.plusDays(2);
-        assertEquals(List.of(
-                row(1, SyntheticMoney.ACCOUNT, "bank", D0.toString(), null, 9876543, null, 0),
-                row(2, SyntheticMoney.ACCOUNT.toLowerCase() + " (2)", "credit_card", D0.plusDays(3).toString(), null,
-                        -9876543, null, 1),
-                row(3, "Account 3", "investment", fileStart.toString(), null, 0, 4, 5),
-                row(4, SyntheticMoney.ACCOUNT + "_CASH", "cash", D0.plusDays(7).toString(),
-                        D0.plusDays(2345).toString(), 9876543, 3, 2),
-                row(6, SyntheticMoney.ACCOUNT + "_LOAN", "loan", D0.toString(), null, 0, null, 6),
-                row(7, SyntheticMoney.ACCOUNT + "_ASSET", "asset", fileStart.toString(), null, 9876543, null, 3),
-                row(8, SyntheticMoney.ACCOUNT + "_LIAB", "liability", D0.toString(), null, 9876543, null, 4)),
-                rows("SELECT id, name, kind, opened_on, closed_on, opening_balance_cents, related_account_id,"
-                        + " src_type FROM account ORDER BY id"));
-    }
+  @Test
+  void extractPublishesRawAndStaging() throws Exception {
+    assertEquals(Main.EXIT_PASS, good.exit(), good.console());
+    assertTrue(good.console().contains("event=raw.published"));
+    assertTrue(
+        good.console().contains("event=stage.verified mismatches=0 checks_failed=0 result=PASS"),
+        good.console());
+    assertTrue(good.console().contains("event=stage.published rows="), good.console());
+    assertTrue(good.console().contains("event=report.written"));
+    assertTrue(good.console().contains("published=true"));
+    Path staging = goodOut.resolve("staging.sqlite");
+    assertEquals(
+        "rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(staging)));
+    assertFalse(Files.exists(goodOut.resolve("staging.sqlite.tmp")));
+    Path report = goodOut.resolve("private").resolve("report.txt");
+    assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(report)));
+    assertEquals(
+        "rwx------",
+        PosixFilePermissions.toString(Files.getPosixFilePermissions(goodOut.resolve("private"))));
+  }
 
-    @Test
-    void accountCountsAndAdjustmentsAreLogged() {
-        String c = good.console();
-        for (String expected : List.of(
-                "event=stage.account_kind src_type=0 kind=BANK count=1",
-                "event=stage.account_kind src_type=6 kind=LOAN count=1",
-                "event=stage.entity entity=ACCOUNT rows_source=8 rows_staged=7 rows_skipped=1 match=true",
-                "event=stage.entity entity=CATEGORY rows_source=14 rows_staged=11 rows_skipped=3 match=true",
-                "event=stage.entity entity=PAYEE rows_source=4 rows_staged=4 rows_skipped=0 match=true",
-                "entity=ACCOUNT adjustment=SKIPPED_SPECIAL_ROW count=1",
-                "entity=ACCOUNT adjustment=NAME_DUPLICATE_RENAMED count=1",
-                "entity=ACCOUNT adjustment=NAME_MISSING count=1",
-                "entity=ACCOUNT adjustment=NAME_TRIMMED count=1",
-                "entity=ACCOUNT adjustment=OPEN_DATE_FROM_FIRST_TXN count=1",
-                "entity=ACCOUNT adjustment=OPEN_DATE_FROM_FILE_START count=2",
-                "entity=ACCOUNT adjustment=OPEN_DATE_MOVED_TO_FIRST_TXN count=1",
-                "entity=ACCOUNT adjustment=OPENING_BALANCE_NULL count=2",
-                "entity=ACCOUNT adjustment=CLOSED_ON_FROM_LAST_TXN count=1",
-                "entity=ACCOUNT adjustment=RELATED_DANGLING count=2",
-                "entity=CATEGORY adjustment=PARENT_DANGLING count=1",
-                "entity=CATEGORY adjustment=PARENT_CYCLE count=1",
-                "entity=CATEGORY adjustment=LEAF_FROM_PATH count=1",
-                "entity=CATEGORY adjustment=KIND_FROM_PARENT count=1",
-                "entity=CATEGORY adjustment=KIND_DIFFERS_FROM_PARENT count=1",
-                "entity=CATEGORY adjustment=HIDDEN_KEPT count=1",
-                "entity=CATEGORY adjustment=NAME_DUPLICATE_RENAMED count=1",
-                "entity=CATEGORY adjustment=NAME_MISSING count=1",
-                "entity=PAYEE adjustment=NAME_MISSING count=1",
-                "entity=PAYEE adjustment=NAME_TRIMMED count=1",
-                "event=stage.column_profile table=ACCT table_no=1 column=dtOpen rows=8 nulls=3",
-                "event=stage.check check=v_chk_transfers rows=0",
-                "event=stage.code_count entity=SCHEDULE column=all.frq src_type=3 count=4",
-                "event=stage.code_count entity=SCHEDULE column=all.template src_type=1 count=3",
-                "event=stage.code_count entity=SCHEDULE column=all.template src_type=2 count=3",
-                "event=stage.code_count entity=SCHEDULE column=all.template src_type=4 count=1",
-                "event=stage.code_count entity=SCHEDULE column=head.rows src_type=5 count=1",
-                "event=stage.code_count entity=SCHEDULE column=latest.cFrqInst_x1000 src_type=500 count=1",
-                "event=stage.category_type depth=0 src_type=0 count=3",
-                "event=stage.category_type depth=2 src_type=-1 count=1",
-                "event=stage.check check=foreign_key_check rows=0")) {
-            assertTrue(c.contains(expected), "missing: " + expected + "\n" + c);
-        }
-    }
+  @Test
+  void accountsAreMappedWithFallbacks() throws Exception {
+    LocalDate fileStart = D0.plusDays(2);
+    assertEquals(
+        List.of(
+            row(1, SyntheticMoney.ACCOUNT, "bank", D0.toString(), null, 9876543, null, 0),
+            row(
+                2,
+                SyntheticMoney.ACCOUNT.toLowerCase() + " (2)",
+                "credit_card",
+                D0.plusDays(3).toString(),
+                null,
+                -9876543,
+                null,
+                1),
+            row(3, "Account 3", "investment", fileStart.toString(), null, 0, 4, 5),
+            row(
+                4,
+                SyntheticMoney.ACCOUNT + "_CASH",
+                "cash",
+                D0.plusDays(7).toString(),
+                D0.plusDays(2345).toString(),
+                9876543,
+                3,
+                2),
+            row(6, SyntheticMoney.ACCOUNT + "_LOAN", "loan", D0.toString(), null, 0, null, 6),
+            row(
+                7,
+                SyntheticMoney.ACCOUNT + "_ASSET",
+                "asset",
+                fileStart.toString(),
+                null,
+                9876543,
+                null,
+                3),
+            row(
+                8,
+                SyntheticMoney.ACCOUNT + "_LIAB",
+                "liability",
+                D0.toString(),
+                null,
+                9876543,
+                null,
+                4)),
+        rows(
+            "SELECT id, name, kind, opened_on, closed_on, opening_balance_cents, related_account_id,"
+                + " src_type FROM account ORDER BY id"));
+  }
 
-    @Test
-    void categoriesFormATreeWithLeafNames() throws Exception {
-        assertEquals(List.of(
-                row(1, null, SyntheticMoney.CAT_INCOME, "income"),
-                row(2, null, SyntheticMoney.CAT_EXPENSE, "expense"),
-                row(3, 2, SyntheticMoney.CAT_FOOD, "expense"),
-                row(4, 3, SyntheticMoney.CAT_FOOD + "_SUB", "expense"),
-                row(5, 1, SyntheticMoney.CAT_INCOME + "_SALARY", "income"),
-                row(6, 2, SyntheticMoney.CAT_FOOD.toLowerCase() + " (2)", "expense"),
-                row(7, null, SyntheticMoney.CAT_EXPENSE + "_ORPHAN", "expense"),
-                row(8, 1, SyntheticMoney.CAT_INCOME + "_ODD", "expense"),
-                row(9, null, SyntheticMoney.CAT_EXPENSE + "_LOOP_A", "expense"),
-                row(10, 9, SyntheticMoney.CAT_EXPENSE + "_LOOP_B", "expense"),
-                row(11, 2, "Category 11", "expense")),
-                rows("SELECT id, parent_id, name, kind FROM category ORDER BY id"));
+  @Test
+  void accountCountsAndAdjustmentsAreLogged() {
+    String c = good.console();
+    for (String expected :
+        List.of(
+            "event=stage.account_kind src_type=0 kind=BANK count=1",
+            "event=stage.account_kind src_type=6 kind=LOAN count=1",
+            "event=stage.entity entity=ACCOUNT rows_source=8 rows_staged=7 rows_skipped=1 match=true",
+            "event=stage.entity entity=CATEGORY rows_source=14 rows_staged=11 rows_skipped=3 match=true",
+            "event=stage.entity entity=PAYEE rows_source=4 rows_staged=4 rows_skipped=0 match=true",
+            "entity=ACCOUNT adjustment=SKIPPED_SPECIAL_ROW count=1",
+            "entity=ACCOUNT adjustment=NAME_DUPLICATE_RENAMED count=1",
+            "entity=ACCOUNT adjustment=NAME_MISSING count=1",
+            "entity=ACCOUNT adjustment=NAME_TRIMMED count=1",
+            "entity=ACCOUNT adjustment=OPEN_DATE_FROM_FIRST_TXN count=1",
+            "entity=ACCOUNT adjustment=OPEN_DATE_FROM_FILE_START count=2",
+            "entity=ACCOUNT adjustment=OPEN_DATE_MOVED_TO_FIRST_TXN count=1",
+            "entity=ACCOUNT adjustment=OPENING_BALANCE_NULL count=2",
+            "entity=ACCOUNT adjustment=CLOSED_ON_FROM_LAST_TXN count=1",
+            "entity=ACCOUNT adjustment=RELATED_DANGLING count=2",
+            "entity=CATEGORY adjustment=PARENT_DANGLING count=1",
+            "entity=CATEGORY adjustment=PARENT_CYCLE count=1",
+            "entity=CATEGORY adjustment=LEAF_FROM_PATH count=1",
+            "entity=CATEGORY adjustment=KIND_FROM_PARENT count=1",
+            "entity=CATEGORY adjustment=KIND_DIFFERS_FROM_PARENT count=1",
+            "entity=CATEGORY adjustment=HIDDEN_KEPT count=1",
+            "entity=CATEGORY adjustment=NAME_DUPLICATE_RENAMED count=1",
+            "entity=CATEGORY adjustment=NAME_MISSING count=1",
+            "entity=PAYEE adjustment=NAME_MISSING count=1",
+            "entity=PAYEE adjustment=NAME_TRIMMED count=1",
+            "event=stage.column_profile table=ACCT table_no=1 column=dtOpen rows=8 nulls=3",
+            "event=stage.check check=v_chk_transfers rows=0",
+            "event=stage.code_count entity=SCHEDULE column=all.frq src_type=3 count=4",
+            "event=stage.code_count entity=SCHEDULE column=all.template src_type=1 count=3",
+            "event=stage.code_count entity=SCHEDULE column=all.template src_type=2 count=3",
+            "event=stage.code_count entity=SCHEDULE column=all.template src_type=4 count=1",
+            "event=stage.code_count entity=SCHEDULE column=head.rows src_type=5 count=1",
+            "event=stage.code_count entity=SCHEDULE column=latest.cFrqInst_x1000 src_type=500 count=1",
+            "event=stage.category_type depth=0 src_type=0 count=3",
+            "event=stage.category_type depth=2 src_type=-1 count=1",
+            "event=stage.check check=foreign_key_check rows=0")) {
+      assertTrue(c.contains(expected), "missing: " + expected + "\n" + c);
     }
+  }
 
-    @Test
-    void payeesAndMeta() throws Exception {
-        assertEquals(List.of(row(1, SyntheticMoney.PAYEE), row(2, "Payee 2"),
-                        row(3, SyntheticMoney.PAYEE + "_PADDED"), row(4, SyntheticMoney.PAYEE)),
-                rows("SELECT id, name FROM payee ORDER BY id"));
-        List<List<Object>> meta = rows("SELECT key, value FROM meta ORDER BY key");
-        assertEquals(List.of("extracted_at", "extractor_version", "schema_version", "source_mtime",
-                "source_size_bytes"), meta.stream().map(r -> r.get(0)).toList());
-        assertTrue(meta.contains(row("schema_version", "5")));
-        assertTrue(meta.contains(row("source_size_bytes", Long.toString(Files.size(money)))));
-    }
+  @Test
+  void categoriesFormATreeWithLeafNames() throws Exception {
+    assertEquals(
+        List.of(
+            row(1, null, SyntheticMoney.CAT_INCOME, "income"),
+            row(2, null, SyntheticMoney.CAT_EXPENSE, "expense"),
+            row(3, 2, SyntheticMoney.CAT_FOOD, "expense"),
+            row(4, 3, SyntheticMoney.CAT_FOOD + "_SUB", "expense"),
+            row(5, 1, SyntheticMoney.CAT_INCOME + "_SALARY", "income"),
+            row(6, 2, SyntheticMoney.CAT_FOOD.toLowerCase() + " (2)", "expense"),
+            row(7, null, SyntheticMoney.CAT_EXPENSE + "_ORPHAN", "expense"),
+            row(8, 1, SyntheticMoney.CAT_INCOME + "_ODD", "expense"),
+            row(9, null, SyntheticMoney.CAT_EXPENSE + "_LOOP_A", "expense"),
+            row(10, 9, SyntheticMoney.CAT_EXPENSE + "_LOOP_B", "expense"),
+            row(11, 2, "Category 11", "expense")),
+        rows("SELECT id, parent_id, name, kind FROM category ORDER BY id"));
+  }
 
-    @Test
-    void privateReportListsAccountsAndCategories() throws Exception {
-        String report = Files.readString(goodOut.resolve("private").resolve("report.txt"));
-        assertTrue(report.contains("PRIVATE"));
-        assertTrue(report.contains("ACCOUNTS (7"));
-        assertTrue(report.contains(SyntheticMoney.ACCOUNT + "_CASH"));
-        assertTrue(report.contains("98,765.43"));
-        assertTrue(report.contains("open_date_moved_to_first_txn"));
-        assertTrue(report.contains("CATEGORIES (11"));
-        assertTrue(report.contains("        " + SyntheticMoney.CAT_FOOD + "_SUB [h]"), report);
-        assertFalse(good.console().contains("report.txt"));
-    }
+  @Test
+  void payeesAndMeta() throws Exception {
+    assertEquals(
+        List.of(
+            row(1, SyntheticMoney.PAYEE),
+            row(2, "Payee 2"),
+            row(3, SyntheticMoney.PAYEE + "_PADDED"),
+            row(4, SyntheticMoney.PAYEE)),
+        rows("SELECT id, name FROM payee ORDER BY id"));
+    List<List<Object>> meta = rows("SELECT key, value FROM meta ORDER BY key");
+    assertEquals(
+        List.of(
+            "extracted_at",
+            "extractor_version",
+            "schema_version",
+            "source_mtime",
+            "source_size_bytes"),
+        meta.stream().map(r -> r.get(0)).toList());
+    assertTrue(meta.contains(row("schema_version", "5")));
+    assertTrue(meta.contains(row("source_size_bytes", Long.toString(Files.size(money)))));
+  }
 
-    @Test
-    void stageAloneRebuildsFromRaw() throws Exception {
-        Path out = Files.createDirectories(tmp.resolve("stage_only"));
-        TestRun.Result r = stage(out, goodOut.resolve("raw.sqlite"));
-        assertEquals(Main.EXIT_PASS, r.exit(), r.console());
-        assertArrayEquals(Files.readAllBytes(goodOut.resolve("raw.sqlite")),
-                Files.readAllBytes(goodOut.resolve("raw.sqlite")));
-        assertTrue(Files.isRegularFile(out.resolve("staging.sqlite")));
-        assertFalse(r.console().contains("event=raw."));
-    }
+  @Test
+  void privateReportListsAccountsAndCategories() throws Exception {
+    String report = Files.readString(goodOut.resolve("private").resolve("report.txt"));
+    assertTrue(report.contains("PRIVATE"));
+    assertTrue(report.contains("ACCOUNTS (7"));
+    assertTrue(report.contains(SyntheticMoney.ACCOUNT + "_CASH"));
+    assertTrue(report.contains("98,765.43"));
+    assertTrue(report.contains("open_date_moved_to_first_txn"));
+    assertTrue(report.contains("CATEGORIES (11"));
+    assertTrue(report.contains("        " + SyntheticMoney.CAT_FOOD + "_SUB [h]"), report);
+    assertFalse(good.console().contains("report.txt"));
+  }
 
-    @Test
-    void missingColumnListsTheRealColumnsAndKeepsPreviousStaging() throws Exception {
-        Path[] d = alteredRaw("missing_col", "ALTER TABLE ACCT RENAME COLUMN fClosed TO fShut",
-                "UPDATE _raw_column SET name = 'fShut' WHERE name = 'fClosed'");
-        byte[] before = sha256(d[0].resolve("staging.sqlite"));
-        TestRun.Result r = stage(d[0], d[1]);
-        assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
-        assertTrue(r.console().contains("event=stage.column_missing table=ACCT table_no=1 column=fClosed"),
-                r.console());
-        assertTrue(r.console().contains("event=stage.column_available table=ACCT table_no=1 column=fShut"
-                + " column_no=5 access_type=BOOLEAN"), r.console());
-        assertTrue(r.console().contains("event=run.failed step=READ_RAW reason=MISSING_COLUMN"));
-        assertArrayEquals(before, sha256(d[0].resolve("staging.sqlite")));
-        assertFalse(Files.exists(d[0].resolve("staging.sqlite.tmp")));
-    }
+  @Test
+  void stageAloneRebuildsFromRaw() throws Exception {
+    Path out = Files.createDirectories(tmp.resolve("stage_only"));
+    TestRun.Result r = stage(out, goodOut.resolve("raw.sqlite"));
+    assertEquals(Main.EXIT_PASS, r.exit(), r.console());
+    assertArrayEquals(
+        Files.readAllBytes(goodOut.resolve("raw.sqlite")),
+        Files.readAllBytes(goodOut.resolve("raw.sqlite")));
+    assertTrue(Files.isRegularFile(out.resolve("staging.sqlite")));
+    assertFalse(r.console().contains("event=raw."));
+  }
 
-    @Test
-    void wrongColumnTypeIsReported() throws Exception {
-        Path[] d = alteredRaw("wrong_type", "UPDATE _raw_column SET access_type = 'TEXT' WHERE name = 'dtOpen'");
-        TestRun.Result r = stage(d[0], d[1]);
-        assertEquals(Main.EXIT_FAILURE, r.exit());
-        assertTrue(r.console().contains("event=stage.column_missing table=ACCT table_no=1 column=dtOpen"
-                + " access_type=TEXT"), r.console());
-    }
+  @Test
+  void missingColumnListsTheRealColumnsAndKeepsPreviousStaging() throws Exception {
+    Path[] d =
+        alteredRaw(
+            "missing_col",
+            "ALTER TABLE ACCT RENAME COLUMN fClosed TO fShut",
+            "UPDATE _raw_column SET name = 'fShut' WHERE name = 'fClosed'");
+    byte[] before = sha256(d[0].resolve("staging.sqlite"));
+    TestRun.Result r = stage(d[0], d[1]);
+    assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
+    assertTrue(
+        r.console().contains("event=stage.column_missing table=ACCT table_no=1 column=fClosed"),
+        r.console());
+    assertTrue(
+        r.console()
+            .contains(
+                "event=stage.column_available table=ACCT table_no=1 column=fShut"
+                    + " column_no=5 access_type=BOOLEAN"),
+        r.console());
+    assertTrue(r.console().contains("event=run.failed step=READ_RAW reason=MISSING_COLUMN"));
+    assertArrayEquals(before, sha256(d[0].resolve("staging.sqlite")));
+    assertFalse(Files.exists(d[0].resolve("staging.sqlite.tmp")));
+  }
 
-    @Test
-    void unknownAccountTypeStops() throws Exception {
-        Path[] d = alteredRaw("unknown_type", "UPDATE ACCT SET at = 42 WHERE hacct = 1");
-        byte[] before = sha256(d[0].resolve("staging.sqlite"));
-        TestRun.Result r = stage(d[0], d[1]);
-        assertEquals(Main.EXIT_FAILURE, r.exit());
-        assertTrue(r.console().contains("event=stage.unknown_account_type src_type=42 count=1"), r.console());
-        assertTrue(r.console().contains("step=TRANSFORM reason=UNKNOWN_ACCOUNT_TYPE"));
-        assertArrayEquals(before, sha256(d[0].resolve("staging.sqlite")));
-    }
+  @Test
+  void wrongColumnTypeIsReported() throws Exception {
+    Path[] d =
+        alteredRaw(
+            "wrong_type", "UPDATE _raw_column SET access_type = 'TEXT' WHERE name = 'dtOpen'");
+    TestRun.Result r = stage(d[0], d[1]);
+    assertEquals(Main.EXIT_FAILURE, r.exit());
+    assertTrue(
+        r.console()
+            .contains(
+                "event=stage.column_missing table=ACCT table_no=1 column=dtOpen"
+                    + " access_type=TEXT"),
+        r.console());
+  }
 
-    @Test
-    void fractionalCentsStopWithTheMoneyId() throws Exception {
-        Path[] d = alteredRaw("fraction", "UPDATE ACCT SET amtOpen = '1.2345' WHERE hacct = 7");
-        TestRun.Result r = stage(d[0], d[1]);
-        assertEquals(Main.EXIT_FAILURE, r.exit());
-        assertTrue(r.console().contains("step=TRANSFORM reason=AMOUNT_NOT_WHOLE_CENTS id=7"), r.console());
-    }
+  @Test
+  void unknownAccountTypeStops() throws Exception {
+    Path[] d = alteredRaw("unknown_type", "UPDATE ACCT SET at = 42 WHERE hacct = 1");
+    byte[] before = sha256(d[0].resolve("staging.sqlite"));
+    TestRun.Result r = stage(d[0], d[1]);
+    assertEquals(Main.EXIT_FAILURE, r.exit());
+    assertTrue(
+        r.console().contains("event=stage.unknown_account_type src_type=42 count=1"), r.console());
+    assertTrue(r.console().contains("step=TRANSFORM reason=UNKNOWN_ACCOUNT_TYPE"));
+    assertArrayEquals(before, sha256(d[0].resolve("staging.sqlite")));
+  }
 
-    @Test
-    void oldRawFormatIsRefused() throws Exception {
-        Path[] d = alteredRaw("old_format", "UPDATE _raw_meta SET value = '1' WHERE key = 'format_version'");
-        TestRun.Result r = stage(d[0], d[1]);
-        assertEquals(Main.EXIT_FAILURE, r.exit());
-        assertTrue(r.console().contains("step=READ_RAW reason=RAW_FORMAT_UNSUPPORTED"), r.console());
-    }
+  @Test
+  void fractionalCentsStopWithTheMoneyId() throws Exception {
+    Path[] d = alteredRaw("fraction", "UPDATE ACCT SET amtOpen = '1.2345' WHERE hacct = 7");
+    TestRun.Result r = stage(d[0], d[1]);
+    assertEquals(Main.EXIT_FAILURE, r.exit());
+    assertTrue(
+        r.console().contains("step=TRANSFORM reason=AMOUNT_NOT_WHOLE_CENTS id=7"), r.console());
+  }
 
-    @Test
-    void missingRawIsRefused() throws Exception {
-        Path out = Files.createDirectories(tmp.resolve("no_raw"));
-        TestRun.Result r = stage(out, out.resolve("raw.sqlite"));
-        assertEquals(Main.EXIT_FAILURE, r.exit());
-        assertTrue(r.console().contains("step=READ_RAW reason=RAW_NOT_A_FILE"), r.console());
-    }
+  @Test
+  void oldRawFormatIsRefused() throws Exception {
+    Path[] d =
+        alteredRaw("old_format", "UPDATE _raw_meta SET value = '1' WHERE key = 'format_version'");
+    TestRun.Result r = stage(d[0], d[1]);
+    assertEquals(Main.EXIT_FAILURE, r.exit());
+    assertTrue(r.console().contains("step=READ_RAW reason=RAW_FORMAT_UNSUPPORTED"), r.console());
+  }
 
-    @Test
-    void rawArchiveIsNotModifiedByStaging() throws Exception {
-        Path out = Files.createDirectories(tmp.resolve("ro"));
-        Path raw = out.resolve("raw.sqlite");
-        Files.copy(goodOut.resolve("raw.sqlite"), raw);
-        byte[] before = sha256(raw);
-        assertEquals(Main.EXIT_PASS, stage(out, raw).exit());
-        assertArrayEquals(before, sha256(raw));
-        assertEquals(List.of("raw.sqlite", "staging.sqlite"), Arrays.stream(out.toFile().list())
-                .filter(n -> n.endsWith(".sqlite") || n.endsWith(".tmp") || n.endsWith("-journal")).sorted()
-                .toList());
-    }
+  @Test
+  void missingRawIsRefused() throws Exception {
+    Path out = Files.createDirectories(tmp.resolve("no_raw"));
+    TestRun.Result r = stage(out, out.resolve("raw.sqlite"));
+    assertEquals(Main.EXIT_FAILURE, r.exit());
+    assertTrue(r.console().contains("step=READ_RAW reason=RAW_NOT_A_FILE"), r.console());
+  }
 
-    static byte[] sha256(Path p) throws Exception {
-        return MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(p));
-    }
+  @Test
+  void rawArchiveIsNotModifiedByStaging() throws Exception {
+    Path out = Files.createDirectories(tmp.resolve("ro"));
+    Path raw = out.resolve("raw.sqlite");
+    Files.copy(goodOut.resolve("raw.sqlite"), raw);
+    byte[] before = sha256(raw);
+    assertEquals(Main.EXIT_PASS, stage(out, raw).exit());
+    assertArrayEquals(before, sha256(raw));
+    assertEquals(
+        List.of("raw.sqlite", "staging.sqlite"),
+        Arrays.stream(out.toFile().list())
+            .filter(n -> n.endsWith(".sqlite") || n.endsWith(".tmp") || n.endsWith("-journal"))
+            .sorted()
+            .toList());
+  }
 
-    @Test
-    void sharedPrivateDirectoryStopsTheRunBeforeAnyWork() throws Exception {
-        Path out = Files.createDirectories(tmp.resolve("shared-private"));
-        Path priv = Files.createDirectories(out.resolve("private"));
-        Files.setPosixFilePermissions(priv, PosixFilePermissions.fromString("rwxrwxrwx"));
-        TestRun.Result r = stage(out, goodOut.resolve("raw.sqlite"));
-        assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
-        assertTrue(r.console().contains("reason=PRIVATE_DIR_PERMISSIONS"), r.console());
-        assertFalse(Files.exists(out.resolve("staging.sqlite")), "nothing staged");
-        assertFalse(Files.exists(priv.resolve("report.txt")), "no report written");
-    }
+  static byte[] sha256(Path p) throws Exception {
+    return MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(p));
+  }
 
-    @Test
-    void readablePrivateDirectoryStopsTheRunBeforeAnyWork() throws Exception {
-        Path out = Files.createDirectories(tmp.resolve("readable-private"));
-        Path priv = Files.createDirectories(out.resolve("private"));
-        Files.setPosixFilePermissions(priv, PosixFilePermissions.fromString("rwxr-xr-x"));
-        TestRun.Result r = stage(out, goodOut.resolve("raw.sqlite"));
-        assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
-        assertTrue(r.console().contains("reason=PRIVATE_DIR_PERMISSIONS"), r.console());
-        assertFalse(Files.exists(out.resolve("staging.sqlite")), "nothing staged");
-        assertFalse(Files.exists(priv.resolve("report.txt")), "no report written");
-    }
+  @Test
+  void sharedPrivateDirectoryStopsTheRunBeforeAnyWork() throws Exception {
+    Path out = Files.createDirectories(tmp.resolve("shared-private"));
+    Path priv = Files.createDirectories(out.resolve("private"));
+    Files.setPosixFilePermissions(priv, PosixFilePermissions.fromString("rwxrwxrwx"));
+    TestRun.Result r = stage(out, goodOut.resolve("raw.sqlite"));
+    assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
+    assertTrue(r.console().contains("reason=PRIVATE_DIR_PERMISSIONS"), r.console());
+    assertFalse(Files.exists(out.resolve("staging.sqlite")), "nothing staged");
+    assertFalse(Files.exists(priv.resolve("report.txt")), "no report written");
+  }
 
-    @Test
-    void reportIsOwnerOnlyInAnOwnerOnlyDirectory() throws Exception {
-        Path report = goodOut.resolve("private").resolve("report.txt");
-        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(report)));
-        assertEquals("rwx------",
-                PosixFilePermissions.toString(Files.getPosixFilePermissions(goodOut.resolve("private"))));
-    }
+  @Test
+  void readablePrivateDirectoryStopsTheRunBeforeAnyWork() throws Exception {
+    Path out = Files.createDirectories(tmp.resolve("readable-private"));
+    Path priv = Files.createDirectories(out.resolve("private"));
+    Files.setPosixFilePermissions(priv, PosixFilePermissions.fromString("rwxr-xr-x"));
+    TestRun.Result r = stage(out, goodOut.resolve("raw.sqlite"));
+    assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
+    assertTrue(r.console().contains("reason=PRIVATE_DIR_PERMISSIONS"), r.console());
+    assertFalse(Files.exists(out.resolve("staging.sqlite")), "nothing staged");
+    assertFalse(Files.exists(priv.resolve("report.txt")), "no report written");
+  }
+
+  @Test
+  void reportIsOwnerOnlyInAnOwnerOnlyDirectory() throws Exception {
+    Path report = goodOut.resolve("private").resolve("report.txt");
+    assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(report)));
+    assertEquals(
+        "rwx------",
+        PosixFilePermissions.toString(Files.getPosixFilePermissions(goodOut.resolve("private"))));
+  }
 }
