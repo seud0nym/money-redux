@@ -984,6 +984,23 @@ verify an import and never joined on by app code. Other importers add their own 
 
   The same KDF and wrap format protects encrypted exports (D13), so one password scheme covers both.
 
+### D11a. Importing account numbers (amendment, proposed 2026-12-05)
+
+Money scrambles account numbers with one key per file, shared by all its accounts (`importer/mny/docs/money-notes.md`).
+One known number unlocks them all, so the import can recover them instead of leaving them empty:
+
+1. **Marker account (preferred).** The import instructions ask the user to add, in Money, an account named
+   `_MoneyRedux` with an account number we give them: the longest string Money accepts, so it covers every real
+   number. The importer finds it by name, derives the key, decodes every other account's number, and does not import
+   the marker account. Money is still only read: the user makes the change in Money, before exporting a copy.
+2. **Fallback: one known number.** The user types one real account number (their longest) at import; the key covers
+   numbers up to that length, and longer numbers keep only what can be decoded.
+3. **Check.** Decoded numbers must look like account numbers (digits, spaces, dashes); otherwise the import reports
+   that the key is wrong and keeps none.
+
+What is kept follows D11: last four always; the full number only if the user opts in. Decoded numbers never appear in
+logs, error parameters or the staging verification report.
+
 ### D12. Readiness for whole-file encryption (SQLCipher)
 
 Nothing in the schema needs a feature that SQLCipher lacks:
@@ -1136,7 +1153,7 @@ archive has the data) or stays empty:
 |---|---|---|
 | `account.currency_code`, `security.currency_code`, `exchange_rate` | `CRNC`, `CRNC_EXCHG`, `ACCT`/`SEC` currency | every account in the base currency |
 | `institution`, `account.institution_id` | `FI`, `ACCT` | empty until the importer stages institutions (#9); imported from then on |
-| `account.is_favourite`, credit limit, notes, `account_number_last4` | `ACCT` (`mNum`, scrambled with the `_Twilite` key) | empty. The full number is never imported: the user opts in and enters it |
+| `account.is_favourite`, credit limit, notes, `account_number_last4`, `account_number_secret` | `ACCT` (`mNum`, scrambled with one key per file: D11a) | empty until the importer unlocks account numbers (D11a); then last four always, the full number only on opt-in |
 | `category.is_tax_related`, `expense_type`, `is_hidden` | `CAT.fTax`, `lType`, `fHidden` | not tax-related, no expense type, hidden categories shown |
 | `txn.schedule_id`, `schedule_occurrence_on` | `TRN.hbillHead` | entered bills not linked to their schedule |
 | `schedule.amount_method`, `estimate_count` | `BILL.cEstInst`, `TRN.fCCPmt` | treated as fixed amounts |
