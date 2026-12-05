@@ -23,8 +23,20 @@ using structure only (see `privacy-and-logging.md`).
 - `amtOpen` can be null: treat as 0.
 - Related accounts come from `hacctRel`, or from a comment starting `TwiliteRelatedAccount:` followed by an account name
   (a convention from a tool some users used). Not needed for Actual; carry `related_account_id` only if cheap.
-- A special row named `_Twilite` holds an XOR key used to scramble account numbers in `mNum`. Staging does not carry
-  account numbers, so skip this.
+- Account numbers (`ACCT.mNum`, a MEMO column) are scrambled: each UTF-16 character is XORed with a 16-bit key value,
+  so the high byte of each key value is visible directly (digits have a zero high byte). Verified on synthetic
+  samples (2026-12-05):
+  - **One key per file, shared by every account in it.** Two accounts numbered `1234-567-89` and one numbered
+    `9876-543-21` in one file all decode with the same key.
+  - **The key differs between files.** The same number in two separately made files scrambles differently. Two
+    files that share the 4-byte random value at header offset 0x72 (the MSISAM salt) also share the key, so the key is
+    set together with that value; how Money derives it is not known. It is not RC4 of the salt, of its MD5 or SHA-1,
+    of the no-password digest, or of any of these combined, with or without a page number, and it is not stored
+    verbatim in the first 40 pages.
+  - **So one known plaintext unlocks the file, up to its length**: XOR a known account's `mNum` with its number to get
+    the key, then XOR every other `mNum` with it. The old MoneyRedux importer did this with an account named
+    `_Twilite` whose comment held its own number. Characters beyond the known number's length stay unknown.
+  - Staging does not carry account numbers yet.
 - The old importer silently skipped accounts with duplicate names. Staging requires unique names: the extractor must
   de-duplicate deterministically and log how many collisions it handled.
 
