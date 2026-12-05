@@ -1,7 +1,7 @@
-# App schema design (draft for review)
+# App schema design
 
-Status: **proposed, not confirmed.** No migration is written until this document is confirmed. Once it is,
-migrations follow it, and any later departure updates this document in the same PR.
+Status: **confirmed 2026-12-05.** Migrations follow this document. Any later departure updates this document in the
+same PR as the migration.
 
 Sources: `CLAUDE.md`, `docs/architecture.md`, `importer/mny/docs/staging-schema.md` and `schema/*.sql` (staging
 version 5), `importer/mny/docs/money-notes.md`, and the original MoneyRedux schema (`MoneyRedux.DB/Resources/Schema`).
@@ -1203,4 +1203,4 @@ Decided on 2026-12-04:
 | 19 | Export container | `age` with a passphrase (D13) |
 | 20 | Opt-in full account numbers before encryption exists | yes, with a warning (D11) |
 
-All open questions are answered. The design is ready for confirmation.
+All open questions are answered.

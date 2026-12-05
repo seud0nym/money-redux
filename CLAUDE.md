@@ -92,5 +92,6 @@ Importer: `java -jar importer/mny/target/importer-mny.jar extract --money <file.
 ## Status
 
 Repo set up; the Money importer is moved in from the earlier `money-bridge` work and verified against a real
-26-year Money file and synthetic samples. Next: the confirmed app schema design, then the foundation (server and
-web skeletons, Flyway and jOOQ, CI for the web build).
+26-year Money file and synthetic samples. The app schema design is confirmed
+(`docs/schema-design.md`). Next: the foundation (server and web skeletons, Flyway and jOOQ, CI for the web build),
+then migrations from the design.
