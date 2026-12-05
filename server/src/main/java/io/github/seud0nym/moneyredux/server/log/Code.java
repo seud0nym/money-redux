@@ -1,0 +1,57 @@
+package io.github.seud0nym.moneyredux.server.log;
+
+import static io.github.seud0nym.moneyredux.server.log.Field.*;
+
+import io.github.seud0nym.moneyredux.common.log.LogCode;
+import java.util.EnumSet;
+import java.util.Set;
+
+/** Every event the server can log, with the fields it requires and the fields it may also carry. */
+public enum Code implements LogCode {
+  SERVER_STARTED("server.started", Level.INFO, EnumSet.of(MODE, PORT)),
+  SERVER_STOPPED("server.stopped", Level.INFO, EnumSet.noneOf(Field.class)),
+  SERVER_START_FAILED("server.start_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
+  CONFIG_INVALID("config.invalid", Level.ERROR, EnumSet.of(CONFIG_REASON), EnumSet.of(CONFIG_KEY)),
+  WEB_UI_MISSING("web_ui.missing", Level.WARN, EnumSet.noneOf(Field.class)),
+  REQUEST_FAILED(
+      "request.failed", Level.ERROR, EnumSet.of(STATUS, ERROR_CODE), EnumSet.of(EXCEPTION));
+
+  private final String id;
+  private final Level level;
+  private final Set<Field> required;
+  private final Set<Field> allowed;
+
+  Code(String id, Level level, Set<Field> required) {
+    this(id, level, required, EnumSet.noneOf(Field.class));
+  }
+
+  Code(String id, Level level, Set<Field> required, Set<Field> optional) {
+    this.id = id;
+    this.level = level;
+    this.required = required;
+    EnumSet<Field> all = EnumSet.noneOf(Field.class);
+    all.addAll(required);
+    all.addAll(optional);
+    this.allowed = all;
+  }
+
+  @Override
+  public String id() {
+    return id;
+  }
+
+  @Override
+  public Level level() {
+    return level;
+  }
+
+  @Override
+  public Set<Field> required() {
+    return required;
+  }
+
+  @Override
+  public Set<Field> allowed() {
+    return allowed;
+  }
+}

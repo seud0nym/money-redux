@@ -1,0 +1,382 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ConfigTest {
+
+  @TempDir Path work;
+
+  private static final Path HOME = Path.of("/home/canary-user");
+  private static final String[] NO_ARGS = {};
+
+  private Config load(String[] args, Map<String, String> env) throws ConfigException {
+    return Config.load(args, env, work, "Linux", HOME);
+  }
+
+  private ConfigException loadFails(String[] args, Map<String, String> env) {
+    return assertThrows(ConfigException.class, () -> load(args, env));
+  }
+
+  private Path props(String name, String content) throws Exception {
+    Path p = work.resolve(name);
+    Files.writeString(p, content);
+    return p;
+  }
+
+  // ---- defaults ----
+
+  @Test
+  void defaultsAreStandaloneLoopbackRandomPort() throws Exception {
+    Config c = load(NO_ARGS, Map.of());
+    assertEquals(Mode.STANDALONE, c.mode());
+    assertEquals("127.0.0.1", c.host());
+    assertEquals(0, c.port());
+  }
+
+  @Test
+  void serverModeDefaultsToAllInterfacesPort8080() throws Exception {
+    Config c = load(new String[] {"--mode=server"}, Map.of());
+    assertEquals(Mode.SERVER, c.mode());
+    assertEquals("0.0.0.0", c.host());
+    assertEquals(8080, c.port());
+  }
+
+  @Test
+  void serverModeKeepsExplicitHostButDefaultsPort() throws Exception {
+    Config c = load(new String[] {"--mode=server", "--host=10.9.9.9"}, Map.of());
+    assertEquals("10.9.9.9", c.host());
+    assertEquals(8080, c.port());
+  }
+
+  @Test
+  void serverModeKeepsExplicitPortButDefaultsHost() throws Exception {
+    Config c = load(new String[] {"--mode=server", "--port=9191"}, Map.of());
+    assertEquals("0.0.0.0", c.host());
+    assertEquals(9191, c.port());
+  }
+
+  @Test
+  void standaloneKeepsExplicitPortAndDefaultsHost() throws Exception {
+    Config c = load(new String[] {"--port=4321"}, Map.of());
+    assertEquals("127.0.0.1", c.host());
+    assertEquals(4321, c.port());
+  }
+
+  @Test
+  void modeIsCaseInsensitive() throws Exception {
+    assertEquals(Mode.SERVER, load(new String[] {"--mode=SeRvEr"}, Map.of()).mode());
+    assertEquals(Mode.STANDALONE, load(new String[] {"--mode=STANDALONE"}, Map.of()).mode());
+  }
+
+  @Test
+  void portBoundariesAreAccepted() throws Exception {
+    assertEquals(0, load(new String[] {"--port=0"}, Map.of()).port());
+    assertEquals(65535, load(new String[] {"--port=65535"}, Map.of()).port());
+  }
+
+  @Test
+  void explicitPortZeroInServerModeIsKeptNotReplacedByDefault() throws Exception {
+    Config c = load(new String[] {"--mode=server", "--port=0"}, Map.of());
+    assertEquals(0, c.port());
+  }
+
+  // ---- precedence ----
+
+  @Test
+  void flagBeatsEnvBeatsPropertiesForEveryKey() throws Exception {
+    Path file =
+        props(
+            "p.properties",
+            "mode=server\nhost=props-host\nport=1111\ndata-dir=/props/data\nlog-dir=/props/logs\n");
+    Map<String, String> env =
+        Map.of(
+            "MONEYREDUX_MODE", "standalone",
+            "MONEYREDUX_HOST", "localhost",
+            "MONEYREDUX_PORT", "2222",
+            "MONEYREDUX_DATA_DIR", "/env/data",
+            "MONEYREDUX_LOG_DIR", "/env/logs");
+
+    // properties only (beats defaults)
+    Config p = load(new String[] {"--config=" + file}, Map.of());
+    assertEquals(Mode.SERVER, p.mode());
+    assertEquals("props-host", p.host());
+    assertEquals(1111, p.port());
+    assertEquals(Path.of("/props/data"), p.dataDir());
+    assertEquals(Path.of("/props/logs"), p.logDir());
+
+    // env beats properties
+    Config e = load(new String[] {"--config=" + file}, env);
+    assertEquals(Mode.STANDALONE, e.mode());
+    assertEquals("localhost", e.host());
+    assertEquals(2222, e.port());
+    assertEquals(Path.of("/env/data"), e.dataDir());
+    assertEquals(Path.of("/env/logs"), e.logDir());
+
+    // flags beat env
+    Config f =
+        load(
+            new String[] {
+              "--config=" + file,
+              "--mode=server",
+              "--host=flag-host",
+              "--port=3333",
+              "--data-dir=/flag/data",
+              "--log-dir=/flag/logs"
+            },
+            env);
+    assertEquals(Mode.SERVER, f.mode());
+    assertEquals("flag-host", f.host());
+    assertEquals(3333, f.port());
+    assertEquals(Path.of("/flag/data"), f.dataDir());
+    assertEquals(Path.of("/flag/logs"), f.logDir());
+  }
+
+  @Test
+  void configFlagBeatsConfigEnv() throws Exception {
+    Path a = props("a.properties", "port=1001\n");
+    Path b = props("b.properties", "port=1002\n");
+    Config c = load(new String[] {"--config=" + a}, Map.of("MONEYREDUX_CONFIG", b.toString()));
+    assertEquals(1001, c.port());
+  }
+
+  @Test
+  void configEnvIsUsedWhenNoConfigFlag() throws Exception {
+    Path b = props("b.properties", "port=1002\n");
+    assertEquals(1002, load(NO_ARGS, Map.of("MONEYREDUX_CONFIG", b.toString())).port());
+  }
+
+  @Test
+  void unsetKeysFallThroughLevels() throws Exception {
+    Path file = props("p.properties", "port=1111\nhost=props-host\n");
+    Config c =
+        load(
+            new String[] {"--config=" + file, "--port=3333"},
+            Map.of("MONEYREDUX_HOST", "localhost"));
+    assertEquals(3333, c.port());
+    assertEquals("localhost", c.host());
+  }
+
+  @Test
+  void standaloneRefusesANonLoopbackHost() {
+    ConfigException e = loadFails(new String[] {"--host=0.0.0.0"}, Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.HOST, e.key());
+    assertEquals(
+        ConfigException.Reason.INVALID_VALUE,
+        loadFails(new String[] {"--host=192.168.1.5"}, Map.of()).reason());
+  }
+
+  @Test
+  void standaloneAcceptsLoopbackHosts() throws Exception {
+    for (String host : new String[] {"127.0.0.1", "localhost", "::1"}) {
+      assertEquals(host, load(new String[] {"--host=" + host}, Map.of()).host());
+    }
+  }
+
+  @Test
+  void directoryNamesKeepTheirSpaces() throws Exception {
+    Config c = load(new String[] {"--data-dir=/srv/canary ", "--log-dir= /srv/logs"}, Map.of());
+    assertEquals(Path.of("/srv/canary "), c.dataDir());
+    assertEquals(Path.of(" /srv/logs"), c.logDir());
+  }
+
+  @Test
+  void invalidDefaultDirectoryFromEnvironmentIsAValueFreeError() {
+    ConfigException e = loadFails(NO_ARGS, Map.of("XDG_DATA_HOME", "/canary\0path"));
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.DATA_DIR, e.key());
+  }
+
+  @Test
+  void modeFromPropertiesDrivesDefaultsForUnsetValues() throws Exception {
+    Path file = props("p.properties", "mode=server\n");
+    Config c = load(new String[] {"--config=" + file}, Map.of());
+    assertEquals("0.0.0.0", c.host());
+    assertEquals(8080, c.port());
+  }
+
+  @Test
+  void modeFromEnvDrivesDefaultsForUnsetValues() throws Exception {
+    Config c = load(NO_ARGS, Map.of("MONEYREDUX_MODE", "server"));
+    assertEquals("0.0.0.0", c.host());
+    assertEquals(8080, c.port());
+  }
+
+  // ---- properties file ----
+
+  @Test
+  void workDirPropertiesFileIsPickedUpWhenPresent() throws Exception {
+    props("money-redux.properties", "port=7777\n");
+    assertEquals(7777, load(NO_ARGS, Map.of()).port());
+  }
+
+  @Test
+  void workDirPropertiesFileIsOptional() throws Exception {
+    assertEquals(0, load(NO_ARGS, Map.of()).port());
+  }
+
+  @Test
+  void explicitConfigFlagWithMissingFileFails() {
+    ConfigException e =
+        loadFails(new String[] {"--config=" + work.resolve("nope.properties")}, Map.of());
+    assertEquals(ConfigException.Reason.CONFIG_FILE_UNREADABLE, e.reason());
+    assertEquals(ConfigKey.CONFIG, e.key());
+  }
+
+  @Test
+  void explicitConfigEnvWithMissingFileFails() {
+    ConfigException e =
+        loadFails(NO_ARGS, Map.of("MONEYREDUX_CONFIG", work.resolve("nope.properties").toString()));
+    assertEquals(ConfigException.Reason.CONFIG_FILE_UNREADABLE, e.reason());
+    assertEquals(ConfigKey.CONFIG, e.key());
+  }
+
+  @Test
+  void invalidValueInPropertiesFileIsReportedWithKey() throws Exception {
+    Path file = props("p.properties", "port=not-a-number\n");
+    ConfigException e = loadFails(new String[] {"--config=" + file}, Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.PORT, e.key());
+  }
+
+  // ---- data and log dirs ----
+
+  @Test
+  void linuxDataDirUsesXdgDataHomeWhenSet() throws Exception {
+    Config c = Config.load(NO_ARGS, Map.of("XDG_DATA_HOME", "/xdg/canary"), work, "Linux", HOME);
+    assertEquals(Path.of("/xdg/canary").resolve("money-redux"), c.dataDir());
+  }
+
+  @Test
+  void linuxDataDirFallsBackToHomeLocalShare() throws Exception {
+    Config c = Config.load(NO_ARGS, Map.of(), work, "Linux", HOME);
+    assertEquals(HOME.resolve(".local/share/money-redux"), c.dataDir());
+  }
+
+  @Test
+  void macDataDirIsApplicationSupportIgnoringXdg() throws Exception {
+    Config c = Config.load(NO_ARGS, Map.of("XDG_DATA_HOME", "/ignored"), work, "Mac OS X", HOME);
+    assertEquals(HOME.resolve("Library/Application Support/money-redux"), c.dataDir());
+  }
+
+  @Test
+  void windowsDataDirUsesLocalAppDataWhenSet() throws Exception {
+    Config c =
+        Config.load(
+            NO_ARGS, Map.of("LOCALAPPDATA", "/canary/localappdata"), work, "Windows 11", HOME);
+    assertEquals(Path.of("/canary/localappdata").resolve("money-redux"), c.dataDir());
+  }
+
+  @Test
+  void windowsDataDirFallsBackToHomeAppDataLocal() throws Exception {
+    Config c = Config.load(NO_ARGS, Map.of(), work, "Windows 10", HOME);
+    assertEquals(HOME.resolve("AppData/Local/money-redux"), c.dataDir());
+  }
+
+  @Test
+  void logDirDefaultsToLogsUnderDataDir() throws Exception {
+    Config c = load(new String[] {"--data-dir=/canary/data"}, Map.of());
+    assertEquals(Path.of("/canary/data"), c.dataDir());
+    assertEquals(Path.of("/canary/data").resolve("logs"), c.logDir());
+  }
+
+  @Test
+  void explicitLogDirOverridesDefault() throws Exception {
+    Config c =
+        load(new String[] {"--data-dir=/canary/data", "--log-dir=/canary/elsewhere"}, Map.of());
+    assertEquals(Path.of("/canary/elsewhere"), c.logDir());
+  }
+
+  // ---- errors ----
+
+  @Test
+  void invalidModeFlagIsRejected() {
+    ConfigException e = loadFails(new String[] {"--mode=CANARY_BAD"}, Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.MODE, e.key());
+  }
+
+  @Test
+  void invalidModeEnvIsRejected() {
+    ConfigException e = loadFails(NO_ARGS, Map.of("MONEYREDUX_MODE", "CANARY_BAD"));
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.MODE, e.key());
+  }
+
+  @Test
+  void nonIntegerPortIsRejected() {
+    ConfigException e = loadFails(new String[] {"--port=80x"}, Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.PORT, e.key());
+  }
+
+  @Test
+  void emptyPortIsRejected() {
+    ConfigException e = loadFails(new String[] {"--port="}, Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.PORT, e.key());
+  }
+
+  @Test
+  void negativePortIsRejected() {
+    ConfigException e = loadFails(new String[] {"--port=-1"}, Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.PORT, e.key());
+  }
+
+  @Test
+  void portAbove65535IsRejected() {
+    ConfigException e = loadFails(new String[] {"--port=65536"}, Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.PORT, e.key());
+  }
+
+  @Test
+  void blankHostIsRejected() {
+    ConfigException e = loadFails(new String[] {"--host=   "}, Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.HOST, e.key());
+  }
+
+  @Test
+  void unknownFlagIsRejectedWithNullKey() {
+    ConfigException e = loadFails(new String[] {"--canary-flag=1"}, Map.of());
+    assertEquals(ConfigException.Reason.UNKNOWN_FLAG, e.reason());
+    assertNull(e.key());
+  }
+
+  @Test
+  void spaceSeparatedFlagFormIsNotAccepted() {
+    ConfigException e = loadFails(new String[] {"--port", "80"}, Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.PORT, e.key());
+  }
+
+  @Test
+  void exceptionNeverCarriesTheOffendingValue() {
+    String canary = "CANARY_VALUE_c0de";
+
+    ConfigException a = loadFails(new String[] {"--mode=" + canary}, Map.of());
+    assertNull(a.getMessage());
+    assertNull(a.getCause());
+    assertFalse(a.toString().contains(canary));
+
+    ConfigException b = loadFails(new String[] {"--" + canary + "=1"}, Map.of());
+    assertNull(b.getMessage());
+    assertFalse(b.toString().contains(canary));
+
+    ConfigException c = loadFails(new String[] {"--port=" + canary}, Map.of());
+    assertNull(c.getMessage());
+    assertNull(c.getCause());
+    assertFalse(c.toString().contains(canary));
+  }
+}

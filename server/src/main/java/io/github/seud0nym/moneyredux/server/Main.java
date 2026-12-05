@@ -1,0 +1,70 @@
+package io.github.seud0nym.moneyredux.server;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.log.Code;
+import io.github.seud0nym.moneyredux.server.log.Field;
+import io.javalin.Javalin;
+import java.io.IOException;
+import java.nio.file.Path;
+
+/**
+ * Starts the server in standalone or server mode. Flags, environment and defaults:
+ * docs/architecture.md, Configuration.
+ */
+public final class Main {
+
+  private Main() {}
+
+  public static void main(String[] args) {
+    Log.silenceLibraryLogging();
+
+    Config config;
+    try {
+      config =
+          Config.load(
+              args,
+              System.getenv(),
+              Path.of("").toAbsolutePath(),
+              System.getProperty("os.name"),
+              Path.of(System.getProperty("user.home")));
+    } catch (ConfigException e) {
+      Log early = Log.consoleOnly(System.err); // lint-allow-console
+      Log.Event event = early.event(Code.CONFIG_INVALID).with(Field.CONFIG_REASON, e.reason());
+      if (e.key() != null) {
+        event.with(Field.CONFIG_KEY, e.key());
+      }
+      event.emit();
+      System.exit(2); // lint-allow-console
+      return;
+    }
+
+    Log log;
+    try {
+      log = Log.toConsoleAndDir(System.out, config.logDir(), "server"); // lint-allow-console
+    } catch (IOException e) {
+      log = Log.consoleOnly(System.out); // lint-allow-console
+      log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      System.exit(1); // lint-allow-console
+      return;
+    }
+
+    try {
+      Javalin app = ServerApp.start(config, log);
+      Log running = log;
+      Runtime.getRuntime()
+          .addShutdownHook(
+              new Thread(
+                  () -> {
+                    app.stop();
+                    running.event(Code.SERVER_STOPPED).emit();
+                  }));
+      log.event(Code.SERVER_STARTED)
+          .with(Field.MODE, config.mode())
+          .with(Field.PORT, app.port())
+          .emit();
+    } catch (RuntimeException e) {
+      log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      System.exit(1); // lint-allow-console
+    }
+  }
+}

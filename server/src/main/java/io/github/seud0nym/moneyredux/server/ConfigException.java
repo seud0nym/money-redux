@@ -1,0 +1,39 @@
+package io.github.seud0nym.moneyredux.server;
+
+import io.github.seud0nym.moneyredux.common.log.FailureWrapper;
+
+/**
+ * Configuration could not be used. Carries a reason and the setting involved, never the value, a
+ * file name or any message text: values and paths can be personal.
+ */
+public final class ConfigException extends Exception implements FailureWrapper {
+
+  public enum Reason {
+    UNKNOWN_FLAG,
+    INVALID_VALUE,
+    CONFIG_FILE_UNREADABLE
+  }
+
+  private final Reason reason;
+  private final ConfigKey key;
+
+  public ConfigException(Reason reason, ConfigKey key) {
+    super(null, null, false, false);
+    this.reason = reason;
+    this.key = key;
+  }
+
+  public Reason reason() {
+    return reason;
+  }
+
+  /** The setting at fault; null for {@link Reason#UNKNOWN_FLAG}. */
+  public ConfigKey key() {
+    return key;
+  }
+
+  @Override
+  public Throwable original() {
+    return null;
+  }
+}
