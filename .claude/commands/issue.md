@@ -27,7 +27,8 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
    `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/reviews`. CodeRabbit has answered when a review by
    `coderabbitai[bot]` whose `commit_id` is that head commit appears; its "Review triggered" comment is only an
    acknowledgement, and a review of an older commit does not count. Then read every review comment on the PR,
-   from CodeRabbit, Codex (if the user has triggered it) or anyone else, with
+   from CodeRabbit, Codex (if the user has triggered it) or anyone else: the review bodies from `.../reviews`
+   (CodeRabbit puts nitpicks and comments outside the diff there), plus
    `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments` and `.../issues/<pr>/comments`.
    For each: fix it (inside the issue's scope, re-run step 5's checks) or reply on the PR saying why not. Push the
    fixes as one commit. Do one round only: CodeRabbit reviews each push again, and its review of the fix commit
