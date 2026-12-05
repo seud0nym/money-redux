@@ -2,7 +2,13 @@ package io.github.seud0nym.moneyredux.server;
 
 import java.util.Map;
 
-/** Thrown by a handler to return an error response: an HTTP status, a code and parameters. */
+/**
+ * Thrown by a handler to return an error response: an HTTP status, a code and parameters.
+ *
+ * <p>Parameters are for the web UI to fill into its translated text, so they may carry only
+ * structural values: a field name, an id, a limit or a count. Never a payee, memo, amount, account
+ * name or any other user content.
+ */
 public final class ApiException extends RuntimeException {
 
   private final int status;
