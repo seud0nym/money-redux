@@ -135,7 +135,7 @@
           </dependency>
         </dependencies>
         <configuration>
-          <url>jdbc:sqlite:${scratch.db}</url>
+          <url>jdbc:sqlite:${scratch.db}?foreign_keys=on</url>
           <locations>
             <location>filesystem:${migrations.dir}</location>
           </locations>

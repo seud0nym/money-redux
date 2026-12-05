@@ -131,4 +131,42 @@ class BookTest {
     assertFalse(logged().contains(CANARY_FILE));
     assertTrue(logged().contains("book."), "events are logged");
   }
+
+  @Test
+  void failurePathsLeakNothing() throws Exception {
+    PrintStream realOut = System.out;
+    PrintStream realErr = System.err;
+    ByteArrayOutputStream console = new ByteArrayOutputStream();
+    PrintStream capture = new PrintStream(console, true, StandardCharsets.UTF_8);
+    System.setOut(capture);
+    System.setErr(capture);
+    try {
+      // MIGRATION_FAILED: a recorded migration whose checksum no longer matches.
+      Book.create(file, log).close();
+      try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file);
+          var st = c.createStatement()) {
+        st.executeUpdate("update flyway_schema_history set checksum = 12345 where version = '1'");
+      }
+      BookException migration = assertThrows(BookException.class, () -> Book.open(file, log));
+      assertEquals(BookException.Reason.MIGRATION_FAILED, migration.reason());
+
+      // OPEN_FAILED or NOT_A_BOOK: garbage in the file.
+      Path junk = file.resolveSibling("CANARY_JUNK_31c9.db");
+      Files.writeString(junk, "not a database, nothing like one ".repeat(40));
+      BookException notDb = assertThrows(BookException.class, () -> Book.open(junk, log));
+
+      for (BookException e : new BookException[] {migration, notDb}) {
+        assertFalse(e.toString().contains(CANARY_DIR));
+        assertEquals(null, e.getMessage());
+      }
+    } finally {
+      System.setOut(realOut);
+      System.setErr(realErr);
+    }
+    String all = logged() + console.toString(StandardCharsets.UTF_8);
+    assertFalse(all.contains(CANARY_DIR), "no path in logs or console");
+    assertFalse(all.contains(CANARY_FILE));
+    assertFalse(all.contains("CANARY_JUNK"));
+    assertTrue(logged().contains("MIGRATION_FAILED"));
+  }
 }

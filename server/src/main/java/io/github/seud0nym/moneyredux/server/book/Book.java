@@ -104,6 +104,8 @@ public final class Book implements AutoCloseable {
     return book;
   }
 
+  // Raw SQL is deliberate and limited to this check: the jOOQ generator excludes
+  // flyway_schema_history.
   private static boolean hasMigrationHistory(Path file, Log log) {
     try {
       Object count =
