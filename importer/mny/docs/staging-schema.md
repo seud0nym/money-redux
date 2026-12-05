@@ -1,0 +1,404 @@
+# Staging schema
+
+`staging.sqlite` is the extractor's output and its contract with any consumer: a loader for a budgeting app, a
+report, an export. This page explains what each table means, the units and signs it uses, and what can be null. The
+DDL in `schema/0001_staging.sql` to `schema/0005_budgets.sql` is the authority. Where this page and the DDL disagree,
+the DDL wins and this page is wrong.
+
+Staging is target-neutral. It drops nothing Money holds that the extractor understands. A consumer filters what it
+cannot use; the extractor never filters for a target.
+
+## The file
+
+- **Built fresh on every run** from a copy of the Money file. Staging is disposable: anything a consumer must
+  remember between runs (row hashes, its own id map) belongs in the consumer's own state, not here.
+- **Only published when it passes.** The extractor builds staging in a temp file and moves it into place only when
+  every count reconciles with the raw archive and every integrity check passes. A failed run leaves the previous file
+  untouched, so a `staging.sqlite` that exists has passed.
+- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `5`. The schema files are applied in order,
+  and each later file only adds tables and columns. A consumer should check the version and refuse one it does not
+  know.
+- **SQLite 3.37 or later.** All tables are `STRICT`. Open the file read-only, with `PRAGMA foreign_keys = ON` if you
+  want the references checked. The `ON DELETE` rules in the DDL only matter to someone who edits the file, and nobody
+  should.
+- **Where the rest lives.** Everything Money holds, including the rows staging leaves out, is in the raw archive
+  (`raw.sqlite`), every Money table copied untouched.
+
+## Conventions
+
+| What | Rule |
+|---|---|
+| Ids | Money's own handles: `account.id` is `hacct`, `txn.id` is `htrn`, and so on (each table says which). Stable across runs of the same file, so a consumer can key its state on them. |
+| Money | `INTEGER` cents (`*_cents`). Never floating point. |
+| Sign | From the owning account's point of view: positive into the account, negative out of it. Budget amounts follow Money: income positive, spending negative. |
+| Quantities | `INTEGER` units × 1,000,000 (`*_e6`). |
+| Prices | `INTEGER` dollars × 1,000,000 (`*_micros`). |
+| Rates | `INTEGER` percent × 1,000,000 (`annual_rate_e6`: 6.5% is 6,500,000). |
+| Dates | `TEXT` `YYYY-MM-DD`. No times. |
+| Currency | Single currency. The file holds no currency column. |
+| Flags | `INTEGER` 0 or 1 (`is_*`). |
+| `src_*` columns | A raw Money code or bit field, kept as stored, so a consumer can re-derive what staging decided. Staging never relies on a `src_*` column's meaning unless this page says the meaning is verified. |
+| Text | Names are trimmed. Names that Money left empty get a stand-in such as `Account 12`, and duplicates that must be unique get a suffix such as ` (2)`. The extractor counts each such change. |
+
+"Verified" below means checked against Money's own screens or reports, on the real file or on synthetic samples (see
+`docs/money-notes.md`). "Unverified" means taken from Money's schema as other tools document it; the extractor logs
+counts so it can be checked.
+
+## Run metadata
+
+### `meta`
+
+Key and value pairs about the run. It holds no financial data and never the source file's name or path.
+
+| Key | Value |
+|---|---|
+| `schema_version` | `5` |
+| `extractor_version` | the extractor's version |
+| `extracted_at` | when the raw archive was made, UTC ISO-8601 |
+| `source_size_bytes` | size of the Money file |
+| `source_mtime` | the Money file's modification time, UTC ISO-8601 |
+
+## Accounts
+
+### `account`
+
+One row per Money account (`ACCT`), open or closed. Money's special key-holder row is left out.
+
+| Column | Null | Meaning |
+|---|---|---|
+| `id` | no | `hacct` |
+| `name` | no | Unique, ignoring case |
+| `kind` | no | `bank`, `credit_card`, `cash`, `asset`, `liability`, `investment` or `loan`, from `ACCT.at` 0 to 6 in that order (mapping unverified; counted per code) |
+| `opened_on` | no | Money's open date. If Money has none, or it is after the first transaction, the first transaction's date is used. |
+| `closed_on` | yes | For a closed account, its last transaction's date (or `opened_on` if it has none). Null while open. |
+| `opening_balance_cents` | no | Money's opening balance |
+| `related_account_id` | yes | Money's linked account: for example, the cash account paired with an investment account |
+| `src_type` | yes | raw `ACCT.at` |
+
+The cash balance of an account is `opening_balance_cents` plus every non-void `txn.amount_cents`
+(`v_account_balance`). This matched Money's balance on every account of the real file.
+
+### `loan`
+
+Loan terms, one row per `loan` account.
+
+| Column | Null | Meaning |
+|---|---|---|
+| `account_id` | no | the loan account |
+| `annual_rate_e6` | yes | annual interest rate, percent × 1,000,000 |
+| `payment_cents` | yes | the regular payment, unsigned |
+| `balloon_cents` | yes | the final balloon payment, unsigned |
+| `payment_count` | yes | payments in the term |
+| `interest_category_id` | yes | the category Money uses for the interest |
+
+Money's interest on a payment (verified): balance before the payment × rate ÷ 100 ÷ 12 for monthly payments, and
+balance × rate ÷ 100 × 7n ÷ 365 for payments every n weeks, rounded half-up to cents. Other frequencies are not
+known.
+
+## Categories and payees
+
+### `category`
+
+Money's category tree, up to three levels, hidden categories included (transactions can use them).
+
+| Column | Null | Meaning |
+|---|---|---|
+| `id` | no | `hcat` |
+| `parent_id` | yes | null for a top-level category |
+| `name` | no | The leaf name only ("Groceries", not "Food : Groceries"). Unique under its parent, ignoring case. |
+| `kind` | no | `income` or `expense`, from `CAT.lType` (0, 1 expense; 2, 3 income; unverified). A category with no type takes its parent's kind, or its children's if they agree, else `expense`. |
+
+Money keeps classification values in the same table as categories. Those rows are staged in `classification_value`,
+not here.
+
+### `payee`
+
+| Column | Null | Meaning |
+|---|---|---|
+| `id` | no | `hpay` |
+| `name` | no | Not unique: Money allows two payees with the same name |
+
+## Transactions
+
+### `txn`
+
+One row per side of a cash transaction (Money `TRN`). These rows are left out, and counted by reason:
+- split lines (they become `txn_split` rows);
+- investment transactions (they go to `investment_txn`);
+- bill templates and Money's other internal rows (`grftt` bits 14, 17, 18, 19 or 21);
+- rows with no account, or no usable date.
+
+| Column | Null | Meaning |
+|---|---|---|
+| `id` | no | `htrn` |
+| `account_id` | no | |
+| `posted_on` | no | |
+| `number` | yes | cheque or reference number |
+| `payee_id` | yes | |
+| `memo` | yes | |
+| `amount_cents` | no | signed for this account |
+| `transfer_txn_id` | yes | The other side of a transfer. Both sides point at each other, are in different accounts and sum to zero. |
+| `cleared_state` | no | `uncleared`, `cleared` or `reconciled` |
+| `is_void` | no | 1 for a voided transaction. It is kept, but counts nowhere: not in balances, splits or checks. |
+| `src_flags` | no | raw `grftt` (bit 8 void; others in `docs/money-notes.md`) |
+
+A transfer between two accounts is two rows. A transfer whose other side is one line of a split transaction is an
+ordinary row here, linked through `split_transfer`.
+
+### `txn_split`
+
+The category breakdown of a transaction. Every non-void transaction that is not a transfer has at least one split,
+and its splits sum to its amount. A transaction with no Money split lines gets one split, `split_no` 0, carrying its
+own category. If Money's split lines do not add up, an uncategorised split carries the difference (Money shows it as
+unassigned).
+
+| Column | Null | Meaning |
+|---|---|---|
+| `txn_id`, `split_no` | no | key; `split_no` 0, 1, 2 … in Money's order |
+| `category_id` | yes | null: uncategorised |
+| `amount_cents` | no | signed as the transaction |
+| `memo` | yes | the split line's memo |
+
+### `split_transfer`
+
+A transfer from one split line to a transaction in another account.
+
+| Column | Null | Meaning |
+|---|---|---|
+| `txn_id`, `split_no` | no | the split line |
+| `transfer_txn_id` | no | the transaction on the other side: in a different account, with the opposite amount |
+
+### Classifications
+
+Money's two optional tags on a transaction or split line, beside its category.
+
+- **`classification`**: `id` (`CT.hct`), `name`, and `src_fld` (raw `CT.fldTrn`; -1 = not in use).
+- **`classification_value`**: `id` (the `CAT.hcat` of the value), `classification_id` (null if unknown), and `name`.
+- **`txn_classification`**: `txn_id`, `slot` (1 or 2, Money's two classification slots) and `value_id`.
+- **`txn_split_classification`**: the same per split line, keyed by `txn_id`, `split_no` and `slot`.
+
+Classifications on investment transactions are not staged yet. They are counted, and the values are in the raw
+archive.
+
+## Investments
+
+### `investment_txn`
+
+Money's investment transactions (`grftt` bit 4): buys, sells, dividends, share adds and removes. The amount is not
+cash in the account. When cash moves, Money records it as a separate transaction (usually in the linked cash
+account), and `transfer_txn_id` points at it. These rows are not in `v_account_balance`.
+
+| Column | Null | Meaning |
+|---|---|---|
+| `id` | no | `htrn` |
+| `account_id` | no | the investment account |
+| `posted_on` | no | |
+| `src_security_id` | yes | raw `hsec`; join to `security.id` |
+| `src_act` | yes | Money's activity code (table in `docs/money-notes.md`) |
+| `amount_cents` | no | Money's amount, exact, as stored |
+| `payee_id`, `memo` | yes | |
+| `transfer_txn_id` | yes | the cash-side transaction |
+| `transfer_investment_id` | yes | the other side of a transfer between investment accounts |
+| `is_void` | no | |
+| `src_flags` | no | raw `grftt` |
+| `quantity_e6` | yes | units, unsigned as Money stores them (the activity code gives the direction) |
+| `price_micros` | yes | price per unit |
+| `commission_cents`, `interest_cents` | yes | |
+| `src_lot_type` | yes | raw `TRN_INV.lott` |
+
+### `security`
+
+| Column | Null | Meaning |
+|---|---|---|
+| `id` | no | `hsec` |
+| `name` | no | |
+| `symbol` | yes | |
+| `kind` | no | Always `other` for now: Money's type code is not mapped yet. Use `src_type`. |
+| `is_closed` | no | Always 0 for now |
+| `src_type` | yes | raw `SEC.sct` |
+| `is_hidden` | no | hidden in Money |
+
+### `security_price`
+
+One price per security per day: the latest entered wins.
+
+| Column | Null | Meaning |
+|---|---|---|
+| `security_id`, `as_of` | no | key |
+| `price_micros` | no | not negative |
+| `source` | no | `list` from Money's price list. `transaction` for a security with no price-list entry: its latest transaction price, which Money shows as its last price. |
+
+### `holding`
+
+Today's holdings, computed from the whole investment history: add codes raise the quantity, remove codes lower it,
+and shorts are netted in, as Money's Portfolio Manager does (verified). Only positive positions appear; a computed
+negative position is left out and counted.
+
+| Column | Null | Meaning |
+|---|---|---|
+| `account_id`, `security_id` | no | key |
+| `quantity_e6` | no | more than 0 |
+
+### `investment_lot`
+
+Money's tax lots (`LOT`). `id` is `hlot`; `account_id`, `security_id` and `quantity_e6`; `opened_on` and `closed_on`
+(null while open); and raw `src_open_htrn`, `src_close_htrn`, `src_open_lot_id` and `src_type`.
+
+## Schedules
+
+### `schedule`
+
+Money's scheduled bills, deposits and transfers, as they stand now (Money keeps a row per edit; staging keeps the
+current state). Account, payee, amount, memo and categories come from the bill's template transaction.
+
+| Column | Null | Meaning |
+|---|---|---|
+| `id` | no | `hbill` of the bill's head row |
+| `account_id` | yes | null: a bill with no "pay from" account |
+| `transfer_account_id` | yes | set for a scheduled transfer |
+| `payee_id`, `memo` | yes | |
+| `amount_cents` | no | The next payment, signed for `account_id`. An estimated bill uses Money's estimate. |
+| `frequency`, `interval_count` | no | Every `interval_count` × `frequency`: fortnightly is `weekly` 2, quarterly `monthly` 3, twice a year `monthly` 6. `semi_monthly` is twice a month. |
+| `month_day`, `month_day_2` | yes | day of the month (-1 = last day); the second for `semi_monthly` |
+| `start_on` | no | first occurrence |
+| `next_due_on` | no | next unpaid occurrence, as Money shows it (verified on 32 of the real file's 33 bills) |
+| `end_on` | yes | |
+| `max_occurrences`, `occurrences_done` | | a bill with a fixed number of payments |
+| `auto_enter` | no | Money enters it automatically |
+| `is_active` | no | 0 once ended, abandoned (long overdue), or on a closed account |
+| `src_frq`, `src_frq_inst` | yes | raw `frq` and `cFrqInst` |
+
+Schedules whose frequency staging cannot represent are left out and counted.
+
+### `schedule_split`
+
+The schedule's category lines, summing to `amount_cents`. For a monthly or weekly loan payment, the principal and
+interest lines are worked out for the next due date from the loan's terms. Other loan payments keep Money's template
+lines.
+
+## Budgets
+
+Money's budget, Essential or Advanced, and its savings goals.
+
+### `budget`
+
+One row per Money budget (`BGT`). A file has one live budget. Other rows are left over from switching between
+Essential and Advanced and hold nothing a user sees.
+
+| Column | Null | Meaning |
+|---|---|---|
+| `id` | no | `hbgt` |
+| `mode` | no | `essential` or `advanced` |
+| `is_live` | no | 1 for the budget Money uses (`BGT.bf` bit 2); exactly one when any budget exists |
+| `frequency`, `interval_count` | yes | the budget's period |
+| `starts_on`, `ends_on` | yes | |
+| `src_flags`, `src_steps`, `src_frq`, `src_frq_inst` | yes | raw `bf`, `grfBgtStep`, `frq`, `cFrqInst` |
+
+### `budget_group`
+
+Money's budget groups, such as Regular income, Food or Debt.
+
+| Column | Null | Meaning |
+|---|---|---|
+| `id` | no | `hbgtbkt` |
+| `budget_id` | no | |
+| `kind` | no | `income`, `expense`, `debt`, `transfer_in`, `transfer_out`, or `other` for a code not seen yet |
+| `name` | no | |
+| `src_type` | yes | raw `bbt` |
+
+### `budget_item`
+
+A budget line: an amount per period for a category, or a named line with no category.
+
+| Column | Null | Meaning |
+|---|---|---|
+| `id` | no | `hbgtitm` |
+| `budget_id` | no | |
+| `group_id`, `category_id` | yes | |
+| `name` | yes | Money's name for the line, when it stores one (often null on subcategory lines) |
+| `amount_cents` | yes | Amount per period (every `interval_count` × `frequency`). Ignored when `is_custom` is 1. |
+| `is_custom` | no | 1: amounts set month by month, in `budget_item_month` |
+| `monthly_cents` | yes | Money's monthly figure (verified, below). Null when not known, such as for `once`. |
+| `frequency`, `interval_count` | yes | as for `schedule` |
+| `starts_on` | yes | |
+| `alert_cents` | yes | Money's alert amount |
+| `linked_item_id` | yes | Money's linked line; not a foreign key |
+| `src_type`, `src_flags`, `src_frq`, `src_frq_inst` | yes | raw `bif`, `grfFlags`, `frq`, `cFrqInst` |
+
+Money's monthly figure is rounded half-up, with a year of 365.25 days, for a line every n periods:
+
+| Frequency | Monthly figure |
+|---|---|
+| `daily` | amount × 365.25 ÷ n ÷ 12 |
+| `weekly` | amount × 365.25 ÷ (7n) ÷ 12 |
+| `semi_monthly` | amount × 2 |
+| `monthly` | amount ÷ n |
+| `yearly` | amount ÷ (12n) |
+| custom | sum of the 12 months ÷ 12 |
+
+A group's monthly total on Money's budget screen is the sum of its lines' rounded figures. The budget screens also
+show lines made from scheduled bills (loan payments under Debt, for example). Those are `schedule` rows, not budget
+items.
+
+### `budget_item_month`
+
+The amounts of a custom line by calendar month: `item_id`, `month` (1 = January, whatever month the budget starts)
+and `amount_cents`.
+
+### `savings_goal`
+
+| Column | Null | Meaning |
+|---|---|---|
+| `id` | no | `hsavgoal` |
+| `budget_id` | yes | |
+| `name` | yes | |
+| `target_on` | yes | the date to reach the goal by |
+| `amount_cents` | yes | the target amount |
+
+## Loyalty programs
+
+- **`loyalty_program`**:
+  - `id` (`hpgm`), `name`, `is_closed`, `memo`, `url`;
+  - raw `src_type`, `src_unit` and `src_period_expire`.
+  - Membership numbers are not staged.
+- **`loyalty_award`**:
+  - `id` (`hawd`), `program_id`, `account_id` (null if none);
+  - `awarded_on`, `units_e6` (points or miles × 1,000,000), `memo`;
+  - `expires_on`, `expire_entered`, and raw `src_type`.
+
+## Views
+
+| View | Gives |
+|---|---|
+| `v_txn_register` | each transaction with its account's running balance, in date then id order |
+| `v_account_balance` | cash balance per account |
+| `v_holding_value` | each holding at its latest price; `value_cents` is null when the security has no price |
+| `v_account_value` | the value per account as Money shows it: cash, plus holdings, plus, for an investment account, its linked cash account's balance (verified on all of the real file's investment accounts). Null when a holding has no price. |
+
+## Integrity checks
+
+Each `v_chk_*` view must return no rows. The extractor runs every one at the end of each run and does not publish
+staging if any returns rows. A consumer can rerun them.
+
+| View | Checks |
+|---|---|
+| `v_chk_transfers` | both sides of a transfer point at each other, are in different accounts and sum to zero |
+| `v_chk_split_totals` | a non-void, non-transfer transaction's splits sum to its amount |
+| `v_chk_schedule_totals` | a schedule's splits sum to its amount |
+| `v_chk_split_transfers` | a split transfer joins two accounts with opposite amounts |
+| `v_chk_budget_live` | exactly one live budget when any budget exists |
+
+The run also checks that every staged table's row count reconciles with the raw archive, counting the rows left out
+by reason. It logs only counts and pass or fail, and exits 1 if verification fails.
+
+## Not in staging
+
+These stay in the raw archive:
+- bill templates and Money's other internal transaction rows;
+- the history of edits to a schedule;
+- membership numbers;
+- classifications on investment transactions;
+- any Money table staging does not model.
+
+Each row staging leaves out or changes is counted in the run's log by reason, so a consumer can tell "Money had none"
+from "staging left it out".

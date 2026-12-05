@@ -1,16 +1,29 @@
-# Compiled class file
-*.class
+# ---------------------------------------------------------------------------------------------
+# Real financial data: never commit. See docs/privacy-and-logging.md.
+# ---------------------------------------------------------------------------------------------
+*.mny
+*.mbf
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+data/
+private/
 
-# Log file
+# Run output: logs are privacy-safe by design but are output, not source.
+logs/
 *.log
 
-# BlueJ files
-*.ctxt
+# Secrets
+.env
+.env.*
 
-# Mobile Tools for Java (J2ME)
-.mtj.tmp/
-
-# Package Files #
+# ---------------------------------------------------------------------------------------------
+# Java and Maven
+# ---------------------------------------------------------------------------------------------
+target/
+*.class
 *.jar
 *.war
 *.nar
@@ -18,7 +31,32 @@
 *.zip
 *.tar.gz
 *.rar
-
-# virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
 hs_err_pid*
 replay_pid*
+.mvn/wrapper/maven-wrapper.jar
+
+# ---------------------------------------------------------------------------------------------
+# Web (Node, Vite)
+# ---------------------------------------------------------------------------------------------
+node_modules/
+web/dist/
+*.tsbuildinfo
+.vite/
+
+# ---------------------------------------------------------------------------------------------
+# Python (schema tests)
+# ---------------------------------------------------------------------------------------------
+__pycache__/
+.venv/
+
+# ---------------------------------------------------------------------------------------------
+# Editors and OS
+# ---------------------------------------------------------------------------------------------
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Claude Code: personal settings stay local; .claude/settings.json is shared.
+.claude/settings.local.json

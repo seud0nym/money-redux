@@ -1,0 +1,238 @@
+# importer/mny: Microsoft Money importer (Java)
+
+Maven module of the money-redux build (Java 25, set in the parent `pom.xml`). Dependencies: `jackcess` 5.0.4, `jackcess-encrypt` 5.0.2 (which brings in Bouncy Castle
+`bcprov-jdk18on`) and `sqlite-jdbc` 3.54.1.0.
+
+Output contract: `schema/0001_staging.sql`. The importer must not depend on `server/` or `web/`.
+
+## Build
+
+```
+mvn -B verify -pl importer/mny -am   # from the repo root: runs the tests, builds importer/mny/target/importer-mny.jar
+```
+
+## `raw`: archive every Money table
+
+```
+java -jar importer/mny/target/importer-mny.jar raw --money <file.mny> --out <dir> [--logs <dir>]
+```
+
+1. Copies the Money file into a private temp directory, checks the copy is the same size, and marks it read-only.
+2. Opens the copy read-only with jackcess-encrypt (the password, if any, comes from `MONEY_PASSWORD`).
+3. Copies every table into `<dir>/raw.sqlite.tmp`, unchanged.
+4. Checks, table by table: the declared row count, the rows read, the rows written and `COUNT(*)` in SQLite must all
+   be equal, the column counts must match, and SQLite's `integrity_check` must pass.
+5. Only then renames the file over `<dir>/raw.sqlite` (file mode `rw-------` on Linux). If anything fails, the
+   previous `raw.sqlite` stays as it was and the temp file is deleted.
+6. Deletes the Money copy.
+
+Run it with Money closed, from the repo root so logs go to the git-ignored `logs/`. Keep `--out` outside the repo
+or under the ignored `data/`.
+
+```
+read -rs -p "Money password: " MONEY_PASSWORD; echo; export MONEY_PASSWORD
+java -jar importer/mny/target/importer-mny.jar raw --money ~/money-private/file.mny --out ~/money-private
+unset MONEY_PASSWORD
+```
+
+Exit codes: 0 pass, 1 verification failed (nothing published), 2 usage, 3 failure.
+
+### Archive format
+
+Each Money table becomes a SQLite table with the same name and columns, holding its rows in Jackcess read order.
+
+| Access type | SQLite | Stored as |
+|---|---|---|
+| BOOLEAN | INTEGER | 0 or 1 |
+| BYTE | INTEGER | 0 to 255 (Access bytes are unsigned) |
+| INT, LONG, BIG_INT | INTEGER | as is |
+| MONEY, NUMERIC | TEXT | the exact decimal, e.g. `12.3400`. Never a float |
+| FLOAT, DOUBLE | REAL | as is (a float widens to a double exactly) |
+| TEXT, MEMO, GUID | TEXT | as is |
+| SHORT_DATE_TIME | TEXT | ISO local date-time, e.g. `2001-02-03T00:00:00` |
+| anything else | BLOB | the bytes; any other value type stops the run |
+
+Three extra tables record the source schema:
+- `_raw_meta`: `format_version`, `source_format`.
+- `_raw_table`: number, name, column count, declared and read row counts.
+- `_raw_column`: Access type, SQLite type, length, and precision and scale for NUMERIC columns.
+
+## `stage`: build staging from the raw archive
+
+```
+java -jar importer/mny/target/importer-mny.jar stage   --out <dir> [--raw <file>] [--private <dir>] [--logs <dir>]
+java -jar importer/mny/target/importer-mny.jar extract --money <file.mny> --out <dir> [--private <dir>] [--logs <dir>]
+```
+
+`stage` reads `<dir>/raw.sqlite` (or `--raw`) read-only and builds `<dir>/staging.sqlite` to the contract in
+`schema/0001_staging.sql`. `extract` runs `raw` and then `stage`. Step 2 covers accounts, categories and payees.
+
+1. **Column check.** Every Money column the transform reads must exist with an expected Access type. If one is
+   missing, the run logs each missing column, then every real column of that table (name and type only), and stops
+   with `MISSING_COLUMN`. One run is enough to fix a wrong column name.
+2. **Profile.** Logs the row count and null count of each column it reads.
+3. **Transform** (pure functions in `stage/Accounts`, `Categories`, `Payees`). Every decision is counted as an
+   `Adjustment` and logged as `stage.adjusted entity=... adjustment=... count=N`. Each account's count of rows per Money
+   type code is logged as `stage.account_kind src_type=N kind=... count=N`. An unknown type code stops the run.
+4. **Write and check.** Builds `staging.sqlite.tmp` with foreign keys on and checks the following:
+   - for each entity, source rows equal staged rows plus skipped rows;
+   - `foreign_key_check` and `integrity_check` pass;
+   - every `v_chk_*` view is empty (when one is not, the first 20 offending Money ids are logged).
+   Only if all of these pass is the file renamed over `staging.sqlite`.
+5. **Private report.** Writes `<private>/report.txt` (default `private/`, git-ignored and denied to Claude Code;
+   directory `rwx------`, file `rw-------`). It holds the account list, sorted by name with kind, Money type code,
+   dates, opening balance, related account and notes, plus the category tree with hidden categories marked. It is the
+   only output with names and amounts, and its location is never logged.
+
+### Mapping rules (step 2)
+
+Assumptions marked **(unverified)** in `docs/money-notes.md` are checked by the logged counts and by the user's
+comparison with Money.
+
+| Staging | Rule |
+|---|---|
+| `account.kind` | `ACCT.at`: 0 bank, 1 credit_card, 2 cash, 3 asset, 4 liability, 5 investment, 6 loan **(unverified)**. Anything else stops the run. |
+| `account.name` | Trimmed. Blank becomes `Account <hacct>`. Duplicates, ignoring case, get ` (2)`, ` (3)` in `hacct` order. The `_Twilite` row is skipped. |
+| `account.opened_on` | `dtOpen` if it falls between 1900 and 2100. Otherwise the account's first transaction date, then the file's first transaction date, then the run date. If `dtOpen` is after the first transaction, it is moved back to that date. Transactions with excluded `grftt` bits are ignored for this. |
+| `account.closed_on` | If `fClosed`: the last transaction date, or `opened_on` if the account has none. |
+| `account.opening_balance_cents` | `amtOpen`, exact. Null becomes 0. Fractional cents stop the run. |
+| `account.related_account_id` | `hacctRel` if it names another staged account; -1 or null means none; anything else is dropped and counted. |
+| `category` | One row per `CAT` row, hidden ones included. The parent comes from `hcatParent`: dangling parents are made top level, and a cycle is broken at its lowest id. The name is the leaf: if `szFull` starts with the parent's name followed by `:` or spaces, the prefix is removed. Sibling duplicates get ` (2)`. |
+| `category.kind` | `lType` 0 or 1 is expense, 2 or 3 is income **(unverified)**. Otherwise the parent's kind is used; at top level, the kind all its typed children agree on, else expense. A count per code and depth is logged as `stage.category_type`. |
+| `payee` | One row per `PAY` row. The name is trimmed; blank becomes `Payee <hpay>`. Duplicate names are kept. |
+| `meta` | `schema_version`, `extractor_version`, `extracted_at`, `source_size_bytes`, `source_mtime` (from `_raw_meta`). |
+
+### Transactions, transfers, splits (step 3)
+
+| Staging | Rule |
+|---|---|
+| `txn` | One row per `TRN` row that is not a split child. Skipped and counted: excluded `grftt` bits, no account (null or -1 `hacct`), an account that was not staged, no usable date. Voided rows (`grftt` bit 8) are kept with `is_void = 1`. `number` is `szId` trimmed (Money's leading marker character, if any, is kept: **(unverified)**). `payee_id` is `lHpay` (-1 means none; dangling ids are dropped). `cleared_state` is `cs`: 0 uncleared, 1 cleared, 2 reconciled **(unverified)**; other codes become uncleared. `src_flags` is the raw `grftt`. |
+| `txn_split` | Split children (`TRN_SPLIT.htrn`) become splits of their parent, numbered 0, 1, ... in `iSplit` order, with their own category, amount and memo. A child whose parent was not staged is skipped. A non-transfer transaction without children gets one split with its own `hcat` (-1 means uncategorised). Transfers get no split. If the children do not add up to the transaction (Money shows the gap as unassigned), one more uncategorised split carries the difference: the total and the balance stay Money's. These are counted (`SPLIT_REMAINDER_ADDED`), described by structure in `stage.split_mismatch`, and listed in the private report so they can be fixed in Money. |
+| `transfer_txn_id` | From `TRN_XFER(htrnFrom, htrnLink)`, whichever direction(s) Money lists, linked both ways when both sides are staged transactions and neither is linked elsewhere. Anything else is left unlinked and counted per side (`TRANSFER_CONFLICT`, `TRANSFER_TO_SPLIT_CHILD`, `TRANSFER_SIDE_NOT_STAGED`). |
+
+Also logged: a count of `TRN` rows per `grftt` bit (`stage.flag_bit`) and per `cs` code (`stage.cleared_code`), to check
+the unverified flag and cleared-state meanings from structure.
+
+### Investment transactions (schema `0003_investments.sql`)
+
+TRN rows with `grftt` bit 4 (investment transactions: buy, sell, dividend, add or remove shares, ...) go to
+`investment_txn`, not `txn`. Each keeps its raw security (`hsec`), activity code (`act`), amount, payee and memo, plus
+its link to the cash-side transaction (`transfer_txn_id`) or to another investment row (`transfer_investment_id`). They
+do not count in `v_account_balance`: in Money, an investment row's amount is not cash in its own account, and when cash
+moves it is a separate, linked transaction. Seen on the real file for investment accounts without cash. For an
+investment account that holds cash this is **(unverified)**; if Money does count some activities as cash there, the
+balance check fails and `stage.act_rule` names the activity codes that would have to count. Every other transaction in
+an investment account stays in `txn`, so an investment account's own cash is still kept.
+
+### Securities, prices, holdings, lots (step 5a, schema 0003)
+
+| Staging | Rule |
+|---|---|
+| `security` | One row per `SEC` row: `szFull`, `szSymbol`, raw type code `sct` (`src_type`), `fHidden` (`is_hidden`). `kind` stays `other` until the `sct` mapping is known. |
+| `security_price` | `SP` prices as micros (half-even from Money's doubles), one per security and day; on a same-day tie the latest entered (highest `hsp`) wins. Prices for unknown securities or without a usable date are skipped and counted. |
+| `investment_txn` detail | `TRN_INV` adds quantity (x1e6, unsigned as stored), price, commission and interest to its investment transaction. |
+| `holding` | Per account and security: the sum over non-void investment transactions of `effect(act) x qty`. Effects found on the real file by the value search: 1, 9, 10 and 32 add; 2, 13 and 33 remove; others none (6, assumed to add, does not occur and is **(unverified)**). Holdings below zero are not staged: they are logged by id and listed in the report. |
+| `investment_lot` | One row per `LOT` row (open lots have no close transaction). |
+| `v_account_value` | As Money shows it: own cash plus holdings at the latest price, plus, for an investment account, the cash of its linked cash account (`related_account_id`, either direction). NULL when a holding has no price. |
+
+Checks:
+- `stage.lot_check`: per account and security, the open lots' quantity against the computed holding.
+- `stage.value`: per account, against `private/money-values.csv`, which has the same format as `money-balances.csv`
+  and holds the value Money shows for each account.
+- `stage.qty_rule`: tries every add/remove/no-effect assignment of the activity codes, with prices from the price list
+  alone or the price list plus transaction prices, and logs the default rule's match count followed by the best rules
+  found. Codes, account ids and counts only.
+
+### Schedules (step 5b)
+
+One `schedule` per BILL head row, with account, payee, amount, memo and category from its template transaction, splits
+from the template's split children, and the transfer account from the template's TRN_XFER partner. Frequency,
+next due date, end date, maximum count, auto-enter and `is_active` follow the rules in `docs/money-notes.md`
+("Scheduled bills"). Logged: count per adjustment and active schedules per frequency (`stage.code_count
+column=active.<frequency>x<interval>`). The private report lists each active schedule's due dates for the next three
+months, to compare with Money's bill list.
+
+To find the rule behind wrong next dates or amounts, list schedules in `private/money-schedules.csv`, one per line:
+`<schedule id>,<next date from Money>[,<amount from Money>]`, with dates as `13/1/2027`, `13/1` or `2027-01-13`. Each
+candidate rule (`ScheduleCheck.DateRule`, `AmountRule`) is logged as matching or not per id, with a summary per rule;
+the report's "SCHEDULE CHECK" section shows every candidate's date and amount.
+
+### Classifications, split transfers, loyalty (step 3b, schema `0002_classifications_loyalty.sql`)
+
+| Staging | Rule |
+|---|---|
+| `classification` | One row per `CT` row: `hct`, `szFull`, raw `fldTrn`. |
+| `classification_value` | `CAT` rows that are top level, have no income or expense `lType` and no children: these are classification values, not categories (in the real file, the two rows the user identified). They move here from `category`. `classification_id` is `CAT.hct` when that column exists and names a `CT` row. |
+| `txn_classification` | `TRN.lHcls1` and `lHcls2` (slots 1 and 2) of staged transactions. -1 means none; dangling ids are dropped and counted. |
+| `txn_split_classification` | The same, for split children, on their split line. |
+| `split_transfer` | A transfer whose other side is a split child, linked to that split line (`v_chk_split_transfers` checks accounts and amounts). The transaction's own `transfer_txn_id` stays null. |
+| `loyalty_program` | One row per `PGM` row. The membership number (`mNum`) is not staged; it stays in the raw archive. |
+| `loyalty_award` | One row per `AWD` row; `dUnits` as x1e6 integers (half-even rounding, counted). Awards for a missing program or without a usable date are skipped and counted. |
+
+Diagnostics: `stage.split_mismatch` (for each split transaction whose children do not add up: child count, voided
+children, sign and digit count of the difference, and whether it adds up without the voided children; a remainder line
+is then added) and
+`stage.orphan_parent` (why the parents of orphaned split children were not staged).
+
+### Balance check
+
+`private/report.txt` lists every account's staged balance (opening balance plus all non-void transactions, any date),
+with its Money id. To compare automatically, create `private/money-balances.csv` with one line per account, copied from
+Money's account list: `<id or account name>,<balance>`, for example `12,-1234.56`. Standard CSV quoting works, as a
+spreadsheet writes it: `"Savings, joint","1,234.56"`. The next
+`stage` run logs, per account, only the id, kind, match, the sign of the difference and its number of digits, plus a
+summary. The exact differences appear in the private report only. Investment accounts hold cash only until step 5.
+
+For each account that differs, `stage.balance_component` lists groups of that account's Money rows:
+- included in the balance: staged rows by flag bit, future-dated rows, transfers to split lines;
+- left out of it: voided rows, excluded rows (overall and by flag bit), rows with an unusable date, orphaned split
+  lines, split lines posted to a different account from their parent.
+Each line gives the group's row count and whether removing it (`explains=REMOVE`) or adding it (`explains=ADD`) would
+make the balances equal. It never gives the group's total; the totals are in the report's "WHY BALANCES DIFFER" section.
+
+Two searches follow; both log ids and codes only, and give details in the private report:
+- `stage.act_rule`: it tries every combination of Money activity codes (`TRN.act`) and finds the set whose investment
+  rows, if counted as cash in their own account, would make the most differing accounts match. A set is only accepted
+  if every account that already matches still does. It also logs rows per code (`stage.act_count`).
+- `stage.row_candidate`: for each differing account, single Money rows (by Money id) whose inclusion (`ADD`) or
+  exclusion (`REMOVE`) alone would make the balances equal.
+
+## `columns`: describe raw tables
+
+```
+java -jar importer/mny/target/importer-mny.jar columns --raw <raw.sqlite> --tables CT,PGM,AWD
+```
+
+For each column it logs the name, the Access type, and counts only: rows, nulls, distinct values, and for integer
+columns how many are -1. It never logs values, so the output is safe to paste. Use it to plan new mappings.
+
+## Logging
+
+Everything goes through `io.github.seud0nym.moneyredux.importer.mny.log.Log`, the typed event API from `../../docs/privacy-and-logging.md`.
+It writes each line to the console and to `logs/extract-<utc>.log`:
+
+```
+ts=... level=INFO event=raw.table_copied table=TRN table_no=60 columns=60 columns_written=60 rows_declared=... match=true
+ts=... level=ERROR event=run.failed step=READ_TABLE reason=EXCEPTION exception=java.io.IOException table=TRN table_no=60 row=1234
+```
+
+- `Code` lists every event and the fields it requires or allows. `Field` gives each field a kind: number, boolean, a
+  declared enum, an `Ident` (a schema name), or an exception, which is logged as its class names only. There is no
+  free-text field.
+- `Ident` logs a table or column name as it is if it contains only letters, digits, spaces and `_ . -`, at most 64
+  characters (quoted if it contains a space). Any other name is logged by position, as `#n`.
+- `StepFailure` is the only exception that crosses module boundaries. It carries a step, a reason and ids. It keeps the
+  original exception for its class names only and never sets it as the cause, so nothing can print its message.
+- `java.util.logging` (used by Jackcess and sqlite-jdbc) is switched off.
+
+Tests:
+- `CanaryTest` runs the CLI on success, on every usage error and bad path, and with a fault injected at every step as
+  three exception types, each carrying canary messages. No canary may reach the console, stray output, the log files or
+  exception text.
+- `LintTest` fails the build on `System.out`, `System.err`, `printStackTrace` or `.getMessage(` in `src/main`, except on
+  lines marked `lint-allow-console`.
+
+## Step 0 spike (done)
+
+The step 0 spike proved that Jackcess with jackcess-encrypt reads the real file (MSISAM, 93 tables, every row). The
+`raw` command replaced it; its result is recorded in the earlier money-bridge project.
