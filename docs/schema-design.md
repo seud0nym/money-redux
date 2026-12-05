@@ -1135,7 +1135,7 @@ archive has the data) or stays empty:
 | App field | Money source (raw archive) | Without it |
 |---|---|---|
 | `account.currency_code`, `security.currency_code`, `exchange_rate` | `CRNC`, `CRNC_EXCHG`, `ACCT`/`SEC` currency | every account in the base currency |
-| `institution`, `account.institution_id` | `FI`, `ACCT` | empty |
+| `institution`, `account.institution_id` | `FI`, `ACCT` | empty until the importer stages institutions (#9); imported from then on |
 | `account.is_favourite`, credit limit, notes, `account_number_last4` | `ACCT` (`mNum`, scrambled with the `_Twilite` key) | empty. The full number is never imported: the user opts in and enters it |
 | `category.is_tax_related`, `expense_type`, `is_hidden` | `CAT.fTax`, `lType`, `fHidden` | not tax-related, no expense type, hidden categories shown |
 | `txn.schedule_id`, `schedule_occurrence_on` | `TRN.hbillHead` | entered bills not linked to their schedule |
