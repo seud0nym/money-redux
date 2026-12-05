@@ -25,15 +25,13 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
    user, not by this command.
 8. **Answer the reviews, until there are none left.** Repeat this round, at most 4 times:
    1. Note the PR's head commit (`gh api repos/{owner}/{repo}/pulls/<pr> --jq .head.sha`). Wait up to 10 minutes,
-      checking every minute or two. CodeRabbit has reviewed the head when either
-      `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/reviews` has a review by `coderabbitai[bot]` whose
-      `commit_id` is the head, or (for a clean review, which submits no review) its summary comment in
-      `gh api --paginate repos/{owner}/{repo}/issues/<pr>/comments` contains the head's full commit id (it is in
-      the comment's hidden markup) and says "No actionable comments".
-      A "Review triggered" reply is only an acknowledgement, and a review of an older commit does not count.
-      CodeRabbit reviews each push by itself, but pauses after several commits on one PR ("Reviews paused" in
-      its summary comment). If it has paused, or no review of the head has arrived within 5 minutes, post
-      `@coderabbitai review` once.
+      checking every minute or two, until CodeRabbit's check on that commit has finished:
+      `gh api repos/{owner}/{repo}/commits/<head>/check-runs --jq '.check_runs[] | select(.name == "CodeRabbit") | .status'`
+      prints `completed`. CodeRabbit posts its review, or nothing for a clean review, before it completes that
+      check, so the review of the head is then complete. Do not judge from the summary comment: it can name the
+      head while its review is still running. CodeRabbit reviews each push by itself, but pauses after several
+      commits on one PR ("Reviews paused" in its summary comment). If it has paused, or no CodeRabbit check exists
+      on the head after 5 minutes, post `@coderabbitai review` once.
    2. Collect what is new since the last round: the review bodies from `.../reviews` (CodeRabbit puts nitpicks
       and comments outside the diff there), `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments` and
       `.../issues/<pr>/comments`, from CodeRabbit, Codex (if the user has triggered it) or anyone else. In a
