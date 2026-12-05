@@ -117,7 +117,7 @@ public final class Log implements AutoCloseable {
   public final class Event {
     private final LogCode code;
     private final Map<LogField, String> values =
-        new TreeMap<>(Comparator.comparingInt(LogField::order));
+        new TreeMap<>(Comparator.comparingInt(LogField::order).thenComparing(LogField::key));
 
     private Event(LogCode code) {
       this.code = code;

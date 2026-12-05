@@ -35,7 +35,7 @@ def main() -> None:
     if result.returncode != 0:
         # Maven's output is about the build, not about user data; show the tail so the failure can be fixed.
         print("spotless:apply failed:\n" + result.stdout[-1500:] + result.stderr[-1500:], file=sys.stderr)
-        sys.exit(1)
+        sys.exit(2)
 
 
 if __name__ == "__main__":
