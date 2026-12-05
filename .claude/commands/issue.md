@@ -25,10 +25,14 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
    user, not by this command.
 8. **Answer the reviews, until there are none left.** Repeat this round, at most 4 times:
    1. Note the PR's head commit (`gh api repos/{owner}/{repo}/pulls/<pr> --jq .head.sha`). Wait up to 10 minutes,
-      checking every minute or two with `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/reviews`, for a review
-      by `coderabbitai[bot]` whose `commit_id` is that head commit. Its "Review triggered" comment is only an
-      acknowledgement, and a review of an older commit does not count. CodeRabbit reviews each new push by itself;
-      if no review of the head arrives within 5 minutes, post `@coderabbitai review` once more.
+      checking every minute or two. CodeRabbit has reviewed the head when either
+      `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/reviews` has a review by `coderabbitai[bot]` whose
+      `commit_id` is the head, or (for a clean review, which submits no review) its summary comment in
+      `gh api --paginate repos/{owner}/{repo}/issues/<pr>/comments` names the head as "Last reviewed commit".
+      A "Review triggered" reply is only an acknowledgement, and a review of an older commit does not count.
+      CodeRabbit reviews each push by itself, but pauses after several commits on one PR ("Reviews paused" in
+      its summary comment). If it has paused, or no review of the head has arrived within 5 minutes, post
+      `@coderabbitai review` once.
    2. Collect what is new since the last round: the review bodies from `.../reviews` (CodeRabbit puts nitpicks
       and comments outside the diff there), `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments` and
       `.../issues/<pr>/comments`, from CodeRabbit, Codex (if the user has triggered it) or anyone else. In a
