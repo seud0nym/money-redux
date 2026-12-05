@@ -1,3 +1,6 @@
 package io.github.seud0nym.moneyredux.importer.mny;
 
-public enum Result { PASS, FAIL }
+public enum Result {
+  PASS,
+  FAIL
+}

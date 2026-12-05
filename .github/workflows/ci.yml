@@ -41,6 +41,9 @@ jobs:
             python3 -I "$t"
           done
 
+      - name: Java format (Spotless)
+        run: mvn -B -ntp spotless:check
+
       - name: Build and test
         run: mvn -B -ntp verify
 
