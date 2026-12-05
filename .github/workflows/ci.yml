@@ -18,6 +18,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: No Money files outside the synthetic samples folder
+        run: |
+          stray=$(git ls-files '*.mny' '*.mbf' '*.MNY' '*.MBF' | grep -v '^importer/mny/src/test/resources/synthetic/' || true)
+          if [ -n "$stray" ]; then echo "Money files outside the synthetic folder:"; echo "$stray"; exit 1; fi
+
       - name: Set up JDK 25
         uses: actions/setup-java@v4
         with:

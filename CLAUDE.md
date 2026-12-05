@@ -19,7 +19,9 @@ non-negotiable.
    into messages. Never log or return a raw exception message: library and SQL errors can echo values. Never log a
    file path or file name: Money file names often contain people's names.
 4. **Tests and fixtures use synthetic data only**, with obvious canary strings. The canary test (no canary appears in
-   any log or console output) must stay green. Never commit binary `.mny`, `.sqlite` or `.db` files.
+   any log or console output) must stay green. Never commit binary `.mny`, `.sqlite` or `.db` files, with one
+   exception: synthetic sample `.mny` files under `importer/mny/src/test/resources/synthetic/`, each listed in its
+   README. CI fails on a `.mny` anywhere else.
 5. **If you need a real value to proceed, stop and ask the user** to run a command locally and paste back only
    non-private output (counts, ids, pass/fail). Never ask them to paste transactions.
 6. Synthetic sample `.mny` files the user provides may be read directly. Keep them and their outputs outside the

@@ -26,12 +26,18 @@ Moving from standalone to server is a copy of the data file.
 | Standalone lifetime | Each window holds a WebSocket to the server (also used to push changes in server mode). When the last one closes and none reconnects within a 10–30 second grace period, the server shuts down cleanly. A second launch finds the running instance through a lock file and opens another window | Works with any browser; handles reloads, several windows and sleep |
 | Distribution, in order | 1. Container image, used from a browser or PWA. 2. The jar, on any OS with Java 25. 3. Windows installer (`jpackage`), unsigned at first | Covers every OS with no signing cost; Windows signing through SignPath Foundation, and macOS packages, when there is demand |
 | Internationalisation | Foundations in v1, English only: react-i18next with a lint rule against hard-coded text; `Intl` formatting by locale and currency; locale-aware amount entry; error codes from the server; financial-year start and first day of week as settings; per-locale starter categories; a pseudo-locale for development | Cheap from the first component, costly to retrofit |
+| Configuration | Command-line flags, then `MONEYREDUX_*` environment variables, then an optional `money-redux.properties`, then defaults. Standalone by default; the container sets server mode. Data: the per-user app-data folder (`%LOCALAPPDATA%\money-redux`, `~/Library/Application Support/money-redux`, `$XDG_DATA_HOME/money-redux`), `/data` in the container; one file per set of books, logs in their own folder | One typed config class, no library |
+| Standalone security | Binds `127.0.0.1` on a random free port; a per-launch random token set as a cookie when the window opens; `Host` header checked | Stops other local users and web pages from calling the API |
+| Server mode (v0.1) | `0.0.0.0:8080`, TLS from a reverse proxy, optional trust of forwarded headers; no login yet, LAN only | Login comes after v0.1 |
+| Tooling | Spotless with google-java-format; npm with `.nvmrc`; Prettier and ESLint; Vitest with Testing Library; shared privacy-safe logging in `common/` | One style and one logging API across modules |
+| Test data | Synthetic `.mny` samples may be committed, only under `importer/mny/src/test/resources/synthetic/`, each listed in its README; CI fails on a `.mny` anywhere else | Real end-to-end import tests in CI without any risk to real data |
+| Re-import | Re-importing the Money file applies only changes; Money wins for rows that came from it (schema design D15) | Lets a user keep using Money while trying money-redux |
 | Licence | MIT | Simple for users and contributors |
 
 ## v1 scope
 
-Import from Money (all history); accounts, transactions, splits, transfers, payees, three-level categories,
-classifications; reconciliation; scheduled bills and a cash-flow forecast; investments (holdings, gains, market
+Import from Money (all history) and re-import that applies only changes; accounts, transactions, splits, transfers, payees, three-level categories,
+classifications, reconciliation (after v0.1); scheduled bills and a cash-flow forecast; investments (holdings, gains, market
 value, manual prices, value-only accounts); loans (rate, term, principal and interest split); multiple currencies
 with a base currency; a simple monthly budget; adjustable reports including an annual tax report; backup and
 export.
