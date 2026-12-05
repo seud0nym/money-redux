@@ -32,8 +32,9 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
       while its review is still running. CodeRabbit reviews each push by itself, but pauses after several commits
       on one PR ("Reviews paused" in its summary comment). If it has paused, if the check completes with any other
       conclusion, or if no CodeRabbit check exists on the head after 5 minutes, post `@coderabbitai review` once
-      and wait again. If that still does not give `completed success`, the head is not reviewed: stop the loop and
-      say so in the report.
+      and wait again. If that still does not give `completed success`, the head is not reviewed: still answer the
+      comments already there (steps 2 to 4), then end the loop and report the head as awaiting CodeRabbit's
+      review, not as clean.
    2. Collect what is new since the last round: the review bodies from `.../reviews` (CodeRabbit puts nitpicks
       and comments outside the diff there), `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments` and
       `.../issues/<pr>/comments`, from CodeRabbit, Codex (if the user has triggered it) or anyone else. In a
