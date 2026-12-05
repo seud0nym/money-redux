@@ -22,11 +22,17 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
 7. **Request a review.** CodeRabbit is triggered by a comment while the repo has under 10 stars:
    `gh api repos/{owner}/{repo}/issues/<pr>/comments -f body="@coderabbitai review"`. Codex is triggered by the
    user, not by this command.
-8. **Answer the review.** Wait up to 10 minutes, checking every minute or two with
+8. **Answer the reviews.** Note the PR's head commit (`gh api repos/{owner}/{repo}/pulls/<pr> --jq .head.sha`).
+   Wait up to 10 minutes, checking every minute or two with
    `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/reviews`. CodeRabbit has answered when a review by
-   `coderabbitai[bot]` appears there; its "Review triggered" comment is only an acknowledgement. Then read all its
-   comments with `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments` (and `.../issues/<pr>/comments`).
-   For each: fix it (inside the issue's scope, re-run step 5's checks, push) or reply on the PR saying why not.
-   No review in time is not a failure; say so in the report.
-9. **Report** in a few lines: the PR link, what changed, the check results, the review comments and what was
-   done about each, and any suggested follow-up issues. Then stop; the user reviews and merges.
+   `coderabbitai[bot]` whose `commit_id` is that head commit appears; its "Review triggered" comment is only an
+   acknowledgement, and a review of an older commit does not count. Then read every review comment on the PR,
+   from CodeRabbit, Codex (if the user has triggered it) or anyone else, with
+   `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments` and `.../issues/<pr>/comments`.
+   For each: fix it (inside the issue's scope, re-run step 5's checks) or reply on the PR saying why not. Push the
+   fixes as one commit. Do one round only: CodeRabbit reviews each push again, and its review of the fix commit
+   is for the user to read, not for this session to wait on. No review in time is not a failure; say so in the
+   report.
+9. **Report** in a few lines: the PR link, what changed, the check results, the review comments (by reviewer) and
+   what was done about each, whether the fix commit is still awaiting review, and any suggested follow-up issues.
+   Then stop; the user reviews and merges.
