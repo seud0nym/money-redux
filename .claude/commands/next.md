@@ -9,7 +9,8 @@ Plan the next round of parallel sessions. Read-only: do not change issues, branc
    sessions):
    - open issues: `gh api --paginate "repos/{owner}/{repo}/issues?state=open&per_page=100" --jq '.[] | select(.pull_request | not) | {number, title, labels: [.labels[].name], body}'`
    - open PRs: `gh api --paginate "repos/{owner}/{repo}/pulls?state=open&per_page=100" --jq '.[] | {number, title, head: .head.ref, body}'`
-   - recently merged PRs: `gh api "search/issues?q=repo:{owner}/{repo}+is:pr+is:merged&sort=updated&order=desc&per_page=20" --jq '.items[] | {number, title, closed_at, body}'`
+   - merged PRs: `gh api --paginate "search/issues?q=repo:{owner}/{repo}+is:pr+is:merged&per_page=100" --jq '.items[] | {number, title, closed_at, body}'`;
+     use the 20 with the latest `closed_at` (a merged PR's merge time).
    - a blocker missing from the open list is closed; check one with `gh api repos/{owner}/{repo}/issues/<n> --jq .state`.
 2. An issue is **ready** when every issue in its "Blocked by" section is closed, no open PR already closes it, and it
    does not have the `deferred` label. Never offer a `deferred` issue, and leave it out of the "left out" line too.
