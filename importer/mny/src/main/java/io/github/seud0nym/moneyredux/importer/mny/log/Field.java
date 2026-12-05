@@ -104,18 +104,10 @@ public enum Field implements LogField {
   HEAD_TEMPLATE_ZERO(FieldKind.BOOL),
   MS(FieldKind.NUM);
 
-  public enum Kind {
-    NUM,
-    BOOL,
-    ENUM,
-    IDENT,
-    EXCEPTION
-  }
+  private final FieldKind kind;
+  private final Class<? extends Enum<?>> enumType;
 
-  final Kind kind;
-  final Class<? extends Enum<?>> enumType;
-
-  Field(Kind kind) {
+  Field(FieldKind kind) {
     this.kind = kind;
     this.enumType = null;
   }
