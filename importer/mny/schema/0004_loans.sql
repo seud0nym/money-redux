@@ -3,8 +3,9 @@
 -- Loan terms and price provenance. Verified on synthetic sample file (2026-12-02).
 
 -- Loan terms from ACCT (account kind 'loan'). Money splits a loan payment into principal and interest when it is due:
--- interest = balance before the payment x annual rate / 100 / 12, rounded half-up to cents (monthly payments; matched
--- every payment of two sample loans to the cent). The extractor applies that rule to the next due payment of a loan
+-- interest = balance before the payment x annual rate / 100 x a fraction of a year, rounded half-up to cents: n / 12 for
+-- every n months, n for every n years, 1 / 24 twice a month, 7n / 365 for every n weeks (matched every payment of eight
+-- sample loans to the cent; see docs/money-notes.md). The extractor applies that rule to the next due payment of a loan
 -- schedule (schedule_split); a loader can apply it to later payments from these terms.
 CREATE TABLE loan (
   account_id            INTEGER PRIMARY KEY REFERENCES account (id) ON DELETE CASCADE,

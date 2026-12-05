@@ -91,9 +91,17 @@ Loan terms, one row per `loan` account.
 | `payment_count` | yes | payments in the term |
 | `interest_category_id` | yes | the category Money uses for the interest |
 
-Money's interest on a payment (verified): balance before the payment × rate ÷ 100 ÷ 12 for monthly payments, and
-balance × rate ÷ 100 × 7n ÷ 365 for payments every n weeks, rounded half-up to cents. Other frequencies are not
-known.
+Money's interest on a payment (verified on every payment of eight sample loans) is the balance before the payment ×
+rate ÷ 100 × a fraction of a year, rounded half-up to cents:
+
+| Payments | Fraction of a year |
+|---|---|
+| every n weeks | 7n ÷ 365 |
+| twice a month | 1 ÷ 24 |
+| every n months (monthly, quarterly, every four months) | n ÷ 12 |
+| every n years | n |
+
+Daily payments have no known rule.
 
 ## Categories and payees
 
@@ -272,9 +280,9 @@ Schedules whose frequency staging cannot represent are left out and counted.
 
 ### `schedule_split`
 
-The schedule's category lines, summing to `amount_cents`. For a monthly or weekly loan payment, the principal and
-interest lines are worked out for the next due date from the loan's terms. Other loan payments keep Money's template
-lines.
+The schedule's category lines, summing to `amount_cents`. For a loan payment, the principal and interest lines are
+worked out for the next due date from the loan's terms and the rule under `loan`. A loan with no rate, or paid daily,
+keeps Money's template lines.
 
 ## Budgets
 

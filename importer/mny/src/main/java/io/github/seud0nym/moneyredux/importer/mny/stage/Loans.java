@@ -70,19 +70,46 @@ public final class Loans {
 
     /**
      * Interest in cents (positive) for one payment of a schedule with the staged {@code frequency} and
-     * {@code intervalCount}; null when the loan has no rate or the frequency's rule is not known (only monthly x 1 and
-     * weekly x n are).
+     * {@code intervalCount}, rounded half-up; null when the loan has no rate or the frequency has no known rule.
+     * Money's rule, matched to the cent on every payment of the sample loans (2026-12-05): a payment every n months is
+     * balance x rate / 100 x n / 12 (monthly, quarterly, every four months); every n years balance x rate / 100 x n;
+     * twice a month balance x rate / 100 / 24; every n weeks balance x rate / 100 x 7n / 365. Daily has no rule.
      */
     public static Long periodInterest(Loan loan, long balanceCents, String frequency, int intervalCount) {
-        if ("monthly".equals(frequency) && intervalCount == 1) {
-            return monthlyInterest(loan, balanceCents);
-        }
-        if (!"weekly".equals(frequency) || intervalCount < 1 || loan.rateE6() == null) {
+        if (loan.rateE6() == null || intervalCount < 1 || frequency == null) {
             return null;
         }
+        long n = intervalCount;
+        // Interest = |balance| x rateE6 x numerator / denominator, where rateE6 / 100,000,000 is the annual fraction.
+        long numerator;
+        long denominator;
+        switch (frequency) {
+            case "weekly" -> {
+                numerator = 7 * n;
+                denominator = 36_500_000_000L;
+            }
+            case "semi_monthly" -> {
+                if (n != 1) {
+                    return null;
+                }
+                numerator = 1;
+                denominator = 2_400_000_000L;
+            }
+            case "monthly" -> {
+                numerator = n;
+                denominator = 1_200_000_000L;
+            }
+            case "yearly" -> {
+                numerator = n;
+                denominator = 100_000_000L;
+            }
+            default -> {
+                return null;
+            }
+        }
         return BigDecimal.valueOf(Math.abs(balanceCents)).multiply(BigDecimal.valueOf(loan.rateE6()))
-                .multiply(BigDecimal.valueOf(7L * intervalCount))
-                .divide(BigDecimal.valueOf(36_500_000_000L), 0, RoundingMode.HALF_UP).longValueExact();
+                .multiply(BigDecimal.valueOf(numerator))
+                .divide(BigDecimal.valueOf(denominator), 0, RoundingMode.HALF_UP).longValueExact();
     }
 
     /**

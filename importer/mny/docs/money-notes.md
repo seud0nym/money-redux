@@ -159,9 +159,13 @@ head row):
   rate / 100 x days / 365, where days is 7 per week of the payment interval (14 fortnightly), rounded half-up. This
   reproduces a weekly loan (14 payments) and a fortnightly one (5 payments) on the sample to the cent. Monthly loans
   do not use days: rate / 12 matches and actual days would not.
-- Staging applies these rules to the next due payment of monthly x 1 and weekly x n loan schedules
-  (`LOAN_INTEREST_COMPUTED`). Other frequencies (quarterly, yearly, twice-monthly) are kept as the template
-  (`LOAN_SPLIT_UNSUPPORTED`): their rule is **(unverified)**.
+- Loans paid by the month, by the year or twice a month use fractions of a year, not days (2026-12-05, sample with
+  eight loans): interest = balance x rate / 100 x n / 12 for a payment every n months, x n for every n years, and / 24
+  twice a month, rounded half-up. This reproduces every payment of a twice-monthly (4), quarterly (4), four-monthly
+  (2) and annual (1) loan to the cent, beside the monthly, weekly and fortnightly loans above. A twice-monthly loan
+  does not count the days between its payments (15 or 16).
+- Staging applies these rules to the next due payment of every loan schedule (`LOAN_INTEREST_COMPUTED`: 8 of 8 on the
+  sample). Daily loans have no rule and keep the template (`LOAN_SPLIT_UNSUPPORTED`), as does a loan with no rate.
 
 ## Investments (`TRN_INV`, `SEC`, `SP`)
 
