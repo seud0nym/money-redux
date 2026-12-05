@@ -28,7 +28,8 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
       checking every minute or two. CodeRabbit has reviewed the head when either
       `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/reviews` has a review by `coderabbitai[bot]` whose
       `commit_id` is the head, or (for a clean review, which submits no review) its summary comment in
-      `gh api --paginate repos/{owner}/{repo}/issues/<pr>/comments` names the head as "Last reviewed commit".
+      `gh api --paginate repos/{owner}/{repo}/issues/<pr>/comments` contains the head's full commit id (it is in
+      the comment's hidden markup) and says "No actionable comments".
       A "Review triggered" reply is only an acknowledgement, and a review of an older commit does not count.
       CodeRabbit reviews each push by itself, but pauses after several commits on one PR ("Reviews paused" in
       its summary comment). If it has paused, or no review of the head has arrived within 5 minutes, post
