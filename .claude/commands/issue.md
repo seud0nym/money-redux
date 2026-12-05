@@ -39,7 +39,8 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
       and comments outside the diff there), `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments` and
       `.../issues/<pr>/comments`, from CodeRabbit, Codex (if the user has triggered it) or anyone else. In a
       cloud session, `gh api repos/{owner}/{repo}/pulls/<pr>/ccr/review_threads` lists the unresolved threads.
-   3. If nothing new needs an answer, stop: the PR is clean.
+   3. If nothing new needs an answer, stop. The PR is clean only if CodeRabbit's check on the head is
+      `completed success`; otherwise report the head as awaiting CodeRabbit's review.
    4. For each comment: fix it (inside the issue's scope) or decline it with a reason. Decline comments outside
       the issue's scope (suggest a follow-up issue instead), and edge cases the code or command cannot reach
       (say why). If anything was fixed, re-run step 5's checks and push the fixes as one commit. Reply to every
