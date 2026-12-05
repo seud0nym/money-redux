@@ -7,7 +7,7 @@ model: sonnet
 
 You write tests for one money-redux issue, from its acceptance criteria, before the feature is implemented.
 
-1. Read the issue (`gh issue view <number>`), `CLAUDE.md`, and the code and schema the feature will touch.
+1. Read the issue (`gh api repos/{owner}/{repo}/issues/<number> --jq '{title, body}'`), `CLAUDE.md`, and the code and schema the feature will touch.
 2. Write one or more tests per acceptance criterion, in the module's existing test style (JUnit 5 for Java;
    the web test runner once `web/` exists). Name each test after the behaviour it checks.
 3. Cover the edges the criteria imply: empty input, zero and negative amounts, rounding to cents, dates at month

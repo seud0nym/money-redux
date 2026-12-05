@@ -5,8 +5,9 @@ argument-hint: <issue number>
 
 Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
 
-1. **Read.** `gh issue view $ARGUMENTS`. Read `CLAUDE.md` and the files the issue names. If an issue in
-   "Blocked by" is still open, stop and say so. If the acceptance criteria are unclear, ask before writing code.
+1. **Read.** `gh api repos/{owner}/{repo}/issues/$ARGUMENTS --jq '{number, title, state, labels: [.labels[].name], body}'`
+   (REST; `gh issue view` uses GraphQL, which is unavailable in cloud sessions). Read `CLAUDE.md` and the files
+   the issue names. If an issue in "Blocked by" is still open, stop and say so. If the acceptance criteria are unclear, ask before writing code.
 2. **Branch.** `git fetch origin && git switch -c issue-$ARGUMENTS-<short-slug> origin/main`.
 3. **Tests first.** For a feature with clear acceptance criteria, use the test-writer agent. For a small fix,
    write the test yourself.
