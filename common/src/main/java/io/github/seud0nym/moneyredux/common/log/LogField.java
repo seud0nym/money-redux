@@ -16,6 +16,10 @@ public interface LogField {
    */
   Class<? extends Enum<?>> enumType();
 
-  /** Position used to order fields within a line. */
+  /**
+   * Position used to order fields within a line. Within one module, every field must have a
+   * distinct {@code key()} and a distinct {@code order()}; an enum using {@code ordinal()} and its
+   * constant name satisfies both.
+   */
   int order();
 }

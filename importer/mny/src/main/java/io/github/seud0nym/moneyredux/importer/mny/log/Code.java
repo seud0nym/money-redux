@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.importer.mny.log;
 import static io.github.seud0nym.moneyredux.importer.mny.log.Field.*;
 
 import io.github.seud0nym.moneyredux.common.log.LogCode;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
 
@@ -194,19 +195,20 @@ public enum Code implements LogCode {
 
   private final String id;
   private final Level level;
-  private final EnumSet<Field> required;
+  private final Set<Field> required;
   private final Set<Field> allowed;
 
   Code(String id, Level level, Field[] required, Field... optional) {
     this.id = id;
     this.level = level;
-    this.required =
+    EnumSet<Field> req =
         required.length == 0 ? EnumSet.noneOf(Field.class) : EnumSet.of(required[0], required);
-    EnumSet<Field> all = EnumSet.copyOf(this.required);
+    EnumSet<Field> all = EnumSet.copyOf(req);
     for (Field f : optional) {
       all.add(f);
     }
-    this.allowed = all;
+    this.required = Collections.unmodifiableSet(req);
+    this.allowed = Collections.unmodifiableSet(all);
   }
 
   private static Field[] req(Field... fields) {

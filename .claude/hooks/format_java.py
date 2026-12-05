@@ -12,6 +12,11 @@ import sys
 from pathlib import Path
 
 
+def spotless_filter(path: Path) -> str:
+    """A regex matching exactly this file. Spotless splits the filter on commas, so a literal comma is encoded."""
+    return re.escape(str(path)).replace(",", "\\x2c")
+
+
 def main() -> None:
     try:
         event = json.load(sys.stdin)
@@ -27,7 +32,7 @@ def main() -> None:
     if not target.is_file():
         sys.exit(0)
     result = subprocess.run(
-        ["mvn", "-q", "-B", "-ntp", "spotless:apply", f"-DspotlessFiles={re.escape(str(target.resolve()))}"],
+        ["mvn", "-q", "-B", "-ntp", "spotless:apply", f"-DspotlessFiles={spotless_filter(target.resolve())}"],
         cwd=project,
         capture_output=True,
         text=True,
