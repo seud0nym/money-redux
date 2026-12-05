@@ -36,9 +36,10 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
    3. If nothing new needs an answer, stop: the PR is clean.
    4. For each comment: fix it (inside the issue's scope) or decline it with a reason. Decline comments outside
       the issue's scope (suggest a follow-up issue instead), and edge cases the code or command cannot reach
-      (say why). Re-run step 5's checks, push the fixes as one commit, reply to each comment saying what was done,
-      and resolve its thread where the session can (in a cloud session,
-      `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/comments/<comment id>/resolve`).
+      (say why). If anything was fixed, re-run step 5's checks and push the fixes as one commit. Reply to every
+      comment, fixed or declined, saying what was done, and resolve its thread where the session can (in a cloud
+      session, `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/comments/<comment id>/resolve`).
+   5. If nothing was pushed, stop: there is no new commit to review. Otherwise start the next round.
 
    Stop early, and say so in the report, if a round brings only new comments on the previous round's fixes that
    are nitpicks, or the same point again. No review within the wait is not a failure; say so in the report.
