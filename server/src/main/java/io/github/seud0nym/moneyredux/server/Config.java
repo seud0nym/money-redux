@@ -9,6 +9,7 @@ import java.util.EnumMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 
 /**
  * Typed server configuration. Precedence, highest first: command-line flags ({@code --key=value}),
@@ -19,6 +20,8 @@ import java.util.Properties;
 public record Config(Mode mode, String host, int port, Path dataDir, Path logDir) {
 
   static final String PROPERTIES_FILE = "money-redux.properties";
+  private static final Set<String> LOOPBACK_HOSTS =
+      Set.of("127.0.0.1", "localhost", "::1", "[::1]");
   private static final String APP_DIR = "money-redux";
 
   /**
@@ -48,12 +51,22 @@ public record Config(Mode mode, String host, int port, Path dataDir, Path logDir
     } else if (host.isBlank()) {
       throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.HOST);
     }
+    if (mode == Mode.STANDALONE
+        && !LOOPBACK_HOSTS.contains(host.strip().toLowerCase(Locale.ROOT))) {
+      // Standalone is loopback only (docs/architecture.md); a network bind needs server mode.
+      throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.HOST);
+    }
     String portText = pick(ConfigKey.PORT, flags, fromEnv, props);
     int port = portText == null ? (mode == Mode.STANDALONE ? 0 : 8080) : parsePort(portText);
 
     String data = pick(ConfigKey.DATA_DIR, flags, fromEnv, props);
-    Path dataDir =
-        data == null ? defaultDataDir(osName, env, home) : path(data, ConfigKey.DATA_DIR);
+    Path dataDir;
+    try {
+      dataDir = data == null ? defaultDataDir(osName, env, home) : path(data, ConfigKey.DATA_DIR);
+    } catch (InvalidPathException e) {
+      // An invalid LOCALAPPDATA or XDG_DATA_HOME: report the setting, never the value.
+      throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.DATA_DIR);
+    }
     String logs = pick(ConfigKey.LOG_DIR, flags, fromEnv, props);
     Path logDir = logs == null ? dataDir.resolve("logs") : path(logs, ConfigKey.LOG_DIR);
     return new Config(mode, host.strip(), port, dataDir, logDir);
@@ -145,7 +158,7 @@ public record Config(Mode mode, String host, int port, Path dataDir, Path logDir
       throw new ConfigException(ConfigException.Reason.INVALID_VALUE, key);
     }
     try {
-      return Path.of(text.strip());
+      return Path.of(text);
     } catch (InvalidPathException e) {
       throw new ConfigException(ConfigException.Reason.INVALID_VALUE, key);
     }

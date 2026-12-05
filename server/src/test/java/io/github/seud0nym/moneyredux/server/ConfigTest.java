@@ -100,7 +100,7 @@ class ConfigTest {
     Map<String, String> env =
         Map.of(
             "MONEYREDUX_MODE", "standalone",
-            "MONEYREDUX_HOST", "env-host",
+            "MONEYREDUX_HOST", "localhost",
             "MONEYREDUX_PORT", "2222",
             "MONEYREDUX_DATA_DIR", "/env/data",
             "MONEYREDUX_LOG_DIR", "/env/logs");
@@ -116,7 +116,7 @@ class ConfigTest {
     // env beats properties
     Config e = load(new String[] {"--config=" + file}, env);
     assertEquals(Mode.STANDALONE, e.mode());
-    assertEquals("env-host", e.host());
+    assertEquals("localhost", e.host());
     assertEquals(2222, e.port());
     assertEquals(Path.of("/env/data"), e.dataDir());
     assertEquals(Path.of("/env/logs"), e.logDir());
@@ -160,9 +160,40 @@ class ConfigTest {
     Config c =
         load(
             new String[] {"--config=" + file, "--port=3333"},
-            Map.of("MONEYREDUX_HOST", "env-host"));
+            Map.of("MONEYREDUX_HOST", "localhost"));
     assertEquals(3333, c.port());
-    assertEquals("env-host", c.host());
+    assertEquals("localhost", c.host());
+  }
+
+  @Test
+  void standaloneRefusesANonLoopbackHost() {
+    ConfigException e = loadFails(new String[] {"--host=0.0.0.0"}, Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.HOST, e.key());
+    assertEquals(
+        ConfigException.Reason.INVALID_VALUE,
+        loadFails(new String[] {"--host=192.168.1.5"}, Map.of()).reason());
+  }
+
+  @Test
+  void standaloneAcceptsLoopbackHosts() throws Exception {
+    for (String host : new String[] {"127.0.0.1", "localhost", "::1"}) {
+      assertEquals(host, load(new String[] {"--host=" + host}, Map.of()).host());
+    }
+  }
+
+  @Test
+  void directoryNamesKeepTheirSpaces() throws Exception {
+    Config c = load(new String[] {"--data-dir=/srv/canary ", "--log-dir= /srv/logs"}, Map.of());
+    assertEquals(Path.of("/srv/canary "), c.dataDir());
+    assertEquals(Path.of(" /srv/logs"), c.logDir());
+  }
+
+  @Test
+  void invalidDefaultDirectoryFromEnvironmentIsAValueFreeError() {
+    ConfigException e = loadFails(NO_ARGS, Map.of("XDG_DATA_HOME", "/canary\0path"));
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.DATA_DIR, e.key());
   }
 
   @Test

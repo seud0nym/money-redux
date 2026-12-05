@@ -18,7 +18,7 @@ Order: flags (`--key=value`), then `MONEYREDUX_*` environment variables, then `m
 | Setting | Flag | Variable | Property | Default |
 |---|---|---|---|---|
 | Mode | `--mode` | `MONEYREDUX_MODE` | `mode` | `standalone` (or `server`) |
-| Host | `--host` | `MONEYREDUX_HOST` | `host` | `127.0.0.1` standalone, `0.0.0.0` server |
+| Host | `--host` | `MONEYREDUX_HOST` | `host` | `127.0.0.1` standalone (loopback only: `localhost` and `::1` also accepted), `0.0.0.0` server |
 | Port | `--port` | `MONEYREDUX_PORT` | `port` | random free port standalone, `8080` server |
 | Data folder | `--data-dir` | `MONEYREDUX_DATA_DIR` | `data-dir` | per-user app-data folder (`docs/architecture.md`) |
 | Log folder | `--log-dir` | `MONEYREDUX_LOG_DIR` | `log-dir` | `logs` inside the data folder |

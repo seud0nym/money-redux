@@ -114,6 +114,19 @@ class ServerAppTest {
   }
 
   @Test
+  void wrongMethodOnAnApiPathReturnsTheSharedNotFoundBody() throws Exception {
+    start(Mode.STANDALONE);
+    HttpResponse<String> r =
+        http.send(
+            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + "/api/health"))
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(404, r.statusCode());
+    assertEquals("{\"code\":\"NOT_FOUND\",\"params\":{}}", r.body().replaceAll("\\s", ""));
+  }
+
+  @Test
   void unknownNestedApiPathAlsoReturnsJsonNotFound() throws Exception {
     start(Mode.STANDALONE);
     HttpResponse<String> r = get("/api/accounts/123/nothing");
