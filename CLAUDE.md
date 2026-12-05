@@ -87,8 +87,8 @@ Importer: `java -jar importer/mny/target/importer-mny.jar extract --money <file.
 - **Model choice** follows the issue's label: `model:opus` for the data model, import mapping, money arithmetic
   (loans, forecasts, holdings), the register grid and anything ambiguous; `model:sonnet` for well-specified
   endpoints, screens and tests.
-- CodeRabbit and Codex review every PR; `/issue` posts the comments that trigger them. Address their comments or
-  explain why not.
+- CodeRabbit reviews every PR (`/issue` posts the comment that triggers it); Codex reviews when the user triggers
+  it. Address their comments or explain why not.
 - Record each newly verified Money fact in `importer/mny/docs/money-notes.md`, marked as verified on a real file
   or a synthetic sample.
 

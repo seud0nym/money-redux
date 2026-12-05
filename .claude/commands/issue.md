@@ -19,12 +19,14 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
 6. **Commit and PR.** Commit with a message that says what changed and why. Push the branch, then open the PR
    with the PR template completed and `Closes #$ARGUMENTS`. Use the REST API, which works in local and cloud
    sessions alike: `gh api repos/{owner}/{repo}/pulls -f title=... -f head=<branch> -f base=main -f body=...`.
-7. **Request reviews.** Both bots are triggered by a comment on this repo:
-   `gh api repos/{owner}/{repo}/issues/<pr>/comments -f body="@coderabbitai review"`, then the same with
-   `body="@codex review"`.
-8. **Answer reviews.** Wait up to 10 minutes, checking `gh api repos/{owner}/{repo}/issues/<pr>/comments`,
-   `.../pulls/<pr>/reviews` and `.../pulls/<pr>/comments` every minute or two. For each review comment: fix it
-   (inside the issue's scope, re-run step 5's checks, push) or reply on the PR saying why not. A bot that has not
-   answered in time is not a failure; say so in the report.
+7. **Request a review.** CodeRabbit is triggered by a comment while the repo has under 10 stars:
+   `gh api repos/{owner}/{repo}/issues/<pr>/comments -f body="@coderabbitai review"`. Codex is triggered by the
+   user, not by this command.
+8. **Answer the review.** Wait up to 10 minutes, checking every minute or two with
+   `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/reviews`. CodeRabbit has answered when a review by
+   `coderabbitai[bot]` appears there; its "Review triggered" comment is only an acknowledgement. Then read all its
+   comments with `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments` (and `.../issues/<pr>/comments`).
+   For each: fix it (inside the issue's scope, re-run step 5's checks, push) or reply on the PR saying why not.
+   No review in time is not a failure; say so in the report.
 9. **Report** in a few lines: the PR link, what changed, the check results, the review comments and what was
    done about each, and any suggested follow-up issues. Then stop; the user reviews and merges.
