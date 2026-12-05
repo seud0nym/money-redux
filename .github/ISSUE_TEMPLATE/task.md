@@ -28,4 +28,5 @@ Labels to set:
 - model:  model:opus (data model, import mapping, money arithmetic, register grid, anything ambiguous)
           model:sonnet (well-specified endpoints, screens, tests)
 - ready   when it can be picked up
+- deferred when it is not for this round (/next skips it)
 -->
