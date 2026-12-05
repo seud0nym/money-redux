@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import javax.sql.DataSource;
 import org.sqlite.SQLiteConfig;
 import org.sqlite.SQLiteDataSource;
+import org.sqlite.SQLiteOpenMode;
 
 /**
  * The only place that touches the JDBC driver's own classes ({@code org.sqlite}), so that swapping
@@ -25,12 +26,26 @@ final class ConnectionFactory {
     return ds;
   }
 
-  static DataSource forFile(Path file) {
+  /**
+   * The driver reads {@code ?} as the start of URL parameters, so such a path cannot be opened
+   * exactly.
+   */
+  static boolean isUsable(Path file) {
+    return file.toString().indexOf('?') < 0;
+  }
+
+  /**
+   * @param create whether the file may be created: false for {@code open}, which never creates
+   */
+  static DataSource forFile(Path file, boolean create) {
     SQLiteConfig config = new SQLiteConfig();
     config.setJournalMode(SQLiteConfig.JournalMode.WAL);
     config.setSynchronous(SQLiteConfig.SynchronousMode.NORMAL);
     config.enforceForeignKeys(true);
     config.setBusyTimeout(BUSY_TIMEOUT_MS);
+    if (!create) {
+      config.resetOpenMode(SQLiteOpenMode.CREATE);
+    }
     SQLiteDataSource ds = new SQLiteDataSource(config);
     ds.setUrl("jdbc:sqlite:" + file.toAbsolutePath());
     return ds;

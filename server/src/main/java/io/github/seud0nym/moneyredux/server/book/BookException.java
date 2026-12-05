@@ -15,6 +15,8 @@ public final class BookException extends RuntimeException implements FailureWrap
     ALREADY_EXISTS,
     /** The file exists but has no migration history, so it is not one of our books. */
     NOT_A_BOOK,
+    /** The path cannot be opened exactly as given (it contains {@code ?}). */
+    INVALID_PATH,
     OPEN_FAILED,
     MIGRATION_FAILED
   }

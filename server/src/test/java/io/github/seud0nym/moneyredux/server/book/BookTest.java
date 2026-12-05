@@ -113,6 +113,26 @@ class BookTest {
   }
 
   @Test
+  void pathsWithAQuestionMarkAreRefused() {
+    Path odd = file.resolveSibling("odd?mode=ro.db");
+    assertEquals(
+        BookException.Reason.INVALID_PATH,
+        assertThrows(BookException.class, () -> Book.create(odd, log)).reason());
+    assertEquals(
+        BookException.Reason.INVALID_PATH,
+        assertThrows(BookException.class, () -> Book.open(odd, log)).reason());
+    assertFalse(Files.exists(odd));
+  }
+
+  @Test
+  void aFailedCreateLeavesNoFileBehind() throws Exception {
+    // A migration failure after the claim must not leave a half-made file that blocks a retry.
+    Path missingDir = tmp.resolve("no-such-dir").resolve("x.db");
+    assertThrows(BookException.class, () -> Book.create(missingDir, log));
+    assertFalse(Files.exists(missingDir));
+  }
+
+  @Test
   void closeIsIdempotent() {
     Book book = Book.create(file, log);
     book.close();

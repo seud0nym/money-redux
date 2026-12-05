@@ -3,6 +3,8 @@ package io.github.seud0nym.moneyredux.server.book;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
+import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -45,13 +47,26 @@ public final class Book implements AutoCloseable {
    * @throws BookException {@code ALREADY_EXISTS}, {@code OPEN_FAILED} or {@code MIGRATION_FAILED}
    */
   public static Book create(Path file, Log log) {
-    if (Files.exists(file)) {
-      throw fail(log, new BookException(BookException.Reason.ALREADY_EXISTS, null));
+    requireUsable(file, log);
+    try {
+      // Atomic: only one caller can claim the path.
+      Files.createFile(file);
+    } catch (FileAlreadyExistsException e) {
+      throw fail(log, new BookException(BookException.Reason.ALREADY_EXISTS, e));
+    } catch (IOException | RuntimeException e) {
+      throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
     }
-    Book book = connect(file, log);
-    book.migrate();
-    log.event(Code.BOOK_CREATED).emit();
-    return book;
+    try {
+      Book book = connect(file, true, log);
+      book.migrate();
+      log.event(Code.BOOK_CREATED).emit();
+      return book;
+    } catch (BookException e) {
+      // The file is ours alone (we just claimed it), so a half-made book is removed, not left to
+      // confuse a retry.
+      removeQuietly(file);
+      throw e;
+    }
   }
 
   /**
@@ -61,6 +76,7 @@ public final class Book implements AutoCloseable {
    *     MIGRATION_FAILED}
    */
   public static Book open(Path file, Log log) {
+    requireUsable(file, log);
     if (!Files.isRegularFile(file)) {
       throw fail(log, new BookException(BookException.Reason.NOT_FOUND, null));
     }
@@ -68,7 +84,7 @@ public final class Book implements AutoCloseable {
     if (!hasMigrationHistory(file, log)) {
       throw fail(log, new BookException(BookException.Reason.NOT_A_BOOK, null));
     }
-    Book book = connect(file, log);
+    Book book = connect(file, false, log);
     book.migrate();
     log.event(Code.BOOK_OPENED).emit();
     return book;
@@ -84,6 +100,11 @@ public final class Book implements AutoCloseable {
     return dataSource.getConnection();
   }
 
+  /**
+   * Logs the close. The data source opens a connection per use and holds none, so there is nothing
+   * to release; callers must stop using the book (and any {@link DSLContext} taken from it) before
+   * closing.
+   */
   @Override
   public void close() {
     if (closed.compareAndSet(false, true)) {
@@ -92,8 +113,8 @@ public final class Book implements AutoCloseable {
     }
   }
 
-  private static Book connect(Path file, Log log) {
-    Book book = new Book(ConnectionFactory.forFile(file), log);
+  private static Book connect(Path file, boolean create, Log log) {
+    Book book = new Book(ConnectionFactory.forFile(file, create), log);
     // Opening one connection now makes an unusable file fail here, as OPEN_FAILED, not later.
     try (Connection c = book.dataSource.getConnection();
         Statement st = c.createStatement()) {
@@ -131,6 +152,22 @@ public final class Book implements AutoCloseable {
       log.event(Code.BOOK_MIGRATED).with(Field.MIGRATIONS, result.migrationsExecuted).emit();
     } catch (RuntimeException e) {
       throw fail(log, new BookException(BookException.Reason.MIGRATION_FAILED, e));
+    }
+  }
+
+  private static void requireUsable(Path file, Log log) {
+    if (!ConnectionFactory.isUsable(file)) {
+      throw fail(log, new BookException(BookException.Reason.INVALID_PATH, null));
+    }
+  }
+
+  private static void removeQuietly(Path file) {
+    for (String suffix : new String[] {"", "-wal", "-shm", "-journal"}) {
+      try {
+        Files.deleteIfExists(file.resolveSibling(file.getFileName() + suffix));
+      } catch (IOException | RuntimeException e) {
+        // Best effort: the original failure is what the caller needs to see.
+      }
     }
   }
 
