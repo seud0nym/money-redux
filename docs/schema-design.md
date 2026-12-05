@@ -984,7 +984,7 @@ verify an import and never joined on by app code. Other importers add their own 
 
   The same KDF and wrap format protects encrypted exports (D13), so one password scheme covers both.
 
-### D11a. Importing account numbers (amendment, proposed 2026-12-05)
+### D11a. Importing account numbers (amendment, confirmed 2026-12-05, PR #12)
 
 Money scrambles account numbers with one key per file, shared by all its accounts (`importer/mny/docs/money-notes.md`).
 One known number unlocks them all, so the import can recover them instead of leaving them empty:
@@ -1046,6 +1046,27 @@ password the user chooses.
 | Secrets | `account_number_secret` is exported as stored (an envelope). An encrypted envelope stays encrypted, and its wrapped key goes in the export (`book_key`), so restoring needs the book password as well as the export password |
 | Full backup | `VACUUM INTO` a temporary file, then the same container. A SQLCipher book is backed up with its own key and encrypted again for transport |
 | Wrong password, damage, tampering | Detected by the container's authentication before any row is read. Restore checks the manifest hashes and the `v_chk_*` views, and only then replaces the live book |
+
+### D15. Re-importing a Money file (confirmed 2026-12-05)
+
+While a user still keeps their books in Money, they re-import the same file to bring the app up to date. Money is
+the source of truth for everything that came from it:
+
+| Row | On re-import |
+|---|---|
+| In Money, not in the app (new `mny_id`) | Inserted |
+| In both, different in Money | Updated to Money's values |
+| In both, edited in the app since the last import | Replaced by Money's values; counted and reported (`replaced_app_edits`) |
+| In the app, gone from Money | Deleted, or hidden when app-created rows still refer to it (a payee or category); counted |
+| Created in the app (`mny_id` is null) | Never touched |
+
+- Rows are matched only by table and `mny_id`. A re-import of a different Money file (another file's ids) is refused:
+  `book` records the source file's identity (the MSISAM salt at header offset 0x72 hashed, never the file name).
+- "Edited in the app since the last import" = `updated_at_ms` later than the previous `import_run`'s finish time.
+- Each re-import is one `import_run` with counts per table and action in `counts_json`; it runs in one transaction,
+  so a failure changes nothing.
+- Reconciliation states come from Money while it is the source; the app's own reconciliation (deferred past v0.1)
+  only applies to app-created rows until the user stops importing.
 
 ### Security review of the least certain decisions
 

@@ -2,6 +2,7 @@
 # Real financial data: never commit. See docs/privacy-and-logging.md.
 # ---------------------------------------------------------------------------------------------
 *.mny
+!importer/mny/src/test/resources/synthetic/*.mny
 *.mbf
 *.sqlite
 *.sqlite3
