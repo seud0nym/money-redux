@@ -25,15 +25,22 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
    user, not by this command.
 8. **Answer the reviews, until there are none left.** Repeat this round, at most 4 times:
    1. Note the PR's head commit (`gh api repos/{owner}/{repo}/pulls/<pr> --jq .head.sha`). Wait up to 10 minutes,
-      checking every minute or two with `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/reviews`, for a review
-      by `coderabbitai[bot]` whose `commit_id` is that head commit. Its "Review triggered" comment is only an
-      acknowledgement, and a review of an older commit does not count. CodeRabbit reviews each new push by itself;
-      if no review of the head arrives within 5 minutes, post `@coderabbitai review` once more.
+      checking every minute or two, until CodeRabbit's check on that commit has finished:
+      `gh api repos/{owner}/{repo}/commits/<head>/check-runs --jq '.check_runs[] | select(.name == "CodeRabbit") | "\(.status) \(.conclusion)"'`.
+      `completed success` means the review of the head is complete: CodeRabbit posts its review (or nothing, for a
+      clean review) before it completes the check. Do not judge from the summary comment: it can name the head
+      while its review is still running. CodeRabbit reviews each push by itself, but pauses after several commits
+      on one PR ("Reviews paused" in its summary comment). If it has paused, if the check completes with any other
+      conclusion, or if no CodeRabbit check exists on the head after 5 minutes, post `@coderabbitai review` once
+      and wait again. If that still does not give `completed success`, the head is not reviewed: still answer the
+      comments already there (steps 2 to 4), then end the loop and report the head as awaiting CodeRabbit's
+      review, not as clean.
    2. Collect what is new since the last round: the review bodies from `.../reviews` (CodeRabbit puts nitpicks
       and comments outside the diff there), `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments` and
       `.../issues/<pr>/comments`, from CodeRabbit, Codex (if the user has triggered it) or anyone else. In a
       cloud session, `gh api repos/{owner}/{repo}/pulls/<pr>/ccr/review_threads` lists the unresolved threads.
-   3. If nothing new needs an answer, stop: the PR is clean.
+   3. If nothing new needs an answer, stop. The PR is clean only if CodeRabbit's check on the head is
+      `completed success`; otherwise report the head as awaiting CodeRabbit's review.
    4. For each comment: fix it (inside the issue's scope) or decline it with a reason. Decline comments outside
       the issue's scope (suggest a follow-up issue instead), and edge cases the code or command cannot reach
       (say why). If anything was fixed, re-run step 5's checks and push the fixes as one commit. Reply to every
