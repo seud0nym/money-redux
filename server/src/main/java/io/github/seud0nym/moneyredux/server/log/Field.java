@@ -6,6 +6,7 @@ import io.github.seud0nym.moneyredux.server.ConfigException;
 import io.github.seud0nym.moneyredux.server.ConfigKey;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
 import io.github.seud0nym.moneyredux.server.Mode;
+import io.github.seud0nym.moneyredux.server.book.BookException;
 import java.util.Locale;
 
 /**
@@ -19,6 +20,8 @@ public enum Field implements LogField {
   ERROR_CODE(ErrorCode.class),
   CONFIG_KEY(ConfigKey.class),
   CONFIG_REASON(ConfigException.Reason.class),
+  BOOK_REASON(BookException.Reason.class),
+  MIGRATIONS(FieldKind.NUM),
   EXCEPTION(FieldKind.EXCEPTION);
 
   private final FieldKind kind;

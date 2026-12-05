@@ -1,0 +1,134 @@
+package io.github.seud0nym.moneyredux.server.book;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class BookTest {
+
+  /** A canary in the folder name: no log line or exception may carry it. */
+  private static final String CANARY_DIR = "CANARY_PERSON_5d2e";
+
+  private static final String CANARY_FILE = "CANARY_BOOK_77ab.db";
+
+  @TempDir Path tmp;
+
+  private ByteArrayOutputStream out;
+  private Log log;
+  private Path file;
+
+  @BeforeEach
+  void setUp() throws Exception {
+    out = new ByteArrayOutputStream();
+    log = Log.consoleOnly(new PrintStream(out, true, StandardCharsets.UTF_8));
+    Path dir = Files.createDirectory(tmp.resolve(CANARY_DIR));
+    file = dir.resolve(CANARY_FILE);
+  }
+
+  private String logged() {
+    return out.toString(StandardCharsets.UTF_8);
+  }
+
+  private static int count(Book book, String sql) {
+    return ((Number) book.dsl().fetchValue(sql)).intValue();
+  }
+
+  @Test
+  void createMakesAFileAndMigratesIt() {
+    try (Book book = Book.create(file, log)) {
+      assertTrue(Files.isRegularFile(file));
+      assertTrue(count(book, "select count(*) from flyway_schema_history where success = 1") >= 1);
+    }
+  }
+
+  @Test
+  void everyConnectionSetsWalForeignKeysAndBusyTimeout() throws Exception {
+    try (Book book = Book.create(file, log)) {
+      for (int i = 0; i < 2; i++) {
+        try (var c = book.connection();
+            var st = c.createStatement()) {
+          try (var rs = st.executeQuery("pragma journal_mode")) {
+            assertEquals("wal", rs.getString(1));
+          }
+          try (var rs = st.executeQuery("pragma foreign_keys")) {
+            assertEquals(1, rs.getInt(1));
+          }
+          try (var rs = st.executeQuery("pragma busy_timeout")) {
+            assertTrue(rs.getInt(1) > 0);
+          }
+        }
+      }
+    }
+  }
+
+  @Test
+  void openReopensACreatedBook() {
+    Book.create(file, log).close();
+    try (Book book = Book.open(file, log)) {
+      assertTrue(count(book, "select count(*) from flyway_schema_history where success = 1") >= 1);
+    }
+  }
+
+  @Test
+  void createRefusesAnExistingFile() throws Exception {
+    Files.writeString(file, "x");
+    BookException e = assertThrows(BookException.class, () -> Book.create(file, log));
+    assertEquals(BookException.Reason.ALREADY_EXISTS, e.reason());
+    assertEquals("x", Files.readString(file), "an existing file is never touched");
+  }
+
+  @Test
+  void openRefusesAMissingFileAndDoesNotCreateIt() {
+    BookException e = assertThrows(BookException.class, () -> Book.open(file, log));
+    assertEquals(BookException.Reason.NOT_FOUND, e.reason());
+    assertFalse(Files.exists(file));
+  }
+
+  @Test
+  void openRefusesAnEmptyFile() throws Exception {
+    Files.write(file, new byte[0]);
+    BookException e = assertThrows(BookException.class, () -> Book.open(file, log));
+    assertEquals(BookException.Reason.NOT_A_BOOK, e.reason());
+    assertEquals(0, Files.size(file), "an empty file is not turned into a book by open");
+  }
+
+  @Test
+  void openRefusesAFileThatIsNotADatabase() throws Exception {
+    Files.writeString(file, "this is not a database file, not at all, not even close ".repeat(20));
+    BookException e = assertThrows(BookException.class, () -> Book.open(file, log));
+    assertTrue(
+        e.reason() == BookException.Reason.NOT_A_BOOK
+            || e.reason() == BookException.Reason.OPEN_FAILED);
+  }
+
+  @Test
+  void closeIsIdempotent() {
+    Book book = Book.create(file, log);
+    book.close();
+    book.close();
+  }
+
+  @Test
+  void nothingAboutTheFileReachesLogsOrExceptions() {
+    Book.create(file, log).close();
+    Book.open(file, log).close();
+    BookException e = assertThrows(BookException.class, () -> Book.create(file, log));
+    assertFalse(e.toString().contains(CANARY_DIR));
+    assertFalse(e.toString().contains(CANARY_FILE));
+    assertEquals(null, e.getMessage());
+    assertFalse(logged().contains(CANARY_DIR));
+    assertFalse(logged().contains(CANARY_FILE));
+    assertTrue(logged().contains("book."), "events are logged");
+  }
+}

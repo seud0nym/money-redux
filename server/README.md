@@ -4,7 +4,7 @@ The app server: Java 25, Javalin, jOOQ, Flyway, SQLite. Serves the JSON API, its
 used for change notifications and standalone shutdown, and the built web UI.
 
 Built so far (foundation F2): configuration, `GET /api/health`, the OpenAPI description at `/api/openapi.json`,
-the shared error body and the web UI file serving. No database yet (F4).
+the shared error body and the web UI file serving, and the book file (F4, below).
 
 ## Run
 
@@ -37,3 +37,19 @@ logged by class name only and returned as `INTERNAL_ERROR` (500).
 Files under `/web` on the classpath are served, and any other non-API path returns `/web/index.html` (the
 single-page app's routes). The web build (F5) puts `web/dist` there. Without it the server logs `web_ui.missing`
 and serves only the API.
+
+## The book file
+
+`Book.create(path, log)` makes a new SQLite file and migrates it; `Book.open(path, log)` opens an existing one and
+brings it up to date (it never creates a file, and refuses one that is not a book without touching it);
+`close()` ends it. Queries go through `book.dsl()` (jOOQ). Failures are a `BookException` with a reason
+(`NOT_FOUND`, `ALREADY_EXISTS`, `NOT_A_BOOK`, `OPEN_FAILED`, `MIGRATION_FAILED`), never a message or a path.
+
+- Every connection, Flyway's too, comes from `ConnectionFactory`, the only class that uses `org.sqlite`: WAL,
+  `foreign_keys = ON`, a 5 s busy timeout. File encryption (D12) later changes that class alone.
+- Migrations are `src/main/resources/db/migration/V<n>__<name>.sql`, append-only. `V1__placeholder.sql` stands in
+  until the data-model stream's V1 lands; that issue deletes it.
+- jOOQ classes (`...server.db`) are generated at build time into `target/generated-sources/jooq`: the migrations are
+  applied to a scratch file in `target/codegen`, which jOOQ reads. Never committed, never edited.
+- `mvn verify -pl server -am -Psqlite-crypt` builds and tests on `sqlite-jdbc-crypt`. CI runs it as a separate job
+  that may fail without blocking (design question 18).

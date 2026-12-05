@@ -13,6 +13,11 @@ public enum Code implements LogCode {
   SERVER_START_FAILED("server.start_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
   CONFIG_INVALID("config.invalid", Level.ERROR, EnumSet.of(CONFIG_REASON), EnumSet.of(CONFIG_KEY)),
   WEB_UI_MISSING("web_ui.missing", Level.WARN, EnumSet.noneOf(Field.class)),
+  BOOK_CREATED("book.created", Level.INFO, EnumSet.noneOf(Field.class)),
+  BOOK_OPENED("book.opened", Level.INFO, EnumSet.noneOf(Field.class)),
+  BOOK_MIGRATED("book.migrated", Level.INFO, EnumSet.of(MIGRATIONS)),
+  BOOK_CLOSED("book.closed", Level.INFO, EnumSet.noneOf(Field.class)),
+  BOOK_FAILED("book.failed", Level.ERROR, EnumSet.of(BOOK_REASON, EXCEPTION)),
   REQUEST_FAILED(
       "request.failed", Level.ERROR, EnumSet.of(STATUS, ERROR_CODE), EnumSet.of(EXCEPTION));
 

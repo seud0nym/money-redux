@@ -1,0 +1,139 @@
+package io.github.seud0nym.moneyredux.server.book;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.log.Code;
+import io.github.seud0nym.moneyredux.server.log.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.concurrent.atomic.AtomicBoolean;
+import javax.sql.DataSource;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.output.MigrateResult;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
+
+/**
+ * One set of books: a SQLite file, migrated to the schema this build expects. The API layer opens
+ * or creates one and closes it on shutdown; everything else reads and writes through {@link
+ * #dsl()}.
+ *
+ * <p>Failures are {@link BookException}s with a reason only: library messages can echo file names
+ * or values, so they are never read or logged (docs/privacy-and-logging.md).
+ */
+public final class Book implements AutoCloseable {
+
+  static final String MIGRATIONS = "classpath:db/migration";
+
+  private final DataSource dataSource;
+  private final DSLContext dsl;
+  private final AtomicBoolean closed = new AtomicBoolean();
+  private final Log log;
+
+  private Book(DataSource dataSource, Log log) {
+    this.dataSource = dataSource;
+    this.dsl = DSL.using(dataSource, SQLDialect.SQLITE);
+    this.log = log;
+  }
+
+  /**
+   * Creates a new book. The file must not exist.
+   *
+   * @throws BookException {@code ALREADY_EXISTS}, {@code OPEN_FAILED} or {@code MIGRATION_FAILED}
+   */
+  public static Book create(Path file, Log log) {
+    if (Files.exists(file)) {
+      throw fail(log, new BookException(BookException.Reason.ALREADY_EXISTS, null));
+    }
+    Book book = connect(file, log);
+    book.migrate();
+    log.event(Code.BOOK_CREATED).emit();
+    return book;
+  }
+
+  /**
+   * Opens an existing book and brings it up to the current schema. Never creates a file.
+   *
+   * @throws BookException {@code NOT_FOUND}, {@code NOT_A_BOOK}, {@code OPEN_FAILED} or {@code
+   *     MIGRATION_FAILED}
+   */
+  public static Book open(Path file, Log log) {
+    if (!Files.isRegularFile(file)) {
+      throw fail(log, new BookException(BookException.Reason.NOT_FOUND, null));
+    }
+    // Look before touching: the real connection switches the file to WAL, which writes to it.
+    if (!hasMigrationHistory(file, log)) {
+      throw fail(log, new BookException(BookException.Reason.NOT_A_BOOK, null));
+    }
+    Book book = connect(file, log);
+    book.migrate();
+    log.event(Code.BOOK_OPENED).emit();
+    return book;
+  }
+
+  /** The jOOQ entry point. Each statement takes a connection from the data source. */
+  public DSLContext dsl() {
+    return dsl;
+  }
+
+  /** A new connection with the book's settings; the caller closes it. */
+  public Connection connection() throws SQLException {
+    return dataSource.getConnection();
+  }
+
+  @Override
+  public void close() {
+    if (closed.compareAndSet(false, true)) {
+      // The data source opens a connection per use and keeps none, so nothing is held open here.
+      log.event(Code.BOOK_CLOSED).emit();
+    }
+  }
+
+  private static Book connect(Path file, Log log) {
+    Book book = new Book(ConnectionFactory.forFile(file), log);
+    // Opening one connection now makes an unusable file fail here, as OPEN_FAILED, not later.
+    try (Connection c = book.dataSource.getConnection();
+        Statement st = c.createStatement()) {
+      st.execute("select 1 from sqlite_master limit 1");
+    } catch (SQLException e) {
+      throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
+    }
+    return book;
+  }
+
+  private static boolean hasMigrationHistory(Path file, Log log) {
+    try {
+      Object count =
+          DSL.using(ConnectionFactory.readOnlyForFile(file), SQLDialect.SQLITE)
+              .fetchValue(
+                  "select count(*) from sqlite_master where type = 'table'"
+                      + " and name = 'flyway_schema_history'");
+      return count instanceof Number n && n.intValue() > 0;
+    } catch (RuntimeException e) {
+      throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
+    }
+  }
+
+  private void migrate() {
+    try {
+      MigrateResult result =
+          Flyway.configure()
+              .dataSource(dataSource)
+              .locations(MIGRATIONS)
+              .validateOnMigrate(true)
+              .load()
+              .migrate();
+      log.event(Code.BOOK_MIGRATED).with(Field.MIGRATIONS, result.migrationsExecuted).emit();
+    } catch (RuntimeException e) {
+      throw fail(log, new BookException(BookException.Reason.MIGRATION_FAILED, e));
+    }
+  }
+
+  private static BookException fail(Log log, BookException e) {
+    log.event(Code.BOOK_FAILED).with(Field.BOOK_REASON, e.reason()).with(Field.EXCEPTION, e).emit();
+    return e;
+  }
+}

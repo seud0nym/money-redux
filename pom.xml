@@ -47,6 +47,13 @@
     <javalin.version>7.3.0</javalin.version>
     <slf4j.version>2.0.17</slf4j.version>
     <sqlite-jdbc.version>3.54.1.0</sqlite-jdbc.version>
+    <!-- The server's JDBC driver. The sqlite-crypt profile (server/pom.xml) swaps in sqlite-jdbc-crypt. -->
+    <sqlite.driver.groupId>org.xerial</sqlite.driver.groupId>
+    <sqlite.driver.artifactId>sqlite-jdbc</sqlite.driver.artifactId>
+    <sqlite.driver.version>${sqlite-jdbc.version}</sqlite.driver.version>
+    <sqlite-jdbc-crypt.version>3.53.4.0</sqlite-jdbc-crypt.version>
+    <flyway.version>13.13.0</flyway.version>
+    <jooq.version>3.21.10</jooq.version>
     <junit.version>5.11.4</junit.version>
     <spotless.version>2.44.5</spotless.version>
     <google-java-format.version>1.28.0</google-java-format.version>
@@ -88,6 +95,21 @@
         <groupId>org.xerial</groupId>
         <artifactId>sqlite-jdbc</artifactId>
         <version>${sqlite-jdbc.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.flywaydb</groupId>
+        <artifactId>flyway-core</artifactId>
+        <version>${flyway.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.flywaydb</groupId>
+        <artifactId>flyway-database-nc-sqlite</artifactId>
+        <version>${flyway.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.jooq</groupId>
+        <artifactId>jooq</artifactId>
+        <version>${jooq.version}</version>
       </dependency>
       <dependency>
         <groupId>io.github.seud0nym.moneyredux</groupId>

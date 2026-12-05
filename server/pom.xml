@@ -29,6 +29,23 @@
       <groupId>io.javalin.community.openapi</groupId>
       <artifactId>javalin-openapi-plugin</artifactId>
     </dependency>
+    <dependency>
+      <groupId>${sqlite.driver.groupId}</groupId>
+      <artifactId>${sqlite.driver.artifactId}</artifactId>
+      <version>${sqlite.driver.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-database-nc-sqlite</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.jooq</groupId>
+      <artifactId>jooq</artifactId>
+    </dependency>
     <!-- Javalin logs through SLF4J, and library messages can echo values: discard them. -->
     <dependency>
       <groupId>org.slf4j</groupId>
@@ -39,6 +56,23 @@
       <artifactId>junit-jupiter</artifactId>
     </dependency>
   </dependencies>
+
+  <properties>
+    <migrations.dir>${project.basedir}/src/main/resources/db/migration</migrations.dir>
+    <scratch.db>${project.build.directory}/codegen/scratch.db</scratch.db>
+  </properties>
+
+  <profiles>
+    <!-- CI job "sqlite-crypt" (design question 18): the same build and tests on sqlite-jdbc-crypt. -->
+    <profile>
+      <id>sqlite-crypt</id>
+      <properties>
+        <sqlite.driver.groupId>io.github.willena</sqlite.driver.groupId>
+        <sqlite.driver.artifactId>sqlite-jdbc</sqlite.driver.artifactId>
+        <sqlite.driver.version>${sqlite-jdbc-crypt.version}</sqlite.driver.version>
+      </properties>
+    </profile>
+  </profiles>
 
   <build>
     <plugins>
@@ -59,6 +93,103 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
+      </plugin>
+      <!--
+        jOOQ classes are generated, never committed: the migrations are applied to a scratch SQLite file under
+        target/, then jOOQ reads that file's structure. The scratch file is rebuilt on every build.
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <version>3.1.0</version>
+        <executions>
+          <execution>
+            <id>reset-scratch-db</id>
+            <phase>generate-sources</phase>
+            <goals>
+              <goal>run</goal>
+            </goals>
+            <configuration>
+              <target>
+                <delete dir="${project.build.directory}/codegen"/>
+                <mkdir dir="${project.build.directory}/codegen"/>
+              </target>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.flywaydb</groupId>
+        <artifactId>flyway-maven-plugin</artifactId>
+        <version>${flyway.version}</version>
+        <dependencies>
+          <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-nc-sqlite</artifactId>
+            <version>${flyway.version}</version>
+          </dependency>
+          <dependency>
+            <groupId>${sqlite.driver.groupId}</groupId>
+            <artifactId>${sqlite.driver.artifactId}</artifactId>
+            <version>${sqlite.driver.version}</version>
+          </dependency>
+        </dependencies>
+        <configuration>
+          <url>jdbc:sqlite:${scratch.db}</url>
+          <locations>
+            <location>filesystem:${migrations.dir}</location>
+          </locations>
+        </configuration>
+        <executions>
+          <execution>
+            <id>scratch-db</id>
+            <phase>generate-sources</phase>
+            <goals>
+              <goal>migrate</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.jooq</groupId>
+        <artifactId>jooq-codegen-maven</artifactId>
+        <version>${jooq.version}</version>
+        <dependencies>
+          <dependency>
+            <groupId>${sqlite.driver.groupId}</groupId>
+            <artifactId>${sqlite.driver.artifactId}</artifactId>
+            <version>${sqlite.driver.version}</version>
+          </dependency>
+        </dependencies>
+        <executions>
+          <execution>
+            <id>generate</id>
+            <phase>generate-sources</phase>
+            <goals>
+              <goal>generate</goal>
+            </goals>
+            <configuration>
+              <jdbc>
+                <driver>org.sqlite.JDBC</driver>
+                <url>jdbc:sqlite:${scratch.db}</url>
+              </jdbc>
+              <generator>
+                <database>
+                  <name>org.jooq.meta.sqlite.SQLiteDatabase</name>
+                  <excludes>flyway_schema_history | sqlite_.*</excludes>
+                </database>
+                <generate>
+                  <deprecated>false</deprecated>
+                  <javaTimeTypes>true</javaTimeTypes>
+                </generate>
+                <target>
+                  <packageName>io.github.seud0nym.moneyredux.server.db</packageName>
+                  <directory>${project.build.directory}/generated-sources/jooq</directory>
+                </target>
+              </generator>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>
