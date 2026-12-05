@@ -5,10 +5,13 @@ argument-hint: "[number of sessions, default 3]"
 
 Plan the next round of parallel sessions. Read-only: do not change issues, branches or files.
 
-1. Gather:
-   - `gh issue list --state open --limit 100 --json number,title,labels,body`
-   - `gh pr list --state open --json number,title,headRefName,body`
-   - `gh pr list --state merged --limit 20 --json number,title,mergedAt,body`
+1. Gather, with the REST API (GraphQL, which `gh issue list` and `gh pr list` use, is unavailable in cloud
+   sessions):
+   - open issues: `gh api --paginate "repos/{owner}/{repo}/issues?state=open&per_page=100" --jq '.[] | select(.pull_request | not) | {number, title, labels: [.labels[].name], body}'`
+   - open PRs: `gh api --paginate "repos/{owner}/{repo}/pulls?state=open&per_page=100" --jq '.[] | {number, title, head: .head.ref, body}'`
+   - merged PRs: `gh api --paginate "search/issues?q=repo:{owner}/{repo}+is:pr+is:merged&per_page=100" --jq '.items[] | {number, title, closed_at, body}'`;
+     use the 20 with the latest `closed_at` (a merged PR's merge time).
+   - a blocker missing from the open list is closed; check one with `gh api repos/{owner}/{repo}/issues/<n> --jq .state`.
 2. An issue is **ready** when every issue in its "Blocked by" section is closed, no open PR already closes it, and it
    does not have the `deferred` label. Never offer a `deferred` issue, and leave it out of the "left out" line too.
 3. Choose as many ready issues as the number of sessions given ("$ARGUMENTS"; 3 if empty) that can run at the same time without touching the same files. Never
