@@ -133,6 +133,18 @@ class BookTest {
   }
 
   @Test
+  void aMigrationFailureAfterTheClaimRemovesTheFileAndAllowsARetry() {
+    BookException e =
+        assertThrows(BookException.class, () -> Book.create(file, log, "classpath:db-broken"));
+    assertEquals(BookException.Reason.MIGRATION_FAILED, e.reason());
+    assertFalse(Files.exists(file), "the claimed file is removed");
+    assertFalse(Files.exists(file.resolveSibling(file.getFileName() + "-wal")));
+    try (Book book = Book.create(file, log)) {
+      assertTrue(Files.isRegularFile(file), "a retry succeeds");
+    }
+  }
+
+  @Test
   void closeIsIdempotent() {
     Book book = Book.create(file, log);
     book.close();

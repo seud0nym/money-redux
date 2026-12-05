@@ -47,6 +47,11 @@ public final class Book implements AutoCloseable {
    * @throws BookException {@code ALREADY_EXISTS}, {@code OPEN_FAILED} or {@code MIGRATION_FAILED}
    */
   public static Book create(Path file, Log log) {
+    return create(file, log, MIGRATIONS);
+  }
+
+  /** For tests: create with migrations from another classpath location. */
+  static Book create(Path file, Log log, String migrations) {
     requireUsable(file, log);
     try {
       // Atomic: only one caller can claim the path.
@@ -58,7 +63,7 @@ public final class Book implements AutoCloseable {
     }
     try {
       Book book = connect(file, true, log);
-      book.migrate();
+      book.migrate(migrations);
       log.event(Code.BOOK_CREATED).emit();
       return book;
     } catch (BookException e) {
@@ -85,7 +90,7 @@ public final class Book implements AutoCloseable {
       throw fail(log, new BookException(BookException.Reason.NOT_A_BOOK, null));
     }
     Book book = connect(file, false, log);
-    book.migrate();
+    book.migrate(MIGRATIONS);
     log.event(Code.BOOK_OPENED).emit();
     return book;
   }
@@ -140,12 +145,12 @@ public final class Book implements AutoCloseable {
     }
   }
 
-  private void migrate() {
+  private void migrate(String migrations) {
     try {
       MigrateResult result =
           Flyway.configure()
               .dataSource(dataSource)
-              .locations(MIGRATIONS)
+              .locations(migrations)
               .validateOnMigrate(true)
               .load()
               .migrate();
@@ -162,7 +167,8 @@ public final class Book implements AutoCloseable {
   }
 
   private static void removeQuietly(Path file) {
-    for (String suffix : new String[] {"", "-wal", "-shm", "-journal"}) {
+    // Sidecars first, the main file last, so the path stays claimed until cleanup is done.
+    for (String suffix : new String[] {"-wal", "-shm", "-journal", ""}) {
       try {
         Files.deleteIfExists(file.resolveSibling(file.getFileName() + suffix));
       } catch (IOException | RuntimeException e) {
