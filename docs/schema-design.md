@@ -35,6 +35,26 @@ data · 8 later features · 9 open questions.
 "Std" in a table below means the four standard columns: `id`, `uid`, `created_at_ms`, `updated_at_ms`. Link
 tables without their own `id` carry `updated_at_ms` only and sync with their parent row.
 
+How V1 (`V1__core.sql`, issue #22) implements these:
+
+- `uid` has a `CHECK` that it is a lowercase UUIDv7 string. `created_at_ms` and `updated_at_ms` are `NOT NULL DEFAULT 0`;
+  an `AFTER INSERT` trigger sets both to the statement's time when either was left at 0 (an insert that supplies both,
+  as sync or a restore will, keeps them), and an `AFTER UPDATE` trigger moves `updated_at_ms` to `max(now, old + 1)`
+  unless the `UPDATE` set it itself. The trigger's own update does not fire it again.
+- Indexes beyond those listed below, on foreign keys whose parent can be deleted or is looked up:
+  `exchange_rate (to_code)`, `account (account_group_id)`, `(institution_id)`, `(currency_code)`,
+  `txn (import_run_id)`, `statement (adjustment_txn_id)`, `classification_value (parent_id)`; the classification
+  link tables' value index is `(value_id, classification_id)`, matching their composite key.
+- `deleted_row.row_key` is the `uid`; for `currency` the code; for `user_setting` `["<user uid>"]`; for the
+  classification link tables `["<txn or split uid>","<classification uid>"]`. A link row deleted by `CASCADE` with its
+  parent leaves no tombstone of its own: the parent's covers it (its `uid` is already gone when the child's trigger runs).
+- A foreign key may not name a table a later migration makes: SQLite refuses every write to the child table until it
+  exists. So `account.loyalty_program_id`, `txn.schedule_id`, `txn.schedule_occurrence_on` and
+  `txn_split.investment_txn_id` are added by V2 and V3 with `ALTER TABLE ADD COLUMN`, each with its `REFERENCES` and
+  column `CHECK` (for `investment_txn_id`: null unless `category_id` and `transfer_split_id` are; for
+  `schedule_id`: set ⇒ `schedule_occurrence_on` set, one way only, so `ON DELETE SET NULL` still works) and a unique
+  index where the table below says `UNIQUE`.
+
 Enums used in several tables:
 
 | Enum | Values |
@@ -292,7 +312,7 @@ Standalone mode has one row.
 |---|---|---|---|
 | `user_id` | INTEGER PK, FK `app_user` CASCADE | no | |
 | `locale` | TEXT | no | BCP 47, e.g. `en-AU` |
-| `fy_start_month`, `fy_start_day` | INTEGER | no | financial-year start, e.g. 7 and 1 |
+| `fy_start_month`, `fy_start_day` | INTEGER | no | financial-year start, e.g. 7 and 1; the day must exist in that month of a non-leap year |
 | `first_day_of_week` | INTEGER | no | 1 = Monday … 7 = Sunday (ISO) |
 | `updated_at_ms` | INTEGER | no | |
 
@@ -334,7 +354,7 @@ One row per import (Money, later QIF/OFX). Lets the user see and undo what an im
 | `source` | TEXT enum | no | `mny`, `qif`, `ofx`, `csv`, `download` (all listed now; only `mny` used in v1) |
 | `source_version` | TEXT | yes | e.g. staging `schema_version` and `extractor_version` |
 | `started_at_ms`, `finished_at_ms` | INTEGER | no / yes | |
-| `status` | TEXT enum | no | `running`, `done`, `failed` |
+| `status` | TEXT enum | no | `running`, `done`, `failed`; `done` and `failed` need `finished_at_ms` |
 | `counts_json` | TEXT | yes | per-entity counts and counted exclusions; never data values |
 
 #### `deleted_row`
@@ -381,7 +401,7 @@ Download settings (OFX URL, FID) are added with that feature.
 | std | | | |
 | `name` | TEXT UNIQUE NOCASE | no | |
 | `kind` | TEXT enum | no | `bank`, `credit_card`, `cash`, `asset`, `liability`, `loan`, `investment`. Fixed: behaviour depends on it |
-| `account_group_id` | FK `account_group` SET NULL | yes | null: shown under the kind's default group |
+| `account_group_id` | FK `account_group` SET NULL | yes | null: shown under a heading for its kind (an i18n key). The seed file's kind-to-group mapping is used when accounts are created with a new book (`Seed.accountGroups` returns it); the book does not store it |
 | `institution_id` | FK `institution` SET NULL | yes | |
 | `currency_code` | FK `currency` RESTRICT | no | |
 | `opened_on` | TEXT date | no | |
@@ -389,14 +409,14 @@ Download settings (OFX URL, FID) are added with that feature.
 | `related_account_id` | FK `account` SET NULL | yes | an investment account's linked cash account. `CHECK (related_account_id != id)` |
 | `is_value_only` | INTEGER | no | value kept by valuation adjustments (D5), for asset and investment accounts |
 | `is_favourite` | INTEGER | no | |
-| `include_in_forecast` | INTEGER | no | default 1 for bank, cash, credit card |
+| `include_in_forecast` | INTEGER | no | no column default: the data layer sets it from the kind (1 for bank, cash, credit card) |
 | `sort_order` | INTEGER | no | |
 | `account_number_last4` | TEXT | yes | last four characters as the institution shows them; for display and download matching (D11). `CHECK (length(account_number_last4) <= 4)` |
 | `account_number_secret` | BLOB | yes | the full number, only if the user opts in, as a versioned envelope (D11). Never indexed, never logged, never in a query predicate |
 | `credit_limit_cents` | INTEGER | yes | credit card, `>= 0` |
 | `minimum_payment_cents` | INTEGER | yes | credit card, `>= 0` |
 | `payment_due_day` | INTEGER | yes | 1–31 or -1 (last day) |
-| `annual_rate_e6` | INTEGER | yes | informational rate for bank or card accounts. Loans use `loan_rate` |
+| `annual_rate_e6` | INTEGER | yes | informational rate for bank or card accounts; may be negative. Loans use `loan_rate` |
 | `loyalty_program_id` | FK `loyalty_program` SET NULL | yes | the program this card earns into |
 | `notes` | TEXT | yes | |
 | `mny_id` | INTEGER UNIQUE | yes | `hacct` |
@@ -481,7 +501,10 @@ Up to three levels. Income or expense is a column, not a top-level row (D4).
 | `sort_order` | INTEGER | yes | null: alphabetical |
 | `mny_id` | INTEGER UNIQUE | yes | `hcat` |
 
-Unique `(parent_id, name)` (with a partial unique index for `parent_id IS NULL`). Index: `(parent_id)`.
+Unique `(parent_id, name)`, with a partial unique index on `(kind, name) WHERE parent_id IS NULL`: Money keeps
+income and expense under separate roots, so a top-level name may be in both. Index: `(parent_id)`. Triggers refuse a
+row whose depth or kind does not follow its parent, and carry a change of depth or kind down to the descendants
+(clearing `expense_type` when they become income).
 
 #### `classification`
 
@@ -492,7 +515,7 @@ A tagging dimension beside the category (Money's Classification 1 and 2). Any nu
 | std | | | |
 | `name` | TEXT UNIQUE NOCASE | no | |
 | `sort_order` | INTEGER | no | |
-| `mny_slot` | INTEGER | yes | 1 or 2: Money's slot, for import |
+| `mny_slot` | INTEGER UNIQUE | yes | 1 or 2: Money's slot, for import |
 | `mny_id` | INTEGER UNIQUE | yes | `CT.hct` |
 
 #### `classification_value`
@@ -501,7 +524,7 @@ A tagging dimension beside the category (Money's Classification 1 and 2). Any nu
 |---|---|---|---|
 | std | | | |
 | `classification_id` | FK `classification` RESTRICT | no | |
-| `parent_id` | FK `classification_value` RESTRICT | yes | sub-values (open question 14) |
+| `parent_id` | FK `(parent_id, classification_id)` → `classification_value (id, classification_id)` RESTRICT | yes | sub-values (open question 14), in the same classification |
 | `name` | TEXT NOCASE | no | |
 | `is_hidden` | INTEGER | no | |
 | `mny_id` | INTEGER UNIQUE | yes | `hcat` of the value |
@@ -602,10 +625,11 @@ Unique `(account_id, statement_on)`; unique `(account_id) WHERE status = 'open'`
 |---|---|
 | `v_account_balance` | balance per account (sum of non-void `amount_cents`), plus cleared and reconciled balances |
 | `v_register` | rows with running balance per account |
-| `v_split_effective` | each split with its effective category, tax flag, expense type and classifications |
+| `v_split_effective` | each split with its category, transfer flag and effective tax flag and expense type |
+| `v_split_classification` | each split's effective classification values (its own, else the transaction's), one row per classification |
 | `v_holding` | quantity per account and security from `investment_txn` (section 3.5) |
 | `v_holding_price` | each holding with its latest price; the value (quantity x price) is computed in Java, not in the view (see Arithmetic in section 1). Investment account value adds the related cash account's balance, as staging does |
-| `v_chk_*` | must return no rows: split totals; transfer pairs (opposite signs; equal size when the currencies match); every `investment` txn has exactly one `investment_txn` and no other kind has one; investment cash legs (sign matches the activity); statement links; category depth and kind; lot disposals not exceeding their lot |
+| `v_chk_*` | must return no rows: split totals; transfer pairs (opposite signs, or both zero: Money keeps zero transfers; equal size when the currencies match); every `investment` txn has exactly one `investment_txn` and no other kind has one; investment cash legs (sign matches the activity); statement links; category depth and kind; lot disposals not exceeding their lot |
 
 ### 3.5 Investments
 
@@ -1198,7 +1222,7 @@ from Money, plus any `role` categories it lacks.
 | `seed/<locale>/category.csv` | yes | key path (`expense/food/groceries`), name, kind, expense type, tax flag, role |
 | `seed/<locale>/budget_group.csv` | yes | kind, name, sort order |
 
-Path: `server/src/main/resources/seed/`. Locale lookup falls back `en-AU` → `en`. Ships with `en` in v1 (and
+Path: `server/src/main/resources/seed/`. `budget_group.csv` comes with its table (V3). Locale lookup falls back `en-AU` → `en`. Ships with `en` in v1 (and
 `en-AU` if the starter categories differ, e.g. superannuation). Account kinds and investment activities are not
 seeded: they are fixed enums with i18n labels.
 

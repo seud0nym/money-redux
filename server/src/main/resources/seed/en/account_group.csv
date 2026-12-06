@@ -1,0 +1,6 @@
+name,sort_order,kinds
+Bank accounts,10,bank cash
+Credit cards,20,credit_card
+Investments,30,investment
+Assets,40,asset
+Loans and liabilities,50,loan liability

@@ -177,6 +177,26 @@
                 <database>
                   <name>org.jooq.meta.sqlite.SQLiteDatabase</name>
                   <excludes>flyway_schema_history | sqlite_.*</excludes>
+                  <!--
+                    SQLite INTEGER is 64 bits; jOOQ reads it as Java Integer by default, which would overflow cents,
+                    scaled quantities and epoch milliseconds. Every INTEGER column is a Long. A view's computed
+                    columns have no declared type, so they are typed by name: amounts, flags, ids and counts are Long,
+                    and the text ones String.
+                  -->
+                  <forcedTypes>
+                    <forcedType>
+                      <name>BIGINT</name>
+                      <includeTypes>(?i:INT|INTEGER)</includeTypes>
+                    </forcedType>
+                    <forcedType>
+                      <name>BIGINT</name>
+                      <includeExpression>(?i:.*\bv_[a-z_]+\.(.*_cents|is_[a-z_]+|.*_id|split_count))</includeExpression>
+                    </forcedType>
+                    <forcedType>
+                      <name>CLOB</name>
+                      <includeExpression>(?i:.*\bv_[a-z_]+\.(expense_type|problem|kind))</includeExpression>
+                    </forcedType>
+                  </forcedTypes>
                 </database>
                 <generate>
                   <deprecated>false</deprecated>
