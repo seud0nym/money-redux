@@ -35,7 +35,8 @@ logged by class name only and returned as `INTERNAL_ERROR` (500).
 ## Web UI
 
 Files under `/web` on the classpath are served, and any other non-API path returns `/web/index.html` (the
-single-page app's routes). The web build (F5) puts `web/dist` there. Without it the server logs `web_ui.missing`
+single-page app's routes). The Maven build (`server/pom.xml`) builds `../web` and copies `web/dist` there at
+`prepare-package` (`-DskipWeb=true` skips it; see `web/README.md`). Without it the server logs `web_ui.missing`
 and serves only the API.
 
 ## The book file

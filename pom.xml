@@ -33,7 +33,7 @@
     <module>common</module>
     <module>importer/mny</module>
     <module>server</module>
-    <!-- web joins here when the foundation stream creates it. -->
+    <!-- web/ has no pom: server/pom.xml runs its npm build and packages web/dist. -->
   </modules>
 
   <properties>

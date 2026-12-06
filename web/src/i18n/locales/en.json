@@ -1,0 +1,30 @@
+{
+  "app": {
+    "name": "money-redux",
+    "logoAlt": "money-redux logo"
+  },
+  "nav": {
+    "home": "Home",
+    "accounts": "Accounts"
+  },
+  "theme": {
+    "label": "Colour scheme",
+    "auto": "Auto",
+    "light": "Light",
+    "dark": "Dark"
+  },
+  "home": {
+    "title": "Welcome",
+    "intro": "Your books will appear here once they are imported.",
+    "server": "Server status: {{status}} ({{mode}} mode)",
+    "serverUnavailable": "The server cannot be reached."
+  },
+  "accounts": {
+    "title": "Accounts",
+    "empty": "No accounts yet."
+  },
+  "notFound": {
+    "title": "Page not found",
+    "back": "Back to the start"
+  }
+}

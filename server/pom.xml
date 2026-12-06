@@ -60,6 +60,9 @@
   <properties>
     <migrations.dir>${project.basedir}/src/main/resources/db/migration</migrations.dir>
     <scratch.db>${project.build.directory}/codegen/scratch.db</scratch.db>
+    <web.dir>${project.basedir}/../web</web.dir>
+    <!-- -DskipWeb=true builds the server alone, with no Node. -->
+    <skipWeb>false</skipWeb>
   </properties>
 
   <profiles>
@@ -93,6 +96,73 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
+      </plugin>
+      <!--
+        The web UI (../web): needs Node (see web/.nvmrc) and npm on the PATH. Its API types are generated from the
+        OpenAPI description the annotation processor writes to target/classes, so this runs after compile.
+        Lint, type check and tests run in process-classes; the production build is copied into the jar's /web.
+      -->
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.5.0</version>
+        <configuration>
+          <executable>npm</executable>
+          <workingDirectory>${web.dir}</workingDirectory>
+          <skip>${skipWeb}</skip>
+        </configuration>
+        <executions>
+          <execution>
+            <id>web-install</id>
+            <phase>process-classes</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration>
+              <arguments><argument>ci</argument></arguments>
+            </configuration>
+          </execution>
+          <execution>
+            <id>web-check</id>
+            <phase>process-classes</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration>
+              <arguments>
+                <argument>run</argument>
+                <argument>check</argument>
+              </arguments>
+            </configuration>
+          </execution>
+          <execution>
+            <id>web-build</id>
+            <phase>prepare-package</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration>
+              <arguments>
+                <argument>run</argument>
+                <argument>build</argument>
+              </arguments>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-resources-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>package-web</id>
+            <phase>prepare-package</phase>
+            <goals><goal>copy-resources</goal></goals>
+            <configuration>
+              <skip>${skipWeb}</skip>
+              <outputDirectory>${project.build.outputDirectory}/web</outputDirectory>
+              <resources>
+                <resource>
+                  <directory>${web.dir}/dist</directory>
+                </resource>
+              </resources>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <!--
         jOOQ classes are generated, never committed: the migrations are applied to a scratch SQLite file under

@@ -35,6 +35,15 @@ jobs:
         with:
           python-version: '3.12'
 
+      # The Maven build runs the web build: npm ci, then Prettier, ESLint, the type check and Vitest (npm run
+      # check), then vite build into the server jar.
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
       - name: Staging schema tests
         run: |
           for t in importer/mny/schema/tests/test_schema*.py; do
@@ -65,5 +74,5 @@ jobs:
           java-version: '25'
           cache: maven
 
-      - name: Build and test the server on sqlite-jdbc-crypt
-        run: mvn -B -ntp verify -pl server -am -Psqlite-crypt
+      - name: Build and test the server on sqlite-jdbc-crypt (the web build is covered by the main job)
+        run: mvn -B -ntp verify -pl server -am -Psqlite-crypt -DskipWeb=true

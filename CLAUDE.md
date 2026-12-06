@@ -55,7 +55,7 @@ non-negotiable.
 | `common/` | Shared Java module: the privacy-safe typed logging API (`Log`, `Ident`, `Exceptions`, `LogCode`, `LogField`); every module logs through it |
 | `importer/mny/` | Microsoft Money importer (Java, Jackcess): raw archive and target-neutral staging database. `README.md`, `docs/money-notes.md` (verified Money facts), `docs/staging-schema.md` (output contract), `schema/` (staging SQL and tests) |
 | `server/` | Java, Javalin, jOOQ, Flyway: the app server and JSON API (not started) |
-| `web/` | React, TypeScript, Vite, Mantine: the UI, served by the server (not started) |
+| `web/` | React, TypeScript, Vite, Mantine, react-i18next: the UI, built by `server/pom.xml` into the server jar. `README.md` |
 | `docs/` | `architecture.md` (decisions), `privacy-and-logging.md` (logging rules) |
 | `.claude/` | Shared Claude Code settings, hooks, agents and commands |
 
@@ -63,11 +63,13 @@ Further importers (other apps, QIF, OFX) go beside `mny` under `importer/`.
 
 ## Commands
 
-Requires JDK 25 and Maven 3.9 or later (and Python 3 for the schema tests and the Claude Code hooks).
+Requires JDK 25, Maven 3.9 or later, Node (version in `web/.nvmrc`) with npm, and Python 3 for the schema tests and the Claude Code hooks.
 
 ```
 mvn -B verify                                     # build and test everything
 mvn -B verify -pl importer/mny -am                # one module
+mvn -B verify -DskipWeb=true                      # no Node: skips the web build
+(cd web && npm run check)                         # web lint, type check and tests (build the server first)
 mvn spotless:apply                                # format Java (google-java-format); CI runs spotless:check
 for t in importer/mny/schema/tests/test_schema*.py; do python3 -I "$t"; done   # staging schema tests, 30/30
 python3 -I .claude/hooks/test_hooks.py            # privacy hook self-test
@@ -98,5 +100,5 @@ Importer: `java -jar importer/mny/target/importer-mny.jar extract --money <file.
 
 Repo set up; the Money importer is moved in from the earlier `money-bridge` work and verified against a real
 26-year Money file and synthetic samples. The app schema design is confirmed
-(`docs/schema-design.md`). Next: the foundation (server and web skeletons, Flyway and jOOQ, CI for the web build),
-then migrations from the design.
+(`docs/schema-design.md`). Foundation: the server skeleton, Flyway, jOOQ and the web skeleton (with its CI build) are in. Next: migrations from
+the design.

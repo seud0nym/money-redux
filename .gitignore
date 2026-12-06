@@ -41,6 +41,7 @@ replay_pid*
 # ---------------------------------------------------------------------------------------------
 node_modules/
 web/dist/
+web/src/api/schema.d.ts
 *.tsbuildinfo
 .vite/
 
