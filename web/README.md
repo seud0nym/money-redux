@@ -1,7 +1,33 @@
 # web
 
-The UI: React, TypeScript, Vite, Mantine, react-i18next. A single-page app, installable as a PWA, served by the
-server in both standalone and server mode. TypeScript API types are generated from the server's OpenAPI
-description.
+The UI: React, TypeScript, Vite, Mantine, react-i18next, TanStack Query and Router (`react-router-dom`). A
+single-page app served by the server in both standalone and server mode. (PWA install comes later.)
 
-Not started. Created by the foundation work, which also adds it to CI.
+Node: the version in `.nvmrc`; package manager: npm.
+
+## Build
+
+The Maven build runs it (`mvn -B verify`; `-Dweb.skip=true` skips it): after the server compiles, `npm ci`,
+`npm run build` (generate API types, type check, bundle), `npm run lint` and `npm test`, then copies `dist/` to `/web`
+on the server's classpath.
+
+| Script | What |
+|---|---|
+| `npm run generate:api` | Writes `src/api/schema.d.ts` (not committed) from the server's OpenAPI description: by default `server/target/classes/openapi-plugin/openapi-default.json`, written by the server's Java compile; or set `OPENAPI_JSON` to a file or the URL of a running server's `/api/openapi.json` |
+| `npm run build` | Generate, type check, `vite build` |
+| `npm run dev` | Vite dev server; `/api` is proxied to `MONEYREDUX_DEV_API` (default `http://127.0.0.1:8080`) |
+| `npm run lint` | ESLint and Prettier check (`npm run format` fixes formatting) |
+| `npm test` | Vitest and Testing Library |
+
+Run `mvn -B compile -pl server -am` once (or point `OPENAPI_JSON` at a running server) before the first `npm run build`.
+
+## Conventions
+
+- **No hard-coded text.** UI text is `t('key')` from `src/i18n/en.json`. ESLint fails on JSX text and on text attributes
+  (`aria-label`, `alt`, `title`, `placeholder`, `label`, `description`) written as literals.
+- **Pseudo-locale.** Open the app with `?lng=pseudo` to see every catalogue string accented and padded
+  (`[Wélcömé ~~]`); anything shown plain is hard-coded or missing from the catalogue.
+- **API.** Call the server through `src/api/client.ts` (typed from the generated schema) inside TanStack Query hooks.
+  Change the server first; the types follow from the build.
+- **Brand.** The logo and favicon are read from `docs/brand/` through the `@brand` alias; nothing is copied.
+- **Money.** Never floating point; format with `Intl` by user locale and currency.

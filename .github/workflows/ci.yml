@@ -30,6 +30,13 @@ jobs:
           java-version: '25'
           cache: maven
 
+      - name: Set up Node (version from web/.nvmrc)
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -44,6 +51,7 @@ jobs:
       - name: Java format (Spotless)
         run: mvn -B -ntp spotless:check
 
+      # Also runs the web build: generated API types, type check, bundle, ESLint, Prettier check and Vitest.
       - name: Build and test
         run: mvn -B -ntp verify
 
@@ -64,6 +72,13 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+
+      - name: Set up Node (version from web/.nvmrc)
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
 
       - name: Build and test the server on sqlite-jdbc-crypt
         run: mvn -B -ntp verify -pl server -am -Psqlite-crypt
