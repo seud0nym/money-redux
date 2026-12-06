@@ -28,7 +28,7 @@ function ThemeToggle() {
         aria-label={t('theme.toggle')}
         onClick={() => setColorScheme(scheme === 'dark' ? 'light' : 'dark')}
       >
-        <span aria-hidden="true">{scheme === 'dark' ? '☀' : '☾'}</span>
+        <span aria-hidden="true">{icon}</span>
       </ActionIcon>
     </Tooltip>
   )
