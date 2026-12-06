@@ -11,13 +11,13 @@ The Maven build runs it (`mvn -B verify`; `-Dweb.skip=true` skips it): after the
 `npm run build` (generate API types, type check, bundle), `npm run lint` and `npm test`, then copies `dist/` to `/web`
 on the server's classpath.
 
-| Script | What |
-|---|---|
+| Script                 | What                                                                                                                                                                                                                                                                                   |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `npm run generate:api` | Writes `src/api/schema.d.ts` (not committed) from the server's OpenAPI description: by default `server/target/classes/openapi-plugin/openapi-default.json`, written by the server's Java compile; or set `OPENAPI_JSON` to a file or the URL of a running server's `/api/openapi.json` |
-| `npm run build` | Generate, type check, `vite build` |
-| `npm run dev` | Vite dev server; `/api` is proxied to `MONEYREDUX_DEV_API` (default `http://127.0.0.1:8080`) |
-| `npm run lint` | ESLint and Prettier check (`npm run format` fixes formatting) |
-| `npm test` | Vitest and Testing Library |
+| `npm run build`        | Generate, type check, `vite build`                                                                                                                                                                                                                                                     |
+| `npm run dev`          | Vite dev server; `/api` is proxied to `MONEYREDUX_DEV_API` (default `http://127.0.0.1:8080`)                                                                                                                                                                                           |
+| `npm run lint`         | ESLint and Prettier check (`npm run format` fixes formatting)                                                                                                                                                                                                                          |
+| `npm test`             | Vitest and Testing Library                                                                                                                                                                                                                                                             |
 
 Run `mvn -B compile -pl server -am` once (or point `OPENAPI_JSON` at a running server) before the first `npm run build`.
 
