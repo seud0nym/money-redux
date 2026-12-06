@@ -24,6 +24,15 @@ export default tseslint.config(
           message: 'Hard-coded text: use t() with a key from src/i18n/en.json.',
         },
         {
+          selector: 'JSXElement > JSXExpressionContainer > :matches(Literal, TemplateLiteral)',
+          message: 'Hard-coded text: use t() with a key from src/i18n/en.json.',
+        },
+        {
+          selector:
+            'JSXAttribute[name.name=/^(aria-label|alt|title|placeholder|label|description)$/] > JSXExpressionContainer > :matches(Literal, TemplateLiteral)',
+          message: 'Hard-coded text: use t() with a key from src/i18n/en.json.',
+        },
+        {
           selector:
             'JSXAttribute[name.name=/^(aria-label|alt|title|placeholder|label|description)$/] > Literal',
           message: 'Hard-coded text: use t() with a key from src/i18n/en.json.',

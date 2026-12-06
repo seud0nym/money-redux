@@ -9,8 +9,8 @@
   "scripts": {
     "dev": "vite",
     "generate:api": "node scripts/generate-api.mjs",
-    "build": "npm run generate:api && tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build",
+    "typecheck": "npm run generate:api && tsc --noEmit",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "test": "vitest run"
