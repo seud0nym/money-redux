@@ -9,7 +9,7 @@ export default defineConfig({
   plugins: [react()],
   resolve: { alias: { '@brand': brand } },
   server: {
-    fs: { allow: ['..'] },
+    fs: { allow: ['.', brand] },
     // The API is served by the app server; run it and point this at its port when using `npm run dev`.
     proxy: { '/api': process.env.MONEYREDUX_DEV_API ?? 'http://127.0.0.1:8080' },
   },
