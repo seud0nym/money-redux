@@ -13,8 +13,8 @@ Rules:
 
 | File | Contents | Known values |
 |---|---|---|
-| sample.mny | Fairly complete collection of budget accounts, and investments, with hand generated transactions (all made up) | See associated .csv files |
-| passworded.mny | Copy of sample.mny but password protected | Password: money-redux |
+| sample.mny | Fairly complete collection of budget accounts, and investments, with hand generated transactions (all made up). Covers bank, cash, credit card (paid in full and not), asset, liability, seven loans (annual, quarterly, four-monthly, monthly, twice-monthly, fortnightly and weekly payments), a mortgage with redraw, investment accounts with linked cash accounts, and 15 scheduled bills of every frequency | Current balances of all accounts, the value and holdings of the four investment accounts, and the scheduled bills: see the associated .csv files. `SyntheticSampleTest` asserts them |
+| passworded.mny | Copy of sample.mny but password protected | Password: money-redux. `SyntheticSampleTest` extracts it with `MONEY_PASSWORD` and expects the same values as sample.mny |
 
 ## CSV files
 
@@ -28,3 +28,11 @@ Report files exported from **sample.mny**:
 | sample-investments.csv | Investment accounts with associated securities (Quantity, Latest Price, Cost Basis, etc.) |
 | sample-investment_transactions.csv | Investment transactions that contribute to the totals in sample-investments.csv |
 | sample-scheduled_bills.csv | Scheduled bills |
+
+## End-to-end test
+
+`SyntheticSampleTest` (in `importer/mny/src/test/java`) runs `extract` on **sample.mny** and on **passworded.mny** and
+checks, against the CSV reports above: cash balance of every non-investment account (including the investment cash
+accounts), the value of each investment account, every holding's quantity, the 15 scheduled bills (next due date,
+frequency, interval, amount), and that every loan account has loan terms. The expected values are written into the
+test; change them only when the sample is re-exported, and update the CSV files at the same time.
