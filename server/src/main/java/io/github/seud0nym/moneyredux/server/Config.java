@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.EnumMap;
 import java.util.Locale;
 import java.util.Map;
@@ -16,8 +17,15 @@ import java.util.Set;
  * {@code MONEYREDUX_*} environment variables, {@code money-redux.properties}, defaults.
  *
  * @param port 0 means a random free port (the standalone default)
+ * @param shutdownGrace standalone: how long the server waits after the last window closes before it
+ *     shuts down, {@value #MIN_GRACE_SECONDS} to {@value #MAX_GRACE_SECONDS} seconds
  */
-public record Config(Mode mode, String host, int port, Path dataDir, Path logDir) {
+public record Config(
+    Mode mode, String host, int port, Path dataDir, Path logDir, Duration shutdownGrace) {
+
+  static final int MIN_GRACE_SECONDS = 10;
+  static final int MAX_GRACE_SECONDS = 30;
+  static final int DEFAULT_GRACE_SECONDS = 15;
 
   static final String PROPERTIES_FILE = "money-redux.properties";
   private static final Set<String> LOOPBACK_HOSTS =
@@ -69,7 +77,9 @@ public record Config(Mode mode, String host, int port, Path dataDir, Path logDir
     }
     String logs = pick(ConfigKey.LOG_DIR, flags, fromEnv, props);
     Path logDir = logs == null ? dataDir.resolve("logs") : path(logs, ConfigKey.LOG_DIR);
-    return new Config(mode, host.strip(), port, dataDir, logDir);
+    String graceText = pick(ConfigKey.SHUTDOWN_GRACE, flags, fromEnv, props);
+    int grace = graceText == null ? DEFAULT_GRACE_SECONDS : parseGrace(graceText);
+    return new Config(mode, host.strip(), port, dataDir, logDir, Duration.ofSeconds(grace));
   }
 
   private static Map<ConfigKey, String> parseFlags(String[] args) throws ConfigException {
@@ -151,6 +161,18 @@ public record Config(Mode mode, String host, int port, Path dataDir, Path logDir
       // Fall through: report the setting, never the value.
     }
     throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.PORT);
+  }
+
+  private static int parseGrace(String text) throws ConfigException {
+    try {
+      int seconds = Integer.parseInt(text.strip());
+      if (seconds >= MIN_GRACE_SECONDS && seconds <= MAX_GRACE_SECONDS) {
+        return seconds;
+      }
+    } catch (NumberFormatException e) {
+      // Fall through: report the setting, never the value.
+    }
+    throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.SHUTDOWN_GRACE);
   }
 
   private static Path path(String text, ConfigKey key) throws ConfigException {

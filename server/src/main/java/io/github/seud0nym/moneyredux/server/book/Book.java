@@ -106,9 +106,19 @@ public final class Book implements AutoCloseable {
   }
 
   /**
-   * Logs the close. The data source opens a connection per use and holds none, so there is nothing
-   * to release; callers must stop using the book (and any {@link DSLContext} taken from it) before
-   * closing.
+   * Copies the write-ahead log into the main file and truncates it ({@code PRAGMA
+   * wal_checkpoint(TRUNCATE)}), so the file is complete on its own. STUB.
+   *
+   * @throws BookException {@code CHECKPOINT_FAILED}
+   */
+  public void checkpoint() {
+    throw new UnsupportedOperationException("stub");
+  }
+
+  /**
+   * Checkpoints (see {@link #checkpoint()}), then logs the close. The data source opens a
+   * connection per use and holds none, so there is nothing to release; callers must stop using the
+   * book (and any {@link DSLContext} taken from it) before closing.
    */
   @Override
   public void close() {

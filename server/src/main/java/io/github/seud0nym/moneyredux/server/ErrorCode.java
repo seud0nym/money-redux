@@ -6,6 +6,12 @@ package io.github.seud0nym.moneyredux.server;
  */
 public enum ErrorCode {
   BAD_REQUEST,
+  /** Standalone: the request did not carry this launch's token cookie. */
+  UNAUTHORIZED,
+  /** Standalone: the {@code Host} header is not this server's loopback address and port. */
+  HOST_NOT_ALLOWED,
+  /** Standalone: the launch code is unknown, already used or expired. */
+  LAUNCH_CODE_INVALID,
   NOT_FOUND,
   INTERNAL_ERROR
 }
