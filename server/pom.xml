@@ -166,6 +166,19 @@
         <artifactId>maven-antrun-plugin</artifactId>
         <version>3.1.0</version>
         <executions>
+          <!-- Never serve a stale web UI: the copy from web/dist (process-classes) starts from an empty folder. -->
+          <execution>
+            <id>clean-web</id>
+            <phase>process-resources</phase>
+            <goals>
+              <goal>run</goal>
+            </goals>
+            <configuration>
+              <target>
+                <delete dir="${project.build.outputDirectory}/web"/>
+              </target>
+            </configuration>
+          </execution>
           <execution>
             <id>reset-scratch-db</id>
             <phase>generate-sources</phase>
