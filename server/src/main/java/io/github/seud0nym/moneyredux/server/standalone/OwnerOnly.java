@@ -44,6 +44,9 @@ final class OwnerOnly {
                       : EnumSet.noneOf(AclEntryFlag.class))
               .build();
       view.setAcl(List.of(entry));
+    } else {
+      // Fail loudly rather than leave a secret readable by others.
+      throw new IOException();
     }
   }
 

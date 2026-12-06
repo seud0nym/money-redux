@@ -8,10 +8,16 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The owner-only launch page that keeps the launch code off the browser's command line. */
@@ -60,6 +66,16 @@ class LaunchPageTest {
     Path dir = OwnerOnly.directory(temp.resolve("canary-browser"));
     assertTrue(Files.isDirectory(dir));
     assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(dir)));
+  }
+
+  @Test
+  @EnabledOnOs(OS.WINDOWS)
+  void launchPageHasASingleOwnerAclEntryOnWindows() throws Exception {
+    Path page = AppWindow.writeLaunchPage(temp, URL);
+    List<AclEntry> acl = Files.getFileAttributeView(page, AclFileAttributeView.class).getAcl();
+    assertEquals(1, acl.size());
+    assertEquals(Files.getOwner(page), acl.get(0).principal());
+    assertEquals(AclEntryType.ALLOW, acl.get(0).type());
   }
 
   @Test
