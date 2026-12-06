@@ -379,4 +379,79 @@ class ConfigTest {
     assertNull(c.getCause());
     assertFalse(c.toString().contains(canary));
   }
+
+  // ---- shutdown grace ----
+
+  private void assertGraceRejected(String[] args, Map<String, String> env) {
+    ConfigException e = loadFails(args, env);
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.SHUTDOWN_GRACE, e.key());
+  }
+
+  @Test
+  void shutdownGraceDefaultsToFifteenSeconds() throws Exception {
+    assertEquals(java.time.Duration.ofSeconds(15), load(NO_ARGS, Map.of()).shutdownGrace());
+  }
+
+  @Test
+  void shutdownGraceBoundariesTenAndThirtyAreAccepted() throws Exception {
+    assertEquals(
+        java.time.Duration.ofSeconds(10),
+        load(new String[] {"--shutdown-grace=10"}, Map.of()).shutdownGrace());
+    assertEquals(
+        java.time.Duration.ofSeconds(30),
+        load(new String[] {"--shutdown-grace=30"}, Map.of()).shutdownGrace());
+  }
+
+  @Test
+  void shutdownGraceBelowTenIsRejectedWithItsKey() {
+    assertGraceRejected(new String[] {"--shutdown-grace=9"}, Map.of());
+  }
+
+  @Test
+  void shutdownGraceAboveThirtyIsRejectedWithItsKey() {
+    assertGraceRejected(new String[] {"--shutdown-grace=31"}, Map.of());
+  }
+
+  @Test
+  void shutdownGraceThatIsNotANumberIsRejectedWithItsKey() {
+    assertGraceRejected(new String[] {"--shutdown-grace=abc"}, Map.of());
+  }
+
+  @Test
+  void shutdownGraceWithFractionOrNegativeIsRejected() {
+    assertGraceRejected(new String[] {"--shutdown-grace=15.5"}, Map.of());
+    assertGraceRejected(new String[] {"--shutdown-grace=-15"}, Map.of());
+  }
+
+  @Test
+  void shutdownGraceFromEnvIsUsedAndValidated() throws Exception {
+    assertEquals(
+        java.time.Duration.ofSeconds(20),
+        load(NO_ARGS, Map.of("MONEYREDUX_SHUTDOWN_GRACE", "20")).shutdownGrace());
+    assertGraceRejected(NO_ARGS, Map.of("MONEYREDUX_SHUTDOWN_GRACE", "5"));
+  }
+
+  @Test
+  void shutdownGraceFromPropertiesFileIsUsed() throws Exception {
+    Path file = props("g.properties", "shutdown-grace=25\n");
+    assertEquals(
+        java.time.Duration.ofSeconds(25),
+        load(new String[] {"--config=" + file}, Map.of()).shutdownGrace());
+  }
+
+  @Test
+  void shutdownGraceFlagBeatsEnvBeatsProperties() throws Exception {
+    Path file = props("g2.properties", "shutdown-grace=12\n");
+    Map<String, String> env = Map.of("MONEYREDUX_SHUTDOWN_GRACE", "18");
+    assertEquals(
+        java.time.Duration.ofSeconds(12),
+        load(new String[] {"--config=" + file}, Map.of()).shutdownGrace());
+    assertEquals(
+        java.time.Duration.ofSeconds(18),
+        load(new String[] {"--config=" + file}, env).shutdownGrace());
+    assertEquals(
+        java.time.Duration.ofSeconds(28),
+        load(new String[] {"--config=" + file, "--shutdown-grace=28"}, env).shutdownGrace());
+  }
 }
