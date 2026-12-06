@@ -16,6 +16,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -239,7 +240,7 @@ class SyntheticSampleTest {
   }
 
   static String units(long e6) {
-    return String.format("%d.%06d", e6 / 1_000_000L, e6 % 1_000_000L);
+    return String.format(Locale.ROOT, "%d.%06d", e6 / 1_000_000L, e6 % 1_000_000L);
   }
 
   @Test
