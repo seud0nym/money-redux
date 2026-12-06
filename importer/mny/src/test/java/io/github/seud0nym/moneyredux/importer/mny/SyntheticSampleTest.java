@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.importer.mny;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
@@ -140,6 +141,16 @@ class SyntheticSampleTest {
             "--private",
             out.resolve("private").toString());
     assertEquals(0, r.exit(), "extract failed:\n" + r.console());
+    // Nothing from the sample (file names, the password, account or security names) may be logged.
+    String output = r.all();
+    List<String> secrets = new ArrayList<>(List.of("sample.mny", "passworded", PASSWORD));
+    secrets.addAll(BALANCES.keySet().stream().filter(n -> n.length() > 6).toList());
+    secrets.addAll(HOLDINGS.keySet().stream().map(h -> h.substring(h.indexOf(" / ") + 3)).toList());
+    for (String secret : secrets) {
+      assertFalse(
+          output.contains(secret),
+          "extract output leaked sample text (index " + secrets.indexOf(secret) + ")");
+    }
     return out.resolve("staging.sqlite");
   }
 
