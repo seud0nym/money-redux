@@ -37,11 +37,11 @@ Numbers, money and dates go through `Intl` by the user's locale and currency, ne
 
 ## Layout
 
-| Path | What |
-|---|---|
-| `src/main.tsx`, `Providers.tsx` | Entry; Mantine, TanStack Query and router providers |
-| `src/App.tsx`, `pages/` | Routes and pages |
-| `src/components/` | App shell: header (logo from `docs/brand/`, colour-scheme switch) and navigation |
-| `src/theme.ts` | Mantine theme from the brand colours |
-| `src/i18n/` | i18next setup, English catalogue, pseudo-locale |
-| `src/api/` | Generated types, API client, queries |
+| Path                            | What                                                                             |
+| ------------------------------- | -------------------------------------------------------------------------------- |
+| `src/main.tsx`, `Providers.tsx` | Entry; Mantine, TanStack Query and router providers                              |
+| `src/App.tsx`, `pages/`         | Routes and pages                                                                 |
+| `src/components/`               | App shell: header (logo from `docs/brand/`, colour-scheme switch) and navigation |
+| `src/theme.ts`                  | Mantine theme from the brand colours                                             |
+| `src/i18n/`                     | i18next setup, English catalogue, pseudo-locale                                  |
+| `src/api/`                      | Generated types, API client, queries                                             |

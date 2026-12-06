@@ -4,8 +4,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   plugins: [react()],
   server: {
-    // The logo comes from docs/brand, one level above this folder.
-    fs: { allow: ['..'] },
+    // Serve only this folder and the logo folder; never the repo root (private/ and data/ sit there).
+    fs: { allow: ['.', '../docs/brand'] },
     proxy: { '/api': 'http://127.0.0.1:8080' },
   },
   test: {
