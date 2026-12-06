@@ -373,7 +373,11 @@ class GuardTest {
   @Test
   void serverModeHasNoLaunchRoutes() throws Exception {
     start(Mode.SERVER);
-    assertEquals(404, httpGet("/launch?code=CANARY_CODE_0005", null).statusCode());
+    // Not an API path: the single-page app's fallback serves its index, and no cookie is set.
+    HttpResponse<String> launch = httpGet("/launch?code=CANARY_CODE_0005", null);
+    assertEquals(200, launch.statusCode());
+    assertTrue(launch.body().contains("SPA_MARKER_INDEX_91bc"));
+    assertTrue(launch.headers().firstValue("set-cookie").isEmpty());
     RawHttp.Response r = raw("POST", "/api/launch-codes", "127.0.0.1:" + port, null);
     assertEquals(404, r.status());
   }
