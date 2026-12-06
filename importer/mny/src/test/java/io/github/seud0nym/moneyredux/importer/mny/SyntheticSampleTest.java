@@ -1,0 +1,255 @@
+package io.github.seud0nym.moneyredux.importer.mny;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import java.net.URISyntaxException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * End to end: runs {@code extract} on the committed synthetic samples (see the README beside them)
+ * and checks the known values from the reports exported from Money. The samples are made-up data.
+ */
+class SyntheticSampleTest {
+
+  static final String PASSWORD = "money-redux";
+
+  /** Cash balance by account, in cents, from sample-account_balances.csv (Current Balance). */
+  static final Map<String, Long> BALANCES = new LinkedHashMap<>();
+
+  static {
+    BALANCES.put("_MoneyRedux", 0L);
+    BALANCES.put("Asset", 65_000_000L);
+    BALANCES.put("Bank", -24_000L);
+    BALANCES.put("Car", 2_550_000L);
+    BALANCES.put("Car Loan", -1_325_792L);
+    BALANCES.put("Cash", 1_000L);
+    BALANCES.put("Cheque with Overdraft", 11_400_678L);
+    BALANCES.put("Company Superannuation (Contributions)", 0L);
+    BALANCES.put("Credit Card Loyalty", -5_500L);
+    BALANCES.put("Credit Card NPIF NAB", -43_400L);
+    BALANCES.put("Credit Card PIF AB", -78_904L);
+    BALANCES.put("Credit Card PIF NAB", 0L);
+    BALANCES.put("Current", 20_000L);
+    BALANCES.put("Employee Share Option (Cash)", 0L);
+    BALANCES.put("Home", 250_000_000L);
+    BALANCES.put("Home Equity Redraw Mortgage", -150_000_000L);
+    BALANCES.put("Investment (Cash)", 26_947_800L);
+    BALANCES.put("Investment Transfers (Cash)", 0L);
+    BALANCES.put("Liability", -25_000L);
+    BALANCES.put("Loan - Annual Payments", -26_190L);
+    BALANCES.put("Loan - Fortnightly Payments", -188_735L);
+    BALANCES.put("Loan - Four Monthly Payments", -367_147L);
+    BALANCES.put("Loan - Quarterly Payments", -51_490L);
+    BALANCES.put("Loan - Twice Monthly Payments", -461_888L);
+    BALANCES.put("Loan - Weekly Payments", -45_439L);
+    BALANCES.put("Mortgage", -109_643_350L);
+    BALANCES.put("Personal Superannuation (Contributions)", 0L);
+    BALANCES.put("Savings", 35_544_400L);
+  }
+
+  /** Value by investment account, in cents, from sample-investments.csv (Value, cash included). */
+  static final Map<String, Long> INVESTMENT_VALUES = new LinkedHashMap<>();
+
+  static {
+    INVESTMENT_VALUES.put("Company Superannuation", 10_000_000L);
+    INVESTMENT_VALUES.put("Investment", 203_542_800L);
+    INVESTMENT_VALUES.put("Investment Transfers", 160_000L);
+    INVESTMENT_VALUES.put("Personal Superannuation", 2_500_000L);
+  }
+
+  /** Holdings: "account / security" to quantity in units, from sample-investments.csv. */
+  static final Map<String, String> HOLDINGS = new LinkedHashMap<>();
+
+  static {
+    HOLDINGS.put("Company Superannuation / CoSuper", "1000.000000");
+    HOLDINGS.put("Investment / Cash Management Trust", "35.000000");
+    HOLDINGS.put("Investment / Corporate Bond", "200.000000");
+    HOLDINGS.put("Investment / Government Bond", "100.000000");
+    HOLDINGS.put("Investment / Index", "13.000000");
+    HOLDINGS.put("Investment / Other", "1300.000000");
+    HOLDINGS.put("Investment / Other Bond", "500.000000");
+    HOLDINGS.put("Investment / Savings Bond", "6000.000000");
+    HOLDINGS.put("Investment / Telstra", "80.000000");
+    HOLDINGS.put("Investment / Unit Trust", "186.000000");
+    HOLDINGS.put("Investment Transfers / Transferrable", "10.000000");
+    HOLDINGS.put("Investment Transfers / Unit Trust", "6.000000");
+    HOLDINGS.put("Personal Superannuation / PerSuper", "25000.000000");
+  }
+
+  /** Scheduled bills from sample-scheduled_bills.csv: next due, frequency, interval, amount. */
+  static final List<String> BILLS =
+      List.of(
+          "2026-12-06|monthly|1|-200000",
+          "2026-12-07|semi_monthly|1|-10540",
+          "2026-12-08|weekly|1|-7609",
+          "2026-12-10|weekly|2|-12850",
+          "2026-12-15|monthly|1|-5500",
+          "2026-12-16|semi_monthly|1|-21500",
+          "2026-12-27|monthly|1|-676481",
+          "2026-12-31|monthly|1|1072300",
+          "2027-01-01|monthly|1|-22452",
+          "2027-01-01|monthly|3|-13358",
+          "2027-01-02|monthly|1|-2200",
+          "2027-01-02|monthly|1|-9900",
+          "2027-02-01|monthly|4|-20345",
+          "2027-03-01|yearly|1|-28810",
+          "2028-12-01|yearly|2|-45500");
+
+  @TempDir static Path tmp;
+
+  @BeforeAll
+  static void quiet() {
+    Log.silenceLibraryLogging();
+  }
+
+  static Path sample(String name) throws URISyntaxException {
+    return Path.of(SyntheticSampleTest.class.getResource("/synthetic/" + name).toURI());
+  }
+
+  static Path extract(String file, String password, String run) throws Exception {
+    Path out = Files.createDirectories(tmp.resolve(run));
+    Path logs = out.resolve("logs");
+    Map<String, String> env = password == null ? Map.of() : Map.of(Main.PASSWORD_ENV, password);
+    TestRun.Result r =
+        TestRun.run(
+            env,
+            Faults.NONE,
+            logs,
+            "extract",
+            "--money",
+            sample(file).toString(),
+            "--out",
+            out.toString(),
+            "--logs",
+            logs.toString(),
+            "--private",
+            out.resolve("private").toString());
+    assertEquals(0, r.exit(), "extract failed:\n" + r.console());
+    // Nothing from the sample (file names, the password, account or security names) may be logged.
+    String output = r.all();
+    List<String> secrets = new ArrayList<>(List.of("sample.mny", "passworded", PASSWORD));
+    secrets.addAll(BALANCES.keySet().stream().filter(n -> n.length() > 6).toList());
+    secrets.addAll(HOLDINGS.keySet().stream().map(h -> h.substring(h.indexOf(" / ") + 3)).toList());
+    for (String secret : secrets) {
+      assertFalse(
+          output.contains(secret),
+          "extract output leaked sample text (index " + secrets.indexOf(secret) + ")");
+    }
+    return out.resolve("staging.sqlite");
+  }
+
+  static Connection open(Path staging) throws SQLException {
+    return DriverManager.getConnection("jdbc:sqlite:" + staging);
+  }
+
+  static Map<String, Long> longs(Connection c, String sql) throws SQLException {
+    Map<String, Long> m = new LinkedHashMap<>();
+    try (Statement s = c.createStatement();
+        ResultSet rs = s.executeQuery(sql)) {
+      while (rs.next()) {
+        m.put(rs.getString(1), rs.getLong(2));
+      }
+    }
+    return m;
+  }
+
+  static List<String> strings(Connection c, String sql) throws SQLException {
+    List<String> l = new ArrayList<>();
+    try (Statement s = c.createStatement();
+        ResultSet rs = s.executeQuery(sql)) {
+      while (rs.next()) {
+        l.add(rs.getString(1));
+      }
+    }
+    return l;
+  }
+
+  static void assertSampleValues(Path staging) throws Exception {
+    try (Connection c = open(staging)) {
+      // Cash balances of the non-investment accounts.
+      Map<String, Long> balances =
+          longs(
+              c,
+              "SELECT a.name, b.balance_cents FROM account a"
+                  + " JOIN v_account_balance b ON b.account_id = a.id"
+                  + " WHERE a.kind <> 'investment' ORDER BY a.name");
+      Map<String, Long> expected = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      expected.putAll(BALANCES);
+      Map<String, Long> actual = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      actual.putAll(balances);
+      assertEquals(expected, actual, "account balances");
+
+      // Investment account values, as Money shows them.
+      Map<String, Long> values =
+          longs(
+              c,
+              "SELECT a.name, v.value_cents FROM account a"
+                  + " JOIN v_account_value v ON v.account_id = a.id"
+                  + " WHERE a.kind = 'investment' ORDER BY a.name");
+      for (Map.Entry<String, Long> e : INVESTMENT_VALUES.entrySet()) {
+        assertEquals(e.getValue(), values.get(e.getKey()), "value of " + e.getKey());
+      }
+
+      // Holdings: exact quantities (e6 scaled integers, rendered without floating point).
+      Map<String, Long> holdings =
+          longs(
+              c,
+              "SELECT a.name || ' / ' || s.name, h.quantity_e6 FROM holding h"
+                  + " JOIN account a ON a.id = h.account_id"
+                  + " JOIN security s ON s.id = h.security_id ORDER BY 1");
+      Map<String, String> held = new LinkedHashMap<>();
+      holdings.forEach((k, v) -> held.put(k, units(v)));
+      assertEquals(HOLDINGS, new java.util.TreeMap<>(held), "holdings");
+
+      // Scheduled bills.
+      List<String> bills =
+          strings(
+              c,
+              "SELECT next_due_on || '|' || frequency || '|' || interval_count || '|'"
+                  + " || amount_cents FROM schedule ORDER BY next_due_on, amount_cents");
+      List<String> wanted = new ArrayList<>(BILLS);
+      wanted.sort(null);
+      assertEquals(wanted.size(), bills.size(), "number of scheduled bills");
+      assertEquals(wanted, bills.stream().sorted().toList(), "scheduled bills");
+
+      // Loans: every loan account has terms.
+      List<String> loansWithoutTerms =
+          strings(
+              c,
+              "SELECT a.name FROM account a LEFT JOIN loan l ON l.account_id = a.id"
+                  + " WHERE a.kind = 'loan' AND l.account_id IS NULL");
+      assertTrue(loansWithoutTerms.isEmpty(), "loan accounts without terms: " + loansWithoutTerms);
+    }
+  }
+
+  static String units(long e6) {
+    return String.format(Locale.ROOT, "%d.%06d", e6 / 1_000_000L, e6 % 1_000_000L);
+  }
+
+  @Test
+  void sampleMatchesKnownValues() throws Exception {
+    assertSampleValues(extract("sample.mny", null, "plain"));
+  }
+
+  @Test
+  void passwordedSampleGivesTheSameValues() throws Exception {
+    assertSampleValues(extract("passworded.mny", PASSWORD, "passworded"));
+  }
+}
