@@ -1,0 +1,31 @@
+{
+  "app": {
+    "name": "money-redux",
+    "logoAlt": "money-redux"
+  },
+  "nav": {
+    "home": "Home",
+    "about": "About"
+  },
+  "theme": {
+    "toggle": "Switch between light and dark theme"
+  },
+  "home": {
+    "title": "Welcome",
+    "intro": "Your books will appear here."
+  },
+  "about": {
+    "title": "About",
+    "body": "An open-source personal finance app that keeps your Money history."
+  },
+  "notFound": {
+    "title": "Page not found",
+    "back": "Back to home"
+  },
+  "health": {
+    "summary": "Server: {{state}}",
+    "ok": "Running",
+    "failed": "Unreachable",
+    "loading": "Checking"
+  }
+}

@@ -55,7 +55,7 @@ non-negotiable.
 | `common/` | Shared Java module: the privacy-safe typed logging API (`Log`, `Ident`, `Exceptions`, `LogCode`, `LogField`); every module logs through it |
 | `importer/mny/` | Microsoft Money importer (Java, Jackcess): raw archive and target-neutral staging database. `README.md`, `docs/money-notes.md` (verified Money facts), `docs/staging-schema.md` (output contract), `schema/` (staging SQL and tests) |
 | `server/` | Java, Javalin, jOOQ, Flyway: the app server and JSON API (not started) |
-| `web/` | React, TypeScript, Vite, Mantine: the UI, served by the server (not started) |
+| `web/` | React, TypeScript, Vite, Mantine: the UI, built by the server's Maven build and served by it. `README.md` |
 | `docs/` | `architecture.md` (decisions), `privacy-and-logging.md` (logging rules) |
 | `.claude/` | Shared Claude Code settings, hooks, agents and commands |
 
@@ -63,7 +63,7 @@ Further importers (other apps, QIF, OFX) go beside `mny` under `importer/`.
 
 ## Commands
 
-Requires JDK 25 and Maven 3.9 or later (and Python 3 for the schema tests and the Claude Code hooks).
+Requires JDK 25, Maven 3.9 or later and Node (the version in `web/.nvmrc`; `-Dweb.skip=true` skips the web build) (and Python 3 for the schema tests and the Claude Code hooks).
 
 ```
 mvn -B verify                                     # build and test everything

@@ -1,0 +1,38 @@
+import { MantineProvider, createTheme } from '@mantine/core'
+import '@mantine/core/styles.css'
+import { Route, Routes } from 'react-router-dom'
+import { Shell } from './Shell'
+import { AboutPage, HomePage, NotFoundPage } from './pages'
+
+// The brand's stamp red (docs/brand/README.md) is the primary colour.
+const theme = createTheme({
+  primaryColor: 'stamp',
+  colors: {
+    stamp: [
+      '#ffeceb',
+      '#fdd8d5',
+      '#f7b0ab',
+      '#f2867e',
+      '#ee625a',
+      '#ec4a41',
+      '#e2443a',
+      '#d93a2f',
+      '#c03026',
+      '#a8271e',
+    ],
+  },
+})
+
+export function App() {
+  return (
+    <MantineProvider theme={theme} defaultColorScheme="auto">
+      <Routes>
+        <Route element={<Shell />}>
+          <Route index element={<HomePage />} />
+          <Route path="about" element={<AboutPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+      </Routes>
+    </MantineProvider>
+  )
+}

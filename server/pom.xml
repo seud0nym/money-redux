@@ -60,6 +60,9 @@
   <properties>
     <migrations.dir>${project.basedir}/src/main/resources/db/migration</migrations.dir>
     <scratch.db>${project.build.directory}/codegen/scratch.db</scratch.db>
+    <web.dir>${project.basedir}/../web</web.dir>
+    <!-- -Dweb.skip=true skips the web build (and so its tests and lint), for a quick Java-only build. -->
+    <web.skip>false</web.skip>
   </properties>
 
   <profiles>
@@ -95,6 +98,66 @@
         <artifactId>maven-surefire-plugin</artifactId>
       </plugin>
       <!--
+        The web UI (../web, built with npm; needs Node from web/.nvmrc on the PATH). After the Java compile has
+        written the OpenAPI description, the web build generates its TypeScript API types from it, type-checks,
+        bundles, and runs lint and tests; web/dist is then copied to /web on the classpath, where the server
+        serves it. A server-only checkout without Node uses -Dweb.skip=true.
+      -->
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.5.0</version>
+        <configuration>
+          <skip>${web.skip}</skip>
+          <workingDirectory>${web.dir}</workingDirectory>
+          <executable>npm</executable>
+        </configuration>
+        <executions>
+          <execution>
+            <id>web-install</id>
+            <phase>process-classes</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration><arguments><argument>ci</argument></arguments></configuration>
+          </execution>
+          <execution>
+            <id>web-build</id>
+            <phase>process-classes</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration><arguments><argument>run</argument><argument>build</argument></arguments></configuration>
+          </execution>
+          <execution>
+            <id>web-lint</id>
+            <phase>process-classes</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration><arguments><argument>run</argument><argument>lint</argument></arguments></configuration>
+          </execution>
+          <execution>
+            <id>web-test</id>
+            <phase>process-classes</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration><arguments><argument>test</argument></arguments></configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-resources-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>web-dist</id>
+            <phase>process-classes</phase>
+            <goals><goal>copy-resources</goal></goals>
+            <configuration>
+              <skip>${web.skip}</skip>
+              <outputDirectory>${project.build.outputDirectory}/web</outputDirectory>
+              <resources>
+                <resource><directory>${web.dir}/dist</directory></resource>
+              </resources>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <!--
         jOOQ classes are generated, never committed: the migrations are applied to a scratch SQLite file under
         target/, then jOOQ reads that file's structure. The scratch file is rebuilt on every build.
       -->
@@ -103,6 +166,19 @@
         <artifactId>maven-antrun-plugin</artifactId>
         <version>3.1.0</version>
         <executions>
+          <!-- Never serve a stale web UI: the copy from web/dist (process-classes) starts from an empty folder. -->
+          <execution>
+            <id>clean-web</id>
+            <phase>process-resources</phase>
+            <goals>
+              <goal>run</goal>
+            </goals>
+            <configuration>
+              <target>
+                <delete dir="${project.build.outputDirectory}/web"/>
+              </target>
+            </configuration>
+          </execution>
           <execution>
             <id>reset-scratch-db</id>
             <phase>generate-sources</phase>
