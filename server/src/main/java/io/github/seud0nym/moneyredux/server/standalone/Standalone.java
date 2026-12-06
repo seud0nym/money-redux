@@ -2,11 +2,26 @@ package io.github.seud0nym.moneyredux.server.standalone;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.Config;
+import io.github.seud0nym.moneyredux.server.ServerApp;
+import io.github.seud0nym.moneyredux.server.WindowTracker;
+import io.github.seud0nym.moneyredux.server.log.Code;
+import io.github.seud0nym.moneyredux.server.log.Field;
+import io.javalin.Javalin;
 import io.javalin.config.JavalinConfig;
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Standalone lifecycle (docs/architecture.md, Standalone window and lifetime). A launch either
@@ -28,9 +43,13 @@ public final class Standalone {
    * @param firstConnect how long it waits for the first window after starting
    */
   public record Timing(Duration grace, Duration firstConnect) {
+
+    /** A browser that has to start a new profile can take a while to show its first window. */
+    static final Duration MIN_FIRST_CONNECT = Duration.ofSeconds(60);
+
     /** The production timing: the configured grace, and at least 60 s for the first window. */
     public static Timing of(Duration grace) {
-      throw new UnsupportedOperationException("stub");
+      return new Timing(grace, grace.compareTo(MIN_FIRST_CONNECT) > 0 ? grace : MIN_FIRST_CONNECT);
     }
   }
 
@@ -45,28 +64,89 @@ public final class Standalone {
   /** This launch started the server. */
   public static final class Started implements Launch {
 
-    private Started() {}
+    private final Log log;
+    private final InstanceLock lock;
+    private final IntConsumer exit;
+    private final Deque<AutoCloseable> resources = new ArrayDeque<>();
+    private volatile WindowTracker windows;
+    private volatile Javalin app;
+    private boolean stopped;
+    private boolean ok = true;
+
+    private Started(Log log, InstanceLock lock, IntConsumer exit) {
+      this.log = log;
+      this.lock = lock;
+      this.exit = exit;
+    }
 
     @Override
     public int port() {
-      throw new UnsupportedOperationException("stub");
+      return app.port();
     }
 
-    /** Closes {@code resource} on shutdown, after the HTTP server stops, newest first. STUB. */
-    public void onShutdown(AutoCloseable resource) {
-      throw new UnsupportedOperationException("stub");
+    /** Closes {@code resource} on shutdown, after the HTTP server stops, newest first. */
+    public synchronized void onShutdown(AutoCloseable resource) {
+      if (stopped) {
+        throw new IllegalStateException("already shut down");
+      }
+      resources.push(resource);
     }
 
-    /** Shuts down (idempotent): see the class comment. Returns whether every step succeeded. */
-    public boolean shutdown() {
-      throw new UnsupportedOperationException("stub");
+    /**
+     * Shuts down (idempotent): see the class comment. Returns whether every step succeeded. A
+     * failed step is logged and the rest still run, so the lock file is always released.
+     */
+    public synchronized boolean shutdown() {
+      if (stopped) {
+        return ok;
+      }
+      stopped = true;
+      if (windows != null) {
+        windows.close();
+      }
+      if (app != null) {
+        try {
+          app.stop();
+        } catch (RuntimeException e) {
+          stepFailed(e);
+        }
+      }
+      while (!resources.isEmpty()) {
+        try {
+          resources.pop().close();
+        } catch (Exception e) {
+          stepFailed(e);
+        }
+      }
+      lock.close();
+      log.event(Code.SERVER_STOPPED).emit();
+      return ok;
+    }
+
+    private void stepFailed(Exception e) {
+      ok = false;
+      log.event(Code.SHUTDOWN_STEP_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+
+    /** On the tracker's thread. {@code exit} runs after the lock is let go: exit runs hooks. */
+    private void idle() {
+      log.event(Code.SERVER_IDLE).emit();
+      boolean clean = shutdown();
+      exit.accept(clean ? 0 : 1);
     }
   }
+
+  /** How long a second launch waits for a running instance to answer, or to go away. */
+  static final Duration REUSE_WAIT = Duration.ofSeconds(15);
+
+  private static final Duration RETRY_PAUSE = Duration.ofMillis(200);
+  private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(5);
+  private static final Pattern CODE = Pattern.compile("\"code\"\\s*:\\s*\"([A-Za-z0-9_-]+)\"");
 
   private Standalone() {}
 
   /**
-   * Launches. On an idle shutdown calls {@code exit} with 0, or 1 if a shutdown step failed. STUB.
+   * Launches. On an idle shutdown calls {@code exit} with 0, or 1 if a shutdown step failed.
    *
    * @param extra further app configuration (test routes); may be null
    * @throws StandaloneException when neither starting nor reusing an instance works
@@ -78,6 +158,138 @@ public final class Standalone {
       Timing timing,
       IntConsumer exit,
       Consumer<JavalinConfig> extra) {
-    throw new UnsupportedOperationException("stub");
+    long deadline = System.nanoTime() + REUSE_WAIT.toNanos();
+    while (true) {
+      Optional<InstanceLock> lock;
+      try {
+        lock = InstanceLock.tryAcquire(config.dataDir());
+      } catch (IOException | RuntimeException e) {
+        throw fail(log, StandaloneException.Reason.LOCK_FAILED, e);
+      }
+      if (lock.isPresent()) {
+        return start(config, log, opener, timing, exit, extra, lock.get());
+      }
+      // Another instance holds the lock. It may still be starting, or shutting down: wait for it
+      // to answer or to let go.
+      Optional<InstanceLock.Instance> running = InstanceLock.read(config.dataDir());
+      if (running.isPresent()) {
+        Optional<String> code = requestLaunchCode(config.host(), running.get());
+        if (code.isPresent()) {
+          int port = running.get().port();
+          openWindow(log, opener, launchUrl(config.host(), port, code.get()), true);
+          log.event(Code.INSTANCE_REUSED).emit();
+          return new Reused(port);
+        }
+      }
+      if (System.nanoTime() - deadline > 0) {
+        throw fail(log, StandaloneException.Reason.INSTANCE_UNREACHABLE, null);
+      }
+      try {
+        Thread.sleep(RETRY_PAUSE);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw fail(log, StandaloneException.Reason.INSTANCE_UNREACHABLE, e);
+      }
+    }
+  }
+
+  private static Started start(
+      Config config,
+      Log log,
+      WindowOpener opener,
+      Timing timing,
+      IntConsumer exit,
+      Consumer<JavalinConfig> extra,
+      InstanceLock lock) {
+    Started started = new Started(log, lock, exit);
+    WindowTracker windows =
+        WindowTracker.withIdleShutdown(timing.grace(), timing.firstConnect(), started::idle);
+    started.windows = windows;
+    Guard guard = Guard.create(windows::expectWindow);
+    try {
+      Javalin app = ServerApp.create(config, log, windows, guard, extra);
+      started.app = app;
+      app.start(config.host(), config.port());
+    } catch (RuntimeException e) {
+      started.shutdown();
+      throw fail(log, StandaloneException.Reason.START_FAILED, e);
+    }
+    int port = started.port();
+    try {
+      lock.publish(new InstanceLock.Instance(port, ProcessHandle.current().pid(), guard.token()));
+    } catch (IOException | RuntimeException e) {
+      started.shutdown();
+      throw fail(log, StandaloneException.Reason.LOCK_FAILED, e);
+    }
+    log.event(Code.SERVER_STARTED).with(Field.MODE, config.mode()).with(Field.PORT, port).emit();
+    // A window that fails to open is logged; with no window the server stops after firstConnect.
+    openWindow(log, opener, launchUrl(config.host(), port, guard.newLaunchCode()), false);
+    return started;
+  }
+
+  private static void openWindow(Log log, WindowOpener opener, String url, boolean required) {
+    try {
+      AppWindow.Browser browser = opener.open(url);
+      log.event(Code.WINDOW_OPENED).with(Field.BROWSER, browser).emit();
+    } catch (IOException | RuntimeException e) {
+      if (required) {
+        throw fail(log, StandaloneException.Reason.WINDOW_FAILED, e);
+      }
+      log.event(Code.WINDOW_OPEN_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+  }
+
+  /** Asks the running instance for a launch code; empty if it does not answer with one. */
+  private static Optional<String> requestLaunchCode(String host, InstanceLock.Instance instance) {
+    HttpClient http =
+        HttpClient.newBuilder()
+            .proxy(HttpClient.Builder.NO_PROXY)
+            .connectTimeout(REQUEST_TIMEOUT)
+            .build();
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create(baseUrl(host, instance.port()) + Guard.LAUNCH_CODES_PATH))
+            .timeout(REQUEST_TIMEOUT)
+            .header("Cookie", Guard.cookieName(instance.port()) + "=" + instance.token())
+            .POST(HttpRequest.BodyPublishers.noBody())
+            .build();
+    try {
+      HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+      if (response.statusCode() != 200) {
+        return Optional.empty();
+      }
+      Matcher m = CODE.matcher(response.body());
+      return m.find() ? Optional.of(m.group(1)) : Optional.empty();
+    } catch (IOException e) {
+      return Optional.empty();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return Optional.empty();
+    }
+  }
+
+  static String launchUrl(String host, int port, String code) {
+    return baseUrl(host, port) + Guard.LAUNCH_PATH + "?code=" + code;
+  }
+
+  /** The loopback name the browser uses: the one the server binds, so the Host check passes. */
+  private static String baseUrl(String host, int port) {
+    String h = host.toLowerCase(Locale.ROOT);
+    String name =
+        switch (h) {
+          case "localhost" -> "localhost";
+          case "::1", "[::1]" -> "[::1]";
+          default -> "127.0.0.1";
+        };
+    return "http://" + name + ":" + port;
+  }
+
+  private static StandaloneException fail(
+      Log log, StandaloneException.Reason reason, Throwable cause) {
+    StandaloneException e = new StandaloneException(reason, cause);
+    log.event(Code.STANDALONE_FAILED)
+        .with(Field.STANDALONE_REASON, reason)
+        .with(Field.EXCEPTION, e)
+        .emit();
+    return e;
   }
 }

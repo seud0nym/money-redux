@@ -4,7 +4,7 @@ The app server: Java 25, Javalin, jOOQ, Flyway, SQLite. Serves the JSON API, its
 used for change notifications and standalone shutdown, and the built web UI.
 
 Built so far (foundation F2): configuration, `GET /api/health`, the OpenAPI description at `/api/openapi.json`,
-the shared error body and the web UI file serving, and the book file (F4, below).
+the shared error body and the web UI file serving, the book file (F4, below) and the standalone lifecycle (F3, below).
 
 ## Run
 
@@ -23,8 +23,31 @@ Order: flags (`--key=value`), then `MONEYREDUX_*` environment variables, then `m
 | Data folder | `--data-dir` | `MONEYREDUX_DATA_DIR` | `data-dir` | per-user app-data folder (`docs/architecture.md`) |
 | Log folder | `--log-dir` | `MONEYREDUX_LOG_DIR` | `log-dir` | `logs` inside the data folder |
 | Properties file | `--config` | `MONEYREDUX_CONFIG` | | `money-redux.properties` in the working folder, if present |
+| Shutdown grace | `--shutdown-grace` | `MONEYREDUX_SHUTDOWN_GRACE` | `shutdown-grace` | `15` seconds (10 to 30); standalone only |
 
 A bad setting stops the server with a reason code and the setting's name, never its value.
+
+## Standalone lifecycle
+
+Package `...server.standalone`; `Main` runs it in standalone mode. Server mode has none of it except the WebSocket.
+
+- **Launch.** The server takes the lock file `money-redux.lock` in the data folder (an OS lock held for its whole
+  life), binds the configured loopback host on a random free port, writes `port`, `pid` and the per-launch `token`
+  into the lock file (owner-only permissions on POSIX), and opens a window on `/launch?code=<one-time code>`.
+- **Second launch.** When the lock is held, the launch reads the lock file, asks the running server for a launch code
+  (`POST /api/launch-codes` with the token cookie), opens a window on it and exits. A lock file whose process died
+  holds no OS lock and is taken over. On a clean shutdown the file is emptied, not deleted.
+- **Token.** `GET /launch?code=` spends a one-time code (60 s), sets the cookie `mr_token_<port>` (HttpOnly,
+  SameSite=Strict, Path=/) and redirects to `/`. Every `/api/` request and the WebSocket need the cookie, else
+  401 `UNAUTHORIZED`; the static UI does not. The token never appears in a URL.
+- **Host check.** Every request needs `Host: 127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`, else 403
+  `HOST_NOT_ALLOWED` (DNS-rebinding protection).
+- **WebSocket `/api/ws`.** Each window holds one; the server pings it every 10 s. When the last one closes and none
+  reconnects within the grace period (and the first window gets at least 60 s to arrive), the server stops HTTP,
+  closes what was registered with `Started.onShutdown` (a `Book` checkpoints its WAL on close), releases the lock
+  file and exits with 0. Ctrl+C runs the same shutdown.
+- **Window.** Edge in app mode on Windows, Chrome or Chromium in app mode on Linux and macOS, each with its own
+  profile under `<data folder>/browser/`; else the default browser.
 
 ## API errors
 

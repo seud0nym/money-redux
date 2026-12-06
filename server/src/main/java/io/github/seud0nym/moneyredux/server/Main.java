@@ -96,7 +96,7 @@ public final class Main {
               code -> System.exit(code), // lint-allow-console
               null);
     } catch (StandaloneException e) {
-      log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      // Already logged with its reason.
       System.exit(1); // lint-allow-console
       return;
     }
