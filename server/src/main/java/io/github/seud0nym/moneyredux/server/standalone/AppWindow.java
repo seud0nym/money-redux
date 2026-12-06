@@ -2,6 +2,8 @@ package io.github.seud0nym.moneyredux.server.standalone;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -14,8 +16,8 @@ import java.util.function.Predicate;
 /**
  * Opens the app window: Edge in app mode on Windows ({@code msedge --app=<url>}), Chrome or
  * Chromium in app mode on Linux and macOS, else the default browser. Edge and Chrome each get their
- * own profile ({@code --user-data-dir}) under the profiles folder, so the window is a separate
- * browser process with its own cookies; the default browser opens an ordinary tab.
+ * own profile ({@code --user-data-dir}) under the profiles folder (owner-only), so the window is a
+ * separate browser process with its own cookies; the default browser opens an ordinary tab.
  */
 public final class AppWindow implements Standalone.WindowOpener {
 
@@ -80,7 +82,7 @@ public final class AppWindow implements Standalone.WindowOpener {
           return appMode(Browser.EDGE, edge, url, profilesDir.resolve("edge"));
         }
       }
-      // The URL holds only [A-Za-z0-9:/.?=_-], so the shell handler needs no quoting.
+      // A file: URI is percent-encoded, so the handler needs no shell quoting.
       return new Command(Browser.DEFAULT, List.of("rundll32", "url.dll,FileProtocolHandler", url));
     }
     List<Path> candidates = new ArrayList<>();
@@ -141,26 +143,89 @@ public final class AppWindow implements Standalone.WindowOpener {
     }
   }
 
-  /** Starts the browser; its output is discarded and the server never waits for it. */
+  /**
+   * Starts the browser; its output is discarded and the server never waits for it. The browser is
+   * given the {@code file:} URL of an owner-only launch page, never {@code url} itself: a command
+   * line is visible to other local users, and {@code url} holds a launch code.
+   */
   @Override
   public Browser open(String url) throws IOException {
+    OwnerOnly.directory(profilesDir);
+    removeOldLaunchPages(profilesDir);
+    Path page = writeLaunchPage(profilesDir, url);
     Command command =
         command(
             System.getProperty("os.name"),
             System.getenv(),
             Path.of(System.getProperty("user.home")),
             p -> Files.isRegularFile(p) && Files.isExecutable(p),
-            url,
+            page.toUri().toString(),
             profilesDir);
-    if (command.browser() != Browser.DEFAULT) {
-      Files.createDirectories(profilesDir);
-    }
     new ProcessBuilder(command.args())
         .redirectInput(ProcessBuilder.Redirect.from(nullFile()))
         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
         .redirectError(ProcessBuilder.Redirect.DISCARD)
         .start();
+    // The code is spent or expired by then. A page this process cannot remove (it exits first, as
+    // a second launch does) is removed by a later open.
+    Thread.ofVirtual()
+        .start(
+            () -> {
+              try {
+                Thread.sleep(Guard.LAUNCH_CODE_LIFETIME);
+                Files.deleteIfExists(page);
+              } catch (IOException | InterruptedException e) {
+                // Left for the next open to remove.
+              }
+            });
     return command.browser();
+  }
+
+  static final String LAUNCH_PAGE_PREFIX = "launch-";
+  static final String LAUNCH_PAGE_SUFFIX = ".html";
+
+  /**
+   * Writes an owner-only page in {@code dir} that sends the browser on to {@code url}, and returns
+   * its path.
+   */
+  static Path writeLaunchPage(Path dir, String url) throws IOException {
+    Path page = Files.createTempFile(dir, LAUNCH_PAGE_PREFIX, LAUNCH_PAGE_SUFFIX);
+    OwnerOnly.restrict(page);
+    String target = escapeHtml(url);
+    String html =
+        "<!doctype html><html><head><meta charset=\"utf-8\">"
+            + "<meta name=\"referrer\" content=\"no-referrer\">"
+            + "<meta http-equiv=\"refresh\" content=\"0;url="
+            + target
+            + "\"></head><body></body></html>\n";
+    Files.writeString(page, html, StandardCharsets.UTF_8);
+    return page;
+  }
+
+  /** Removes launch pages older than a launch code's lifetime: their codes are dead. */
+  static void removeOldLaunchPages(Path dir) {
+    long cutoff = System.currentTimeMillis() - Guard.LAUNCH_CODE_LIFETIME.toMillis();
+    try (DirectoryStream<Path> pages =
+        Files.newDirectoryStream(dir, LAUNCH_PAGE_PREFIX + "*" + LAUNCH_PAGE_SUFFIX)) {
+      for (Path page : pages) {
+        try {
+          if (Files.getLastModifiedTime(page).toMillis() < cutoff) {
+            Files.deleteIfExists(page);
+          }
+        } catch (IOException e) {
+          // Try again next time.
+        }
+      }
+    } catch (IOException e) {
+      // Try again next time.
+    }
+  }
+
+  private static String escapeHtml(String s) {
+    return s.replace("&", "&amp;")
+        .replace("\"", "&quot;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;");
   }
 
   private static File nullFile() {

@@ -19,9 +19,9 @@ import java.util.Properties;
 /**
  * The lock file {@value #FILE_NAME} in the data folder. The running instance holds an OS lock on it
  * for its whole life and writes its port, pid and token into it (owner-only permissions where the
- * file system has them), and empties it on a clean shutdown. A second launch that cannot take the
- * lock reads the file to find the running instance. A lock file left by a process that died holds
- * no OS lock, so it is simply taken over.
+ * file system has them, else an owner-only ACL), and empties it on a clean shutdown. A second
+ * launch that cannot take the lock reads the file to find the running instance. A lock file left by
+ * a process that died holds no OS lock, so it is simply taken over.
  */
 public final class InstanceLock implements AutoCloseable {
 
@@ -89,11 +89,23 @@ public final class InstanceLock implements AutoCloseable {
               java.util.Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE),
               ownerOnly);
       // A file left by an older run keeps its permissions: set them again.
-      Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
+      restrict(channel, file);
       return channel;
     }
-    // Windows: the per-user app-data folder is private to the user.
-    return FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+    // Windows: an owner-only ACL, set before anything secret is written.
+    FileChannel channel =
+        FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+    restrict(channel, file);
+    return channel;
+  }
+
+  private static void restrict(FileChannel channel, Path file) throws IOException {
+    try {
+      OwnerOnly.restrict(file);
+    } catch (IOException | RuntimeException e) {
+      channel.close();
+      throw e;
+    }
   }
 
   /** Reads what the running instance published; empty if the file is missing or incomplete. */

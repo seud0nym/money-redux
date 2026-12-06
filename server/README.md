@@ -33,7 +33,8 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
 
 - **Launch.** The server takes the lock file `money-redux.lock` in the data folder (an OS lock held for its whole
   life), binds the configured loopback host on a random free port, writes `port`, `pid` and the per-launch `token`
-  into the lock file (owner-only permissions on POSIX), and opens a window on `/launch?code=<one-time code>`.
+  into the lock file (owner-only), and opens a window on `/launch?code=<one-time code>`. The browser gets the
+  `file:` URL of an owner-only page that redirects there, so the code never appears on a command line.
 - **Second launch.** When the lock is held, the launch reads the lock file, asks the running server for a launch code
   (`POST /api/launch-codes` with the token cookie), opens a window on it and exits. A lock file whose process died
   holds no OS lock and is taken over. On a clean shutdown the file is emptied, not deleted.
@@ -47,7 +48,7 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   closes what was registered with `Started.onShutdown` (a `Book` checkpoints its WAL on close), releases the lock
   file and exits with 0. Ctrl+C runs the same shutdown.
 - **Window.** Edge in app mode on Windows, Chrome or Chromium in app mode on Linux and macOS, each with its own
-  profile under `<data folder>/browser/`; else the default browser.
+  profile under `<data folder>/browser/` (owner-only); else the default browser.
 
 ## API errors
 

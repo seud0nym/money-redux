@@ -318,6 +318,10 @@ class StandaloneTest {
     assertFalse(s.shutdown());
     assertTrue(laterClosed.get());
     assertTrue(lockFileAbsentOrEmpty());
+    // The failed step is logged by class name only, never its message.
+    String logged = buffer.toString(StandardCharsets.UTF_8);
+    assertTrue(logged.contains("server.shutdown_step_failed"));
+    assertFalse(logged.contains("CANARY_CLOSE_FAILURE_0001"));
   }
 
   // ---- privacy ----
