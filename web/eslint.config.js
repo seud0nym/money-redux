@@ -4,6 +4,10 @@ import prettier from 'eslint-config-prettier'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
+const MESSAGE = 'Hard-coded text: use t() with a key from src/i18n/en.json.'
+const TEXT_ATTRIBUTES = '/^(aria-label|alt|title|placeholder|label|description)$/'
+const STRING = 'Literal[raw=/^[\'"]/]'
+
 export default tseslint.config(
   { ignores: ['dist', 'node_modules', 'src/api/schema.d.ts'] },
   js.configs.recommended,
@@ -15,28 +19,26 @@ export default tseslint.config(
   },
   {
     // No hard-coded user-facing text: JSX text and text attributes go through react-i18next (CLAUDE.md).
+    // Catches string literals as JSX children or text-attribute values, directly or as a branch of ?: / && / ||
+    // (not as arguments of a call such as t('key'), and not numbers).
     files: ['src/**/*.tsx'],
     rules: {
       'no-restricted-syntax': [
         'error',
-        {
-          selector: 'JSXText[value=/\\S/]',
-          message: 'Hard-coded text: use t() with a key from src/i18n/en.json.',
-        },
-        {
-          selector: 'JSXElement > JSXExpressionContainer > :matches(Literal, TemplateLiteral)',
-          message: 'Hard-coded text: use t() with a key from src/i18n/en.json.',
-        },
-        {
-          selector:
-            'JSXAttribute[name.name=/^(aria-label|alt|title|placeholder|label|description)$/] > JSXExpressionContainer > :matches(Literal, TemplateLiteral)',
-          message: 'Hard-coded text: use t() with a key from src/i18n/en.json.',
-        },
-        {
-          selector:
-            'JSXAttribute[name.name=/^(aria-label|alt|title|placeholder|label|description)$/] > Literal',
-          message: 'Hard-coded text: use t() with a key from src/i18n/en.json.',
-        },
+        ...[
+          'JSXText[value=/\\S/]',
+          ...[
+            'JSXElement > JSXExpressionContainer',
+            `JSXAttribute[name.name=${TEXT_ATTRIBUTES}] > JSXExpressionContainer`,
+          ].flatMap((container) =>
+            [
+              container,
+              `${container} > ConditionalExpression`,
+              `${container} > LogicalExpression`,
+            ].map((parent) => `${parent} > :matches(${STRING}, TemplateLiteral)`),
+          ),
+          `JSXAttribute[name.name=${TEXT_ATTRIBUTES}] > ${STRING}`,
+        ].map((selector) => ({ selector, message: MESSAGE })),
       ],
     },
   },

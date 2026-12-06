@@ -18,6 +18,8 @@ function ThemeToggle() {
   const { t } = useTranslation()
   const { setColorScheme } = useMantineColorScheme()
   const scheme = useComputedColorScheme('light')
+  // Decorative glyph, not user-facing text.
+  const icon = scheme === 'dark' ? '\u2600' : '\u263E'
   return (
     <Tooltip label={t('theme.toggle')}>
       <ActionIcon
@@ -26,7 +28,6 @@ function ThemeToggle() {
         aria-label={t('theme.toggle')}
         onClick={() => setColorScheme(scheme === 'dark' ? 'light' : 'dark')}
       >
-        {/* Decorative glyph, not user-facing text. */}
         <span aria-hidden="true">{scheme === 'dark' ? '☀' : '☾'}</span>
       </ActionIcon>
     </Tooltip>
