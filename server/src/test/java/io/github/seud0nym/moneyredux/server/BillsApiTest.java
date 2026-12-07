@@ -861,6 +861,22 @@ class BillsApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void skipWorksWhenTheLinesSumBeyondTheLongRange() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "monthly", 1, "2025-01-05", "2025-01-05");
+    line(s, 0, Long.MAX_VALUE, null, null, null, null);
+    line(s, 1, Long.MAX_VALUE, null, null, null, null);
+
+    // Listed as not matching; entering is refused, not failed; skip moves the schedule on.
+    assertFalse(bills("").get(0).get("linesMatch").asBoolean());
+    assertError(post(enterPath(s), body("2025-01-05", null), 409), "BILL_SPLITS_MISMATCH");
+    JsonNode r = post(skipPath(s), body("2025-01-05", null), 200);
+
+    assertEquals("2025-02-05", r.get("nextDueOn").asText());
+    assertEquals(0, count("txn"));
+  }
+
+  @Test
   void skipOfTheLastOccurrenceEndsTheSchedule() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
     String s = schedule(a, -100, "once", 1, "2025-01-05", "2025-01-05");

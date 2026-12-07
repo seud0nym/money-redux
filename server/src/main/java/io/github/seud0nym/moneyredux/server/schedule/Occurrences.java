@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server.schedule;
 
+import java.math.BigInteger;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -120,11 +121,15 @@ public final class Occurrences {
   /**
    * Where entering or skipping a schedule's next occurrence leaves it.
    *
-   * @param occurrence the occurrence entered or skipped; null when every remaining one is skipped
+   * @param occurrenceOn the rule date of the occurrence entered or skipped; null when every
+   *     remaining one is skipped
+   * @param occurrence the occurrence to enter, with its amounts and split; null when skipping,
+   *     which writes nothing and so works out no amounts
    * @param nextDueOn the next rule date not skipped, or null: the schedule has ended
    * @param datesPassed rule dates passed: the occurrence and skipped ones before and after it
    */
-  public record Advance(Occurrence occurrence, LocalDate nextDueOn, long datesPassed) {}
+  public record Advance(
+      LocalDate occurrenceOn, Occurrence occurrence, LocalDate nextDueOn, long datesPassed) {}
 
   /**
    * The rule dates from {@code nextDueOn}, ending after {@code endOn}, at {@code maxOccurrences},
@@ -228,38 +233,44 @@ public final class Occurrences {
   /**
    * Enters or skips the plan's first occurrence: see {@link Advance}. Only this plan is read.
    *
-   * @param booked the booked loan balances, to split a computed loan payment as it is entered; null
-   *     to skip, which writes nothing and so needs no split
+   * @param booked the booked loan balances, to work out the occurrence to enter (a computed loan
+   *     payment is split from them); null to skip, which only moves the schedule's dates on
    */
   public static Advance advance(Plan p, BookedBalance booked) {
     Iterator<LocalDate> dates = ruleDates(p);
     long passed = 0;
-    Work first = null;
+    LocalDate first = null;
     while (dates.hasNext()) {
       LocalDate on = dates.next();
       if (first == null) {
         passed++;
-        first = at(p, 0, on);
+        if (!isSkipped(p, on)) {
+          first = on;
+        }
         continue;
       }
       if (isSkipped(p, on)) {
         passed++;
         continue;
       }
-      return new Advance(entered(p, first, booked), on, passed);
+      return new Advance(first, entered(p, first, booked), on, passed);
     }
-    return new Advance(first == null ? null : entered(p, first, booked), null, passed);
+    return new Advance(first, entered(p, first, booked), null, passed);
   }
 
   /**
-   * The first occurrence as it is entered: a computed loan payment is split from the booked balance
-   * before its due date, without projected movements.
+   * The occurrence on {@code first} as it is entered: a computed loan payment is split from the
+   * booked balance before its due date, without projected movements. Null when skipping.
    */
-  private static Occurrence entered(Plan p, Work first, BookedBalance booked) {
-    if (booked != null && isComputed(p)) {
-      splitPayment(p, first, booked.before(p.loan().accountId(), first.due));
+  private static Occurrence entered(Plan p, LocalDate first, BookedBalance booked) {
+    if (first == null || booked == null) {
+      return null;
     }
-    return first.done();
+    Work w = at(p, 0, first);
+    if (isComputed(p)) {
+      splitPayment(p, w, booked.before(p.loan().accountId(), w.due));
+    }
+    return w.done();
   }
 
   // ---- occurrences before loan splits ---------------------------------------------------------
@@ -281,13 +292,15 @@ public final class Occurrences {
     }
 
     Occurrence done() {
-      long sum = 0;
+      // Summed exactly: lines whose sum is beyond the long range do not match, and do not throw.
+      BigInteger sum = BigInteger.ZERO;
       List<Long> list = new ArrayList<>(amounts.length);
       for (long a : amounts) {
-        sum = Math.addExact(sum, a);
+        sum = sum.add(BigInteger.valueOf(a));
         list.add(a);
       }
-      return new Occurrence(on, due, amount, List.copyOf(list), sum == amount);
+      return new Occurrence(
+          on, due, amount, List.copyOf(list), sum.equals(BigInteger.valueOf(amount)));
     }
   }
 

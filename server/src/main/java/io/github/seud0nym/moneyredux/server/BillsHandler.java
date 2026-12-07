@@ -204,15 +204,15 @@ final class BillsHandler {
     }
     // An entered loan payment is split from booked money only; skip needs no split.
     Occurrences.Advance a = Occurrences.advance(s.plan(), enter ? ScheduleStore.booked(dsl) : null);
-    Occurrences.Occurrence o = a.occurrence();
-    if (o == null) {
+    if (a.occurrenceOn() == null) {
       throw conflict(ErrorCode.BILL_ENDED);
     }
-    if (!o.occurrenceOn().equals(occurrenceOn)) {
+    if (!a.occurrenceOn().equals(occurrenceOn)) {
       throw conflict(ErrorCode.BILL_NOT_DUE);
     }
     String txnUid = null;
     if (enter) {
+      Occurrences.Occurrence o = a.occurrence();
       if (s.accountId() == null) {
         throw conflict(ErrorCode.BILL_NO_ACCOUNT);
       }
