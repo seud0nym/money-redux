@@ -1,0 +1,383 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
+
+import io.github.seud0nym.moneyredux.server.db.tables.Account;
+import io.github.seud0nym.moneyredux.server.db.tables.Category;
+import io.github.seud0nym.moneyredux.server.db.tables.Txn;
+import io.github.seud0nym.moneyredux.server.db.tables.TxnSplit;
+import io.javalin.http.Context;
+import io.javalin.openapi.HttpMethod;
+import io.javalin.openapi.OpenApi;
+import io.javalin.openapi.OpenApiContent;
+import io.javalin.openapi.OpenApiParam;
+import io.javalin.openapi.OpenApiResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Stream;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.Record;
+import org.jooq.impl.DSL;
+
+/**
+ * {@code GET /api/accounts/{uid}/register}: one account's transactions in register order, a page at
+ * a time, each with the running balance after it.
+ *
+ * <p>Register order is {@code (posted_on, id)}: the importer inserts in Money's id order, so rows
+ * of one date keep Money's order. Paging is by key, not offset: the cursor holds the last row's
+ * date and id, so a page costs the same anywhere in the register. The balance before a page is one
+ * sum over the rows before it, read fresh for every page, so an edit between two pages never leaves
+ * a stale balance. Running balances are added up in Java with exact arithmetic.
+ */
+final class RegisterHandler {
+
+  static final String PATH = "/api/accounts/{uid}/register";
+
+  static final int DEFAULT_LIMIT = 100;
+  static final int MAX_LIMIT = 500;
+
+  private RegisterHandler() {}
+
+  /** The register key of a row: where a page that follows it starts. */
+  private record Key(String postedOn, long id) {}
+
+  /** What a single split says about its row. */
+  private record SplitInfo(int count, String categoryUid, List<String> path, RegisterTransfer to) {}
+
+  @OpenApi(
+      path = PATH,
+      methods = HttpMethod.GET,
+      operationId = "getRegister",
+      summary = "A page of an account's register with running balances",
+      tags = {"Accounts"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      queryParams = {
+        @OpenApiParam(name = "from", description = "First date, YYYY-MM-DD, inclusive"),
+        @OpenApiParam(name = "to", description = "Last date, YYYY-MM-DD, inclusive"),
+        @OpenApiParam(name = "cursor", description = "A previous page's nextCursor"),
+        @OpenApiParam(name = "limit", type = Integer.class, description = "Rows, 1 to 500")
+      },
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = RegisterPage.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void get(Context ctx) {
+    String from = date(ctx, "from");
+    String to = date(ctx, "to");
+    Key cursor = decodeCursor(ctx.queryParam("cursor"));
+    int limit = limit(ctx.queryParam("limit"));
+
+    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    Record account =
+        dsl.select(ACCOUNT.ID, ACCOUNT.UID, ACCOUNT.CURRENCY_CODE)
+            .from(ACCOUNT)
+            .where(ACCOUNT.UID.eq(ctx.pathParam("uid")))
+            .fetchOne();
+    if (account == null) {
+      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+    }
+    long accountId = account.get(ACCOUNT.ID);
+
+    // The page starts after the cursor's row or at `from`, whichever is later. A cursor dated
+    // before `from` adds nothing, so only one of the two bounds the page.
+    boolean byCursor = cursor != null && (from == null || cursor.postedOn().compareTo(from) >= 0);
+    Condition inPage;
+    Condition beforePage;
+    if (byCursor) {
+      inPage = DSL.row(TXN.POSTED_ON, TXN.ID).gt(cursor.postedOn(), cursor.id());
+      beforePage = DSL.row(TXN.POSTED_ON, TXN.ID).le(cursor.postedOn(), cursor.id());
+    } else if (from != null) {
+      inPage = TXN.POSTED_ON.ge(from);
+      beforePage = TXN.POSTED_ON.lt(from);
+    } else {
+      inPage = DSL.trueCondition();
+      beforePage = DSL.falseCondition();
+    }
+    if (to != null) {
+      inPage = inPage.and(TXN.POSTED_ON.le(to));
+    }
+
+    long start =
+        dsl.select(DSL.coalesce(DSL.sum(TXN.AMOUNT_CENTS).coerce(Long.class), 0L))
+            .from(TXN)
+            .where(TXN.ACCOUNT_ID.eq(accountId))
+            .and(TXN.IS_VOID.eq(0L))
+            .and(beforePage)
+            .fetchSingle()
+            .value1();
+
+    List<? extends Record> txns =
+        dsl.select(
+                TXN.ID,
+                TXN.UID,
+                TXN.POSTED_ON,
+                TXN.KIND,
+                TXN.NUMBER,
+                PAYEE.UID,
+                PAYEE.NAME,
+                TXN.MEMO,
+                TXN.AMOUNT_CENTS,
+                TXN.CLEARED_STATE,
+                TXN.IS_VOID)
+            .from(TXN)
+            .leftJoin(PAYEE)
+            .on(PAYEE.ID.eq(TXN.PAYEE_ID))
+            .where(TXN.ACCOUNT_ID.eq(accountId))
+            .and(inPage)
+            .orderBy(TXN.POSTED_ON, TXN.ID)
+            .limit(limit + 1)
+            .fetch();
+    boolean more = txns.size() > limit;
+    if (more) {
+      txns = txns.subList(0, limit);
+    }
+
+    List<Long> ids = txns.stream().map(r -> r.get(TXN.ID)).toList();
+    Map<Long, SplitInfo> splits = splits(dsl, ids);
+    Map<Long, RegisterTransfer> cashLegs =
+        cashLegsOf(
+            dsl,
+            txns.stream()
+                .filter(
+                    r -> "investment".equals(r.get(TXN.KIND)) && !splits.containsKey(r.get(TXN.ID)))
+                .map(r -> r.get(TXN.ID))
+                .toList());
+
+    List<RegisterRow> rows = new ArrayList<>(txns.size());
+    long balance = start;
+    for (Record r : txns) {
+      long id = r.get(TXN.ID);
+      long amount = r.get(TXN.AMOUNT_CENTS);
+      boolean voided = r.get(TXN.IS_VOID) == 1;
+      if (!voided) {
+        balance = Math.addExact(balance, amount);
+      }
+      SplitInfo s = splits.getOrDefault(id, new SplitInfo(0, null, List.of(), cashLegs.get(id)));
+      rows.add(
+          new RegisterRow(
+              r.get(TXN.UID),
+              r.get(TXN.POSTED_ON),
+              r.get(TXN.KIND),
+              r.get(TXN.NUMBER),
+              r.get(PAYEE.UID),
+              r.get(PAYEE.NAME),
+              r.get(TXN.MEMO),
+              amount,
+              r.get(TXN.CLEARED_STATE),
+              voided,
+              balance,
+              s.count(),
+              s.categoryUid(),
+              s.path(),
+              s.to()));
+    }
+    String next = null;
+    if (more) {
+      Record last = txns.get(txns.size() - 1);
+      next = encodeCursor(new Key(last.get(TXN.POSTED_ON), last.get(TXN.ID)));
+    }
+    ctx.json(
+        new RegisterPage(
+            account.get(ACCOUNT.UID), account.get(ACCOUNT.CURRENCY_CODE), start, rows, next));
+  }
+
+  /**
+   * The splits of the given transactions, summarised: the count, and for a single split its
+   * category and path, or the transaction and account on the other side of a transfer or cash leg.
+   */
+  private static Map<Long, SplitInfo> splits(DSLContext dsl, List<Long> txnIds) {
+    Map<Long, SplitInfo> out = new HashMap<>();
+    if (txnIds.isEmpty()) {
+      return out;
+    }
+    TxnSplit s = TXN_SPLIT.as("s");
+    Category c0 = CATEGORY.as("c0");
+    Category c1 = CATEGORY.as("c1");
+    Category c2 = CATEGORY.as("c2");
+    TxnSplit other = TXN_SPLIT.as("other");
+    Txn otherTxn = TXN.as("other_txn");
+    Account otherAccount = ACCOUNT.as("other_account");
+    Txn invTxn = TXN.as("inv_txn");
+    Account invAccount = ACCOUNT.as("inv_account");
+    Map<Long, Integer> counts = new HashMap<>();
+    Map<Long, Record> firsts = new HashMap<>();
+    dsl.select(
+            s.TXN_ID,
+            s.INVESTMENT_TXN_ID,
+            c0.UID,
+            c0.NAME,
+            c1.NAME,
+            c2.NAME,
+            otherTxn.UID,
+            otherAccount.UID,
+            otherAccount.NAME,
+            invTxn.UID,
+            invAccount.UID,
+            invAccount.NAME)
+        .from(s)
+        .leftJoin(c0)
+        .on(c0.ID.eq(s.CATEGORY_ID))
+        .leftJoin(c1)
+        .on(c1.ID.eq(c0.PARENT_ID))
+        .leftJoin(c2)
+        .on(c2.ID.eq(c1.PARENT_ID))
+        .leftJoin(other)
+        .on(other.ID.eq(s.TRANSFER_SPLIT_ID))
+        .leftJoin(otherTxn)
+        .on(otherTxn.ID.eq(other.TXN_ID))
+        .leftJoin(otherAccount)
+        .on(otherAccount.ID.eq(otherTxn.ACCOUNT_ID))
+        .leftJoin(invTxn)
+        .on(invTxn.ID.eq(s.INVESTMENT_TXN_ID))
+        .leftJoin(invAccount)
+        .on(invAccount.ID.eq(invTxn.ACCOUNT_ID))
+        .where(s.TXN_ID.in(txnIds))
+        .orderBy(s.TXN_ID, s.LINE_NO)
+        .fetch()
+        .forEach(
+            r -> {
+              long txnId = r.get(s.TXN_ID);
+              counts.merge(txnId, 1, Integer::sum);
+              firsts.putIfAbsent(txnId, r);
+            });
+    counts.forEach(
+        (txnId, count) -> {
+          if (count != 1) {
+            out.put(txnId, new SplitInfo(count, null, List.of(), null));
+            return;
+          }
+          Record r = firsts.get(txnId);
+          String categoryUid = r.get(c0.UID);
+          List<String> path =
+              categoryUid == null
+                  ? List.of()
+                  : Stream.of(r.get(c2.NAME), r.get(c1.NAME), r.get(c0.NAME))
+                      .filter(Objects::nonNull)
+                      .toList();
+          RegisterTransfer to = null;
+          if (r.get(otherTxn.UID) != null) {
+            to =
+                new RegisterTransfer(
+                    r.get(otherAccount.UID), r.get(otherAccount.NAME), r.get(otherTxn.UID));
+          } else if (r.get(invTxn.UID) != null && !txnId.equals(r.get(s.INVESTMENT_TXN_ID))) {
+            // A cash leg in the investment account's own row is not another side.
+            to =
+                new RegisterTransfer(
+                    r.get(invAccount.UID), r.get(invAccount.NAME), r.get(invTxn.UID));
+          }
+          out.put(txnId, new SplitInfo(1, categoryUid, path, to));
+        });
+    return out;
+  }
+
+  /** For investment rows with no splits: the row, in another account, whose split is the cash. */
+  private static Map<Long, RegisterTransfer> cashLegsOf(DSLContext dsl, List<Long> investmentIds) {
+    Map<Long, RegisterTransfer> out = new HashMap<>();
+    if (investmentIds.isEmpty()) {
+      return out;
+    }
+    dsl.select(TXN_SPLIT.INVESTMENT_TXN_ID, TXN.UID, ACCOUNT.UID, ACCOUNT.NAME)
+        .from(TXN_SPLIT)
+        .join(TXN)
+        .on(TXN.ID.eq(TXN_SPLIT.TXN_ID))
+        .join(ACCOUNT)
+        .on(ACCOUNT.ID.eq(TXN.ACCOUNT_ID))
+        .where(TXN_SPLIT.INVESTMENT_TXN_ID.in(investmentIds))
+        .fetch()
+        .forEach(
+            r ->
+                out.put(
+                    r.get(TXN_SPLIT.INVESTMENT_TXN_ID),
+                    new RegisterTransfer(r.get(ACCOUNT.UID), r.get(ACCOUNT.NAME), r.get(TXN.UID))));
+    return out;
+  }
+
+  private static ApiException badRequest(String field) {
+    return new ApiException(400, ErrorCode.BAD_REQUEST, Map.of("field", field));
+  }
+
+  /** A {@code YYYY-MM-DD} query parameter, or null when absent. */
+  private static String date(Context ctx, String name) {
+    String v = ctx.queryParam(name);
+    if (v == null) {
+      return null;
+    }
+    if (!isDate(v)) {
+      throw badRequest(name);
+    }
+    return v;
+  }
+
+  private static boolean isDate(String v) {
+    try {
+      // The round trip refuses forms the database never holds, such as a signed or 5-digit year.
+      return LocalDate.parse(v).toString().equals(v);
+    } catch (DateTimeParseException e) {
+      return false;
+    }
+  }
+
+  private static int limit(String v) {
+    if (v == null) {
+      return DEFAULT_LIMIT;
+    }
+    int n;
+    try {
+      n = Integer.parseInt(v);
+    } catch (NumberFormatException e) {
+      throw badRequest("limit");
+    }
+    if (n < 1 || n > MAX_LIMIT) {
+      throw badRequest("limit");
+    }
+    return n;
+  }
+
+  /** The cursor is the row's date and id, base64url-encoded so clients treat it as opaque. */
+  private static String encodeCursor(Key key) {
+    return Base64.getUrlEncoder()
+        .withoutPadding()
+        .encodeToString((key.postedOn() + "." + key.id()).getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static Key decodeCursor(String v) {
+    if (v == null) {
+      return null;
+    }
+    try {
+      String s = new String(Base64.getUrlDecoder().decode(v), StandardCharsets.UTF_8);
+      int dot = s.indexOf('.');
+      if (dot < 0) {
+        throw badRequest("cursor");
+      }
+      String postedOn = s.substring(0, dot);
+      String id = s.substring(dot + 1);
+      if (!isDate(postedOn) || id.isEmpty() || !id.chars().allMatch(Character::isDigit)) {
+        throw badRequest("cursor");
+      }
+      return new Key(postedOn, Long.parseLong(id));
+    } catch (IllegalArgumentException e) {
+      // Not base64, or an id beyond a long (NumberFormatException is an IllegalArgumentException).
+      throw badRequest("cursor");
+    }
+  }
+}
