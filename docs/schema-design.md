@@ -901,7 +901,7 @@ std; `name` TEXT no null; `target_cents` (> 0, nullable: Money allows a goal wit
 
 #### `loyalty_program`
 
-std; `name` TEXT UNIQUE NOCASE; `member_number` TEXT (nullable; entered by the user, not imported); `unit` enum
+std; `name` TEXT UNIQUE NOCASE; `member_number` TEXT (nullable; entered by the user, not imported; a sensitive column, `docs/privacy-and-logging.md`); `unit` enum
 `points`, `miles`, `other`; `expiry_months` INTEGER (nullable: no expiry); `website`, `notes`; `is_closed`;
 `mny_id` (`hpgm`).
 

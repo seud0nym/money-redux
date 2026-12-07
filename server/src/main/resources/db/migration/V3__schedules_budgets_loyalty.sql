@@ -16,7 +16,8 @@ CREATE TABLE loyalty_program (
     AND length(replace(uid, '-', '')) = 32 AND substr(uid, 9, 1) = '-' AND substr(uid, 14, 2) = '-7'
     AND substr(uid, 19, 1) = '-' AND substr(uid, 20, 1) IN ('8', '9', 'a', 'b') AND substr(uid, 24, 1) = '-'),
   name TEXT COLLATE NOCASE NOT NULL UNIQUE,
-  -- Entered by the user, never imported (staging does not carry it).
+  -- Entered by the user, never imported (staging does not carry it). Sensitive (docs/privacy-and-logging.md): never
+  -- indexed, in a view, in a predicate or logged.
   member_number TEXT,
   unit TEXT NOT NULL CHECK (unit IN ('points', 'miles', 'other')),
   -- Null: units do not expire.

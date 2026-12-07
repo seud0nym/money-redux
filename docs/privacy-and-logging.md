@@ -28,6 +28,8 @@ never exported in clear (`docs/schema-design.md`, D11):
 
 - `account.account_number_secret`: the full account number (opt-in), as an envelope.
 - `account.account_number_last4`: shown in the UI and used for download matching, but never logged.
+- `loyalty_program.member_number`: a membership number the user enters (never imported). Stored as text, not an
+  envelope; shown in the UI, never logged.
 
 ## Mechanism
 
