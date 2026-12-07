@@ -179,6 +179,9 @@ public final class RawArchiver {
     try (Statement st = conn.createStatement()) {
       st.execute("PRAGMA journal_mode=OFF");
       st.execute("PRAGMA synchronous=OFF");
+      // Each _raw_column row is written before its _raw_table row. Off explicitly: some builds of
+      // the driver (sqlite-jdbc-crypt) turn foreign keys on by default.
+      st.execute("PRAGMA foreign_keys=OFF");
       st.execute("CREATE TABLE _raw_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
       st.execute(
           "CREATE TABLE _raw_table (table_no INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,"

@@ -36,6 +36,11 @@ final class StagingFixture implements AutoCloseable {
     this.file = file;
     try {
       conn = DriverManager.getConnection("jdbc:sqlite:" + file);
+      // Rows are inserted out of order (a link set before its target exists) and some fixtures are
+      // broken on purpose. Off explicitly: sqlite-jdbc-crypt turns foreign keys on by default.
+      try (var st = conn.createStatement()) {
+        st.execute("pragma foreign_keys = off");
+      }
       for (String script : SCRIPTS) {
         apply(script);
       }

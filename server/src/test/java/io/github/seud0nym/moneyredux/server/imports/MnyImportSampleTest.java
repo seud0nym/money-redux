@@ -56,7 +56,8 @@ class MnyImportSampleTest {
             },
             Map.of(),
             new PrintStream(console, true, StandardCharsets.UTF_8));
-    assertEquals(0, exit, "the sample extracts");
+    // The console carries the importer's typed events only: reason codes and counts.
+    assertEquals(0, exit, () -> "the sample extracts: " + console.toString(StandardCharsets.UTF_8));
     Path staging = out.resolve("staging.sqlite");
     assertTrue(Files.isRegularFile(staging));
 
