@@ -47,6 +47,7 @@ class ServerAppTest {
         "127.0.0.1",
         0,
         Path.of("canary-data-dir"),
+        true,
         Path.of("canary-data-dir").resolve("logs"),
         Duration.ofSeconds(15));
   }

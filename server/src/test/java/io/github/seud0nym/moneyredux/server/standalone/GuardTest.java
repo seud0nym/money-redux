@@ -68,6 +68,7 @@ class GuardTest {
             "127.0.0.1",
             0,
             Path.of("canary-data-dir"),
+            true,
             Path.of("canary-data-dir").resolve("logs"),
             Duration.ofSeconds(15));
     Log log = Log.consoleOnly(new PrintStream(buffer, true, StandardCharsets.UTF_8));

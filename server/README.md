@@ -31,6 +31,13 @@ A bad setting stops the server with a reason code and the setting's name, never 
 
 Package `...server.standalone`; `Main` runs it in standalone mode. Server mode has none of it except the WebSocket.
 
+- **Data folder.** Before anything else is written, the default per-user data folder is created owner-only
+  (`rwx------`, or an owner-only ACL on Windows), and an existing one is restricted again. A configured data folder
+  is never changed: a missing one is created owner-only, and one that group or others can write to stops startup
+  with `config.invalid` (`DATA_DIR_NOT_PRIVATE`, `data-dir`). A default path that is a symbolic link is treated
+  like a configured folder, and a missing folder named through `..` is refused (`INVALID_VALUE`). On Windows an
+  existing configured folder is not checked.
+
 - **Launch.** The server takes the lock file `money-redux.lock` in the data folder (an OS lock held for its whole
   life), binds the configured loopback host on a random free port, writes `port`, `pid` and the per-launch `token`
   into the lock file (owner-only), and opens a window on `/launch?code=<one-time code>`. The browser gets the

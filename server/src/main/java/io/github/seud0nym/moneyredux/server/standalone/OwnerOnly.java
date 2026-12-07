@@ -50,6 +50,34 @@ final class OwnerOnly {
     }
   }
 
+  /**
+   * Creates a folder that is owner-only from the moment it exists (its parents, if missing, get the
+   * defaults), so no entry can be added to it before it is restricted. Where only ACLs are
+   * supported, it is created and then restricted.
+   *
+   * @throws java.nio.file.FileAlreadyExistsException if something is already there
+   */
+  static void createDirectory(Path dir) throws IOException {
+    dir = dir.toAbsolutePath();
+    // A trailing "." names its parent: without this, the parent would be made with the default
+    // permissions and the folder itself would then already exist.
+    while (dir.getFileName() != null && dir.getFileName().toString().equals(".")) {
+      dir = dir.getParent();
+    }
+    Path parent = dir.getParent();
+    if (parent != null) {
+      Files.createDirectories(parent);
+    }
+    if (dir.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+      // The umask can only take permissions away from rwx------.
+      Files.createDirectory(
+          dir, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+    } else {
+      Files.createDirectory(dir);
+    }
+    restrict(dir);
+  }
+
   /** Creates the folder if needed (and its parents), then restricts it. */
   static Path directory(Path dir) throws IOException {
     Files.createDirectories(dir);

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -287,6 +288,19 @@ class ConfigTest {
     Config c = load(new String[] {"--data-dir=/canary/data"}, Map.of());
     assertEquals(Path.of("/canary/data"), c.dataDir());
     assertEquals(Path.of("/canary/data").resolve("logs"), c.logDir());
+  }
+
+  @Test
+  void defaultDataDirIsNotConfigured() throws Exception {
+    assertFalse(load(NO_ARGS, Map.of()).dataDirConfigured());
+  }
+
+  @Test
+  void dataDirFromAnySourceIsConfigured() throws Exception {
+    assertTrue(load(new String[] {"--data-dir=/canary/data"}, Map.of()).dataDirConfigured());
+    assertTrue(load(NO_ARGS, Map.of("MONEYREDUX_DATA_DIR", "/canary/data")).dataDirConfigured());
+    Path file = props("d.properties", "data-dir=/canary/data\n");
+    assertTrue(load(new String[] {"--config=" + file}, Map.of()).dataDirConfigured());
   }
 
   @Test
