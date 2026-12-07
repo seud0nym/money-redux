@@ -1,0 +1,1080 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The bills endpoints: GET /api/bills, POST /api/bills/{scheduleUid}/enter and .../skip, over a
+ * seeded book with a fixed clock (today 2025-01-10). Synthetic data, canary strings.
+ */
+class BillsApiTest extends ScheduleApiTestBase {
+
+  private static final String BILLS = "/api/bills";
+
+  private static String enterPath(String scheduleUid) {
+    return BILLS + "/" + scheduleUid + "/enter";
+  }
+
+  private static String skipPath(String scheduleUid) {
+    return BILLS + "/" + scheduleUid + "/skip";
+  }
+
+  private JsonNode bills(String query) throws Exception {
+    return get(BILLS + query, 200).get("bills");
+  }
+
+  private List<String> dueDates(String query) throws Exception {
+    return texts(bills(query), "dueOn");
+  }
+
+  private void assertError(JsonNode e, String code) {
+    assertEquals(code, e.get("code").asText());
+    assertNotNull(e.get("params"));
+  }
+
+  private void assertCheckViewsEmpty() throws Exception {
+    assertEquals(0, count("v_chk_split_totals"), "v_chk_split_totals");
+    assertEquals(0, count("v_chk_transfers"), "v_chk_transfers");
+  }
+
+  private long doneCount(String scheduleUid) throws Exception {
+    return queryLong("select occurrences_done from schedule where uid = ?", scheduleUid);
+  }
+
+  private String nextDue(String scheduleUid) throws Exception {
+    return queryString("select next_due_on from schedule where uid = ?", scheduleUid);
+  }
+
+  private long isActive(String scheduleUid) throws Exception {
+    return queryLong("select is_active from schedule where uid = ?", scheduleUid);
+  }
+
+  // ---- 1. list without until -------------------------------------------------------------------
+
+  @Test
+  void emptyBookGivesAnEmptyList() throws Exception {
+    assertEquals(0, bills("").size());
+  }
+
+  @Test
+  void withoutUntilEachScheduleShowsItsFirstOccurrenceOrderedByDueOn() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String later = schedule(a, -300, "monthly", 1, "2025-02-01", "2025-02-01");
+    String middle = schedule(a, -200, "weekly", 1, "2025-01-15", "2025-01-15");
+    String overdue = schedule(a, -100, "daily", 1, "2025-01-05", "2025-01-05");
+
+    JsonNode list = bills("");
+
+    assertEquals(3, list.size());
+    assertEquals(List.of(overdue, middle, later), texts(list, "scheduleUid"));
+    assertEquals(List.of("2025-01-05", "2025-01-15", "2025-02-01"), texts(list, "dueOn"));
+    assertEquals(List.of("2025-01-05", "2025-01-15", "2025-02-01"), texts(list, "occurrenceOn"));
+    assertTrue(list.get(0).get("overdue").asBoolean());
+    assertFalse(list.get(1).get("overdue").asBoolean());
+    assertFalse(list.get(2).get("overdue").asBoolean());
+    assertEquals(-100, list.get(0).get("amountCents").asLong());
+  }
+
+  @Test
+  void aBillDueTodayIsNotOverdueAndOneDueYesterdayIs() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    schedule(a, -100, "monthly", 1, "2025-01-09", "2025-01-09");
+    schedule(a, -100, "monthly", 1, "2025-01-10", "2025-01-10");
+
+    JsonNode list = bills("");
+
+    assertEquals("2025-01-09", list.get(0).get("dueOn").asText());
+    assertTrue(list.get(0).get("overdue").asBoolean());
+    assertEquals("2025-01-10", list.get(1).get("dueOn").asText());
+    assertFalse(list.get(1).get("overdue").asBoolean());
+  }
+
+  @Test
+  void inactiveSchedulesAndSchedulesWithNoNextDueDateAreLeftOut() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String shown = schedule(a, -100, "monthly", 1, "2025-01-15", "2025-01-15");
+    String inactive = schedule(a, -100, "monthly", 1, "2025-01-16", "2025-01-16");
+    setSchedule(inactive, "is_active", 0);
+    String noNext = schedule(a, -100, "monthly", 1, "2025-01-17", null);
+
+    assertEquals(List.of(shown), texts(bills(""), "scheduleUid"));
+    assertEquals(
+        List.of(shown),
+        List.copyOf(
+            new java.util.LinkedHashSet<>(texts(bills("?until=2025-12-31"), "scheduleUid"))));
+    assertNotNull(noNext);
+  }
+
+  @Test
+  void aBillCarriesItsAccountPayeeMemoNumberMethodAndFrequency() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String p = payee("CANARY_PAYEE");
+    String s = schedule(a, -12_345, "monthly", 3, "2025-01-05", "2025-01-05");
+    setSchedule(s, "payee_id", id("payee", p));
+    setSchedule(s, "memo", "CANARY_MEMO");
+    setSchedule(s, "number", "CANARY_NUMBER_1");
+    setSchedule(s, "auto_enter", 1);
+
+    JsonNode b = bills("").get(0);
+
+    assertEquals(s, b.get("scheduleUid").asText());
+    assertEquals(a, b.get("accountUid").asText());
+    assertEquals("CANARY_CHEQUE", b.get("accountName").asText());
+    assertEquals("AUD", b.get("currency").asText());
+    assertEquals(p, b.get("payeeUid").asText());
+    assertEquals("CANARY_PAYEE", b.get("payeeName").asText());
+    assertEquals("CANARY_MEMO", b.get("memo").asText());
+    assertEquals("CANARY_NUMBER_1", b.get("number").asText());
+    assertEquals(-12_345, b.get("amountCents").asLong());
+    assertEquals("fixed", b.get("amountMethod").asText());
+    assertEquals("monthly", b.get("frequency").asText());
+    assertEquals(3, b.get("intervalCount").asInt());
+    assertTrue(b.get("autoEnter").asBoolean());
+  }
+
+  @Test
+  void aBareBillHasNullAccountPayeeMemoAndNumberAndOneUncategorisedLine() throws Exception {
+    schedule(null, -777, "monthly", 1, "2025-01-15", "2025-01-15");
+
+    JsonNode b = bills("").get(0);
+
+    assertTrue(isNull(b, "accountUid"));
+    assertTrue(isNull(b, "accountName"));
+    assertTrue(isNull(b, "currency"));
+    assertTrue(isNull(b, "payeeUid"));
+    assertTrue(isNull(b, "payeeName"));
+    assertTrue(isNull(b, "memo"));
+    assertTrue(isNull(b, "number"));
+    assertFalse(b.get("autoEnter").asBoolean());
+    assertTrue(b.get("linesMatch").asBoolean());
+    assertEquals(1, b.get("lines").size());
+    JsonNode l = b.get("lines").get(0);
+    assertEquals(0, l.get("lineNo").asInt());
+    assertEquals(-777, l.get("amountCents").asLong());
+    assertTrue(isNull(l, "categoryUid"));
+    assertEquals(0, l.get("categoryPath").size());
+    assertTrue(isNull(l, "transferAccountUid"));
+    assertTrue(isNull(l, "transferAccountName"));
+    assertTrue(isNull(l, "loanPart"));
+    assertTrue(isNull(l, "memo"));
+  }
+
+  @Test
+  void linesComeInLineOrderWithCategoryPathAndTransferAccount() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String sav = account("CANARY_SAVINGS", "bank");
+    String top = category("CANARY_BILLS", null, 0);
+    String power = category("CANARY_POWER", top, 1);
+    String s = schedule(a, -12_345, "monthly", 1, "2025-01-15", "2025-01-15");
+    // Inserted out of order on purpose.
+    line(s, 2, -2_345, null, sav, null, null);
+    line(s, 0, -9_000, power, null, null, "CANARY_LINE");
+    line(s, 1, -1_000, top, null, null, null);
+
+    JsonNode b = bills("").get(0);
+    JsonNode lines = b.get("lines");
+
+    assertTrue(b.get("linesMatch").asBoolean());
+    assertEquals(3, lines.size());
+    assertEquals(List.of("0", "1", "2"), texts(lines, "lineNo"));
+    assertEquals(-9_000, lines.get(0).get("amountCents").asLong());
+    assertEquals(power, lines.get(0).get("categoryUid").asText());
+    assertEquals(List.of("CANARY_BILLS", "CANARY_POWER"), pathOf(lines.get(0)));
+    assertEquals("CANARY_LINE", lines.get(0).get("memo").asText());
+    assertEquals(List.of("CANARY_BILLS"), pathOf(lines.get(1)));
+    assertEquals(-1_000, lines.get(1).get("amountCents").asLong());
+    assertEquals(-2_345, lines.get(2).get("amountCents").asLong());
+    assertTrue(isNull(lines.get(2), "categoryUid"));
+    assertEquals(sav, lines.get(2).get("transferAccountUid").asText());
+    assertEquals("CANARY_SAVINGS", lines.get(2).get("transferAccountName").asText());
+  }
+
+  private static List<String> pathOf(JsonNode line) {
+    java.util.ArrayList<String> out = new java.util.ArrayList<>();
+    for (JsonNode n : line.get("categoryPath")) {
+      out.add(n.asText());
+    }
+    return out;
+  }
+
+  @Test
+  void linesMatchIsFalseWhenTheLinesDoNotSumToTheAmount() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -1_000, "monthly", 1, "2025-01-15", "2025-01-15");
+    line(s, 0, -600, null, null, null, null);
+    line(s, 1, -300, null, null, null, null);
+
+    JsonNode b = bills("").get(0);
+
+    assertFalse(b.get("linesMatch").asBoolean());
+    assertEquals(-1_000, b.get("amountCents").asLong());
+  }
+
+  // ---- 2. list with until ----------------------------------------------------------------------
+
+  @Test
+  void untilGivesEveryDailyOccurrenceUpToAndIncludingTheUntilDate() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    schedule(a, -100, "daily", 1, "2025-01-10", "2025-01-10");
+
+    assertEquals(
+        List.of("2025-01-10", "2025-01-11", "2025-01-12", "2025-01-13"),
+        dueDates("?until=2025-01-13"));
+    assertEquals(List.of("2025-01-10"), dueDates("?until=2025-01-10"));
+  }
+
+  @Test
+  void untilBeforeEveryDueDateGivesAnEmptyList() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    schedule(a, -100, "monthly", 1, "2025-01-15", "2025-01-15");
+
+    assertEquals(0, bills("?until=2025-01-14").size());
+    assertEquals(0, bills("?until=2025-01-01").size());
+  }
+
+  @Test
+  void untilListsOverdueOccurrencesWithTheOverdueFlag() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    schedule(a, -100, "daily", 1, "2025-01-08", "2025-01-08");
+
+    JsonNode list = bills("?until=2025-01-11");
+
+    assertEquals(
+        List.of("2025-01-08", "2025-01-09", "2025-01-10", "2025-01-11"), texts(list, "dueOn"));
+    assertTrue(list.get(0).get("overdue").asBoolean());
+    assertTrue(list.get(1).get("overdue").asBoolean());
+    assertFalse(list.get(2).get("overdue").asBoolean());
+    assertFalse(list.get(3).get("overdue").asBoolean());
+  }
+
+  @Test
+  void untilListsWeeklyAndFortnightlyOccurrences() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String weekly = schedule(a, -100, "weekly", 1, "2025-01-10", "2025-01-10");
+    String fortnightly = schedule(a, -200, "weekly", 2, "2025-01-11", "2025-01-11");
+
+    JsonNode list = bills("?until=2025-02-07");
+
+    List<String> weeklyDates = new java.util.ArrayList<>();
+    List<String> fortnightlyDates = new java.util.ArrayList<>();
+    for (JsonNode b : list) {
+      (b.get("scheduleUid").asText().equals(weekly) ? weeklyDates : fortnightlyDates)
+          .add(b.get("dueOn").asText());
+    }
+    assertEquals(
+        List.of("2025-01-10", "2025-01-17", "2025-01-24", "2025-01-31", "2025-02-07"), weeklyDates);
+    // 2025-02-08 is a day after until.
+    assertEquals(List.of("2025-01-11", "2025-01-25"), fortnightlyDates);
+    assertEquals(
+        List.of("2025-01-11", "2025-01-25", "2025-02-08"),
+        texts(bills("?until=2025-02-08"), "dueOn").stream()
+            .filter(d -> d.equals("2025-01-11") || d.equals("2025-01-25") || d.equals("2025-02-08"))
+            .toList());
+    assertNotNull(fortnightly);
+  }
+
+  @Test
+  void untilListsSemiMonthlyOccurrencesOnTheFirstAndSixteenth() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    schedule(a, -100, "semi_monthly", 1, "2025-01-01", "2025-01-16");
+
+    assertEquals(List.of("2025-01-16", "2025-02-01", "2025-02-16"), dueDates("?until=2025-02-20"));
+  }
+
+  @Test
+  void untilListsSemiMonthlyFifteenthAndLastDayAcrossFebruary() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "semi_monthly", 1, "2025-01-15", "2025-01-15");
+    setSchedule(s, "month_day", 15);
+    setSchedule(s, "month_day_2", -1);
+
+    assertEquals(
+        List.of("2025-01-15", "2025-01-31", "2025-02-15", "2025-02-28", "2025-03-15"),
+        dueDates("?until=2025-03-15"));
+  }
+
+  @Test
+  void untilListsMonthlyOccurrencesAnchoredOnThe31stWithoutDrift() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    schedule(a, -100, "monthly", 1, "2025-01-31", "2025-01-31");
+
+    assertEquals(
+        List.of("2025-01-31", "2025-02-28", "2025-03-31", "2025-04-30"),
+        dueDates("?until=2025-04-30"));
+  }
+
+  @Test
+  void untilListsEveryThreeMonthsOccurrences() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    schedule(a, -100, "monthly", 3, "2025-01-15", "2025-01-15");
+
+    assertEquals(
+        List.of("2025-01-15", "2025-04-15", "2025-07-15", "2025-10-15", "2026-01-15"),
+        dueDates("?until=2026-01-15"));
+    assertEquals(List.of("2025-01-15", "2025-04-15"), dueDates("?until=2025-07-14"));
+  }
+
+  @Test
+  void untilListsYearlyAndEveryTwoYearsOccurrences() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    schedule(a, -100, "yearly", 2, "2025-03-15", "2025-03-15");
+
+    assertEquals(List.of("2025-03-15", "2027-03-15", "2029-03-15"), dueDates("?until=2030-01-01"));
+  }
+
+  @Test
+  void aOnceScheduleHasExactlyOneOccurrenceWhateverTheUntil() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    schedule(a, -100, "once", 1, "2025-02-01", "2025-02-01");
+
+    assertEquals(List.of("2025-02-01"), dueDates("?until=2030-01-01"));
+  }
+
+  @Test
+  void endOnStopsTheOccurrencesAndIsInclusive() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "daily", 1, "2025-01-10", "2025-01-10");
+    setSchedule(s, "end_on", "2025-01-12");
+
+    assertEquals(List.of("2025-01-10", "2025-01-11", "2025-01-12"), dueDates("?until=2025-01-31"));
+  }
+
+  @Test
+  void maxOccurrencesLessOccurrencesDoneStopsTheOccurrences() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "daily", 1, "2025-01-01", "2025-01-10");
+    setSchedule(s, "max_occurrences", 5);
+    setSchedule(s, "occurrences_done", 3);
+
+    assertEquals(List.of("2025-01-10", "2025-01-11"), dueDates("?until=2025-01-31"));
+  }
+
+  @Test
+  void aSkipExceptionDropsThatOccurrence() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "daily", 1, "2025-01-10", "2025-01-10");
+    skipException(s, "2025-01-11");
+
+    assertEquals(List.of("2025-01-10", "2025-01-12", "2025-01-13"), dueDates("?until=2025-01-13"));
+  }
+
+  @Test
+  void aSkipExceptionOnTheNextDueDateMakesTheNextOneTheFirstBill() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "daily", 1, "2025-01-10", "2025-01-10");
+    skipException(s, "2025-01-10");
+
+    JsonNode list = bills("");
+
+    assertEquals(1, list.size());
+    assertEquals("2025-01-11", list.get(0).get("dueOn").asText());
+    assertEquals("2025-01-11", list.get(0).get("occurrenceOn").asText());
+  }
+
+  @Test
+  void aChangeExceptionMovesTheDueDateAndChangesTheAmountKeepingTheRuleDate() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "weekly", 1, "2025-01-10", "2025-01-10");
+    changeException(s, "2025-01-17", "2025-01-20", -999L);
+
+    JsonNode list = bills("?until=2025-01-31");
+
+    assertEquals(
+        List.of("2025-01-10", "2025-01-20", "2025-01-24", "2025-01-31"), texts(list, "dueOn"));
+    JsonNode moved = list.get(1);
+    assertEquals("2025-01-17", moved.get("occurrenceOn").asText());
+    assertEquals(-999, moved.get("amountCents").asLong());
+    assertEquals(1, moved.get("lines").size());
+    assertEquals(-999, moved.get("lines").get(0).get("amountCents").asLong());
+    assertEquals(-100, list.get(0).get("amountCents").asLong());
+    assertEquals(-100, list.get(2).get("amountCents").asLong());
+    // The filter is on the due date, not the rule date.
+    assertEquals(List.of("2025-01-10"), dueDates("?until=2025-01-19"));
+  }
+
+  @Test
+  void aChangeExceptionWithOnlyAnAmountKeepsTheRuleDate() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "weekly", 1, "2025-01-10", "2025-01-10");
+    changeException(s, "2025-01-17", null, -555L);
+
+    JsonNode second = bills("?until=2025-01-17").get(1);
+
+    assertEquals("2025-01-17", second.get("dueOn").asText());
+    assertEquals(-555, second.get("amountCents").asLong());
+  }
+
+  @Test
+  void aChangeExceptionWithOnlyADateKeepsTheScheduleAmount() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "weekly", 1, "2025-01-10", "2025-01-10");
+    changeException(s, "2025-01-17", "2025-01-18", null);
+
+    JsonNode second = bills("?until=2025-01-18").get(1);
+
+    assertEquals("2025-01-18", second.get("dueOn").asText());
+    assertEquals(-100, second.get("amountCents").asLong());
+  }
+
+  @Test
+  void occurrencesOfSeveralSchedulesAreOrderedByDueOn() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String weekly = schedule(a, -100, "weekly", 1, "2025-01-10", "2025-01-10");
+    String monthly = schedule(a, -200, "monthly", 1, "2025-01-12", "2025-01-12");
+
+    JsonNode list = bills("?until=2025-01-20");
+
+    assertEquals(List.of("2025-01-10", "2025-01-12", "2025-01-17"), texts(list, "dueOn"));
+    assertEquals(List.of(weekly, monthly, weekly), texts(list, "scheduleUid"));
+  }
+
+  // ---- 3. until validation ---------------------------------------------------------------------
+
+  @Test
+  void aBadUntilIsABadRequestNamingTheField() throws Exception {
+    for (String bad :
+        new String[] {"2025-13-01", "2025-02-30", "tomorrow", "20250115", "2035-01-19"}) {
+      JsonNode e = get(BILLS + "?until=" + bad, 400);
+      assertEquals("BAD_REQUEST", e.get("code").asText(), bad);
+      assertEquals("until", e.get("params").get("field").asText(), bad);
+    }
+  }
+
+  @Test
+  void untilExactly3660DaysAfterTodayIsAccepted() throws Exception {
+    // 2025-01-10 + 3660 days (two leap days in between) is 2035-01-18.
+    JsonNode ok = get(BILLS + "?until=2035-01-18", 200);
+    assertEquals(0, ok.get("bills").size());
+  }
+
+  // ---- 4. enter --------------------------------------------------------------------------------
+
+  /** A monthly bill on the cheque account: two category lines, payee, memo and number. */
+  private String richBill(String a) throws Exception {
+    String p = payee("CANARY_PAYEE");
+    String top = category("CANARY_BILLS", null, 0);
+    String power = category("CANARY_POWER", top, 1);
+    String s = schedule(a, -12_345, "monthly", 1, "2025-01-05", "2025-01-05");
+    setSchedule(s, "payee_id", id("payee", p));
+    setSchedule(s, "memo", "CANARY_MEMO");
+    setSchedule(s, "number", "CANARY_NUMBER_1");
+    line(s, 0, -10_000, power, null, null, "CANARY_LINE");
+    line(s, 1, -2_345, top, null, null, null);
+    return s;
+  }
+
+  @Test
+  void enterCreatesTheTransactionWithItsSplitsAndAdvancesTheSchedule() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = richBill(a);
+
+    JsonNode r = post(enterPath(s), body("2025-01-05", null), 201);
+
+    assertEquals(s, r.get("scheduleUid").asText());
+    assertEquals("2025-02-05", r.get("nextDueOn").asText());
+    assertTrue(r.get("active").asBoolean());
+    String txnUid = r.get("txnUid").asText();
+    assertEquals(1, count("txn"));
+    assertEquals("2025-01-05", queryString("select posted_on from txn where uid = ?", txnUid));
+    assertEquals("standard", queryString("select kind from txn where uid = ?", txnUid));
+    assertEquals("uncleared", queryString("select cleared_state from txn where uid = ?", txnUid));
+    assertEquals("CANARY_NUMBER_1", queryString("select number from txn where uid = ?", txnUid));
+    assertEquals("CANARY_MEMO", queryString("select memo from txn where uid = ?", txnUid));
+    assertEquals(-12_345, queryLong("select amount_cents from txn where uid = ?", txnUid));
+    assertEquals(id("account", a), queryLong("select account_id from txn where uid = ?", txnUid));
+    assertEquals(
+        queryLong("select id from payee where name = 'CANARY_PAYEE'"),
+        queryLong("select payee_id from txn where uid = ?", txnUid));
+    assertEquals(id("schedule", s), queryLong("select schedule_id from txn where uid = ?", txnUid));
+    assertEquals(
+        "2025-01-05", queryString("select schedule_occurrence_on from txn where uid = ?", txnUid));
+
+    long txnId = id("txn", txnUid);
+    assertEquals(2, queryLong("select count(*) from txn_split where txn_id = ?", txnId));
+    assertEquals(
+        -10_000,
+        queryLong("select amount_cents from txn_split where txn_id = ? and line_no = 0", txnId));
+    assertEquals(
+        "CANARY_POWER",
+        queryString(
+            "select c.name from txn_split s join category c on c.id = s.category_id"
+                + " where s.txn_id = ? and s.line_no = 0",
+            txnId));
+    assertEquals(
+        "CANARY_LINE",
+        queryString("select memo from txn_split where txn_id = ? and line_no = 0", txnId));
+    assertEquals(
+        -2_345,
+        queryLong("select amount_cents from txn_split where txn_id = ? and line_no = 1", txnId));
+    assertEquals(
+        "CANARY_BILLS",
+        queryString(
+            "select c.name from txn_split s join category c on c.id = s.category_id"
+                + " where s.txn_id = ? and s.line_no = 1",
+            txnId));
+
+    assertEquals("2025-02-05", nextDue(s));
+    assertEquals(1, doneCount(s));
+    assertEquals(1, isActive(s));
+    assertCheckViewsEmpty();
+  }
+
+  @Test
+  void afterEnterTheBillListShowsTheNextOccurrence() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = richBill(a);
+
+    post(enterPath(s), body("2025-01-05", null), 201);
+    JsonNode list = bills("");
+
+    assertEquals(1, list.size());
+    assertEquals("2025-02-05", list.get(0).get("dueOn").asText());
+    // Entering the same occurrence again is no longer the next occurrence.
+    assertError(post(enterPath(s), body("2025-01-05", null), 409), "BILL_NOT_DUE");
+    assertEquals(1, count("txn"));
+  }
+
+  @Test
+  void enterOnAScheduleWithNoLinesWritesOneUncategorisedSplit() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -4_200, "monthly", 1, "2025-01-05", "2025-01-05");
+
+    JsonNode r = post(enterPath(s), body("2025-01-05", null), 201);
+
+    long txnId = id("txn", r.get("txnUid").asText());
+    assertEquals(1, queryLong("select count(*) from txn_split where txn_id = ?", txnId));
+    assertEquals(-4_200, queryLong("select amount_cents from txn_split where txn_id = ?", txnId));
+    assertEquals(0, queryLong("select line_no from txn_split where txn_id = ?", txnId));
+    assertNull(queryString("select category_id from txn_split where txn_id = ?", txnId));
+    assertCheckViewsEmpty();
+  }
+
+  @Test
+  void enterOfATransferLineCreatesThePairedTransactionLinkedBothWays() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String sav = account("CANARY_SAVINGS", "bank");
+    String p = payee("CANARY_PAYEE");
+    String top = category("CANARY_BILLS", null, 0);
+    String s = schedule(a, -6_000, "monthly", 1, "2025-01-05", "2025-01-05");
+    setSchedule(s, "payee_id", id("payee", p));
+    line(s, 0, -1_000, top, null, null, null);
+    line(s, 1, -5_000, null, sav, null, null);
+
+    JsonNode r = post(enterPath(s), body("2025-01-05", null), 201);
+
+    long mainTxn = id("txn", r.get("txnUid").asText());
+    assertEquals(2, count("txn"));
+    long otherTxn =
+        queryLong(
+            "select id from txn where account_id = ? and schedule_id is not null",
+            id("account", sav));
+    assertEquals(5_000, queryLong("select amount_cents from txn where id = ?", otherTxn));
+    assertEquals("2025-01-05", queryString("select posted_on from txn where id = ?", otherTxn));
+    assertEquals(
+        id("schedule", s), queryLong("select schedule_id from txn where id = ?", otherTxn));
+    assertEquals(
+        "2025-01-05", queryString("select schedule_occurrence_on from txn where id = ?", otherTxn));
+    assertEquals(id("payee", p), queryLong("select payee_id from txn where id = ?", otherTxn));
+    assertEquals(1, queryLong("select count(*) from txn_split where txn_id = ?", otherTxn));
+    assertEquals(5_000, queryLong("select amount_cents from txn_split where txn_id = ?", otherTxn));
+
+    long mainSplit =
+        queryLong("select id from txn_split where txn_id = ? and line_no = 1", mainTxn);
+    long otherSplit = queryLong("select id from txn_split where txn_id = ?", otherTxn);
+    assertEquals(
+        otherSplit, queryLong("select transfer_split_id from txn_split where id = ?", mainSplit));
+    assertEquals(
+        mainSplit, queryLong("select transfer_split_id from txn_split where id = ?", otherSplit));
+    assertNull(
+        queryString(
+            "select transfer_split_id from txn_split where txn_id = ? and line_no = 0", mainTxn));
+    assertCheckViewsEmpty();
+  }
+
+  @Test
+  void enterWithPostedOnUsesItAsTheDateButKeepsTheRuleDateAsTheOccurrence() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String sav = account("CANARY_SAVINGS", "bank");
+    String s = schedule(a, -5_000, "monthly", 1, "2025-01-05", "2025-01-05");
+    line(s, 0, -5_000, null, sav, null, null);
+
+    JsonNode r = post(enterPath(s), body("2025-01-05", "2025-01-09"), 201);
+
+    String txnUid = r.get("txnUid").asText();
+    assertEquals("2025-01-09", queryString("select posted_on from txn where uid = ?", txnUid));
+    assertEquals(
+        "2025-01-05", queryString("select schedule_occurrence_on from txn where uid = ?", txnUid));
+    assertEquals(
+        "2025-01-09",
+        queryString("select posted_on from txn where account_id = ?", id("account", sav)));
+    assertEquals("2025-02-05", r.get("nextDueOn").asText());
+  }
+
+  @Test
+  void enterOfAMovedOccurrencePostsOnTheMovedDateWithTheChangedAmount() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "weekly", 1, "2025-01-10", "2025-01-10");
+    changeException(s, "2025-01-10", "2025-01-12", -777L);
+
+    JsonNode r = post(enterPath(s), body("2025-01-10", null), 201);
+
+    String txnUid = r.get("txnUid").asText();
+    assertEquals("2025-01-12", queryString("select posted_on from txn where uid = ?", txnUid));
+    assertEquals(-777, queryLong("select amount_cents from txn where uid = ?", txnUid));
+    assertEquals(
+        "2025-01-10", queryString("select schedule_occurrence_on from txn where uid = ?", txnUid));
+    assertEquals(
+        -777, queryLong("select amount_cents from txn_split where txn_id = ?", id("txn", txnUid)));
+    assertEquals("2025-01-17", r.get("nextDueOn").asText());
+  }
+
+  @Test
+  void enterOfAOnceScheduleEndsIt() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "once", 1, "2025-01-05", "2025-01-05");
+
+    JsonNode r = post(enterPath(s), body("2025-01-05", null), 201);
+
+    assertTrue(isNull(r, "nextDueOn"));
+    assertFalse(r.get("active").asBoolean());
+    assertNull(nextDue(s));
+    assertEquals(0, isActive(s));
+    assertEquals(1, doneCount(s));
+    assertEquals(0, bills("?until=2030-01-01").size());
+    assertError(post(enterPath(s), body("2025-01-05", null), 409), "BILL_ENDED");
+    assertEquals(1, count("txn"));
+  }
+
+  @Test
+  void enterOfTheLastOccurrenceBeforeEndOnEndsTheSchedule() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "daily", 1, "2025-01-10", "2025-01-10");
+    setSchedule(s, "end_on", "2025-01-11");
+
+    JsonNode first = post(enterPath(s), body("2025-01-10", null), 201);
+    assertEquals("2025-01-11", first.get("nextDueOn").asText());
+    assertTrue(first.get("active").asBoolean());
+
+    JsonNode second = post(enterPath(s), body("2025-01-11", null), 201);
+    assertTrue(isNull(second, "nextDueOn"));
+    assertFalse(second.get("active").asBoolean());
+    assertEquals(0, isActive(s));
+    assertNull(nextDue(s));
+  }
+
+  @Test
+  void enterOfTheLastOccurrenceUnderMaxOccurrencesEndsTheSchedule() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "daily", 1, "2025-01-01", "2025-01-10");
+    setSchedule(s, "max_occurrences", 2);
+    setSchedule(s, "occurrences_done", 1);
+
+    JsonNode r = post(enterPath(s), body("2025-01-10", null), 201);
+
+    assertTrue(isNull(r, "nextDueOn"));
+    assertFalse(r.get("active").asBoolean());
+    assertEquals(2, doneCount(s));
+    assertEquals(0, isActive(s));
+    assertNull(nextDue(s));
+  }
+
+  @Test
+  void enterCountsAndStepsOverOccurrencesSkippedByExceptionBeforeAndAfter() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "daily", 1, "2025-01-10", "2025-01-10");
+    skipException(s, "2025-01-10");
+    skipException(s, "2025-01-12");
+    skipException(s, "2025-01-13");
+
+    // The first occurrence is 2025-01-11 (the 10th is skipped).
+    assertEquals(List.of("2025-01-11"), texts(bills(""), "occurrenceOn"));
+    JsonNode r = post(enterPath(s), body("2025-01-11", null), 201);
+
+    assertEquals("2025-01-14", r.get("nextDueOn").asText());
+    assertEquals("2025-01-14", nextDue(s));
+    // 10th skipped, 11th entered, 12th and 13th skipped.
+    assertEquals(4, doneCount(s));
+  }
+
+  @Test
+  void enterUsesTheChangedAmountOfTheOccurrence() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "weekly", 1, "2025-01-10", "2025-01-10");
+    changeException(s, "2025-01-10", null, -333L);
+
+    JsonNode r = post(enterPath(s), body("2025-01-10", null), 201);
+
+    assertEquals(
+        -333, queryLong("select amount_cents from txn where uid = ?", r.get("txnUid").asText()));
+  }
+
+  // ---- 5. enter errors -------------------------------------------------------------------------
+
+  @Test
+  void enterOfAnOccurrenceThatIsNotTheNextIsRefusedAndWritesNothing() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String sav = account("CANARY_SAVINGS", "bank");
+    String s = schedule(a, -100, "weekly", 1, "2025-01-10", "2025-01-10");
+    line(s, 0, -100, null, sav, null, null);
+
+    // The second occurrence, then a date the rule never gives.
+    for (String on : new String[] {"2025-01-17", "2025-01-11"}) {
+      assertError(post(enterPath(s), body(on, null), 409), "BILL_NOT_DUE");
+    }
+
+    assertEquals(0, count("txn"));
+    assertEquals(0, count("txn_split"));
+    assertEquals("2025-01-10", nextDue(s));
+    assertEquals(0, doneCount(s));
+    assertEquals(1, isActive(s));
+  }
+
+  @Test
+  void enterOnAScheduleWithNoAccountIsRefusedAndWritesNothing() throws Exception {
+    String s = schedule(null, -100, "monthly", 1, "2025-01-05", "2025-01-05");
+
+    assertError(post(enterPath(s), body("2025-01-05", null), 409), "BILL_NO_ACCOUNT");
+
+    assertEquals(0, count("txn"));
+    assertEquals("2025-01-05", nextDue(s));
+    assertEquals(0, doneCount(s));
+  }
+
+  @Test
+  void enterWhenTheLinesDoNotSumToTheAmountIsRefusedAndWritesNothing() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -200, "monthly", 1, "2025-01-05", "2025-01-05");
+    line(s, 0, -100, null, null, null, null);
+
+    assertError(post(enterPath(s), body("2025-01-05", null), 409), "BILL_SPLITS_MISMATCH");
+
+    assertEquals(0, count("txn"));
+    assertEquals(0, count("txn_split"));
+    assertEquals("2025-01-05", nextDue(s));
+    assertEquals(0, doneCount(s));
+  }
+
+  @Test
+  void enterOfATransferToAnAccountInAnotherCurrencyIsRefusedAndWritesNothing() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String usd = account("CANARY_USD", "bank", "USD");
+    String s = schedule(a, -500, "monthly", 1, "2025-01-05", "2025-01-05");
+    line(s, 0, -500, null, usd, null, null);
+
+    assertError(post(enterPath(s), body("2025-01-05", null), 409), "BILL_TRANSFER_CURRENCY");
+
+    assertEquals(0, count("txn"));
+    assertEquals(0, count("txn_split"));
+    assertEquals("2025-01-05", nextDue(s));
+    assertEquals(0, doneCount(s));
+  }
+
+  @Test
+  void enterOnAnInactiveScheduleOrOneWithNoOccurrenceLeftIsBillEnded() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String inactive = schedule(a, -100, "monthly", 1, "2025-01-05", "2025-01-05");
+    setSchedule(inactive, "is_active", 0);
+    String pastEnd = schedule(a, -100, "monthly", 1, "2025-01-05", "2025-01-05");
+    setSchedule(pastEnd, "end_on", "2025-01-01");
+
+    assertError(post(enterPath(inactive), body("2025-01-05", null), 409), "BILL_ENDED");
+    assertError(post(enterPath(pastEnd), body("2025-01-05", null), 409), "BILL_ENDED");
+
+    assertEquals(0, count("txn"));
+  }
+
+  @Test
+  void enterOnAnUnknownScheduleIsNotFound() throws Exception {
+    assertError(
+        post(
+            enterPath(io.github.seud0nym.moneyredux.server.book.Uid.next()),
+            body("2025-01-05", null),
+            404),
+        "NOT_FOUND");
+    assertError(post(enterPath("not-a-uid"), body("2025-01-05", null), 404), "NOT_FOUND");
+  }
+
+  @Test
+  void enterWithABadBodyOrBadDatesIsABadRequestNamingTheField() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "monthly", 1, "2025-01-05", "2025-01-05");
+    String[][] cases = {
+      {null, "body"},
+      {"", "body"},
+      {"not json", "body"},
+      {"[]", "body"},
+      {"{}", "occurrenceOn"},
+      {"{\"occurrenceOn\":\"2025-02-30\"}", "occurrenceOn"},
+      {"{\"occurrenceOn\":\"yesterday\"}", "occurrenceOn"},
+      {"{\"occurrenceOn\":\"2025-01-05\",\"postedOn\":\"2025-13-01\"}", "postedOn"},
+      {"{\"occurrenceOn\":\"2025-01-05\",\"postedOn\":\"later\"}", "postedOn"}
+    };
+    for (String[] c : cases) {
+      JsonNode e = post(enterPath(s), c[0], 400);
+      assertEquals("BAD_REQUEST", e.get("code").asText(), String.valueOf(c[0]));
+      assertEquals(
+          "body".equals(c[1]) ? "body" : c[1],
+          e.get("params").get("field").asText(),
+          String.valueOf(c[0]));
+    }
+    assertEquals(0, count("txn"));
+    assertEquals("2025-01-05", nextDue(s));
+  }
+
+  // ---- 6. skip ---------------------------------------------------------------------------------
+
+  @Test
+  void skipAdvancesTheScheduleAndWritesNoTransaction() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = richBill(a);
+
+    JsonNode r = post(skipPath(s), body("2025-01-05", null), 200);
+
+    assertEquals(s, r.get("scheduleUid").asText());
+    assertTrue(isNull(r, "txnUid"));
+    assertEquals("2025-02-05", r.get("nextDueOn").asText());
+    assertTrue(r.get("active").asBoolean());
+    assertEquals(0, count("txn"));
+    assertEquals(0, count("txn_split"));
+    assertEquals("2025-02-05", nextDue(s));
+    assertEquals(1, doneCount(s));
+    assertEquals("2025-02-05", bills("").get(0).get("dueOn").asText());
+  }
+
+  @Test
+  void skipWorksOnAScheduleWithNoAccount() throws Exception {
+    String s = schedule(null, -100, "weekly", 1, "2025-01-10", "2025-01-10");
+
+    JsonNode r = post(skipPath(s), body("2025-01-10", null), 200);
+
+    assertEquals("2025-01-17", r.get("nextDueOn").asText());
+    assertEquals("2025-01-17", nextDue(s));
+    assertEquals(0, count("txn"));
+  }
+
+  @Test
+  void skipOfTheLastOccurrenceEndsTheSchedule() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "once", 1, "2025-01-05", "2025-01-05");
+
+    JsonNode r = post(skipPath(s), body("2025-01-05", null), 200);
+
+    assertTrue(isNull(r, "nextDueOn"));
+    assertFalse(r.get("active").asBoolean());
+    assertNull(nextDue(s));
+    assertEquals(0, isActive(s));
+    assertError(post(skipPath(s), body("2025-01-05", null), 409), "BILL_ENDED");
+  }
+
+  @Test
+  void skipStepsOverOccurrencesSkippedByExceptionToo() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "daily", 1, "2025-01-10", "2025-01-10");
+    skipException(s, "2025-01-11");
+
+    JsonNode r = post(skipPath(s), body("2025-01-10", null), 200);
+
+    assertEquals("2025-01-12", r.get("nextDueOn").asText());
+    assertEquals(2, doneCount(s));
+  }
+
+  @Test
+  void skipErrorsMatchEnterErrors() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "weekly", 1, "2025-01-10", "2025-01-10");
+    String inactive = schedule(a, -100, "weekly", 1, "2025-01-10", "2025-01-10");
+    setSchedule(inactive, "is_active", 0);
+
+    assertError(post(skipPath(s), body("2025-01-17", null), 409), "BILL_NOT_DUE");
+    assertError(post(skipPath(inactive), body("2025-01-10", null), 409), "BILL_ENDED");
+    assertError(
+        post(
+            skipPath(io.github.seud0nym.moneyredux.server.book.Uid.next()),
+            body("2025-01-10", null),
+            404),
+        "NOT_FOUND");
+    JsonNode bad = post(skipPath(s), "{\"occurrenceOn\":\"2025-02-30\"}", 400);
+    assertEquals("BAD_REQUEST", bad.get("code").asText());
+    assertEquals("occurrenceOn", bad.get("params").get("field").asText());
+    JsonNode noBody = post(skipPath(s), null, 400);
+    assertEquals("body", noBody.get("params").get("field").asText());
+    assertEquals("2025-01-10", nextDue(s));
+    assertEquals(0, doneCount(s));
+  }
+
+  // ---- 7. loan payments ------------------------------------------------------------------------
+
+  /**
+   * A 100,000.00 loan at 6% (balance -10,000,000 cents) paid monthly from the cheque account: the
+   * schedule's stored lines are principal -100,000 to the loan and interest 0 in a category.
+   */
+  private String loanPayment(String a, String interestRule) throws Exception {
+    String loanAccount = account("CANARY_LOAN", "loan");
+    String opening = txn(loanAccount, "2024-12-01", -10_000_000);
+    // Every transaction has a split (v_chk_split_totals): one uncategorised line.
+    exec(
+        "insert into txn_split(uid, txn_id, line_no, amount_cents) values (?, ?, 0, -10000000)",
+        io.github.seud0nym.moneyredux.server.book.Uid.next(),
+        id("txn", opening));
+    loan(loanAccount, interestRule, "2024-01-01", 6_000_000);
+    String interestCategory = category("CANARY_BILLS", null, 0);
+    String s = schedule(a, -100_000, "monthly", 1, "2025-01-15", "2025-01-15");
+    line(s, 0, -100_000, null, loanAccount, "principal", null);
+    line(s, 1, 0, interestCategory, null, "interest", null);
+    return s;
+  }
+
+  private static long[] parts(JsonNode bill) {
+    return new long[] {
+      bill.get("lines").get(0).get("amountCents").asLong(),
+      bill.get("lines").get(1).get("amountCents").asLong()
+    };
+  }
+
+  @Test
+  void aLoanPaymentSplitIsRecomputedForEachOccurrenceInTheBillList() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    loanPayment(a, "monthly_rate");
+
+    JsonNode list = bills("?until=2025-03-15");
+
+    assertEquals(3, list.size());
+    // 10,000,000 x 6% / 12 = 50,000; then 9,950,000 -> 49,750; then 9,899,750 -> 49,498.75.
+    assertEquals(-50_000, parts(list.get(0))[0]);
+    assertEquals(-50_000, parts(list.get(0))[1]);
+    assertEquals(-50_250, parts(list.get(1))[0]);
+    assertEquals(-49_750, parts(list.get(1))[1]);
+    assertEquals(-50_501, parts(list.get(2))[0]);
+    assertEquals(-49_499, parts(list.get(2))[1]);
+    for (JsonNode b : list) {
+      assertEquals(-100_000, b.get("amountCents").asLong());
+      assertTrue(b.get("linesMatch").asBoolean());
+      assertEquals("principal", b.get("lines").get(0).get("loanPart").asText());
+      assertEquals("interest", b.get("lines").get(1).get("loanPart").asText());
+    }
+  }
+
+  @Test
+  void aLoanPaymentWithoutUntilShowsTheFirstOccurrenceRecomputed() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    loanPayment(a, "monthly_rate");
+
+    long[] p = parts(bills("").get(0));
+
+    assertEquals(-50_000, p[0]);
+    assertEquals(-50_000, p[1]);
+  }
+
+  @Test
+  void enteringALoanPaymentWritesTheRecomputedSplitsAndTheLoanSide() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = loanPayment(a, "monthly_rate");
+    long loanAccountId = queryLong("select id from account where name = 'CANARY_LOAN'");
+
+    JsonNode r = post(enterPath(s), body("2025-01-15", null), 201);
+
+    long txnId = id("txn", r.get("txnUid").asText());
+    assertEquals(-100_000, queryLong("select amount_cents from txn where id = ?", txnId));
+    assertEquals(
+        -50_000,
+        queryLong("select amount_cents from txn_split where txn_id = ? and line_no = 0", txnId));
+    assertEquals(
+        -50_000,
+        queryLong("select amount_cents from txn_split where txn_id = ? and line_no = 1", txnId));
+    long loanTxn =
+        queryLong(
+            "select id from txn where account_id = ? and schedule_id is not null", loanAccountId);
+    assertEquals(50_000, queryLong("select amount_cents from txn where id = ?", loanTxn));
+    assertEquals("2025-01-15", queryString("select posted_on from txn where id = ?", loanTxn));
+    assertEquals(
+        "CANARY_BILLS",
+        queryString(
+            "select c.name from txn_split s join category c on c.id = s.category_id"
+                + " where s.txn_id = ? and s.line_no = 1",
+            txnId));
+    assertCheckViewsEmpty();
+
+    // The loan balance now includes the principal paid, so the next payment is recomputed from it.
+    long[] next = parts(bills("").get(0));
+    assertEquals("2025-02-15", bills("").get(0).get("dueOn").asText());
+    assertEquals(-50_250, next[0]);
+    assertEquals(-49_750, next[1]);
+  }
+
+  @Test
+  void aLoanWithManualInterestKeepsTheStoredLines() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    loanPayment(a, "manual");
+
+    long[] p = parts(bills("").get(0));
+
+    assertEquals(-100_000, p[0]);
+    assertEquals(0, p[1]);
+  }
+
+  @Test
+  void aLoanWithNoRateYetOnTheDueDateKeepsTheStoredLines() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String loanAccount = account("CANARY_LOAN", "loan");
+    txn(loanAccount, "2024-12-01", -10_000_000);
+    loan(loanAccount, "monthly_rate", "2025-06-01", 6_000_000);
+    String s = schedule(a, -100_000, "monthly", 1, "2025-01-15", "2025-01-15");
+    line(s, 0, -100_000, null, loanAccount, "principal", null);
+    line(s, 1, 0, category("CANARY_BILLS", null, 0), null, "interest", null);
+
+    long[] p = parts(bills("").get(0));
+
+    assertEquals(-100_000, p[0]);
+    assertEquals(0, p[1]);
+  }
+
+  @Test
+  void aLoanPaymentSmallerThanTheInterestKeepsTheStoredLines() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String loanAccount = account("CANARY_LOAN", "loan");
+    txn(loanAccount, "2024-12-01", -10_000_000);
+    loan(loanAccount, "monthly_rate", "2024-01-01", 6_000_000);
+    String s = schedule(a, -10_000, "monthly", 1, "2025-01-15", "2025-01-15");
+    line(s, 0, -10_000, null, loanAccount, "principal", null);
+    line(s, 1, 0, category("CANARY_BILLS", null, 0), null, "interest", null);
+
+    long[] p = parts(bills("").get(0));
+
+    // Interest would be 50,000, more than the whole payment.
+    assertEquals(-10_000, p[0]);
+    assertEquals(0, p[1]);
+  }
+
+  // ---- 8. isolation, log and OpenAPI -----------------------------------------------------------
+
+  @Test
+  void nothingSensitiveIsLoggedWhileServingBills() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = richBill(a);
+    bills("?until=2025-06-01");
+    post(enterPath(s), body("2025-01-05", null), 201);
+    post(skipPath(s), body("2025-02-05", null), 200);
+    post(enterPath(s), "garbage CANARY_MEMO", 400);
+
+    assertLogHasNoCanary();
+  }
+
+  @Test
+  void theOpenApiDescriptionListsTheBillsRoutes() throws Exception {
+    JsonNode paths = get("/api/openapi.json", 200).get("paths");
+
+    assertTrue(paths.has("/api/bills"));
+    assertTrue(paths.has("/api/bills/{uid}/enter"));
+    assertTrue(paths.has("/api/bills/{uid}/skip"));
+    assertTrue(paths.get("/api/bills/{uid}/enter").has("post"));
+    assertTrue(paths.get("/api/bills/{uid}/skip").has("post"));
+    assertTrue(paths.has("/api/forecast"));
+  }
+}

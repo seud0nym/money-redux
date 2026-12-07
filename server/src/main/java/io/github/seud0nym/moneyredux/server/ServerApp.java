@@ -13,6 +13,7 @@ import io.javalin.openapi.plugin.OpenApiPlugin;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -25,6 +26,9 @@ public final class ServerApp {
 
   /** The open book's jOOQ context, for handlers; set only when a book is given. */
   static final Key<DSLContext> DSL = new Key<>("moneyredux.dsl");
+
+  /** The clock "today" is read from: the system clock, or a fixed one in tests. */
+  static final Key<Clock> CLOCK = new Key<>("moneyredux.clock");
 
   /** Where the built web UI sits on the classpath. */
   static final String WEB_ROOT = "/web";
@@ -64,6 +68,18 @@ public final class ServerApp {
       Guard guard,
       Book book,
       Consumer<JavalinConfig> extra) {
+    return create(config, log, windows, guard, book, Clock.systemDefaultZone(), extra);
+  }
+
+  /** As above, with the clock that gives today's date (bills and forecast). */
+  public static Javalin create(
+      Config config,
+      Log log,
+      WindowTracker windows,
+      Guard guard,
+      Book book,
+      Clock clock,
+      Consumer<JavalinConfig> extra) {
     if ((config.mode() == Mode.STANDALONE) != (guard != null)) {
       // Standalone without its checks would expose the API to every local user and web page.
       throw new IllegalArgumentException("standalone mode needs a guard, server mode none");
@@ -73,6 +89,7 @@ public final class ServerApp {
         cfg -> {
           cfg.startup.showJavalinBanner = false;
           cfg.appData(MODE, config.mode());
+          cfg.appData(CLOCK, clock);
 
           cfg.registerPlugin(
               new OpenApiPlugin(openApi -> openApi.withDocumentationPath(OPENAPI_PATH)));
@@ -86,6 +103,10 @@ public final class ServerApp {
             cfg.routes.get(AccountsHandler.LIST_PATH, AccountsHandler::list);
             cfg.routes.get(AccountsHandler.ITEM_PATH, AccountsHandler::get);
             cfg.routes.get(RegisterHandler.PATH, RegisterHandler::get);
+            cfg.routes.get(BillsHandler.LIST_PATH, BillsHandler::list);
+            cfg.routes.post(BillsHandler.ENTER_PATH, BillsHandler::enter);
+            cfg.routes.post(BillsHandler.SKIP_PATH, BillsHandler::skip);
+            cfg.routes.get(ForecastHandler.PATH, ForecastHandler::get);
           }
           cfg.routes.ws(
               WS_PATH,

@@ -1,0 +1,371 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
+
+import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.schedule.Occurrences;
+import io.javalin.http.Context;
+import io.javalin.openapi.HttpMethod;
+import io.javalin.openapi.OpenApi;
+import io.javalin.openapi.OpenApiContent;
+import io.javalin.openapi.OpenApiParam;
+import io.javalin.openapi.OpenApiRequestBody;
+import io.javalin.openapi.OpenApiResponse;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import org.jooq.DSLContext;
+
+/**
+ * {@code GET /api/bills}: the coming occurrences of active schedules. {@code POST
+ * /api/bills/{uid}/enter} enters the next occurrence as a transaction and advances the schedule;
+ * {@code POST /api/bills/{uid}/skip} advances it without a transaction.
+ *
+ * <p>Occurrences come from {@link Occurrences}: rule dates from the stored {@code next_due_on},
+ * one-off exceptions, and a loan payment's principal and interest worked out for each payment.
+ * Entering or skipping names the occurrence, and must name the schedule's next one: a request
+ * repeated after it succeeded is refused, so an occurrence is never entered twice.
+ */
+final class BillsHandler {
+
+  static final String LIST_PATH = "/api/bills";
+  static final String ENTER_PATH = "/api/bills/{uid}/enter";
+  static final String SKIP_PATH = "/api/bills/{uid}/skip";
+
+  /** How far ahead {@code until} may reach: about ten years. */
+  static final int MAX_DAYS_AHEAD = 3660;
+
+  private BillsHandler() {}
+
+  @OpenApi(
+      path = LIST_PATH,
+      methods = HttpMethod.GET,
+      operationId = "listBills",
+      summary = "Coming occurrences of scheduled bills, deposits and transfers",
+      tags = {"Bills"},
+      queryParams = {
+        @OpenApiParam(
+            name = "until",
+            description =
+                "Last due date, YYYY-MM-DD, at most 3660 days ahead: every occurrence due by then."
+                    + " Without it, each active schedule's next occurrence")
+      },
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = BillList.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void list(Context ctx) {
+    LocalDate today = LocalDate.now(ctx.appData(ServerApp.CLOCK));
+    LocalDate until = untilParam(ctx, today, false);
+    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    ctx.json(dsl.transactionResult(tx -> list(tx.dsl(), today, until)));
+  }
+
+  private static BillList list(DSLContext dsl, LocalDate today, LocalDate until) {
+    record Entry(LocalDate due, long scheduleId, LocalDate on, Bill bill) {}
+    List<Entry> entries = new ArrayList<>();
+    for (ScheduleStore.Loaded s : ScheduleStore.active(dsl)) {
+      for (Occurrences.Occurrence o : Occurrences.project(s.plan(), until)) {
+        entries.add(new Entry(o.dueOn(), s.id(), o.occurrenceOn(), bill(s, o, today)));
+      }
+    }
+    entries.sort(
+        Comparator.comparing(Entry::due)
+            .thenComparingLong(Entry::scheduleId)
+            .thenComparing(Entry::on));
+    return new BillList(entries.stream().map(Entry::bill).toList());
+  }
+
+  private static Bill bill(ScheduleStore.Loaded s, Occurrences.Occurrence o, LocalDate today) {
+    List<BillLine> lines = new ArrayList<>(s.lines().size());
+    for (int i = 0; i < s.lines().size(); i++) {
+      ScheduleStore.LineInfo l = s.lines().get(i);
+      lines.add(
+          new BillLine(
+              l.lineNo(),
+              o.lineAmounts().get(i),
+              l.categoryUid(),
+              l.categoryPath(),
+              l.transferAccountUid(),
+              l.transferAccountName(),
+              l.loanPart(),
+              l.memo()));
+    }
+    return new Bill(
+        s.uid(),
+        o.occurrenceOn().toString(),
+        o.dueOn().toString(),
+        o.dueOn().isBefore(today),
+        s.accountUid(),
+        s.accountName(),
+        s.currency(),
+        s.payeeUid(),
+        s.payeeName(),
+        s.memo(),
+        s.number(),
+        o.amountCents(),
+        s.amountMethod(),
+        s.frequency(),
+        s.intervalCount(),
+        s.autoEnter(),
+        o.linesMatch(),
+        lines);
+  }
+
+  @OpenApi(
+      path = ENTER_PATH,
+      methods = HttpMethod.POST,
+      operationId = "enterBill",
+      summary = "Enter a schedule's next occurrence as a transaction and advance the schedule",
+      tags = {"Bills"},
+      pathParams = {@OpenApiParam(name = "uid", required = true, description = "Schedule uid")},
+      requestBody = @OpenApiRequestBody(content = {@OpenApiContent(from = BillRequest.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "201",
+            content = {@OpenApiContent(from = BillResult.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void enter(Context ctx) {
+    BillRequest body = body(ctx);
+    LocalDate occurrenceOn = requiredDate(body.occurrenceOn(), "occurrenceOn");
+    LocalDate postedOn = body.postedOn() == null ? null : requiredDate(body.postedOn(), "postedOn");
+    String uid = ctx.pathParam("uid");
+    BillResult result =
+        ctx.appData(ServerApp.DSL)
+            .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, true, postedOn));
+    ctx.status(201).json(result);
+  }
+
+  @OpenApi(
+      path = SKIP_PATH,
+      methods = HttpMethod.POST,
+      operationId = "skipBill",
+      summary = "Skip a schedule's next occurrence",
+      tags = {"Bills"},
+      pathParams = {@OpenApiParam(name = "uid", required = true, description = "Schedule uid")},
+      requestBody = @OpenApiRequestBody(content = {@OpenApiContent(from = BillRequest.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = BillResult.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void skip(Context ctx) {
+    BillRequest body = body(ctx);
+    LocalDate occurrenceOn = requiredDate(body.occurrenceOn(), "occurrenceOn");
+    String uid = ctx.pathParam("uid");
+    ctx.json(
+        ctx.appData(ServerApp.DSL)
+            .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, false, null)));
+  }
+
+  /**
+   * Enters or skips the schedule's next occurrence in one database transaction: every check comes
+   * before the first write, so a refused request writes nothing.
+   */
+  private static BillResult advance(
+      DSLContext dsl, String uid, LocalDate occurrenceOn, boolean enter, LocalDate postedOn) {
+    ScheduleStore.Loaded s = ScheduleStore.byUid(dsl, uid);
+    if (s == null) {
+      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+    }
+    if (s.plan().nextDueOn() == null) {
+      throw conflict(ErrorCode.BILL_ENDED);
+    }
+    Occurrences.Advance a = Occurrences.advance(s.plan());
+    Occurrences.Occurrence o = a.occurrence();
+    if (o == null) {
+      throw conflict(ErrorCode.BILL_ENDED);
+    }
+    if (!o.occurrenceOn().equals(occurrenceOn)) {
+      throw conflict(ErrorCode.BILL_NOT_DUE);
+    }
+    String txnUid = null;
+    if (enter) {
+      if (s.accountId() == null) {
+        throw conflict(ErrorCode.BILL_NO_ACCOUNT);
+      }
+      if (!o.linesMatch()) {
+        throw conflict(ErrorCode.BILL_SPLITS_MISMATCH);
+      }
+      for (ScheduleStore.LineInfo l : s.lines()) {
+        if (l.transferAccountId() != null && !Objects.equals(l.transferCurrency(), s.currency())) {
+          throw conflict(ErrorCode.BILL_TRANSFER_CURRENCY);
+        }
+      }
+      txnUid = write(dsl, s, o, postedOn == null ? o.dueOn() : postedOn);
+    }
+    LocalDate next = a.nextDueOn();
+    dsl.update(SCHEDULE)
+        .set(SCHEDULE.NEXT_DUE_ON, next == null ? null : next.toString())
+        .set(SCHEDULE.IS_ACTIVE, next == null ? 0L : 1L)
+        .set(SCHEDULE.OCCURRENCES_DONE, Math.addExact(s.plan().occurrencesDone(), a.datesPassed()))
+        .where(SCHEDULE.ID.eq(s.id()))
+        .execute();
+    return new BillResult(s.uid(), txnUid, next == null ? null : next.toString(), next != null);
+  }
+
+  /**
+   * Writes the occurrence as a transaction in the schedule's account, one split per line. A
+   * transfer line gets its other side: a one-line transaction in the other account, the two splits
+   * pointing at each other (the key is deferred, so both are in place by the commit).
+   */
+  private static String write(
+      DSLContext dsl, ScheduleStore.Loaded s, Occurrences.Occurrence o, LocalDate postedOn) {
+    String uid = Uid.next();
+    long txnId =
+        insertTxn(
+            dsl, uid, s.accountId(), postedOn, s, s.memo(), o.amountCents(), o.occurrenceOn());
+    for (int i = 0; i < s.lines().size(); i++) {
+      ScheduleStore.LineInfo l = s.lines().get(i);
+      long amount = o.lineAmounts().get(i);
+      Long categoryId = l.transferAccountId() == null ? l.categoryId() : null;
+      long splitId = insertSplit(dsl, txnId, i, amount, categoryId, l.memo(), null);
+      if (l.transferAccountId() != null) {
+        long otherTxnId =
+            insertTxn(
+                dsl,
+                Uid.next(),
+                l.transferAccountId(),
+                postedOn,
+                s,
+                l.memo() != null ? l.memo() : s.memo(),
+                Math.negateExact(amount),
+                o.occurrenceOn());
+        long otherSplitId =
+            insertSplit(dsl, otherTxnId, 0, Math.negateExact(amount), null, l.memo(), splitId);
+        dsl.update(TXN_SPLIT)
+            .set(TXN_SPLIT.TRANSFER_SPLIT_ID, otherSplitId)
+            .where(TXN_SPLIT.ID.eq(splitId))
+            .execute();
+      }
+    }
+    return uid;
+  }
+
+  private static long insertTxn(
+      DSLContext dsl,
+      String uid,
+      long accountId,
+      LocalDate postedOn,
+      ScheduleStore.Loaded s,
+      String memo,
+      long amountCents,
+      LocalDate occurrenceOn) {
+    return dsl.insertInto(TXN)
+        .set(TXN.UID, uid)
+        .set(TXN.ACCOUNT_ID, accountId)
+        .set(TXN.POSTED_ON, postedOn.toString())
+        .set(TXN.KIND, "standard")
+        .set(TXN.NUMBER, s.number())
+        .set(TXN.PAYEE_ID, s.payeeId())
+        .set(TXN.MEMO, memo)
+        .set(TXN.AMOUNT_CENTS, amountCents)
+        .set(TXN.CLEARED_STATE, "uncleared")
+        .set(TXN.IS_VOID, 0L)
+        .set(TXN.SCHEDULE_OCCURRENCE_ON, occurrenceOn.toString())
+        .set(TXN.SCHEDULE_ID, s.id())
+        .returning(TXN.ID)
+        .fetchSingle()
+        .get(TXN.ID);
+  }
+
+  private static long insertSplit(
+      DSLContext dsl,
+      long txnId,
+      int lineNo,
+      long amountCents,
+      Long categoryId,
+      String memo,
+      Long transferSplitId) {
+    return dsl.insertInto(TXN_SPLIT)
+        .set(TXN_SPLIT.UID, Uid.next())
+        .set(TXN_SPLIT.TXN_ID, txnId)
+        .set(TXN_SPLIT.LINE_NO, (long) lineNo)
+        .set(TXN_SPLIT.AMOUNT_CENTS, amountCents)
+        .set(TXN_SPLIT.CATEGORY_ID, categoryId)
+        .set(TXN_SPLIT.MEMO, memo)
+        .set(TXN_SPLIT.TRANSFER_SPLIT_ID, transferSplitId)
+        .returning(TXN_SPLIT.ID)
+        .fetchSingle()
+        .get(TXN_SPLIT.ID);
+  }
+
+  private static ApiException conflict(ErrorCode code) {
+    return new ApiException(409, code, Map.of());
+  }
+
+  private static ApiException badRequest(String field) {
+    return new ApiException(400, ErrorCode.BAD_REQUEST, Map.of("field", field));
+  }
+
+  private static BillRequest body(Context ctx) {
+    BillRequest body;
+    try {
+      body = ctx.bodyAsClass(BillRequest.class);
+    } catch (Exception e) {
+      // Not JSON, or not this shape. Javalin passes Jackson's checked exceptions through
+      // unchecked, so Exception is caught. The parser's message can echo the body: not read.
+      throw badRequest("body");
+    }
+    if (body == null) {
+      throw badRequest("body");
+    }
+    return body;
+  }
+
+  private static LocalDate requiredDate(String v, String field) {
+    if (v == null || !RegisterHandler.isDate(v)) {
+      throw badRequest(field);
+    }
+    return LocalDate.parse(v);
+  }
+
+  /**
+   * The {@code until} parameter: a date no more than {@link #MAX_DAYS_AHEAD} days after today. Null
+   * when absent and not required.
+   */
+  static LocalDate untilParam(Context ctx, LocalDate today, boolean required) {
+    String v = ctx.queryParam("until");
+    if (v == null) {
+      if (required) {
+        throw badRequest("until");
+      }
+      return null;
+    }
+    if (!RegisterHandler.isDate(v)) {
+      throw badRequest("until");
+    }
+    LocalDate until = LocalDate.parse(v);
+    if (until.isAfter(today.plusDays(MAX_DAYS_AHEAD))) {
+      throw badRequest("until");
+    }
+    return until;
+  }
+}
