@@ -125,8 +125,42 @@ class SchemaV2InvestmentTest extends SchemaV2Support {
   }
 
   @Test
-  void securityIsOptionalButMustExist() throws Exception {
-    investmentTxn(invAcct, null, "interest", null, null, 500);
+  void securityIsOptionalOnlyForIncomeAndExpenseActivitiesAndMustExist() throws Exception {
+    for (String a :
+        List.of(
+            "dividend",
+            "interest",
+            "other_income",
+            "other_expense",
+            "cap_gain_untaxed",
+            "cap_gain_tapered",
+            "cap_gain_taxed")) {
+      investmentTxn(invAcct, null, a, null, null, 500);
+    }
+    for (String a :
+        List.of(
+            "buy",
+            "sell",
+            "return_of_capital",
+            "reinvest_dividend",
+            "reinvest_interest",
+            "add_shares",
+            "remove_shares",
+            "short_sell",
+            "cover_short",
+            "reinvest_cap_gain_untaxed",
+            "reinvest_cap_gain_tapered",
+            "reinvest_cap_gain_taxed",
+            "transfer_in",
+            "transfer_out",
+            "transfer_in_short",
+            "transfer_out_short")) {
+      long h = investmentHeader(invAcct);
+      assertRejected(
+          "insert into investment_txn(txn_id, security_id, activity, total_cents) values (?, null, ?, 0)",
+          h,
+          a);
+    }
     long t = investmentHeader(invAcct);
     assertRejected(
         "insert into investment_txn(txn_id, security_id, activity, total_cents)"
@@ -435,7 +469,8 @@ class SchemaV2InvestmentTest extends SchemaV2Support {
     long bare = investmentHeader(invAcct);
     long standard = standardTxn(bank, "2024-03-10", -1);
     exec(
-        "insert into investment_txn(txn_id, activity, total_cents) values (?, 'buy', 0)", standard);
+        "insert into investment_txn(txn_id, activity, total_cents) values (?, 'interest', 0)",
+        standard);
     assertEquals(
         List.of(List.of((Object) bare, "missing_detail")),
         rowsLong(
@@ -499,12 +534,12 @@ class SchemaV2InvestmentTest extends SchemaV2Support {
   }
 
   @Test
-  void checkInvestmentTransfersAcceptsAGoodPairIncludingNullSecurityAndQuantity() throws Exception {
+  void checkInvestmentTransfersAcceptsAGoodPairIncludingNullQuantity() throws Exception {
     long other = investmentAccount2();
     long[] p = shareTransfer(invAcct, other, sec, sec, "transfer_out", "transfer_in", 5L, 5L);
     long[] s =
         shareTransfer(invAcct, other, sec, sec, "transfer_out_short", "transfer_in_short", 5L, 5L);
-    long[] n = shareTransfer(invAcct, other, null, null, "transfer_out", "transfer_in", null, null);
+    long[] n = shareTransfer(invAcct, other, sec, sec, "transfer_out", "transfer_in", null, null);
     for (long t : new long[] {p[0], p[1], s[0], s[1], n[0], n[1]}) {
       assertEquals(List.of(), transferProblems(t));
     }
@@ -541,16 +576,26 @@ class SchemaV2InvestmentTest extends SchemaV2Support {
   }
 
   @Test
-  void checkInvestmentTransfersFlagsDifferingSecurityNullSafely() throws Exception {
+  void checkInvestmentTransfersFlagsDifferingSecurity() throws Exception {
     long other = investmentAccount2();
     long sec2 = security("CANARY_SEC_OTHER");
-    long[] differ = shareTransfer(invAcct, other, sec, sec2, "transfer_out", "transfer_in", 5L, 5L);
-    long[] oneNull =
-        shareTransfer(invAcct, other, sec, null, "transfer_out", "transfer_in", 5L, 5L);
-    for (long[] p : List.of(differ, oneNull)) {
-      assertEquals(List.of("security"), transferProblems(p[0]));
-      assertEquals(List.of("security"), transferProblems(p[1]));
-    }
+    long[] p = shareTransfer(invAcct, other, sec, sec2, "transfer_out", "transfer_in", 5L, 5L);
+    assertEquals(List.of("security"), transferProblems(p[0]));
+    assertEquals(List.of("security"), transferProblems(p[1]));
+  }
+
+  @Test
+  void checkInvestmentTransfersAllowsATransferWithNoPartner() throws Exception {
+    investmentTxn(invAcct, sec, "transfer_in", 5L, null, 0);
+    assertEquals(0, count("select count(*) from v_chk_investment_transfers"));
+  }
+
+  @Test
+  void investmentTxnKeyCannotChange() throws Exception {
+    long t = buy();
+    long h = investmentHeader(invAcct);
+    assertRejected("update investment_txn set txn_id = ? where txn_id = ?", h, t);
+    exec("update investment_txn set total_cents = 7 where txn_id = ?", t);
   }
 
   @Test

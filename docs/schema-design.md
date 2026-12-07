@@ -65,6 +65,12 @@ How V2 (`V2__investments_loans.sql`, issue #23) implements sections 3.2 (`loan`,
   investment_txn_id IS NOT NULL`).
 - Triggers keep `loan` on loan accounts: a `loan` row needs an account of kind `loan`, and an account with a `loan`
   row cannot change kind.
+- The key columns of `loan`, `loan_rate`, `security_price` and `investment_txn` cannot be updated: their sync key is
+  made of them, and an update would leave no tombstone for the old key. A change is a delete and an insert.
+- `investment_txn.security_id` may be null only for `dividend`, `interest`, `other_income`, `other_expense` and the
+  three `cap_gain_*` activities (`CHECK`); every activity that changes the holding or its cost names the security.
+- A `transfer_*` activity with no `transfer_txn_id` is allowed (shares moved to or from an account outside the book;
+  staging allows it). `v_chk_investment_transfers` checks only rows that name a partner.
 - `v_split_effective` is recreated with two more columns, `investment_txn_id` and `is_investment_cash`, so reports
   can tell a cash leg from an uncategorised line (D3).
 - Check views: `v_chk_investment_txns` (an `investment` txn without its detail, `missing_detail`, or a detail on

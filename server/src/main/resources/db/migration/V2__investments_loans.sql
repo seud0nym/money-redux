@@ -24,18 +24,14 @@ CREATE TABLE loan (
 
 CREATE INDEX loan_interest_category ON loan (interest_category_id);
 
--- Loan terms belong to a loan account, and a loan account keeps its kind while it has terms.
+-- Loan terms belong to a loan account, and a loan account keeps its kind while it has terms. The account cannot
+-- change afterwards: see the key triggers at the end of this file.
 CREATE TRIGGER loan_check_insert BEFORE INSERT ON loan
 WHEN NOT EXISTS (SELECT 1 FROM account a WHERE a.id = NEW.account_id AND a.kind = 'loan')
 BEGIN
   SELECT RAISE(ABORT, 'loan terms need a loan account');
 END;
 
-CREATE TRIGGER loan_check_update BEFORE UPDATE OF account_id ON loan
-WHEN NOT EXISTS (SELECT 1 FROM account a WHERE a.id = NEW.account_id AND a.kind = 'loan')
-BEGIN
-  SELECT RAISE(ABORT, 'loan terms need a loan account');
-END;
 
 CREATE TRIGGER account_check_loan_kind BEFORE UPDATE OF kind ON account
 WHEN OLD.kind = 'loan' AND NEW.kind IS NOT 'loan' AND EXISTS (SELECT 1 FROM loan l WHERE l.account_id = OLD.id)
@@ -115,7 +111,7 @@ CREATE INDEX security_split_security ON security_split (security_id, effective_o
 -- and deleting one side alone fails at commit.
 CREATE TABLE investment_txn (
   txn_id INTEGER NOT NULL PRIMARY KEY REFERENCES txn (id) ON DELETE CASCADE,
-  -- Null only for cash-only activities without a security.
+  -- Null only for income and expense activities without a security (see the CHECK below).
   security_id INTEGER REFERENCES security (id) ON DELETE RESTRICT,
   activity TEXT NOT NULL CHECK (activity IN ('buy', 'sell', 'dividend', 'interest', 'other_income',
     'other_expense', 'return_of_capital', 'reinvest_dividend', 'reinvest_interest', 'add_shares', 'remove_shares',
@@ -136,7 +132,10 @@ CREATE TABLE investment_txn (
   -- Null: the account's default (FIFO).
   lot_method TEXT CHECK (lot_method IN ('fifo', 'lifo', 'specific', 'average')),
   updated_at_ms INTEGER NOT NULL DEFAULT 0,
-  CHECK (transfer_txn_id != txn_id)
+  CHECK (transfer_txn_id != txn_id),
+  -- An activity that changes the holding or its cost names the security.
+  CHECK (security_id IS NOT NULL OR activity IN ('dividend', 'interest', 'other_income', 'other_expense',
+    'cap_gain_untaxed', 'cap_gain_tapered', 'cap_gain_taxed'))
 ) STRICT;
 
 CREATE INDEX investment_txn_security ON investment_txn (security_id);
@@ -252,6 +251,8 @@ WHERE problem IS NOT NULL;
 
 -- Transfers of shares between investment accounts: each side points back, the sides are in different accounts,
 -- the activities pair up (in with out, short with short), and both sides move the same security and quantity.
+-- A transfer activity with no transfer_txn_id is allowed: shares moved to or from an account outside the book
+-- (staging allows it too). Only a row that names a partner is checked.
 CREATE VIEW v_chk_investment_transfers AS
 SELECT txn_id, transfer_txn_id, problem
 FROM (
@@ -472,4 +473,31 @@ BEGIN
   INSERT OR REPLACE INTO deleted_row (table_name, row_key, deleted_at_ms)
     SELECT 'investment_txn', json_array(t.uid), CAST(round(unixepoch('subsec') * 1000) AS INTEGER)
     FROM txn t WHERE t.id = OLD.txn_id;
+END;
+
+-- Sync keys made of a row's own columns cannot change: an UPDATE would move the row to a new key and leave no
+-- tombstone for the old one. To change one, delete the row and insert it again.
+
+CREATE TRIGGER loan_key_unchanged BEFORE UPDATE OF account_id ON loan
+WHEN NEW.account_id IS NOT OLD.account_id
+BEGIN
+  SELECT RAISE(ABORT, 'loan account cannot change');
+END;
+
+CREATE TRIGGER loan_rate_key_unchanged BEFORE UPDATE OF account_id, effective_on ON loan_rate
+WHEN NEW.account_id IS NOT OLD.account_id OR NEW.effective_on IS NOT OLD.effective_on
+BEGIN
+  SELECT RAISE(ABORT, 'loan rate key cannot change');
+END;
+
+CREATE TRIGGER security_price_key_unchanged BEFORE UPDATE OF security_id, as_of ON security_price
+WHEN NEW.security_id IS NOT OLD.security_id OR NEW.as_of IS NOT OLD.as_of
+BEGIN
+  SELECT RAISE(ABORT, 'security price key cannot change');
+END;
+
+CREATE TRIGGER investment_txn_key_unchanged BEFORE UPDATE OF txn_id ON investment_txn
+WHEN NEW.txn_id IS NOT OLD.txn_id
+BEGIN
+  SELECT RAISE(ABORT, 'investment txn key cannot change');
 END;

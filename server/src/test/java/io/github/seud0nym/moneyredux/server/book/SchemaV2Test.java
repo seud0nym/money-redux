@@ -55,13 +55,37 @@ class SchemaV2Test extends SchemaV2Support {
   }
 
   @Test
-  void loanCannotBeMovedToAnAccountThatIsNotALoanAccount() throws Exception {
+  void loanCannotBeMovedToAnotherAccount() throws Exception {
     long la = loan(loanAccount("CANARY_LOAN_MOVE"));
     long bank = account("CANARY_ACCT_MOVE_BANK", "bank");
     long other = loanAccount("CANARY_LOAN_MOVE_OTHER");
     assertRejected("update loan set account_id = ? where account_id = ?", bank, la);
-    exec("update loan set account_id = ? where account_id = ?", other, la);
-    assertEquals(1, count("select count(*) from loan where account_id = ?", other));
+    assertRejected("update loan set account_id = ? where account_id = ?", other, la);
+    assertEquals(1, count("select count(*) from loan where account_id = ?", la));
+    // Other columns can still change.
+    exec("update loan set interest_rule = 'monthly_rate' where account_id = ?", la);
+  }
+
+  @Test
+  void loanRateAndSecurityPriceKeysCannotChange() throws Exception {
+    long la = loan(loanAccount("CANARY_LOAN_RATE_KEY"));
+    long other = loan(loanAccount("CANARY_LOAN_RATE_KEY_2"));
+    exec(
+        "insert into loan_rate(account_id, effective_on, annual_rate_e6) values (?, '2024-01-01', 1)",
+        la);
+    assertRejected("update loan_rate set effective_on = '2024-02-01' where account_id = ?", la);
+    assertRejected("update loan_rate set account_id = ? where account_id = ?", other, la);
+    exec("update loan_rate set annual_rate_e6 = 2 where account_id = ?", la);
+
+    long s = security("CANARY_SEC_PRICE_KEY");
+    long s2 = security("CANARY_SEC_PRICE_KEY_2");
+    exec(
+        "insert into security_price(security_id, as_of, price_e10, source)"
+            + " values (?, '2024-01-01', 1, 'manual')",
+        s);
+    assertRejected("update security_price set as_of = '2024-02-01' where security_id = ?", s);
+    assertRejected("update security_price set security_id = ? where security_id = ?", s2, s);
+    exec("update security_price set price_e10 = 2 where security_id = ?", s);
   }
 
   @Test
