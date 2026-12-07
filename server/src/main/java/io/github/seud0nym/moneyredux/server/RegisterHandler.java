@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
@@ -47,6 +48,8 @@ final class RegisterHandler {
 
   static final int DEFAULT_LIMIT = 100;
   static final int MAX_LIMIT = 500;
+
+  private static final Pattern DATE_SHAPE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
 
   private RegisterHandler() {}
 
@@ -328,8 +331,12 @@ final class RegisterHandler {
   }
 
   private static boolean isDate(String v) {
+    // The shape refuses forms the database never holds, such as a signed or 5-digit year.
+    if (!DATE_SHAPE.matcher(v).matches()) {
+      return false;
+    }
     try {
-      // The round trip refuses forms the database never holds, such as a signed or 5-digit year.
+      // The round trip refuses impossible dates, such as 2024-02-30.
       return LocalDate.parse(v).toString().equals(v);
     } catch (DateTimeParseException e) {
       return false;

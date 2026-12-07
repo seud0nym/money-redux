@@ -787,6 +787,8 @@ class RegisterApiTest {
       {"from=2024-13-01", "from"},
       {"from=2024-02-30", "from"},
       {"from=yesterday", "from"},
+      {"from=%2B10000-01-01", "from"},
+      {"to=-0001-01-01", "to"},
       {"to=2024-13-01", "to"},
       {"to=20240101", "to"},
       {"cursor=garbage!!", "cursor"},
