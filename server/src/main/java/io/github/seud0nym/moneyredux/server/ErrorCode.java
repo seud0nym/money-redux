@@ -19,6 +19,8 @@ public enum ErrorCode {
   CONFLICT,
   /** A request body that is not {@code application/json}. */
   UNSUPPORTED_MEDIA_TYPE,
+  /** A valuation adjustment for an account that is not value-only (decision D5). */
+  NOT_VALUE_ONLY,
   /** A transaction's split lines do not add up to its amount. */
   SPLITS_DO_NOT_SUM,
   /** The uid in {@code field} names no row of the kind the field needs. */
