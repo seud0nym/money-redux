@@ -39,6 +39,13 @@ public final class DataFolder {
       try {
         attrs = Files.readAttributes(dir, BasicFileAttributes.class);
       } catch (NoSuchFileException e) {
+        // Creating through ".." would make folders other than the one named, with the default
+        // permissions; removing it lexically can disagree with how symbolic links resolve.
+        for (Path name : dir) {
+          if (name.toString().equals("..")) {
+            throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.DATA_DIR);
+          }
+        }
         try {
           OwnerOnly.createDirectory(dir);
           return;

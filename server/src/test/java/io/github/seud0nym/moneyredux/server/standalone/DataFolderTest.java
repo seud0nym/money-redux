@@ -125,6 +125,22 @@ class DataFolderTest {
   }
 
   @Test
+  void aMissingFolderNamedThroughDotDotIsRefusedAndNothingIsCreated() throws Exception {
+    Path dir = tmp.resolve("new").resolve(CANARY).resolve("..");
+    ConfigException e = assertThrows(ConfigException.class, () -> DataFolder.prepare(dir, true));
+    assertRefused(e, ConfigException.Reason.INVALID_VALUE);
+    assertFalse(Files.exists(tmp.resolve("new")));
+  }
+
+  @Test
+  void anExistingFolderNamedThroughDotDotIsChecked() throws Exception {
+    Path dir = folder("rwx------");
+    Files.createDirectory(dir.resolve("inner"));
+    DataFolder.prepare(dir.resolve("inner").resolve(".."), true);
+    assertEquals("rwx------", perms(dir));
+  }
+
+  @Test
   void aDefaultPathLinkedToASharedFolderIsCheckedNotChanged() throws Exception {
     Path shared = folder("rwxrwxr-x");
     Path link = Files.createSymbolicLink(tmp.resolve("link"), shared);

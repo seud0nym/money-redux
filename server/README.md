@@ -35,7 +35,8 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   (`rwx------`, or an owner-only ACL on Windows), and an existing one is restricted again. A configured data folder
   is never changed: a missing one is created owner-only, and one that group or others can write to stops startup
   with `config.invalid` (`DATA_DIR_NOT_PRIVATE`, `data-dir`). A default path that is a symbolic link is treated
-  like a configured folder. On Windows an existing configured folder is not checked.
+  like a configured folder, and a missing folder named through `..` is refused (`INVALID_VALUE`). On Windows an
+  existing configured folder is not checked.
 
 - **Launch.** The server takes the lock file `money-redux.lock` in the data folder (an OS lock held for its whole
   life), binds the configured loopback host on a random free port, writes `port`, `pid` and the per-launch `token`
