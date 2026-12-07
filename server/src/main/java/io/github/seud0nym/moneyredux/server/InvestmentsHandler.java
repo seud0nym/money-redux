@@ -214,6 +214,7 @@ final class InvestmentsHandler {
                         r.get(close.TOTAL_CENTS))));
 
     InvestmentTxn open = INVESTMENT_TXN.as("open");
+    Txn openTxn = TXN.as("open_txn");
     Map<Key, List<Holdings.Lot>> lots = new HashMap<>();
     dsl.select(
             INVESTMENT_LOT.ID,
@@ -226,6 +227,10 @@ final class InvestmentsHandler {
         .from(INVESTMENT_LOT)
         .leftJoin(open)
         .on(open.TXN_ID.eq(INVESTMENT_LOT.OPEN_TXN_ID))
+        .leftJoin(openTxn)
+        .on(openTxn.ID.eq(open.TXN_ID))
+        // A lot opened by a void activity counts nowhere, as the activity does not.
+        .where(openTxn.IS_VOID.isNull().or(openTxn.IS_VOID.eq(0L)))
         .orderBy(INVESTMENT_LOT.ID)
         .forEach(
             r -> {
@@ -330,8 +335,13 @@ final class InvestmentsHandler {
     List<Long> realised = new ArrayList<>();
     for (HoldingItem h : holdings) {
       realised.add(h.realisedGainCents());
+      // A sold-out holding adds nothing, whatever its price or currency. One whose quantity only
+      // rounds to 0 can still be worth something, so its value counts.
+      Long value = h.marketValueCents();
+      if (h.quantityE8() != 0 || (value != null && value != 0)) {
+        values.add(h.currency().equals(currency) ? value : null);
+      }
       if (h.quantityE8() != 0) {
-        values.add(h.currency().equals(currency) ? h.marketValueCents() : null);
         costs.add(h.costBasisCents());
       }
     }

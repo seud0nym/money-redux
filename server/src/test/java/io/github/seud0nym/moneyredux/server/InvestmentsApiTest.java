@@ -876,6 +876,41 @@ class InvestmentsApiTest {
   }
 
   @Test
+  void aLotOpenedByAVoidActivityCountsNowhere() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String onlyVoid = security("CANARY_FUND only void");
+    String mixed = security("CANARY_FUND mixed");
+    String voidBuy = inv(a, "2024-01-01", onlyVoid, "buy", 10 * U, 100_000, 1);
+    lot(a, onlyVoid, voidBuy, "2024-01-01", 10 * U, null);
+    buyLot(a, "2024-01-01", mixed, 10 * U, 100_000, null);
+    String voidMixed = inv(a, "2024-02-01", mixed, "buy", 5 * U, 60_000, 1);
+    lot(a, mixed, voidMixed, "2024-02-01", 5 * U, null);
+
+    JsonNode account = accountOf(a);
+
+    assertEquals(1, account.get("holdings").size());
+    assertCents(10 * U, holdingOf(account, mixed), "quantityE8");
+    assertCents(100_000, holdingOf(account, mixed), "costBasisCents");
+  }
+
+  @Test
+  void aHoldingWhoseQuantityRoundsToZeroStillAddsItsValueToTheAccount() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    // A 1-for-4 consolidation: 1e-8 units become 0.25e-8 (shown as 0); the pre-split price
+    // 1,000,000.00 is 4,000,000.00 today: 0.25e-8 x 4,000,000.00 = 0.01 -> 1 cent.
+    splitOf(s, "2024-06-01", 1, 4);
+    inv(a, "2024-01-01", s, "buy", 1L);
+    price(s, "2024-02-01", 10_000_000_000_000_000L);
+
+    JsonNode account = accountOf(a);
+
+    assertCents(0, holdingOf(account, s), "quantityE8");
+    assertCents(1, holdingOf(account, s), "marketValueCents");
+    assertCents(1, account, "marketValueCents");
+  }
+
+  @Test
   void aPriceDatedAfterTodayIsNotUsedYet() throws Exception {
     String a = account("CANARY_SHARES", "investment");
     String s = security("CANARY_FUND");
