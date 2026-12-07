@@ -4,6 +4,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.github.seud0nym.moneyredux.server.standalone.AppWindow;
+import io.github.seud0nym.moneyredux.server.standalone.DataFolder;
 import io.github.seud0nym.moneyredux.server.standalone.Standalone;
 import io.github.seud0nym.moneyredux.server.standalone.StandaloneException;
 import io.javalin.Javalin;
@@ -30,6 +31,10 @@ public final class Main {
               Path.of("").toAbsolutePath(),
               System.getProperty("os.name"),
               Path.of(System.getProperty("user.home")));
+      if (config.mode() == Mode.STANDALONE) {
+        // Before the log folder, which defaults to inside it, is created.
+        DataFolder.prepare(config.dataDir(), config.dataDirConfigured());
+      }
     } catch (ConfigException e) {
       Log early = Log.consoleOnly(System.err); // lint-allow-console
       Log.Event event = early.event(Code.CONFIG_INVALID).with(Field.CONFIG_REASON, e.reason());

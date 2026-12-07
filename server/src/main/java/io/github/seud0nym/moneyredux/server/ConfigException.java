@@ -11,7 +11,11 @@ public final class ConfigException extends Exception implements FailureWrapper {
   public enum Reason {
     UNKNOWN_FLAG,
     INVALID_VALUE,
-    CONFIG_FILE_UNREADABLE
+    CONFIG_FILE_UNREADABLE,
+    /** Standalone: group or others can write to the configured data folder. */
+    DATA_DIR_NOT_PRIVATE,
+    /** Standalone: the data folder could not be created, restricted or checked. */
+    DATA_DIR_UNUSABLE
   }
 
   private final Reason reason;

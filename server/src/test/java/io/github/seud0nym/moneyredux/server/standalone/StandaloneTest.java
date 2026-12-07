@@ -78,7 +78,13 @@ class StandaloneTest {
       dataDir = Files.createDirectory(tmp.resolve(CANARY_DIR));
     }
     return new Config(
-        Mode.STANDALONE, "127.0.0.1", 0, dataDir, dataDir.resolve("logs"), Duration.ofSeconds(15));
+        Mode.STANDALONE,
+        "127.0.0.1",
+        0,
+        dataDir,
+        true,
+        dataDir.resolve("logs"),
+        Duration.ofSeconds(15));
   }
 
   private Log log() {

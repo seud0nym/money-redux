@@ -1,0 +1,118 @@
+package io.github.seud0nym.moneyredux.server.standalone;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import io.github.seud0nym.moneyredux.server.ConfigException;
+import io.github.seud0nym.moneyredux.server.ConfigKey;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class DataFolderTest {
+
+  private static final String CANARY = "canary-data-folder";
+
+  @TempDir Path tmp;
+
+  @BeforeEach
+  void posixOnly() throws Exception {
+    assumeTrue(Files.getFileStore(tmp).supportsFileAttributeView("posix"));
+  }
+
+  private Path folder(String perms) throws Exception {
+    Path dir = Files.createDirectory(tmp.resolve(CANARY));
+    Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString(perms));
+    return dir;
+  }
+
+  private static String perms(Path dir) throws Exception {
+    return PosixFilePermissions.toString(Files.getPosixFilePermissions(dir));
+  }
+
+  private static void assertRefused(ConfigException e, ConfigException.Reason reason) {
+    assertEquals(reason, e.reason());
+    assertEquals(ConfigKey.DATA_DIR, e.key());
+    // Never the path: no message, no cause, nothing in toString.
+    assertNull(e.getMessage());
+    assertNull(e.getCause());
+    assertFalse(e.toString().contains(CANARY));
+  }
+
+  // ---- the default folder ----
+
+  @Test
+  void theDefaultFolderIsCreatedOwnerOnly() throws Exception {
+    Path dir = tmp.resolve("home").resolve(".local").resolve("share").resolve(CANARY);
+    DataFolder.prepare(dir, false);
+    assertTrue(Files.isDirectory(dir));
+    assertEquals("rwx------", perms(dir));
+  }
+
+  @Test
+  void anExistingDefaultFolderIsMadeOwnerOnly() throws Exception {
+    Path dir = folder("rwxrwxr-x");
+    DataFolder.prepare(dir, false);
+    assertEquals("rwx------", perms(dir));
+  }
+
+  // ---- a configured folder ----
+
+  @Test
+  void aPrivateConfiguredFolderIsAcceptedAndLeftAlone() throws Exception {
+    Path dir = folder("rwx------");
+    DataFolder.prepare(dir, true);
+    assertEquals("rwx------", perms(dir));
+  }
+
+  @Test
+  void aConfiguredFolderOthersCanOnlyReadIsAccepted() throws Exception {
+    Path dir = folder("rwxr-xr-x");
+    DataFolder.prepare(dir, true);
+    assertEquals("rwxr-xr-x", perms(dir));
+  }
+
+  @Test
+  void aMissingConfiguredFolderIsCreatedOwnerOnly() throws Exception {
+    Path dir = tmp.resolve("new").resolve(CANARY);
+    DataFolder.prepare(dir, true);
+    assertEquals("rwx------", perms(dir));
+  }
+
+  @Test
+  void aGroupWritableConfiguredFolderIsRefusedAndLeftAlone() throws Exception {
+    Path dir = folder("rwxrwx---");
+    ConfigException e = assertThrows(ConfigException.class, () -> DataFolder.prepare(dir, true));
+    assertRefused(e, ConfigException.Reason.DATA_DIR_NOT_PRIVATE);
+    assertEquals("rwxrwx---", perms(dir));
+  }
+
+  @Test
+  void anOthersWritableConfiguredFolderIsRefused() throws Exception {
+    Path dir = folder("rwx---rwx");
+    ConfigException e = assertThrows(ConfigException.class, () -> DataFolder.prepare(dir, true));
+    assertRefused(e, ConfigException.Reason.DATA_DIR_NOT_PRIVATE);
+  }
+
+  @Test
+  void aConfiguredFileIsNotAFolder() throws Exception {
+    Path file = Files.writeString(tmp.resolve(CANARY), "");
+    ConfigException e = assertThrows(ConfigException.class, () -> DataFolder.prepare(file, true));
+    assertRefused(e, ConfigException.Reason.INVALID_VALUE);
+  }
+
+  @Test
+  void aFolderThatCannotBeCreatedIsUnusable() throws Exception {
+    Path file = Files.writeString(tmp.resolve("blocker"), "");
+    ConfigException e =
+        assertThrows(ConfigException.class, () -> DataFolder.prepare(file.resolve(CANARY), false));
+    assertRefused(e, ConfigException.Reason.DATA_DIR_UNUSABLE);
+  }
+}
