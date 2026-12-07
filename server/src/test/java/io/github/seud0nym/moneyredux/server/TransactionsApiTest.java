@@ -1,0 +1,1281 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.javalin.Javalin;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Create, read, update and delete of transactions (POST /api/accounts/{uid}/transactions, GET, PUT
+ * and DELETE /api/transactions/{uid}): splits, transfers kept consistent on both sides, validation
+ * codes, atomicity, imported rows and the OpenAPI description. Synthetic data, canary strings.
+ */
+class TransactionsApiTest {
+
+  private static final String[] CANARIES = {
+    "CANARY_PAYEE",
+    "CANARY_MEMO",
+    "CANARY_NUMBER",
+    "CANARY_BILLS",
+    "CANARY_POWER",
+    "CANARY_CHEQUE",
+    "CANARY_SAVINGS",
+    "CANARY_CARD",
+    "CANARY_USD",
+    "CANARY_SHARES",
+    "CANARY_CLASS",
+    "CANARY_VALUE"
+  };
+
+  @TempDir Path tmp;
+
+  private final ByteArrayOutputStream logBuffer = new ByteArrayOutputStream();
+  private final HttpClient http = HttpClient.newHttpClient();
+  private final ObjectMapper json = new ObjectMapper();
+  private Book book;
+  private Connection conn;
+  private WindowTracker tracker;
+  private Javalin app;
+
+  @BeforeEach
+  void start() throws Exception {
+    Log log = Log.consoleOnly(new PrintStream(logBuffer, true, StandardCharsets.UTF_8));
+    book = Book.create(tmp.resolve("x.db"), log);
+    conn = book.connection();
+    tracker = WindowTracker.counting();
+    Config c =
+        new Config(
+            Mode.SERVER,
+            "127.0.0.1",
+            0,
+            Path.of("canary-data-dir"),
+            true,
+            Path.of("canary-data-dir").resolve("logs"),
+            Duration.ofSeconds(15));
+    app = ServerApp.create(c, log, tracker, null, book, null);
+    app.start(c.host(), c.port());
+  }
+
+  @AfterEach
+  void stop() throws Exception {
+    app.stop();
+    tracker.close();
+    conn.close();
+    book.close();
+  }
+
+  // ---- seeding helpers -------------------------------------------------------------------------
+
+  private void exec(String sql, Object... params) throws SQLException {
+    try (PreparedStatement ps = conn.prepareStatement(sql)) {
+      for (int i = 0; i < params.length; i++) {
+        ps.setObject(i + 1, params[i]);
+      }
+      ps.executeUpdate();
+    }
+  }
+
+  private long id(String table, String uid) throws SQLException {
+    return num("select id from " + table + " where uid = ?", uid);
+  }
+
+  private long num(String sql, Object... params) throws SQLException {
+    try (PreparedStatement ps = conn.prepareStatement(sql)) {
+      for (int i = 0; i < params.length; i++) {
+        ps.setObject(i + 1, params[i]);
+      }
+      try (ResultSet rs = ps.executeQuery()) {
+        assertTrue(rs.next(), "no row for: " + sql);
+        return rs.getLong(1);
+      }
+    }
+  }
+
+  private String str(String sql, Object... params) throws SQLException {
+    try (PreparedStatement ps = conn.prepareStatement(sql)) {
+      for (int i = 0; i < params.length; i++) {
+        ps.setObject(i + 1, params[i]);
+      }
+      try (ResultSet rs = ps.executeQuery()) {
+        assertTrue(rs.next(), "no row for: " + sql);
+        return rs.getString(1);
+      }
+    }
+  }
+
+  private long txnCount() throws SQLException {
+    return num("select count(*) from txn");
+  }
+
+  private long splitCount() throws SQLException {
+    return num("select count(*) from txn_split");
+  }
+
+  private boolean txnExists(String uid) throws SQLException {
+    return num("select count(*) from txn where uid = ?", uid) == 1;
+  }
+
+  private String account(String name, String kind) throws SQLException {
+    return accountIn(name, kind, "AUD");
+  }
+
+  private String accountIn(String name, String kind, String currency) throws SQLException {
+    exec(
+        "insert or ignore into currency(code, minor_units, is_historic, is_enabled)"
+            + " values (?, 2, 0, 1)",
+        currency);
+    String uid = Uid.next();
+    exec(
+        "insert into account(uid, name, kind, currency_code, opened_on, is_value_only,"
+            + " is_favourite, include_in_forecast, sort_order)"
+            + " values (?, ?, ?, ?, '2000-01-01', 0, 0, 1, 0)",
+        uid,
+        name,
+        kind,
+        currency);
+    return uid;
+  }
+
+  private String payee(String name) throws SQLException {
+    String uid = Uid.next();
+    exec("insert into payee(uid, name) values (?, ?)", uid, name);
+    return uid;
+  }
+
+  private String category(String name) throws SQLException {
+    String uid = Uid.next();
+    exec(
+        "insert into category(uid, parent_id, depth, kind, name) values (?, null, 0, 'expense', ?)",
+        uid,
+        name);
+    return uid;
+  }
+
+  private String txn(String accountUid, String date, String kind, long cents) throws SQLException {
+    String uid = Uid.next();
+    exec(
+        "insert into txn(uid, account_id, posted_on, kind, amount_cents, cleared_state, is_void)"
+            + " values (?, ?, ?, ?, ?, 'cleared', 0)",
+        uid,
+        id("account", accountUid),
+        date,
+        kind,
+        cents);
+    return uid;
+  }
+
+  private String split(String txnUid, int lineNo, long cents, String categoryUid)
+      throws SQLException {
+    String uid = Uid.next();
+    Long categoryId = categoryUid == null ? null : id("category", categoryUid);
+    exec(
+        "insert into txn_split(uid, txn_id, line_no, amount_cents, category_id)"
+            + " values (?, ?, ?, ?, ?)",
+        uid,
+        id("txn", txnUid),
+        lineNo,
+        cents,
+        categoryId);
+    return uid;
+  }
+
+  /** Pairs two transfer splits, both sides inside one JDBC transaction (the key is deferred). */
+  private void link(String splitA, String splitB) throws SQLException {
+    long a = id("txn_split", splitA);
+    long b = id("txn_split", splitB);
+    conn.setAutoCommit(false);
+    try {
+      exec("update txn_split set transfer_split_id = ? where id = ?", b, a);
+      exec("update txn_split set transfer_split_id = ? where id = ?", a, b);
+      conn.commit();
+    } catch (SQLException | RuntimeException e) {
+      conn.rollback();
+      throw e;
+    } finally {
+      conn.setAutoCommit(true);
+    }
+  }
+
+  /** A seeded plain transfer: {txnA, splitA, txnB, splitB}; A has -cents, B has +cents. */
+  private String[] seedTransfer(String a, String b, String date, long cents) throws SQLException {
+    String ta = txn(a, date, "standard", -cents);
+    String sa = split(ta, 0, -cents, null);
+    String tb = txn(b, date, "standard", cents);
+    String sb = split(tb, 0, cents, null);
+    link(sa, sb);
+    return new String[] {ta, sa, tb, sb};
+  }
+
+  // ---- HTTP helpers ----------------------------------------------------------------------------
+
+  private record Resp(int status, JsonNode body) {}
+
+  private void assertLogHasNoCanary() {
+    String logged = logBuffer.toString(StandardCharsets.UTF_8);
+    for (String canary : CANARIES) {
+      assertFalse(logged.contains(canary), "log must not contain " + canary);
+    }
+  }
+
+  private Resp sendRaw(String method, String path, String body) throws Exception {
+    HttpRequest.Builder b =
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + path));
+    if (body == null) {
+      b.method(method, HttpRequest.BodyPublishers.noBody());
+    } else {
+      b.header("Content-Type", "application/json")
+          .method(method, HttpRequest.BodyPublishers.ofString(body));
+    }
+    HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+    assertLogHasNoCanary();
+    JsonNode parsed = r.body() == null || r.body().isEmpty() ? null : json.readTree(r.body());
+    return new Resp(r.statusCode(), parsed);
+  }
+
+  private Resp send(String method, String path, JsonNode body) throws Exception {
+    return sendRaw(method, path, body == null ? null : json.writeValueAsString(body));
+  }
+
+  private JsonNode get(String path, int expectedStatus) throws Exception {
+    Resp r = send("GET", path, null);
+    assertEquals(expectedStatus, r.status(), "status of " + path);
+    return r.body();
+  }
+
+  private Resp post(String accountUid, JsonNode body) throws Exception {
+    return send("POST", "/api/accounts/" + accountUid + "/transactions", body);
+  }
+
+  private Resp put(String txnUid, JsonNode body) throws Exception {
+    return send("PUT", "/api/transactions/" + txnUid, body);
+  }
+
+  private Resp delete(String txnUid) throws Exception {
+    return send("DELETE", "/api/transactions/" + txnUid, null);
+  }
+
+  /** POST that must answer 201; the book must stay consistent. */
+  private JsonNode create(String accountUid, JsonNode body) throws Exception {
+    Resp r = post(accountUid, body);
+    assertEquals(201, r.status(), String.valueOf(r.body()));
+    assertConsistent();
+    return r.body();
+  }
+
+  /** PUT that must answer 200; the book must stay consistent. */
+  private JsonNode update(String txnUid, JsonNode body) throws Exception {
+    Resp r = put(txnUid, body);
+    assertEquals(200, r.status(), String.valueOf(r.body()));
+    assertConsistent();
+    return r.body();
+  }
+
+  private JsonNode detail(String txnUid) throws Exception {
+    return get("/api/transactions/" + txnUid, 200);
+  }
+
+  private void assertConsistent() throws SQLException {
+    assertEquals(0, num("select count(*) from v_chk_split_totals"), "split totals");
+    assertEquals(0, num("select count(*) from v_chk_transfers"), "transfer pairs");
+  }
+
+  /** The error body has the code and, when field is not null, exactly one param: the field. */
+  private static void assertError(Resp r, int status, String code, String field) {
+    assertEquals(status, r.status(), String.valueOf(r.body()));
+    assertEquals(code, r.body().get("code").asText());
+    JsonNode params = r.body().get("params");
+    if (field == null) {
+      assertTrue(params == null || params.size() == 0, "no params expected: " + params);
+    } else {
+      assertEquals(1, params.size(), "only the field param expected: " + params);
+      assertEquals(field, params.get("field").asText());
+    }
+  }
+
+  private static ObjectNode line(long cents) {
+    return new ObjectMapper().createObjectNode().put("amountCents", cents);
+  }
+
+  private static ObjectNode line(long cents, String categoryUid) {
+    return line(cents).put("categoryUid", categoryUid);
+  }
+
+  private static ObjectNode transfer(long cents, String accountUid) {
+    return line(cents).put("transferAccountUid", accountUid);
+  }
+
+  private ObjectNode body(String date, long cents, ObjectNode... lines) {
+    ObjectNode n = json.createObjectNode().put("postedOn", date).put("amountCents", cents);
+    ArrayNode splits = n.putArray("splits");
+    for (ObjectNode l : lines) {
+      splits.add(l);
+    }
+    return n;
+  }
+
+  /** Body for a single-line transaction. */
+  private ObjectNode simple(String date, long cents) {
+    return body(date, cents, line(cents));
+  }
+
+  // ---- 1. create with splits -------------------------------------------------------------------
+
+  @Test
+  void createsATransactionWithOneSplitAndReturnsItsDetail() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String p = payee("CANARY_PAYEE");
+    String bills = category("CANARY_BILLS");
+    ObjectNode in = body("2024-02-29", -1_500, line(-1_500, bills).put("memo", "CANARY_MEMO_LINE"));
+    in.put("payeeUid", p).put("memo", "CANARY_MEMO").put("number", "CANARY_NUMBER");
+
+    JsonNode t = create(a, in);
+
+    assertNotNull(t.get("uid"));
+    assertEquals(a, t.get("accountUid").asText());
+    assertEquals("2024-02-29", t.get("postedOn").asText());
+    assertEquals("standard", t.get("kind").asText());
+    assertEquals("CANARY_NUMBER", t.get("number").asText());
+    assertEquals(p, t.get("payeeUid").asText());
+    assertEquals("CANARY_MEMO", t.get("memo").asText());
+    assertEquals(-1_500, t.get("amountCents").asLong());
+    assertEquals("uncleared", t.get("clearedState").asText());
+    assertFalse(t.get("voided").asBoolean());
+    assertFalse(t.get("imported").asBoolean());
+    assertEquals(1, t.get("splits").size());
+    JsonNode s = t.get("splits").get(0);
+    assertNotNull(s.get("uid"));
+    assertEquals(-1_500, s.get("amountCents").asLong());
+    assertEquals(bills, s.get("categoryUid").asText());
+    assertEquals("CANARY_MEMO_LINE", s.get("memo").asText());
+    assertTrue(s.get("transferAccountUid").isNull());
+    assertTrue(s.get("transferTxnUid").isNull());
+    assertTrue(s.get("transferAmountCents").isNull());
+    assertFalse(s.get("investmentCash").asBoolean());
+
+    assertEquals(1, txnCount());
+    assertEquals(-1_500, num("select amount_cents from txn where uid = ?", t.get("uid").asText()));
+    assertEquals(1, splitCount());
+    assertEquals(0, num("select line_no from txn_split"));
+    assertEquals(t, detail(t.get("uid").asText()));
+  }
+
+  @Test
+  void createsSeveralSplitsInTheOrderGivenWithTheirCategories() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String bills = category("CANARY_BILLS");
+    String power = category("CANARY_POWER");
+    ObjectNode in =
+        body("2024-03-01", -600, line(-100, bills), line(-300), line(-200, power), line(0));
+
+    JsonNode t = create(a, in);
+
+    JsonNode lines = t.get("splits");
+    assertEquals(4, lines.size());
+    long[] amounts = {-100, -300, -200, 0};
+    for (int i = 0; i < 4; i++) {
+      assertEquals(amounts[i], lines.get(i).get("amountCents").asLong(), "line " + i);
+      assertEquals(
+          i, num("select line_no from txn_split where uid = ?", lines.get(i).get("uid").asText()));
+    }
+    assertEquals(bills, lines.get(0).get("categoryUid").asText());
+    assertTrue(lines.get(1).get("categoryUid").isNull());
+    assertEquals(power, lines.get(2).get("categoryUid").asText());
+    assertEquals(-600, t.get("amountCents").asLong());
+  }
+
+  @Test
+  void createHonoursClearedStateVoidedAndAZeroAmount() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    ObjectNode in = simple("2024-12-31", 0).put("clearedState", "cleared").put("voided", true);
+
+    JsonNode t = create(a, in);
+
+    assertEquals("cleared", t.get("clearedState").asText());
+    assertTrue(t.get("voided").asBoolean());
+    assertEquals(0, t.get("amountCents").asLong());
+    assertEquals(1, num("select is_void from txn"));
+  }
+
+  @Test
+  void splitsThatDoNotSumToTheAmountAreRejectedAndNothingIsWritten() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+
+    assertError(post(a, body("2024-03-01", -1_000, line(-999))), 400, "SPLITS_DO_NOT_SUM", null);
+    assertError(
+        post(a, body("2024-03-01", -1_000, line(-500), line(-400), line(-99))),
+        400,
+        "SPLITS_DO_NOT_SUM",
+        null);
+    assertEquals(0, txnCount());
+    assertEquals(0, splitCount());
+  }
+
+  @Test
+  void aSplitSumBeyondALongIsABadRequestOnTheAmount() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+
+    Resp r = post(a, body("2024-03-01", 5, line(Long.MAX_VALUE), line(1)));
+
+    assertError(r, 400, "BAD_REQUEST", "amountCents");
+    assertEquals(0, txnCount());
+  }
+
+  @Test
+  void aCreatedTransactionShowsInTheRegisterWithItsRunningBalance() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    split(txn(a, "2024-01-01", "opening", 100_000), 0, 100_000, null);
+    JsonNode t = create(a, simple("2024-01-02", -2_550));
+
+    JsonNode page = get("/api/accounts/" + a + "/register", 200);
+
+    assertEquals(2, page.get("rows").size());
+    JsonNode row = page.get("rows").get(1);
+    assertEquals(t.get("uid").asText(), row.get("uid").asText());
+    assertEquals(-2_550, row.get("amountCents").asLong());
+    assertEquals(97_450, row.get("runningBalanceCents").asLong());
+  }
+
+  // ---- 1b. update with splits ------------------------------------------------------------------
+
+  @Test
+  void putReplacesTheEditableFieldsAndKeepsKindAndAccount() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String p = payee("CANARY_PAYEE");
+    String uid = create(a, simple("2024-01-31", -100)).get("uid").asText();
+    ObjectNode in = simple("2024-02-01", -250);
+    in.put("payeeUid", p).put("memo", "CANARY_MEMO").put("number", "CANARY_NUMBER");
+    in.put("clearedState", "reconciled").put("voided", true);
+
+    JsonNode t = update(uid, in);
+
+    assertEquals(uid, t.get("uid").asText());
+    assertEquals(a, t.get("accountUid").asText());
+    assertEquals("standard", t.get("kind").asText());
+    assertEquals("2024-02-01", t.get("postedOn").asText());
+    assertEquals(p, t.get("payeeUid").asText());
+    assertEquals("CANARY_MEMO", t.get("memo").asText());
+    assertEquals("CANARY_NUMBER", t.get("number").asText());
+    assertEquals(-250, t.get("amountCents").asLong());
+    assertEquals("reconciled", t.get("clearedState").asText());
+    assertTrue(t.get("voided").asBoolean());
+    assertEquals(t, detail(uid));
+    assertEquals(1, txnCount());
+  }
+
+  @Test
+  void putKeepsSplitsNamedByUidAndDropsTheOthersAndAddsNewLines() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String bills = category("CANARY_BILLS");
+    JsonNode created =
+        create(a, body("2024-03-01", -600, line(-100), line(-200), line(-300, bills)));
+    String uid = created.get("uid").asText();
+    String keep0 = created.get("splits").get(0).get("uid").asText();
+    String drop1 = created.get("splits").get(1).get("uid").asText();
+    String keep2 = created.get("splits").get(2).get("uid").asText();
+    long keep0Id = id("txn_split", keep0);
+    long keep2Id = id("txn_split", keep2);
+    // New order: the third line first, the first line second, then a brand new line.
+    ObjectNode in =
+        body(
+            "2024-03-01",
+            -450,
+            line(-250, bills).put("uid", keep2),
+            line(-150).put("uid", keep0),
+            line(-50));
+
+    JsonNode t = update(uid, in);
+
+    JsonNode lines = t.get("splits");
+    assertEquals(3, lines.size());
+    assertEquals(keep2, lines.get(0).get("uid").asText());
+    assertEquals(keep0, lines.get(1).get("uid").asText());
+    assertNotEquals(drop1, lines.get(2).get("uid").asText());
+    assertEquals(keep2Id, id("txn_split", keep2));
+    assertEquals(keep0Id, id("txn_split", keep0));
+    assertEquals(0, num("select count(*) from txn_split where uid = ?", drop1));
+    assertEquals(1, num("select count(*) from deleted_row where row_key = ?", drop1));
+    assertEquals(-250, num("select amount_cents from txn_split where uid = ?", keep2));
+    assertEquals(0, num("select line_no from txn_split where uid = ?", keep2));
+    assertEquals(1, num("select line_no from txn_split where uid = ?", keep0));
+    assertEquals(3, splitCount());
+  }
+
+  @Test
+  void putWithoutSplitUidsReplacesEveryLine() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    JsonNode created = create(a, body("2024-03-01", -300, line(-100), line(-200)));
+    String uid = created.get("uid").asText();
+    String old0 = created.get("splits").get(0).get("uid").asText();
+    String old1 = created.get("splits").get(1).get("uid").asText();
+
+    JsonNode t = update(uid, body("2024-03-01", -300, line(-300)));
+
+    assertEquals(1, t.get("splits").size());
+    String fresh = t.get("splits").get(0).get("uid").asText();
+    assertNotEquals(old0, fresh);
+    assertNotEquals(old1, fresh);
+    assertEquals(0, num("select count(*) from txn_split where uid in (?, ?)", old0, old1));
+    assertEquals(1, splitCount());
+  }
+
+  @Test
+  void putKeepsTheClassificationOfAKeptSplitAndDropsThatOfARemovedOne() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    JsonNode created = create(a, body("2024-03-01", -300, line(-100), line(-200)));
+    String uid = created.get("uid").asText();
+    String kept = created.get("splits").get(0).get("uid").asText();
+    String removed = created.get("splits").get(1).get("uid").asText();
+    String cls = Uid.next();
+    String val = Uid.next();
+    exec("insert into classification(uid, name) values (?, 'CANARY_CLASS')", cls);
+    exec(
+        "insert into classification_value(uid, classification_id, name)"
+            + " values (?, (select id from classification where uid = ?), 'CANARY_VALUE')",
+        val,
+        cls);
+    for (String s : new String[] {kept, removed}) {
+      exec(
+          "insert into split_classification(split_id, classification_id, value_id)"
+              + " select s.id, c.id, v.id from txn_split s, classification c,"
+              + " classification_value v where s.uid = ? and c.uid = ? and v.uid = ?",
+          s,
+          cls,
+          val);
+    }
+
+    update(uid, body("2024-03-01", -400, line(-400).put("uid", kept)));
+
+    assertEquals(
+        1,
+        num(
+            "select count(*) from split_classification sc join txn_split s on s.id = sc.split_id"
+                + " where s.uid = ?",
+            kept));
+    assertEquals(1, num("select count(*) from split_classification"));
+  }
+
+  @Test
+  void putUnclearedClearsTheStatementLink() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String uid =
+        create(a, simple("2024-03-01", -100).put("clearedState", "cleared")).get("uid").asText();
+    exec(
+        "insert into statement(uid, account_id, statement_on, opening_balance_cents,"
+            + " closing_balance_cents, status) values (?, ?, '2024-03-31', 0, -100, 'done')",
+        Uid.next(),
+        id("account", a));
+    exec("update txn set statement_id = (select id from statement) where uid = ?", uid);
+
+    update(uid, simple("2024-03-01", -100).put("clearedState", "uncleared"));
+
+    assertEquals(
+        0, num("select count(*) from txn where uid = ? and statement_id is not null", uid));
+    assertEquals("uncleared", str("select cleared_state from txn where uid = ?", uid));
+  }
+
+  @Test
+  void aSplitUidOfAnotherTransactionOrUsedTwiceOrGivenOnPostIsABadRequest() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    JsonNode one = create(a, simple("2024-03-01", -100));
+    JsonNode two = create(a, simple("2024-03-02", -200));
+    String uidOne = one.get("uid").asText();
+    String foreign = two.get("splits").get(0).get("uid").asText();
+    String own = one.get("splits").get(0).get("uid").asText();
+
+    assertError(
+        put(uidOne, body("2024-03-01", -100, line(-100).put("uid", foreign))),
+        400,
+        "BAD_REQUEST",
+        "splits[0].uid");
+    assertError(
+        put(
+            uidOne,
+            body("2024-03-01", -200, line(-100).put("uid", own), line(-100).put("uid", own))),
+        400,
+        "BAD_REQUEST",
+        "splits[1].uid");
+    assertError(
+        put(uidOne, body("2024-03-01", -100, line(-100).put("uid", Uid.next()))),
+        400,
+        "BAD_REQUEST",
+        "splits[0].uid");
+    assertError(
+        post(a, body("2024-03-01", -100, line(-100).put("uid", own))),
+        400,
+        "BAD_REQUEST",
+        "splits[0].uid");
+    assertEquals(2, txnCount());
+    assertEquals(own, detail(uidOne).get("splits").get(0).get("uid").asText());
+  }
+
+  // ---- 2. transfers: both sides ----------------------------------------------------------------
+
+  @Test
+  void aTransferLineCreatesTheOtherSideWithTheNegatedAmountAndPointersBothWays() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String p = payee("CANARY_PAYEE");
+    ObjectNode in = body("2024-03-01", -5_000, transfer(-5_000, b));
+    in.put("payeeUid", p).put("memo", "CANARY_MEMO").put("clearedState", "reconciled");
+
+    JsonNode t = create(a, in);
+
+    assertEquals(2, txnCount());
+    JsonNode s = t.get("splits").get(0);
+    assertEquals(b, s.get("transferAccountUid").asText());
+    assertEquals(5_000, s.get("transferAmountCents").asLong());
+    String otherUid = s.get("transferTxnUid").asText();
+    JsonNode other = detail(otherUid);
+    assertEquals(b, other.get("accountUid").asText());
+    assertEquals("standard", other.get("kind").asText());
+    assertEquals("2024-03-01", other.get("postedOn").asText());
+    assertEquals(p, other.get("payeeUid").asText());
+    assertEquals("CANARY_MEMO", other.get("memo").asText());
+    assertEquals(5_000, other.get("amountCents").asLong());
+    assertEquals("uncleared", other.get("clearedState").asText());
+    assertEquals(1, other.get("splits").size());
+    JsonNode os = other.get("splits").get(0);
+    assertEquals(a, os.get("transferAccountUid").asText());
+    assertEquals(t.get("uid").asText(), os.get("transferTxnUid").asText());
+    assertEquals(-5_000, os.get("transferAmountCents").asLong());
+    assertEquals(
+        id("txn_split", os.get("uid").asText()),
+        num("select transfer_split_id from txn_split where uid = ?", s.get("uid").asText()));
+    assertEquals(
+        id("txn_split", s.get("uid").asText()),
+        num("select transfer_split_id from txn_split where uid = ?", os.get("uid").asText()));
+  }
+
+  @Test
+  void aTransferOnAVoidedTransactionVoidsTheOtherSideToo() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+
+    JsonNode t = create(a, body("2024-03-01", 700, transfer(700, b)).put("voided", true));
+
+    String other = t.get("splits").get(0).get("transferTxnUid").asText();
+    assertTrue(detail(other).get("voided").asBoolean());
+  }
+
+  @Test
+  void aTransferBetweenCurrenciesNeedsAnOppositeSignedTransferAmount() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String usd = accountIn("CANARY_USD", "bank", "USD");
+    String field = "splits[0].transferAmountCents";
+
+    assertError(
+        post(a, body("2024-03-01", -5_000, transfer(-5_000, usd))), 400, "TRANSFER_AMOUNT", field);
+    assertError(
+        post(
+            a,
+            body("2024-03-01", -5_000, transfer(-5_000, usd).put("transferAmountCents", -3_000))),
+        400,
+        "TRANSFER_AMOUNT",
+        field);
+    assertError(
+        post(a, body("2024-03-01", -5_000, transfer(-5_000, usd).put("transferAmountCents", 0))),
+        400,
+        "TRANSFER_AMOUNT",
+        field);
+    assertEquals(0, txnCount());
+
+    JsonNode t =
+        create(
+            a, body("2024-03-01", -5_000, transfer(-5_000, usd).put("transferAmountCents", 3_300)));
+    JsonNode s = t.get("splits").get(0);
+    assertEquals(3_300, s.get("transferAmountCents").asLong());
+    assertEquals(3_300, detail(s.get("transferTxnUid").asText()).get("amountCents").asLong());
+    assertEquals(-5_000, t.get("amountCents").asLong());
+  }
+
+  @Test
+  void aZeroTransferBetweenCurrenciesWithAZeroTransferAmountIsAccepted() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String usd = accountIn("CANARY_USD", "bank", "USD");
+
+    JsonNode t = create(a, body("2024-03-01", 0, transfer(0, usd).put("transferAmountCents", 0)));
+
+    String other = t.get("splits").get(0).get("transferTxnUid").asText();
+    assertEquals(0, detail(other).get("amountCents").asLong());
+  }
+
+  @Test
+  void aTransferInOneCurrencyMayGiveTheTransferAmountOnlyIfItIsTheNegatedAmount() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+
+    assertError(
+        post(a, body("2024-03-01", -5_000, transfer(-5_000, b).put("transferAmountCents", 4_999))),
+        400,
+        "TRANSFER_AMOUNT",
+        "splits[0].transferAmountCents");
+    assertEquals(0, txnCount());
+
+    JsonNode t =
+        create(
+            a, body("2024-03-01", -5_000, transfer(-5_000, b).put("transferAmountCents", 5_000)));
+    assertEquals(5_000, t.get("splits").get(0).get("transferAmountCents").asLong());
+  }
+
+  @Test
+  void aTransferToTheTransactionsOwnAccountIsRefused() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+
+    Resp r = post(a, body("2024-03-01", -100, line(-100), transfer(0, a)));
+
+    assertError(r, 400, "TRANSFER_SAME_ACCOUNT", "splits[1].transferAccountUid");
+    assertEquals(0, txnCount());
+  }
+
+  @Test
+  void aLineWithBothACategoryAndATransferOrATransferAmountAloneIsABadRequest() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String bills = category("CANARY_BILLS");
+
+    assertError(
+        post(a, body("2024-03-01", -100, transfer(-100, b).put("categoryUid", bills))),
+        400,
+        "BAD_REQUEST",
+        "splits[0]");
+    assertError(
+        post(a, body("2024-03-01", -100, line(-100).put("transferAmountCents", 100))),
+        400,
+        "BAD_REQUEST",
+        "splits[0].transferAmountCents");
+    assertEquals(0, txnCount());
+  }
+
+  @Test
+  void editingATransferAmountMovesTheOtherSide() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    JsonNode created = create(a, body("2024-03-01", -5_000, transfer(-5_000, b)));
+    String uid = created.get("uid").asText();
+    String splitUid = created.get("splits").get(0).get("uid").asText();
+    String other = created.get("splits").get(0).get("transferTxnUid").asText();
+
+    JsonNode t = update(uid, body("2024-03-01", -7_500, transfer(-7_500, b).put("uid", splitUid)));
+
+    assertEquals(other, t.get("splits").get(0).get("transferTxnUid").asText());
+    assertEquals(7_500, detail(other).get("amountCents").asLong());
+    assertEquals(7_500, detail(other).get("splits").get(0).get("amountCents").asLong());
+    assertEquals(2, txnCount());
+  }
+
+  @Test
+  void theOtherSidesDateFollowsWhenItEqualledThisOnesDateBeforeTheEdit() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    JsonNode created = create(a, body("2024-02-29", -5_000, transfer(-5_000, b)));
+    String splitUid = created.get("splits").get(0).get("uid").asText();
+    String other = created.get("splits").get(0).get("transferTxnUid").asText();
+    exec("update txn set cleared_state = 'cleared', memo = 'CANARY_MEMO' where uid = ?", other);
+
+    update(
+        created.get("uid").asText(),
+        body("2024-03-01", -5_000, transfer(-5_000, b).put("uid", splitUid)));
+
+    JsonNode o = detail(other);
+    assertEquals("2024-03-01", o.get("postedOn").asText());
+    assertEquals("cleared", o.get("clearedState").asText());
+    assertEquals("CANARY_MEMO", o.get("memo").asText());
+  }
+
+  @Test
+  void theOtherSidesDateIsKeptWhenItHadBeenChangedByItself() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    JsonNode created = create(a, body("2024-02-29", -5_000, transfer(-5_000, b)));
+    String splitUid = created.get("splits").get(0).get("uid").asText();
+    String other = created.get("splits").get(0).get("transferTxnUid").asText();
+    exec("update txn set posted_on = '2024-03-05' where uid = ?", other);
+
+    update(
+        created.get("uid").asText(),
+        body("2024-03-01", -5_000, transfer(-5_000, b).put("uid", splitUid)));
+
+    assertEquals("2024-03-05", detail(other).get("postedOn").asText());
+  }
+
+  @Test
+  void retargetingATransferDeletesTheOldOtherSideAndCreatesANewOne() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String c = account("CANARY_CARD", "credit_card");
+    JsonNode created = create(a, body("2024-03-01", -5_000, transfer(-5_000, b)));
+    String splitUid = created.get("splits").get(0).get("uid").asText();
+    String oldOther = created.get("splits").get(0).get("transferTxnUid").asText();
+
+    JsonNode t =
+        update(
+            created.get("uid").asText(),
+            body("2024-03-01", -5_000, transfer(-5_000, c).put("uid", splitUid)));
+
+    String newOther = t.get("splits").get(0).get("transferTxnUid").asText();
+    assertNotEquals(oldOther, newOther);
+    assertFalse(txnExists(oldOther));
+    assertEquals(1, num("select count(*) from deleted_row where row_key = ?", oldOther));
+    assertEquals(c, detail(newOther).get("accountUid").asText());
+    assertEquals(5_000, detail(newOther).get("amountCents").asLong());
+    assertEquals(2, txnCount());
+  }
+
+  @Test
+  void turningATransferLineIntoACategoryDeletesTheOtherSide() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String bills = category("CANARY_BILLS");
+    JsonNode created = create(a, body("2024-03-01", -5_000, transfer(-5_000, b)));
+    String splitUid = created.get("splits").get(0).get("uid").asText();
+    String other = created.get("splits").get(0).get("transferTxnUid").asText();
+
+    JsonNode t =
+        update(
+            created.get("uid").asText(),
+            body("2024-03-01", -5_000, line(-5_000, bills).put("uid", splitUid)));
+
+    assertTrue(t.get("splits").get(0).get("transferTxnUid").isNull());
+    assertFalse(txnExists(other));
+    assertEquals(1, txnCount());
+  }
+
+  @Test
+  void removingATransferLineOnPutDeletesItsOtherSide() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    JsonNode created = create(a, body("2024-03-01", -300, line(-100), transfer(-200, b)));
+    String other = created.get("splits").get(1).get("transferTxnUid").asText();
+    String keep = created.get("splits").get(0).get("uid").asText();
+
+    update(created.get("uid").asText(), body("2024-03-01", -100, line(-100).put("uid", keep)));
+
+    assertFalse(txnExists(other));
+    assertEquals(1, txnCount());
+  }
+
+  @Test
+  void deletingEitherSideOfATransferDeletesBothAndRecordsBothDeletions() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    for (int side = 0; side < 2; side++) {
+      String[] t = seedTransfer(a, b, "2024-03-01", 1_234);
+
+      Resp r = delete(side == 0 ? t[0] : t[2]);
+
+      assertEquals(204, r.status(), "side " + side);
+      assertNull(r.body(), "empty body");
+      assertFalse(txnExists(t[0]));
+      assertFalse(txnExists(t[2]));
+      assertEquals(
+          2,
+          num(
+              "select count(*) from deleted_row where table_name = 'txn' and row_key in (?, ?)",
+              t[0],
+              t[2]));
+      assertEquals(0, txnCount());
+      assertEquals(0, splitCount());
+      assertConsistent();
+      get("/api/transactions/" + t[0], 404);
+    }
+  }
+
+  @Test
+  void deletingASplitTransactionDeletesTheOtherSideOfItsTransferLine() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    JsonNode created = create(a, body("2024-03-01", -300, line(-100), transfer(-200, b)));
+    String other = created.get("splits").get(1).get("transferTxnUid").asText();
+
+    Resp r = delete(created.get("uid").asText());
+
+    assertEquals(204, r.status());
+    assertFalse(txnExists(other));
+    assertEquals(0, txnCount());
+    assertEquals(0, splitCount());
+    assertConsistent();
+  }
+
+  // ---- 2b. a transfer whose other side is a line of a multi-split transaction ------------------
+
+  /**
+   * Returns {single, multi, singleSplit, multiLine}: single (account a, -500) is the partner of the
+   * first line (500) of multi (account b, total 700, second line 200).
+   */
+  private String[] seedTransferIntoMultiSplit(String a, String b) throws SQLException {
+    String single = txn(a, "2024-03-01", "standard", -500);
+    String singleSplit = split(single, 0, -500, null);
+    String multi = txn(b, "2024-03-01", "standard", 700);
+    String multiLine = split(multi, 0, 500, null);
+    split(multi, 1, 200, null);
+    link(singleSplit, multiLine);
+    return new String[] {single, multi, singleSplit, multiLine};
+  }
+
+  @Test
+  void deletingTheSingleSplitSideOfATransferIntoAMultiSplitIsAConflictAndChangesNothing()
+      throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String[] s = seedTransferIntoMultiSplit(a, b);
+
+    assertError(delete(s[0]), 409, "TRANSFER_IN_SPLIT", null);
+
+    assertEquals(2, txnCount());
+    assertEquals(3, splitCount());
+    assertEquals(0, num("select count(*) from deleted_row"));
+    assertConsistent();
+  }
+
+  @Test
+  void retargetingVoidingOrUncategorisingATransferIntoAMultiSplitIsAConflict() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String c = account("CANARY_CARD", "credit_card");
+    String[] s = seedTransferIntoMultiSplit(a, b);
+    String splitUid = s[2];
+
+    assertError(
+        put(s[0], body("2024-03-01", -500, transfer(-500, c).put("uid", splitUid))),
+        409,
+        "TRANSFER_IN_SPLIT",
+        null);
+    assertError(
+        put(
+            s[0],
+            body("2024-03-01", -500, transfer(-500, b).put("uid", splitUid)).put("voided", true)),
+        409,
+        "TRANSFER_IN_SPLIT",
+        null);
+    assertError(
+        put(s[0], body("2024-03-01", -500, line(-500).put("uid", splitUid))),
+        409,
+        "TRANSFER_IN_SPLIT",
+        null);
+
+    assertEquals(2, txnCount());
+    assertEquals(0, num("select is_void from txn where uid = ?", s[0]));
+    assertConsistent();
+  }
+
+  @Test
+  void changingOnlyTheAmountOfATransferIntoAMultiSplitMakesTheTotalTheSumOfItsLines()
+      throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String[] s = seedTransferIntoMultiSplit(a, b);
+    String splitUid = s[2];
+
+    JsonNode t = update(s[0], body("2024-03-01", -600, transfer(-600, b).put("uid", splitUid)));
+
+    assertEquals(-600, t.get("amountCents").asLong());
+    assertEquals(800, num("select amount_cents from txn where uid = ?", s[1]));
+    assertEquals(600, num("select amount_cents from txn_split where uid = ?", s[3]));
+    assertEquals(2, txnCount());
+  }
+
+  // ---- 3. validation and atomicity -------------------------------------------------------------
+
+  @Test
+  void unknownAccountOrTransactionIsNotFound() throws Exception {
+    String missing = Uid.next();
+
+    assertError(post(missing, simple("2024-03-01", -1)), 404, "NOT_FOUND", null);
+    assertError(send("GET", "/api/transactions/" + missing, null), 404, "NOT_FOUND", null);
+    assertError(put(missing, simple("2024-03-01", -1)), 404, "NOT_FOUND", null);
+    assertError(delete(missing), 404, "NOT_FOUND", null);
+    assertError(send("GET", "/api/transactions/not-a-uid", null), 404, "NOT_FOUND", null);
+    assertEquals(0, txnCount());
+  }
+
+  @Test
+  void malformedBodiesAreBadRequestsNamingTheField() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String ok = "{\"postedOn\":\"2024-03-01\",\"amountCents\":-100,";
+    String line = "{\"amountCents\":-100}";
+    String[][] cases = {
+      {"[]", "body"},
+      {"\"text\"", "body"},
+      {ok + "\"splits\":[" + line + "],\"extra\":1}", "body"},
+      {ok + "\"splits\":[" + line + ",{\"amountCents\":0,\"colour\":1}]}", "splits[1]"},
+      {"{\"postedOn\":\"2024-02-30\",\"amountCents\":-100,\"splits\":[" + line + "]}", "postedOn"},
+      {"{\"postedOn\":\"03/01/2024\",\"amountCents\":-100,\"splits\":[" + line + "]}", "postedOn"},
+      {"{\"amountCents\":-100,\"splits\":[" + line + "]}", "postedOn"},
+      {"{\"postedOn\":\"2024-03-01\",\"splits\":[" + line + "]}", "amountCents"},
+      {
+        "{\"postedOn\":\"2024-03-01\",\"amountCents\":-1.5,\"splits\":[" + line + "]}",
+        "amountCents"
+      },
+      {
+        "{\"postedOn\":\"2024-03-01\",\"amountCents\":\"-100\",\"splits\":[" + line + "]}",
+        "amountCents"
+      },
+      {ok + "\"clearedState\":\"maybe\",\"splits\":[" + line + "]}", "clearedState"},
+      {ok + "\"voided\":\"no\",\"splits\":[" + line + "]}", "voided"},
+      {ok + "\"splits\":[{\"amountCents\":-1.5}]}", "splits[0].amountCents"},
+      {ok + "\"splits\":[{\"amountCents\":\"-100\"}]}", "splits[0].amountCents"},
+      {ok + "\"splits\":[{}]}", "splits[0].amountCents"},
+      {"{\"postedOn\":\"2024-03-01\",\"amountCents\":-100}", "splits"},
+      {ok + "\"splits\":[]}", "splits"},
+      {ok + "\"splits\":{}}", "splits"}
+    };
+    for (String[] c : cases) {
+      Resp r = sendRaw("POST", "/api/accounts/" + a + "/transactions", c[0]);
+      assertError(r, 400, "BAD_REQUEST", c[1]);
+    }
+    assertEquals(0, txnCount());
+  }
+
+  @Test
+  void moreThanAThousandSplitsAreRefusedAndAThousandAreAccepted() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    ObjectNode many = body("2024-03-01", 1_001);
+    for (int i = 0; i < 1_001; i++) {
+      ((ArrayNode) many.get("splits")).add(line(1));
+    }
+    assertError(post(a, many), 400, "BAD_REQUEST", "splits");
+    assertEquals(0, txnCount());
+
+    ObjectNode thousand = body("2024-03-01", 1_000);
+    for (int i = 0; i < 1_000; i++) {
+      ((ArrayNode) thousand.get("splits")).add(line(1));
+    }
+    assertEquals(1_000, create(a, thousand).get("splits").size());
+  }
+
+  @Test
+  void unknownReferencesAreNamedByField() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String unknown = Uid.next();
+
+    ObjectNode badPayee = simple("2024-03-01", -100).put("payeeUid", unknown);
+    assertError(post(a, badPayee), 400, "UNKNOWN_REFERENCE", "payeeUid");
+    assertError(
+        post(a, body("2024-03-01", -200, line(-100), line(-100, unknown))),
+        400,
+        "UNKNOWN_REFERENCE",
+        "splits[1].categoryUid");
+    assertError(
+        post(a, body("2024-03-01", -100, transfer(-100, unknown))),
+        400,
+        "UNKNOWN_REFERENCE",
+        "splits[0].transferAccountUid");
+    assertEquals(0, txnCount());
+  }
+
+  @Test
+  void aRequestWhoseSecondTransferLineIsInvalidLeavesNoNewRows() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String usd = accountIn("CANARY_USD", "bank", "USD");
+
+    Resp r = post(a, body("2024-03-01", -300, transfer(-100, b), transfer(-200, usd)));
+
+    assertError(r, 400, "TRANSFER_AMOUNT", "splits[1].transferAmountCents");
+    assertEquals(0, txnCount());
+    assertEquals(0, splitCount());
+    assertEquals(0, num("select count(*) from deleted_row"));
+  }
+
+  @Test
+  void aFailingPutLeavesTheTransactionAndItsTransferExactlyAsBefore() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String usd = accountIn("CANARY_USD", "bank", "USD");
+    JsonNode created = create(a, body("2024-03-01", -300, line(-100), transfer(-200, b)));
+    String uid = created.get("uid").asText();
+    String other = created.get("splits").get(1).get("transferTxnUid").asText();
+    JsonNode otherBefore = detail(other);
+    long updatedBefore = num("select updated_at_ms from txn where uid = ?", uid);
+
+    // The earlier lines are valid and the transfer would move; the last line is invalid.
+    Resp r =
+        put(
+            uid,
+            body(
+                "2024-04-01",
+                -9,
+                line(-3),
+                transfer(-5, b).put("uid", created.get("splits").get(1).get("uid").asText()),
+                transfer(-1, usd)));
+
+    assertError(r, 400, "TRANSFER_AMOUNT", "splits[2].transferAmountCents");
+    assertEquals(created, detail(uid));
+    assertEquals(otherBefore, detail(other));
+    assertEquals(updatedBefore, num("select updated_at_ms from txn where uid = ?", uid));
+    assertEquals(2, txnCount());
+    assertConsistent();
+  }
+
+  @Test
+  void aFailingPutForSplitsThatDoNotSumChangesNothing() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    JsonNode created = create(a, body("2024-03-01", -300, line(-100), line(-200)));
+
+    Resp r = put(created.get("uid").asText(), body("2024-03-01", -300, line(-100)));
+
+    assertError(r, 400, "SPLITS_DO_NOT_SUM", null);
+    assertEquals(created, detail(created.get("uid").asText()));
+  }
+
+  @Test
+  void transferLinesOnAnOpeningOrValuationTransactionAreNotAllowed() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    for (String kind : new String[] {"opening", "valuation"}) {
+      String own = account("CANARY_USD_" + kind, "bank");
+      String t = txn(own, "2024-01-01", kind, 1_000);
+      String s = split(t, 0, 1_000, null);
+
+      Resp r = put(t, body("2024-01-01", 1_000, transfer(1_000, b).put("uid", s)));
+
+      assertError(r, 400, "TRANSFER_NOT_ALLOWED", "splits[0].transferAccountUid");
+      assertEquals(kind, str("select kind from txn where uid = ?", t));
+    }
+    assertEquals(2, txnCount());
+    // An ordinary edit of an opening transaction is fine and keeps its kind.
+    String t = txn(a, "2023-01-01", "opening", 500);
+    split(t, 0, 500, null);
+    assertEquals("opening", update(t, simple("2023-01-01", 800)).get("kind").asText());
+  }
+
+  @Test
+  void investmentTransactionsAndInvestmentCashLegsCannotBeEditedOrDeleted() throws Exception {
+    String bank = account("CANARY_CHEQUE", "bank");
+    String shares = account("CANARY_SHARES", "investment");
+    String invTxn = txn(shares, "2024-06-30", "investment", 0);
+    exec(
+        "insert into investment_txn(txn_id, security_id, activity, total_cents)"
+            + " values (?, null, 'dividend', 4200)",
+        id("txn", invTxn));
+    String cashTxn = txn(bank, "2024-06-30", "standard", 4_200);
+    exec(
+        "insert into txn_split(uid, txn_id, line_no, amount_cents, investment_txn_id)"
+            + " values (?, ?, 0, 4200, ?)",
+        Uid.next(),
+        id("txn", cashTxn),
+        id("txn", invTxn));
+
+    for (String uid : new String[] {invTxn, cashTxn}) {
+      assertError(put(uid, simple("2024-06-30", 4_200)), 409, "INVESTMENT_TXN", null);
+      assertError(delete(uid), 409, "INVESTMENT_TXN", null);
+    }
+
+    assertEquals(2, txnCount());
+    assertEquals(1, splitCount());
+    assertTrue(detail(cashTxn).get("splits").get(0).get("investmentCash").asBoolean());
+  }
+
+  @Test
+  void errorBodiesCarryOnlyACodeAndAFieldParamNeverAValue() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    ObjectNode in = simple("2024-03-01", -100).put("memo", "CANARY_MEMO");
+    in.put("payeeUid", Uid.next());
+
+    Resp r = post(a, in);
+
+    assertError(r, 400, "UNKNOWN_REFERENCE", "payeeUid");
+    List<String> top = new ArrayList<>();
+    r.body().fieldNames().forEachRemaining(top::add);
+    assertEquals(List.of("code", "params"), top);
+
+    Resp bad =
+        sendRaw(
+            "POST",
+            "/api/accounts/" + a + "/transactions",
+            "{\"postedOn\":\"CANARY_MEMO\",\"amountCents\":1,\"splits\":[{\"amountCents\":1}]}");
+    assertError(bad, 400, "BAD_REQUEST", "postedOn");
+    assertFalse(bad.body().toString().contains("CANARY"));
+  }
+
+  // ---- 4. imported rows ------------------------------------------------------------------------
+
+  private String seedImported(String accountUid) throws SQLException {
+    exec(
+        "insert into import_run(uid, source, started_at_ms, finished_at_ms, status)"
+            + " values (?, 'mny', 1, 2, 'done')",
+        Uid.next());
+    String t = txn(accountUid, "2024-03-01", "standard", -1_000);
+    split(t, 0, -1_000, null);
+    exec(
+        "update txn set mny_id = 4242, import_run_id = (select id from import_run),"
+            + " updated_at_ms = 1000 where uid = ?",
+        t);
+    return t;
+  }
+
+  @Test
+  void anImportedTransactionIsShownAsImportedAndCanBeEditedKeepingItsImportLinks()
+      throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String t = seedImported(a);
+    assertTrue(detail(t).get("imported").asBoolean());
+
+    JsonNode edited = update(t, simple("2024-03-02", -1_250).put("memo", "CANARY_MEMO"));
+
+    assertTrue(edited.get("imported").asBoolean());
+    assertEquals(-1_250, edited.get("amountCents").asLong());
+    assertEquals(4242, num("select mny_id from txn where uid = ?", t));
+    assertEquals(
+        num("select id from import_run"), num("select import_run_id from txn where uid = ?", t));
+    assertTrue(num("select updated_at_ms from txn where uid = ?", t) > 1000);
+  }
+
+  @Test
+  void anImportedTransactionCanBeDeleted() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String t = seedImported(a);
+
+    assertEquals(204, delete(t).status());
+
+    assertFalse(txnExists(t));
+    assertEquals(1, num("select count(*) from deleted_row where row_key = ?", t));
+  }
+
+  // ---- 5. OpenAPI ------------------------------------------------------------------------------
+
+  @Test
+  void theOpenApiDescriptionListsTheTransactionRoutesAndOperationIds() throws Exception {
+    JsonNode paths = get("/api/openapi.json", 200).get("paths");
+
+    JsonNode create = paths.get("/api/accounts/{uid}/transactions");
+    assertNotNull(create, "create path");
+    assertEquals("createTransaction", create.get("post").get("operationId").asText());
+    assertEquals("Transactions", create.get("post").get("tags").get(0).asText());
+    JsonNode one = paths.get("/api/transactions/{uid}");
+    assertNotNull(one, "item path");
+    assertEquals("getTransaction", one.get("get").get("operationId").asText());
+    assertEquals("updateTransaction", one.get("put").get("operationId").asText());
+    assertEquals("deleteTransaction", one.get("delete").get("operationId").asText());
+  }
+}
