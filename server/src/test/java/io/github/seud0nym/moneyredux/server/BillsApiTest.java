@@ -907,6 +907,34 @@ class BillsApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void aOneLineAmountChangeToTheLargestLongIsTakenAsIs() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "monthly", 1, "2025-01-05", "2025-01-05");
+    line(s, 0, -100, null, null, null, null);
+    changeException(s, "2025-01-05", null, Long.MAX_VALUE);
+
+    JsonNode b = bills("").get(0);
+
+    assertEquals(Long.MAX_VALUE, b.get("amountCents").asLong());
+    assertEquals(Long.MAX_VALUE, b.get("lines").get(0).get("amountCents").asLong());
+    assertTrue(b.get("linesMatch").asBoolean());
+  }
+
+  @Test
+  void aRangeTakesOccurrencesMovedIntoItAndLeavesThoseMovedOut() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "daily", 1, "2025-01-10", "2025-01-10");
+    line(s, 0, -100, null, null, null, null);
+    changeException(s, "2025-01-11", "2025-01-20", Long.MAX_VALUE);
+    changeException(s, "2025-01-12", "2025-01-10", null);
+
+    JsonNode list = bills("?until=2025-01-11");
+
+    assertEquals(List.of("2025-01-10", "2025-01-12"), texts(list, "occurrenceOn"));
+    assertEquals(List.of("2025-01-10", "2025-01-10"), texts(list, "dueOn"));
+  }
+
+  @Test
   void skipOfTheLastOccurrenceEndsTheSchedule() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
     String s = schedule(a, -100, "once", 1, "2025-01-05", "2025-01-05");
@@ -1134,6 +1162,121 @@ class BillsApiTest extends ScheduleApiTestBase {
     JsonNode r = post(enterPath(s), body("2025-01-15", null), 201);
     assertEquals(-100_000, enteredLine(r, 0));
     assertEquals(0, enteredLine(r, 1));
+  }
+
+  /** The schedule's bill in the list for {@code query}, or null. */
+  private JsonNode billOf(String query, String scheduleUid) throws Exception {
+    JsonNode found = null;
+    for (JsonNode b : bills(query)) {
+      if (b.get("scheduleUid").asText().equals(scheduleUid)) {
+        found = b;
+      }
+    }
+    return found;
+  }
+
+  @Test
+  void aBillWithAnyForeignCurrencyTransferDoesNotMoveTheLoanBalance() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = loanPayment(a, "monthly_rate");
+    String loanAccount = texts(bills("").get(0).get("lines"), "transferAccountUid").get(0);
+    String usd = account("CANARY_USD", "bank", "USD");
+    // A same-currency transfer into the loan beside one in USD: entry refuses the whole bill.
+    String mixed = schedule(a, -2_000_000, "once", 1, "2025-01-12", "2025-01-12");
+    line(mixed, 0, -1_000_000, null, loanAccount, "extra", null);
+    line(mixed, 1, -1_000_000, null, usd, null, null);
+
+    JsonNode payment = billOf("?until=2025-01-15", s);
+
+    assertNotNull(payment);
+    assertEquals(-50_000, parts(payment)[0]);
+    assertEquals(-50_000, parts(payment)[1]);
+    assertError(post(enterPath(mixed), body("2025-01-12", null), 409), "BILL_TRANSFER_CURRENCY");
+  }
+
+  @Test
+  void aBillWhoseLinesDoNotAddUpDoesNotMoveTheLoanBalance() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = loanPayment(a, "monthly_rate");
+    String loanAccount = texts(bills("").get(0).get("lines"), "transferAccountUid").get(0);
+    String extra = schedule(a, -1_000_000, "once", 1, "2025-01-12", "2025-01-12");
+    line(extra, 0, -900_000, null, loanAccount, "extra", null);
+    line(extra, 1, -100_000, null, null, null, null);
+    // The amount changes but no single line can take the difference: entry refuses it.
+    changeException(extra, "2025-01-12", null, -2_000_000L);
+
+    JsonNode payment = billOf("?until=2025-01-15", s);
+
+    assertNotNull(payment);
+    assertEquals(-50_000, parts(payment)[0]);
+    assertEquals(-50_000, parts(payment)[1]);
+    assertFalse(billOf("?until=2025-01-15", extra).get("linesMatch").asBoolean());
+  }
+
+  @Test
+  void loanMovementsBeyondTheLongRangeInBetweenDoNotFailTheList() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = loanPayment(a, "monthly_rate");
+    String loanAccount = texts(bills("").get(0).get("lines"), "transferAccountUid").get(0);
+    // The loan's one booked transaction becomes Long.MAX_VALUE - 5.
+    long loanId = id("account", loanAccount);
+    exec(
+        "update txn_split set amount_cents = ? where txn_id in"
+            + " (select id from txn where account_id = ?)",
+        Long.MAX_VALUE - 5,
+        loanId);
+    exec("update txn set amount_cents = ? where account_id = ?", Long.MAX_VALUE - 5, loanId);
+    // +10 then -20 into the loan: the running sum passes Long.MAX_VALUE, the net does not.
+    String in = schedule(a, -10, "once", 1, "2025-01-11", "2025-01-11");
+    line(in, 0, -10, null, loanAccount, "extra", null);
+    String out = schedule(a, 20, "once", 1, "2025-01-12", "2025-01-12");
+    line(out, 0, 20, null, loanAccount, "extra", null);
+
+    JsonNode payment = billOf("?until=2025-01-15", s);
+
+    // The interest is far more than the payment: the stored lines stay.
+    assertNotNull(payment);
+    assertEquals(-100_000, parts(payment)[0]);
+    assertEquals(0, parts(payment)[1]);
+  }
+
+  @Test
+  void oversizedLoanLinesAreAMismatchNotAFailure() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = loanPayment(a, "monthly_rate");
+    exec(
+        "update schedule_split set amount_cents = ? where schedule_id = ?",
+        -Long.MAX_VALUE,
+        id("schedule", s));
+
+    JsonNode b = bills("").get(0);
+    assertFalse(b.get("linesMatch").asBoolean());
+    assertEquals(-Long.MAX_VALUE, parts(b)[0]);
+    assertEquals(-Long.MAX_VALUE, parts(b)[1]);
+
+    // A later date is not due, whatever its amounts; the due one is refused, not failed.
+    assertError(post(enterPath(s), body("2025-02-15", null), 409), "BILL_NOT_DUE");
+    assertError(post(enterPath(s), body("2025-01-15", null), 409), "BILL_SPLITS_MISMATCH");
+    post(skipPath(s), body("2025-01-15", null), 200);
+    assertEquals("2025-02-15", nextDue(s));
+  }
+
+  @Test
+  void aLoanPaymentOfTheSmallestLongIsStillSplit() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = loanPayment(a, "monthly_rate");
+    setSchedule(s, "amount_cents", Long.MIN_VALUE);
+    exec(
+        "update schedule_split set amount_cents = ? where schedule_id = ? and line_no = 0",
+        Long.MIN_VALUE,
+        id("schedule", s));
+
+    JsonNode b = bills("").get(0);
+
+    // 10,000,000 x 6% / 12 = 50,000 interest; the principal takes the rest.
+    assertTrue(b.get("linesMatch").asBoolean());
+    assertEquals(Long.MIN_VALUE + 50_000, parts(b)[0]);
+    assertEquals(-50_000, parts(b)[1]);
   }
 
   @Test

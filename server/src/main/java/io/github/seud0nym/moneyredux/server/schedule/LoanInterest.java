@@ -30,6 +30,15 @@ public final class LoanInterest {
    */
   public static Long periodInterest(
       long balanceCents, long annualRateE6, Frequency frequency, long intervalCount) {
+    return periodInterest(BigInteger.valueOf(balanceCents), annualRateE6, frequency, intervalCount);
+  }
+
+  /**
+   * As {@link #periodInterest(long, long, Frequency, long)}, for a projected balance that need not
+   * fit in a long.
+   */
+  public static Long periodInterest(
+      BigInteger balanceCents, long annualRateE6, Frequency frequency, long intervalCount) {
     if (intervalCount < 1 || annualRateE6 < 0) {
       return null;
     }
@@ -63,10 +72,7 @@ public final class LoanInterest {
       }
     }
     BigInteger product =
-        BigInteger.valueOf(balanceCents)
-            .abs()
-            .multiply(BigInteger.valueOf(annualRateE6))
-            .multiply(numerator);
+        balanceCents.abs().multiply(BigInteger.valueOf(annualRateE6)).multiply(numerator);
     BigInteger d = BigInteger.valueOf(denominator);
     // Half-up for a value >= 0: floor((2p + d) / 2d).
     BigInteger interest = product.shiftLeft(1).add(d).divide(d.shiftLeft(1));

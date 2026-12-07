@@ -12,7 +12,6 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.NoSuchElementException;
 import java.util.Set;
-import java.util.TreeMap;
 
 /**
  * The coming occurrences of a book's schedules: rule dates from {@code next_due_on}, one-off
@@ -123,13 +122,10 @@ public final class Occurrences {
    *
    * @param occurrenceOn the rule date of the occurrence entered or skipped; null when every
    *     remaining one is skipped
-   * @param occurrence the occurrence to enter, with its amounts and split; null when skipping,
-   *     which writes nothing and so works out no amounts
    * @param nextDueOn the next rule date not skipped, or null: the schedule has ended
    * @param datesPassed rule dates passed: the occurrence and skipped ones before and after it
    */
-  public record Advance(
-      LocalDate occurrenceOn, Occurrence occurrence, LocalDate nextDueOn, long datesPassed) {}
+  public record Advance(LocalDate occurrenceOn, LocalDate nextDueOn, long datesPassed) {}
 
   /**
    * The rule dates from {@code nextDueOn}, ending after {@code endOn}, at {@code maxOccurrences},
@@ -231,12 +227,10 @@ public final class Occurrences {
   }
 
   /**
-   * Enters or skips the plan's first occurrence: see {@link Advance}. Only this plan is read.
-   *
-   * @param booked the booked loan balances, to work out the occurrence to enter (a computed loan
-   *     payment is split from them); null to skip, which only moves the schedule's dates on
+   * Where entering or skipping the plan's first occurrence leaves it: see {@link Advance}. Dates
+   * only, no amounts, so nothing about the amounts can stop a skip.
    */
-  public static Advance advance(Plan p, BookedBalance booked) {
+  public static Advance advance(Plan p) {
     Iterator<LocalDate> dates = ruleDates(p);
     long passed = 0;
     LocalDate first = null;
@@ -253,22 +247,23 @@ public final class Occurrences {
         passed++;
         continue;
       }
-      return new Advance(first, entered(p, first, booked), on, passed);
+      return new Advance(first, on, passed);
     }
-    return new Advance(first, entered(p, first, booked), null, passed);
+    return new Advance(first, null, passed);
   }
 
   /**
-   * The occurrence on {@code first} as it is entered: a computed loan payment is split from the
-   * booked balance before its due date, without projected movements. Null when skipping.
+   * The occurrence on a rule date as it is entered: a computed loan payment is split from the
+   * booked balance before its due date alone, without projected movements. Null when the date is
+   * skipped.
    */
-  private static Occurrence entered(Plan p, LocalDate first, BookedBalance booked) {
-    if (first == null || booked == null) {
+  public static Occurrence entry(Plan p, LocalDate occurrenceOn, BookedBalance booked) {
+    Work w = at(p, 0, occurrenceOn);
+    if (w == null) {
       return null;
     }
-    Work w = at(p, 0, first);
     if (isComputed(p)) {
-      splitPayment(p, w, booked.before(p.loan().accountId(), w.due));
+      splitPayment(p, w, BigInteger.valueOf(booked.before(p.loan().accountId(), w.due)));
     }
     return w.done();
   }
@@ -291,16 +286,24 @@ public final class Occurrences {
       this.amounts = amounts;
     }
 
-    Occurrence done() {
-      // Summed exactly: lines whose sum is beyond the long range do not match, and do not throw.
+    /**
+     * The lines add up to the amount. Summed exactly: lines whose sum is beyond the long range do
+     * not match, and do not throw.
+     */
+    boolean matches() {
       BigInteger sum = BigInteger.ZERO;
-      List<Long> list = new ArrayList<>(amounts.length);
       for (long a : amounts) {
         sum = sum.add(BigInteger.valueOf(a));
+      }
+      return sum.equals(BigInteger.valueOf(amount));
+    }
+
+    Occurrence done() {
+      List<Long> list = new ArrayList<>(amounts.length);
+      for (long a : amounts) {
         list.add(a);
       }
-      return new Occurrence(
-          on, due, amount, List.copyOf(list), sum.equals(BigInteger.valueOf(amount)));
+      return new Occurrence(on, due, amount, List.copyOf(list), matches());
     }
   }
 
@@ -324,9 +327,9 @@ public final class Occurrences {
       if (on.isAfter(limit)) {
         break;
       }
-      Work w = at(p, index, on);
-      if (w != null && !w.due.isAfter(until)) {
-        out.add(w);
+      // Skips and due dates first: an occurrence outside the range is never worked out.
+      if (!isSkipped(p, on) && !dueOn(p, on).isAfter(until)) {
+        out.add(at(p, index, on));
       }
     }
     return out;
@@ -350,23 +353,38 @@ public final class Occurrences {
     if (c != null && c.skip()) {
       return null;
     }
-    LocalDate due = c != null && c.movedToOn() != null ? c.movedToOn() : on;
     long amount = c != null && c.amountCents() != null ? c.amountCents() : p.amountCents();
     long[] amounts = new long[p.lines().size()];
     for (int i = 0; i < amounts.length; i++) {
       amounts[i] = p.lines().get(i).amountCents();
     }
-    long delta = Math.subtractExact(amount, p.amountCents());
-    if (delta != 0) {
+    if (amount != p.amountCents()) {
       int principal = principalLine(p);
       if (amounts.length == 1) {
         amounts[0] = amount;
       } else if (principal >= 0 && interestLine(p) >= 0) {
-        // The principal takes the difference; the interest is worked out from the balance.
-        amounts[principal] = Math.addExact(amounts[principal], delta);
+        // The principal takes the difference; the interest is worked out from the balance. A
+        // principal beyond the long range is not taken: the stored lines stay, and do not match.
+        BigInteger moved =
+            BigInteger.valueOf(amounts[principal])
+                .add(BigInteger.valueOf(amount))
+                .subtract(BigInteger.valueOf(p.amountCents()));
+        if (fitsLong(moved)) {
+          amounts[principal] = moved.longValue();
+        }
       }
     }
-    return new Work(index, on, due, amount, amounts);
+    return new Work(index, on, dueOn(p, on), amount, amounts);
+  }
+
+  /** The date the occurrence on a rule date is due: the rule date, or the date it was moved to. */
+  private static LocalDate dueOn(Plan p, LocalDate on) {
+    Change c = p.changes().get(on);
+    return c != null && c.movedToOn() != null ? c.movedToOn() : on;
+  }
+
+  private static boolean fitsLong(BigInteger v) {
+    return v.bitLength() < Long.SIZE;
   }
 
   private static boolean isSkipped(Plan p, LocalDate on) {
@@ -420,8 +438,8 @@ public final class Occurrences {
 
   /**
    * Works out loan payments in due-date order. Each uses the booked balance before its due date
-   * plus the projected movements into its loan before that date; every occurrence that transfers
-   * into a loan account then adds its movement there.
+   * plus the projected movements into its loan before that date; every occurrence that can be
+   * entered and transfers into a loan account then adds its movement there.
    */
   private static void splitLoans(List<Plan> plans, List<List<Work>> work, BookedBalance booked) {
     Set<Long> loanAccounts = new HashSet<>();
@@ -439,36 +457,71 @@ public final class Occurrences {
         Comparator.comparing((Work w) -> w.due)
             .thenComparingInt(w -> w.plan)
             .thenComparing(w -> w.on));
-    Map<Long, TreeMap<LocalDate, Long>> projected = new HashMap<>();
+    Movements movements = new Movements();
     Map<Long, Map<LocalDate, Long>> bookedCache = new HashMap<>();
     for (Work w : all) {
       Plan p = plans.get(w.plan);
       if (isComputed(p)) {
         long account = p.loan().accountId();
-        long balance =
+        long bookedBefore =
             bookedCache
                 .computeIfAbsent(account, k -> new HashMap<>())
                 .computeIfAbsent(w.due, d -> booked.before(account, d));
-        for (long m : projected.getOrDefault(account, new TreeMap<>()).headMap(w.due).values()) {
-          balance = Math.addExact(balance, m);
-        }
-        splitPayment(p, w, balance);
+        splitPayment(p, w, BigInteger.valueOf(bookedBefore).add(movements.before(account, w.due)));
+      }
+      if (!w.matches()) {
+        // Entry refuses an occurrence whose lines do not add up, so it moves no money.
+        continue;
       }
       for (int k = 0; k < w.amounts.length; k++) {
         Line line = p.lines().get(k);
         Long to = line.transferAccountId();
         if (line.movesMoney() && to != null && loanAccounts.contains(to)) {
           // The loan side receives the other side of the line.
-          projected
-              .computeIfAbsent(to, x -> new TreeMap<>())
-              .merge(w.due, Math.negateExact(w.amounts[k]), Math::addExact);
+          movements.add(to, w.due, BigInteger.valueOf(w.amounts[k]).negate());
         }
       }
     }
   }
 
-  /** Splits one payment's principal and interest lines from the loan balance before it. */
-  private static void splitPayment(Plan p, Work w, long balance) {
+  /**
+   * Projected movements into each loan account: a running total of the days before the day being
+   * worked out, and that day's own movements apart, so a payment never counts its own day. Days
+   * must be visited in order. Exact: the total need not fit in a long.
+   */
+  private static final class Movements {
+    private final Map<Long, BigInteger> before = new HashMap<>();
+    private final Map<Long, LocalDate> day = new HashMap<>();
+    private final Map<Long, BigInteger> onDay = new HashMap<>();
+
+    /** The movements into the account on days before {@code on}. */
+    BigInteger before(long account, LocalDate on) {
+      roll(account, on);
+      return before.getOrDefault(account, BigInteger.ZERO);
+    }
+
+    void add(long account, LocalDate on, BigInteger amount) {
+      roll(account, on);
+      day.put(account, on);
+      onDay.merge(account, amount, BigInteger::add);
+    }
+
+    /** Moves the account's movements of an earlier day into its running total. */
+    private void roll(long account, LocalDate on) {
+      LocalDate d = day.get(account);
+      if (d != null && d.isBefore(on)) {
+        before.merge(account, onDay.remove(account), BigInteger::add);
+        day.remove(account);
+      }
+    }
+  }
+
+  /**
+   * Splits one payment's principal and interest lines from the loan balance before it. The stored
+   * lines stay when the interest is at least the payment, or when the split would not fit in a long
+   * (the lines are then checked as they are).
+   */
+  private static void splitPayment(Plan p, Work w, BigInteger balance) {
     Map.Entry<LocalDate, Long> rate = p.loan().ratesE6().floorEntry(w.due);
     if (rate == null) {
       return;
@@ -478,11 +531,21 @@ public final class Occurrences {
     Long i =
         LoanInterest.periodInterest(
             balance, rate.getValue(), p.rule().frequency(), p.rule().intervalCount());
-    long total = Math.addExact(w.amounts[principal], w.amounts[interest]);
-    if (i != null && i < Math.abs(total)) {
-      long sign = total < 0 ? -1 : 1;
-      w.amounts[interest] = sign * i;
-      w.amounts[principal] = Math.subtractExact(total, sign * i);
+    if (i == null) {
+      return;
     }
+    BigInteger total =
+        BigInteger.valueOf(w.amounts[principal]).add(BigInteger.valueOf(w.amounts[interest]));
+    BigInteger magnitude = BigInteger.valueOf(i);
+    if (magnitude.compareTo(total.abs()) >= 0) {
+      return;
+    }
+    BigInteger signed = total.signum() < 0 ? magnitude.negate() : magnitude;
+    BigInteger rest = total.subtract(signed);
+    if (!fitsLong(rest)) {
+      return;
+    }
+    w.amounts[interest] = signed.longValueExact();
+    w.amounts[principal] = rest.longValueExact();
   }
 }

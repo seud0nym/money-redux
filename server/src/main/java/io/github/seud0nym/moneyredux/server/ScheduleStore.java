@@ -157,6 +157,13 @@ final class ScheduleStore {
       boolean active = r.get(SCHEDULE.IS_ACTIVE) == 1L;
       String next = r.get(SCHEDULE.NEXT_DUE_ON);
       String currency = r.get(ACCOUNT.CURRENCY_CODE);
+      // Only a bill that can be entered moves money: one from an account, every transfer in that
+      // account's currency (entry refuses the whole bill otherwise).
+      boolean enterable =
+          currency != null
+              && stored.stream()
+                  .allMatch(
+                      l -> l.transferAccountId() == null || currency.equals(l.transferCurrency()));
       Occurrences.Plan plan =
           new Occurrences.Plan(
               rule,
@@ -172,11 +179,7 @@ final class ScheduleStore {
                               l.amountCents(),
                               l.transferAccountId(),
                               l.loanPart(),
-                              // Only a transfer that can be entered moves money: one from an
-                              // account, in that account's currency.
-                              l.transferAccountId() != null
-                                  && currency != null
-                                  && currency.equals(l.transferCurrency())))
+                              enterable && l.transferAccountId() != null))
                   .toList(),
               changes.getOrDefault(id, Map.of()),
               loan);
