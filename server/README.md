@@ -70,18 +70,24 @@ logged by class name only and returned as `INTERNAL_ERROR` (500).
 
 `POST /api/accounts/{uid}/transactions` creates a transaction; `GET`, `PUT` and `DELETE /api/transactions/{uid}`
 read, replace and delete one (`TransactionsHandler`, rules in `TxnStore`). Each request is one database transaction:
-a refused request writes nothing.
+a refused request writes nothing. Like the other data routes, they are registered only when `ServerApp.create` is
+given an open `Book`; `Main` does not open one yet (book selection comes later), so for now they are exercised over
+HTTP by the integration tests (`TransactionsApiTest`).
 
+- Bodies must be `application/json` (else `UNSUPPORTED_MEDIA_TYPE`, 415), so a cross-site HTML form cannot post one.
 - Every transaction has one or more split lines, and they must sum to its amount (`SPLITS_DO_NOT_SUM`). Amounts must
   be JSON integers; `1.5` or `"150"` is a `BAD_REQUEST`, never rounded. Errors name the field
   (`splits[1].categoryUid`), never a value. A `PUT` keeps the lines it names by `uid` (with their classifications)
   and deletes the others.
 - A line with `transferAccountUid` is one side of a transfer (schema design D1). The server makes the other side, a
-  one-line transaction in that account, and keeps it in step: its amount follows (negated, or `transferAmountCents`
-  across currencies), and so do its void flag and, while the two dates match, its date. Removing or retargeting the
-  line deletes the other side; deleting either side of a transfer deletes both. A transfer whose other side is one
-  line of a split transaction can change amount from either side, but is removed, voided or retargeted only from
-  the split transaction (`TRANSFER_IN_SPLIT`, 409).
+  one-line transaction in that account, and keeps it in step: its amount follows, and so do its void flag and, while
+  the two dates match, its date (the sides may then have their own dates, as D1 allows). In one currency the other
+  amount is the negated amount; `transferAmountCents` may be given only as exactly that. Across currencies the caller
+  must give `transferAmountCents`, with the opposite sign to the line (or zero for a zero line); otherwise
+  `TRANSFER_AMOUNT`. Removing or retargeting the line deletes the other side; deleting either side of a transfer
+  deletes both. A transfer whose other side is one line of a split transaction can change amount from either side,
+  but is removed, voided or retargeted only from the split transaction, and its one-line side cannot itself be split
+  (`TRANSFER_IN_SPLIT`, 409).
 - Imported rows are edited like any other and keep their Money id; a re-import replaces app edits (D15). Investment
   activities and their cash legs are refused (`INVESTMENT_TXN`, 409) until the investment work.
 

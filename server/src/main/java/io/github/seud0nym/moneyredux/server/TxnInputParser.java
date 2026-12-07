@@ -42,6 +42,12 @@ final class TxnInputParser {
    * defaulted. Checks shape only; references and sums are checked against the book when writing.
    */
   static TxnInput parse(Context ctx) {
+    // Only JSON: a cross-site HTML form can post text/plain or form data without a CORS preflight,
+    // but not application/json.
+    String type = ctx.contentType();
+    if (type == null || !type.split(";", 2)[0].trim().equalsIgnoreCase("application/json")) {
+      throw new ApiException(415, ErrorCode.UNSUPPORTED_MEDIA_TYPE, Map.of());
+    }
     Object body;
     try {
       body = ctx.bodyAsClass(Object.class);

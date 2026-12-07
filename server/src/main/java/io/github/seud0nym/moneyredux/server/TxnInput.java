@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
 import io.javalin.openapi.OpenApiNullable;
+import io.javalin.openapi.OpenApiRequired;
 import java.util.List;
 
 /**
@@ -16,11 +17,11 @@ import java.util.List;
  * @param splits one or more lines, in display order
  */
 public record TxnInput(
-    String postedOn,
+    @OpenApiRequired String postedOn,
     @OpenApiNullable String number,
     @OpenApiNullable String payeeUid,
     @OpenApiNullable String memo,
     long amountCents,
     @OpenApiNullable String clearedState,
     @OpenApiNullable Boolean voided,
-    List<TxnSplitInput> splits) {}
+    @OpenApiRequired List<TxnSplitInput> splits) {}

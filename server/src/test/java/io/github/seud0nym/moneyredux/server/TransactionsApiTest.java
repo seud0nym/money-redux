@@ -245,6 +245,8 @@ class TransactionsApiTest {
     for (String canary : CANARIES) {
       assertFalse(logged.contains(canary), "log must not contain " + canary);
     }
+    // Also the canaries a test sends only once, such as a bad value (CANARY_NOT_JSON).
+    assertFalse(logged.contains("CANARY"), "log must not contain a canary");
   }
 
   private Resp sendRaw(String method, String path, String body) throws Exception {
@@ -1011,6 +1013,100 @@ class TransactionsApiTest {
     assertEquals(2, txnCount());
   }
 
+  @Test
+  void theOneLineSideOfATransferIntoAMultiSplitCannotBecomeASplitItself() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String[] s = seedTransferIntoMultiSplit(a, b);
+
+    assertError(
+        put(s[0], body("2024-03-01", -600, transfer(-500, b).put("uid", s[2]), line(-100))),
+        409,
+        "TRANSFER_IN_SPLIT",
+        null);
+
+    assertEquals(3, splitCount());
+    assertEquals(-500, num("select amount_cents from txn where uid = ?", s[0]));
+    assertConsistent();
+  }
+
+  @Test
+  void aTransferWhoseOtherSideIsAnInvestmentActivityCannotBeChangedOrDeleted() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SHARES", "investment");
+    String ta = txn(a, "2024-03-01", "standard", -500);
+    String sa = split(ta, 0, -500, null);
+    String tb = txn(b, "2024-03-01", "investment", 500);
+    String sb = split(tb, 0, 500, null);
+    link(sa, sb);
+
+    assertError(
+        put(ta, body("2024-03-01", -600, transfer(-600, b).put("uid", sa))),
+        409,
+        "INVESTMENT_TXN",
+        null);
+    assertError(delete(ta), 409, "INVESTMENT_TXN", null);
+
+    assertEquals(500, num("select amount_cents from txn where uid = ?", tb));
+    assertEquals(2, txnCount());
+  }
+
+  @Test
+  void aBodyThatIsNotJsonByContentTypeIsUnsupported() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String payload = json.writeValueAsString(simple("2024-03-01", -100));
+    String t = create(a, simple("2024-03-01", -100)).get("uid").asText();
+
+    for (String type : new String[] {"text/plain", "application/x-www-form-urlencoded", null}) {
+      HttpRequest.Builder b =
+          HttpRequest.newBuilder(
+                  URI.create(
+                      "http://127.0.0.1:" + app.port() + "/api/accounts/" + a + "/transactions"))
+              .POST(HttpRequest.BodyPublishers.ofString(payload));
+      if (type != null) {
+        b.header("Content-Type", type);
+      }
+      HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+      assertEquals(415, r.statusCode(), String.valueOf(type));
+      assertEquals("UNSUPPORTED_MEDIA_TYPE", json.readTree(r.body()).get("code").asText());
+    }
+    HttpResponse<String> r =
+        http.send(
+            HttpRequest.newBuilder(
+                    URI.create("http://127.0.0.1:" + app.port() + "/api/transactions/" + t))
+                .header("Content-Type", "text/plain")
+                .PUT(HttpRequest.BodyPublishers.ofString(payload))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(415, r.statusCode());
+    assertEquals(
+        201,
+        sendRaw("POST", "/api/accounts/" + a + "/transactions", payload).status(),
+        "application/json is accepted");
+    assertEquals(2, txnCount());
+    assertLogHasNoCanary();
+  }
+
+  @Test
+  void aFailureAfterTheFirstWritesRollsBackTheWholeRequest() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String c = account("CANARY_CARD", "credit_card");
+    // A fixture that refuses any row in account c: the request has by then written its own
+    // transaction, its lines and the first other side, in account b. Not TEMP: a temporary
+    // trigger would be seen only by this test's connection, not the server's.
+    exec(
+        "create trigger refuse_c before insert on txn when new.account_id = "
+            + id("account", c)
+            + " begin select raise(abort, 'refused'); end");
+
+    Resp r = post(a, body("2024-03-01", -300, transfer(-100, b), line(-100), transfer(-100, c)));
+
+    assertError(r, 500, "INTERNAL_ERROR", null);
+    assertEquals(0, txnCount());
+    assertEquals(0, splitCount());
+  }
+
   // ---- 3. validation and atomicity -------------------------------------------------------------
 
   @Test
@@ -1325,5 +1421,15 @@ class TransactionsApiTest {
     assertEquals("getTransaction", one.get("get").get("operationId").asText());
     assertEquals("updateTransaction", one.get("put").get("operationId").asText());
     assertEquals("deleteTransaction", one.get("delete").get("operationId").asText());
+  }
+
+  @Test
+  void theOpenApiDescriptionMarksTheDateAmountAndSplitsAsRequired() throws Exception {
+    JsonNode input = get("/api/openapi.json", 200).get("components").get("schemas").get("TxnInput");
+    List<String> required = new ArrayList<>();
+    input.get("required").forEach(n -> required.add(n.asText()));
+
+    assertTrue(required.containsAll(List.of("postedOn", "amountCents", "splits")), "" + required);
+    assertFalse(required.contains("clearedState"), "defaulted fields stay optional");
   }
 }

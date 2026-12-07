@@ -38,7 +38,8 @@ import org.jooq.UpdatableRecord;
  * dates are the same; it keeps its own cleared state, payee and memo. Removing a transfer removes
  * its one-line other side. An other side that is one line of a split transaction is never removed,
  * voided or unpaired from here: that is refused ({@link ErrorCode#TRANSFER_IN_SPLIT}), and the user
- * edits the split transaction instead.
+ * edits the split transaction instead. Nor may the one-line side of such a transfer become a split
+ * transaction: with both sides split, neither could be removed from either side.
  *
  * <p>Investment activities and their cash legs are refused ({@link ErrorCode#INVESTMENT_TXN}):
  * their detail lives in {@code investment_txn} and is edited with the investment work.
@@ -218,12 +219,18 @@ final class TxnStore {
         continue;
       }
       OtherSide o = otherSide(s);
+      refuseInvestment(o.txn(), linesOf(o.txn()));
       Line line = keptById.get(s.getId());
       boolean stays =
           line != null
               && line.isTransfer()
               && line.transferTo().id() == o.txn().getAccountId().longValue();
       if ((!stays || voidChanged) && !o.oneLine()) {
+        throw conflict(ErrorCode.TRANSFER_IN_SPLIT);
+      }
+      if (!o.oneLine() && old.size() == 1 && lines.size() > 1) {
+        // Splitting the one-line side of a transfer into a split transaction would leave both
+        // sides split, and then neither could be deleted, voided or unpaired from either side.
         throw conflict(ErrorCode.TRANSFER_IN_SPLIT);
       }
       if (stays) {
@@ -302,6 +309,7 @@ final class TxnStore {
     for (TxnSplitRecord s : lines) {
       if (s.getTransferSplitId() != null) {
         OtherSide o = otherSide(s);
+        refuseInvestment(o.txn(), linesOf(o.txn()));
         if (!o.oneLine()) {
           throw conflict(ErrorCode.TRANSFER_IN_SPLIT);
         }

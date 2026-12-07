@@ -15,6 +15,8 @@ public enum ErrorCode {
   /** Standalone: the server is shutting down and cannot take another window; launch again. */
   SHUTTING_DOWN,
   NOT_FOUND,
+  /** A request body that is not {@code application/json}. */
+  UNSUPPORTED_MEDIA_TYPE,
   /** A transaction's split lines do not add up to its amount. */
   SPLITS_DO_NOT_SUM,
   /** The uid in {@code field} names no row of the kind the field needs. */

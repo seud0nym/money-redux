@@ -41,6 +41,9 @@ final class TransactionsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
             status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void create(Context ctx) {
@@ -95,6 +98,9 @@ final class TransactionsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
             status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void update(Context ctx) {
