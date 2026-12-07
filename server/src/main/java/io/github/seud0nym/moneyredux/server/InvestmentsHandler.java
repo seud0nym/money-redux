@@ -24,6 +24,7 @@ import io.javalin.openapi.OpenApiContent;
 import io.javalin.openapi.OpenApiParam;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -131,6 +132,7 @@ final class InvestmentsHandler {
                     r.get(SECURITY_PRICE.SECURITY_ID),
                     new Price(r.get(SECURITY_PRICE.AS_OF), r.get(SECURITY_PRICE.PRICE_E10))));
 
+    // Only splits in effect today: a split announced for a later date changes nothing yet.
     Map<Long, List<Holdings.Split>> splits = new HashMap<>();
     dsl.select(
             SECURITY_SPLIT.SECURITY_ID,
@@ -138,6 +140,7 @@ final class InvestmentsHandler {
             SECURITY_SPLIT.NEW_UNITS,
             SECURITY_SPLIT.OLD_UNITS)
         .from(SECURITY_SPLIT)
+        .where(SECURITY_SPLIT.EFFECTIVE_ON.le(LocalDate.now().toString()))
         .forEach(
             r ->
                 Holdings.add(
@@ -272,6 +275,7 @@ final class InvestmentsHandler {
                 lots.getOrDefault(key, List.of()),
                 splits.getOrDefault(key.securityId(), List.of()),
                 price == null ? null : price.priceE10(),
+                price == null ? null : price.asOf(),
                 security.minorUnits());
         holdings.add(
             new HoldingItem(
@@ -280,7 +284,7 @@ final class InvestmentsHandler {
                 security.symbol(),
                 security.currency(),
                 f.quantityE8(),
-                price == null ? null : price.priceE10(),
+                f.priceE10(),
                 price == null ? null : price.asOf(),
                 f.marketValueCents(),
                 f.costBasisCents(),
@@ -344,8 +348,8 @@ final class InvestmentsHandler {
       value = null;
     } else {
       value =
-          Math.addExact(
-              Math.addExact(marketValue, cash), linkedCash == null ? 0 : linkedCash.balanceCents());
+          Holdings.sum(
+              List.of(marketValue, cash, linkedCash == null ? 0L : linkedCash.balanceCents()));
     }
 
     return new InvestmentAccount(
@@ -466,6 +470,14 @@ final class InvestmentsHandler {
             .transactionResult(
                 tx -> {
                   DSLContext dsl = tx.dsl();
+                  // Take the write lock before reading the balance: a write that waits for it
+                  // waits on the busy timeout, whereas one whose snapshot went stale would fail.
+                  // SQLite starts the write transaction with this statement, though it changes
+                  // no row.
+                  dsl.update(TXN)
+                      .set(TXN.ACCOUNT_ID, TXN.ACCOUNT_ID)
+                      .where(DSL.falseCondition())
+                      .execute();
                   Record account =
                       dsl.select(ACCOUNT.ID, ACCOUNT.IS_VALUE_ONLY)
                           .from(ACCOUNT)
@@ -486,7 +498,7 @@ final class InvestmentsHandler {
                           .and(TXN.POSTED_ON.le(postedOn))
                           .fetchSingle()
                           .value1();
-                  long amount = Math.subtractExact(valueCents, balance);
+                  long amount = amountWithinRange(dsl, accountId, postedOn, valueCents, balance);
                   String txnUid = Uid.next();
                   long txnId =
                       dsl.insertInto(TXN)
@@ -508,5 +520,32 @@ final class InvestmentsHandler {
                   return new ValuationItem(txnUid, postedOn, amount, valueCents);
                 });
     ctx.status(201).json(created);
+  }
+
+  /**
+   * The adjustment that takes the balance up to {@code postedOn} to {@code valueCents}. The new row
+   * comes last on its date, so the running balance after it is the value, and every later row's
+   * running balance moves by the adjustment: all of them must still fit in a long, or the request
+   * is refused (field {@code valueCents}) and nothing is written.
+   */
+  private static long amountWithinRange(
+      DSLContext dsl, long accountId, String postedOn, long valueCents, long balance) {
+    try {
+      long amount = Math.subtractExact(valueCents, balance);
+      long running = valueCents;
+      for (long later :
+          dsl.select(TXN.AMOUNT_CENTS)
+              .from(TXN)
+              .where(TXN.ACCOUNT_ID.eq(accountId))
+              .and(TXN.IS_VOID.eq(0L))
+              .and(TXN.POSTED_ON.gt(postedOn))
+              .orderBy(TXN.POSTED_ON, TXN.ID)
+              .fetch(TXN.AMOUNT_CENTS)) {
+        running = Math.addExact(running, later);
+      }
+      return amount;
+    } catch (ArithmeticException e) {
+      throw JsonBody.badRequest("valueCents");
+    }
   }
 }

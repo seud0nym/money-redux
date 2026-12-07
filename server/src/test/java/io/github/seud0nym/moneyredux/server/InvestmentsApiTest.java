@@ -813,6 +813,103 @@ class InvestmentsApiTest {
     assertCents(0, holdingOf(account, noClose), "realisedGainCents");
     assertCents(0, holdingOf(account, voided), "realisedGainCents");
     assertCents(0, account, "realisedGainCents");
+    // A void sale counts nowhere: the lot keeps all 10 units and its whole cost.
+    assertCents(10 * U, holdingOf(account, voided), "quantityE8");
+    assertCents(100_000, holdingOf(account, voided), "costBasisCents");
+  }
+
+  @Test
+  void aSaleWithoutAQuantityMakesTheRealisedGainUnknown() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    long lot = buyLot(a, "2024-01-01", s, 10 * U, 100_000, null);
+    String sell = inv(a, "2024-02-01", s, "sell", null, 60_000, 0);
+    dispose(lot, sell, "2024-02-01", 4 * U);
+
+    JsonNode account = accountOf(a);
+
+    assertNullField(holdingOf(account, s), "realisedGainCents");
+    assertNullField(account, "realisedGainCents");
+  }
+
+  @Test
+  void aSplitDatedAfterTodayChangesNothingYet() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    buyLot(a, "2024-01-01", s, 10 * U, 100_000, null);
+    price(s, "2024-02-01", cents(10_000));
+    splitOf(s, "2999-01-01", 2, 1);
+
+    JsonNode h = holding(a, s);
+
+    assertCents(10 * U, h, "quantityE8");
+    assertCents(cents(10_000), h, "priceE10");
+    assertCents(100_000, h, "marketValueCents");
+    assertCents(100_000, h, "costBasisCents");
+  }
+
+  @Test
+  void aPriceDatedBeforeASplitIsPutInTodaysUnits() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String before = security("CANARY_FUND before");
+    String on = security("CANARY_FUND on");
+    for (String s : List.of(before, on)) {
+      buyLot(a, "2024-01-01", s, 10 * U, 100_000, null);
+      splitOf(s, "2024-06-01", 2, 1);
+    }
+    price(before, "2024-02-01", cents(10_000));
+    price(on, "2024-06-01", cents(10_000));
+
+    JsonNode account = accountOf(a);
+    JsonNode hb = holdingOf(account, before);
+    JsonNode ho = holdingOf(account, on);
+
+    // 20 units today; the 100.00 price predates the split, so 50.00 in today's units: 1000.00.
+    assertCents(20 * U, hb, "quantityE8");
+    assertCents(cents(5_000), hb, "priceE10");
+    assertEquals("2024-02-01", hb.get("priceOn").asText());
+    assertCents(100_000, hb, "marketValueCents");
+    assertCents(0, hb, "unrealisedGainCents");
+    // A price on the split date is already in the new units: 20 x 100.00.
+    assertCents(cents(10_000), ho, "priceE10");
+    assertCents(200_000, ho, "marketValueCents");
+  }
+
+  @Test
+  void lotsMustAccountForTheQuantityExactlyNotJustAfterRounding() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    // A 1-for-2 consolidation: 3e-8 units become 1.5e-8 (rounds to 2), a lot of 4e-8 becomes 2e-8.
+    splitOf(s, "2024-06-01", 1, 2);
+    String buy = inv(a, "2024-01-01", s, "buy", 3L, 100, 0);
+    lot(a, s, buy, "2024-01-01", 4, 100L);
+
+    JsonNode h = holding(a, s);
+
+    assertCents(2, h, "quantityE8");
+    assertNullField(h, "costBasisCents");
+  }
+
+  @Test
+  void aMarketValueBeyondSixtyFourBitsIsNullAndTheRestIsStillListed() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String other = account("CANARY_OTHER", "investment");
+    String huge = security("CANARY_FUND huge");
+    String fine = security("CANARY_FUND fine");
+    // 9 x 10^10 units at 9 x 10^8 each: about 8 x 10^21 cents.
+    inv(a, "2024-01-01", huge, "buy", 9_000_000_000_000_000_000L);
+    price(huge, "2024-01-01", 9_000_000_000_000_000_000L);
+    inv(a, "2024-01-01", fine, "buy", U);
+    price(fine, "2024-01-01", cents(500));
+    inv(other, "2024-01-01", fine, "buy", 2 * U);
+
+    JsonNode account = accountOf(a);
+
+    assertNullField(holdingOf(account, huge), "marketValueCents");
+    assertCents(500, holdingOf(account, fine), "marketValueCents");
+    assertNullField(account, "marketValueCents");
+    assertNullField(account, "valueCents");
+    assertCents(1_000, holdingOf(accountOf(other), fine), "marketValueCents");
   }
 
   @Test
@@ -1199,6 +1296,8 @@ class InvestmentsApiTest {
       {"{\"asOf\":20240229,\"priceE10\":1}", "asOf"},
       {"{\"asOf\":null,\"priceE10\":1}", "asOf"},
       {"{\"asOf\":\"2024-02-29\",\"priceE10\":1,\"CANARY_PROP\":1}", "body"},
+      {"{\"asOf\":\"2024-02-29\",\"priceE10\":12345} x", "body"},
+      {"{\"asOf\":\"2024-02-29\",\"priceE10\":1,\"priceE10\":2}", "body"},
       {"[]", "body"},
       {"\"CANARY_MEMO\"", "body"},
       {"null", "body"},
@@ -1392,12 +1491,33 @@ class InvestmentsApiTest {
       {"[]", "body"},
       {"\"CANARY_MEMO\"", "body"},
       {"not json CANARY_MEMO", "body"},
-      {"", "body"}
+      {"", "body"},
+      {"{\"postedOn\":\"2024-01-31\",\"valueCents\":1} x", "body"},
+      {"{\"postedOn\":\"2024-01-31\",\"valueCents\":1}{}", "body"},
+      {"{\"postedOn\":\"2024-01-31\",\"valueCents\":1,\"valueCents\":2}", "body"}
     };
     for (String[] c : cases) {
       assertBadRequest(post(valuations(v), c[0], 400), c[1], c[0]);
     }
     assertEquals(0, count("select count(*) from txn"));
+    // Whitespace after the object is fine.
+    post(valuations(v), valuationBody("2024-01-31", 1) + " \n", 201);
+  }
+
+  @Test
+  void aValuationThatWouldOverflowALaterRunningBalanceIsRefusedAndStoresNothing() throws Exception {
+    String v = valueOnly("CANARY_SHARES", "asset");
+    txn(v, "2024-06-01", "valuation", 1, 0);
+
+    // The running balance after the June row would be Long.MAX_VALUE + 1.
+    assertBadRequest(
+        post(valuations(v), valuationBody("2024-01-01", Long.MAX_VALUE), 400),
+        "valueCents",
+        "later overflow");
+    assertEquals(1, count("select count(*) from txn"));
+    assertEquals(0, count("select count(*) from txn_split"));
+    // One less fits exactly.
+    post(valuations(v), valuationBody("2024-01-01", Long.MAX_VALUE - 1), 201);
   }
 
   // ---- 10. privacy -----------------------------------------------------------------------------
@@ -1419,9 +1539,18 @@ class InvestmentsApiTest {
     // Error responses: none echoes a request value, none logs one.
     post(prices(s), "{\"asOf\":\"2024-02-29\",\"priceE10\":1,\"CANARY_PROP\":1}", 400);
     post(prices(s), "{\"asOf\":\"CANARY_MEMO\",\"priceE10\":1}", 400);
+    post(prices(s), "{\"asOf\":\"2024-02-29\",\"priceE10\":1} CANARY_MEMO", 400);
+    post(prices(s), "{\"CANARY_PROP\":1,\"CANARY_PROP\":2}", 400);
     post(prices(Uid.next()), "{\"asOf\":\"2024-02-29\",\"priceE10\":1}", 404);
     post(prices(s), "text/plain", "CANARY_MEMO", 415);
     post(valuations(v), "{\"postedOn\":\"2024-01-31\",\"valueCents\":\"CANARY_MEMO\"}", 400);
+    // The January 31 valuation follows, so this one would overflow its running balance.
+    post(
+        valuations(v),
+        "{\"postedOn\":\"2024-01-01\",\"valueCents\":"
+            + Long.MAX_VALUE
+            + ",\"memo\":\"CANARY_MEMO\"}",
+        400);
     post(
         valuations(v),
         "{\"postedOn\":\"2024-01-31\",\"valueCents\":1,\"memo\":[\"CANARY_MEMO\"]}",

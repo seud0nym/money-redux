@@ -8,7 +8,8 @@ import io.javalin.openapi.OpenApiNullable;
  *
  * @param currency the currency the security is priced in
  * @param quantityE8 units x 10^8
- * @param priceE10 the latest price x 10^10, or null if the security has none
+ * @param priceE10 the latest price x 10^10, in today's units: a price dated before a stock split is
+ *     divided by its new over old units. Null if the security has none
  * @param priceOn the date of that price, or null
  * @param marketValueCents quantity x price in minor units of {@code currency}, or null without a
  *     price

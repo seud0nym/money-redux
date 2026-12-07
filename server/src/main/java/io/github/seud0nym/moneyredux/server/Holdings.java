@@ -12,7 +12,8 @@ import java.util.Set;
  * The arithmetic of holdings: quantity, cost basis, realised gain and market value of one security
  * in one account. Everything is exact (BigInteger) until the single half-up rounding of each
  * figure; nothing here multiplies scaled values in SQL (docs/schema-design.md, section 1,
- * Arithmetic).
+ * Arithmetic). A figure that does not fit in a long is null (unknown), so one extreme holding
+ * cannot stop the others from being listed.
  */
 final class Holdings {
 
@@ -47,7 +48,8 @@ final class Holdings {
 
   /**
    * A lot's disposal. The close fields describe the closing activity, or are null when there is
-   * none; a disposal counts towards realised gain only when it closed by a non-void sale.
+   * none. A disposal whose closing activity is void counts nowhere: it neither reduces its lot nor
+   * realises a gain.
    */
   record Disposal(
       String closedOn,
@@ -55,27 +57,26 @@ final class Holdings {
       String closeActivity,
       boolean closeVoid,
       Long closeQuantityE8,
-      Long closeTotalCents) {
-
-    boolean isSale() {
-      return "sell".equals(closeActivity)
-          && !closeVoid
-          && closeQuantityE8 != null
-          && closeQuantityE8 > 0
-          && closeTotalCents != null;
-    }
-  }
+      Long closeTotalCents) {}
 
   /** A tax lot; {@code costCents} is null when neither the lot nor its opening activity has one. */
   record Lot(String openedOn, long quantityE8, Long costCents, List<Disposal> disposals) {}
 
-  /** The figures of a holding; null fields are unknown, as the API describes. */
+  /**
+   * The figures of a holding; null fields are unknown, as the API describes.
+   *
+   * @param priceE10 the latest price in today's units (see {@link Units#price}), or null
+   */
   record Figures(
-      long quantityE8, Long marketValueCents, Long costBasisCents, Long realisedGainCents) {}
+      long quantityE8,
+      Long priceE10,
+      Long marketValueCents,
+      Long costBasisCents,
+      Long realisedGainCents) {}
 
   /**
-   * Puts a quantity recorded on some date into today's units. A split applies to quantities dated
-   * before its effective date. To stay exact, results are today's units times {@link
+   * Puts a quantity or a price recorded on some date into today's units. A split applies to what is
+   * dated before its effective date. To stay exact, quantities are today's units times {@link
    * #denominator()}, the product of every split's old units.
    */
   static final class Units {
@@ -83,6 +84,9 @@ final class Holdings {
     private final List<Split> splits;
     private final BigInteger denominator;
 
+    /**
+     * @param splits the splits in effect today: none dated after today
+     */
     Units(List<Split> splits) {
       this.splits = List.copyOf(splits);
       BigInteger d = BigInteger.ONE;
@@ -110,6 +114,22 @@ final class Holdings {
       }
       return q;
     }
+
+    /**
+     * A price recorded on {@code date} in today's units, as the fraction {@code {numerator,
+     * denominator}}: each split after {@code date} multiplies it by old over new units.
+     */
+    BigInteger[] price(long priceE10, String date) {
+      BigInteger num = BigInteger.valueOf(priceE10);
+      BigInteger den = BigInteger.ONE;
+      for (Split s : splits) {
+        if (date.compareTo(s.effectiveOn()) < 0) {
+          num = num.multiply(BigInteger.valueOf(s.oldUnits()));
+          den = den.multiply(BigInteger.valueOf(s.newUnits()));
+        }
+      }
+      return new BigInteger[] {num, den};
+    }
   }
 
   /** {@code numerator / denominator} rounded half away from zero; fails if it overflows a long. */
@@ -119,22 +139,34 @@ final class Holdings {
         .longValueExact();
   }
 
+  /** As {@link #divide}, but null when the result does not fit in a long. */
+  static Long divideOrNull(BigInteger numerator, BigInteger denominator) {
+    try {
+      return divide(numerator, denominator);
+    } catch (ArithmeticException e) {
+      return null;
+    }
+  }
+
   /**
-   * The market value of a quantity at a price, in minor units of a currency with {@code minorUnits}
-   * decimal places, rounded once.
+   * The market value of a quantity at a price given as a fraction (see {@link Units#price}), in
+   * minor units of a currency with {@code minorUnits} decimal places, rounded once; null if it does
+   * not fit in a long.
    */
-  static long marketValue(long quantityE8, long priceE10, int minorUnits) {
+  static Long marketValue(long quantityE8, BigInteger[] priceE10, int minorUnits) {
     BigInteger product =
         BigInteger.valueOf(quantityE8)
-            .multiply(BigInteger.valueOf(priceE10))
+            .multiply(priceE10[0])
             .multiply(BigInteger.TEN.pow(minorUnits));
-    return divide(product, BigInteger.TEN.pow(QUANTITY_PRICE_SCALE));
+    return divideOrNull(product, BigInteger.TEN.pow(QUANTITY_PRICE_SCALE).multiply(priceE10[1]));
   }
 
   /**
    * The figures of one holding.
    *
+   * @param splits the security's splits in effect today
    * @param priceE10 the latest price, or null when the security has none
+   * @param priceOn the date of that price, or null
    * @param minorUnits decimal places of the security's currency
    */
   static Figures figures(
@@ -142,6 +174,7 @@ final class Holdings {
       List<Lot> lots,
       List<Split> splits,
       Long priceE10,
+      String priceOn,
       int minorUnits) {
     Units units = new Units(splits);
     BigInteger d = units.denominator();
@@ -160,72 +193,106 @@ final class Holdings {
     long quantity = divide(net, d);
 
     BigInteger remainingTotal = BigInteger.ZERO;
-    long cost = 0;
+    BigInteger cost = BigInteger.ZERO;
     boolean costUnknown = false;
-    long realised = 0;
+    BigInteger realised = BigInteger.ZERO;
     boolean realisedUnknown = false;
     for (Lot lot : lots) {
       BigInteger lotScaled = units.scaled(lot.quantityE8(), lot.openedOn());
       BigInteger remaining = lotScaled;
       for (Disposal disposal : lot.disposals()) {
+        if (disposal.closeVoid()) {
+          continue;
+        }
         BigInteger disposed = units.scaled(disposal.quantityE8(), disposal.closedOn());
         remaining = remaining.subtract(disposed);
-        if (disposal.isSale()) {
-          if (lot.costCents() == null) {
-            realisedUnknown = true;
-            continue;
-          }
-          // Proceeds share by the sale's own quantities: both are recorded on the sale, in the
-          // same units.
-          long proceeds =
-              divide(
-                  BigInteger.valueOf(disposal.closeTotalCents())
-                      .multiply(BigInteger.valueOf(disposal.quantityE8())),
-                  BigInteger.valueOf(disposal.closeQuantityE8()));
-          long costShare =
-              divide(BigInteger.valueOf(lot.costCents()).multiply(disposed), lotScaled);
-          realised = Math.subtractExact(Math.addExact(realised, proceeds), costShare);
+        if (!"sell".equals(disposal.closeActivity())) {
+          continue;
         }
+        Long closeQuantity = disposal.closeQuantityE8();
+        if (lot.costCents() == null
+            || closeQuantity == null
+            || closeQuantity <= 0
+            || disposal.closeTotalCents() == null) {
+          realisedUnknown = true;
+          continue;
+        }
+        // Proceeds share by the sale's own quantities: both are recorded on the sale, in the same
+        // units. Each share is rounded on its own.
+        Long proceeds =
+            divideOrNull(
+                BigInteger.valueOf(disposal.closeTotalCents())
+                    .multiply(BigInteger.valueOf(disposal.quantityE8())),
+                BigInteger.valueOf(closeQuantity));
+        Long costShare =
+            divideOrNull(BigInteger.valueOf(lot.costCents()).multiply(disposed), lotScaled);
+        if (proceeds == null || costShare == null) {
+          realisedUnknown = true;
+          continue;
+        }
+        realised =
+            realised.add(BigInteger.valueOf(proceeds)).subtract(BigInteger.valueOf(costShare));
       }
       if (remaining.signum() > 0) {
         remainingTotal = remainingTotal.add(remaining);
-        if (lot.costCents() == null) {
+        Long share =
+            lot.costCents() == null
+                ? null
+                : divideOrNull(BigInteger.valueOf(lot.costCents()).multiply(remaining), lotScaled);
+        if (share == null) {
           costUnknown = true;
         } else {
-          cost =
-              Math.addExact(
-                  cost, divide(BigInteger.valueOf(lot.costCents()).multiply(remaining), lotScaled));
+          cost = cost.add(BigInteger.valueOf(share));
         }
       }
     }
 
+    // The lots must account for the quantity exactly, before any rounding.
     Long costBasis;
     if (quantity == 0) {
       costBasis = 0L;
-    } else if (quantity < 0 || costUnknown || divide(remainingTotal, d) != quantity) {
+    } else if (quantity < 0 || costUnknown || remainingTotal.compareTo(net) != 0) {
       costBasis = null;
     } else {
-      costBasis = cost;
+      costBasis = exactOrNull(cost);
     }
-    Long marketValue = priceE10 == null ? null : marketValue(quantity, priceE10, minorUnits);
-    return new Figures(quantity, marketValue, costBasis, realisedUnknown ? null : realised);
+
+    Long todayPrice = null;
+    Long marketValue = null;
+    if (priceE10 != null) {
+      BigInteger[] price = units.price(priceE10, priceOn);
+      todayPrice = divideOrNull(price[0], price[1]);
+      marketValue = marketValue(quantity, price, minorUnits);
+    }
+    return new Figures(
+        quantity,
+        todayPrice,
+        marketValue,
+        costBasis,
+        realisedUnknown ? null : exactOrNull(realised));
   }
 
-  /** Sums values, or null if any is null. */
+  private static Long exactOrNull(BigInteger value) {
+    return value.bitLength() < Long.SIZE ? value.longValue() : null;
+  }
+
+  /** Sums values, or null if any is null or the sum does not fit in a long. */
   static Long sum(List<Long> values) {
-    long total = 0;
+    BigInteger total = BigInteger.ZERO;
     for (Long v : values) {
       if (v == null) {
         return null;
       }
-      total = Math.addExact(total, v);
+      total = total.add(BigInteger.valueOf(v));
     }
-    return total;
+    return exactOrNull(total);
   }
 
-  /** {@code a - b}, or null if either is null. */
+  /** {@code a - b}, or null if either is null or the difference does not fit in a long. */
   static Long difference(Long a, Long b) {
-    return a == null || b == null ? null : Math.subtractExact(a, b);
+    return a == null || b == null
+        ? null
+        : exactOrNull(BigInteger.valueOf(a).subtract(BigInteger.valueOf(b)));
   }
 
   /** Groups items by key, keeping their order. */

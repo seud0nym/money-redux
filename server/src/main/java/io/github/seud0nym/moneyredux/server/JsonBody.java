@@ -1,5 +1,9 @@
 package io.github.seud0nym.moneyredux.server;
 
+import com.fasterxml.jackson.core.StreamReadFeature;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import io.javalin.http.Context;
 import java.math.BigInteger;
 import java.util.Map;
@@ -12,6 +16,16 @@ import java.util.Set;
  * unknown property is refused too (field {@code body}), so a misspelt field is never dropped.
  */
 final class JsonBody {
+
+  /**
+   * One JSON value and nothing after it but whitespace, with no property given twice: anything else
+   * is a malformed body, not one whose first part is used.
+   */
+  private static final ObjectMapper MAPPER =
+      JsonMapper.builder()
+          .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+          .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+          .build();
 
   private final Map<?, ?> map;
 
@@ -29,7 +43,7 @@ final class JsonBody {
     }
     Object body;
     try {
-      body = ctx.bodyAsClass(Object.class);
+      body = MAPPER.readValue(ctx.bodyAsBytes(), Object.class);
     } catch (Exception e) {
       // Not JSON. The parser's exception can quote the body, so nothing of it is kept.
       throw badRequest("body");
