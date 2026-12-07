@@ -87,6 +87,32 @@ How V2 (`V2__investments_loans.sql`, issue #23) implements sections 3.2 (`loan`,
   `(open_txn_id)`.
 - `v_holding` and `v_holding_price` are not in V2: they come with the holdings work.
 
+How V3 (`V3__schedules_budgets_loyalty.sql`, issue #24) implements sections 3.6 to 3.8:
+
+- `account.loyalty_program_id`, `txn.schedule_occurrence_on` and `txn.schedule_id` are added with `ALTER TABLE ADD
+  COLUMN`, as section 1 says. `txn.schedule_id` has `CHECK (schedule_id IS NULL OR schedule_occurrence_on IS NOT
+  NULL)`; its index `(schedule_id, schedule_occurrence_on)` is not unique (both sides of an entered transfer may name
+  the occurrence).
+- `schedule`: `estimate_count` (`>= 1`) is set exactly when `amount_method = 'average'`; `month_day_2` only for
+  `semi_monthly`; `interval_count` defaults to 1, `occurrences_done` to 0 (`>= 0`), `auto_enter` to 0, `is_active`
+  to 1; `max_occurrences >= 1`. No order is enforced between `start_on`, `next_due_on` and `end_on` (staging enforces
+  none, and Money lets users move the next date).
+- `schedule_exception`: a `skip` has neither `moved_to_on` nor `amount_cents`; a `change` has at least one.
+- `budget_line`: one `CHECK` that a line which is not custom has `amount_cents`, `frequency` and `interval_count`.
+- `loyalty_program.expiry_months >= 1` (null: no expiry).
+- The key columns of `schedule_exception` and `budget_line_month` cannot be updated (as V2's sync keys): a change is
+  a delete and an insert. Both are `WITHOUT ROWID`, so `UPDATE OF` the key covers every way to change it.
+- Check views: `v_chk_schedule_totals` (a schedule's lines do not sum to its amount; a schedule with no lines is
+  not checked, as in staging) and `v_chk_schedule_transfers` (`same_account`: a transfer line to the schedule's own
+  account).
+- `deleted_row.row_key`: the `uid`; for `schedule_exception` `["<schedule uid>","<occurrence_on>"]`; for
+  `budget_line_month` `["<line uid>",<month>]` (the month as a JSON number).
+- Indexes beyond those listed below: `account (loyalty_program_id)`, `schedule (account_id)`, `(payee_id)`,
+  `schedule_split (category_id)`, `(transfer_account_id)`, `budget_line (group_id)`, `(category_id)`,
+  `savings_goal (account_id)`, `loyalty_program_payee (payee_id)`, `loyalty_award (account_id)`, `(txn_id)`.
+- The `budget_group.csv` seed (section 7) is not in V3: migrations hold no data, and the seed loader comes with book
+  creation (issue #56).
+
 Enums used in several tables:
 
 | Enum | Values |
@@ -1256,7 +1282,7 @@ from Money, plus any `role` categories it lacks.
 | `seed/<locale>/category.csv` | yes | key path (`expense/food/groceries`), name, kind, expense type, tax flag, role |
 | `seed/<locale>/budget_group.csv` | yes | kind, name, sort order |
 
-Path: `server/src/main/resources/seed/`. `budget_group.csv` comes with its table (V3). Locale lookup falls back `en-AU` → `en`. Ships with `en` in v1 (and
+Path: `server/src/main/resources/seed/`. `budget_group.csv` comes after its table (V3), with book creation (issue #56). Locale lookup falls back `en-AU` → `en`. Ships with `en` in v1 (and
 `en-AU` if the starter categories differ, e.g. superannuation). Account kinds and investment activities are not
 seeded: they are fixed enums with i18n labels.
 
