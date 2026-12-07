@@ -922,12 +922,387 @@ class RegisterApiTest {
     assertEquals(total, lastRunning(lastPage));
   }
 
-  // ---- 11. OpenAPI -----------------------------------------------------------------------------
+  // ---- 11. backward paging ---------------------------------------------------------------------
+
+  /** Seven rows: an opening txn, a void, negatives, month ends. Returns their uids in order. */
+  private List<String> seedSeven(String a) throws SQLException {
+    List<String> u = new ArrayList<>();
+    u.add(txn(a, "2024-01-01", "opening", 10_000, 0, null, null, null));
+    u.add(txn(a, "2024-01-15", -500));
+    u.add(txn(a, "2024-02-01", 700));
+    u.add(txn(a, "2024-02-01", "standard", 5_000, 1, null, null, null));
+    u.add(txn(a, "2024-03-01", -200));
+    u.add(txn(a, "2024-03-31", 50));
+    u.add(txn(a, "2024-04-30", 25));
+    return u;
+  }
+
+  /**
+   * Follows prevCursor with direction=backward from the end; pages in fetch order (newest first).
+   */
+  private List<JsonNode> pagesBackward(String accountUid, String query, int limit)
+      throws Exception {
+    List<JsonNode> pages = new ArrayList<>();
+    String cursor = null;
+    for (int guard = 0; guard < 1_000; guard++) {
+      String path =
+          reg(accountUid)
+              + "?direction=backward&limit="
+              + limit
+              + (query.isEmpty() ? "" : "&" + query)
+              + (cursor == null ? "" : "&cursor=" + enc(cursor));
+      JsonNode page = get(path, 200);
+      pages.add(page);
+      assertTrue(page.get("rows").size() <= limit, "page larger than limit");
+      if (isNull(page, "prevCursor")) {
+        return pages;
+      }
+      assertFalse(page.get("prevCursor").asText().isEmpty());
+      cursor = page.get("prevCursor").asText();
+    }
+    throw new AssertionError("backward paging did not end");
+  }
+
+  private static long sum(long[] v, int fromInclusive, int toExclusive) {
+    long t = 0;
+    for (int i = fromInclusive; i < toExclusive; i++) {
+      t = Math.addExact(t, v[i]);
+    }
+    return t;
+  }
+
+  /** Backward pages (newest first) reversed and joined equal the one big forward page. */
+  private void assertBackwardPagesMatchBig(List<JsonNode> fetched, JsonNode big, int limit) {
+    List<JsonNode> pages = new ArrayList<>(fetched);
+    java.util.Collections.reverse(pages);
+    int total = big.get("rows").size();
+    List<String> joined = new ArrayList<>();
+    for (JsonNode p : pages) {
+      joined.addAll(uids(p));
+    }
+    assertEquals(uids(big), joined, "joined rows, limit " + limit);
+    assertEquals(
+        big.get("startBalanceCents").asLong(),
+        pages.get(0).get("startBalanceCents").asLong(),
+        "oldest page start, limit " + limit);
+    int offset = 0;
+    for (int i = 0; i < pages.size(); i++) {
+      JsonNode p = pages.get(i);
+      assertEquals(total, p.get("totalRows").asInt(), "totalRows, limit " + limit);
+      assertEquals(offset, p.get("firstIndex").asInt(), "firstIndex of page " + i);
+      if (i > 0) {
+        assertEquals(
+            lastRunning(pages.get(i - 1)),
+            p.get("startBalanceCents").asLong(),
+            "start balance of page " + i + ", limit " + limit);
+      }
+      for (JsonNode r : p.get("rows")) {
+        assertEquals(
+            big.get("rows").get(offset).get("runningBalanceCents").asLong(),
+            r.get("runningBalanceCents").asLong(),
+            "running balance of row " + offset + ", limit " + limit);
+        offset++;
+      }
+    }
+    assertEquals(total, offset);
+    assertTrue(isNull(pages.get(0), "prevCursor"), "oldest page has no prevCursor");
+    assertTrue(isNull(pages.get(pages.size() - 1), "nextCursor"), "newest page has no nextCursor");
+    for (int i = 1; i < pages.size(); i++) {
+      assertFalse(isNull(pages.get(i), "prevCursor"), "page " + i + " must have a prevCursor");
+    }
+    for (int i = 0; i < pages.size() - 1; i++) {
+      assertFalse(isNull(pages.get(i), "nextCursor"), "page " + i + " must have a nextCursor");
+    }
+  }
+
+  @Test
+  void backwardWithNoCursorOpensAtTheNewestRowsInAscendingOrder() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    List<String> u = seedSeven(a);
+
+    JsonNode big = get(reg(a) + "?limit=500", 200);
+    JsonNode page = get(reg(a) + "?direction=backward&limit=3", 200);
+
+    assertEquals(u.subList(4, 7), uids(page));
+    // Start is every non-void row before the page: 10000 - 500 + 700 (the void is skipped).
+    assertEquals(10_200, page.get("startBalanceCents").asLong());
+    long[] running = {10_000, 10_050, 10_075};
+    for (int i = 0; i < 3; i++) {
+      assertEquals(
+          running[i], page.get("rows").get(i).get("runningBalanceCents").asLong(), "row " + i);
+      assertEquals(
+          big.get("rows").get(4 + i).get("runningBalanceCents").asLong(),
+          page.get("rows").get(i).get("runningBalanceCents").asLong());
+    }
+    assertFalse(isNull(page, "prevCursor"));
+    assertTrue(isNull(page, "nextCursor"));
+    assertEquals(7, page.get("totalRows").asInt());
+    assertEquals(4, page.get("firstIndex").asInt());
+  }
+
+  @Test
+  void backwardPagingFromTheEndJoinsToTheSameRowsAndBalancesAsOneForwardPage() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    seedSeven(a);
+    JsonNode big = get(reg(a) + "?limit=500", 200);
+    assertEquals(7, big.get("rows").size());
+
+    for (int limit : new int[] {1, 2, 3, 4, 7, 100}) {
+      List<JsonNode> fetched = pagesBackward(a, "", limit);
+      assertEquals((7 + limit - 1) / limit, fetched.size(), "page count for limit " + limit);
+      assertBackwardPagesMatchBig(fetched, big, limit);
+    }
+  }
+
+  @Test
+  void backwardAndForwardCursorsInterlock() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    seedSeven(a);
+    List<JsonNode> forward = pages(a, "", 2);
+    JsonNode page1 = forward.get(0);
+    JsonNode page2 = forward.get(1);
+
+    JsonNode back =
+        get(
+            reg(a) + "?direction=backward&limit=2&cursor=" + enc(page2.get("prevCursor").asText()),
+            200);
+
+    assertEquals(uids(page1), uids(back));
+    assertEquals(page1.get("startBalanceCents").asLong(), back.get("startBalanceCents").asLong());
+    for (int i = 0; i < 2; i++) {
+      assertEquals(
+          page1.get("rows").get(i).get("runningBalanceCents").asLong(),
+          back.get("rows").get(i).get("runningBalanceCents").asLong());
+    }
+    assertEquals(0, back.get("firstIndex").asInt());
+    assertTrue(isNull(back, "prevCursor"));
+
+    // Forward from that backward page's nextCursor gives the rows that follow it: page 2.
+    JsonNode again =
+        get(
+            reg(a) + "?direction=forward&limit=2&cursor=" + enc(back.get("nextCursor").asText()),
+            200);
+    assertEquals(uids(page2), uids(again));
+    assertEquals(page2.get("startBalanceCents").asLong(), again.get("startBalanceCents").asLong());
+    assertEquals(2, again.get("firstIndex").asInt());
+  }
+
+  @Test
+  void backwardPagingWithinFromAndToStaysInTheRangeAndCountsOnlyIt() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    seedSeven(a);
+    String q = "from=2024-01-15&to=2024-03-31";
+    JsonNode big = get(reg(a) + "?limit=500&" + q, 200);
+    assertEquals(5, big.get("rows").size());
+
+    JsonNode newest = get(reg(a) + "?direction=backward&limit=2&" + q, 200);
+    assertEquals("2024-03-01", newest.get("rows").get(0).get("postedOn").asText());
+    assertEquals("2024-03-31", newest.get("rows").get(1).get("postedOn").asText());
+    assertEquals(5, newest.get("totalRows").asInt());
+    assertEquals(3, newest.get("firstIndex").asInt());
+    assertTrue(isNull(newest, "nextCursor"));
+    assertEquals(10_200, newest.get("startBalanceCents").asLong());
+
+    for (int limit : new int[] {1, 2, 3, 5, 100}) {
+      List<JsonNode> fetched = pagesBackward(a, q, limit);
+      assertBackwardPagesMatchBig(fetched, big, limit);
+      JsonNode oldest = fetched.get(fetched.size() - 1);
+      // Start balance includes the opening txn before from; no prevCursor although rows exist
+      // before the range.
+      assertEquals(10_000, oldest.get("startBalanceCents").asLong());
+      assertTrue(isNull(oldest, "prevCursor"));
+      assertEquals(0, oldest.get("firstIndex").asInt());
+      for (JsonNode p : fetched) {
+        for (JsonNode r : p.get("rows")) {
+          String d = r.get("postedOn").asText();
+          assertTrue(d.compareTo("2024-01-15") >= 0 && d.compareTo("2024-03-31") <= 0, d);
+        }
+      }
+    }
+
+    // A backward cursor dated after to gives the last rows of the range: row 5 (2024-03-31) is
+    // the cursor, to is 2024-02-01, so the page holds the two newest rows of that range.
+    String laterCursor = get(reg(a) + "?limit=6", 200).get("nextCursor").asText();
+    JsonNode viaLaterCursor =
+        get(
+            reg(a)
+                + "?direction=backward&limit=2&from=2024-01-15&to=2024-02-01&cursor="
+                + enc(laterCursor),
+            200);
+    assertEquals(2, viaLaterCursor.get("rows").size());
+    assertEquals("2024-02-01", viaLaterCursor.get("rows").get(0).get("postedOn").asText());
+    assertEquals("2024-02-01", viaLaterCursor.get("rows").get(1).get("postedOn").asText());
+    assertTrue(isNull(viaLaterCursor, "nextCursor"));
+    assertEquals(1, viaLaterCursor.get("firstIndex").asInt());
+    assertEquals(3, viaLaterCursor.get("totalRows").asInt());
+  }
+
+  @Test
+  void forwardPagesReportTotalRowsFirstIndexAndPrevCursor() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    seedSeven(a); // includes one void row, which counts as a row
+
+    for (int limit : new int[] {1, 2, 3, 7, 100}) {
+      List<JsonNode> pages = pages(a, "", limit);
+      for (int i = 0; i < pages.size(); i++) {
+        JsonNode p = pages.get(i);
+        assertEquals(7, p.get("totalRows").asInt(), "totalRows, limit " + limit);
+        assertEquals(i * limit, p.get("firstIndex").asInt(), "firstIndex, limit " + limit);
+        assertEquals(i == 0, isNull(p, "prevCursor"), "prevCursor of page " + i);
+        boolean last = p.get("firstIndex").asInt() + p.get("rows").size() == 7;
+        assertEquals(last, isNull(p, "nextCursor"), "nextCursor of page " + i);
+      }
+    }
+
+    String q = "from=2024-01-15&to=2024-03-31";
+    List<JsonNode> ranged = pages(a, q, 2);
+    assertEquals(3, ranged.size());
+    for (int i = 0; i < ranged.size(); i++) {
+      assertEquals(5, ranged.get(i).get("totalRows").asInt());
+      assertEquals(i * 2, ranged.get(i).get("firstIndex").asInt());
+      assertEquals(i == 0, isNull(ranged.get(i), "prevCursor"));
+    }
+  }
+
+  @Test
+  void backwardEmptyCasesGiveEmptyPagesWithNoCursors() throws Exception {
+    String none = account("CANARY_CHEQUE", "bank");
+    JsonNode empty = get(reg(none) + "?direction=backward", 200);
+    assertEquals(0, empty.get("rows").size());
+    assertTrue(isNull(empty, "prevCursor"));
+    assertTrue(isNull(empty, "nextCursor"));
+    assertEquals(0, empty.get("totalRows").asInt());
+    assertEquals(0, empty.get("firstIndex").asInt());
+    assertEquals(0, empty.get("startBalanceCents").asLong());
+
+    String a = account("CANARY_SAVINGS", "bank");
+    seedSeven(a);
+
+    JsonNode afterAll = get(reg(a) + "?direction=backward&from=2030-01-01", 200);
+    assertEquals(0, afterAll.get("rows").size());
+    assertEquals(10_075, afterAll.get("startBalanceCents").asLong());
+    assertTrue(isNull(afterAll, "prevCursor"));
+    assertTrue(isNull(afterAll, "nextCursor"));
+    assertEquals(0, afterAll.get("totalRows").asInt());
+    assertEquals(0, afterAll.get("firstIndex").asInt());
+
+    JsonNode inverted = get(reg(a) + "?direction=backward&from=2024-03-01&to=2024-01-01", 200);
+    assertEquals(0, inverted.get("rows").size());
+    assertTrue(isNull(inverted, "prevCursor"));
+    assertTrue(isNull(inverted, "nextCursor"));
+    assertEquals(0, inverted.get("totalRows").asInt());
+    assertEquals(0, inverted.get("firstIndex").asInt());
+    // Non-void rows dated before 2024-03-01: 10000 - 500 + 700.
+    assertEquals(10_200, inverted.get("startBalanceCents").asLong());
+
+    // A backward cursor dated before from gives an empty page.
+    JsonNode firstRow = get(reg(a) + "?limit=1", 200);
+    JsonNode beforeFrom =
+        get(
+            reg(a)
+                + "?direction=backward&from=2024-02-01&cursor="
+                + enc(firstRow.get("nextCursor").asText()),
+            200);
+    assertEquals(0, beforeFrom.get("rows").size());
+    assertTrue(isNull(beforeFrom, "prevCursor"));
+    assertTrue(isNull(beforeFrom, "nextCursor"));
+  }
+
+  @Test
+  void badDirectionValuesAreBadRequestsAndForwardIsTheDefault() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    seedSeven(a);
+
+    for (String bad : new String[] {"back", "BACKWARD", "FORWARD", "Forward", "", "up"}) {
+      JsonNode e = get(reg(a) + "?direction=" + enc(bad), 400);
+      assertEquals("BAD_REQUEST", e.get("code").asText(), "direction=" + bad);
+      assertEquals("direction", e.get("params").get("field").asText(), "direction=" + bad);
+    }
+
+    JsonNode omitted = get(reg(a) + "?limit=3", 200);
+    JsonNode explicit = get(reg(a) + "?limit=3&direction=forward", 200);
+    assertEquals(omitted, explicit);
+  }
+
+  @Test
+  void newestPageOfALargeRegisterAnswersQuicklyAndEveryBalanceIsExact() throws Exception {
+    String big = account("CANARY_CHEQUE", "bank");
+    String small = account("CANARY_OTHER", "bank");
+    LocalDate first = LocalDate.of(2000, 1, 1);
+    int count = 50_000;
+    int perDay = 5;
+    long[] eff = bulk(big, 1, count, first, perDay, 97);
+    bulk(small, count + 1, 1_000, first, perDay, 0);
+    long total = sum(eff, 0, count);
+
+    get(reg(big), 200); // warm-up
+
+    JsonNode forwardFirst = get(reg(big), 200);
+    assertEquals(50_000, forwardFirst.get("totalRows").asInt());
+    assertEquals(0, forwardFirst.get("firstIndex").asInt());
+
+    String newestPath = reg(big) + "?direction=backward";
+    long newestMs = bestMillis(newestPath);
+    assertTrue(newestMs < 200, "newest page took " + newestMs + " ms");
+    JsonNode newest = get(newestPath, 200);
+    assertEquals(100, newest.get("rows").size());
+    assertEquals(total, lastRunning(newest));
+    assertEquals(sum(eff, 0, 49_900), newest.get("startBalanceCents").asLong());
+    assertEquals(49_900, newest.get("firstIndex").asInt());
+    assertEquals(50_000, newest.get("totalRows").asInt());
+    assertTrue(isNull(newest, "nextCursor"));
+    assertFalse(isNull(newest, "prevCursor"));
+
+    String prevPath =
+        reg(big) + "?direction=backward&cursor=" + enc(newest.get("prevCursor").asText());
+    long prevMs = bestMillis(prevPath);
+    assertTrue(prevMs < 200, "backward page from prevCursor took " + prevMs + " ms");
+    JsonNode prev = get(prevPath, 200);
+    assertEquals(100, prev.get("rows").size());
+    assertEquals(sum(eff, 0, 49_800), prev.get("startBalanceCents").asLong());
+    assertEquals(sum(eff, 0, 49_900), lastRunning(prev));
+    assertEquals(49_800, prev.get("firstIndex").asInt());
+
+    // A mid-register cursor: the last row of the forward page that starts at day 5000.
+    int midDays = 5_000;
+    JsonNode midPage = get(reg(big) + "?from=" + first.plusDays(midDays), 200);
+    assertEquals(100, midPage.get("rows").size());
+    String midPath =
+        reg(big) + "?direction=backward&cursor=" + enc(midPage.get("nextCursor").asText());
+    long midMs = bestMillis(midPath);
+    assertTrue(midMs < 200, "backward page from a mid cursor took " + midMs + " ms");
+    JsonNode mid = get(midPath, 200);
+    int cursorRow = midDays * perDay + 99; // the row the cursor names
+    assertEquals(100, mid.get("rows").size());
+    assertEquals(sum(eff, 0, cursorRow - 100), mid.get("startBalanceCents").asLong());
+    assertEquals(sum(eff, 0, cursorRow), lastRunning(mid));
+    assertEquals(cursorRow - 100, mid.get("firstIndex").asInt());
+  }
+
+  // ---- 12. OpenAPI -----------------------------------------------------------------------------
 
   @Test
   void theOpenApiDescriptionListsTheRegisterRoute() throws Exception {
     JsonNode spec = get("/api/openapi.json", 200);
     assertNotNull(spec.get("paths"));
     assertTrue(spec.get("paths").has("/api/accounts/{uid}/register"));
+  }
+
+  @Test
+  void theOpenApiDescriptionListsTheDirectionParameterAndTheNewPageFields() throws Exception {
+    JsonNode spec = get("/api/openapi.json", 200);
+
+    JsonNode params =
+        spec.get("paths").get("/api/accounts/{uid}/register").get("get").get("parameters");
+    List<String> names = new ArrayList<>();
+    for (JsonNode p : params) {
+      names.add(p.get("name").asText());
+    }
+    assertTrue(names.contains("direction"), "parameters: " + names);
+
+    JsonNode props = spec.get("components").get("schemas").get("RegisterPage").get("properties");
+    for (String field : new String[] {"prevCursor", "totalRows", "firstIndex"}) {
+      assertTrue(props.has(field), "RegisterPage must have " + field);
+    }
   }
 }

@@ -30,6 +30,7 @@ import java.util.stream.Stream;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Record;
+import org.jooq.SortField;
 import org.jooq.impl.DSL;
 
 /**
@@ -37,10 +38,13 @@ import org.jooq.impl.DSL;
  * a time, each with the running balance after it.
  *
  * <p>Register order is {@code (posted_on, id)}: the importer inserts in Money's id order, so rows
- * of one date keep Money's order. Paging is by key, not offset: the cursor holds the last row's
- * date and id, so a page costs the same anywhere in the register. The balance before a page is one
- * sum over the rows before it, read fresh for every page, so an edit between two pages never leaves
- * a stale balance. Running balances are added up in Java with exact arithmetic.
+ * of one date keep Money's order. Paging is by key, not offset: the cursor holds a row's date and
+ * id, so a page costs the same anywhere in the register. A page reads forward from a cursor (the
+ * rows just after it) or backward (the rows just before it; with no cursor, the newest rows of the
+ * range), and either way gives its rows in register order. The balance before a page is one sum
+ * over the rows before it, read fresh for every page, so an edit between two pages never leaves a
+ * stale balance, and a page has the same balances whichever way it was reached. Running balances
+ * are added up in Java with exact arithmetic.
  */
 final class RegisterHandler {
 
@@ -53,7 +57,13 @@ final class RegisterHandler {
 
   private RegisterHandler() {}
 
-  /** The register key of a row: where a page that follows it starts. */
+  /** Which side of the cursor a page reads. */
+  private enum Direction {
+    FORWARD,
+    BACKWARD
+  }
+
+  /** The register key of a row: where a page that follows or precedes it starts. */
   private record Key(String postedOn, long id) {}
 
   /** What a single split says about its row. */
@@ -69,7 +79,16 @@ final class RegisterHandler {
       queryParams = {
         @OpenApiParam(name = "from", description = "First date, YYYY-MM-DD, inclusive"),
         @OpenApiParam(name = "to", description = "Last date, YYYY-MM-DD, inclusive"),
-        @OpenApiParam(name = "cursor", description = "A previous page's nextCursor"),
+        @OpenApiParam(
+            name = "cursor",
+            description =
+                "A previous page's nextCursor (to read forward) or prevCursor (backward)"),
+        @OpenApiParam(
+            name = "direction",
+            description =
+                "forward (the default): the rows after the cursor, or the first rows of the"
+                    + " range; backward: the rows before the cursor, or the newest rows of the"
+                    + " range. Rows are in register order either way"),
         @OpenApiParam(name = "limit", type = Integer.class, description = "Rows, 1 to 500")
       },
       responses = {
@@ -87,6 +106,7 @@ final class RegisterHandler {
     String from = date(ctx, "from");
     String to = date(ctx, "to");
     Key cursor = decodeCursor(ctx.queryParam("cursor"));
+    Direction direction = direction(ctx.queryParam("direction"));
     int limit = limit(ctx.queryParam("limit"));
     String uid = ctx.pathParam("uid");
 
@@ -94,11 +114,17 @@ final class RegisterHandler {
     // agree even if another request commits in between. Each page still reads afresh.
     ctx.json(
         ctx.appData(ServerApp.DSL)
-            .transactionResult(tx -> read(tx.dsl(), uid, from, to, cursor, limit)));
+            .transactionResult(tx -> read(tx.dsl(), uid, from, to, cursor, direction, limit)));
   }
 
   private static RegisterPage read(
-      DSLContext dsl, String uid, String from, String to, Key cursor, int limit) {
+      DSLContext dsl,
+      String uid,
+      String from,
+      String to,
+      Key cursor,
+      Direction direction,
+      int limit) {
     Record account =
         dsl.select(ACCOUNT.ID, ACCOUNT.UID, ACCOUNT.CURRENCY_CODE)
             .from(ACCOUNT)
@@ -109,59 +135,54 @@ final class RegisterHandler {
     }
     long accountId = account.get(ACCOUNT.ID);
 
-    // The page starts after the cursor's row or at `from`, whichever is later. A cursor dated
-    // before `from` adds nothing, so only one of the two bounds the page.
-    boolean byCursor = cursor != null && (from == null || cursor.postedOn().compareTo(from) >= 0);
-    Condition inPage;
-    Condition beforePage;
-    if (byCursor) {
-      inPage = DSL.row(TXN.POSTED_ON, TXN.ID).gt(cursor.postedOn(), cursor.id());
-      beforePage = DSL.row(TXN.POSTED_ON, TXN.ID).le(cursor.postedOn(), cursor.id());
-    } else if (from != null) {
-      inPage = TXN.POSTED_ON.ge(from);
-      beforePage = TXN.POSTED_ON.lt(from);
-    } else {
-      inPage = DSL.trueCondition();
-      beforePage = DSL.falseCondition();
+    Condition inRange = TXN.ACCOUNT_ID.eq(accountId);
+    if (from != null) {
+      inRange = inRange.and(TXN.POSTED_ON.ge(from));
     }
     if (to != null) {
-      inPage = inPage.and(TXN.POSTED_ON.le(to));
+      inRange = inRange.and(TXN.POSTED_ON.le(to));
     }
 
-    long start =
-        dsl.select(DSL.coalesce(DSL.sum(TXN.AMOUNT_CENTS).coerce(Long.class), 0L))
-            .from(TXN)
-            .where(TXN.ACCOUNT_ID.eq(accountId))
-            .and(TXN.IS_VOID.eq(0L))
-            .and(beforePage)
-            .fetchSingle()
-            .value1();
-
-    List<? extends Record> txns =
-        dsl.select(
-                TXN.ID,
-                TXN.UID,
-                TXN.POSTED_ON,
-                TXN.KIND,
-                TXN.NUMBER,
-                PAYEE.UID,
-                PAYEE.NAME,
-                TXN.MEMO,
-                TXN.AMOUNT_CENTS,
-                TXN.CLEARED_STATE,
-                TXN.IS_VOID)
-            .from(TXN)
-            .leftJoin(PAYEE)
-            .on(PAYEE.ID.eq(TXN.PAYEE_ID))
-            .where(TXN.ACCOUNT_ID.eq(accountId))
-            .and(inPage)
-            .orderBy(TXN.POSTED_ON, TXN.ID)
-            .limit(limit + 1)
-            .fetch();
-    boolean more = txns.size() > limit;
-    if (more) {
-      txns = txns.subList(0, limit);
+    List<? extends Record> txns;
+    long start;
+    long firstIndex;
+    if (direction == Direction.FORWARD) {
+      // The page starts after the cursor's row or at `from`, whichever is later. A cursor dated
+      // before `from` adds nothing, so only one of the two bounds the page.
+      boolean byCursor = cursor != null && (from == null || cursor.postedOn().compareTo(from) >= 0);
+      Condition inPage = inRange;
+      Condition beforePage;
+      if (byCursor) {
+        inPage = inPage.and(DSL.row(TXN.POSTED_ON, TXN.ID).gt(cursor.postedOn(), cursor.id()));
+        beforePage = DSL.row(TXN.POSTED_ON, TXN.ID).le(cursor.postedOn(), cursor.id());
+      } else if (from != null) {
+        beforePage = TXN.POSTED_ON.lt(from);
+      } else {
+        beforePage = DSL.falseCondition();
+      }
+      start = balance(dsl, accountId, beforePage);
+      txns = rows(dsl, inPage, limit, false);
+      firstIndex = count(dsl, inRange.and(beforePage));
+    } else {
+      // The page ends just before the cursor's row or at `to`, whichever is earlier: a cursor
+      // dated after `to` adds nothing. The rows are read newest first, then put in register order.
+      Condition inPage = inRange;
+      if (cursor != null) {
+        inPage = inPage.and(DSL.row(TXN.POSTED_ON, TXN.ID).lt(cursor.postedOn(), cursor.id()));
+      }
+      txns = rows(dsl, inPage, limit, true).reversed();
+      if (txns.isEmpty()) {
+        // No row of the range comes before the cursor, so the page sits at the range's start.
+        start = from == null ? 0L : balance(dsl, accountId, TXN.POSTED_ON.lt(from));
+        firstIndex = 0;
+      } else {
+        Key first = keyOf(txns.get(0));
+        Condition beforeFirst = DSL.row(TXN.POSTED_ON, TXN.ID).lt(first.postedOn(), first.id());
+        start = balance(dsl, accountId, beforeFirst);
+        firstIndex = count(dsl, inRange.and(beforeFirst));
+      }
     }
+    long totalRows = count(dsl, inRange);
 
     List<Long> ids = txns.stream().map(r -> r.get(TXN.ID)).toList();
     Map<Long, SplitInfo> splits = splits(dsl, ids);
@@ -202,13 +223,77 @@ final class RegisterHandler {
               s.path(),
               s.to()));
     }
+    // Counted in the same snapshot as the rows, so the cursors agree with the counts.
+    String prev = null;
     String next = null;
-    if (more) {
-      Record last = txns.get(txns.size() - 1);
-      next = encodeCursor(new Key(last.get(TXN.POSTED_ON), last.get(TXN.ID)));
+    if (!txns.isEmpty()) {
+      if (firstIndex > 0) {
+        prev = encodeCursor(keyOf(txns.get(0)));
+      }
+      if (firstIndex + txns.size() < totalRows) {
+        next = encodeCursor(keyOf(txns.get(txns.size() - 1)));
+      }
     }
     return new RegisterPage(
-        account.get(ACCOUNT.UID), account.get(ACCOUNT.CURRENCY_CODE), start, rows, next);
+        account.get(ACCOUNT.UID),
+        account.get(ACCOUNT.CURRENCY_CODE),
+        start,
+        totalRows,
+        firstIndex,
+        rows,
+        prev,
+        next);
+  }
+
+  private static Key keyOf(Record r) {
+    return new Key(r.get(TXN.POSTED_ON), r.get(TXN.ID));
+  }
+
+  /** The sum of the account's non-void rows that meet the condition. */
+  private static long balance(DSLContext dsl, long accountId, Condition condition) {
+    return dsl.select(DSL.coalesce(DSL.sum(TXN.AMOUNT_CENTS).coerce(Long.class), 0L))
+        .from(TXN)
+        .where(TXN.ACCOUNT_ID.eq(accountId))
+        .and(TXN.IS_VOID.eq(0L))
+        .and(condition)
+        .fetchSingle()
+        .value1();
+  }
+
+  /** How many rows meet the condition, void rows included. */
+  private static long count(DSLContext dsl, Condition condition) {
+    return dsl.selectCount().from(TXN).where(condition).fetchSingle().value1();
+  }
+
+  /**
+   * Up to {@code limit} rows that meet the condition: the oldest in register order, or with {@code
+   * newest} the newest in reverse register order.
+   */
+  private static List<? extends Record> rows(
+      DSLContext dsl, Condition condition, int limit, boolean newest) {
+    List<SortField<?>> order =
+        newest
+            ? List.of(TXN.POSTED_ON.desc(), TXN.ID.desc())
+            : List.of(TXN.POSTED_ON.asc(), TXN.ID.asc());
+    return dsl.select(
+            TXN.ID,
+            TXN.UID,
+            TXN.POSTED_ON,
+            TXN.KIND,
+            TXN.NUMBER,
+            PAYEE.UID,
+            PAYEE.NAME,
+            TXN.MEMO,
+            TXN.AMOUNT_CENTS,
+            TXN.CLEARED_STATE,
+            TXN.IS_VOID)
+        .from(TXN)
+        .leftJoin(PAYEE)
+        .on(PAYEE.ID.eq(TXN.PAYEE_ID))
+        .where(condition)
+        .orderBy(order)
+        .limit(limit)
+        .fetch();
   }
 
   /**
@@ -355,6 +440,16 @@ final class RegisterHandler {
     } catch (DateTimeParseException e) {
       return false;
     }
+  }
+
+  private static Direction direction(String v) {
+    if (v == null || v.equals("forward")) {
+      return Direction.FORWARD;
+    }
+    if (v.equals("backward")) {
+      return Direction.BACKWARD;
+    }
+    throw badRequest("direction");
   }
 
   private static int limit(String v) {
