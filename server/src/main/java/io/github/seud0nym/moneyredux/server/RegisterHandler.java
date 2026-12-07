@@ -88,12 +88,21 @@ final class RegisterHandler {
     String to = date(ctx, "to");
     Key cursor = decodeCursor(ctx.queryParam("cursor"));
     int limit = limit(ctx.queryParam("limit"));
+    String uid = ctx.pathParam("uid");
 
-    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    // One read transaction: in WAL mode it reads one snapshot, so the start balance and the rows
+    // agree even if another request commits in between. Each page still reads afresh.
+    ctx.json(
+        ctx.appData(ServerApp.DSL)
+            .transactionResult(tx -> read(tx.dsl(), uid, from, to, cursor, limit)));
+  }
+
+  private static RegisterPage read(
+      DSLContext dsl, String uid, String from, String to, Key cursor, int limit) {
     Record account =
         dsl.select(ACCOUNT.ID, ACCOUNT.UID, ACCOUNT.CURRENCY_CODE)
             .from(ACCOUNT)
-            .where(ACCOUNT.UID.eq(ctx.pathParam("uid")))
+            .where(ACCOUNT.UID.eq(uid))
             .fetchOne();
     if (account == null) {
       throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
@@ -198,9 +207,8 @@ final class RegisterHandler {
       Record last = txns.get(txns.size() - 1);
       next = encodeCursor(new Key(last.get(TXN.POSTED_ON), last.get(TXN.ID)));
     }
-    ctx.json(
-        new RegisterPage(
-            account.get(ACCOUNT.UID), account.get(ACCOUNT.CURRENCY_CODE), start, rows, next));
+    return new RegisterPage(
+        account.get(ACCOUNT.UID), account.get(ACCOUNT.CURRENCY_CODE), start, rows, next);
   }
 
   /**
