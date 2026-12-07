@@ -2,7 +2,8 @@ import { MantineProvider, createTheme } from '@mantine/core'
 import '@mantine/core/styles.css'
 import { Route, Routes } from 'react-router-dom'
 import { Shell } from './Shell'
-import { AboutPage, HomePage, NotFoundPage } from './pages'
+import { AccountsPage } from '../accounts/AccountsPage'
+import { AboutPage, NotFoundPage } from './pages'
 
 // The brand's stamp red (docs/brand/README.md) is the primary colour.
 const theme = createTheme({
@@ -28,7 +29,7 @@ export function App() {
     <MantineProvider theme={theme} defaultColorScheme="auto">
       <Routes>
         <Route element={<Shell />}>
-          <Route index element={<HomePage />} />
+          <Route index element={<AccountsPage />} />
           <Route path="about" element={<AboutPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
