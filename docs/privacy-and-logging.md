@@ -21,6 +21,14 @@ Payee names, memos, categories or account names, amounts, balances, dates beyond
 paths (the Money file name contains personal names), passwords, raw exception messages, SQL with bound values, raw
 rows, and hashes of data values (amounts and dates are low-entropy, so such hashes can be reversed).
 
+## Sensitive columns
+
+These app database columns are never logged, never in an error parameter, an index, a view or a query predicate, and
+never exported in clear (`docs/schema-design.md`, D11):
+
+- `account.account_number_secret`: the full account number (opt-in), as an envelope.
+- `account.account_number_last4`: shown in the UI and used for download matching, but never logged.
+
 ## Mechanism
 
 1. **Typed event API only, from `common/`.** `common/` (package `io.github.seud0nym.moneyredux.common.log`) is the only

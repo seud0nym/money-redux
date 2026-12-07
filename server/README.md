@@ -48,9 +48,22 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
 
 - Every connection, Flyway's too, comes from `ConnectionFactory`, the only class that uses `org.sqlite`: WAL,
   `foreign_keys = ON`, a 5 s busy timeout. File encryption (D12) later changes that class alone.
-- Migrations are `src/main/resources/db/migration/V<n>__<name>.sql`, append-only. `V1__placeholder.sql` stands in
-  until the data-model stream's V1 lands; that issue deletes it.
+- Migrations are `src/main/resources/db/migration/V<n>__<name>.sql`, append-only. `V1__core.sql` is the book,
+  accounts, payees, categories, classifications, transactions and statements (`docs/schema-design.md` 3.1 to 3.4).
+  It replaced the foundation's placeholder V1, so books made before it cannot be opened: make them again.
 - jOOQ classes (`...server.db`) are generated at build time into `target/generated-sources/jooq`: the migrations are
-  applied to a scratch file in `target/codegen`, which jOOQ reads. Never committed, never edited.
+  applied to a scratch file in `target/codegen`, which jOOQ reads. Never committed, never edited. Every SQLite
+  `INTEGER` is generated as `Long` (cents and epoch milliseconds overflow `Integer`). jOOQ reads each table's SQL to
+  find its keys, so `CHECK`s use only what its parser knows: no `GLOB` or `printf`, and `COLLATE` straight after the
+  type. Its open-source parser cannot read `CREATE TRIGGER`; the `Cannot parse SQL` lines it logs for triggers at
+  INFO are expected.
+- New rows get their `uid` from `Uid.next()` (UUIDv7). Ordinary inserts and updates leave `created_at_ms` and
+  `updated_at_ms` to the triggers. Sync and restore, which must keep a row's saved times, supply both on insert and
+  `updated_at_ms` on update; the triggers then keep them. `deleted_row` is written only by triggers. Never use
+  `INSERT OR REPLACE` (or `REPLACE`) on a user-data table: SQLite's implicit delete does not fire the delete trigger,
+  so the replaced row would leave no tombstone. Use an upsert (`ON CONFLICT ... DO UPDATE`), which keeps the `uid`.
+- `Seed` loads the starter data a new book gets (`docs/schema-design.md` section 7) from `src/main/resources/seed/`:
+  `currencies`, `accountGroups(locale)` and `categories(locale)`. Localised files are under `seed/<locale>/`, with
+  fallback to the language and then `en`.
 - `mvn verify -pl server -am -Psqlite-crypt` builds and tests on `sqlite-jdbc-crypt`. CI runs it as a separate job
   that may fail without blocking (design question 18).

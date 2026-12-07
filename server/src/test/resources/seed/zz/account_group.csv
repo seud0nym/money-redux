@@ -1,0 +1,4 @@
+name,sort_order,kinds
+CANARY_GROUP_A,10,bank
+
+CANARY_GROUP_B,x,cash

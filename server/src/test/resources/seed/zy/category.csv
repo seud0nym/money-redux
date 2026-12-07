@@ -1,0 +1,3 @@
+path,name,kind,expense_type,is_tax_related,role
+expense/canary_top,CANARY_CAT_TOP,expense,,0,
+expense/canary_missing/child,CANARY_CAT_ORPHAN,expense,,0,

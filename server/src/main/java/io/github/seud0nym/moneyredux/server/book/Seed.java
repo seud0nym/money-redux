@@ -1,0 +1,259 @@
+package io.github.seud0nym.moneyredux.server.book;
+
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_GROUP;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import org.jooq.DSLContext;
+
+/**
+ * The starter data a new book gets (docs/schema-design.md, section 7): currencies, account groups
+ * and categories, read from CSV files under {@code seed/} on the classpath. Migrations hold no
+ * data, so the app loads these when it creates a book. Localised files live under {@code
+ * seed/<locale>/}; a locale falls back to its language and then to {@code en}.
+ *
+ * <p>Each method checks the whole file first, then inserts in one transaction. The files are part
+ * of the build, so a malformed one is a defect: it fails with {@link IllegalStateException} naming
+ * the file and line, and inserts nothing.
+ */
+public final class Seed {
+
+  static final String ROOT = "seed/";
+  static final String DEFAULT_LOCALE = "en";
+
+  /** Account kinds, for checking the account-group file (the CHECK on {@code account.kind}). */
+  static final Set<String> ACCOUNT_KINDS =
+      Set.of("bank", "credit_card", "cash", "asset", "liability", "loan", "investment");
+
+  private Seed() {}
+
+  /** Every currency, none enabled: the book's base currency is enabled when the book is made. */
+  public static int currencies(DSLContext dsl) {
+    String file = ROOT + "currency.csv";
+    record Currency(String code, long minorUnits, long historic) {}
+    List<Currency> rows = new ArrayList<>();
+    for (Row r : read(file, "code,minor_units,is_historic")) {
+      rows.add(
+          new Currency(
+              r.field(0), number(file, r.line(), r.field(1)), flag(file, r.line(), r.field(2))));
+    }
+    return dsl.transactionResult(
+        cfg -> {
+          int n = 0;
+          for (Currency c : rows) {
+            n +=
+                cfg.dsl()
+                    .insertInto(CURRENCY)
+                    .set(CURRENCY.CODE, c.code())
+                    .set(CURRENCY.MINOR_UNITS, c.minorUnits())
+                    .set(CURRENCY.IS_HISTORIC, c.historic())
+                    .set(CURRENCY.IS_ENABLED, 0L)
+                    .execute();
+          }
+          return n;
+        });
+  }
+
+  /**
+   * The account groups for a locale. The file's {@code kinds} column names the account kinds each
+   * group is the default for. The book does not store that mapping (an account with no group is
+   * shown under a heading for its kind), so it is returned for the caller that is making the book
+   * to file its new accounts with.
+   *
+   * @return each account kind the file names, mapped to the id of its default group
+   */
+  public static Map<String, Long> accountGroups(DSLContext dsl, String locale) {
+    String file = localised(locale, "account_group.csv");
+    record Group(String name, long sortOrder, List<String> kinds) {}
+    List<Group> rows = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (Row r : read(file, "name,sort_order,kinds")) {
+      List<String> kinds = List.of(r.field(2).split(" "));
+      for (String kind : kinds) {
+        if (!ACCOUNT_KINDS.contains(kind) || !seen.add(kind)) {
+          throw malformed(file, r.line(), "unknown or repeated account kind");
+        }
+      }
+      rows.add(new Group(r.field(0), number(file, r.line(), r.field(1)), kinds));
+    }
+    return dsl.transactionResult(
+        cfg -> {
+          Map<String, Long> byKind = new HashMap<>();
+          for (Group g : rows) {
+            long id =
+                cfg.dsl()
+                    .insertInto(ACCOUNT_GROUP)
+                    .set(ACCOUNT_GROUP.UID, Uid.next())
+                    .set(ACCOUNT_GROUP.NAME, g.name())
+                    .set(ACCOUNT_GROUP.SORT_ORDER, g.sortOrder())
+                    .returningResult(ACCOUNT_GROUP.ID)
+                    .fetchOne()
+                    .value1();
+            for (String kind : g.kinds()) {
+              byKind.put(kind, id);
+            }
+          }
+          return Map.copyOf(byKind);
+        });
+  }
+
+  /**
+   * The starter categories for a locale. Each row's {@code path} is its kind followed by stable
+   * keys ({@code expense/food/groceries}); a parent must come before its children.
+   */
+  public static int categories(DSLContext dsl, String locale) {
+    String file = localised(locale, "category.csv");
+    record Category(
+        String path,
+        String parentPath,
+        long depth,
+        String name,
+        String kind,
+        String expenseType,
+        long taxRelated,
+        String role) {}
+    List<Category> rows = new ArrayList<>();
+    Set<String> paths = new HashSet<>();
+    for (Row r : read(file, "path,name,kind,expense_type,is_tax_related,role")) {
+      String path = r.field(0);
+      String[] parts = path.split("/", -1);
+      if (parts.length < 2 || parts.length > 4 || !parts[0].equals(r.field(2))) {
+        throw malformed(file, r.line(), "path must be <kind>/<key>, up to three keys");
+      }
+      String parentPath = parts.length == 2 ? null : path.substring(0, path.lastIndexOf('/'));
+      if (parentPath != null && !paths.contains(parentPath)) {
+        throw malformed(file, r.line(), "parent must come first");
+      }
+      if (!paths.add(path)) {
+        throw malformed(file, r.line(), "duplicate path");
+      }
+      rows.add(
+          new Category(
+              path,
+              parentPath,
+              parts.length - 2,
+              r.field(1),
+              r.field(2),
+              blankToNull(r.field(3)),
+              flag(file, r.line(), r.field(4)),
+              blankToNull(r.field(5))));
+    }
+    return dsl.transactionResult(
+        cfg -> {
+          Map<String, Long> ids = new HashMap<>();
+          for (Category c : rows) {
+            Long parentId = c.parentPath() == null ? null : ids.get(c.parentPath());
+            long id =
+                cfg.dsl()
+                    .insertInto(CATEGORY)
+                    .set(CATEGORY.UID, Uid.next())
+                    .set(CATEGORY.PARENT_ID, parentId)
+                    .set(CATEGORY.DEPTH, c.depth())
+                    .set(CATEGORY.KIND, c.kind())
+                    .set(CATEGORY.NAME, c.name())
+                    .set(CATEGORY.EXPENSE_TYPE, c.expenseType())
+                    .set(CATEGORY.IS_TAX_RELATED, c.taxRelated())
+                    .set(CATEGORY.ROLE, c.role())
+                    .returningResult(CATEGORY.ID)
+                    .fetchOne()
+                    .value1();
+            ids.put(c.path(), id);
+          }
+          return ids.size();
+        });
+  }
+
+  /** The resource for a localised file: the locale, then its language, then {@code en}. */
+  static String localised(String locale, String name) {
+    String tag = locale == null ? "" : locale.trim();
+    List<String> candidates = new ArrayList<>();
+    if (!tag.isEmpty()) {
+      candidates.add(tag);
+      int dash = tag.indexOf('-');
+      if (dash > 0) {
+        candidates.add(tag.substring(0, dash));
+      }
+    }
+    candidates.add(DEFAULT_LOCALE);
+    for (String c : candidates) {
+      // Locale tags are letters, digits and dashes; anything else would be a path, not a tag.
+      if (c.matches("[A-Za-z0-9-]+")) {
+        String resource = ROOT + c.toLowerCase(Locale.ROOT) + "/" + name;
+        if (Seed.class.getClassLoader().getResource(resource) != null) {
+          return resource;
+        }
+      }
+    }
+    throw new IllegalStateException("seed file missing: " + ROOT + DEFAULT_LOCALE + "/" + name);
+  }
+
+  /** A data row of a seed file, with its physical line number for error messages. */
+  record Row(int line, String[] fields) {
+    String field(int i) {
+      return fields[i];
+    }
+  }
+
+  /** The data rows of a CSV file with a fixed header. Fields hold no commas or quotes. */
+  static List<Row> read(String resource, String header) {
+    String text;
+    try (InputStream in = Seed.class.getClassLoader().getResourceAsStream(resource)) {
+      if (in == null) {
+        throw new IllegalStateException("seed file missing: " + resource);
+      }
+      text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      throw new IllegalStateException("seed file unreadable: " + resource);
+    }
+    String[] lines = text.split("\r?\n");
+    if (lines.length == 0 || !lines[0].equals(header)) {
+      throw malformed(resource, 1, "header must be " + header);
+    }
+    int columns = header.split(",").length;
+    List<Row> rows = new ArrayList<>();
+    for (int i = 1; i < lines.length; i++) {
+      if (lines[i].isBlank()) {
+        continue;
+      }
+      String[] fields = lines[i].split(",", -1);
+      if (fields.length != columns || lines[i].indexOf('"') >= 0 || fields[0].isBlank()) {
+        throw malformed(resource, i + 1, "expected " + columns + " plain fields");
+      }
+      rows.add(new Row(i + 1, fields));
+    }
+    return rows;
+  }
+
+  private static long number(String resource, int line, String s) {
+    if (!s.matches("-?[0-9]{1,18}")) {
+      throw malformed(resource, line, "expected a whole number");
+    }
+    return Long.parseLong(s);
+  }
+
+  private static long flag(String resource, int line, String s) {
+    return switch (s) {
+      case "0" -> 0L;
+      case "1" -> 1L;
+      default -> throw malformed(resource, line, "flag must be 0 or 1");
+    };
+  }
+
+  private static String blankToNull(String s) {
+    return s.isEmpty() ? null : s;
+  }
+
+  private static IllegalStateException malformed(String resource, int line, String why) {
+    return new IllegalStateException("seed file " + resource + " line " + line + ": " + why);
+  }
+}
