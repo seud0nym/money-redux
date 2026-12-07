@@ -35,6 +35,7 @@ class AccountsApiTest {
 
   @TempDir Path tmp;
 
+  private final ByteArrayOutputStream logBuffer = new ByteArrayOutputStream();
   private final HttpClient http = HttpClient.newHttpClient();
   private final ObjectMapper json = new ObjectMapper();
   private Book book;
@@ -44,8 +45,7 @@ class AccountsApiTest {
 
   @BeforeEach
   void start() throws Exception {
-    Log log =
-        Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+    Log log = Log.consoleOnly(new PrintStream(logBuffer, true, StandardCharsets.UTF_8));
     book = Book.create(tmp.resolve("x.db"), log);
     conn = book.connection();
     tracker = WindowTracker.counting();
@@ -134,6 +134,13 @@ class AccountsApiTest {
             HttpResponse.BodyHandlers.ofString());
     assertEquals(expectedStatus, r.statusCode());
     assertFalse(r.body().contains(SECRET_CANARY));
+    String logged = logBuffer.toString(StandardCharsets.UTF_8);
+    for (String canary :
+        new String[] {
+          SECRET_CANARY, "CANARY_CARD", "CANARY_NOTE", "CANARY_BANK", "CANARY_CHEQUE", "CANARY_OLD"
+        }) {
+      assertFalse(logged.contains(canary), "log must not contain " + canary);
+    }
     return json.readTree(r.body());
   }
 
