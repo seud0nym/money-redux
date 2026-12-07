@@ -1,5 +1,5 @@
 """Schema tests for schema/0005_budgets.sql (applied on top of 0001 to 0004).
-Run from the repo root:  python3 -I schema/tests/test_schema_0005.py
+Run from the repo root:  python3 -I importer/mny/schema/tests/test_schema_0005.py
 
 All data here is synthetic.
 """

@@ -1,5 +1,5 @@
 """Schema tests for schema/0004_loans.sql (applied on top of 0001 to 0003).
-Run from the repo root:  python3 -I schema/tests/test_schema_0004.py
+Run from the repo root:  python3 -I importer/mny/schema/tests/test_schema_0004.py
 
 All data here is synthetic.
 """
