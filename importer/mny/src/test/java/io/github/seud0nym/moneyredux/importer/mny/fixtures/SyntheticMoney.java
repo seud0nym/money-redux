@@ -65,7 +65,8 @@ public final class SyntheticMoney {
           "9a9a",
           "8b8b",
           "5ec7",
-          "f1a7");
+          "f1a7",
+          "86420");
 
   public static final int BULK_TRN_ROWS = 2_345;
   public static final int SPECIAL_TRN_ROWS = 25;
@@ -188,7 +189,7 @@ public final class SyntheticMoney {
           -1,
           -1,
           false,
-          new BigDecimal("-1500.0000"),
+          new BigDecimal("-86420.0000"), // canary limit "86420"
           null); // dup name, no date, card limit stored negative
       acct.addRow(
           3, null, null, null, false, 5, null, 4, null, false, null, null); // no name, no txns

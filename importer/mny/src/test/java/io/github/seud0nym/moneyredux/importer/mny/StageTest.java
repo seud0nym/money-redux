@@ -260,7 +260,7 @@ class StageTest {
     assertEquals(
         List.of(
             row(1, 1, 1, null, null, SyntheticMoney.MEMO + "_ACCT"),
-            row(2, null, 0, 150000, -150000, null),
+            row(2, null, 0, 8642000, -8642000, null),
             row(3, null, 0, null, null, null),
             row(4, null, 0, null, 25000, null), // dangling institution 99; limit on a cash account
             row(6, null, 0, null, null, null),

@@ -1,7 +1,9 @@
 -- 0006_institutions.sql  --  applied after 0005
 --
--- Financial institutions ("held at") and the account details the app keeps. Columns found by structure and verified
--- on the synthetic sample (2026-12-07; see docs/money-notes.md). Account numbers are not staged here.
+-- Financial institutions ("held at") and the account details the app keeps. Columns found by structure on the synthetic
+-- sample (2026-12-07; see docs/money-notes.md): the institution of each account, its name and a card's limit (stored
+-- negative) are verified against the sample's report; the favourite flag, comments and FI.fHidden are unverified.
+-- Account numbers are not staged here.
 
 -- One row per FI row, used by an account or not.
 CREATE TABLE institution (

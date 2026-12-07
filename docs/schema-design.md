@@ -391,7 +391,7 @@ Financial institutions ("held at").
 | std | | | |
 | `name` | TEXT UNIQUE NOCASE | no | |
 | `website`, `phone`, `contact_name`, `notes` | TEXT | yes | |
-| `mny_id` | INTEGER UNIQUE | yes | Money `FI` handle (needs a staging addition, section 6.3) |
+| `mny_id` | INTEGER UNIQUE | yes | Money `FI` handle (staging `institution.id`) |
 
 Download settings (OFX URL, FID) are added with that feature.
 

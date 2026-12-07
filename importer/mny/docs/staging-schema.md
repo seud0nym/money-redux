@@ -76,7 +76,7 @@ One row per Money account (`ACCT`), open or closed. Money's special key-holder r
 | `src_type` | yes | raw `ACCT.at` |
 | `institution_id` | yes | the institution the account is held at (`ACCT.hfi`; verified on the sample). Null when Money has none; an id that names no institution is dropped and counted |
 | `is_favourite` | no | Money's favourite-account flag (`ACCT.fFavorite`; found on the sample, not yet checked against Money's favourites list) |
-| `credit_limit_cents` | yes | a credit card's limit, unsigned (`ACCT.amtLimit` negated: Money stores it negative; verified on the sample's cards). Null on other kinds, and on a card with no limit or a positive `amtLimit` (counted) |
+| `credit_limit_cents` | yes | a credit card's limit, unsigned (`ACCT.amtLimit` negated: Money stores it negative; verified on the sample's cards). 0 when Money stores 0. Null on other kinds, and on a card whose `amtLimit` is null or positive (counted) |
 | `src_limit_cents` | yes | raw `ACCT.amtLimit` in cents, as Money stores it, on every kind. On other kinds its meaning is not known: the sample's report shows it unchanged as the "Limit" of bank and liability accounts. A non-zero value on a non-card account is counted |
 | `notes` | yes | the account's comment (`ACCT.mComment`), as stored (unverified: empty on every sample account) |
 
