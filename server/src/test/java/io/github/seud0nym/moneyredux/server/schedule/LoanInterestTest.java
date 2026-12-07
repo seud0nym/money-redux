@@ -20,6 +20,13 @@ class LoanInterestTest {
   }
 
   @Test
+  void interestBeyondTheLongRangeIsCappedAtTheLargestLong() {
+    assertEquals(
+        Long.MAX_VALUE,
+        LoanInterest.periodInterest(10_000_000L, SIX_PERCENT, Frequency.MONTHLY, Long.MAX_VALUE));
+  }
+
+  @Test
   void everyNMonthsScalesByN() {
     assertEquals(
         150_000L, LoanInterest.periodInterest(10_000_000L, SIX_PERCENT, Frequency.MONTHLY, 3));

@@ -19,10 +19,12 @@ import java.util.TreeMap;
  * interest worked out for each payment (docs/schema-design.md, D6). Pure: the caller loads the rows
  * and gives the booked loan balances. All arithmetic is exact.
  *
- * <p>Loan balance policy: a payment due on day D uses the loan account's booked balance before D
- * plus every projected movement into the loan before D, from any schedule, taken in due-date order.
- * Movements on D itself are not counted, as entering reads the booked balance before D: a preview
- * and the entry that follows it give the same split.
+ * <p>Loan balance policy: in a projection, a payment due on day D uses the loan account's booked
+ * balance before D plus every projected movement into the loan before D, from any schedule, taken
+ * in due-date order. Movements on D itself are not counted. Entering a payment uses the booked
+ * balance before D alone: a movement that is only projected has not happened, and may yet be
+ * skipped. So the entry gives the split the preview showed unless an earlier movement into the loan
+ * is still to be entered.
  */
 public final class Occurrences {
 
@@ -224,11 +226,12 @@ public final class Occurrences {
   }
 
   /**
-   * Enters or skips the first occurrence of {@code plans.get(index)}: see {@link Advance}. The
-   * occurrence's split is the one {@link #project} shows for it, from the same plans.
+   * Enters or skips the plan's first occurrence: see {@link Advance}. Only this plan is read.
+   *
+   * @param booked the booked loan balances, to split a computed loan payment as it is entered; null
+   *     to skip, which writes nothing and so needs no split
    */
-  public static Advance advance(List<Plan> plans, int index, BookedBalance booked) {
-    Plan p = plans.get(index);
+  public static Advance advance(Plan p, BookedBalance booked) {
     Iterator<LocalDate> dates = ruleDates(p);
     long passed = 0;
     Work first = null;
@@ -236,26 +239,27 @@ public final class Occurrences {
       LocalDate on = dates.next();
       if (first == null) {
         passed++;
-        first = at(p, index, on);
+        first = at(p, 0, on);
         continue;
       }
       if (isSkipped(p, on)) {
         passed++;
         continue;
       }
-      return new Advance(split(plans, index, first, booked), on, passed);
+      return new Advance(entered(p, first, booked), on, passed);
     }
-    return new Advance(first == null ? null : split(plans, index, first, booked), null, passed);
+    return new Advance(first == null ? null : entered(p, first, booked), null, passed);
   }
 
-  /** The first occurrence with its split, as projected up to its due date. */
-  private static Occurrence split(List<Plan> plans, int index, Work first, BookedBalance booked) {
-    for (Occurrence o : project(plans, first.due, booked).get(index)) {
-      if (o.occurrenceOn().equals(first.on)) {
-        return o;
-      }
+  /**
+   * The first occurrence as it is entered: a computed loan payment is split from the booked balance
+   * before its due date, without projected movements.
+   */
+  private static Occurrence entered(Plan p, Work first, BookedBalance booked) {
+    if (booked != null && isComputed(p)) {
+      splitPayment(p, first, booked.before(p.loan().accountId(), first.due));
     }
-    throw new IllegalStateException("first occurrence missing from its projection");
+    return first.done();
   }
 
   // ---- occurrences before loan splits ---------------------------------------------------------

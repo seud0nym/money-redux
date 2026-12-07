@@ -202,20 +202,8 @@ final class BillsHandler {
     if (s.plan().nextDueOn() == null) {
       throw conflict(ErrorCode.BILL_ENDED);
     }
-    // The split is worked out with every active schedule, as the bill list shows it: other
-    // schedules can move money into the same loan before this payment.
-    List<ScheduleStore.Loaded> active = ScheduleStore.active(dsl);
-    int index = -1;
-    for (int i = 0; i < active.size(); i++) {
-      if (active.get(i).id() == s.id()) {
-        index = i;
-      }
-    }
-    if (index < 0) {
-      throw new IllegalStateException("active schedule missing from the active list");
-    }
-    Occurrences.Advance a =
-        Occurrences.advance(ScheduleStore.plans(active), index, ScheduleStore.booked(dsl));
+    // An entered loan payment is split from booked money only; skip needs no split.
+    Occurrences.Advance a = Occurrences.advance(s.plan(), enter ? ScheduleStore.booked(dsl) : null);
     Occurrences.Occurrence o = a.occurrence();
     if (o == null) {
       throw conflict(ErrorCode.BILL_ENDED);

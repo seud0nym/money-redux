@@ -1024,6 +1024,70 @@ class BillsApiTest extends ScheduleApiTestBase {
     assertEquals(-44_750, parts(february)[1]);
   }
 
+  /** A loan payment and a one-off extra transfer of 1,000,000 into the loan on 1 February. */
+  private String[] loanPaymentAndExtra(String a) throws Exception {
+    String s = loanPayment(a, "monthly_rate");
+    long loanAccountId = queryLong("select id from account where name = 'CANARY_LOAN'");
+    String extra = schedule(a, -1_000_000, "once", 1, "2025-02-01", "2025-02-01");
+    exec(
+        "insert into schedule_split(uid, schedule_id, line_no, amount_cents, transfer_account_id,"
+            + " loan_part) values (?, ?, 0, -1000000, ?, 'extra')",
+        io.github.seud0nym.moneyredux.server.book.Uid.next(),
+        id("schedule", extra),
+        loanAccountId);
+    return new String[] {s, extra};
+  }
+
+  private long enteredLine(JsonNode result, int lineNo) throws Exception {
+    return queryLong(
+        "select amount_cents from txn_split where txn_id = ? and line_no = ?",
+        id("txn", result.get("txnUid").asText()),
+        lineNo);
+  }
+
+  @Test
+  void enteringALoanPaymentUsesOnlyBookedMoneyNotAPendingTransfer() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = loanPaymentAndExtra(a)[0];
+    post(enterPath(s), body("2025-01-15", null), 201);
+
+    JsonNode r = post(enterPath(s), body("2025-02-15", null), 201);
+
+    // The extra transfer is still only scheduled: -10,000,000 + 50,000 = -9,950,000 is booked.
+    assertEquals(-50_250, enteredLine(r, 0));
+    assertEquals(-49_750, enteredLine(r, 1));
+  }
+
+  @Test
+  void enteringALoanPaymentCountsAnEarlierTransferOnceItIsEntered() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String[] uids = loanPaymentAndExtra(a);
+    post(enterPath(uids[0]), body("2025-01-15", null), 201);
+    post(enterPath(uids[1]), body("2025-02-01", null), 201);
+
+    JsonNode r = post(enterPath(uids[0]), body("2025-02-15", null), 201);
+
+    // -10,000,000 + 50,000 + 1,000,000 = -8,950,000, as the bill list projected.
+    assertEquals(-55_250, enteredLine(r, 0));
+    assertEquals(-44_750, enteredLine(r, 1));
+  }
+
+  @Test
+  void aLoanPaymentWithAHugeStoredIntervalKeepsItsStoredSplit() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = loanPayment(a, "monthly_rate");
+    setSchedule(s, "interval_count", Long.MAX_VALUE);
+
+    // The interest is beyond the long range, more than the payment: the stored lines stay.
+    JsonNode b = bills("").get(0);
+    assertEquals(-100_000, parts(b)[0]);
+    assertEquals(0, parts(b)[1]);
+
+    JsonNode r = post(enterPath(s), body("2025-01-15", null), 201);
+    assertEquals(-100_000, enteredLine(r, 0));
+    assertEquals(0, enteredLine(r, 1));
+  }
+
   @Test
   void transfersThatCannotBeEnteredDoNotMoveTheLoanBalance() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");

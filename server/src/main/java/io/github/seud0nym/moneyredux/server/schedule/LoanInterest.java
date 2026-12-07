@@ -25,7 +25,8 @@ public final class LoanInterest {
    *
    * @param balanceCents the loan balance before the payment; its sign is ignored
    * @param annualRateE6 the annual rate in percent x 1,000,000 (6.5% = 6,500,000)
-   * @return null when the frequency has no rule
+   * @return null when the frequency has no rule; {@link Long#MAX_VALUE} when the interest is larger
+   *     (a huge stored interval), which is more than any payment, so the stored split is kept
    */
   public static Long periodInterest(
       long balanceCents, long annualRateE6, Frequency frequency, long intervalCount) {
@@ -68,6 +69,7 @@ public final class LoanInterest {
             .multiply(numerator);
     BigInteger d = BigInteger.valueOf(denominator);
     // Half-up for a value >= 0: floor((2p + d) / 2d).
-    return product.shiftLeft(1).add(d).divide(d.shiftLeft(1)).longValueExact();
+    BigInteger interest = product.shiftLeft(1).add(d).divide(d.shiftLeft(1));
+    return interest.min(BigInteger.valueOf(Long.MAX_VALUE)).longValueExact();
   }
 }
