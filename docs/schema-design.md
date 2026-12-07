@@ -48,6 +48,7 @@ How V1 (`V1__core.sql`, issue #22) implements these:
 - `deleted_row.row_key` is the `uid`; for `currency` the code; for `user_setting` `["<user uid>"]`; for the
   classification link tables `["<txn or split uid>","<classification uid>"]`. A link row deleted by `CASCADE` with its
   parent leaves no tombstone of its own: the parent's covers it (its `uid` is already gone when the child's trigger runs).
+  `INSERT OR REPLACE` is never used on these tables: its implicit delete does not fire the delete trigger.
 - A foreign key may not name a table a later migration makes: SQLite refuses every write to the child table until it
   exists. So `account.loyalty_program_id`, `txn.schedule_id`, `txn.schedule_occurrence_on` and
   `txn_split.investment_txn_id` are added by V2 and V3 with `ALTER TABLE ADD COLUMN`, each with its `REFERENCES` and
@@ -504,7 +505,8 @@ Up to three levels. Income or expense is a column, not a top-level row (D4).
 Unique `(parent_id, name)`, with a partial unique index on `(kind, name) WHERE parent_id IS NULL`: Money keeps
 income and expense under separate roots, so a top-level name may be in both. Index: `(parent_id)`. Triggers refuse a
 row whose depth or kind does not follow its parent, and carry a change of depth or kind down to the descendants
-(clearing `expense_type` when they become income); a move deeper is refused if a descendant would pass depth 2. `CHECK (parent_id != id)`.
+(clearing `expense_type` when they become income); a move deeper is refused if a descendant would pass depth 2.
+`CHECK (parent_id != id)`.
 
 #### `classification`
 
@@ -524,7 +526,7 @@ A tagging dimension beside the category (Money's Classification 1 and 2). Any nu
 |---|---|---|---|
 | std | | | |
 | `classification_id` | FK `classification` RESTRICT | no | |
-| `parent_id` | FK `(parent_id, classification_id)` → `classification_value (id, classification_id)` RESTRICT | yes | sub-values (open question 14), in the same classification; a trigger refuses a move under its own descendant (no cycles) |
+| `parent_id` | FK `(parent_id, classification_id)` → `classification_value (id, classification_id)` RESTRICT | yes | sub-values (open question 14), in the same classification; triggers refuse a cycle, on update and on insert |
 | `name` | TEXT NOCASE | no | |
 | `is_hidden` | INTEGER | no | |
 | `mny_id` | INTEGER UNIQUE | yes | `hcat` of the value |

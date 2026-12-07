@@ -58,7 +58,9 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
   INFO are expected.
 - New rows get their `uid` from `Uid.next()` (UUIDv7). Ordinary inserts and updates leave `created_at_ms` and
   `updated_at_ms` to the triggers. Sync and restore, which must keep a row's saved times, supply both on insert and
-  `updated_at_ms` on update; the triggers then keep them. `deleted_row` is written only by triggers.
+  `updated_at_ms` on update; the triggers then keep them. `deleted_row` is written only by triggers. Never use
+  `INSERT OR REPLACE` (or `REPLACE`) on a user-data table: SQLite's implicit delete does not fire the delete trigger,
+  so the replaced row would leave no tombstone. Use an upsert (`ON CONFLICT ... DO UPDATE`), which keeps the `uid`.
 - `Seed` loads the starter data a new book gets (`docs/schema-design.md` section 7) from `src/main/resources/seed/`:
   `currencies`, `accountGroups(locale)` and `categories(locale)`. Localised files are under `seed/<locale>/`, with
   fallback to the language and then `en`.

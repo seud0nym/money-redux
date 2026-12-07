@@ -325,8 +325,20 @@ CREATE UNIQUE INDEX classification_value_top_name ON classification_value (class
   WHERE parent_id IS NULL;
 CREATE INDEX classification_value_parent ON classification_value (parent_id);
 
--- Sub-values form a tree: a value cannot be moved under itself or one of its own descendants. A new row has no
--- descendants, so only a change of parent can make a cycle.
+-- Sub-values form a tree: a value cannot be moved under itself or one of its own descendants. An insert can close a
+-- cycle too, when one statement inserts rows with explicit ids that name each other as parent (foreign keys are
+-- checked only at the end of the statement), so inserts are checked after each row.
+CREATE TRIGGER classification_value_no_cycle_insert AFTER INSERT ON classification_value
+WHEN NEW.parent_id IS NOT NULL AND NEW.id IN (
+  WITH RECURSIVE up (id) AS (
+    SELECT NEW.parent_id
+    UNION
+    SELECT v.parent_id FROM classification_value v JOIN up ON v.id = up.id WHERE v.parent_id IS NOT NULL)
+  SELECT id FROM up)
+BEGIN
+  SELECT RAISE(ABORT, 'classification value cannot be its own ancestor');
+END;
+
 CREATE TRIGGER classification_value_no_cycle BEFORE UPDATE OF parent_id ON classification_value
 WHEN NEW.parent_id IS NOT NULL AND NEW.id IN (
   WITH RECURSIVE up (id) AS (

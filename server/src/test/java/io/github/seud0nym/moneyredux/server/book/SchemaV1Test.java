@@ -680,6 +680,15 @@ class SchemaV1Test extends SchemaV1Support {
     assertRejected("update classification_value set parent_id = ? where id = ?", b, a);
     exec("update classification_value set parent_id = ? where id = ?", e, b);
     assertEquals(e, scalarLong("select parent_id from classification_value where id = ?", b));
+    // One statement inserting two rows that name each other as parent.
+    assertRejected(
+        "insert into classification_value(id, uid, classification_id, parent_id, name, is_hidden)"
+            + " values (9001, ?, ?, 9002, 'CANARY_VAL_X', 0), (9002, ?, ?, 9001, 'CANARY_VAL_Y', 0)",
+        uid(),
+        c,
+        uid(),
+        c);
+    assertEquals(0, count("select count(*) from classification_value where id in (9001, 9002)"));
   }
 
   @Test
