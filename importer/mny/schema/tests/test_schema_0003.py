@@ -1,5 +1,5 @@
 """Schema tests for schema/0003_investments.sql (applied on top of 0001 and 0002).
-Run from the repo root:  python3 -I schema/tests/test_schema_0003.py
+Run from the repo root:  python3 -I importer/mny/schema/tests/test_schema_0003.py
 
 All data here is synthetic.
 """

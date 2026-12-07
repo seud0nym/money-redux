@@ -1,5 +1,5 @@
 """Schema tests for schema/0002_classifications_loyalty.sql (applied on top of 0001).
-Run from the repo root:  python3 -I schema/tests/test_schema_0002.py
+Run from the repo root:  python3 -I importer/mny/schema/tests/test_schema_0002.py
 
 All data here is synthetic.
 """

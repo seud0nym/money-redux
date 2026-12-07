@@ -1,4 +1,4 @@
-"""Schema tests for schema/0001_staging.sql.  Run from the repo root:  python3 -I schema/tests/test_schema.py
+"""Schema tests for schema/0001_staging.sql.  Run from the repo root:  python3 -I importer/mny/schema/tests/test_schema.py
 
 All data here is synthetic. Keep it that way: never paste real payees, memos or amounts into tests.
 """
