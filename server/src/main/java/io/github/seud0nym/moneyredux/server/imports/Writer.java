@@ -27,7 +27,6 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -240,18 +239,18 @@ final class Writer {
       payees.put(p.id(), id);
       add(ImportCount.PAYEE);
     }
-    // Pattern (case folded) to the staged payee it is an alias of. SQLite's NOCASE folds ASCII
-    // only, so any two patterns it calls equal are equal here too.
+    // Pattern, folded as the column's NOCASE folds it (ASCII letters only), to the staged payee it
+    // is an alias of.
     Map<String, Long> owner = new HashMap<>();
     for (Staged.Payee p : s.payees()) {
       if (p.parentId() == null) {
         continue;
       }
-      if (p.name().equalsIgnoreCase(byId.get(p.parentId()).name())) {
+      if (nocase(p.name()).equals(nocase(byId.get(p.parentId()).name()))) {
         add(ImportCount.PAYEE_ALIAS_SAME_AS_NAME);
         continue;
       }
-      Long prior = owner.putIfAbsent(p.name().toLowerCase(Locale.ROOT), p.parentId());
+      Long prior = owner.putIfAbsent(nocase(p.name()), p.parentId());
       if (prior != null) {
         if (prior.equals(p.parentId())) {
           add(ImportCount.PAYEE_ALIAS_REPEATED);
@@ -623,6 +622,7 @@ final class Writer {
 
   private void checkCounts() {
     long stagedTopPayees = s.payees().stream().filter(p -> p.parentId() == null).count();
+    long stagedVariations = s.payees().size() - stagedTopPayees;
     long stagedSlotted = s.classifications().stream().filter(c -> c.slot() != null).count();
     long synthesised = counts.get(ImportCount.TRANSFER_SPLIT_SYNTHESISED);
     var runTxns = TXN.IMPORT_RUN_ID.eq(runId);
@@ -635,7 +635,9 @@ final class Writer {
             & same(PAYEE, stagedTopPayees, db.fetchCount(PAYEE, PAYEE.MNY_ID.isNotNull()))
             & same(
                 PAYEE_ALIAS,
-                counts.get(ImportCount.PAYEE_ALIAS),
+                stagedVariations
+                    - counts.get(ImportCount.PAYEE_ALIAS_SAME_AS_NAME)
+                    - counts.get(ImportCount.PAYEE_ALIAS_REPEATED),
                 db.fetchCount(
                     PAYEE_ALIAS.join(PAYEE).on(PAYEE.ID.eq(PAYEE_ALIAS.PAYEE_ID)),
                     PAYEE.MNY_ID.isNotNull()))
@@ -690,7 +692,11 @@ final class Writer {
     return false;
   }
 
-  /** Every check view of the app schema ({@code v_chk_*}) must return no rows. */
+  /**
+   * Every check view of the app schema ({@code v_chk_*}) must return no rows. The views are found
+   * by name in {@code sqlite_master} rather than listed from the generated classes, deliberately: a
+   * check view added by a later migration is then checked without a change here.
+   */
   private void checkViews() {
     List<String> views =
         db.select(DSL.field(DSL.name("name"), String.class))
@@ -717,6 +723,16 @@ final class Writer {
     if (!ok) {
       throw new ImportException(Reason.CHECK_FAILED);
     }
+  }
+
+  /** SQLite's NOCASE: ASCII letters folded, everything else as is. */
+  private static String nocase(String text) {
+    StringBuilder b = new StringBuilder(text.length());
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      b.append(c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c);
+    }
+    return b.toString();
   }
 
   private ImportException stop(Reason reason, long mnyId) {
