@@ -1,0 +1,512 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_LOT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.LOT_DISPOSAL;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY_PRICE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY_SPLIT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.V_ACCOUNT_BALANCE;
+
+import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.db.tables.Account;
+import io.github.seud0nym.moneyredux.server.db.tables.InvestmentTxn;
+import io.github.seud0nym.moneyredux.server.db.tables.SecurityPrice;
+import io.github.seud0nym.moneyredux.server.db.tables.Txn;
+import io.javalin.http.Context;
+import io.javalin.openapi.HttpMethod;
+import io.javalin.openapi.OpenApi;
+import io.javalin.openapi.OpenApiContent;
+import io.javalin.openapi.OpenApiParam;
+import io.javalin.openapi.OpenApiRequestBody;
+import io.javalin.openapi.OpenApiResponse;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import org.jooq.DSLContext;
+import org.jooq.Record;
+import org.jooq.impl.DSL;
+
+/**
+ * The investments page: {@code GET /api/investments} (holdings, cost, gains and value per
+ * investment account), {@code POST /api/securities/{uid}/prices} (enter a price) and {@code POST
+ * /api/accounts/{uid}/valuations} (record a valuation adjustment, decision D5).
+ *
+ * <p>SQL only reads rows and sums cents; every product of scaled values (quantity x price, cost x
+ * share of a lot) is computed in {@link Holdings} with exact arithmetic.
+ */
+final class InvestmentsHandler {
+
+  static final String LIST_PATH = "/api/investments";
+  static final String PRICES_PATH = "/api/securities/{uid}/prices";
+  static final String VALUATIONS_PATH = "/api/accounts/{uid}/valuations";
+
+  private static final Set<String> PRICE_FIELDS = Set.of("asOf", "priceE10");
+  private static final Set<String> VALUATION_FIELDS = Set.of("postedOn", "valueCents", "memo");
+
+  private InvestmentsHandler() {}
+
+  /** A holding's key: the account and the security. */
+  private record Key(long accountId, long securityId) {}
+
+  private record SecurityInfo(
+      String uid, String name, String symbol, String currency, int minorUnits) {}
+
+  private record Price(String asOf, long priceE10) {}
+
+  @OpenApi(
+      path = LIST_PATH,
+      methods = HttpMethod.GET,
+      operationId = "listInvestments",
+      summary = "Investment accounts with holdings, cost basis, gains and market value",
+      tags = {"Investments"},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = InvestmentList.class)})
+      })
+  static void list(Context ctx) {
+    // One read transaction: in WAL mode it reads one snapshot, so the parts agree.
+    ctx.json(ctx.appData(ServerApp.DSL).transactionResult(tx -> read(tx.dsl())));
+  }
+
+  private static InvestmentList read(DSLContext dsl) {
+    Map<Long, Long> balances =
+        dsl.select(V_ACCOUNT_BALANCE.ACCOUNT_ID, V_ACCOUNT_BALANCE.BALANCE_CENTS)
+            .from(V_ACCOUNT_BALANCE)
+            .fetchMap(V_ACCOUNT_BALANCE.ACCOUNT_ID, V_ACCOUNT_BALANCE.BALANCE_CENTS);
+
+    Map<Long, String> valuedOn =
+        dsl.select(TXN.ACCOUNT_ID, DSL.max(TXN.POSTED_ON))
+            .from(TXN)
+            .where(TXN.KIND.eq("valuation"))
+            .and(TXN.IS_VOID.eq(0L))
+            .groupBy(TXN.ACCOUNT_ID)
+            .fetchMap(r -> r.value1(), r -> r.value2());
+
+    Map<Long, SecurityInfo> securities = new HashMap<>();
+    dsl.select(
+            SECURITY.ID,
+            SECURITY.UID,
+            SECURITY.NAME,
+            SECURITY.SYMBOL,
+            SECURITY.CURRENCY_CODE,
+            CURRENCY.MINOR_UNITS)
+        .from(SECURITY)
+        .join(CURRENCY)
+        .on(CURRENCY.CODE.eq(SECURITY.CURRENCY_CODE))
+        .forEach(
+            r ->
+                securities.put(
+                    r.get(SECURITY.ID),
+                    new SecurityInfo(
+                        r.get(SECURITY.UID),
+                        r.get(SECURITY.NAME),
+                        r.get(SECURITY.SYMBOL),
+                        r.get(SECURITY.CURRENCY_CODE),
+                        Math.toIntExact(r.get(CURRENCY.MINOR_UNITS)))));
+
+    // The latest price of each security: the key (security_id, as_of) is the index.
+    SecurityPrice later = SECURITY_PRICE.as("later");
+    Map<Long, Price> prices = new HashMap<>();
+    dsl.select(SECURITY_PRICE.SECURITY_ID, SECURITY_PRICE.AS_OF, SECURITY_PRICE.PRICE_E10)
+        .from(SECURITY_PRICE)
+        .whereNotExists(
+            DSL.selectOne()
+                .from(later)
+                .where(later.SECURITY_ID.eq(SECURITY_PRICE.SECURITY_ID))
+                .and(later.AS_OF.gt(SECURITY_PRICE.AS_OF)))
+        .forEach(
+            r ->
+                prices.put(
+                    r.get(SECURITY_PRICE.SECURITY_ID),
+                    new Price(r.get(SECURITY_PRICE.AS_OF), r.get(SECURITY_PRICE.PRICE_E10))));
+
+    Map<Long, List<Holdings.Split>> splits = new HashMap<>();
+    dsl.select(
+            SECURITY_SPLIT.SECURITY_ID,
+            SECURITY_SPLIT.EFFECTIVE_ON,
+            SECURITY_SPLIT.NEW_UNITS,
+            SECURITY_SPLIT.OLD_UNITS)
+        .from(SECURITY_SPLIT)
+        .forEach(
+            r ->
+                Holdings.add(
+                    splits,
+                    r.get(SECURITY_SPLIT.SECURITY_ID),
+                    new Holdings.Split(
+                        r.get(SECURITY_SPLIT.EFFECTIVE_ON),
+                        r.get(SECURITY_SPLIT.NEW_UNITS),
+                        r.get(SECURITY_SPLIT.OLD_UNITS))));
+
+    // Each holding's activities and lots; the key set keeps every security the account has an
+    // activity or a lot for, sold-out ones included.
+    Set<Key> keys = new LinkedHashSet<>();
+    Map<Key, List<Holdings.Activity>> activities = new HashMap<>();
+    dsl.select(
+            TXN.ACCOUNT_ID,
+            INVESTMENT_TXN.SECURITY_ID,
+            TXN.POSTED_ON,
+            INVESTMENT_TXN.ACTIVITY,
+            INVESTMENT_TXN.QUANTITY_E8)
+        .from(INVESTMENT_TXN)
+        .join(TXN)
+        .on(TXN.ID.eq(INVESTMENT_TXN.TXN_ID))
+        .where(TXN.IS_VOID.eq(0L))
+        .and(INVESTMENT_TXN.SECURITY_ID.isNotNull())
+        .forEach(
+            r -> {
+              Key key = new Key(r.get(TXN.ACCOUNT_ID), r.get(INVESTMENT_TXN.SECURITY_ID));
+              keys.add(key);
+              Holdings.add(
+                  activities,
+                  key,
+                  new Holdings.Activity(
+                      r.get(TXN.POSTED_ON),
+                      r.get(INVESTMENT_TXN.ACTIVITY),
+                      r.get(INVESTMENT_TXN.QUANTITY_E8)));
+            });
+
+    InvestmentTxn close = INVESTMENT_TXN.as("close");
+    Txn closeTxn = TXN.as("close_txn");
+    Map<Long, List<Holdings.Disposal>> disposals = new HashMap<>();
+    dsl.select(
+            LOT_DISPOSAL.LOT_ID,
+            LOT_DISPOSAL.CLOSED_ON,
+            LOT_DISPOSAL.QUANTITY_E8,
+            close.ACTIVITY,
+            closeTxn.IS_VOID,
+            close.QUANTITY_E8,
+            close.TOTAL_CENTS)
+        .from(LOT_DISPOSAL)
+        .leftJoin(close)
+        .on(close.TXN_ID.eq(LOT_DISPOSAL.CLOSE_TXN_ID))
+        .leftJoin(closeTxn)
+        .on(closeTxn.ID.eq(close.TXN_ID))
+        .orderBy(LOT_DISPOSAL.ID)
+        .forEach(
+            r ->
+                Holdings.add(
+                    disposals,
+                    r.get(LOT_DISPOSAL.LOT_ID),
+                    new Holdings.Disposal(
+                        r.get(LOT_DISPOSAL.CLOSED_ON),
+                        r.get(LOT_DISPOSAL.QUANTITY_E8),
+                        r.get(close.ACTIVITY),
+                        Objects.equals(r.get(closeTxn.IS_VOID), 1L),
+                        r.get(close.QUANTITY_E8),
+                        r.get(close.TOTAL_CENTS))));
+
+    InvestmentTxn open = INVESTMENT_TXN.as("open");
+    Map<Key, List<Holdings.Lot>> lots = new HashMap<>();
+    dsl.select(
+            INVESTMENT_LOT.ID,
+            INVESTMENT_LOT.ACCOUNT_ID,
+            INVESTMENT_LOT.SECURITY_ID,
+            INVESTMENT_LOT.OPENED_ON,
+            INVESTMENT_LOT.QUANTITY_E8,
+            INVESTMENT_LOT.COST_CENTS,
+            open.TOTAL_CENTS)
+        .from(INVESTMENT_LOT)
+        .leftJoin(open)
+        .on(open.TXN_ID.eq(INVESTMENT_LOT.OPEN_TXN_ID))
+        .orderBy(INVESTMENT_LOT.ID)
+        .forEach(
+            r -> {
+              Key key =
+                  new Key(r.get(INVESTMENT_LOT.ACCOUNT_ID), r.get(INVESTMENT_LOT.SECURITY_ID));
+              keys.add(key);
+              Long cost = r.get(INVESTMENT_LOT.COST_CENTS);
+              Holdings.add(
+                  lots,
+                  key,
+                  new Holdings.Lot(
+                      r.get(INVESTMENT_LOT.OPENED_ON),
+                      r.get(INVESTMENT_LOT.QUANTITY_E8),
+                      cost != null ? cost : r.get(open.TOTAL_CENTS),
+                      disposals.getOrDefault(r.get(INVESTMENT_LOT.ID), List.of())));
+            });
+
+    Map<Long, List<Key>> keysByAccount = new HashMap<>();
+    for (Key key : keys) {
+      Holdings.add(keysByAccount, key.accountId(), key);
+    }
+
+    Account linked = ACCOUNT.as("linked");
+    List<InvestmentAccount> accounts = new ArrayList<>();
+    for (Record r :
+        dsl.select(
+                ACCOUNT.ID,
+                ACCOUNT.UID,
+                ACCOUNT.NAME,
+                ACCOUNT.CURRENCY_CODE,
+                ACCOUNT.CLOSED_ON,
+                ACCOUNT.IS_VALUE_ONLY,
+                ACCOUNT.RELATED_ACCOUNT_ID,
+                linked.UID,
+                linked.CURRENCY_CODE)
+            .from(ACCOUNT)
+            .leftJoin(linked)
+            .on(linked.ID.eq(ACCOUNT.RELATED_ACCOUNT_ID))
+            .where(ACCOUNT.KIND.eq("investment"))
+            .orderBy(ACCOUNT.SORT_ORDER, ACCOUNT.NAME, ACCOUNT.ID)
+            .fetch()) {
+      long accountId = r.get(ACCOUNT.ID);
+      String currency = r.get(ACCOUNT.CURRENCY_CODE);
+      List<HoldingItem> holdings = new ArrayList<>();
+      for (Key key : keysByAccount.getOrDefault(accountId, List.of())) {
+        SecurityInfo security = securities.get(key.securityId());
+        Price price = prices.get(key.securityId());
+        Holdings.Figures f =
+            Holdings.figures(
+                activities.getOrDefault(key, List.of()),
+                lots.getOrDefault(key, List.of()),
+                splits.getOrDefault(key.securityId(), List.of()),
+                price == null ? null : price.priceE10(),
+                security.minorUnits());
+        holdings.add(
+            new HoldingItem(
+                security.uid(),
+                security.name(),
+                security.symbol(),
+                security.currency(),
+                f.quantityE8(),
+                price == null ? null : price.priceE10(),
+                price == null ? null : price.asOf(),
+                f.marketValueCents(),
+                f.costBasisCents(),
+                security.currency().equals(currency)
+                    ? Holdings.difference(f.marketValueCents(), f.costBasisCents())
+                    : null,
+                f.realisedGainCents()));
+      }
+      holdings.sort(
+          Comparator.comparing(HoldingItem::securityName, String.CASE_INSENSITIVE_ORDER)
+              .thenComparing(HoldingItem::securityUid));
+      accounts.add(
+          account(
+              r,
+              currency,
+              holdings,
+              balances,
+              valuedOn,
+              r.get(linked.UID),
+              r.get(linked.CURRENCY_CODE)));
+    }
+    return new InvestmentList(accounts);
+  }
+
+  private static InvestmentAccount account(
+      Record r,
+      String currency,
+      List<HoldingItem> holdings,
+      Map<Long, Long> balances,
+      Map<Long, String> valuedOn,
+      String linkedUid,
+      String linkedCurrency) {
+    long accountId = r.get(ACCOUNT.ID);
+    boolean valueOnly = r.get(ACCOUNT.IS_VALUE_ONLY) == 1;
+    long cash = balances.getOrDefault(accountId, 0L);
+
+    List<Long> values = new ArrayList<>();
+    List<Long> costs = new ArrayList<>();
+    List<Long> realised = new ArrayList<>();
+    for (HoldingItem h : holdings) {
+      realised.add(h.realisedGainCents());
+      if (h.quantityE8() != 0) {
+        values.add(h.currency().equals(currency) ? h.marketValueCents() : null);
+        costs.add(h.costBasisCents());
+      }
+    }
+    Long marketValue = Holdings.sum(values);
+    Long costBasis = Holdings.sum(costs);
+
+    LinkedCash linkedCash = null;
+    Long relatedId = r.get(ACCOUNT.RELATED_ACCOUNT_ID);
+    if (relatedId != null) {
+      linkedCash = new LinkedCash(linkedUid, linkedCurrency, balances.getOrDefault(relatedId, 0L));
+    }
+
+    Long value;
+    if (valueOnly) {
+      value = cash;
+    } else if (marketValue == null
+        || (linkedCash != null && !linkedCash.currency().equals(currency))) {
+      value = null;
+    } else {
+      value =
+          Math.addExact(
+              Math.addExact(marketValue, cash), linkedCash == null ? 0 : linkedCash.balanceCents());
+    }
+
+    return new InvestmentAccount(
+        r.get(ACCOUNT.UID),
+        r.get(ACCOUNT.NAME),
+        currency,
+        r.get(ACCOUNT.CLOSED_ON) != null,
+        valueOnly,
+        cash,
+        valueOnly ? valuedOn.get(accountId) : null,
+        linkedCash,
+        holdings,
+        marketValue,
+        costBasis,
+        Holdings.difference(marketValue, costBasis),
+        Holdings.sum(realised),
+        value);
+  }
+
+  @OpenApi(
+      path = PRICES_PATH,
+      methods = HttpMethod.POST,
+      operationId = "putSecurityPrice",
+      summary = "Enter a security's price for a day, replacing any price held for that day",
+      tags = {"Investments"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = PriceInput.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = SecurityPriceItem.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void putPrice(Context ctx) {
+    JsonBody body = JsonBody.read(ctx, PRICE_FIELDS);
+    String asOf = body.requiredDate("asOf");
+    long priceE10 = body.requiredLong("priceE10");
+    if (priceE10 < 0) {
+      throw JsonBody.badRequest("priceE10");
+    }
+    String uid = ctx.pathParam("uid");
+    ctx.json(
+        ctx.appData(ServerApp.DSL)
+            .transactionResult(
+                tx -> {
+                  DSLContext dsl = tx.dsl();
+                  Long securityId =
+                      dsl.select(SECURITY.ID)
+                          .from(SECURITY)
+                          .where(SECURITY.UID.eq(uid))
+                          .fetchOne(SECURITY.ID);
+                  if (securityId == null) {
+                    throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+                  }
+                  dsl.insertInto(SECURITY_PRICE)
+                      .set(SECURITY_PRICE.SECURITY_ID, securityId)
+                      .set(SECURITY_PRICE.AS_OF, asOf)
+                      .set(SECURITY_PRICE.PRICE_E10, priceE10)
+                      .set(SECURITY_PRICE.SOURCE, "manual")
+                      .onConflict(SECURITY_PRICE.SECURITY_ID, SECURITY_PRICE.AS_OF)
+                      .doUpdate()
+                      .set(SECURITY_PRICE.PRICE_E10, priceE10)
+                      .set(SECURITY_PRICE.SOURCE, "manual")
+                      .execute();
+                  return new SecurityPriceItem(uid, asOf, priceE10, "manual");
+                }));
+  }
+
+  @OpenApi(
+      path = VALUATIONS_PATH,
+      methods = HttpMethod.POST,
+      operationId = "createValuation",
+      summary =
+          "Record a value-only account's value on a day, as a valuation adjustment for the"
+              + " difference",
+      tags = {"Investments"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = ValuationInput.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "201",
+            content = {@OpenApiContent(from = ValuationItem.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void createValuation(Context ctx) {
+    JsonBody body = JsonBody.read(ctx, VALUATION_FIELDS);
+    String postedOn = body.requiredDate("postedOn");
+    long valueCents = body.requiredLong("valueCents");
+    String memo = body.optionalString("memo");
+    String uid = ctx.pathParam("uid");
+    ValuationItem created =
+        ctx.appData(ServerApp.DSL)
+            .transactionResult(
+                tx -> {
+                  DSLContext dsl = tx.dsl();
+                  Record account =
+                      dsl.select(ACCOUNT.ID, ACCOUNT.IS_VALUE_ONLY)
+                          .from(ACCOUNT)
+                          .where(ACCOUNT.UID.eq(uid))
+                          .fetchOne();
+                  if (account == null) {
+                    throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+                  }
+                  if (account.get(ACCOUNT.IS_VALUE_ONLY) != 1) {
+                    throw new ApiException(409, ErrorCode.NOT_VALUE_ONLY, Map.of());
+                  }
+                  long accountId = account.get(ACCOUNT.ID);
+                  long balance =
+                      dsl.select(DSL.coalesce(DSL.sum(TXN.AMOUNT_CENTS).coerce(Long.class), 0L))
+                          .from(TXN)
+                          .where(TXN.ACCOUNT_ID.eq(accountId))
+                          .and(TXN.IS_VOID.eq(0L))
+                          .and(TXN.POSTED_ON.le(postedOn))
+                          .fetchSingle()
+                          .value1();
+                  long amount = Math.subtractExact(valueCents, balance);
+                  String txnUid = Uid.next();
+                  long txnId =
+                      dsl.insertInto(TXN)
+                          .set(TXN.UID, txnUid)
+                          .set(TXN.ACCOUNT_ID, accountId)
+                          .set(TXN.POSTED_ON, postedOn)
+                          .set(TXN.KIND, "valuation")
+                          .set(TXN.MEMO, memo)
+                          .set(TXN.AMOUNT_CENTS, amount)
+                          .returning(TXN.ID)
+                          .fetchSingle()
+                          .get(TXN.ID);
+                  dsl.insertInto(TXN_SPLIT)
+                      .set(TXN_SPLIT.UID, Uid.next())
+                      .set(TXN_SPLIT.TXN_ID, txnId)
+                      .set(TXN_SPLIT.LINE_NO, 0L)
+                      .set(TXN_SPLIT.AMOUNT_CENTS, amount)
+                      .execute();
+                  return new ValuationItem(txnUid, postedOn, amount, valueCents);
+                });
+    ctx.status(201).json(created);
+  }
+}

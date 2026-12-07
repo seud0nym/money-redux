@@ -66,6 +66,25 @@ Every error response is `{"code": "NOT_FOUND", "params": {}}`: a code from `Erro
 English sentence or exception text. Throw `ApiException` from a handler to return one. An unexpected exception is
 logged by class name only and returned as `INTERNAL_ERROR` (500).
 
+## Investments
+
+`GET /api/investments` lists every investment account with its holdings, computed on each request from the
+investment activities, tax lots, stock splits and latest prices (`InvestmentsHandler`, arithmetic in `Holdings`):
+
+- **Quantity**: adds minus removes, shorts netted in, in today's units: a quantity dated before a split's
+  `effective_on` is multiplied by `new_units / old_units`.
+- **Cost basis**: the remaining part of each lot's cost (`cost_cents`, else the opening activity's total). Null when
+  the lots' remaining quantity is not the holding's quantity, a cost is missing, or the holding is short.
+- **Realised gain**: for each disposal closed by a sale, the sale's total pro rata to the quantity, less the lot's
+  cost pro rata. Disposals by transfer or removal give none.
+- **Market value**: quantity x latest price, in the security's currency. An account's value adds its own cash and its
+  linked cash account's balance, as Money shows it. A value-only account (D5) is valued at its balance, which its
+  valuation adjustments set.
+
+Every product of scaled values is exact (`BigInteger`) and rounded half-up once per figure. `POST
+/api/securities/{uid}/prices` enters a price (one per day, `source = 'manual'`); `POST /api/accounts/{uid}/valuations`
+records a value-only account's value on a day as a `valuation` transaction for the difference.
+
 ## Web UI
 
 Files under `/web` on the classpath are served, and any other non-API path returns `/web/index.html` (the

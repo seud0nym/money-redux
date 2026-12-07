@@ -15,5 +15,9 @@ public enum ErrorCode {
   /** Standalone: the server is shutting down and cannot take another window; launch again. */
   SHUTTING_DOWN,
   NOT_FOUND,
+  /** A request body that is not {@code application/json}. */
+  UNSUPPORTED_MEDIA_TYPE,
+  /** A valuation adjustment for an account that is not value-only (decision D5). */
+  NOT_VALUE_ONLY,
   INTERNAL_ERROR
 }
