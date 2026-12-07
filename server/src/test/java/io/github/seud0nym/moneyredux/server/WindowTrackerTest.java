@@ -97,14 +97,27 @@ class WindowTrackerTest {
   }
 
   @Test
-  void expectWindowWhileIdleRestartsTheGrace() throws Exception {
-    WindowTracker t = standalone(Duration.ofMillis(300), LONG);
+  void expectWindowWhileIdleGivesTheComingWindowTheFirstConnectAllowance() throws Exception {
+    WindowTracker t = standalone(Duration.ofMillis(300), Duration.ofMillis(900));
     t.opened();
     t.closed();
     sleep(150);
     t.expectWindow();
-    sleep(200); // 350 ms after the close: the original grace is over, the restarted one is not
+    sleep(450); // 600 ms after the close: the grace is long over, the window's allowance is not
     assertEquals(0, idle.get());
+    awaitAtLeast(idle::get, 1);
+  }
+
+  @Test
+  void aWindowAnnouncedWhileAnotherIsOpenKeepsItsAllowanceWhenThatOneCloses() throws Exception {
+    WindowTracker t = standalone(Duration.ofMillis(100), Duration.ofMillis(900));
+    t.opened();
+    t.expectWindow(); // a second launch's code, while the first window is still open
+    t.closed(); // the first window closes before the second connects
+    sleep(400);
+    assertEquals(0, idle.get(), "the announced window lost its allowance to the grace");
+    t.opened();
+    t.closed(); // once it has connected, a close waits the ordinary grace
     awaitAtLeast(idle::get, 1);
   }
 

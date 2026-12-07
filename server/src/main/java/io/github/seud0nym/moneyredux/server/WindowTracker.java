@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 public final class WindowTracker implements AutoCloseable {
 
   private final Duration grace;
+  private final Duration windowAllowance;
   private final Runnable onIdle;
   private final ScheduledExecutorService timer;
 
@@ -21,10 +22,16 @@ public final class WindowTracker implements AutoCloseable {
   private int open;
   private ScheduledFuture<?> pending;
   private long generation;
+
+  /** {@link System#nanoTime()} until which a window announced by expectWindow may still come. */
+  private long expectedUntil;
+
+  private boolean expecting;
   private boolean done;
 
-  private WindowTracker(Duration grace, Runnable onIdle) {
+  private WindowTracker(Duration grace, Duration windowAllowance, Runnable onIdle) {
     this.grace = grace;
+    this.windowAllowance = windowAllowance;
     this.onIdle = onIdle;
     this.timer =
         onIdle == null
@@ -39,7 +46,7 @@ public final class WindowTracker implements AutoCloseable {
 
   /** Server mode: counts windows and never runs an idle action. */
   public static WindowTracker counting() {
-    return new WindowTracker(null, null);
+    return new WindowTracker(null, null, null);
   }
 
   /**
@@ -51,7 +58,7 @@ public final class WindowTracker implements AutoCloseable {
     if (grace == null || firstConnect == null || onIdle == null) {
       throw new IllegalArgumentException("grace, firstConnect and onIdle are required");
     }
-    WindowTracker tracker = new WindowTracker(grace, onIdle);
+    WindowTracker tracker = new WindowTracker(grace, firstConnect, onIdle);
     synchronized (tracker) {
       tracker.arm(firstConnect);
     }
@@ -61,6 +68,8 @@ public final class WindowTracker implements AutoCloseable {
   /** A window connected: cancels any pending idle action. */
   public synchronized void opened() {
     open++;
+    // Whichever window was announced has most likely just arrived.
+    expecting = false;
     cancel();
   }
 
@@ -69,14 +78,18 @@ public final class WindowTracker implements AutoCloseable {
     if (open > 0) {
       open--;
     }
-    if (open == 0) {
-      arm(grace);
+    if (open == 0 && timer != null) {
+      // A window announced by expectWindow but not yet connected keeps its allowance.
+      long left = expecting ? expectedUntil - System.nanoTime() : 0;
+      arm(left > grace.toNanos() ? Duration.ofNanos(left) : grace);
     }
   }
 
   /**
-   * A window is about to open (a launch code was issued): while idle, makes sure at least the grace
-   * period is left. Never shortens a longer wait, such as the first window's allowance.
+   * A window is about to open (a launch code was issued): while idle, makes sure the window has as
+   * long to connect as the first one had ({@code firstConnect}), since a browser that has to start
+   * can be slow, also when the last open window closes before it connects. Never shortens a longer
+   * wait.
    *
    * @return false once the idle action has started (or the tracker is closed): no window can be
    *     waited for any more
@@ -85,9 +98,14 @@ public final class WindowTracker implements AutoCloseable {
     if (done) {
       return false;
     }
+    if (windowAllowance != null) {
+      expecting = true;
+      expectedUntil = System.nanoTime() + windowAllowance.toNanos();
+    }
     if (open == 0
-        && (pending == null || pending.getDelay(TimeUnit.NANOSECONDS) < grace.toNanos())) {
-      arm(grace);
+        && (pending == null
+            || pending.getDelay(TimeUnit.NANOSECONDS) < windowAllowance.toNanos())) {
+      arm(windowAllowance);
     }
     return true;
   }

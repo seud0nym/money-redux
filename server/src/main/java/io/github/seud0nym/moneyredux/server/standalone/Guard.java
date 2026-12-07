@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server.standalone;
 
 import io.github.seud0nym.moneyredux.server.ApiException;
+import io.github.seud0nym.moneyredux.server.ErrorBody;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
 import io.javalin.config.JavalinConfig;
 import io.javalin.http.Context;
@@ -177,7 +178,19 @@ public final class Guard {
       responses = {
         @OpenApiResponse(
             status = "200",
-            content = {@OpenApiContent(from = LaunchCode.class)})
+            content = {@OpenApiContent(from = LaunchCode.class)}),
+        @OpenApiResponse(
+            status = "401",
+            description = "UNAUTHORIZED: no token cookie",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            description = "HOST_NOT_ALLOWED",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "503",
+            description = "SHUTTING_DOWN: launch again to start a fresh server",
+            content = {@OpenApiContent(from = ErrorBody.class)})
       })
   private void issueLaunchCode(Context ctx) {
     ctx.header("Cache-Control", "no-store");
