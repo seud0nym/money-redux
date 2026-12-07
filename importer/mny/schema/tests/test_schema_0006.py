@@ -1,5 +1,5 @@
 """Schema tests for schema/0006_institutions.sql (applied on top of 0001 to 0005).
-Run from the repo root:  python3 -I schema/tests/test_schema_0006.py
+Run from the repo root:  python3 -I importer/mny/schema/tests/test_schema_0006.py
 
 All data here is synthetic.
 """
