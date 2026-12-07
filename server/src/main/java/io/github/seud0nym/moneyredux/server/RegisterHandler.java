@@ -206,10 +206,29 @@ final class RegisterHandler {
   /**
    * The splits of the given transactions, summarised: the count, and for a single split its
    * category and path, or the transaction and account on the other side of a transfer or cash leg.
+   * Counts come from SQL, so a transaction with many splits costs one row; detail is read only for
+   * the transactions with exactly one.
    */
   private static Map<Long, SplitInfo> splits(DSLContext dsl, List<Long> txnIds) {
     Map<Long, SplitInfo> out = new HashMap<>();
     if (txnIds.isEmpty()) {
+      return out;
+    }
+    List<Long> singles = new ArrayList<>();
+    dsl.select(TXN_SPLIT.TXN_ID, DSL.count())
+        .from(TXN_SPLIT)
+        .where(TXN_SPLIT.TXN_ID.in(txnIds))
+        .groupBy(TXN_SPLIT.TXN_ID)
+        .fetch()
+        .forEach(
+            r -> {
+              if (r.value2() == 1) {
+                singles.add(r.value1());
+              } else {
+                out.put(r.value1(), new SplitInfo(r.value2(), null, List.of(), null));
+              }
+            });
+    if (singles.isEmpty()) {
       return out;
     }
     TxnSplit s = TXN_SPLIT.as("s");
@@ -221,8 +240,6 @@ final class RegisterHandler {
     Account otherAccount = ACCOUNT.as("other_account");
     Txn invTxn = TXN.as("inv_txn");
     Account invAccount = ACCOUNT.as("inv_account");
-    Map<Long, Integer> counts = new HashMap<>();
-    Map<Long, Record> firsts = new HashMap<>();
     dsl.select(
             s.TXN_ID,
             s.INVESTMENT_TXN_ID,
@@ -253,42 +270,31 @@ final class RegisterHandler {
         .on(invTxn.ID.eq(s.INVESTMENT_TXN_ID))
         .leftJoin(invAccount)
         .on(invAccount.ID.eq(invTxn.ACCOUNT_ID))
-        .where(s.TXN_ID.in(txnIds))
-        .orderBy(s.TXN_ID, s.LINE_NO)
+        .where(s.TXN_ID.in(singles))
         .fetch()
         .forEach(
             r -> {
-              long txnId = r.get(s.TXN_ID);
-              counts.merge(txnId, 1, Integer::sum);
-              firsts.putIfAbsent(txnId, r);
+              Long txnId = r.get(s.TXN_ID);
+              String categoryUid = r.get(c0.UID);
+              List<String> path =
+                  categoryUid == null
+                      ? List.of()
+                      : Stream.of(r.get(c2.NAME), r.get(c1.NAME), r.get(c0.NAME))
+                          .filter(Objects::nonNull)
+                          .toList();
+              RegisterTransfer to = null;
+              if (r.get(otherTxn.UID) != null) {
+                to =
+                    new RegisterTransfer(
+                        r.get(otherAccount.UID), r.get(otherAccount.NAME), r.get(otherTxn.UID));
+              } else if (r.get(invTxn.UID) != null && !txnId.equals(r.get(s.INVESTMENT_TXN_ID))) {
+                // A cash leg in the investment account's own row is not another side.
+                to =
+                    new RegisterTransfer(
+                        r.get(invAccount.UID), r.get(invAccount.NAME), r.get(invTxn.UID));
+              }
+              out.put(txnId, new SplitInfo(1, categoryUid, path, to));
             });
-    counts.forEach(
-        (txnId, count) -> {
-          if (count != 1) {
-            out.put(txnId, new SplitInfo(count, null, List.of(), null));
-            return;
-          }
-          Record r = firsts.get(txnId);
-          String categoryUid = r.get(c0.UID);
-          List<String> path =
-              categoryUid == null
-                  ? List.of()
-                  : Stream.of(r.get(c2.NAME), r.get(c1.NAME), r.get(c0.NAME))
-                      .filter(Objects::nonNull)
-                      .toList();
-          RegisterTransfer to = null;
-          if (r.get(otherTxn.UID) != null) {
-            to =
-                new RegisterTransfer(
-                    r.get(otherAccount.UID), r.get(otherAccount.NAME), r.get(otherTxn.UID));
-          } else if (r.get(invTxn.UID) != null && !txnId.equals(r.get(s.INVESTMENT_TXN_ID))) {
-            // A cash leg in the investment account's own row is not another side.
-            to =
-                new RegisterTransfer(
-                    r.get(invAccount.UID), r.get(invAccount.NAME), r.get(invTxn.UID));
-          }
-          out.put(txnId, new SplitInfo(1, categoryUid, path, to));
-        });
     return out;
   }
 
