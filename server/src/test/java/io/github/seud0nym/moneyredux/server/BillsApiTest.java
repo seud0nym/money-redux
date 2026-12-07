@@ -781,6 +781,20 @@ class BillsApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void enterRefusesATransferToTheSchedulesOwnAccount() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -500, "monthly", 1, "2025-01-05", "2025-01-05");
+    line(s, 0, -500, null, a, null, null);
+
+    assertError(post(enterPath(s), body("2025-01-05", null), 409), "TRANSFER_SAME_ACCOUNT");
+
+    assertEquals(0, count("txn"));
+    assertEquals(0, count("txn_split"));
+    assertEquals("2025-01-05", nextDue(s));
+    assertEquals(0, doneCount(s));
+  }
+
+  @Test
   void enterOnAnInactiveScheduleOrOneWithNoOccurrenceLeftIsBillEnded() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
     String inactive = schedule(a, -100, "monthly", 1, "2025-01-05", "2025-01-05");
@@ -1071,6 +1085,11 @@ class BillsApiTest extends ScheduleApiTestBase {
     assertEquals("2025-02-15", next.get("occurrenceOn").asText());
     assertEquals(-50_000, parts(next)[0]);
     assertEquals(-50_000, parts(next)[1]);
+
+    // Entered, the second payment also uses the balance before that day.
+    JsonNode r = post(enterPath(s), body("2025-02-15", null), 201);
+    assertEquals(-50_000, enteredLine(r, 0));
+    assertEquals(-50_000, enteredLine(r, 1));
   }
 
   @Test

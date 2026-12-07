@@ -237,7 +237,13 @@ final class BillsHandler {
         throw conflict(ErrorCode.BILL_SPLITS_MISMATCH);
       }
       for (ScheduleStore.LineInfo l : s.lines()) {
-        if (l.transferAccountId() != null && !Objects.equals(l.transferCurrency(), s.currency())) {
+        if (l.transferAccountId() == null) {
+          continue;
+        }
+        if (l.transferAccountId().equals(s.accountId())) {
+          throw conflict(ErrorCode.TRANSFER_SAME_ACCOUNT);
+        }
+        if (!Objects.equals(l.transferCurrency(), s.currency())) {
           throw conflict(ErrorCode.BILL_TRANSFER_CURRENCY);
         }
       }
