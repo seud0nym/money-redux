@@ -144,12 +144,20 @@ class MnyImportSampleTest {
       assertEquals(top.getId(), sub.getParentId());
       assertEquals(4, bk.dsl().fetchCount(TXN_CLASSIFICATION));
 
-      // Sample text never reaches the log.
-      String log = bk.logged();
-      for (String name : new String[] {"Employer", "Boss", "Manager", "Top Level", "Uniqlo"}) {
-        assertFalse(log.contains(name), name);
+      // Sample text never reaches a log or the console: the book's, the extractor's console and
+      // the extractor's log files.
+      StringBuilder all = new StringBuilder(bk.logged());
+      all.append(console.toString(StandardCharsets.UTF_8));
+      try (var files = Files.walk(tmp.resolve("logs"))) {
+        for (Path f : files.filter(Files::isRegularFile).toList()) {
+          all.append(Files.readString(f, StandardCharsets.UTF_8));
+        }
       }
-      assertFalse(log.contains(tmp.toString()));
+      String text = all.toString();
+      for (String name : new String[] {"Employer", "Boss", "Manager", "Top Level", "Uniqlo"}) {
+        assertFalse(text.contains(name), name);
+      }
+      assertFalse(text.contains(tmp.toString()));
     }
   }
 }

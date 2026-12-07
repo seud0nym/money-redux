@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * CT rows to staging classifications, and CAT classification-value rows linked to them. Pure.
@@ -50,6 +51,22 @@ public final class Classifications {
       Long c = r.ctid();
       if (c != null && (c == 1 || c == 2) && taken.add(c)) {
         out.put(r.hct(), c);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Every CT row that is a classification (ctid 1 or 2), whether or not it got the slot: the CAT
+   * rows of a second classification with the same ctid are still classification values, not
+   * categories. It gets no slot, so the app import stops on its values rather than losing them.
+   */
+  public static Set<Long> classificationIds(List<Row> rows) {
+    Set<Long> out = new TreeSet<>();
+    for (Row r : rows) {
+      Long c = r.ctid();
+      if (c != null && (c == 1 || c == 2)) {
+        out.add(r.hct());
       }
     }
     return out;

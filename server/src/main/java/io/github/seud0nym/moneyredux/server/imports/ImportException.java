@@ -19,6 +19,11 @@ public final class ImportException extends RuntimeException implements FailureWr
     NO_BOOK,
     /** The book already has a Money import (re-import is a separate feature). */
     ALREADY_IMPORTED,
+    /**
+     * The book already has accounts, categories, payees, institutions, classifications or
+     * transactions.
+     */
+    BOOK_NOT_EMPTY,
     /** A payee with a parent (Money's name variation) that is not hidden. */
     PAYEE_ALIAS_NOT_HIDDEN,
     /** A name variation of a name variation. */

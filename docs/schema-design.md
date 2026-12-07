@@ -1205,7 +1205,9 @@ by 100 and prices by 10,000, so nothing is lost.
 Staging version 7. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
 "Counted" means the import logs a count by reason, as the extractor does. The core ledger (institutions to
 classifications on transactions) is `server/.../imports/MnyImport`; its counts are the `ImportCount` constants and its
-stops the `ImportException.Reason` constants. It refuses a book that already has a Money import (re-import is #27).
+stops the `ImportException.Reason` constants. It refuses a book that already has a Money import (re-import is #27), and one that already has a ledger
+(accounts, categories, payees, institutions, classifications or transactions): it makes the whole ledger, so it runs
+before any starter categories are seeded (section 7).
 
 ### 6.1 Entity by entity
 

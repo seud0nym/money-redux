@@ -76,6 +76,8 @@ public final class Main {
    * import tests). Returns the exit code.
    */
   public static int run(String[] args, Map<String, String> env, PrintStream console) {
+    // As main does: library log messages can echo values.
+    Log.silenceLibraryLogging();
     return run(args, env, console, Faults.NONE);
   }
 

@@ -105,7 +105,8 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
 ## Money import
 
 `MnyImport.run(book, stagingFile, accountGroups, log)` imports the Money importer's staging file
-(`importer/mny/docs/staging-schema.md`, version 7) into a book that has its `book` row and no earlier Money import:
+(`importer/mny/docs/staging-schema.md`, version 7) into a book that has its `book` row and no ledger yet (no accounts, categories, payees, institutions,
+classifications or transactions, so before any starter categories are seeded):
 the core ledger of `docs/schema-design.md` 6.1, then the 6.2 checks, all in one transaction. It returns the
 `import_run` id and every `ImportCount`; a failure is an `ImportException` with a reason, and the book is unchanged.
 

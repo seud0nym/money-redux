@@ -1017,7 +1017,7 @@ public final class Stager {
           Set<Long> ctIds = new HashSet<>();
           ct.forEach(x -> ctIds.add(x.hct()));
           Categories.Result cs =
-              Categories.transform(cat, ctIds, Classifications.slots(ct).keySet());
+              Categories.transform(cat, ctIds, Classifications.classificationIds(ct));
           Payees.Result p = Payees.transform(pay);
           Set<Long> accountIds = new HashSet<>();
           a.accounts().forEach(x -> accountIds.add(x.id()));

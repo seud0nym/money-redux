@@ -36,27 +36,30 @@ public final class MnyImport {
       Book book, Path staging, Map<String, Long> accountGroups, Log log) {
     long started = System.nanoTime();
     log.event(Code.IMPORT_STARTED).emit();
+    ImportResult result;
     try {
       Staged staged = read(staging);
-      ImportResult result =
+      result =
           book.dsl()
               .transactionResult(cfg -> new Writer(cfg.dsl(), staged, accountGroups, log).run());
-      for (Map.Entry<ImportCount, Long> e : result.counts().entrySet()) {
-        log.event(Code.IMPORT_COUNTED)
-            .with(Field.IMPORT_COUNT, e.getKey())
-            .with(Field.COUNT, e.getValue())
-            .emit();
-      }
-      log.event(Code.IMPORT_DONE)
-          .with(Field.IMPORT_RUN, result.importRunId())
-          .with(Field.MS, (System.nanoTime() - started) / 1_000_000)
-          .emit();
-      return result;
     } catch (ImportException e) {
       throw fail(log, e);
     } catch (RuntimeException e) {
       throw fail(log, new ImportException(Reason.WRITE_FAILED, e));
     }
+    // Committed. A failure to log from here on is not a failed import, so it is not reported as
+    // one (a retry would only meet ALREADY_IMPORTED).
+    for (Map.Entry<ImportCount, Long> e : result.counts().entrySet()) {
+      log.event(Code.IMPORT_COUNTED)
+          .with(Field.IMPORT_COUNT, e.getKey())
+          .with(Field.COUNT, e.getValue())
+          .emit();
+    }
+    log.event(Code.IMPORT_DONE)
+        .with(Field.IMPORT_RUN, result.importRunId())
+        .with(Field.MS, (System.nanoTime() - started) / 1_000_000)
+        .emit();
+    return result;
   }
 
   private static Staged read(Path staging) {

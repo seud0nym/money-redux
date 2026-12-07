@@ -568,6 +568,10 @@ class TransformTest {
             new Classifications.Row(2, "Two", -1L, 2L),
             new Classifications.Row(3, "Two again", -1L, 2L));
     assertEquals(Map.of(1L, 1L, 2L, 2L), Classifications.slots(ct));
+    assertEquals(
+        Set.of(1L, 2L, 3L),
+        Classifications.classificationIds(ct),
+        "a second classification with a taken slot still owns its values");
     var r = Classifications.transform(ct, List.of());
     assertEquals(
         java.util.Arrays.asList(null, 1L, 2L, null),

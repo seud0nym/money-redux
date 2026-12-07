@@ -22,13 +22,18 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.seud0nym.moneyredux.server.book.Seed;
 import io.github.seud0nym.moneyredux.server.db.tables.records.AccountRecord;
 import io.github.seud0nym.moneyredux.server.db.tables.records.TxnRecord;
 import io.github.seud0nym.moneyredux.server.db.tables.records.TxnSplitRecord;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
@@ -52,17 +57,30 @@ class MnyImportTest {
 
   private BookFixture bk;
   private int fixtureCount;
+  private PrintStream savedOut;
+  private PrintStream savedErr;
+  private final ByteArrayOutputStream console = new ByteArrayOutputStream();
 
   @BeforeEach
   void setUp() {
+    // Anything printed to the process console is captured and checked too.
+    savedOut = System.out;
+    savedErr = System.err;
+    PrintStream capture = new PrintStream(console, true, StandardCharsets.UTF_8);
+    System.setOut(capture);
+    System.setErr(capture);
     bk = BookFixture.create(tmp, true);
   }
 
   @AfterEach
   void logIsClean() {
     try {
+      System.setOut(savedOut);
+      System.setErr(savedErr);
+      String printed = console.toString(StandardCharsets.UTF_8).toUpperCase(Locale.ROOT);
+      assertFalse(printed.contains("CANARY"), "no canary text on the console");
       String log = bk.logged();
-      assertFalse(log.contains("CANARY"), "no canary text in the log");
+      assertFalse(log.toUpperCase(Locale.ROOT).contains("CANARY"), "no canary text in the log");
       assertFalse(log.contains(tmp.toString()), "no path in the log");
       // An exception is logged by class name, and the driver's package is org.sqlite.
       assertFalse(log.replace("org.sqlite.", "").contains(".sqlite"), "no file name in the log");
@@ -642,6 +660,30 @@ class MnyImportTest {
             .payee(214, "canary_alias_x", 212L, true));
   }
 
+  @Test
+  void aliasStopsWhenAPayeesOwnNameIsAnAliasOfAnother() {
+    // CANARY_PA's own-name variation adds nothing, but the same text under CANARY_PB conflicts.
+    assertStops(
+        ImportException.Reason.PAYEE_ALIAS_DUPLICATE,
+        valid()
+            .payee(211, "CANARY_PA", null, false)
+            .payee(212, "CANARY_PB", null, false)
+            .payee(213, "canary_pa", 211L, true)
+            .payee(214, "CANARY_PA", 212L, true));
+  }
+
+  @Test
+  void bookWithStarterCategoriesIsRefused() {
+    int seeded = Seed.categories(bk.dsl(), "en");
+    assertTrue(seeded > 0);
+    ImportException e = assertThrows(ImportException.class, () -> run(valid()));
+    assertEquals(ImportException.Reason.BOOK_NOT_EMPTY, e.reason());
+    assertEquals(0, bk.dsl().fetchCount(IMPORT_RUN));
+    assertEquals(seeded, bk.dsl().fetchCount(CATEGORY));
+    assertEquals(0, bk.dsl().fetchCount(ACCOUNT));
+    assertTrue(logged().contains("import_reason=BOOK_NOT_EMPTY"));
+  }
+
   // ---- categories ----
 
   @Test
@@ -926,6 +968,23 @@ class MnyImportTest {
     assertNull(other.getCategoryId());
     assertNull(split(1007, 0).getTransferSplitId());
     assertEquals(1, splits(txn(1008).getId()).size());
+  }
+
+  @Test
+  void reciprocalSplitTransfersMakeOnePairCountedOnce() {
+    ImportResult r =
+        run(
+            valid()
+                .account(102, "CANARY_ACCT_TWO", "bank", "2024-01-01", 0)
+                .txn(1002, 101, "2024-02-01", -100)
+                .split(1002, 0, null, -100, null)
+                .txn(1003, 102, "2024-02-01", 100)
+                .split(1003, 0, null, 100, null)
+                .splitTransfer(1002, 0, 1003)
+                .splitTransfer(1003, 0, 1002));
+    assertEquals(1L, r.counts().get(ImportCount.SPLIT_TRANSFER_PAIR));
+    assertEquals(split(1003, 0).getId(), split(1002, 0).getTransferSplitId());
+    assertEquals(split(1002, 0).getId(), split(1003, 0).getTransferSplitId());
   }
 
   @Test

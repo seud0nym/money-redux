@@ -84,6 +84,16 @@ final class Writer {
     if (db.fetchExists(IMPORT_RUN, IMPORT_RUN.SOURCE.eq("mny"))) {
       throw new ImportException(Reason.ALREADY_IMPORTED);
     }
+    // A Money import makes the whole ledger, so the book must have none yet (no starter
+    // categories either: design section 7). Merging into an existing ledger is not supported.
+    if (db.fetchExists(ACCOUNT)
+        || db.fetchExists(CATEGORY)
+        || db.fetchExists(PAYEE)
+        || db.fetchExists(INSTITUTION)
+        || db.fetchExists(CLASSIFICATION)
+        || db.fetchExists(TXN)) {
+      throw new ImportException(Reason.BOOK_NOT_EMPTY);
+    }
     long startedAt = System.currentTimeMillis();
     runId =
         db.insertInto(IMPORT_RUN)
@@ -246,17 +256,19 @@ final class Writer {
       if (p.parentId() == null) {
         continue;
       }
+      // Ownership first, so a variation under two payees stops the import even where one of
+      // them adds nothing (it is that payee's own name).
+      Long prior = owner.putIfAbsent(nocase(p.name()), p.parentId());
+      if (prior != null && !prior.equals(p.parentId())) {
+        throw stop(Reason.PAYEE_ALIAS_DUPLICATE, p.id());
+      }
       if (nocase(p.name()).equals(nocase(byId.get(p.parentId()).name()))) {
         add(ImportCount.PAYEE_ALIAS_SAME_AS_NAME);
         continue;
       }
-      Long prior = owner.putIfAbsent(nocase(p.name()), p.parentId());
       if (prior != null) {
-        if (prior.equals(p.parentId())) {
-          add(ImportCount.PAYEE_ALIAS_REPEATED);
-          continue;
-        }
-        throw stop(Reason.PAYEE_ALIAS_DUPLICATE, p.id());
+        add(ImportCount.PAYEE_ALIAS_REPEATED);
+        continue;
       }
       db.insertInto(PAYEE_ALIAS)
           .set(PAYEE_ALIAS.UID, Uid.next())
@@ -541,6 +553,7 @@ final class Writer {
       lineByKey.put(new SplitKey(line.txnId(), line.splitNo()), line);
     }
     Map<Long, List<Staged.Split>> byTxn = splitsByTxn();
+    Set<String> linked = new HashSet<>();
     for (Staged.SplitTransfer st : s.splitTransfers()) {
       SplitKey key = new SplitKey(st.txnId(), st.splitNo());
       if (lineByKey.get(key).categoryId() != null) {
@@ -554,8 +567,13 @@ final class Writer {
           || targetLines.get(0).amountCents() != target.amountCents()) {
         throw stop(Reason.SPLIT_TRANSFER_TARGET, target.id());
       }
-      link(splits.get(key), splits.get(new SplitKey(target.id(), targetLines.get(0).splitNo())));
-      add(ImportCount.SPLIT_TRANSFER_PAIR);
+      long a = splits.get(key);
+      long b = splits.get(new SplitKey(target.id(), targetLines.get(0).splitNo()));
+      // Two staged links can name the same pair (each side's line pointing at the other).
+      if (linked.add(Math.min(a, b) + ":" + Math.max(a, b))) {
+        link(a, b);
+        add(ImportCount.SPLIT_TRANSFER_PAIR);
+      }
     }
   }
 
