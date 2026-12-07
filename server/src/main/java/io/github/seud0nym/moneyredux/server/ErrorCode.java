@@ -15,6 +15,16 @@ public enum ErrorCode {
   /** Standalone: the server is shutting down and cannot take another window; launch again. */
   SHUTTING_DOWN,
   NOT_FOUND,
+  /** Bills: the schedule has no occurrence left to enter or skip. */
+  BILL_ENDED,
+  /** Bills: the occurrence named is not the schedule's next one (already entered or skipped). */
+  BILL_NOT_DUE,
+  /** Bills: the schedule has no account to enter the transaction in; it can only be skipped. */
+  BILL_NO_ACCOUNT,
+  /** Bills: the occurrence's split lines do not add up to its amount. */
+  BILL_SPLITS_MISMATCH,
+  /** Bills: a transfer line goes to an account in another currency. */
+  BILL_TRANSFER_CURRENCY,
   /** The change would duplicate something that must be unique, such as a category name. */
   CONFLICT,
   /** A request body that is not {@code application/json}. */

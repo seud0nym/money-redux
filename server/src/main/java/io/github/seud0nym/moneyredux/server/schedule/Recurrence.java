@@ -1,0 +1,133 @@
+package io.github.seud0nym.moneyredux.server.schedule;
+
+import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.time.YearMonth;
+
+/**
+ * One schedule's rule (docs/schema-design.md, D6): a base frequency every {@code intervalCount}
+ * periods, with the day of the month for month-based rules. Pure.
+ *
+ * <p>Month-based rules resolve an anchor day in each target month, so a rule on the 31st gives Jan
+ * 31, Feb 28, Mar 31 and never drifts to the 28th. Day -1 is the last day of the month; a day past
+ * the month's end is its last day.
+ *
+ * @param intervalCount {@code >= 1}: every n days, weeks, months or years; for {@link
+ *     Frequency#SEMI_MONTHLY}, the pair of days every n months
+ * @param monthDay the day for monthly rules, the first day for semi-monthly ones; null: from {@code
+ *     startOn}
+ * @param monthDay2 the second day of a semi-monthly rule; null: 15 days after the first
+ * @param startOn the schedule's first date, the anchor when the days are not given
+ */
+public record Recurrence(
+    Frequency frequency,
+    long intervalCount,
+    Integer monthDay,
+    Integer monthDay2,
+    LocalDate startOn) {
+
+  /** The last day of the month. */
+  public static final int LAST_DAY = -1;
+
+  public Recurrence {
+    if (frequency == null || startOn == null) {
+      throw new IllegalArgumentException("frequency and start are required");
+    }
+    if (intervalCount < 1) {
+      throw new IllegalArgumentException("interval must be at least 1");
+    }
+  }
+
+  /** The last date a book holds: its date checks accept years 0000 to 9999. */
+  public static final LocalDate LAST_DATE = LocalDate.of(9999, 12, 31);
+
+  /**
+   * The rule date after the occurrence {@code on}; null for a schedule that happens once, and when
+   * the next date would be after {@link #LAST_DATE}: there is no further occurrence.
+   */
+  public LocalDate next(LocalDate on) {
+    LocalDate after;
+    try {
+      after = step(on);
+    } catch (DateTimeException | ArithmeticException e) {
+      // Past the last date a LocalDate holds, so past LAST_DATE too.
+      return null;
+    }
+    return after == null || after.isAfter(LAST_DATE) ? null : after;
+  }
+
+  private LocalDate step(LocalDate on) {
+    long n = intervalCount;
+    return switch (frequency) {
+      case ONCE -> null;
+      case DAILY -> on.plusDays(n);
+      case WEEKLY -> on.plusWeeks(n);
+      case MONTHLY -> {
+        int anchor = monthDay != null ? monthDay : startOn.getDayOfMonth();
+        yield day(YearMonth.from(on).plusMonths(n), anchor);
+      }
+      case YEARLY -> {
+        int anchor;
+        if (monthDay != null) {
+          anchor = monthDay;
+        } else if (on.getMonth() == startOn.getMonth()) {
+          // Back to the start's day, so 29 February comes round again in a leap year.
+          anchor = startOn.getDayOfMonth();
+        } else {
+          anchor = on.getDayOfMonth();
+        }
+        yield day(YearMonth.from(on).plusYears(n), anchor);
+      }
+      case SEMI_MONTHLY -> semiMonthly(on, n);
+    };
+  }
+
+  private LocalDate semiMonthly(LocalDate on, long n) {
+    int d1;
+    int d2;
+    if (monthDay == null) {
+      // As the importer derives them from the start (ScheduleRules, Schedules); a stored second
+      // day is kept.
+      int day = startOn.getDayOfMonth();
+      d1 = day <= 15 ? day : day - 15;
+      if (monthDay2 != null) {
+        d2 = monthDay2;
+      } else {
+        d2 = d1 == 15 ? LAST_DAY : d1 + 15;
+      }
+    } else {
+      d1 = monthDay;
+      if (monthDay2 != null) {
+        d2 = monthDay2;
+      } else {
+        d2 = d1 >= 15 || d1 == LAST_DAY ? LAST_DAY : d1 + 15;
+      }
+    }
+    YearMonth month = YearMonth.from(on);
+    LocalDate a = day(month, d1);
+    LocalDate b = day(month, d2);
+    LocalDate early = a.isAfter(b) ? b : a;
+    LocalDate late = a.isAfter(b) ? a : b;
+    if (early.isAfter(on)) {
+      return early;
+    }
+    if (late.isAfter(on)) {
+      return late;
+    }
+    YearMonth later = month.plusMonths(n);
+    LocalDate c = day(later, d1);
+    LocalDate d = day(later, d2);
+    return c.isAfter(d) ? d : c;
+  }
+
+  /** The anchor day in a month: -1, or a day past the month's end, is the last day. */
+  static LocalDate day(YearMonth month, int anchor) {
+    if (anchor == LAST_DAY || anchor > month.lengthOfMonth()) {
+      return month.atEndOfMonth();
+    }
+    if (anchor < 1) {
+      throw new IllegalArgumentException("day of month out of range");
+    }
+    return month.atDay(anchor);
+  }
+}

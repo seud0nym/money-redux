@@ -1,0 +1,383 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.LOAN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.LOAN_RATE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_EXCEPTION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
+
+import io.github.seud0nym.moneyredux.server.db.tables.Account;
+import io.github.seud0nym.moneyredux.server.db.tables.Category;
+import io.github.seud0nym.moneyredux.server.schedule.Frequency;
+import io.github.seud0nym.moneyredux.server.schedule.Occurrences;
+import io.github.seud0nym.moneyredux.server.schedule.Recurrence;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.NavigableMap;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Stream;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.Record;
+import org.jooq.impl.DSL;
+
+/**
+ * Reads schedules with their lines, exceptions and loans, ready for {@link Occurrences}. Shared by
+ * the bills and forecast endpoints.
+ */
+final class ScheduleStore {
+
+  private ScheduleStore() {}
+
+  /**
+   * One split line with what the API shows of it. {@code id} is null for the single uncategorised
+   * line of a schedule with no stored lines.
+   */
+  record LineInfo(
+      Long id,
+      long lineNo,
+      long amountCents,
+      Long categoryId,
+      String categoryUid,
+      List<String> categoryPath,
+      Long transferAccountId,
+      String transferAccountUid,
+      String transferAccountName,
+      String transferCurrency,
+      String loanPart,
+      String memo) {}
+
+  /** A schedule as read, with the plan its occurrences come from. */
+  record Loaded(
+      long id,
+      String uid,
+      boolean active,
+      Long accountId,
+      String accountUid,
+      String accountName,
+      String currency,
+      Long payeeId,
+      String payeeUid,
+      String payeeName,
+      String memo,
+      String number,
+      String amountMethod,
+      String frequency,
+      long intervalCount,
+      boolean autoEnter,
+      List<LineInfo> lines,
+      Occurrences.Plan plan) {}
+
+  /** Every schedule that is active and has a next date, in id order. */
+  static List<Loaded> active(DSLContext dsl) {
+    return read(dsl, SCHEDULE.IS_ACTIVE.eq(1L).and(SCHEDULE.NEXT_DUE_ON.isNotNull()));
+  }
+
+  /** The schedule with this uid, active or not; null when there is none. */
+  static Loaded byUid(DSLContext dsl, String uid) {
+    List<Loaded> found = read(dsl, SCHEDULE.UID.eq(uid));
+    return found.isEmpty() ? null : found.get(0);
+  }
+
+  private static List<Loaded> read(DSLContext dsl, Condition which) {
+    List<? extends Record> heads =
+        dsl.select(
+                SCHEDULE.ID,
+                SCHEDULE.UID,
+                SCHEDULE.IS_ACTIVE,
+                SCHEDULE.ACCOUNT_ID,
+                ACCOUNT.UID,
+                ACCOUNT.NAME,
+                ACCOUNT.CURRENCY_CODE,
+                SCHEDULE.PAYEE_ID,
+                PAYEE.UID,
+                PAYEE.NAME,
+                SCHEDULE.MEMO,
+                SCHEDULE.NUMBER,
+                SCHEDULE.AMOUNT_CENTS,
+                SCHEDULE.AMOUNT_METHOD,
+                SCHEDULE.FREQUENCY,
+                SCHEDULE.INTERVAL_COUNT,
+                SCHEDULE.MONTH_DAY,
+                SCHEDULE.MONTH_DAY_2,
+                SCHEDULE.START_ON,
+                SCHEDULE.NEXT_DUE_ON,
+                SCHEDULE.END_ON,
+                SCHEDULE.MAX_OCCURRENCES,
+                SCHEDULE.OCCURRENCES_DONE,
+                SCHEDULE.AUTO_ENTER)
+            .from(SCHEDULE)
+            .leftJoin(ACCOUNT)
+            .on(ACCOUNT.ID.eq(SCHEDULE.ACCOUNT_ID))
+            .leftJoin(PAYEE)
+            .on(PAYEE.ID.eq(SCHEDULE.PAYEE_ID))
+            .where(which)
+            .orderBy(SCHEDULE.ID)
+            .fetch();
+    if (heads.isEmpty()) {
+      return List.of();
+    }
+    List<Long> ids = heads.stream().map(r -> r.get(SCHEDULE.ID)).toList();
+    Map<Long, List<LineInfo>> lines = lines(dsl, ids);
+    Map<Long, Map<LocalDate, Occurrences.Change>> changes = changes(dsl, ids);
+    Map<Long, Occurrences.Loan> loans = loans(dsl, lines);
+
+    List<Loaded> out = new ArrayList<>(heads.size());
+    for (Record r : heads) {
+      long id = r.get(SCHEDULE.ID);
+      List<LineInfo> stored = lines.getOrDefault(id, List.of());
+      long amount = r.get(SCHEDULE.AMOUNT_CENTS);
+      Frequency frequency = Frequency.of(r.get(SCHEDULE.FREQUENCY));
+      Recurrence rule =
+          new Recurrence(
+              frequency,
+              ruleInterval(frequency, r.get(SCHEDULE.INTERVAL_COUNT)),
+              toInt(r.get(SCHEDULE.MONTH_DAY)),
+              toInt(r.get(SCHEDULE.MONTH_DAY_2)),
+              LocalDate.parse(r.get(SCHEDULE.START_ON)));
+      Occurrences.Loan loan = null;
+      for (LineInfo l : stored) {
+        if (Occurrences.PRINCIPAL.equals(l.loanPart()) && l.transferAccountId() != null) {
+          loan = loans.get(l.transferAccountId());
+          if (loan != null) {
+            break;
+          }
+        }
+      }
+      boolean active = r.get(SCHEDULE.IS_ACTIVE) == 1L;
+      String next = r.get(SCHEDULE.NEXT_DUE_ON);
+      String currency = r.get(ACCOUNT.CURRENCY_CODE);
+      // Only a bill that can be entered moves money: one from an account, every transfer to
+      // another account in that account's currency (entry refuses the whole bill otherwise).
+      Long ownAccount = r.get(SCHEDULE.ACCOUNT_ID);
+      boolean enterable =
+          currency != null
+              && stored.stream()
+                  .allMatch(
+                      l ->
+                          l.transferAccountId() == null
+                              || (!l.transferAccountId().equals(ownAccount)
+                                  && currency.equals(l.transferCurrency())));
+      Occurrences.Plan plan =
+          new Occurrences.Plan(
+              rule,
+              active && next != null ? LocalDate.parse(next) : null,
+              date(r.get(SCHEDULE.END_ON)),
+              r.get(SCHEDULE.MAX_OCCURRENCES),
+              r.get(SCHEDULE.OCCURRENCES_DONE),
+              amount,
+              stored.stream()
+                  .map(
+                      l ->
+                          new Occurrences.Line(
+                              l.amountCents(),
+                              l.transferAccountId(),
+                              l.loanPart(),
+                              enterable && l.transferAccountId() != null))
+                  .toList(),
+              changes.getOrDefault(id, Map.of()),
+              loan);
+      List<LineInfo> shown =
+          stored.isEmpty()
+              ? List.of(
+                  new LineInfo(
+                      null, 0, amount, null, null, List.of(), null, null, null, null, null, null))
+              : stored;
+      out.add(
+          new Loaded(
+              id,
+              r.get(SCHEDULE.UID),
+              active,
+              r.get(SCHEDULE.ACCOUNT_ID),
+              r.get(ACCOUNT.UID),
+              r.get(ACCOUNT.NAME),
+              r.get(ACCOUNT.CURRENCY_CODE),
+              r.get(SCHEDULE.PAYEE_ID),
+              r.get(PAYEE.UID),
+              r.get(PAYEE.NAME),
+              r.get(SCHEDULE.MEMO),
+              r.get(SCHEDULE.NUMBER),
+              r.get(SCHEDULE.AMOUNT_METHOD),
+              r.get(SCHEDULE.FREQUENCY),
+              r.get(SCHEDULE.INTERVAL_COUNT),
+              r.get(SCHEDULE.AUTO_ENTER) == 1L,
+              shown,
+              plan));
+    }
+    return out;
+  }
+
+  private static Map<Long, List<LineInfo>> lines(DSLContext dsl, List<Long> scheduleIds) {
+    Category c0 = CATEGORY.as("c0");
+    Category c1 = CATEGORY.as("c1");
+    Category c2 = CATEGORY.as("c2");
+    Account to = ACCOUNT.as("to_account");
+    Map<Long, List<LineInfo>> out = new HashMap<>();
+    dsl.select(
+            SCHEDULE_SPLIT.ID,
+            SCHEDULE_SPLIT.SCHEDULE_ID,
+            SCHEDULE_SPLIT.LINE_NO,
+            SCHEDULE_SPLIT.AMOUNT_CENTS,
+            SCHEDULE_SPLIT.CATEGORY_ID,
+            SCHEDULE_SPLIT.TRANSFER_ACCOUNT_ID,
+            SCHEDULE_SPLIT.LOAN_PART,
+            SCHEDULE_SPLIT.MEMO,
+            c0.UID,
+            c0.NAME,
+            c1.NAME,
+            c2.NAME,
+            to.UID,
+            to.NAME,
+            to.CURRENCY_CODE)
+        .from(SCHEDULE_SPLIT)
+        .leftJoin(c0)
+        .on(c0.ID.eq(SCHEDULE_SPLIT.CATEGORY_ID))
+        .leftJoin(c1)
+        .on(c1.ID.eq(c0.PARENT_ID))
+        .leftJoin(c2)
+        .on(c2.ID.eq(c1.PARENT_ID))
+        .leftJoin(to)
+        .on(to.ID.eq(SCHEDULE_SPLIT.TRANSFER_ACCOUNT_ID))
+        .where(SCHEDULE_SPLIT.SCHEDULE_ID.in(scheduleIds))
+        .orderBy(SCHEDULE_SPLIT.SCHEDULE_ID, SCHEDULE_SPLIT.LINE_NO)
+        .fetch()
+        .forEach(
+            r -> {
+              String categoryUid = r.get(c0.UID);
+              List<String> path =
+                  categoryUid == null
+                      ? List.of()
+                      : Stream.of(r.get(c2.NAME), r.get(c1.NAME), r.get(c0.NAME))
+                          .filter(Objects::nonNull)
+                          .toList();
+              out.computeIfAbsent(r.get(SCHEDULE_SPLIT.SCHEDULE_ID), k -> new ArrayList<>())
+                  .add(
+                      new LineInfo(
+                          r.get(SCHEDULE_SPLIT.ID),
+                          r.get(SCHEDULE_SPLIT.LINE_NO),
+                          r.get(SCHEDULE_SPLIT.AMOUNT_CENTS),
+                          r.get(SCHEDULE_SPLIT.CATEGORY_ID),
+                          categoryUid,
+                          path,
+                          r.get(SCHEDULE_SPLIT.TRANSFER_ACCOUNT_ID),
+                          r.get(to.UID),
+                          r.get(to.NAME),
+                          r.get(to.CURRENCY_CODE),
+                          r.get(SCHEDULE_SPLIT.LOAN_PART),
+                          r.get(SCHEDULE_SPLIT.MEMO)));
+            });
+    return out;
+  }
+
+  private static Map<Long, Map<LocalDate, Occurrences.Change>> changes(
+      DSLContext dsl, List<Long> scheduleIds) {
+    Map<Long, Map<LocalDate, Occurrences.Change>> out = new HashMap<>();
+    dsl.select(
+            SCHEDULE_EXCEPTION.SCHEDULE_ID,
+            SCHEDULE_EXCEPTION.OCCURRENCE_ON,
+            SCHEDULE_EXCEPTION.ACTION,
+            SCHEDULE_EXCEPTION.MOVED_TO_ON,
+            SCHEDULE_EXCEPTION.AMOUNT_CENTS)
+        .from(SCHEDULE_EXCEPTION)
+        .where(SCHEDULE_EXCEPTION.SCHEDULE_ID.in(scheduleIds))
+        .fetch()
+        .forEach(
+            r ->
+                out.computeIfAbsent(r.get(SCHEDULE_EXCEPTION.SCHEDULE_ID), k -> new HashMap<>())
+                    .put(
+                        LocalDate.parse(r.get(SCHEDULE_EXCEPTION.OCCURRENCE_ON)),
+                        new Occurrences.Change(
+                            "skip".equals(r.get(SCHEDULE_EXCEPTION.ACTION)),
+                            date(r.get(SCHEDULE_EXCEPTION.MOVED_TO_ON)),
+                            r.get(SCHEDULE_EXCEPTION.AMOUNT_CENTS))));
+    return out;
+  }
+
+  /** The loans that principal lines transfer to, by loan account id. */
+  private static Map<Long, Occurrences.Loan> loans(
+      DSLContext dsl, Map<Long, List<LineInfo>> lines) {
+    Set<Long> accountIds = new HashSet<>();
+    lines.values().stream()
+        .flatMap(List::stream)
+        .filter(l -> Occurrences.PRINCIPAL.equals(l.loanPart()) && l.transferAccountId() != null)
+        .forEach(l -> accountIds.add(l.transferAccountId()));
+    Map<Long, Occurrences.Loan> out = new HashMap<>();
+    if (accountIds.isEmpty()) {
+      return out;
+    }
+    Map<Long, NavigableMap<LocalDate, Long>> rates = new HashMap<>();
+    dsl.select(LOAN_RATE.ACCOUNT_ID, LOAN_RATE.EFFECTIVE_ON, LOAN_RATE.ANNUAL_RATE_E6)
+        .from(LOAN_RATE)
+        .where(LOAN_RATE.ACCOUNT_ID.in(accountIds))
+        .fetch()
+        .forEach(
+            r ->
+                rates
+                    .computeIfAbsent(r.get(LOAN_RATE.ACCOUNT_ID), k -> new TreeMap<>())
+                    .put(
+                        LocalDate.parse(r.get(LOAN_RATE.EFFECTIVE_ON)),
+                        r.get(LOAN_RATE.ANNUAL_RATE_E6)));
+    dsl.select(LOAN.ACCOUNT_ID, LOAN.INTEREST_RULE)
+        .from(LOAN)
+        .where(LOAN.ACCOUNT_ID.in(accountIds))
+        .fetch()
+        .forEach(
+            r -> {
+              long accountId = r.get(LOAN.ACCOUNT_ID);
+              out.put(
+                  accountId,
+                  new Occurrences.Loan(
+                      accountId,
+                      "manual".equals(r.get(LOAN.INTEREST_RULE)),
+                      rates.getOrDefault(accountId, new TreeMap<>())));
+            });
+    return out;
+  }
+
+  /** The sum of an account's non-void transactions dated before {@code on}. */
+  static long balanceBefore(DSLContext dsl, long accountId, LocalDate on) {
+    return dsl.select(DSL.coalesce(DSL.sum(TXN.AMOUNT_CENTS).coerce(Long.class), 0L))
+        .from(TXN)
+        .where(TXN.ACCOUNT_ID.eq(accountId))
+        .and(TXN.IS_VOID.eq(0L))
+        .and(TXN.POSTED_ON.lt(on.toString()))
+        .fetchSingle()
+        .value1();
+  }
+
+  /** The plans of the given schedules, in the same order. */
+  static List<Occurrences.Plan> plans(List<Loaded> schedules) {
+    return schedules.stream().map(Loaded::plan).toList();
+  }
+
+  /** Booked loan balances read in the given (transaction's) context. */
+  static Occurrences.BookedBalance booked(DSLContext dsl) {
+    return (accountId, on) -> balanceBefore(dsl, accountId, on);
+  }
+
+  /**
+   * The interval the rule steps by: as stored, except for a one-off schedule, which never steps, so
+   * its stored interval is not read.
+   */
+  static long ruleInterval(Frequency frequency, long stored) {
+    return frequency == Frequency.ONCE ? 1 : stored;
+  }
+
+  private static LocalDate date(String v) {
+    return v == null ? null : LocalDate.parse(v);
+  }
+
+  private static Integer toInt(Long v) {
+    return v == null ? null : Math.toIntExact(v);
+  }
+}
