@@ -186,9 +186,10 @@ class TransactionStageTest {
   void classificationsAreStagedInTheirOwnTables() throws Exception {
     assertEquals(
         List.of(
-            List.of(1L, SyntheticMoney.CLASS_ONE, 46L),
-            List.of(2L, SyntheticMoney.CLASS_ONE + "_TWO", -1L)),
-        rows("SELECT id, name, src_fld FROM classification ORDER BY id"));
+            List.of(1L, SyntheticMoney.CLASS_ONE, 46L, 1L, 1L),
+            List.of(2L, SyntheticMoney.CLASS_ONE + "_TWO", -1L, 2L, 2L)),
+        rows("SELECT id, name, src_fld, slot, src_ctid FROM classification ORDER BY id"),
+        "the slot is CT.ctid");
     assertEquals(
         List.of(
             List.of(12L, 1L, SyntheticMoney.CLASS_VALUE_A),
@@ -640,7 +641,7 @@ class TransactionStageTest {
                 "event=columns.column table=PAY table_no="
                     + SyntheticMoney.PAY_TABLE_NO
                     + " column=szFull column_no=2"
-                    + " access_type=TEXT rows=4 nulls=1 distinct=2"),
+                    + " access_type=TEXT rows=6 nulls=1 distinct=4"),
         r.console());
     assertFalse(r.console().contains("CANARY"));
   }
