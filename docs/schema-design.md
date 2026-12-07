@@ -1202,27 +1202,30 @@ by 100 and prices by 10,000, so nothing is lost.
 
 ## 6. Staging to app mapping
 
-Staging version 6. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
-"Counted" means the import logs a count by reason, as the extractor does.
+Staging version 7. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
+"Counted" means the import logs a count by reason, as the extractor does. The core ledger (institutions to
+classifications on transactions) is `server/.../imports/MnyImport`; its counts are the `ImportCount` constants and its
+stops the `ImportException.Reason` constants. It refuses a book that already has a Money import (re-import is #27).
 
 ### 6.1 Entity by entity
 
 | Staging | App | Notes |
 |---|---|---|
-| `meta` | `import_run.source_version`, `counts_json` | refuse an unknown `schema_version` |
+| `meta` | `import_run.source_version`, `counts_json` | refuse a `schema_version` or `user_version` other than 7 |
 | `institution` | `institution` | `name`, `notes` as is; `is_hidden` not stored (counted when set) |
-| `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5) |
-| `account.opening_balance_cents` | `txn` `kind = 'opening'` + one split | skipped when 0 |
+| `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5); `account_group_id` from the kind's seeded group (counted when there is none); `include_in_forecast` 1 for bank, cash and credit card |
+| `account.opening_balance_cents` | `txn` `kind = 'opening'` + one split | skipped when 0; `posted_on` = `opened_on`, `reconciled`, one uncategorised line; inserted before the standard transactions |
 | `loan` | `loan` + `loan_rate` | one `loan_rate` effective `opened_on`; `interest_rule` from the payment schedule's frequency: monthly x 1 → `monthly_rate`, weekly x n → `daily_365`, else `manual` |
-| `category` | `category` | `depth` = the staging row's level (0 for no parent); `kind` as staged. A staging category row whose id is also a `classification_value` id is skipped and counted (money-notes says staging may still carry Money's classification headers as childless top-level categories) |
-| `payee` | `payee` | no aliases from Money (Money has none) |
+| `category` | `category` | `depth` = the staging row's level (0 for no parent; deeper than 2: stop); `kind` as staged, except a sub-category whose staged kind differs from its parent's takes the parent's (the app's triggers require it; counted). A staging category row whose id is also a `classification_value` id is skipped and counted (money-notes says staging may still carry Money's classification headers as childless top-level categories) |
+| `payee` | `payee` | top-level rows (`parent_id` null) only; `is_hidden` as is |
+| `payee` with `parent_id` (staging 7) | `payee_alias` on the parent's payee, `exact`, priority 0 | Money's hidden name variations (verified on the synthetic sample). A variation with its payee's own name (ignoring case) adds nothing, counted; one repeated under the same payee is added once, counted. Stop on: a variation that is not hidden, a variation of a variation, a transaction whose payee is a variation, or the same variation under two payees |
 | `txn` | `txn` `kind = 'standard'` | `cleared_state`, `is_void`, `number`, `memo`, `payee_id` as is; inserted in staging `id` order |
 | `txn.transfer_txn_id` | a synthesised one-line uncategorised split on each side (staging gives transfers no splits), the two lines linked by `transfer_split_id` | each synthesised split is counted |
 | `txn_split` | `txn_split` | `split_no` → `line_no`; `memo` as is |
-| `split_transfer` | `txn_split.transfer_split_id` pair: the split line ↔ a synthesised one-line split on `transfer_txn_id` | |
-| `classification` | `classification` | `mny_slot` from `src_fld` (unverified: check on import) |
-| `classification_value` | `classification_value` | null `classification_id`: the classification of the one slot it is used in. Used in both slots, or in none: stop and report counts (no rule yet). A slot whose `src_fld` is -1 or unknown: stop |
-| `txn_classification` | `txn_classification` | `slot` → the classification with that `mny_slot` |
+| `split_transfer` | `txn_split.transfer_split_id` pair: the split line ↔ the one line of `transfer_txn_id` | staging stores that transaction as an ordinary one with one uncategorised line for its whole amount, so that line is linked (no line is synthesised). A categorised split line, or another shape on the other side: stop |
+| `classification` | `classification` | `mny_slot` = staging `slot` (from `CT.ctid`, verified on the synthetic sample; `fldTrn` is not the slot); `sort_order` = slot. A row with no slot (Money's category dimension) is not a classification: skipped and counted; a value of it stops the import |
+| `classification_value` | `classification_value` | `parent_id` (staging 7) as is, parents first. Null `classification_id`: the classification of the one slot it is used in (counted). Used in both slots, or in none, or the slot has no classification: stop |
+| `txn_classification` | `txn_classification` | `slot` → the classification with that `mny_slot`, which must be the value's own (else stop) |
 | `txn_split_classification` | `split_classification` | as above |
 | `investment_txn` | `txn` `kind = 'investment'`, `amount_cents` 0, no splits + `investment_txn` | header: `account_id`, `posted_on`, `payee_id`, `memo`, `is_void` as is, `cleared_state` `uncleared`. Detail: `src_security_id` → `security_id`; `src_act` → `activity` (table in 3.5); `amount_cents` → `total_cents`; `quantity_e6` x 100 → `quantity_e8`; `price_micros` x 10,000 → `price_e10`; `commission_cents` as is; `interest_cents` → `accrued_interest_cents`; `src_lot_type` → `lot_method` once its codes are known, else null and counted. An unknown `src_act` stops the import, as does a null `src_security_id` on an activity that needs a security (counted) |
 | `investment_txn.transfer_txn_id` | `txn_split.investment_txn_id` on the cash txn's split | that cash `txn` must have exactly one uncategorised split; otherwise counted and stopped |
@@ -1248,6 +1251,11 @@ Staging version 6. The importer creates one `import_run`, maps each staging row 
 Every account's balance equals staging's `v_account_balance`; every investment account's value equals
 `v_account_value`; `v_holding` equals `holding`; schedule totals and split totals pass. Counts reconcile with
 staging, by reason.
+
+The core-ledger import runs, inside its transaction: every account's app `v_account_balance` against staging's
+(`BALANCE_MISMATCH`); the rows of each table it writes against the staged rows less those skipped
+(`COUNT_MISMATCH`); every app view named `v_chk_*` empty (`CHECK_FAILED`). A failure rolls back the whole import
+and logs the check's name and a count, never a value.
 
 ### 6.3 What staging does not carry (and what is lost)
 

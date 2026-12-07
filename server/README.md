@@ -101,3 +101,19 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
   fallback to the language and then `en`.
 - `mvn verify -pl server -am -Psqlite-crypt` builds and tests on `sqlite-jdbc-crypt`. CI runs it as a separate job
   that may fail without blocking (design question 18).
+
+## Money import
+
+`MnyImport.run(book, stagingFile, accountGroups, log)` imports the Money importer's staging file
+(`importer/mny/docs/staging-schema.md`, version 7) into a book that has its `book` row and no earlier Money import:
+the core ledger of `docs/schema-design.md` 6.1, then the 6.2 checks, all in one transaction. It returns the
+`import_run` id and every `ImportCount`; a failure is an `ImportException` with a reason, and the book is unchanged.
+
+- The staging file is opened read-only (`ReadOnlyFile`) and never written. Its rows are read with a few fixed
+  plain-SQL queries: the staging schema has no generated jOOQ classes.
+- `accountGroups` is the kind-to-group map `Seed.accountGroups` returned when the book was made.
+- Logs: `import.started`, one `import.counted` per count, `import.done`; on failure `import.failed` with the reason
+  and, where one row is at fault, its Money id; a failed check also logs `import.check_failed` with the check's name
+  and a count. Never a name, memo, amount, date or path.
+- Tests build synthetic staging files from the importer's `/schema/*.sql` (a test-scoped dependency) and stage the
+  synthetic `sample.mny` end to end.

@@ -1,0 +1,89 @@
+package io.github.seud0nym.moneyredux.server.imports;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.ReadOnlyFile;
+import io.github.seud0nym.moneyredux.server.imports.ImportException.Reason;
+import io.github.seud0nym.moneyredux.server.log.Code;
+import io.github.seud0nym.moneyredux.server.log.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.util.Map;
+
+/**
+ * Imports a Money staging file (importer/mny/docs/staging-schema.md) into a book: the core ledger
+ * of docs/schema-design.md section 6.1, then the checks of section 6.2, in one database
+ * transaction. Any failure leaves the book as it was and is reported as an {@link ImportException}
+ * with a reason.
+ *
+ * <p>The staging file is opened read-only and never written. Logs carry counts, reason codes and
+ * Money ids only.
+ */
+public final class MnyImport {
+
+  /** The staging schema version this build reads. */
+  public static final int STAGING_VERSION = 7;
+
+  private MnyImport() {}
+
+  /**
+   * @param accountGroups account kind to {@code account_group.id}, as {@code Seed.accountGroups}
+   *     returned it; an account of a kind not in it gets no group
+   * @throws ImportException with a reason; the book is unchanged
+   */
+  public static ImportResult run(
+      Book book, Path staging, Map<String, Long> accountGroups, Log log) {
+    long started = System.nanoTime();
+    log.event(Code.IMPORT_STARTED).emit();
+    try {
+      Staged staged = read(staging);
+      ImportResult result =
+          book.dsl()
+              .transactionResult(cfg -> new Writer(cfg.dsl(), staged, accountGroups, log).run());
+      for (Map.Entry<ImportCount, Long> e : result.counts().entrySet()) {
+        log.event(Code.IMPORT_COUNTED)
+            .with(Field.IMPORT_COUNT, e.getKey())
+            .with(Field.COUNT, e.getValue())
+            .emit();
+      }
+      log.event(Code.IMPORT_DONE)
+          .with(Field.IMPORT_RUN, result.importRunId())
+          .with(Field.MS, (System.nanoTime() - started) / 1_000_000)
+          .emit();
+      return result;
+    } catch (ImportException e) {
+      throw fail(log, e);
+    } catch (RuntimeException e) {
+      throw fail(log, new ImportException(Reason.WRITE_FAILED, e));
+    }
+  }
+
+  private static Staged read(Path staging) {
+    if (!Files.isRegularFile(staging)) {
+      throw new ImportException(Reason.STAGING_NOT_FOUND);
+    }
+    if (!ReadOnlyFile.isUsable(staging)) {
+      throw new ImportException(Reason.STAGING_UNREADABLE);
+    }
+    try (Connection c = ReadOnlyFile.connect(staging)) {
+      return Staged.read(c, STAGING_VERSION);
+    } catch (ImportException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new ImportException(Reason.STAGING_UNREADABLE, e);
+    }
+  }
+
+  private static ImportException fail(Log log, ImportException e) {
+    Log.Event ev = log.event(Code.IMPORT_FAILED).with(Field.IMPORT_REASON, e.reason());
+    if (e.original() != null) {
+      ev.with(Field.EXCEPTION, e);
+    }
+    if (e.mnyId() != null) {
+      ev.with(Field.MNY_ID, e.mnyId());
+    }
+    ev.emit();
+    return e;
+  }
+}

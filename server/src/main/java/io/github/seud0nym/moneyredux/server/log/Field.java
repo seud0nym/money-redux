@@ -7,6 +7,8 @@ import io.github.seud0nym.moneyredux.server.ConfigKey;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
 import io.github.seud0nym.moneyredux.server.Mode;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.imports.ImportCount;
+import io.github.seud0nym.moneyredux.server.imports.ImportException;
 import io.github.seud0nym.moneyredux.server.standalone.AppWindow;
 import io.github.seud0nym.moneyredux.server.standalone.StandaloneException;
 import java.util.Locale;
@@ -26,6 +28,17 @@ public enum Field implements LogField {
   MIGRATIONS(FieldKind.NUM),
   BROWSER(AppWindow.Browser.class),
   STANDALONE_REASON(StandaloneException.Reason.class),
+  IMPORT_REASON(ImportException.Reason.class),
+  IMPORT_COUNT(ImportCount.class),
+  /** A number of rows. */
+  COUNT(FieldKind.NUM),
+  /** The app's id of an import run. */
+  IMPORT_RUN(FieldKind.NUM),
+  /** A Money id (hacct, htrn...), to find a row in the user's own file. */
+  MNY_ID(FieldKind.NUM),
+  /** The name of a check view of the app schema. */
+  CHECK(FieldKind.IDENT),
+  MS(FieldKind.NUM),
   EXCEPTION(FieldKind.EXCEPTION);
 
   private final FieldKind kind;
