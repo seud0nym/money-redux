@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.github.seud0nym.moneyredux.server.standalone.Guard;
@@ -15,11 +16,15 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import org.jooq.DSLContext;
 
 /** Builds the Javalin app: API routes, OpenAPI description, error mapping and the web UI. */
 public final class ServerApp {
 
   static final Key<Mode> MODE = new Key<>("moneyredux.mode");
+
+  /** The open book's jOOQ context, for handlers; set only when a book is given. */
+  static final Key<DSLContext> DSL = new Key<>("moneyredux.dsl");
 
   /** Where the built web UI sits on the classpath. */
   static final String WEB_ROOT = "/web";
@@ -45,6 +50,20 @@ public final class ServerApp {
    */
   public static Javalin create(
       Config config, Log log, WindowTracker windows, Guard guard, Consumer<JavalinConfig> extra) {
+    return create(config, log, windows, guard, null, extra);
+  }
+
+  /**
+   * As above, with the open book the data routes read from. With no book, the data routes are not
+   * registered.
+   */
+  public static Javalin create(
+      Config config,
+      Log log,
+      WindowTracker windows,
+      Guard guard,
+      Book book,
+      Consumer<JavalinConfig> extra) {
     if ((config.mode() == Mode.STANDALONE) != (guard != null)) {
       // Standalone without its checks would expose the API to every local user and web page.
       throw new IllegalArgumentException("standalone mode needs a guard, server mode none");
@@ -62,6 +81,11 @@ public final class ServerApp {
             guard.install(cfg);
           }
           cfg.routes.get(HealthHandler.PATH, HealthHandler::get);
+          if (book != null) {
+            cfg.appData(DSL, book.dsl());
+            cfg.routes.get(AccountsHandler.LIST_PATH, AccountsHandler::list);
+            cfg.routes.get(AccountsHandler.ITEM_PATH, AccountsHandler::get);
+          }
           cfg.routes.ws(
               WS_PATH,
               ws -> {
