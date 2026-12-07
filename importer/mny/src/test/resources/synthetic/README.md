@@ -33,6 +33,25 @@ Report files exported from **sample.mny**:
 
 ### Details where Reports unavailable
 
+#### Classifications
+
+Money allows 2 classifications. Both have been populated:
+
+- Test Classification 
+  - Top Level
+      - Sub Level
+- Other
+  - Class
+  - Not a subclass
+
+Two transactions in `Credit Card PIF AB` have had classifications applied:
+  - 11/11/2026 Uniqlo Chadstone
+    - Test Classification: Sub Level
+    - Other: Not a subclass
+  - 04/12/2026 Grill'd Chapel St
+    - Test Classification: Top Level
+    - Other: Class
+
 #### Payees 
 
 - Payee `Employer`:
