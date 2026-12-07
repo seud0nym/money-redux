@@ -56,6 +56,31 @@ How V1 (`V1__core.sql`, issue #22) implements these:
   `schedule_id`: set ⇒ `schedule_occurrence_on` set, one way only, so `ON DELETE SET NULL` still works) and a unique
   index where the table below says `UNIQUE`.
 
+How V2 (`V2__investments_loans.sql`, issue #23) implements sections 3.2 (`loan`, `loan_rate`) and 3.5:
+
+- `txn_split.investment_txn_id` is `ON DELETE NO ACTION`, not `RESTRICT` as in 3.4: `RESTRICT` is checked inside the
+  cascade, so it refused to delete an investment transaction whose cash leg is one of its own splits even though the
+  same `DELETE` removes that split (tested on SQLite 3.53). `NO ACTION` is checked at the end of the statement, so a
+  cash leg left behind in another transaction still stops the delete. Its unique index is partial (`WHERE
+  investment_txn_id IS NOT NULL`).
+- Triggers keep `loan` on loan accounts: a `loan` row needs an account of kind `loan`, and an account with a `loan`
+  row cannot change kind.
+- `v_split_effective` is recreated with two more columns, `investment_txn_id` and `is_investment_cash`, so reports
+  can tell a cash leg from an uncategorised line (D3).
+- Check views: `v_chk_investment_txns` (an `investment` txn without its detail, `missing_detail`, or a detail on
+  another kind, `not_investment`), `v_chk_investment_cash` (a cash leg on an activity without cash, `unexpected`, or
+  with the wrong sign, `sign`; zero is allowed), `v_chk_investment_transfers` (`not_paired`, `same_account`,
+  `activity`, `security`, `quantity`) and `v_chk_lots` (`over_disposed`). `v_chk_investment_cash` repeats the cash
+  direction of the activity table in 3.5, which must agree with the enum in code.
+- `deleted_row.row_key`: the `uid`; for `loan` `["<account uid>"]`; for `loan_rate` `["<account uid>","<effective_on>"]`,
+  written only while the loan row exists (deleting a loan leaves its account, so the condition is needed for the
+  parent's tombstone to cover its rates); for `security_price` `["<security uid>","<as_of>"]`; for `investment_txn`
+  `["<txn uid>"]`.
+- Indexes beyond those listed below: `loan (interest_category_id)`, `security (currency_code)`,
+  `security_split (security_id, effective_on)`, `investment_txn (category_id)`, `investment_lot (security_id)`,
+  `(open_txn_id)`.
+- `v_holding` and `v_holding_price` are not in V2: they come with the holdings work.
+
 Enums used in several tables:
 
 | Enum | Values |
@@ -595,7 +620,7 @@ cash leg of an investment activity.
 | `amount_cents` | INTEGER | no | signed as the transaction |
 | `category_id` | FK `category` RESTRICT | yes | null and no other link: uncategorised |
 | `transfer_split_id` | FK `txn_split` `ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED`, UNIQUE | yes | the other side of a transfer (D1). Deleting one side alone fails at commit; both sides are deleted together, or the pointer cleared first |
-| `investment_txn_id` | FK `investment_txn` RESTRICT, UNIQUE | yes | this line is the cash for that investment activity (D3) |
+| `investment_txn_id` | FK `investment_txn` NO ACTION (V2 note in section 1), UNIQUE | yes | this line is the cash for that investment activity (D3) |
 | `memo` | TEXT | yes | |
 | `is_tax_related` | INTEGER | yes | null: the category's flag |
 | `expense_type` | TEXT enum | yes | null: the category's |
@@ -627,7 +652,7 @@ Unique `(account_id, statement_on)`; unique `(account_id) WHERE status = 'open'`
 |---|---|
 | `v_account_balance` | balance per account (sum of non-void `amount_cents`), plus cleared and reconciled balances |
 | `v_register` | rows with running balance per account |
-| `v_split_effective` | each split with its category, transfer flag and effective tax flag and expense type |
+| `v_split_effective` | each split with its category, transfer flag, effective tax flag and expense type, and its investment cash leg (`investment_txn_id`, `is_investment_cash`) |
 | `v_split_classification` | each split's effective classification values (its own, else the transaction's), one row per classification |
 | `v_holding` | quantity per account and security from `investment_txn` (section 3.5) |
 | `v_holding_price` | each holding with its latest price; the value (quantity x price) is computed in Java, not in the view (see Arithmetic in section 1). Investment account value adds the related cash account's balance, as staging does |
