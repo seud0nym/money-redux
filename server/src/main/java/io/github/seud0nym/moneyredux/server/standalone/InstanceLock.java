@@ -75,7 +75,12 @@ public final class InstanceLock implements AutoCloseable {
       return Optional.empty();
     }
     // Ours now: whatever is there was left by a process that died.
-    channel.truncate(0);
+    try {
+      channel.truncate(0);
+    } catch (IOException | RuntimeException e) {
+      channel.close();
+      throw e;
+    }
     return Optional.of(new InstanceLock(channel, lock));
   }
 

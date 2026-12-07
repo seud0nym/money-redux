@@ -1,7 +1,9 @@
 package io.github.seud0nym.moneyredux.server.standalone;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.ApiException;
 import io.github.seud0nym.moneyredux.server.Config;
+import io.github.seud0nym.moneyredux.server.ErrorCode;
 import io.github.seud0nym.moneyredux.server.ServerApp;
 import io.github.seud0nym.moneyredux.server.WindowTracker;
 import io.github.seud0nym.moneyredux.server.log.Code;
@@ -17,6 +19,7 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
@@ -205,7 +208,15 @@ public final class Standalone {
     WindowTracker windows =
         WindowTracker.withIdleShutdown(timing.grace(), timing.firstConnect(), started::idle);
     started.windows = windows;
-    Guard guard = Guard.create(windows::expectWindow);
+    // Once the idle shutdown has begun, a second launch must not be told this instance will take
+    // its window: 503 makes it retry, and it starts a fresh server once the lock is let go.
+    Guard guard =
+        Guard.create(
+            () -> {
+              if (!windows.expectWindow()) {
+                throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
+              }
+            });
     try {
       Javalin app = ServerApp.create(config, log, windows, guard, extra);
       started.app = app;

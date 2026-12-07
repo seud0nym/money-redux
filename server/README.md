@@ -37,7 +37,8 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   `file:` URL of an owner-only page that redirects there, so the code never appears on a command line.
 - **Second launch.** When the lock is held, the launch reads the lock file, asks the running server for a launch code
   (`POST /api/launch-codes` with the token cookie), opens a window on it and exits. A lock file whose process died
-  holds no OS lock and is taken over. On a clean shutdown the file is emptied, not deleted.
+  holds no OS lock and is taken over. A server already shutting down answers 503 `SHUTTING_DOWN`, so the launch
+  waits and then starts a fresh one. On a clean shutdown the file is emptied, not deleted.
 - **Token.** `GET /launch?code=` spends a one-time code (60 s), sets the cookie `mr_token_<port>` (HttpOnly,
   SameSite=Strict, Path=/) and redirects to `/`. Every `/api/` request and the WebSocket need the cookie, else
   401 `UNAUTHORIZED`; the static UI does not. The token never appears in a URL.

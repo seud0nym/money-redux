@@ -1,6 +1,8 @@
 package io.github.seud0nym.moneyredux.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.time.Duration;
@@ -40,6 +42,25 @@ class WindowTrackerTest {
       }
       Thread.sleep(10);
     }
+  }
+
+  @Test
+  void expectWindowNeverShortensTheFirstConnectAllowance() throws Exception {
+    WindowTracker t = standalone(Duration.ofMillis(100), Duration.ofMillis(800));
+    t.expectWindow();
+    sleep(400);
+    assertEquals(0, idle.get(), "the first window's allowance was cut to the grace");
+    awaitAtLeast(idle::get, 1);
+  }
+
+  @Test
+  void expectWindowReportsFalseOnceTheIdleActionHasStarted() throws Exception {
+    WindowTracker t = standalone(Duration.ofMillis(100), Duration.ofMillis(100));
+    assertTrue(t.expectWindow());
+    awaitAtLeast(idle::get, 1);
+    assertFalse(t.expectWindow());
+    sleep(300);
+    assertEquals(1, idle.get());
   }
 
   @Test

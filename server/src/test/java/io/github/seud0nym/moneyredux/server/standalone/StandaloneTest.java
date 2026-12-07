@@ -274,6 +274,30 @@ class StandaloneTest {
     assertEquals(List.of(0), p.exits);
   }
 
+  @Test
+  void theFirstWindowKeepsItsFirstConnectAllowanceAfterTheInitialLaunchCode() throws Exception {
+    // The initial launch code must not cut the first window's allowance down to the grace.
+    Probe p = new Probe();
+    Standalone.Launch l =
+        Standalone.launch(
+            config(),
+            log(),
+            p.opener,
+            new Standalone.Timing(Duration.ofMillis(200), Duration.ofSeconds(5)),
+            p.exits::add,
+            null);
+    Standalone.Started s = (Standalone.Started) l;
+    started.add(s);
+    Thread.sleep(800);
+    assertTrue(p.exits.isEmpty(), "server stopped before the first window's allowance");
+    String cookie = openLaunchUrl(p.urls.get(0));
+    WebSocket ws = connect(s.port(), cookie);
+    Thread.sleep(600);
+    assertTrue(p.exits.isEmpty());
+    ws.sendClose(WebSocket.NORMAL_CLOSURE, "").get(5, TimeUnit.SECONDS);
+    await("exit", () -> !p.exits.isEmpty());
+  }
+
   // ---- shutdown() ----
 
   @Test

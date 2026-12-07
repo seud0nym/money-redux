@@ -74,11 +74,22 @@ public final class WindowTracker implements AutoCloseable {
     }
   }
 
-  /** A window is about to open (a launch code was issued): restarts the grace period if idle. */
-  public synchronized void expectWindow() {
-    if (open == 0) {
+  /**
+   * A window is about to open (a launch code was issued): while idle, makes sure at least the grace
+   * period is left. Never shortens a longer wait, such as the first window's allowance.
+   *
+   * @return false once the idle action has started (or the tracker is closed): no window can be
+   *     waited for any more
+   */
+  public synchronized boolean expectWindow() {
+    if (done) {
+      return false;
+    }
+    if (open == 0
+        && (pending == null || pending.getDelay(TimeUnit.NANOSECONDS) < grace.toNanos())) {
       arm(grace);
     }
+    return true;
   }
 
   /** Windows connected now. */

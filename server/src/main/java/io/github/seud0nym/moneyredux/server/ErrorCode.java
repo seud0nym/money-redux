@@ -12,6 +12,8 @@ public enum ErrorCode {
   HOST_NOT_ALLOWED,
   /** Standalone: the launch code is unknown, already used or expired. */
   LAUNCH_CODE_INVALID,
+  /** Standalone: the server is shutting down and cannot take another window; launch again. */
+  SHUTTING_DOWN,
   NOT_FOUND,
   INTERNAL_ERROR
 }

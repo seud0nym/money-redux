@@ -65,8 +65,8 @@ public final class Guard {
   /**
    * A guard with a new random token.
    *
-   * @param onLaunchCode run each time a launch code is issued (the window tracker's {@code
-   *     expectWindow})
+   * @param onLaunchCode run before each launch code is issued (the window tracker's {@code
+   *     expectWindow}); it may throw an {@link ApiException} to refuse
    */
   public static Guard create(Runnable onLaunchCode) {
     return new Guard(randomSecret(), onLaunchCode, Clock.systemUTC());
@@ -85,8 +85,16 @@ public final class Guard {
     return COOKIE_PREFIX + port;
   }
 
-  /** A new one-time launch code. */
+  /**
+   * A new one-time launch code.
+   *
+   * @throws ApiException from {@code onLaunchCode}, which runs first and may refuse (503 {@code
+   *     SHUTTING_DOWN}); no code is issued then
+   */
   public String newLaunchCode() {
+    if (onLaunchCode != null) {
+      onLaunchCode.run();
+    }
     String code = randomSecret();
     synchronized (codes) {
       Instant now = clock.instant();
@@ -98,9 +106,6 @@ public final class Guard {
         codes.remove(oldest.next().getKey());
       }
       codes.put(code, now.plus(LAUNCH_CODE_LIFETIME));
-    }
-    if (onLaunchCode != null) {
-      onLaunchCode.run();
     }
     return code;
   }
