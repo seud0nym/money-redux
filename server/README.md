@@ -72,17 +72,17 @@ logged by class name only and returned as `INTERNAL_ERROR` (500).
 investment activities, tax lots, stock splits and latest prices (`InvestmentsHandler`, arithmetic in `Holdings`):
 
 - **Quantity**: adds minus removes, shorts netted in, in today's units: a quantity dated before a split's
-  `effective_on` is multiplied by `new_units / old_units`. Splits dated after today are ignored. Void activities count
-  nowhere, and nor do lot disposals closed by one.
+  `effective_on` is multiplied by `new_units / old_units`. Splits and prices dated after today are ignored. Void
+  activities count nowhere, and nor do lot disposals closed by one.
 - **Cost basis**: the remaining part of each lot's cost (`cost_cents`, else the opening activity's total). Null when
   the lots' remaining quantity is not exactly the holding's quantity, a cost is missing, or the holding is short.
 - **Realised gain**: for each disposal closed by a sale, the sale's total pro rata to the quantity, less the lot's
   cost pro rata. Null when a sale's quantity or a sold lot's cost is missing. Disposals by transfer or removal give
   none.
-- **Market value**: quantity x latest price, in the security's currency. A price dated before a split is put in
-  today's units (divided by `new_units / old_units`), and the price returned is that adjusted one. An account's value
-  adds its own cash and its linked cash account's balance, as Money shows it. A value-only account (D5) is valued at
-  its balance, which its valuation adjustments set.
+- **Market value**: the exact quantity (before its rounding to 10^-8) x latest price, in the security's currency. A
+  price dated before a split is put in today's units (divided by `new_units / old_units`), and the price returned is
+  that adjusted one. An account's value adds its own cash and its linked cash account's balance, as Money shows it. A
+  value-only account (D5) is valued at its balance, which its valuation adjustments set.
 
 Every product of scaled values is exact (`BigInteger`). Rounding is half-up, once for each figure the API returns
 for a holding, and once for each part that adds up to one: the cost basis is the sum of each lot's rounded cost

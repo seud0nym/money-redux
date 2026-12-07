@@ -149,16 +149,23 @@ final class Holdings {
   }
 
   /**
-   * The market value of a quantity at a price given as a fraction (see {@link Units#price}), in
-   * minor units of a currency with {@code minorUnits} decimal places, rounded once; null if it does
-   * not fit in a long.
+   * The market value of an exact quantity ({@code quantityNumerator / quantityDenominator}, units x
+   * 10^8) at a price given as a fraction (see {@link Units#price}), in minor units of a currency
+   * with {@code minorUnits} decimal places, rounded once; null if it does not fit in a long.
    */
-  static Long marketValue(long quantityE8, BigInteger[] priceE10, int minorUnits) {
+  static Long marketValue(
+      BigInteger quantityNumerator,
+      BigInteger quantityDenominator,
+      BigInteger[] priceE10,
+      int minorUnits) {
     BigInteger product =
-        BigInteger.valueOf(quantityE8)
-            .multiply(priceE10[0])
-            .multiply(BigInteger.TEN.pow(minorUnits));
-    return divideOrNull(product, BigInteger.TEN.pow(QUANTITY_PRICE_SCALE).multiply(priceE10[1]));
+        quantityNumerator.multiply(priceE10[0]).multiply(BigInteger.TEN.pow(minorUnits));
+    return divideOrNull(
+        product,
+        BigInteger.TEN
+            .pow(QUANTITY_PRICE_SCALE)
+            .multiply(priceE10[1])
+            .multiply(quantityDenominator));
   }
 
   /**
@@ -262,7 +269,8 @@ final class Holdings {
     if (priceE10 != null) {
       BigInteger[] price = units.price(priceE10, priceOn);
       todayPrice = divideOrNull(price[0], price[1]);
-      marketValue = marketValue(quantity, price, minorUnits);
+      // The exact quantity, not the rounded one: a consolidation can leave a fraction of 10^-8.
+      marketValue = marketValue(net, d, price, minorUnits);
     }
     return new Figures(
         quantity,

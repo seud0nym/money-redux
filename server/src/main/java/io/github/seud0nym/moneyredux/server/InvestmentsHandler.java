@@ -81,6 +81,8 @@ final class InvestmentsHandler {
   }
 
   private static InvestmentList read(DSLContext dsl) {
+    // Prices and splits dated after today are not in effect yet.
+    String today = LocalDate.now().toString();
     Map<Long, Long> balances =
         dsl.select(V_ACCOUNT_BALANCE.ACCOUNT_ID, V_ACCOUNT_BALANCE.BALANCE_CENTS)
             .from(V_ACCOUNT_BALANCE)
@@ -116,23 +118,25 @@ final class InvestmentsHandler {
                         r.get(SECURITY.CURRENCY_CODE),
                         Math.toIntExact(r.get(CURRENCY.MINOR_UNITS)))));
 
-    // The latest price of each security: the key (security_id, as_of) is the index.
+    // The latest price of each security up to today: the key (security_id, as_of) is the index.
     SecurityPrice later = SECURITY_PRICE.as("later");
     Map<Long, Price> prices = new HashMap<>();
     dsl.select(SECURITY_PRICE.SECURITY_ID, SECURITY_PRICE.AS_OF, SECURITY_PRICE.PRICE_E10)
         .from(SECURITY_PRICE)
-        .whereNotExists(
+        .where(SECURITY_PRICE.AS_OF.le(today))
+        .andNotExists(
             DSL.selectOne()
                 .from(later)
                 .where(later.SECURITY_ID.eq(SECURITY_PRICE.SECURITY_ID))
-                .and(later.AS_OF.gt(SECURITY_PRICE.AS_OF)))
+                .and(later.AS_OF.gt(SECURITY_PRICE.AS_OF))
+                .and(later.AS_OF.le(today)))
         .forEach(
             r ->
                 prices.put(
                     r.get(SECURITY_PRICE.SECURITY_ID),
                     new Price(r.get(SECURITY_PRICE.AS_OF), r.get(SECURITY_PRICE.PRICE_E10))));
 
-    // Only splits in effect today: a split announced for a later date changes nothing yet.
+    // Only splits in effect: a split announced for a later date changes nothing yet.
     Map<Long, List<Holdings.Split>> splits = new HashMap<>();
     dsl.select(
             SECURITY_SPLIT.SECURITY_ID,
@@ -140,7 +144,7 @@ final class InvestmentsHandler {
             SECURITY_SPLIT.NEW_UNITS,
             SECURITY_SPLIT.OLD_UNITS)
         .from(SECURITY_SPLIT)
-        .where(SECURITY_SPLIT.EFFECTIVE_ON.le(LocalDate.now().toString()))
+        .where(SECURITY_SPLIT.EFFECTIVE_ON.le(today))
         .forEach(
             r ->
                 Holdings.add(

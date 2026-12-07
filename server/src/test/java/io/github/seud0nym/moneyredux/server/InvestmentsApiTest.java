@@ -876,6 +876,40 @@ class InvestmentsApiTest {
   }
 
   @Test
+  void aPriceDatedAfterTodayIsNotUsedYet() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 10 * U);
+    splitOf(s, "2999-01-01", 2, 1);
+    price(s, "2024-02-01", cents(10_000));
+    price(s, "2999-01-02", cents(5_000));
+
+    JsonNode h = holding(a, s);
+
+    assertCents(cents(10_000), h, "priceE10");
+    assertEquals("2024-02-01", h.get("priceOn").asText());
+    assertCents(100_000, h, "marketValueCents");
+  }
+
+  @Test
+  void marketValueUsesTheExactQuantityNotItsRounding() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    // A 1-for-2 consolidation: 1e-8 units become exactly 0.5e-8 (shown rounded to 1e-8). The
+    // pre-split price 1,000,000.00 is 2,000,000.00 today: 0.5e-8 x 2,000,000.00 = 0.01 -> 1 cent,
+    // where the rounded quantity would give 2.
+    splitOf(s, "2024-06-01", 1, 2);
+    inv(a, "2024-01-01", s, "buy", 1L);
+    price(s, "2024-02-01", 10_000_000_000_000_000L);
+
+    JsonNode h = holding(a, s);
+
+    assertCents(1, h, "quantityE8");
+    assertCents(20_000_000_000_000_000L, h, "priceE10");
+    assertCents(1, h, "marketValueCents");
+  }
+
+  @Test
   void lotsMustAccountForTheQuantityExactlyNotJustAfterRounding() throws Exception {
     String a = account("CANARY_SHARES", "investment");
     String s = security("CANARY_FUND");
