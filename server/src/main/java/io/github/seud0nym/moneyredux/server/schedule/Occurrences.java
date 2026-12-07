@@ -2,18 +2,27 @@ package io.github.seud0nym.moneyredux.server.schedule;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.NoSuchElementException;
-import java.util.function.ToLongFunction;
+import java.util.Set;
+import java.util.TreeMap;
 
 /**
- * A schedule's coming occurrences: rule dates from {@code next_due_on}, one-off exceptions, and
- * each occurrence's amount and split lines, with a loan payment's principal and interest worked out
- * for each payment (docs/schema-design.md, D6). Pure: the caller loads the rows. All arithmetic is
- * exact.
+ * The coming occurrences of a book's schedules: rule dates from {@code next_due_on}, one-off
+ * exceptions, and each occurrence's amount and split lines, with a loan payment's principal and
+ * interest worked out for each payment (docs/schema-design.md, D6). Pure: the caller loads the rows
+ * and gives the booked loan balances. All arithmetic is exact.
+ *
+ * <p>Loan balance policy: a payment due on day D uses the loan account's booked balance before D
+ * plus every projected movement into the loan before D, from any schedule, taken in due-date order.
+ * Movements on D itself are not counted, as entering reads the booked balance before D: a preview
+ * and the entry that follows it give the same split.
  */
 public final class Occurrences {
 
@@ -48,18 +57,19 @@ public final class Occurrences {
    *     stored
    * @param ratesE6 annual rates by effective date; the rate for a payment is the latest on or
    *     before its date
-   * @param balanceBefore the loan account's balance from its transactions dated before a date
    */
-  public record Loan(
-      long accountId,
-      boolean manual,
-      NavigableMap<LocalDate, Long> ratesE6,
-      ToLongFunction<LocalDate> balanceBefore) {}
+  public record Loan(long accountId, boolean manual, NavigableMap<LocalDate, Long> ratesE6) {}
+
+  /** A loan account's booked balance: the sum of its non-void transactions dated before a day. */
+  @FunctionalInterface
+  public interface BookedBalance {
+    long before(long accountId, LocalDate on);
+  }
 
   /**
    * A schedule, as far as its occurrences go.
    *
-   * @param nextDueOn the next unpaid rule date
+   * @param nextDueOn the next unpaid rule date; null: no occurrences
    * @param endOn no rule date after it, or null
    * @param maxOccurrences occurrences in all, or null
    * @param occurrencesDone occurrences entered or skipped so far
@@ -102,7 +112,7 @@ public final class Occurrences {
       boolean linesMatch) {}
 
   /**
-   * Where entering or skipping the next occurrence leaves the schedule.
+   * Where entering or skipping a schedule's next occurrence leaves it.
    *
    * @param occurrence the occurrence entered or skipped; null when every remaining one is skipped
    * @param nextDueOn the next rule date not skipped, or null: the schedule has ended
@@ -149,62 +159,193 @@ public final class Occurrences {
   }
 
   /**
-   * The occurrences with a due date on or before {@code until}, in rule order; with {@code until}
-   * null, the first occurrence only (none when every remaining one is skipped).
+   * The occurrences of each plan, in rule order, in the order of {@code plans}: those due on or
+   * before {@code until}; with {@code until} null, each plan's first occurrence only (none when
+   * every remaining one is skipped).
    */
-  public static List<Occurrence> project(Plan p, LocalDate until) {
-    // A rule date after `until` can still be moved before it, so read on to the last exception.
-    LocalDate limit = until;
+  public static List<List<Occurrence>> project(
+      List<Plan> plans, LocalDate until, BookedBalance booked) {
+    List<List<Work>> work = new ArrayList<>(plans.size());
     if (until != null) {
-      for (LocalDate d : p.changes().keySet()) {
-        if (d.isAfter(limit)) {
-          limit = d;
+      for (int i = 0; i < plans.size(); i++) {
+        work.add(upTo(plans.get(i), i, until));
+      }
+    } else {
+      // Each plan's first occurrence. A loan payment's first split counts movements into its loan
+      // before it, so plans that move money into such a loan are read up to the latest of those
+      // first payments.
+      List<Work> firsts = new ArrayList<>(plans.size());
+      LocalDate horizon = null;
+      Set<Long> computedLoans = new HashSet<>();
+      for (int i = 0; i < plans.size(); i++) {
+        Work f = first(plans.get(i), i);
+        firsts.add(f);
+        if (f != null && isComputed(plans.get(i))) {
+          computedLoans.add(plans.get(i).loan().accountId());
+          if (horizon == null || f.due.isAfter(horizon)) {
+            horizon = f.due;
+          }
         }
       }
+      for (int i = 0; i < plans.size(); i++) {
+        Work f = firsts.get(i);
+        List<Work> w = new ArrayList<>();
+        if (f != null && horizon != null && movesInto(plans.get(i), computedLoans)) {
+          w.addAll(upTo(plans.get(i), i, horizon));
+          if (w.stream().noneMatch(x -> x.on.equals(f.on))) {
+            w.add(f);
+          }
+        } else if (f != null) {
+          w.add(f);
+        }
+        work.add(w);
+      }
+      splitLoans(plans, work, booked);
+      List<List<Occurrence>> out = new ArrayList<>(plans.size());
+      for (int i = 0; i < plans.size(); i++) {
+        Work f = firsts.get(i);
+        out.add(
+            f == null
+                ? List.of()
+                : work.get(i).stream().filter(x -> x.on.equals(f.on)).map(Work::done).toList());
+      }
+      return out;
     }
-    List<Occurrence> out = new ArrayList<>();
-    Projector projector = new Projector(p);
-    Iterator<LocalDate> dates = ruleDates(p);
-    while (dates.hasNext()) {
-      LocalDate on = dates.next();
-      if (limit != null && on.isAfter(limit)) {
-        break;
-      }
-      Occurrence o = projector.at(on);
-      if (o == null) {
-        continue;
-      }
-      if (until == null) {
-        out.add(o);
-        break;
-      }
-      if (!o.dueOn().isAfter(until)) {
-        out.add(o);
-      }
+    splitLoans(plans, work, booked);
+    List<List<Occurrence>> out = new ArrayList<>(plans.size());
+    for (List<Work> w : work) {
+      out.add(w.stream().map(Work::done).toList());
     }
     return out;
   }
 
-  /** Enters or skips the first occurrence: see {@link Advance}. */
-  public static Advance advance(Plan p) {
-    Projector projector = new Projector(p);
+  /**
+   * Enters or skips the first occurrence of {@code plans.get(index)}: see {@link Advance}. The
+   * occurrence's split is the one {@link #project} shows for it, from the same plans.
+   */
+  public static Advance advance(List<Plan> plans, int index, BookedBalance booked) {
+    Plan p = plans.get(index);
     Iterator<LocalDate> dates = ruleDates(p);
     long passed = 0;
-    Occurrence first = null;
+    Work first = null;
     while (dates.hasNext()) {
       LocalDate on = dates.next();
       if (first == null) {
         passed++;
-        first = projector.at(on);
+        first = at(p, index, on);
         continue;
       }
       if (isSkipped(p, on)) {
         passed++;
         continue;
       }
-      return new Advance(first, on, passed);
+      return new Advance(split(plans, index, first, booked), on, passed);
     }
-    return new Advance(first, null, passed);
+    return new Advance(first == null ? null : split(plans, index, first, booked), null, passed);
+  }
+
+  /** The first occurrence with its split, as projected up to its due date. */
+  private static Occurrence split(List<Plan> plans, int index, Work first, BookedBalance booked) {
+    for (Occurrence o : project(plans, first.due, booked).get(index)) {
+      if (o.occurrenceOn().equals(first.on)) {
+        return o;
+      }
+    }
+    throw new IllegalStateException("first occurrence missing from its projection");
+  }
+
+  // ---- occurrences before loan splits ---------------------------------------------------------
+
+  /** An occurrence being worked out: its line amounts change when a loan split is applied. */
+  private static final class Work {
+    final int plan;
+    final LocalDate on;
+    final LocalDate due;
+    final long amount;
+    final long[] amounts;
+
+    Work(int plan, LocalDate on, LocalDate due, long amount, long[] amounts) {
+      this.plan = plan;
+      this.on = on;
+      this.due = due;
+      this.amount = amount;
+      this.amounts = amounts;
+    }
+
+    Occurrence done() {
+      long sum = 0;
+      List<Long> list = new ArrayList<>(amounts.length);
+      for (long a : amounts) {
+        sum = Math.addExact(sum, a);
+        list.add(a);
+      }
+      return new Occurrence(on, due, amount, List.copyOf(list), sum == amount);
+    }
+  }
+
+  /** A plan's occurrences due on or before {@code until}, in rule order. */
+  private static List<Work> upTo(Plan p, int index, LocalDate until) {
+    // A rule date after `until` is read only when an exception moves it to `until` or earlier.
+    LocalDate limit = until;
+    for (Map.Entry<LocalDate, Change> e : p.changes().entrySet()) {
+      Change c = e.getValue();
+      if (!c.skip()
+          && c.movedToOn() != null
+          && !c.movedToOn().isAfter(until)
+          && e.getKey().isAfter(limit)) {
+        limit = e.getKey();
+      }
+    }
+    List<Work> out = new ArrayList<>();
+    Iterator<LocalDate> dates = ruleDates(p);
+    while (dates.hasNext()) {
+      LocalDate on = dates.next();
+      if (on.isAfter(limit)) {
+        break;
+      }
+      Work w = at(p, index, on);
+      if (w != null && !w.due.isAfter(until)) {
+        out.add(w);
+      }
+    }
+    return out;
+  }
+
+  /** A plan's first occurrence, or null when every remaining one is skipped. */
+  private static Work first(Plan p, int index) {
+    Iterator<LocalDate> dates = ruleDates(p);
+    while (dates.hasNext()) {
+      Work w = at(p, index, dates.next());
+      if (w != null) {
+        return w;
+      }
+    }
+    return null;
+  }
+
+  /** The occurrence on a rule date, before any loan split; null when it is skipped. */
+  private static Work at(Plan p, int index, LocalDate on) {
+    Change c = p.changes().get(on);
+    if (c != null && c.skip()) {
+      return null;
+    }
+    LocalDate due = c != null && c.movedToOn() != null ? c.movedToOn() : on;
+    long amount = c != null && c.amountCents() != null ? c.amountCents() : p.amountCents();
+    long[] amounts = new long[p.lines().size()];
+    for (int i = 0; i < amounts.length; i++) {
+      amounts[i] = p.lines().get(i).amountCents();
+    }
+    long delta = Math.subtractExact(amount, p.amountCents());
+    if (delta != 0) {
+      int principal = principalLine(p);
+      if (amounts.length == 1) {
+        amounts[0] = amount;
+      } else if (principal >= 0 && interestLine(p) >= 0) {
+        // The principal takes the difference; the interest is worked out from the balance.
+        amounts[principal] = Math.addExact(amounts[principal], delta);
+      }
+    }
+    return new Work(index, on, due, amount, amounts);
   }
 
   private static boolean isSkipped(Plan p, LocalDate on) {
@@ -212,87 +353,114 @@ public final class Occurrences {
     return c != null && c.skip();
   }
 
-  /** Works out occurrences in rule order, carrying a loan's balance from one to the next. */
-  private static final class Projector {
-    private final Plan p;
-    private final int principal;
-    private final int interest;
-    private Long loanBalance;
+  // ---- loan splits ----------------------------------------------------------------------------
 
-    Projector(Plan p) {
-      this.p = p;
-      int pr = -1;
-      int in = -1;
+  /** The line that pays the plan's loan principal, or -1. */
+  private static int principalLine(Plan p) {
+    if (p.loan() == null) {
+      return -1;
+    }
+    for (int i = 0; i < p.lines().size(); i++) {
+      Line l = p.lines().get(i);
+      if (PRINCIPAL.equals(l.loanPart())
+          && Long.valueOf(p.loan().accountId()).equals(l.transferAccountId())) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /** The plan's interest line, or -1. */
+  private static int interestLine(Plan p) {
+    if (p.loan() == null) {
+      return -1;
+    }
+    for (int i = 0; i < p.lines().size(); i++) {
+      if (INTEREST.equals(p.lines().get(i).loanPart())) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /** The plan's principal and interest are worked out for each payment. */
+  private static boolean isComputed(Plan p) {
+    return p.loan() != null && !p.loan().manual() && principalLine(p) >= 0 && interestLine(p) >= 0;
+  }
+
+  private static boolean movesInto(Plan p, Set<Long> accounts) {
+    for (Line l : p.lines()) {
+      if (l.transferAccountId() != null && accounts.contains(l.transferAccountId())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Works out loan payments in due-date order. Each uses the booked balance before its due date
+   * plus the projected movements into its loan before that date; every occurrence that transfers
+   * into a loan account then adds its movement there.
+   */
+  private static void splitLoans(List<Plan> plans, List<List<Work>> work, BookedBalance booked) {
+    Set<Long> loanAccounts = new HashSet<>();
+    for (Plan p : plans) {
       if (p.loan() != null) {
-        for (int i = 0; i < p.lines().size(); i++) {
-          Line l = p.lines().get(i);
-          if (PRINCIPAL.equals(l.loanPart())
-              && Long.valueOf(p.loan().accountId()).equals(l.transferAccountId())
-              && pr < 0) {
-            pr = i;
-          } else if (INTEREST.equals(l.loanPart()) && in < 0) {
-            in = i;
-          }
-        }
+        loanAccounts.add(p.loan().accountId());
       }
-      boolean computed = pr >= 0 && in >= 0;
-      this.principal = computed ? pr : -1;
-      this.interest = computed ? in : -1;
     }
-
-    /** The occurrence on a rule date; null when it is skipped. */
-    Occurrence at(LocalDate on) {
-      Change c = p.changes().get(on);
-      if (c != null && c.skip()) {
-        return null;
-      }
-      LocalDate due = c != null && c.movedToOn() != null ? c.movedToOn() : on;
-      long amount = c != null && c.amountCents() != null ? c.amountCents() : p.amountCents();
-      List<Long> amounts = new ArrayList<>(p.lines().size());
-      for (Line l : p.lines()) {
-        amounts.add(l.amountCents());
-      }
-      long delta = Math.subtractExact(amount, p.amountCents());
-      if (delta != 0) {
-        if (amounts.size() == 1) {
-          amounts.set(0, amount);
-        } else if (principal >= 0) {
-          // The principal takes the difference; the interest is worked out below.
-          amounts.set(principal, Math.addExact(amounts.get(principal), delta));
-        }
-      }
-      if (principal >= 0 && !p.loan().manual()) {
-        splitLoanPayment(due, amounts);
-      }
-      long sum = 0;
-      for (long a : amounts) {
-        sum = Math.addExact(sum, a);
-      }
-      return new Occurrence(on, due, amount, List.copyOf(amounts), sum == amount);
+    if (loanAccounts.isEmpty()) {
+      return;
     }
+    List<Work> all = new ArrayList<>();
+    work.forEach(all::addAll);
+    all.sort(
+        Comparator.comparing((Work w) -> w.due)
+            .thenComparingInt(w -> w.plan)
+            .thenComparing(w -> w.on));
+    Map<Long, TreeMap<LocalDate, Long>> projected = new HashMap<>();
+    Map<Long, Map<LocalDate, Long>> bookedCache = new HashMap<>();
+    for (Work w : all) {
+      Plan p = plans.get(w.plan);
+      if (isComputed(p)) {
+        long account = p.loan().accountId();
+        long balance =
+            bookedCache
+                .computeIfAbsent(account, k -> new HashMap<>())
+                .computeIfAbsent(w.due, d -> booked.before(account, d));
+        for (long m : projected.getOrDefault(account, new TreeMap<>()).headMap(w.due).values()) {
+          balance = Math.addExact(balance, m);
+        }
+        splitPayment(p, w, balance);
+      }
+      for (int k = 0; k < w.amounts.length; k++) {
+        Long to = p.lines().get(k).transferAccountId();
+        if (to != null && loanAccounts.contains(to)) {
+          // The loan side receives the other side of the line.
+          projected
+              .computeIfAbsent(to, x -> new TreeMap<>())
+              .merge(w.due, Math.negateExact(w.amounts[k]), Math::addExact);
+        }
+      }
+    }
+  }
 
-    private void splitLoanPayment(LocalDate due, List<Long> amounts) {
-      if (loanBalance == null) {
-        loanBalance = p.loan().balanceBefore().applyAsLong(due);
-      }
-      Map.Entry<LocalDate, Long> rate = p.loan().ratesE6().floorEntry(due);
-      if (rate != null) {
-        Long i =
-            LoanInterest.periodInterest(
-                loanBalance, rate.getValue(), p.rule().frequency(), p.rule().intervalCount());
-        long total = Math.addExact(amounts.get(principal), amounts.get(interest));
-        if (i != null && i < Math.abs(total)) {
-          long sign = total < 0 ? -1 : 1;
-          amounts.set(interest, sign * i);
-          amounts.set(principal, Math.subtractExact(total, sign * i));
-        }
-      }
-      // The loan account receives the other side of every line that transfers to it.
-      for (int k = 0; k < amounts.size(); k++) {
-        if (Long.valueOf(p.loan().accountId()).equals(p.lines().get(k).transferAccountId())) {
-          loanBalance = Math.subtractExact(loanBalance, amounts.get(k));
-        }
-      }
+  /** Splits one payment's principal and interest lines from the loan balance before it. */
+  private static void splitPayment(Plan p, Work w, long balance) {
+    Map.Entry<LocalDate, Long> rate = p.loan().ratesE6().floorEntry(w.due);
+    if (rate == null) {
+      return;
+    }
+    int principal = principalLine(p);
+    int interest = interestLine(p);
+    Long i =
+        LoanInterest.periodInterest(
+            balance, rate.getValue(), p.rule().frequency(), p.rule().intervalCount());
+    long total = Math.addExact(w.amounts[principal], w.amounts[interest]);
+    if (i != null && i < Math.abs(total)) {
+      long sign = total < 0 ? -1 : 1;
+      w.amounts[interest] = sign * i;
+      w.amounts[principal] = Math.subtractExact(total, sign * i);
     }
   }
 }

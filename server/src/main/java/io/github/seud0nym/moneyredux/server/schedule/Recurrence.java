@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server.schedule;
 
+import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.YearMonth;
 
@@ -37,8 +38,20 @@ public record Recurrence(
     }
   }
 
-  /** The rule date after the occurrence {@code on}; null for a schedule that happens once. */
+  /**
+   * The rule date after the occurrence {@code on}; null for a schedule that happens once, and when
+   * the next date would be past the last date a {@code LocalDate} holds.
+   */
   public LocalDate next(LocalDate on) {
+    try {
+      return step(on);
+    } catch (DateTimeException | ArithmeticException e) {
+      // Past year 999,999,999: there is no further occurrence.
+      return null;
+    }
+  }
+
+  private LocalDate step(LocalDate on) {
     int n = intervalCount;
     return switch (frequency) {
       case ONCE -> null;
@@ -68,10 +81,15 @@ public record Recurrence(
     int d1;
     int d2;
     if (monthDay == null) {
-      // As the importer derives them from the start (ScheduleRules, Schedules).
+      // As the importer derives them from the start (ScheduleRules, Schedules); a stored second
+      // day is kept.
       int day = startOn.getDayOfMonth();
       d1 = day <= 15 ? day : day - 15;
-      d2 = d1 == 15 ? LAST_DAY : d1 + 15;
+      if (monthDay2 != null) {
+        d2 = monthDay2;
+      } else {
+        d2 = d1 == 15 ? LAST_DAY : d1 + 15;
+      }
     } else {
       d1 = monthDay;
       if (monthDay2 != null) {

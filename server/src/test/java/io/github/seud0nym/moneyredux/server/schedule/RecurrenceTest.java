@@ -32,6 +32,22 @@ class RecurrenceTest {
     return out;
   }
 
+  @Test
+  void semiMonthlyKeepsAStoredSecondDayWhenTheFirstIsDerived() {
+    Recurrence r = rule(Frequency.SEMI_MONTHLY, 1, null, 20, "2025-01-01");
+
+    assertEquals(
+        List.of("2025-01-01", "2025-01-20", "2025-02-01", "2025-02-20"),
+        series(r, "2025-01-01", 4));
+  }
+
+  @Test
+  void aStepPastTheLastDateEndsTheRule() {
+    assertNull(
+        rule(Frequency.YEARLY, Integer.MAX_VALUE, null, null, "2025-01-20").next(d("2025-01-20")));
+    assertNull(rule(Frequency.DAILY, 1, null, null, "2025-01-20").next(LocalDate.MAX));
+  }
+
   // ---- Frequency.of ----------------------------------------------------------------------------
 
   @Test

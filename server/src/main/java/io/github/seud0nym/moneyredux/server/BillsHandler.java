@@ -73,8 +73,12 @@ final class BillsHandler {
   private static BillList list(DSLContext dsl, LocalDate today, LocalDate until) {
     record Entry(LocalDate due, long scheduleId, LocalDate on, Bill bill) {}
     List<Entry> entries = new ArrayList<>();
-    for (ScheduleStore.Loaded s : ScheduleStore.active(dsl)) {
-      for (Occurrences.Occurrence o : Occurrences.project(s.plan(), until)) {
+    List<ScheduleStore.Loaded> schedules = ScheduleStore.active(dsl);
+    List<List<Occurrences.Occurrence>> projected =
+        Occurrences.project(ScheduleStore.plans(schedules), until, ScheduleStore.booked(dsl));
+    for (int i = 0; i < schedules.size(); i++) {
+      ScheduleStore.Loaded s = schedules.get(i);
+      for (Occurrences.Occurrence o : projected.get(i)) {
         entries.add(new Entry(o.dueOn(), s.id(), o.occurrenceOn(), bill(s, o, today)));
       }
     }
@@ -198,7 +202,20 @@ final class BillsHandler {
     if (s.plan().nextDueOn() == null) {
       throw conflict(ErrorCode.BILL_ENDED);
     }
-    Occurrences.Advance a = Occurrences.advance(s.plan());
+    // The split is worked out with every active schedule, as the bill list shows it: other
+    // schedules can move money into the same loan before this payment.
+    List<ScheduleStore.Loaded> active = ScheduleStore.active(dsl);
+    int index = -1;
+    for (int i = 0; i < active.size(); i++) {
+      if (active.get(i).id() == s.id()) {
+        index = i;
+      }
+    }
+    if (index < 0) {
+      throw new IllegalStateException("active schedule missing from the active list");
+    }
+    Occurrences.Advance a =
+        Occurrences.advance(ScheduleStore.plans(active), index, ScheduleStore.booked(dsl));
     Occurrences.Occurrence o = a.occurrence();
     if (o == null) {
       throw conflict(ErrorCode.BILL_ENDED);

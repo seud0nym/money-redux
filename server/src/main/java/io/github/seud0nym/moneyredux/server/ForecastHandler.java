@@ -118,7 +118,12 @@ final class ForecastHandler {
                             r.get(TXN.AMOUNT_CENTS)))));
 
     long omitted = 0;
-    for (ScheduleStore.Loaded s : ScheduleStore.active(dsl)) {
+    List<ScheduleStore.Loaded> schedules = ScheduleStore.active(dsl);
+    // Projected together: a loan payment's split counts every schedule's movements into the loan.
+    List<List<Occurrences.Occurrence>> projected =
+        Occurrences.project(ScheduleStore.plans(schedules), until, ScheduleStore.booked(dsl));
+    for (int n = 0; n < schedules.size(); n++) {
+      ScheduleStore.Loaded s = schedules.get(n);
       boolean own = Objects.equals(s.accountId(), accountId);
       List<Integer> transferLines = new ArrayList<>();
       for (int i = 0; i < s.lines().size(); i++) {
@@ -132,7 +137,7 @@ final class ForecastHandler {
       // A transfer from a schedule in another currency, or with no account, cannot be counted in
       // this account's currency without a rate.
       boolean convertible = s.accountId() != null && Objects.equals(s.currency(), currency);
-      for (Occurrences.Occurrence o : Occurrences.project(s.plan(), until)) {
+      for (Occurrences.Occurrence o : projected.get(n)) {
         LocalDate on = o.dueOn().isBefore(today) ? today : o.dueOn();
         if (own) {
           dated.add(new Dated(on, 1, item(s, o, o.amountCents())));

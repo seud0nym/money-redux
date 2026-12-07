@@ -272,12 +272,13 @@ class BillsApiTest extends ScheduleApiTestBase {
         List.of("2025-01-10", "2025-01-17", "2025-01-24", "2025-01-31", "2025-02-07"), weeklyDates);
     // 2025-02-08 is a day after until.
     assertEquals(List.of("2025-01-11", "2025-01-25"), fortnightlyDates);
-    assertEquals(
-        List.of("2025-01-11", "2025-01-25", "2025-02-08"),
-        texts(bills("?until=2025-02-08"), "dueOn").stream()
-            .filter(d -> d.equals("2025-01-11") || d.equals("2025-01-25") || d.equals("2025-02-08"))
-            .toList());
-    assertNotNull(fortnightly);
+    List<String> inclusive = new java.util.ArrayList<>();
+    for (JsonNode b : bills("?until=2025-02-08")) {
+      if (b.get("scheduleUid").asText().equals(fortnightly)) {
+        inclusive.add(b.get("dueOn").asText());
+      }
+    }
+    assertEquals(List.of("2025-01-11", "2025-01-25", "2025-02-08"), inclusive);
   }
 
   @Test
@@ -959,6 +960,82 @@ class BillsApiTest extends ScheduleApiTestBase {
       assertEquals("principal", b.get("lines").get(0).get("loanPart").asText());
       assertEquals("interest", b.get("lines").get(1).get("loanPart").asText());
     }
+  }
+
+  @Test
+  void aLoanPaymentMovedLaterDoesNotReduceTheBalanceOfAnEarlierPayment() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = loanPayment(a, "monthly_rate");
+    changeException(s, "2025-01-15", "2025-03-15", null);
+
+    JsonNode list = bills("?until=2025-02-15");
+
+    // Only the 15 February payment is due by then, and nothing has reduced the loan before it.
+    assertEquals(1, list.size());
+    assertEquals("2025-02-15", list.get(0).get("occurrenceOn").asText());
+    assertEquals(-50_000, parts(list.get(0))[0]);
+    assertEquals(-50_000, parts(list.get(0))[1]);
+  }
+
+  @Test
+  void twoPaymentsDueTheSameDayUseTheBalanceBeforeThatDayInPreviewAndEntry() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = loanPayment(a, "monthly_rate");
+    changeException(s, "2025-01-15", "2025-02-15", null);
+
+    JsonNode list = bills("?until=2025-02-15");
+    assertEquals(List.of("2025-01-15", "2025-02-15"), texts(list, "occurrenceOn"));
+    assertEquals(-50_000, parts(list.get(1))[0]);
+    assertEquals(-50_000, parts(list.get(1))[1]);
+
+    post(enterPath(s), body("2025-01-15", null), 201);
+
+    // The entered payment is booked on 15 February, so it is not before the next one either.
+    JsonNode next = bills("").get(0);
+    assertEquals("2025-02-15", next.get("occurrenceOn").asText());
+    assertEquals(-50_000, parts(next)[0]);
+    assertEquals(-50_000, parts(next)[1]);
+  }
+
+  @Test
+  void anotherSchedulesTransferIntoTheLoanCountsBeforeTheNextPayment() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = loanPayment(a, "monthly_rate");
+    long loanAccountId = queryLong("select id from account where name = 'CANARY_LOAN'");
+    String extra = schedule(a, -1_000_000, "once", 1, "2025-02-01", "2025-02-01");
+    exec(
+        "insert into schedule_split(uid, schedule_id, line_no, amount_cents, transfer_account_id,"
+            + " loan_part) values (?, ?, 0, -1000000, ?, 'extra')",
+        io.github.seud0nym.moneyredux.server.book.Uid.next(),
+        id("schedule", extra),
+        loanAccountId);
+
+    JsonNode list = bills("?until=2025-02-15");
+    JsonNode february = null;
+    for (JsonNode b : list) {
+      if (b.get("scheduleUid").asText().equals(s) && b.get("dueOn").asText().equals("2025-02-15")) {
+        february = b;
+      }
+    }
+
+    // Before 15 February: -10,000,000 + 50,000 (January principal) + 1,000,000 = -8,950,000.
+    assertNotNull(february);
+    assertEquals(-55_250, parts(february)[0]);
+    assertEquals(-44_750, parts(february)[1]);
+  }
+
+  @Test
+  void aOnceScheduleWithAHugeStoredIntervalIsStillListed() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String once = schedule(a, -100, "once", 1, "2025-01-15", "2025-01-15");
+    setSchedule(once, "interval_count", 3_000_000_000L);
+    String yearly = schedule(a, -200, "yearly", 1, "2025-01-20", "2025-01-20");
+    setSchedule(yearly, "interval_count", 3_000_000_000L);
+
+    JsonNode list = bills("?until=2035-01-01");
+
+    assertEquals(List.of(once, yearly), texts(list, "scheduleUid"));
+    assertEquals(3_000_000_000L, list.get(0).get("intervalCount").asLong());
   }
 
   @Test

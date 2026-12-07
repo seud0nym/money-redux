@@ -137,10 +137,11 @@ final class ScheduleStore {
       long id = r.get(SCHEDULE.ID);
       List<LineInfo> stored = lines.getOrDefault(id, List.of());
       long amount = r.get(SCHEDULE.AMOUNT_CENTS);
+      Frequency frequency = Frequency.of(r.get(SCHEDULE.FREQUENCY));
       Recurrence rule =
           new Recurrence(
-              Frequency.of(r.get(SCHEDULE.FREQUENCY)),
-              Math.toIntExact(r.get(SCHEDULE.INTERVAL_COUNT)),
+              frequency,
+              ruleInterval(frequency, r.get(SCHEDULE.INTERVAL_COUNT)),
               toInt(r.get(SCHEDULE.MONTH_DAY)),
               toInt(r.get(SCHEDULE.MONTH_DAY_2)),
               LocalDate.parse(r.get(SCHEDULE.START_ON)));
@@ -323,8 +324,7 @@ final class ScheduleStore {
                   new Occurrences.Loan(
                       accountId,
                       "manual".equals(r.get(LOAN.INTEREST_RULE)),
-                      rates.getOrDefault(accountId, new TreeMap<>()),
-                      on -> balanceBefore(dsl, accountId, on)));
+                      rates.getOrDefault(accountId, new TreeMap<>())));
             });
     return out;
   }
@@ -338,6 +338,29 @@ final class ScheduleStore {
         .and(TXN.POSTED_ON.lt(on.toString()))
         .fetchSingle()
         .value1();
+  }
+
+  /** The plans of the given schedules, in the same order. */
+  static List<Occurrences.Plan> plans(List<Loaded> schedules) {
+    return schedules.stream().map(Loaded::plan).toList();
+  }
+
+  /** Booked loan balances read in the given (transaction's) context. */
+  static Occurrences.BookedBalance booked(DSLContext dsl) {
+    return (accountId, on) -> balanceBefore(dsl, accountId, on);
+  }
+
+  /**
+   * The interval the rule steps by. A one-off schedule never steps, so its stored interval is not
+   * read. The schema allows any positive interval; one beyond an int is held at the int's maximum,
+   * which already steps past the last date a {@code LocalDate} holds, so the schedule ends after
+   * its next date instead of failing every list it is in.
+   */
+  static int ruleInterval(Frequency frequency, long stored) {
+    if (frequency == Frequency.ONCE) {
+      return 1;
+    }
+    return (int) Math.min(stored, Integer.MAX_VALUE);
   }
 
   private static LocalDate date(String v) {

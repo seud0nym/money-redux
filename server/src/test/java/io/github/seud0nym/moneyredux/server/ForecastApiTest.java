@@ -213,6 +213,49 @@ class ForecastApiTest extends ScheduleApiTestBase {
     assertEquals(-200_000, bank.get("endBalanceCents").asLong());
   }
 
+  /** The loan fixture of the test above; returns the loan account. */
+  private String loanFixture(String cheque) throws Exception {
+    String loanAccount = account("CANARY_LOAN", "loan");
+    txn(loanAccount, "2024-12-01", -10_000_000);
+    loan(loanAccount, "monthly_rate", "2020-01-01", 6_000_000);
+    String s = schedule(cheque, -100_000, "monthly", 1, "2025-01-15", "2025-01-15");
+    setSchedule(s, "amount_method", "loan");
+    line(s, 0, -100_000, null, loanAccount, "principal", null);
+    line(s, 1, 0, category("CANARY_BILLS", null, 0), null, "interest", null);
+    return loanAccount;
+  }
+
+  @Test
+  void aBookedPrincipalChangeBetweenPaymentsReachesTheNextSplit() throws Exception {
+    String cheque = account("CANARY_CHEQUE", "bank");
+    String loanAccount = loanFixture(cheque);
+    txn(loanAccount, "2025-02-01", 1_000_000);
+
+    JsonNode loan = forecast(loanAccount, "2025-02-20");
+
+    // Before 15 February: -10,000,000 + 1,000,000 booked + 50,000 projected = -8,950,000,
+    // interest 44,750, principal 55,250.
+    assertEquals(50_000, day(loan, "2025-01-15").get("items").get(0).get("amountCents").asLong());
+    JsonNode feb = day(loan, "2025-02-15").get("items").get(0);
+    assertEquals(55_250, feb.get("amountCents").asLong());
+    assertEquals(-8_894_750, loan.get("endBalanceCents").asLong());
+  }
+
+  @Test
+  void anotherSchedulesProjectedTransferIntoTheLoanReachesTheNextSplit() throws Exception {
+    String cheque = account("CANARY_CHEQUE", "bank");
+    String loanAccount = loanFixture(cheque);
+    String extra = schedule(cheque, -1_000_000, "once", 1, "2025-02-01", "2025-02-01");
+    line(extra, 0, -1_000_000, null, loanAccount, "extra", null);
+
+    JsonNode loan = forecast(loanAccount, "2025-02-20");
+
+    assertEquals(
+        1_000_000, day(loan, "2025-02-01").get("items").get(0).get("amountCents").asLong());
+    assertEquals(55_250, day(loan, "2025-02-15").get("items").get(0).get("amountCents").asLong());
+    assertEquals(-8_894_750, loan.get("endBalanceCents").asLong());
+  }
+
   // ---- errors and privacy ----------------------------------------------------------------------
 
   @Test
