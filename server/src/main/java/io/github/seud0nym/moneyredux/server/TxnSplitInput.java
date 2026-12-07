@@ -1,0 +1,23 @@
+package io.github.seud0nym.moneyredux.server;
+
+import io.javalin.openapi.OpenApiNullable;
+
+/**
+ * One line of {@link TxnInput}. A line is a category (or uncategorised), or one side of a transfer:
+ * never both.
+ *
+ * @param uid on {@code PUT} only: an existing line of the same transaction to keep; null for a new
+ *     line. Lines of the transaction that are not named are deleted
+ * @param amountCents minor units, signed as the transaction
+ * @param transferAccountUid makes the line one side of a transfer to that account; the server
+ *     creates and maintains the other side
+ * @param transferAmountCents the amount on the other account's side, in its currency. Optional when
+ *     both accounts have the same currency (it is then the negated amount); required otherwise
+ */
+public record TxnSplitInput(
+    @OpenApiNullable String uid,
+    long amountCents,
+    @OpenApiNullable String categoryUid,
+    @OpenApiNullable String memo,
+    @OpenApiNullable String transferAccountUid,
+    @OpenApiNullable Long transferAmountCents) {}

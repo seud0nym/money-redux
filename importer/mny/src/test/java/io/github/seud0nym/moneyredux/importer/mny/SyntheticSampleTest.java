@@ -86,7 +86,7 @@ class SyntheticSampleTest {
     HOLDINGS.put("Investment / Other", "1300.000000");
     HOLDINGS.put("Investment / Other Bond", "500.000000");
     HOLDINGS.put("Investment / Savings Bond", "6000.000000");
-    HOLDINGS.put("Investment / Telstra", "80.000000");
+    HOLDINGS.put("Investment / Telstra", "640.000000"); // after the 8-for-1 split
     HOLDINGS.put("Investment / Unit Trust", "186.000000");
     HOLDINGS.put("Investment Transfers / Transferrable", "10.000000");
     HOLDINGS.put("Investment Transfers / Unit Trust", "6.000000");
@@ -302,6 +302,60 @@ class SyntheticSampleTest {
           List.of(),
           strings(c, "SELECT name FROM account WHERE notes IS NOT NULL"),
           "no account has notes in the sample");
+
+      // Payee name variations (README, Payees): hidden rows whose parent is the payee.
+      assertEquals(
+          List.of("Boss|Employer|1", "Manager|Employer|1", "The Boss|Employer|1"),
+          strings(
+              c,
+              "SELECT v.name || '|' || p.name || '|' || v.is_hidden FROM payee v"
+                  + " JOIN payee p ON p.id = v.parent_id ORDER BY v.name"),
+          "payee name variations");
+      assertEquals(
+          List.of(),
+          strings(c, "SELECT name FROM payee WHERE is_hidden = 1 AND parent_id IS NULL"),
+          "every hidden payee is a name variation");
+
+      // Classifications (README, Classifications): the slot is CT.ctid, and Money's category
+      // dimension (ctid 0) has none.
+      assertEquals(
+          List.of("1|Test Classification", "2|Other"),
+          strings(
+              c,
+              "SELECT slot || '|' || name FROM classification WHERE slot IS NOT NULL ORDER BY slot"),
+          "classification slots");
+      assertEquals(
+          List.of(
+              "Other|Class|", "Other|Not a subclass|",
+              "Test Classification|Sub Level|Top Level", "Test Classification|Top Level|"),
+          strings(
+              c,
+              "SELECT c.name || '|' || v.name || '|' || COALESCE(p.name, '')"
+                  + " FROM classification_value v JOIN classification c ON c.id = v.classification_id"
+                  + " LEFT JOIN classification_value p ON p.id = v.parent_id ORDER BY 1"),
+          "classification values and sub-values");
+      assertEquals(
+          List.of(
+              "2026-11-11|1|Sub Level", "2026-11-11|2|Not a subclass",
+              "2026-12-04|1|Top Level", "2026-12-04|2|Class"),
+          strings(
+              c,
+              "SELECT t.posted_on || '|' || tc.slot || '|' || v.name FROM txn_classification tc"
+                  + " JOIN txn t ON t.id = tc.txn_id JOIN account a ON a.id = t.account_id"
+                  + " JOIN classification_value v ON v.id = tc.value_id"
+                  + " WHERE a.name = 'Credit Card PIF AB' ORDER BY 1"),
+          "classified transactions");
+      assertEquals(
+          List.of("4"),
+          strings(c, "SELECT COUNT(*) FROM txn_classification"),
+          "only those two transactions are classified");
+      assertEquals(
+          List.of(),
+          strings(
+              c,
+              "SELECT c.name FROM category c JOIN classification_value v ON v.name = c.name"
+                  + " WHERE v.name IN ('Top Level', 'Sub Level', 'Class', 'Not a subclass')"),
+          "classification values are not categories");
 
       // Loans: every loan account has terms.
       List<String> loansWithoutTerms =

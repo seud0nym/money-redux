@@ -10,9 +10,26 @@
   "theme": {
     "toggle": "Switch between light and dark theme"
   },
-  "home": {
-    "title": "Welcome",
-    "intro": "Your books will appear here."
+  "accounts": {
+    "title": "Accounts",
+    "name": "Account",
+    "balance": "Balance",
+    "cleared": "Cleared",
+    "total": "Total",
+    "closedTag": "(closed)",
+    "showClosed": "Show closed accounts",
+    "loading": "Loading accounts",
+    "failed": "The accounts could not be loaded.",
+    "empty": "No accounts to show.",
+    "kind": {
+      "bank": "Bank accounts",
+      "credit_card": "Credit cards",
+      "cash": "Cash",
+      "asset": "Assets",
+      "liability": "Liabilities",
+      "loan": "Loans",
+      "investment": "Investments"
+    }
   },
   "about": {
     "title": "About",
