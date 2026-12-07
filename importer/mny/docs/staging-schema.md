@@ -2,7 +2,7 @@
 
 `staging.sqlite` is the extractor's output and its contract with any consumer: a loader for a budgeting app, a
 report, an export. This page explains what each table means, the units and signs it uses, and what can be null. The
-DDL in `schema/0001_staging.sql` to `schema/0006_institutions.sql` is the authority. Where this page and the DDL disagree,
+DDL in `schema/0001_staging.sql` to `schema/0007_payees_classifications.sql` is the authority. Where this page and the DDL disagree,
 the DDL wins and this page is wrong.
 
 Staging is target-neutral. It drops nothing Money holds that the extractor understands. A consumer filters what it
@@ -15,7 +15,7 @@ cannot use; the extractor never filters for a target.
 - **Only published when it passes.** The extractor builds staging in a temp file and moves it into place only when
   every count reconciles with the raw archive and every integrity check passes. A failed run leaves the previous file
   untouched, so a `staging.sqlite` that exists has passed.
-- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `6`. The schema files are applied in order,
+- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `7`. The schema files are applied in order,
   and each later file only adds tables and columns. A consumer should check the version and refuse one it does not
   know.
 - **SQLite 3.37 or later.** All tables are `STRICT`. Open the file read-only, with `PRAGMA foreign_keys = ON` if you
@@ -52,7 +52,7 @@ Key and value pairs about the run. It holds no financial data and never the sour
 
 | Key | Value |
 |---|---|
-| `schema_version` | `6` |
+| `schema_version` | `7` |
 | `extractor_version` | the extractor's version |
 | `extracted_at` | when the raw archive was made, UTC ISO-8601 |
 | `source_size_bytes` | size of the Money file |
@@ -143,6 +143,8 @@ not here.
 |---|---|---|
 | `id` | no | `hpay` |
 | `name` | no | Not unique: Money allows two payees with the same name |
+| `parent_id` | yes | the payee this row is a name variation of (`PAY.hpayParent`; verified on the sample). Null for an ordinary payee; one that names no payee, or the row itself, is dropped and counted |
+| `is_hidden` | no | `PAY.fHidden`. Money's name variations are hidden rows with a `parent_id`; a hidden row with no parent is **(unverified)** |
 
 ## Transactions
 
@@ -198,8 +200,13 @@ A transfer from one split line to a transaction in another account.
 
 Money's two optional tags on a transaction or split line, beside its category.
 
-- **`classification`**: `id` (`CT.hct`), `name`, and `src_fld` (raw `CT.fldTrn`; -1 = not in use).
-- **`classification_value`**: `id` (the `CAT.hcat` of the value), `classification_id` (null if unknown), and `name`.
+- **`classification`**: `id` (`CT.hct`), `name`, `slot` (1 or 2: the slot whose values it holds; `CT.ctid`, verified on
+  the sample), raw `src_fld` (`CT.fldTrn`, not the slot) and raw `src_ctid`. Money's category dimension (`ctid` 0) is a
+  row too, with no slot.
+- **`classification_value`**: `id` (the `CAT.hcat` of the value), `classification_id` (null if unknown), `name`, and
+  `parent_id` (the value it is a sub-value of, in the same classification; null for a top-level value). A `CAT` row is
+  a value when its `hct` names a classification with a slot; a row whose `hct` is null or names no `CT` row is a value
+  when it is top level, has no income/expense type and no children (how values were found before `hct` was read).
 - **`txn_classification`**: `txn_id`, `slot` (1 or 2, Money's two classification slots) and `value_id`.
 - **`txn_split_classification`**: the same per split line, keyed by `txn_id`, `split_no` and `slot`.
 
@@ -413,6 +420,7 @@ staging if any returns rows. A consumer can rerun them.
 | `v_chk_schedule_totals` | a schedule's splits sum to its amount |
 | `v_chk_split_transfers` | a split transfer joins two accounts with opposite amounts |
 | `v_chk_budget_live` | exactly one live budget when any budget exists |
+| `v_chk_classification_slots` | a value of a known classification is used only in that classification's slot; a sub-value is in its parent's classification |
 
 The run also checks that every staged table's row count reconciles with the raw archive, counting the rows left out
 by reason. It logs only counts and pass or fail, and exits 1 if verification fails.

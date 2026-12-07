@@ -61,8 +61,9 @@ public final class Stager {
           "/schema/0003_investments.sql",
           "/schema/0004_loans.sql",
           "/schema/0005_budgets.sql",
-          "/schema/0006_institutions.sql");
-  static final String SCHEMA_VERSION = "6";
+          "/schema/0006_institutions.sql",
+          "/schema/0007_payees_classifications.sql");
+  static final String SCHEMA_VERSION = "7";
   private static final int MAX_CHECK_IDS = 20;
 
   /** Columns the transform reads. Names are Money's (see docs/money-notes.md). */
@@ -96,7 +97,13 @@ public final class Stager {
             need("szFull", TEXT),
             need("lType", INT),
             need("fHidden", BOOL)));
-    m.put("PAY", List.of(need("hpay", INT), need("szFull", TEXT)));
+    m.put(
+        "PAY",
+        List.of(
+            need("hpay", INT),
+            need("szFull", TEXT),
+            need("hpayParent", INT),
+            need("fHidden", BOOL)));
     m.put(
         "TRN",
         List.of(
@@ -116,7 +123,9 @@ public final class Stager {
             need("hsec", INT)));
     m.put("TRN_SPLIT", List.of(need("htrn", INT), need("htrnParent", INT), need("iSplit", INT)));
     m.put("TRN_XFER", List.of(need("htrnFrom", INT), need("htrnLink", INT)));
-    m.put("CT", List.of(need("hct", INT), need("szFull", TEXT), need("fldTrn", INT)));
+    m.put(
+        "CT",
+        List.of(need("hct", INT), need("szFull", TEXT), need("fldTrn", INT), need("ctid", INT)));
     m.put(
         "BILL",
         List.of(
@@ -788,9 +797,15 @@ public final class Stager {
                         RawReader.getLong(rs, 6)));
               }
             }
-            try (ResultSet rs = st.executeQuery("SELECT hpay, szFull FROM PAY")) {
+            try (ResultSet rs =
+                st.executeQuery("SELECT hpay, szFull, hpayParent, fHidden FROM PAY")) {
               while (rs.next()) {
-                pay.add(new Payees.Row(rs.getLong(1), rs.getString(2)));
+                pay.add(
+                    new Payees.Row(
+                        rs.getLong(1),
+                        rs.getString(2),
+                        RawReader.getLong(rs, 3),
+                        rs.getInt(4) != 0));
               }
             }
           }
@@ -928,11 +943,14 @@ public final class Stager {
                         RawReader.getLong(rs, 14)));
               }
             }
-            try (ResultSet rs = st.executeQuery("SELECT hct, szFull, fldTrn FROM CT")) {
+            try (ResultSet rs = st.executeQuery("SELECT hct, szFull, fldTrn, ctid FROM CT")) {
               while (rs.next()) {
                 ct.add(
                     new Classifications.Row(
-                        rs.getLong(1), rs.getString(2), RawReader.getLong(rs, 3)));
+                        rs.getLong(1),
+                        rs.getString(2),
+                        RawReader.getLong(rs, 3),
+                        RawReader.getLong(rs, 4)));
               }
             }
             try (ResultSet rs =
@@ -996,7 +1014,10 @@ public final class Stager {
           fis.institutions().forEach(x -> institutionIds.add(x.id()));
           Accounts.Result a =
               Accounts.transform(acct, spans, fileStart[0], runDate, institutionIds);
-          Categories.Result cs = Categories.transform(cat);
+          Set<Long> ctIds = new HashSet<>();
+          ct.forEach(x -> ctIds.add(x.hct()));
+          Categories.Result cs =
+              Categories.transform(cat, ctIds, Classifications.classificationIds(ct));
           Payees.Result p = Payees.transform(pay);
           Set<Long> accountIds = new HashSet<>();
           a.accounts().forEach(x -> accountIds.add(x.id()));
@@ -1169,10 +1190,13 @@ public final class Stager {
       ps.executeBatch();
     }
     try (PreparedStatement ps =
-        conn.prepareStatement("INSERT INTO payee (id, name) VALUES (?, ?)")) {
+        conn.prepareStatement(
+            "INSERT INTO payee (id, name, parent_id, is_hidden) VALUES (?, ?, ?, ?)")) {
       for (Payees.Payee p : t.payees().payees()) {
         ps.setLong(1, p.id());
         ps.setString(2, p.name());
+        setLong(ps, 3, p.parentId());
+        ps.setInt(4, p.hidden() ? 1 : 0);
         ps.addBatch();
       }
       ps.executeBatch();
@@ -1371,22 +1395,27 @@ public final class Stager {
       ps.executeBatch();
     }
     try (PreparedStatement ps =
-        conn.prepareStatement("INSERT INTO classification (id, name, src_fld) VALUES (?, ?, ?)")) {
+        conn.prepareStatement(
+            "INSERT INTO classification (id, name, src_fld, slot, src_ctid) VALUES (?, ?, ?, ?, ?)")) {
       for (Classifications.Classification x : t.classes().classifications()) {
         ps.setLong(1, x.id());
         ps.setString(2, x.name());
         setLong(ps, 3, x.srcFld());
+        setLong(ps, 4, x.slot());
+        setLong(ps, 5, x.srcCtid());
         ps.addBatch();
       }
       ps.executeBatch();
     }
     try (PreparedStatement ps =
         conn.prepareStatement(
-            "INSERT INTO classification_value (id, classification_id, name) VALUES (?, ?, ?)")) {
+            "INSERT INTO classification_value (id, classification_id, name, parent_id)"
+                + " VALUES (?, ?, ?, ?)")) {
       for (Classifications.Value x : t.classes().values()) {
         ps.setLong(1, x.id());
         setLong(ps, 2, x.classificationId());
         ps.setString(3, x.name());
+        setLong(ps, 4, x.parentId());
         ps.addBatch();
       }
       ps.executeBatch();

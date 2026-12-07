@@ -200,7 +200,7 @@ class StageTest {
             "event=stage.account_kind src_type=6 kind=LOAN count=1",
             "event=stage.entity entity=ACCOUNT rows_source=8 rows_staged=7 rows_skipped=1 match=true",
             "event=stage.entity entity=CATEGORY rows_source=14 rows_staged=11 rows_skipped=3 match=true",
-            "event=stage.entity entity=PAYEE rows_source=4 rows_staged=4 rows_skipped=0 match=true",
+            "event=stage.entity entity=PAYEE rows_source=6 rows_staged=6 rows_skipped=0 match=true",
             "entity=ACCOUNT adjustment=SKIPPED_SPECIAL_ROW count=1",
             "entity=ACCOUNT adjustment=NAME_DUPLICATE_RENAMED count=1",
             "entity=ACCOUNT adjustment=NAME_MISSING count=1",
@@ -230,6 +230,8 @@ class StageTest {
             "entity=CATEGORY adjustment=NAME_MISSING count=1",
             "entity=PAYEE adjustment=NAME_MISSING count=1",
             "entity=PAYEE adjustment=NAME_TRIMMED count=1",
+            "entity=PAYEE adjustment=PARENT_DANGLING count=1",
+            "entity=PAYEE adjustment=HIDDEN_KEPT count=2",
             "event=stage.column_profile table=ACCT table_no=1 column=dtOpen rows=8 nulls=3",
             "event=stage.check check=v_chk_transfers rows=0",
             "event=stage.code_count entity=SCHEDULE column=all.frq src_type=3 count=4",
@@ -325,11 +327,14 @@ class StageTest {
   void payeesAndMeta() throws Exception {
     assertEquals(
         List.of(
-            row(1, SyntheticMoney.PAYEE),
-            row(2, "Payee 2"),
-            row(3, SyntheticMoney.PAYEE + "_PADDED"),
-            row(4, SyntheticMoney.PAYEE)),
-        rows("SELECT id, name FROM payee ORDER BY id"));
+            row(1, SyntheticMoney.PAYEE, -1, 0),
+            row(2, "Payee 2", -1, 0),
+            row(3, SyntheticMoney.PAYEE + "_PADDED", -1, 0),
+            row(4, SyntheticMoney.PAYEE, -1, 0),
+            row(5, SyntheticMoney.PAYEE + "_ALIAS", 1, 1),
+            row(6, SyntheticMoney.PAYEE + "_ALIAS_ORPHAN", -1, 1)),
+        rows("SELECT id, name, COALESCE(parent_id, -1), is_hidden FROM payee ORDER BY id"),
+        "name variations keep their parent; a parent that names no payee is dropped");
     List<List<Object>> meta = rows("SELECT key, value FROM meta ORDER BY key");
     assertEquals(
         List.of(
@@ -339,7 +344,7 @@ class StageTest {
             "source_mtime",
             "source_size_bytes"),
         meta.stream().map(r -> r.get(0)).toList());
-    assertTrue(meta.contains(row("schema_version", "6")));
+    assertTrue(meta.contains(row("schema_version", "7")));
     assertTrue(meta.contains(row("source_size_bytes", Long.toString(Files.size(money)))));
   }
 

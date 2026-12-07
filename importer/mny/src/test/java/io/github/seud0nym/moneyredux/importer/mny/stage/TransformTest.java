@@ -538,4 +538,79 @@ class TransformTest {
       assertEquals(0, Investments.DEFAULT_SIGNS.getOrDefault(none, 0), "code moves no shares");
     }
   }
+
+  @Test
+  void payeeNameVariationsKeepTheirParent() {
+    var r =
+        Payees.transform(
+            List.of(
+                new Payees.Row(7, "P", null, false),
+                new Payees.Row(47, "Alias A", 7L, true),
+                new Payees.Row(48, "Alias B", -1L, true),
+                new Payees.Row(49, "Self", 49L, false),
+                new Payees.Row(50, "Orphan", 999L, true)));
+    assertEquals(
+        List.of(-1L, 7L, -1L, -1L, -1L),
+        r.payees().stream().map(p -> p.parentId() == null ? -1L : p.parentId()).toList());
+    assertEquals(
+        List.of(false, true, true, false, true),
+        r.payees().stream().map(Payees.Payee::hidden).toList());
+    assertEquals(2, r.tally().get(Adjustment.PARENT_DANGLING), "self and unknown parents dropped");
+    assertEquals(3, r.tally().get(Adjustment.HIDDEN_KEPT));
+  }
+
+  @Test
+  void classificationSlotIsCtidAndCategoryDimensionHasNone() {
+    List<Classifications.Row> ct =
+        List.of(
+            new Classifications.Row(0, "Category", -264437773L, 0L),
+            new Classifications.Row(1, "One", -1L, 1L),
+            new Classifications.Row(2, "Two", -1L, 2L),
+            new Classifications.Row(3, "Two again", -1L, 2L));
+    assertEquals(Map.of(1L, 1L, 2L, 2L), Classifications.slots(ct));
+    assertEquals(
+        Set.of(1L, 2L, 3L),
+        Classifications.classificationIds(ct),
+        "a second classification with a taken slot still owns its values");
+    var r = Classifications.transform(ct, List.of());
+    assertEquals(
+        java.util.Arrays.asList(null, 1L, 2L, null),
+        r.classifications().stream().map(Classifications.Classification::slot).toList());
+    assertEquals(1, r.tally().get(Adjustment.CLASSIFICATION_SLOT_DUPLICATE));
+  }
+
+  @Test
+  void classificationValuesAreFoundByHctWithTheirSubValues() {
+    // CT 0 is Money's categories; CT 1 and 2 are the two classifications.
+    var r =
+        Categories.transform(
+            List.of(
+                new Categories.Row(130, null, "INCOME", -1L, false, 0L),
+                new Categories.Row(131, 130L, "Wages", 2L, false, 0L),
+                new Categories.Row(140, null, "Untyped childless category", -1L, false, 0L),
+                new Categories.Row(274, null, "Top Level", -1L, false, 1L),
+                new Categories.Row(275, 274L, "Sub Level", -1L, false, 1L),
+                new Categories.Row(276, null, "Class", -1L, false, 2L),
+                new Categories.Row(277, 274L, "Other classification's child", -1L, false, 2L),
+                new Categories.Row(278, 279L, "Loop A", -1L, false, 1L),
+                new Categories.Row(279, 278L, "Loop B", -1L, false, 1L)),
+            Set.of(0L, 1L, 2L),
+            Set.of(1L, 2L));
+    assertEquals(
+        List.of(130L, 140L, 131L),
+        r.categories().stream().map(Categories.Category::id).toList(),
+        "an untyped childless row of CT 0 stays a category");
+    assertEquals(
+        List.of(
+            new Categories.ClassValue(274, "Top Level", 1L, null),
+            new Categories.ClassValue(275, "Sub Level", 1L, 274L),
+            new Categories.ClassValue(276, "Class", 2L, null),
+            new Categories.ClassValue(277, "Other classification's child", 2L, null),
+            new Categories.ClassValue(278, "Loop A", 1L, null),
+            new Categories.ClassValue(279, "Loop B", 1L, 278L)),
+        r.classValues());
+    assertEquals(1, r.tally().get(Adjustment.PARENT_DANGLING), "parent in another classification");
+    assertEquals(1, r.tally().get(Adjustment.PARENT_CYCLE));
+    assertEquals(6, r.tally().get(Adjustment.MOVED_TO_CLASSIFICATION_VALUE));
+  }
 }

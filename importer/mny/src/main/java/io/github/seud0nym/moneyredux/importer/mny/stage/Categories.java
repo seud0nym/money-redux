@@ -33,10 +33,15 @@ public final class Categories {
   }
 
   /**
-   * A CAT row that is a classification value, not a category: top level, no income/expense type, no
-   * children. {@code hct} is CAT.hct when the column exists.
+   * A CAT row that is a classification value, not a category. {@code hct} is CAT.hct when the
+   * column exists; {@code parentId} is the value it is a sub-value of (same classification), or
+   * null.
    */
-  public record ClassValue(long id, String name, Long hct) {}
+  public record ClassValue(long id, String name, Long hct, Long parentId) {
+    public ClassValue(long id, String name, Long hct) {
+      this(id, name, hct, null);
+    }
+  }
 
   /** One staging category. {@code depth} is 0 for top level. */
   public record Category(
@@ -81,11 +86,31 @@ public final class Categories {
     };
   }
 
+  /** As {@link #transform(List, Set, Set)} with no CT rows known: values are found by shape. */
   public static Result transform(List<Row> rows) {
+    return transform(rows, Set.of(), Set.of());
+  }
+
+  /**
+   * @param ctIds every CT.hct
+   * @param classificationIds the CT.hct of the two classifications (ctid 1 and 2). A CAT row whose
+   *     hct is one of these is a classification value, with its sub-values (verified on the
+   *     synthetic sample). A row whose hct names another CT row (ctid 0: Money's categories) is a
+   *     category. A row whose hct is null or names no CT row is a value if it has the shape Money's
+   *     values had before CAT.hct was read: top level, no income/expense type, no children.
+   */
+  public static Result transform(List<Row> rows, Set<Long> ctIds, Set<Long> classificationIds) {
     Map<Long, Row> byId = new TreeMap<>();
+    Map<Long, Row> valueRows = new TreeMap<>();
+    Set<Long> allIds = new HashSet<>();
     for (Row r : rows) {
-      if (byId.put(r.hcat(), r) != null) {
+      if (!allIds.add(r.hcat())) {
         throw StepFailure.of(Step.TRANSFORM, Reason.DUPLICATE_ID).id(r.hcat());
+      }
+      if (r.hct() != null && classificationIds.contains(r.hct())) {
+        valueRows.put(r.hcat(), r);
+      } else {
+        byId.put(r.hcat(), r);
       }
     }
     Map<Long, List<Adjustment>> notes = new HashMap<>();
@@ -108,25 +133,9 @@ public final class Categories {
     }
 
     // Break cycles: make the lowest id in each cycle top-level.
-    for (Long start : byId.keySet()) {
-      Set<Long> path = new LinkedHashSet<>();
-      Long cur = start;
-      while (cur != null && path.add(cur)) {
-        cur = parent.get(cur);
-      }
-      if (cur != null) {
-        List<Long> cycle = new ArrayList<>();
-        boolean in = false;
-        for (Long id : path) {
-          in |= id.equals(cur);
-          if (in) {
-            cycle.add(id);
-          }
-        }
-        Long cut = cycle.stream().min(Long::compare).orElseThrow();
-        parent.remove(cut);
-        notes.get(cut).add(Adjustment.PARENT_CYCLE);
-      }
+    for (Long cut : cycleCuts(byId.keySet(), parent)) {
+      parent.remove(cut);
+      notes.get(cut).add(Adjustment.PARENT_CYCLE);
     }
 
     // Depth, then insertion order (depth, id).
@@ -158,6 +167,30 @@ public final class Categories {
     Set<Long> hasChildren = new HashSet<>(parent.values());
     List<ClassValue> classValues = new ArrayList<>();
     Tally tally = new Tally();
+    Map<Long, Long> valueParent = new HashMap<>();
+    for (Row r : valueRows.values()) {
+      Long p = r.parent();
+      if (p == null || p == -1) {
+        continue;
+      }
+      if (!valueRows.containsKey(p) || !r.hct().equals(valueRows.get(p).hct())) {
+        tally.add(Adjustment.PARENT_DANGLING);
+      } else {
+        valueParent.put(r.hcat(), p);
+      }
+    }
+    for (Long cut : cycleCuts(valueRows.keySet(), valueParent)) {
+      valueParent.remove(cut);
+      tally.add(Adjustment.PARENT_CYCLE);
+    }
+    for (Row r : valueRows.values()) {
+      Long p = valueParent.get(r.hcat());
+      String name = MoneyValues.clean(r.name());
+      classValues.add(
+          new ClassValue(
+              r.hcat(), name == null ? "Classification value " + r.hcat() : name, r.hct(), p));
+      tally.add(Adjustment.MOVED_TO_CLASSIFICATION_VALUE);
+    }
     Map<Long, Kind> kinds = new HashMap<>();
     Map<Long, Set<String>> siblingNames = new HashMap<>();
     List<Category> out = new ArrayList<>(ordered.size());
@@ -168,7 +201,8 @@ public final class Categories {
       typeCounts.merge(
           new TypeCount(depth.get(r.hcat()), r.lType() == null ? -1 : r.lType()), 1, Integer::sum);
       Kind own = kindOf(r.lType());
-      if (p == null && own == null && !hasChildren.contains(r.hcat())) {
+      boolean hctKnown = r.hct() != null && ctIds.contains(r.hct());
+      if (!hctKnown && p == null && own == null && !hasChildren.contains(r.hcat())) {
         String name = MoneyValues.clean(r.name());
         classValues.add(
             new ClassValue(
@@ -235,5 +269,34 @@ public final class Categories {
               r.hcat(), p, candidate, kind, depth.get(r.hcat()), r.hidden(), List.copyOf(n)));
     }
     return new Result(out, classValues, rows.size(), tally, typeCounts);
+  }
+
+  /**
+   * The rows whose parent link to remove so that no parent chain loops: the lowest id in each
+   * cycle. Removes the links from {@code parent} as it goes, so each cycle is cut once.
+   */
+  private static List<Long> cycleCuts(Set<Long> ids, Map<Long, Long> parent) {
+    List<Long> cuts = new ArrayList<>();
+    for (Long start : ids) {
+      Set<Long> path = new LinkedHashSet<>();
+      Long cur = start;
+      while (cur != null && path.add(cur)) {
+        cur = parent.get(cur);
+      }
+      if (cur != null) {
+        List<Long> cycle = new ArrayList<>();
+        boolean in = false;
+        for (Long id : path) {
+          in |= id.equals(cur);
+          if (in) {
+            cycle.add(id);
+          }
+        }
+        Long cut = cycle.stream().min(Long::compare).orElseThrow();
+        parent.remove(cut);
+        cuts.add(cut);
+      }
+    }
+    return cuts;
   }
 }

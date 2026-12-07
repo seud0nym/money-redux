@@ -1,0 +1,179 @@
+package io.github.seud0nym.moneyredux.server.imports;
+
+import io.github.seud0nym.moneyredux.server.imports.ImportException.Reason;
+import java.sql.Connection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.jooq.DSLContext;
+import org.jooq.Record;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
+
+/**
+ * The rows of a staging file that the core-ledger import reads, in Money id order. The staging
+ * schema has no generated jOOQ classes (it belongs to the importer), so these few fixed queries are
+ * plain SQL; none takes a parameter.
+ */
+record Staged(
+    String extractorVersion,
+    List<Institution> institutions,
+    List<Account> accounts,
+    List<Payee> payees,
+    List<Category> categories,
+    List<Classification> classifications,
+    List<Value> values,
+    List<Txn> txns,
+    List<Split> splits,
+    List<SplitTransfer> splitTransfers,
+    List<TxnClass> txnClasses,
+    List<SplitClass> splitClasses,
+    Map<Long, Long> balances) {
+
+  record Institution(long id, String name, String notes, boolean hidden) {}
+
+  record Account(
+      long id,
+      String name,
+      String kind,
+      String openedOn,
+      String closedOn,
+      long openingCents,
+      Long relatedId,
+      Long institutionId,
+      boolean favourite,
+      Long creditLimitCents,
+      Long srcLimitCents,
+      String notes) {}
+
+  record Payee(long id, String name, Long parentId, boolean hidden) {}
+
+  record Category(long id, Long parentId, String name, String kind) {}
+
+  record Classification(long id, String name, Long slot) {}
+
+  record Value(long id, Long classificationId, String name, Long parentId) {}
+
+  record Txn(
+      long id,
+      long accountId,
+      String postedOn,
+      String number,
+      Long payeeId,
+      String memo,
+      long amountCents,
+      Long transferTxnId,
+      String clearedState,
+      boolean isVoid) {}
+
+  record Split(long txnId, long splitNo, Long categoryId, long amountCents, String memo) {}
+
+  record SplitTransfer(long txnId, long splitNo, long transferTxnId) {}
+
+  record TxnClass(long txnId, long slot, long valueId) {}
+
+  record SplitClass(long txnId, long splitNo, long slot, long valueId) {}
+
+  /**
+   * @throws ImportException {@code STAGING_VERSION} when the file is another schema version; any
+   *     other exception means the file is not a readable staging file
+   */
+  static Staged read(Connection connection, int version) {
+    DSLContext db = DSL.using(connection, SQLDialect.SQLITE);
+    Map<String, String> meta = new HashMap<>();
+    for (Record r : db.fetch("select key, value from meta")) {
+      meta.put(r.get(0, String.class), r.get(1, String.class));
+    }
+    // meta first: a SQLite file without the staging tables is not a staging file at all.
+    Object userVersion = db.fetchValue("pragma user_version");
+    if (!(userVersion instanceof Number n)
+        || n.intValue() != version
+        || !String.valueOf(version).equals(meta.get("schema_version"))) {
+      throw new ImportException(Reason.STAGING_VERSION);
+    }
+    Map<Long, Long> balances = new HashMap<>();
+    for (Record r : db.fetch("select account_id, balance_cents from v_account_balance")) {
+      balances.put(r.get(0, Long.class), r.get(1, Long.class));
+    }
+    return new Staged(
+        meta.get("extractor_version"),
+        db.fetch("select id, name, notes, is_hidden from institution order by id")
+            .map(r -> new Institution(lng(r, 0), str(r, 1), str(r, 2), bool(r, 3))),
+        db.fetch(
+                "select id, name, kind, opened_on, closed_on, opening_balance_cents,"
+                    + " related_account_id, institution_id, is_favourite, credit_limit_cents,"
+                    + " src_limit_cents, notes from account order by id")
+            .map(
+                r ->
+                    new Account(
+                        lng(r, 0),
+                        str(r, 1),
+                        str(r, 2),
+                        str(r, 3),
+                        str(r, 4),
+                        lng(r, 5),
+                        opt(r, 6),
+                        opt(r, 7),
+                        bool(r, 8),
+                        opt(r, 9),
+                        opt(r, 10),
+                        str(r, 11))),
+        db.fetch("select id, name, parent_id, is_hidden from payee order by id")
+            .map(r -> new Payee(lng(r, 0), str(r, 1), opt(r, 2), bool(r, 3))),
+        db.fetch("select id, parent_id, name, kind from category order by id")
+            .map(r -> new Category(lng(r, 0), opt(r, 1), str(r, 2), str(r, 3))),
+        db.fetch("select id, name, slot from classification order by id")
+            .map(r -> new Classification(lng(r, 0), str(r, 1), opt(r, 2))),
+        db.fetch(
+                "select id, classification_id, name, parent_id from classification_value order by id")
+            .map(r -> new Value(lng(r, 0), opt(r, 1), str(r, 2), opt(r, 3))),
+        db.fetch(
+                "select id, account_id, posted_on, number, payee_id, memo, amount_cents,"
+                    + " transfer_txn_id, cleared_state, is_void from txn order by id")
+            .map(
+                r ->
+                    new Txn(
+                        lng(r, 0),
+                        lng(r, 1),
+                        str(r, 2),
+                        str(r, 3),
+                        opt(r, 4),
+                        str(r, 5),
+                        lng(r, 6),
+                        opt(r, 7),
+                        str(r, 8),
+                        bool(r, 9))),
+        db.fetch(
+                "select txn_id, split_no, category_id, amount_cents, memo from txn_split"
+                    + " order by txn_id, split_no")
+            .map(r -> new Split(lng(r, 0), lng(r, 1), opt(r, 2), lng(r, 3), str(r, 4))),
+        db.fetch(
+                "select txn_id, split_no, transfer_txn_id from split_transfer"
+                    + " order by txn_id, split_no")
+            .map(r -> new SplitTransfer(lng(r, 0), lng(r, 1), lng(r, 2))),
+        db.fetch("select txn_id, slot, value_id from txn_classification order by txn_id, slot")
+            .map(r -> new TxnClass(lng(r, 0), lng(r, 1), lng(r, 2))),
+        db.fetch(
+                "select txn_id, split_no, slot, value_id from txn_split_classification"
+                    + " order by txn_id, split_no, slot")
+            .map(r -> new SplitClass(lng(r, 0), lng(r, 1), lng(r, 2), lng(r, 3))),
+        balances);
+  }
+
+  private static long lng(Record r, int i) {
+    return r.get(i, Long.class);
+  }
+
+  private static Long opt(Record r, int i) {
+    return r.get(i, Long.class);
+  }
+
+  private static String str(Record r, int i) {
+    return r.get(i, String.class);
+  }
+
+  private static boolean bool(Record r, int i) {
+    Long v = r.get(i, Long.class);
+    return v != null && v != 0;
+  }
+}

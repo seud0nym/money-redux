@@ -93,7 +93,8 @@ using structure only (see `privacy-and-logging.md`).
 
 - Seen in the real file (`columns` command): `lHcls1` is used on 1,906 rows with 2 distinct values; `lHcls2` and
   `lHclsKak` are always -1. `CT` has 2 rows (`hct`, `szFull`, `fldTrn`, `szFullAlt`, `ctid`, `dtSerial`, `fBiz`); one has
-  `fldTrn = -1`, presumably the unused second classification. `PGM` (1 row) and `AWD` (265 rows: `hawd`, `hpgm`,
+  `fldTrn = -1`. On the synthetic sample (below, under Categories) that is the classification and the other row is
+  Money's category dimension, which fits the real file using one classification. `PGM` (1 row) and `AWD` (265 rows: `hawd`, `hpgm`,
   `lHacct`, `awdt` with 3 codes, `dt`, `dUnits` double, `mMemo`, `fExpireEntered`, `dtExpire`) hold the loyalty data.
 
 ## Transfers (`TRN_XFER`, `hacctLink`)
@@ -123,10 +124,33 @@ using structure only (see `privacy-and-logging.md`).
   children and are Money **classifications** (the user confirmed): extra tags alongside the category, referenced from
   `TRN.lHcls1` and `lHcls2`, not categories. `CT` (2 rows) probably describes them **(unverified)**. Staging keeps
   them for now (as childless top-level categories defaulting to expense) until the target is decided; see the project decisions.
+- Classifications, verified on the synthetic sample (2026-12-07) against what its README says was entered (two
+  classifications, one value with a sub-value, two classified transactions):
+  - `CT` has one row per dimension. `ctid` 0 (`hct` 0, named "Category") is Money's category dimension: every category
+    row has `CAT.hct = 0`. `ctid` 1 and 2 are the two classifications. `fldTrn` is not the slot: it is -1 on both
+    classifications and a large negative number on the category row.
+  - A classification value is a `CAT` row whose `hct` names its classification. Values used in `TRN.lHcls1` belong to
+    the `CT` row with `ctid` 1, those in `lHcls2` to `ctid` 2. Staging's `classification.slot` is `ctid`.
+  - Sub-values are `CAT` rows of the same classification linked by `hcatParent` (like subcategories). Before this was
+    known, staging found values only as childless top-level rows with no type, so a value with sub-values and its
+    sub-values were staged as categories. Staging now uses `hct` when it names a `CT` row and keeps the old shape rule
+    only for rows whose `hct` is null or names no `CT` row.
+  - On the real file this is **(unverified)** until the real-file checkpoint: staging's `v_chk_classification_slots`
+    fails the run if a value is used in a slot other than its classification's.
 - `fHidden` rows do not appear in Money's category list. the user reads them as deleted (63 in the real file). The
   three rows where `szFull` repeated the parent's name are all hidden, so that rule is unverified on visible data.
 - The old importer must be called level by level (0, then 1, then 2) so parents exist first. Do the same, or insert with
   foreign keys deferred.
+
+## Payees (`PAY`)
+
+- `hpay` is the id and `szFull` the name. Names are not unique.
+- A payee's name variations (Money's aliases, used to match downloaded text) are their own `PAY` rows: `fHidden = 1`, and
+  `hpayParent` names the payee they belong to. Verified on the synthetic sample (2026-12-07): its README lists three
+  name variations of payee `Employer`; they are three hidden rows whose `hpayParent` is that payee, and every other row
+  has a null `hpayParent`. No transaction refers to a name variation in the sample. Staged as `payee.parent_id` and
+  `is_hidden`.
+- `PAY` also holds contact details (`haddr` into `ADDR`, `mWebPage`, `mAcctNum`, `szAls` and more); not staged.
 
 ## Scheduled bills (`BILL`)
 

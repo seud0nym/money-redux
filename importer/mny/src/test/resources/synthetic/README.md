@@ -25,9 +25,65 @@ Report files exported from **sample.mny**:
 | sample-account_balances.csv | Account balances and account numbers |
 | sample-budget.csv | Annual budget by month |
 | sample-credit_card_transactions.csv | Confected transactions, reconciled (except for most recent transactions) against imaginary statements with subsequent payments (in full) |
-| sample-investments.csv | Investment accounts with associated securities (Quantity, Latest Price, Cost Basis, etc.) |
-| sample-investment_transactions.csv | Investment transactions that contribute to the totals in sample-investments.csv |
+| sample-investments.csv | Investment accounts with associated securities (Quantity, Latest Price, Cost Basis, etc.). This file was exported *BEFORE* splitting the Telstra shares, and does *NOT* match the current sample.mny. |
+| sample-investment_transactions.csv | Investment transactions that contribute to the totals in sample-investments.csv.  This file was exported *BEFORE* splitting the Telstra shares, and does *NOT* match the current sample.mny. |
+| sample-investments (post-Telstra split).csv | Investment accounts with associated securities (Quantity, Latest Price, Cost Basis, etc.) |
+| sample-investment_transactions (post-Telstra split).csv | Investment transactions that contribute to the totals in sample-investments.csv |
 | sample-scheduled_bills.csv | Scheduled bills |
+
+### Details where Reports unavailable
+
+#### Classifications
+
+Money allows 2 classifications. Both have been populated:
+
+- Test Classification 
+  - Top Level
+      - Sub Level
+- Other
+  - Class
+  - Not a subclass
+
+Two transactions in `Credit Card PIF AB` have had classifications applied:
+  - 11/11/2026 Uniqlo Chadstone
+    - Test Classification: Sub Level
+    - Other: Not a subclass
+  - 04/12/2026 Grill'd Chapel St
+    - Test Classification: Top Level
+    - Other: Class
+
+#### Payees 
+
+- Payee `Employer`:
+  - All contact details completed:
+    - Address: 4222 Clinton Way
+    - City: Bradybunchville
+    - State: VIC
+    - Postcode: 3999
+    - Phone: 03 9999 4222
+    - Account Number: 123456789
+    - Abbreviation HUH
+    - Comment: This is an employer
+    - Website: https://employer.example.com
+  - Payee Name Variations (Aliases)
+    - Boss
+    - Manager
+    - The Boss
+
+#### Financial Institutions
+
+- `Big Bank` contact information completed:
+  - Address: Level 780 1313 Mockingbird Lane Someplace, Somewhere, 666
+  - Phone: 03 9555 5555
+  - Email: unhelpful@bigbank.example.com
+  - Website: https://bigbank.example.com
+  - Notes: This is a big bank
+- `Other Bank` contact information completed:
+  - Address: 001 Cemetery Lane Addamsville, Other, 1313
+  - Phone: 13131313
+  - Email: help@otherbank.example.com
+  - Website: https://otherbank.example.com
+  - Notes: This is the other bank
 
 ## End-to-end test
 
