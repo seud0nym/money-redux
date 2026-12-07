@@ -429,7 +429,8 @@ final class RegisterHandler {
     return v;
   }
 
-  private static boolean isDate(String v) {
+  /** Whether the text is a real date in the form the database holds, {@code YYYY-MM-DD}. */
+  static boolean isDate(String v) {
     // The shape refuses forms the database never holds, such as a signed or 5-digit year.
     if (!DATE_SHAPE.matcher(v).matches()) {
       return false;
