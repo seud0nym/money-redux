@@ -58,7 +58,13 @@ final class OwnerOnly {
    * @throws java.nio.file.FileAlreadyExistsException if something is already there
    */
   static void createDirectory(Path dir) throws IOException {
-    Path parent = dir.toAbsolutePath().getParent();
+    dir = dir.toAbsolutePath();
+    // A trailing "." names its parent: without this, the parent would be made with the default
+    // permissions and the folder itself would then already exist.
+    while (dir.getFileName() != null && dir.getFileName().toString().equals(".")) {
+      dir = dir.getParent();
+    }
+    Path parent = dir.getParent();
     if (parent != null) {
       Files.createDirectories(parent);
     }

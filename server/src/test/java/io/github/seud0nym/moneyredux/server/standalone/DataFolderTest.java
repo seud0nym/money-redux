@@ -118,6 +118,30 @@ class DataFolderTest {
   }
 
   @Test
+  void aMissingConfiguredFolderEndingInDotIsCreatedOwnerOnly() throws Exception {
+    Path dir = tmp.resolve("new").resolve(CANARY);
+    DataFolder.prepare(dir.resolve(".").resolve("."), true);
+    assertEquals("rwx------", perms(dir));
+  }
+
+  @Test
+  void aDefaultPathLinkedToASharedFolderIsCheckedNotChanged() throws Exception {
+    Path shared = folder("rwxrwxr-x");
+    Path link = Files.createSymbolicLink(tmp.resolve("link"), shared);
+    ConfigException e = assertThrows(ConfigException.class, () -> DataFolder.prepare(link, false));
+    assertRefused(e, ConfigException.Reason.DATA_DIR_NOT_PRIVATE);
+    assertEquals("rwxrwxr-x", perms(shared));
+  }
+
+  @Test
+  void aDefaultPathLinkedToAPrivateFolderIsAcceptedAndLeftAlone() throws Exception {
+    Path target = folder("rwxr-xr-x");
+    Path link = Files.createSymbolicLink(tmp.resolve("link"), target);
+    DataFolder.prepare(link, false);
+    assertEquals("rwxr-xr-x", perms(target));
+  }
+
+  @Test
   void aDefaultFileIsNotAFolder() throws Exception {
     Path file = Files.writeString(tmp.resolve(CANARY), "");
     ConfigException e = assertThrows(ConfigException.class, () -> DataFolder.prepare(file, false));

@@ -22,7 +22,8 @@ public final class DataFolder {
   /**
    * Prepares the data folder. A missing folder is created owner-only, as is the default per-user
    * folder, which is the app's own and is restricted on every start. A folder the user configured
-   * is never changed: if group or others can write to it, startup stops.
+   * is never changed: if group or others can write to it, startup stops. Neither is a default path
+   * that is a symbolic link: its target is checked in the same way.
    *
    * <p>Where the file system has no POSIX permissions (Windows), a configured folder that already
    * exists is not checked: its ACL normally grants SYSTEM and Administrators too, so there is no
@@ -50,7 +51,9 @@ public final class DataFolder {
       if (!attrs.isDirectory()) {
         throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.DATA_DIR);
       }
-      if (!configured) {
+      // A default path that is a symbolic link leads to a folder the user chose: check it like a
+      // configured one rather than change a folder that others may rely on.
+      if (!configured && !Files.isSymbolicLink(dir)) {
         OwnerOnly.restrict(dir);
         return;
       }
