@@ -130,13 +130,28 @@ abstract class SchemaV2Support extends SchemaV1Support {
     }
   }
 
-  /** The row_key of every tombstone for a table, in insertion order. */
+  /** The row_key of every tombstone for a table, in key order (deleted_row has no rowid). */
   List<String> tombstones(String table) throws SQLException {
     List<String> keys = new ArrayList<>();
     for (List<Object> r :
-        rows("select row_key from deleted_row where table_name = ? order by rowid", table)) {
+        rows("select row_key from deleted_row where table_name = ? order by row_key", table)) {
       keys.add((String) r.get(0));
     }
     return keys;
+  }
+
+  /**
+   * Rows as {@link #rows}, with every integer as a Long (the driver returns small ones as Integer).
+   */
+  List<List<Object>> rowsLong(String sql, Object... params) throws SQLException {
+    List<List<Object>> out = new ArrayList<>();
+    for (List<Object> r : rows(sql, params)) {
+      List<Object> row = new ArrayList<>();
+      for (Object o : r) {
+        row.add(o instanceof Integer i ? Long.valueOf(i) : o);
+      }
+      out.add(row);
+    }
+    return out;
   }
 }
