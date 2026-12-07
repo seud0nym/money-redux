@@ -3,8 +3,11 @@ package io.github.seud0nym.moneyredux.server.standalone;
 import io.github.seud0nym.moneyredux.server.ConfigException;
 import io.github.seud0nym.moneyredux.server.ConfigKey;
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.Set;
 
@@ -31,12 +34,25 @@ public final class DataFolder {
    */
   public static void prepare(Path dir, boolean configured) throws ConfigException {
     try {
-      if (!configured || Files.notExists(dir)) {
-        OwnerOnly.directory(dir);
-        return;
+      BasicFileAttributes attrs;
+      try {
+        attrs = Files.readAttributes(dir, BasicFileAttributes.class);
+      } catch (NoSuchFileException e) {
+        try {
+          OwnerOnly.createDirectory(dir);
+          return;
+        } catch (FileAlreadyExistsException raced) {
+          // Made by someone else since the check: treat it as an existing folder, never restrict
+          // a configured one.
+          attrs = Files.readAttributes(dir, BasicFileAttributes.class);
+        }
       }
-      if (!Files.isDirectory(dir)) {
+      if (!attrs.isDirectory()) {
         throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.DATA_DIR);
+      }
+      if (!configured) {
+        OwnerOnly.restrict(dir);
+        return;
       }
       if (dir.getFileSystem().supportedFileAttributeViews().contains("posix")) {
         Set<PosixFilePermission> perms = Files.getPosixFilePermissions(dir);

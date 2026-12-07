@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.github.seud0nym.moneyredux.server.ConfigException;
@@ -114,5 +115,27 @@ class DataFolderTest {
     ConfigException e =
         assertThrows(ConfigException.class, () -> DataFolder.prepare(file.resolve(CANARY), false));
     assertRefused(e, ConfigException.Reason.DATA_DIR_UNUSABLE);
+  }
+
+  @Test
+  void aDefaultFileIsNotAFolder() throws Exception {
+    Path file = Files.writeString(tmp.resolve(CANARY), "");
+    ConfigException e = assertThrows(ConfigException.class, () -> DataFolder.prepare(file, false));
+    assertRefused(e, ConfigException.Reason.INVALID_VALUE);
+  }
+
+  @Test
+  void aFolderThatCannotBeCheckedIsUnusableNotInvalid() throws Exception {
+    Path locked = folder("---------");
+    try {
+      // Root can search any folder, so the check cannot fail for it.
+      assumeFalse(Files.isExecutable(locked));
+      ConfigException e =
+          assertThrows(
+              ConfigException.class, () -> DataFolder.prepare(locked.resolve("inner"), true));
+      assertRefused(e, ConfigException.Reason.DATA_DIR_UNUSABLE);
+    } finally {
+      Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("rwx------"));
+    }
   }
 }
