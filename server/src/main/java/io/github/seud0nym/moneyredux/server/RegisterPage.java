@@ -4,16 +4,24 @@ import io.javalin.openapi.OpenApiNullable;
 import java.util.List;
 
 /**
- * A page of {@code GET /api/accounts/{uid}/register}.
+ * A page of {@code GET /api/accounts/{uid}/register}. Its rows are in register order, whichever
+ * direction it was read in.
  *
  * @param startBalanceCents the balance before the page's first row: the sum of every non-void
  *     transaction ordered before it, the opening balance included
+ * @param totalRows how many rows the {@code from}/{@code to} range holds, void rows included
+ * @param firstIndex the 0-based index of the page's first row within that range
+ * @param prevCursor pass as {@code cursor} with {@code direction=backward} for the page before;
+ *     null at the start of the range, and on an empty page
  * @param nextCursor pass as {@code cursor} for the next page; null when there are no more rows in
- *     the date range
+ *     the date range, and on an empty page
  */
 public record RegisterPage(
     String accountUid,
     String currency,
     long startBalanceCents,
+    long totalRows,
+    long firstIndex,
     List<RegisterRow> rows,
+    @OpenApiNullable String prevCursor,
     @OpenApiNullable String nextCursor) {}
