@@ -30,6 +30,18 @@ public enum Adjustment {
   CLOSED_ON_FROM_LAST_TXN,
   /** Related account id pointed at no staged account, or at itself; dropped. */
   RELATED_DANGLING,
+  /** Account's institution (ACCT.hfi) pointed at no FI row; dropped. */
+  INSTITUTION_DANGLING,
+  /**
+   * Credit card whose ACCT.amtLimit is positive (Money stores a card's limit negative); no credit
+   * limit staged, the raw value kept.
+   */
+  CREDIT_LIMIT_POSITIVE_IN_MONEY,
+  /**
+   * ACCT.amtLimit set (non-zero) on an account that is not a credit card; not a credit limit, the
+   * raw value kept.
+   */
+  LIMIT_NOT_CREDIT_CARD,
   /** Parent category id pointed at no category; made a top-level category. */
   PARENT_DANGLING,
   /** Parent links formed a cycle; the lowest id in the cycle was made top-level. */

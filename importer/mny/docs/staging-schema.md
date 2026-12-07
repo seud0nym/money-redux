@@ -2,7 +2,7 @@
 
 `staging.sqlite` is the extractor's output and its contract with any consumer: a loader for a budgeting app, a
 report, an export. This page explains what each table means, the units and signs it uses, and what can be null. The
-DDL in `schema/0001_staging.sql` to `schema/0005_budgets.sql` is the authority. Where this page and the DDL disagree,
+DDL in `schema/0001_staging.sql` to `schema/0006_institutions.sql` is the authority. Where this page and the DDL disagree,
 the DDL wins and this page is wrong.
 
 Staging is target-neutral. It drops nothing Money holds that the extractor understands. A consumer filters what it
@@ -15,7 +15,7 @@ cannot use; the extractor never filters for a target.
 - **Only published when it passes.** The extractor builds staging in a temp file and moves it into place only when
   every count reconciles with the raw archive and every integrity check passes. A failed run leaves the previous file
   untouched, so a `staging.sqlite` that exists has passed.
-- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `5`. The schema files are applied in order,
+- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `6`. The schema files are applied in order,
   and each later file only adds tables and columns. A consumer should check the version and refuse one it does not
   know.
 - **SQLite 3.37 or later.** All tables are `STRICT`. Open the file read-only, with `PRAGMA foreign_keys = ON` if you
@@ -52,7 +52,7 @@ Key and value pairs about the run. It holds no financial data and never the sour
 
 | Key | Value |
 |---|---|
-| `schema_version` | `5` |
+| `schema_version` | `6` |
 | `extractor_version` | the extractor's version |
 | `extracted_at` | when the raw archive was made, UTC ISO-8601 |
 | `source_size_bytes` | size of the Money file |
@@ -74,9 +74,27 @@ One row per Money account (`ACCT`), open or closed. Money's special key-holder r
 | `opening_balance_cents` | no | Money's opening balance |
 | `related_account_id` | yes | Money's linked account: for example, the cash account paired with an investment account |
 | `src_type` | yes | raw `ACCT.at` |
+| `institution_id` | yes | the institution the account is held at (`ACCT.hfi`; verified on the sample). Null when Money has none; an id that names no institution is dropped and counted |
+| `is_favourite` | no | Money's favourite-account flag (`ACCT.fFavorite`; found on the sample, not yet checked against Money's favourites list) |
+| `credit_limit_cents` | yes | a credit card's limit, unsigned (`ACCT.amtLimit` negated: Money stores it negative; verified on the sample's cards). Null on other kinds, and on a card with no limit or a positive `amtLimit` (counted) |
+| `src_limit_cents` | yes | raw `ACCT.amtLimit` in cents, as Money stores it, on every kind. On other kinds its meaning is not known: the sample's report shows it unchanged as the "Limit" of bank and liability accounts. A non-zero value on a non-card account is counted |
+| `notes` | yes | the account's comment (`ACCT.mComment`), as stored (unverified: empty on every sample account) |
+
+Account numbers are not staged yet (see `docs/schema-design.md`, D11a).
 
 The cash balance of an account is `opening_balance_cents` plus every non-void `txn.amount_cents`
 (`v_account_balance`). This matched Money's balance on every account of the real file.
+
+### `institution`
+
+One row per financial institution (`FI`), whether an account uses it or not.
+
+| Column | Null | Meaning |
+|---|---|---|
+| `id` | no | `hfi` |
+| `name` | no | Unique, ignoring case |
+| `notes` | yes | `FI.mComment`, as stored (unverified: empty in the sample) |
+| `is_hidden` | no | `FI.fHidden` (unverified: 0 in the sample) |
 
 ### `loan`
 

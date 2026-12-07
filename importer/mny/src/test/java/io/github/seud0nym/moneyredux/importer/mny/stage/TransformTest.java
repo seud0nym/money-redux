@@ -9,6 +9,7 @@ import io.github.seud0nym.moneyredux.importer.mny.StepFailure;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class TransformTest {
@@ -36,7 +37,11 @@ class TransformTest {
   void accountWithNoDatesAnywhereUsesRunDate() {
     var r =
         Accounts.transform(
-            List.of(new Accounts.Row(1, "A", 0L, null, "0", false, null)), Map.of(), null, RUN);
+            List.of(new Accounts.Row(1, "A", 0L, null, "0", false, null, null, false, null, null)),
+            Map.of(),
+            null,
+            RUN,
+            Set.of());
     assertEquals(RUN, r.accounts().get(0).openedOn());
     assertEquals(1, r.tally().get(Adjustment.OPEN_DATE_FROM_RUN_DATE));
   }
@@ -45,10 +50,13 @@ class TransformTest {
   void closedAccountWithoutTransactionsClosesOnItsOpenDate() {
     var r =
         Accounts.transform(
-            List.of(new Accounts.Row(1, "A", 0L, "2001-01-01T00:00:00", "0", true, null)),
+            List.of(
+                new Accounts.Row(
+                    1, "A", 0L, "2001-01-01T00:00:00", "0", true, null, null, false, null, null)),
             Map.of(),
             null,
-            RUN);
+            RUN,
+            Set.of());
     assertEquals(LocalDate.of(2001, 1, 1), r.accounts().get(0).closedOn());
   }
 
@@ -57,12 +65,13 @@ class TransformTest {
     var r =
         Accounts.transform(
             List.of(
-                new Accounts.Row(3, "a", 0L, null, "0", false, null),
-                new Accounts.Row(1, "A", 0L, null, "0", false, null),
-                new Accounts.Row(2, "A ", 0L, null, "0", false, null)),
+                new Accounts.Row(3, "a", 0L, null, "0", false, null, null, false, null, null),
+                new Accounts.Row(1, "A", 0L, null, "0", false, null, null, false, null, null),
+                new Accounts.Row(2, "A ", 0L, null, "0", false, null, null, false, null, null)),
             Map.of(),
             null,
-            RUN);
+            RUN,
+            Set.of());
     assertEquals(
         List.of("A", "A (2)", "a (3)"), r.accounts().stream().map(Accounts.Account::name).toList());
   }
@@ -74,11 +83,12 @@ class TransformTest {
         () ->
             Accounts.transform(
                 List.of(
-                    new Accounts.Row(1, "A", 0L, null, "0", false, null),
-                    new Accounts.Row(1, "B", 0L, null, "0", false, null)),
+                    new Accounts.Row(1, "A", 0L, null, "0", false, null, null, false, null, null),
+                    new Accounts.Row(1, "B", 0L, null, "0", false, null, null, false, null, null)),
                 Map.of(),
                 null,
-                RUN));
+                RUN,
+                Set.of()));
   }
 
   @Test
@@ -86,11 +96,12 @@ class TransformTest {
     var r =
         Accounts.transform(
             List.of(
-                new Accounts.Row(1, "A", 9L, null, "0", false, null),
-                new Accounts.Row(2, "B", null, null, "0", false, null)),
+                new Accounts.Row(1, "A", 9L, null, "0", false, null, null, false, null, null),
+                new Accounts.Row(2, "B", null, null, "0", false, null, null, false, null, null)),
             Map.of(),
             null,
-            RUN);
+            RUN,
+            Set.of());
     assertEquals(Map.of(9L, 1, -1L, 1), r.unknownTypes());
   }
 

@@ -14,7 +14,7 @@ using structure only (see `privacy-and-logging.md`).
 ## Tables read
 
 `ACCT`, `CT`, `CAT`, `PAY`, `TRN`, `TRN_SPLIT`, `TRN_XFER`, `TRN_INV`, `BILL`, `SEC`, `SP`, `FI`, `CRNC`, `CRNC_EXCHG`,
-`DHD`, `PGM`, `AWD`. Staging needs the first nine or so; the rest (currencies, loyalty, institutions) are archive-only.
+`DHD`, `PGM`, `AWD`. Staging needs the first nine or so, plus `FI` (institutions) and `PGM`, `AWD` (loyalty); currencies are archive-only.
 
 ## Accounts (`ACCT`)
 
@@ -37,6 +37,19 @@ using structure only (see `privacy-and-logging.md`).
     the key, then XOR every other `mNum` with it. The old MoneyRedux importer did this with an account named
     `_Twilite` whose comment held its own number. Characters beyond the known number's length stay unknown.
   - Staging does not carry account numbers yet.
+- Institutions and account details, found by structure and checked on the synthetic sample (2026-12-07) against its
+  Account Balances report (`sample-account_balances.csv`, columns Bank Name and Limit):
+  - `FI` is the institution list: `hfi` the id, `szFull` the name (also `fHidden`, `mComment`, `haddr` into `ADDR`,
+    and online-banking URLs). `ACCT.hfi` is the account's institution: the report's Bank Name matches it on all five
+    accounts that have one (two institutions); every other account has it null. `FI.fHidden`, `FI.mComment` and
+    `FI.haddr` are 0 or null in the sample, so their meaning is **(unverified)**.
+  - `ACCT.amtLimit` (MONEY) holds a credit card's limit **negative**: the report shows -5000.0000 as a 5,000.00
+    limit, on all five cards (`at` 1, including a redraw line of credit). On other kinds the report shows it
+    unchanged (bank 1000.0000 and -1000.0000, liability 0.0000); what Money calls it there is not known.
+  - `ACCT.fFavorite` (BOOLEAN) is set on 5 of the 34 sample accounts (Asset, Car, Cash, Home, Employee Share Option):
+    **(unverified)** against Money's favourites list.
+  - `ACCT.mComment` (MEMO) is the account comment (the old importer's `TwiliteRelatedAccount:` convention lives
+    there); null on every sample account, so **(unverified)**.
 - The old importer silently skipped accounts with duplicate names. Staging requires unique names: the extractor must
   de-duplicate deterministically and log how many collisions it handled.
 

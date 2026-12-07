@@ -229,6 +229,80 @@ class SyntheticSampleTest {
       assertEquals(wanted.size(), bills.size(), "number of scheduled bills");
       assertEquals(wanted, bills.stream().sorted().toList(), "scheduled bills");
 
+      // Institutions, favourites, limits and notes (sample-account_balances.csv).
+      assertEquals(
+          List.of("Big Bank", "Other Bank"),
+          strings(c, "SELECT name FROM institution ORDER BY name"),
+          "institutions");
+      Map<String, Long> instOf =
+          longs(
+              c,
+              "SELECT a.name, i.id FROM account a JOIN institution i ON i.id = a.institution_id");
+      Map<String, String> instName = new LinkedHashMap<>();
+      for (String n : instOf.keySet()) {
+        instName.put(
+            n,
+            strings(
+                    c,
+                    "SELECT i.name FROM account a JOIN institution i ON i.id = a.institution_id"
+                        + " WHERE a.name = '"
+                        + n.replace("'", "''")
+                        + "'")
+                .get(0));
+      }
+      Map<String, String> wantInst = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      wantInst.put("Bank", "Big Bank");
+      wantInst.put("Current", "Big Bank");
+      wantInst.put("Cheque with Overdraft", "Big Bank");
+      wantInst.put("Savings", "Other Bank");
+      wantInst.put("_MoneyRedux", "Other Bank");
+      Map<String, String> gotInst = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      gotInst.putAll(instName);
+      assertEquals(wantInst, gotInst, "institution by account");
+
+      Map<String, Long> credit =
+          longs(
+              c,
+              "SELECT name, credit_limit_cents FROM account"
+                  + " WHERE credit_limit_cents IS NOT NULL ORDER BY name");
+      Map<String, Long> wantCredit = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      wantCredit.put("Credit Card Loyalty", 150_000L);
+      wantCredit.put("Credit Card NPIF NAB", 500_000L);
+      wantCredit.put("Credit Card PIF AB", 1_000_000L);
+      wantCredit.put("Credit Card PIF NAB", 200_000L);
+      wantCredit.put("Home Equity Redraw Mortgage", 1_000_000L);
+      Map<String, Long> gotCredit = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      gotCredit.putAll(credit);
+      assertEquals(wantCredit, gotCredit, "credit limits");
+
+      Map<String, Long> rawNonCard =
+          longs(
+              c,
+              "SELECT name, src_limit_cents FROM account"
+                  + " WHERE src_limit_cents IS NOT NULL AND credit_limit_cents IS NULL"
+                  + " ORDER BY name");
+      Map<String, Long> wantRaw = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      wantRaw.put("Cheque with Overdraft", -100_000L);
+      wantRaw.put("Savings", 100_000L);
+      wantRaw.put("Liability", 0L);
+      Map<String, Long> gotRaw = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      gotRaw.putAll(rawNonCard);
+      assertEquals(wantRaw, gotRaw, "raw limits of accounts without a credit limit");
+      assertEquals(
+          -150_000L,
+          longs(c, "SELECT name, src_limit_cents FROM account WHERE name = 'Credit Card Loyalty'")
+              .get("Credit Card Loyalty"),
+          "a card's raw limit is the negated credit limit");
+
+      assertEquals(
+          List.of("Asset", "Car", "Cash", "Employee Share Option", "Home"),
+          strings(c, "SELECT name FROM account WHERE is_favourite = 1 ORDER BY name"),
+          "favourites");
+      assertEquals(
+          List.of(),
+          strings(c, "SELECT name FROM account WHERE notes IS NOT NULL"),
+          "no account has notes in the sample");
+
       // Loans: every loan account has terms.
       List<String> loansWithoutTerms =
           strings(

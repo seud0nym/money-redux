@@ -1145,7 +1145,7 @@ by 100 and prices by 10,000, so nothing is lost.
 
 ## 6. Staging to app mapping
 
-Staging version 5. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
+Staging version 6. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
 "Counted" means the import logs a count by reason, as the extractor does.
 
 ### 6.1 Entity by entity
@@ -1153,7 +1153,8 @@ Staging version 5. The importer creates one `import_run`, maps each staging row 
 | Staging | App | Notes |
 |---|---|---|
 | `meta` | `import_run.source_version`, `counts_json` | refuse an unknown `schema_version` |
-| `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id` as is; `currency_code` = the book's base currency (open question 5) |
+| `institution` | `institution` | `name`, `notes` as is; `is_hidden` not stored (counted when set) |
+| `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5) |
 | `account.opening_balance_cents` | `txn` `kind = 'opening'` + one split | skipped when 0 |
 | `loan` | `loan` + `loan_rate` | one `loan_rate` effective `opened_on`; `interest_rule` from the payment schedule's frequency: monthly x 1 → `monthly_rate`, weekly x n → `daily_365`, else `manual` |
 | `category` | `category` | `depth` = the staging row's level (0 for no parent); `kind` as staged. A staging category row whose id is also a `classification_value` id is skipped and counted (money-notes says staging may still carry Money's classification headers as childless top-level categories) |
@@ -1199,8 +1200,8 @@ archive has the data) or stays empty:
 | App field | Money source (raw archive) | Without it |
 |---|---|---|
 | `account.currency_code`, `security.currency_code`, `exchange_rate` | `CRNC`, `CRNC_EXCHG`, `ACCT`/`SEC` currency | every account in the base currency |
-| `institution`, `account.institution_id` | `FI`, `ACCT` | empty until the importer stages institutions (#9); imported from then on |
-| `account.is_favourite`, credit limit, notes, `account_number_last4`, `account_number_secret` | `ACCT` (`mNum`, scrambled with one key per file: D11a) | empty until the importer unlocks account numbers (D11a); then last four always, the full number only on opt-in |
+| `institution.website`, `phone`, `contact_name` | `FI.haddr` into `ADDR` (unverified: empty in the sample) | empty |
+| `account_number_last4`, `account_number_secret` | `ACCT.mNum`, scrambled with one key per file (D11a) | empty until the importer unlocks account numbers (D11a, #13); then last four always, the full number only on opt-in |
 | `category.is_tax_related`, `expense_type`, `is_hidden` | `CAT.fTax`, `lType`, `fHidden` | not tax-related, no expense type, hidden categories shown |
 | `txn.schedule_id`, `schedule_occurrence_on` | `TRN.hbillHead` | entered bills not linked to their schedule |
 | `schedule.amount_method`, `estimate_count` | `BILL.cEstInst`, `TRN.fCCPmt` | treated as fixed amounts |

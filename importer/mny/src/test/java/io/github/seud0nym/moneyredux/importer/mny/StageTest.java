@@ -211,6 +211,15 @@ class StageTest {
             "entity=ACCOUNT adjustment=OPENING_BALANCE_NULL count=2",
             "entity=ACCOUNT adjustment=CLOSED_ON_FROM_LAST_TXN count=1",
             "entity=ACCOUNT adjustment=RELATED_DANGLING count=2",
+            "event=stage.entity entity=INSTITUTION rows_source=3 rows_staged=3 rows_skipped=0 match=true",
+            "entity=INSTITUTION adjustment=NAME_MISSING count=1",
+            "entity=INSTITUTION adjustment=NAME_DUPLICATE_RENAMED count=1",
+            "entity=ACCOUNT adjustment=INSTITUTION_DANGLING count=1",
+            "entity=ACCOUNT adjustment=LIMIT_NOT_CREDIT_CARD count=1",
+            "event=stage.column_profile table=ACCT table_no=1 column=hfi rows=8 nulls=3",
+            "event=stage.column_profile table=ACCT table_no=1 column=amtLimit rows=8 nulls=6",
+            "event=stage.column_profile table=ACCT table_no=1 column=mComment rows=8 nulls=7",
+            "event=stage.column_profile table=FI table_no=8 column=szFull rows=3 nulls=1",
             "entity=CATEGORY adjustment=PARENT_DANGLING count=1",
             "entity=CATEGORY adjustment=PARENT_CYCLE count=1",
             "entity=CATEGORY adjustment=LEAF_FROM_PATH count=1",
@@ -234,6 +243,64 @@ class StageTest {
             "event=stage.check check=foreign_key_check rows=0")) {
       assertTrue(c.contains(expected), "missing: " + expected + "\n" + c);
     }
+  }
+
+  @Test
+  void institutionsAreStagedWithStandInAndRenamedNames() throws Exception {
+    assertEquals(
+        List.of(
+            row(1, SyntheticMoney.INSTITUTION, null, 0),
+            row(2, SyntheticMoney.INSTITUTION.toLowerCase() + " (2)", null, 0),
+            row(3, "Institution 3", SyntheticMoney.MEMO + "_FI", 1)),
+        rows("SELECT id, name, notes, is_hidden FROM institution ORDER BY id"));
+  }
+
+  @Test
+  void accountInstitutionFavouriteLimitsAndNotesAreStaged() throws Exception {
+    assertEquals(
+        List.of(
+            row(1, 1, 1, null, null, SyntheticMoney.MEMO + "_ACCT"),
+            row(2, null, 0, 150000, -150000, null),
+            row(3, null, 0, null, null, null),
+            row(4, null, 0, null, 25000, null), // dangling institution 99; limit on a cash account
+            row(6, null, 0, null, null, null),
+            row(7, null, 0, null, null, null),
+            row(8, null, 0, null, null, null)),
+        rows(
+            "SELECT id, institution_id, is_favourite, credit_limit_cents, src_limit_cents, notes"
+                + " FROM account ORDER BY id"));
+  }
+
+  @Test
+  void missingInstitutionColumnStopsTheStage() throws Exception {
+    Path[] d =
+        alteredRaw(
+            "missing_fi_col",
+            "ALTER TABLE FI RENAME COLUMN szFull TO szGone",
+            "UPDATE _raw_column SET name = 'szGone' WHERE name = 'szFull'"
+                + " AND table_no = "
+                + SyntheticMoney.FI_TABLE_NO);
+    byte[] before = sha256(d[0].resolve("staging.sqlite"));
+    TestRun.Result r = stage(d[0], d[1]);
+    assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
+    assertTrue(
+        r.console()
+            .contains(
+                "event=stage.column_missing table=FI table_no="
+                    + SyntheticMoney.FI_TABLE_NO
+                    + " column=szFull"),
+        r.console());
+    assertTrue(r.console().contains("event=run.failed step=READ_RAW reason=MISSING_COLUMN"));
+    assertArrayEquals(before, sha256(d[0].resolve("staging.sqlite")));
+  }
+
+  @Test
+  void fractionalAccountLimitStopsWithTheMoneyId() throws Exception {
+    Path[] d = alteredRaw("fraction_limit", "UPDATE ACCT SET amtLimit = '1.2345' WHERE hacct = 2");
+    TestRun.Result r = stage(d[0], d[1]);
+    assertEquals(Main.EXIT_FAILURE, r.exit());
+    assertTrue(
+        r.console().contains("step=TRANSFORM reason=AMOUNT_NOT_WHOLE_CENTS id=2"), r.console());
   }
 
   @Test
@@ -272,7 +339,7 @@ class StageTest {
             "source_mtime",
             "source_size_bytes"),
         meta.stream().map(r -> r.get(0)).toList());
-    assertTrue(meta.contains(row("schema_version", "5")));
+    assertTrue(meta.contains(row("schema_version", "6")));
     assertTrue(meta.contains(row("source_size_bytes", Long.toString(Files.size(money)))));
   }
 

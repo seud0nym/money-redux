@@ -26,12 +26,19 @@ public final class Accounts {
       String dtOpen,
       String amtOpen,
       boolean closed,
-      Long hacctRel) {}
+      Long hacctRel,
+      Long hfi,
+      boolean favourite,
+      String amtLimit,
+      String comment) {}
 
   /** First and last usable transaction dates of one account. */
   public record TxnSpan(LocalDate first, LocalDate last) {}
 
-  /** One staging account, plus what was adjusted on the way (for the private report). */
+  /**
+   * One staging account, plus what was adjusted on the way (for the private report). {@code notes}
+   * are those adjustments; {@code comment} is the account's own comment (ACCT.mComment).
+   */
   public record Account(
       long id,
       String name,
@@ -41,7 +48,12 @@ public final class Accounts {
       LocalDate closedOn,
       long openingCents,
       Long relatedId,
-      List<Adjustment> notes) {}
+      List<Adjustment> notes,
+      Long institutionId,
+      boolean favourite,
+      Long creditLimitCents,
+      Long srcLimitCents,
+      String comment) {}
 
   public record Result(
       List<Account> accounts,
@@ -57,9 +69,14 @@ public final class Accounts {
    * @param spans usable transaction span per hacct (accounts without transactions are absent)
    * @param fileStart earliest usable transaction date in the file, or null if there are none
    * @param runDate last-resort open date
+   * @param institutionIds the staged institutions (FI.hfi)
    */
   public static Result transform(
-      List<Row> rows, Map<Long, TxnSpan> spans, LocalDate fileStart, LocalDate runDate) {
+      List<Row> rows,
+      Map<Long, TxnSpan> spans,
+      LocalDate fileStart,
+      LocalDate runDate,
+      Set<Long> institutionIds) {
     List<Row> sorted = new ArrayList<>(rows);
     sorted.sort(Comparator.comparingLong(Row::hacct));
     Tally tally = new Tally();
@@ -156,10 +173,52 @@ public final class Accounts {
         }
       }
 
+      Long institution = null;
+      if (r.hfi() != null && r.hfi() != -1) {
+        if (institutionIds.contains(r.hfi())) {
+          institution = r.hfi();
+        } else {
+          notes.add(Adjustment.INSTITUTION_DANGLING);
+        }
+      }
+
+      Long srcLimit = null;
+      Long creditLimit = null;
+      if (r.amtLimit() != null) {
+        try {
+          srcLimit = MoneyValues.cents(r.amtLimit());
+        } catch (ArithmeticException | NumberFormatException e) {
+          throw StepFailure.of(Step.TRANSFORM, Reason.AMOUNT_NOT_WHOLE_CENTS).id(r.hacct());
+        }
+        if (kind == AccountKind.CREDIT_CARD) {
+          // Money stores a card's limit negative: -5000.0000 is a 5,000.00 limit.
+          if (srcLimit <= 0) {
+            creditLimit = Math.negateExact(srcLimit);
+          } else {
+            notes.add(Adjustment.CREDIT_LIMIT_POSITIVE_IN_MONEY);
+          }
+        } else if (srcLimit != 0) {
+          notes.add(Adjustment.LIMIT_NOT_CREDIT_CARD);
+        }
+      }
+
       notes.forEach(tally::add);
       out.add(
           new Account(
-              r.hacct(), name, kind, code, opened, closed, cents, related, List.copyOf(notes)));
+              r.hacct(),
+              name,
+              kind,
+              code,
+              opened,
+              closed,
+              cents,
+              related,
+              List.copyOf(notes),
+              institution,
+              r.favourite(),
+              creditLimit,
+              srcLimit,
+              r.comment()));
     }
     return new Result(out, rows.size(), skipped, tally, byType, unknown);
   }

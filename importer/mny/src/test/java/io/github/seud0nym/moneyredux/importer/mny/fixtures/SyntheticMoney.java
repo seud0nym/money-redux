@@ -64,7 +64,8 @@ public final class SyntheticMoney {
           "b1b1",
           "9a9a",
           "8b8b",
-          "5ec7");
+          "5ec7",
+          "f1a7");
 
   public static final int BULK_TRN_ROWS = 2_345;
   public static final int SPECIAL_TRN_ROWS = 25;
@@ -80,6 +81,7 @@ public final class SyntheticMoney {
   public static final String PROGRAM = "CANARY_PROGRAM_9a9a";
   public static final String MEMBERSHIP_NO = "CANARY_MEMBERNO_8b8b";
   public static final String SECURITY = "CANARY_SECURITY_5ec7";
+  public static final String INSTITUTION = "CANARY_FI_f1a7";
   public static final int PAY_ROWS = 4;
   public static final String CAT_INCOME = "CANARY_CAT_INCOME_d00d";
   public static final String CAT_EXPENSE = "CANARY_CAT_EXPENSE_beef";
@@ -155,9 +157,26 @@ public final class SyntheticMoney {
               .addColumn(new ColumnBuilder("at", DataType.LONG))
               .addColumn(new ColumnBuilder("bKind", DataType.BYTE))
               .addColumn(new ColumnBuilder("hacctRel", DataType.LONG))
+              .addColumn(new ColumnBuilder("hfi", DataType.LONG))
+              .addColumn(new ColumnBuilder("fFavorite", DataType.BOOLEAN))
+              .addColumn(new ColumnBuilder("amtLimit", DataType.MONEY))
+              .addColumn(new ColumnBuilder("mComment", DataType.MEMO))
               .toTable(db);
-      // hacct, name, opening, opened, closed, type, byte, related
-      acct.addRow(1, ACCOUNT, AMOUNT, DATE, false, 0, (byte) 200, null); // bank
+      // hacct, name, opening, opened, closed, type, byte, related, institution, favourite, limit,
+      // comment
+      acct.addRow(
+          1,
+          ACCOUNT,
+          AMOUNT,
+          DATE,
+          false,
+          0,
+          (byte) 200,
+          null,
+          1,
+          true,
+          null,
+          MEMO + "_ACCT"); // bank, institution 1, favourite, with a comment
       acct.addRow(
           2,
           ACCOUNT.toLowerCase(),
@@ -166,8 +185,13 @@ public final class SyntheticMoney {
           false,
           1,
           (byte) 7,
-          -1); // dup name, no date
-      acct.addRow(3, null, null, null, false, 5, null, 4); // no name, no txns
+          -1,
+          -1,
+          false,
+          new BigDecimal("-1500.0000"),
+          null); // dup name, no date, card limit stored negative
+      acct.addRow(
+          3, null, null, null, false, 5, null, 4, null, false, null, null); // no name, no txns
       acct.addRow(
           4,
           " " + ACCOUNT + "_CASH ",
@@ -176,12 +200,64 @@ public final class SyntheticMoney {
           true,
           2,
           (byte) 1,
-          3); // late open, closed
-      acct.addRow(5, "_Twilite", null, null, false, 0, null, null); // special row
-      acct.addRow(6, ACCOUNT + "_LOAN", null, DATE, false, 6, null, 99); // dangling related
+          3,
+          99,
+          false,
+          new BigDecimal("250.0000"),
+          null); // late open, closed, dangling institution, limit on a cash account
       acct.addRow(
-          7, ACCOUNT + "_ASSET", AMOUNT, SENTINEL_DATE, false, 3, null, null); // sentinel date
-      acct.addRow(8, ACCOUNT + "_LIAB", AMOUNT, DATE, false, 4, null, 8); // related to self
+          5, "_Twilite", null, null, false, 0, null, null, null, false, null, null); // special row
+      acct.addRow(
+          6,
+          ACCOUNT + "_LOAN",
+          null,
+          DATE,
+          false,
+          6,
+          null,
+          99,
+          -1,
+          false,
+          null,
+          null); // dangling related
+      acct.addRow(
+          7,
+          ACCOUNT + "_ASSET",
+          AMOUNT,
+          SENTINEL_DATE,
+          false,
+          3,
+          null,
+          null,
+          null,
+          false,
+          null,
+          null); // sentinel date
+      acct.addRow(
+          8,
+          ACCOUNT + "_LIAB",
+          AMOUNT,
+          DATE,
+          false,
+          4,
+          null,
+          8,
+          -1,
+          false,
+          null,
+          null); // related to self
+
+      Table fi =
+          new TableBuilder("FI")
+              .addColumn(new ColumnBuilder("hfi", DataType.LONG))
+              .addColumn(new ColumnBuilder("szFull", DataType.TEXT))
+              .addColumn(new ColumnBuilder("fHidden", DataType.BOOLEAN))
+              .addColumn(new ColumnBuilder("mComment", DataType.MEMO))
+              .toTable(db);
+      // hfi, name, hidden, comment
+      fi.addRow(1, INSTITUTION, false, null);
+      fi.addRow(2, INSTITUTION.toLowerCase(), false, null); // duplicate name
+      fi.addRow(3, null, true, MEMO + "_FI"); // no name, hidden, with a comment
 
       Table trn =
           new TableBuilder("TRN")
@@ -592,19 +668,22 @@ public final class SyntheticMoney {
   }
 
   /** Number of tables {@link #create(Path)} makes. */
-  public static final int TABLES = 17;
+  public static final int TABLES = 18;
 
   /** Table numbers in the archive (tables sorted by name). */
   public static final int ACCT_TABLE_NO = 1;
 
   public static final int SPACED_TABLE_NO = 3;
-  public static final int ODD_TABLE_NO = 9;
-  public static final int PAY_TABLE_NO = 10;
-  public static final int TRN_TABLE_NO = 14;
-  public static final int XFER_TABLE_NO = 17;
+  public static final int FI_TABLE_NO = 8;
+  public static final int ODD_TABLE_NO = 10;
+  public static final int PAY_TABLE_NO = 11;
+  public static final int TRN_TABLE_NO = 15;
+  public static final int XFER_TABLE_NO = 18;
 
   /** Total rows across all tables. */
   public static final int PGM_ROWS = 1;
+
+  public static final int FI_ROWS = 3;
 
   public static final int AWD_ROWS = 5;
   public static final int CT_ROWS = 2;
@@ -621,6 +700,7 @@ public final class SyntheticMoney {
           + CAT_ROWS
           + CT_ROWS
           + 0
+          + FI_ROWS
           + LOT_ROWS
           + 1
           + PAY_ROWS
