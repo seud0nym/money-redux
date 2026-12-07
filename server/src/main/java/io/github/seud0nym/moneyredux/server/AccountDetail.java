@@ -1,5 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
+import io.javalin.openapi.OpenApiNullable;
+
 /**
  * Body of {@code GET /api/accounts/{uid}}. Only the last characters of the number are ever
  * returned; the full number is never read by this endpoint.
@@ -16,19 +18,19 @@ public record AccountDetail(
     String uid,
     String name,
     String kind,
-    String groupUid,
+    @OpenApiNullable String groupUid,
     String currency,
     long balanceCents,
     long clearedBalanceCents,
     long reconciledBalanceCents,
     boolean closed,
-    String closedOn,
+    @OpenApiNullable String closedOn,
     String openedOn,
     boolean favourite,
-    String institutionUid,
-    String institutionName,
-    String accountNumberLast4,
-    Long creditLimitCents,
-    Long minimumPaymentCents,
-    Long paymentDueDay,
-    String notes) {}
+    @OpenApiNullable String institutionUid,
+    @OpenApiNullable String institutionName,
+    @OpenApiNullable String accountNumberLast4,
+    @OpenApiNullable Long creditLimitCents,
+    @OpenApiNullable Long minimumPaymentCents,
+    @OpenApiNullable Long paymentDueDay,
+    @OpenApiNullable String notes) {}

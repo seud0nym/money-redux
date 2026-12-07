@@ -1,5 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
+import io.javalin.openapi.OpenApiNullable;
+
 /**
  * One account in {@code GET /api/accounts}. Balances are minor units of {@code currency}, signed
  * from the account's point of view, void transactions excluded. Never carries the account number.
@@ -12,10 +14,10 @@ public record AccountSummary(
     String uid,
     String name,
     String kind,
-    String groupUid,
+    @OpenApiNullable String groupUid,
     String currency,
     long balanceCents,
     long clearedBalanceCents,
     boolean closed,
-    String closedOn,
+    @OpenApiNullable String closedOn,
     boolean favourite) {}
