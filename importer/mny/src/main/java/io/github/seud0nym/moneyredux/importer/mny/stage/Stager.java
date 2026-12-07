@@ -60,8 +60,9 @@ public final class Stager {
           "/schema/0002_classifications_loyalty.sql",
           "/schema/0003_investments.sql",
           "/schema/0004_loans.sql",
-          "/schema/0005_budgets.sql");
-  static final String SCHEMA_VERSION = "5";
+          "/schema/0005_budgets.sql",
+          "/schema/0006_institutions.sql");
+  static final String SCHEMA_VERSION = "6";
   private static final int MAX_CHECK_IDS = 20;
 
   /** Columns the transform reads. Names are Money's (see docs/money-notes.md). */
@@ -78,7 +79,15 @@ public final class Stager {
             need("dtOpen", DATE),
             need("amtOpen", DECIMAL),
             need("fClosed", BOOL),
-            need("hacctRel", INT)));
+            need("hacctRel", INT),
+            need("hfi", INT),
+            need("fFavorite", BOOL),
+            need("amtLimit", DECIMAL),
+            need("mComment", TEXT)));
+    m.put(
+        "FI",
+        List.of(
+            need("hfi", INT), need("szFull", TEXT), need("fHidden", BOOL), need("mComment", TEXT)));
     m.put(
         "CAT",
         List.of(
@@ -348,6 +357,7 @@ public final class Stager {
   }
 
   private record Transformed(
+      Institutions.Result institutions,
       Accounts.Result accounts,
       Categories.Result categories,
       Payees.Result payees,
@@ -366,7 +376,8 @@ public final class Stager {
       Map<Long, Loans.Loan> loans,
       Budgets.Result budgets) {
     int stagedRows() {
-      return accounts.accounts().size()
+      return institutions.institutions().size()
+          + accounts.accounts().size()
           + categories.categories().size()
           + payees.payees().size()
           + txns.txns().size()
@@ -435,6 +446,7 @@ public final class Stager {
           .with(Field.COUNT, e.getValue())
           .emit();
     }
+    logAdjustments(Entity.INSTITUTION, t.institutions().tally());
     logAdjustments(Entity.ACCOUNT, t.accounts().tally());
     logAdjustments(Entity.CATEGORY, t.categories().tally());
     logAdjustments(Entity.PAYEE, t.payees().tally());
@@ -723,6 +735,7 @@ public final class Stager {
             return null;
           });
     }
+    List<Institutions.Row> fi = new ArrayList<>();
     List<Accounts.Row> acct = new ArrayList<>();
     List<Categories.Row> cat = new ArrayList<>();
     List<Payees.Row> pay = new ArrayList<>();
@@ -732,9 +745,17 @@ public final class Stager {
         Step.READ_RAW,
         () -> {
           try (Statement st = c.createStatement()) {
+            try (ResultSet rs = st.executeQuery("SELECT hfi, szFull, fHidden, mComment FROM FI")) {
+              while (rs.next()) {
+                fi.add(
+                    new Institutions.Row(
+                        rs.getLong(1), rs.getString(2), rs.getInt(3) != 0, rs.getString(4)));
+              }
+            }
             try (ResultSet rs =
                 st.executeQuery(
-                    "SELECT hacct, szFull, at, dtOpen, amtOpen, fClosed, hacctRel FROM ACCT")) {
+                    "SELECT hacct, szFull, at, dtOpen, amtOpen, fClosed, hacctRel,"
+                        + " hfi, fFavorite, amtLimit, mComment FROM ACCT")) {
               while (rs.next()) {
                 acct.add(
                     new Accounts.Row(
@@ -744,7 +765,11 @@ public final class Stager {
                         rs.getString(4),
                         rs.getString(5),
                         rs.getInt(6) != 0,
-                        RawReader.getLong(rs, 7)));
+                        RawReader.getLong(rs, 7),
+                        RawReader.getLong(rs, 8),
+                        rs.getInt(9) != 0,
+                        rs.getString(10),
+                        rs.getString(11)));
               }
             }
             try (ResultSet rs =
@@ -966,7 +991,11 @@ public final class Stager {
     return StepFailure.guard(
         Step.TRANSFORM,
         () -> {
-          Accounts.Result a = Accounts.transform(acct, spans, fileStart[0], runDate);
+          Institutions.Result fis = Institutions.transform(fi);
+          Set<Long> institutionIds = new HashSet<>();
+          fis.institutions().forEach(x -> institutionIds.add(x.id()));
+          Accounts.Result a =
+              Accounts.transform(acct, spans, fileStart[0], runDate, institutionIds);
           Categories.Result cs = Categories.transform(cat);
           Payees.Result p = Payees.transform(pay);
           Set<Long> accountIds = new HashSet<>();
@@ -1013,6 +1042,7 @@ public final class Stager {
                 return b;
               };
           return new Transformed(
+              fis,
               a,
               cs,
               p,
@@ -1080,8 +1110,22 @@ public final class Stager {
     }
     try (PreparedStatement ps =
         conn.prepareStatement(
+            "INSERT INTO institution (id, name, notes, is_hidden) VALUES (?, ?, ?, ?)")) {
+      for (Institutions.Institution x : t.institutions().institutions()) {
+        ps.setLong(1, x.id());
+        ps.setString(2, x.name());
+        setText(ps, 3, x.notes());
+        ps.setInt(4, x.hidden() ? 1 : 0);
+        ps.addBatch();
+      }
+      ps.executeBatch();
+    }
+    try (PreparedStatement ps =
+        conn.prepareStatement(
             "INSERT INTO account (id, name, kind, opened_on, closed_on,"
-                + " opening_balance_cents, related_account_id, src_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
+                + " opening_balance_cents, related_account_id, src_type, institution_id,"
+                + " is_favourite, credit_limit_cents, src_limit_cents, notes)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
       for (Accounts.Account a : t.accounts().accounts()) {
         ps.setLong(1, a.id());
         ps.setString(2, a.name());
@@ -1099,6 +1143,11 @@ public final class Stager {
           ps.setLong(7, a.relatedId());
         }
         ps.setLong(8, a.srcType());
+        setLong(ps, 9, a.institutionId());
+        ps.setInt(10, a.favourite() ? 1 : 0);
+        setLong(ps, 11, a.creditLimitCents());
+        setLong(ps, 12, a.srcLimitCents());
+        setText(ps, 13, a.comment());
         ps.addBatch();
       }
       ps.executeBatch();
@@ -1422,6 +1471,10 @@ public final class Stager {
 
   private Summary check(Connection conn, Transformed t) throws SQLException {
     int mismatches = 0;
+    Institutions.Result fi = t.institutions();
+    mismatches +=
+        entity(
+            conn, Entity.INSTITUTION, "institution", fi.sourceRows(), fi.institutions().size(), 0);
     mismatches +=
         entity(
             conn,

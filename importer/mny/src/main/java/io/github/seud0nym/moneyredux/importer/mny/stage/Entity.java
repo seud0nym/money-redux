@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.importer.mny.stage;
 
 /** Staging entity kinds, for counts in logs. */
 public enum Entity {
+  INSTITUTION,
   ACCOUNT,
   CATEGORY,
   PAYEE,

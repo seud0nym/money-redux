@@ -97,6 +97,11 @@ comparison with Money.
 | `account.closed_on` | If `fClosed`: the last transaction date, or `opened_on` if the account has none. |
 | `account.opening_balance_cents` | `amtOpen`, exact. Null becomes 0. Fractional cents stop the run. |
 | `account.related_account_id` | `hacctRel` if it names another staged account; -1 or null means none; anything else is dropped and counted. |
+| `institution` | One row per `FI` row (schema `0006_institutions.sql`): `hfi`, `szFull` (trimmed; blank becomes `Institution <hfi>`; duplicates ignoring case get ` (2)`), `mComment`, `fHidden`. |
+| `account.institution_id` | `hfi` if it names an `FI` row; -1 or null means none; anything else is dropped and counted (`INSTITUTION_DANGLING`). |
+| `account.is_favourite`, `notes` | `fFavorite`; `mComment` as stored. |
+| `account.credit_limit_cents` | Credit cards only: `amtLimit` negated (Money stores a card's limit negative), exact. A positive `amtLimit` on a card gives none (`CREDIT_LIMIT_POSITIVE_IN_MONEY`). Fractional cents stop the run. |
+| `account.src_limit_cents` | `amtLimit` as stored, on every kind. Non-zero on an account that is not a card: counted (`LIMIT_NOT_CREDIT_CARD`). |
 | `category` | One row per `CAT` row, hidden ones included. The parent comes from `hcatParent`: dangling parents are made top level, and a cycle is broken at its lowest id. The name is the leaf: if `szFull` starts with the parent's name followed by `:` or spaces, the prefix is removed. Sibling duplicates get ` (2)`. |
 | `category.kind` | `lType` 0 or 1 is expense, 2 or 3 is income **(unverified)**. Otherwise the parent's kind is used; at top level, the kind all its typed children agree on, else expense. A count per code and depth is logged as `stage.category_type`. |
 | `payee` | One row per `PAY` row. The name is trimmed; blank becomes `Payee <hpay>`. Duplicate names are kept. |
