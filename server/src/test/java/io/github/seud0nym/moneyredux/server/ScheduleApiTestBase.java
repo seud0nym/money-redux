@@ -295,6 +295,15 @@ abstract class ScheduleApiTestBase {
     }
   }
 
+  /** An error response carries a code and structural params only, never user content. */
+  static void assertErrorBodyHasNoCanary(HttpResponse<String> r) {
+    if (r.statusCode() >= 400) {
+      for (String canary : CANARIES) {
+        assertFalse(r.body().contains(canary), "error body must not contain " + canary);
+      }
+    }
+  }
+
   JsonNode get(String path, int expectedStatus) throws Exception {
     HttpResponse<String> r =
         http.send(
@@ -302,6 +311,7 @@ abstract class ScheduleApiTestBase {
             HttpResponse.BodyHandlers.ofString());
     assertEquals(expectedStatus, r.statusCode(), "status of GET " + path + ": " + r.body());
     assertLogHasNoCanary();
+    assertErrorBodyHasNoCanary(r);
     return json.readTree(r.body());
   }
 
@@ -319,6 +329,7 @@ abstract class ScheduleApiTestBase {
             HttpResponse.BodyHandlers.ofString());
     assertEquals(expectedStatus, r.statusCode(), "status of POST " + path + ": " + r.body());
     assertLogHasNoCanary();
+    assertErrorBodyHasNoCanary(r);
     return json.readTree(r.body());
   }
 
