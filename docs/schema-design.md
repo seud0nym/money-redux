@@ -713,7 +713,7 @@ Detail of a `txn` with `kind = 'investment'`, one to one.
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `txn_id` | INTEGER PK, FK `txn` CASCADE | no | the header: account, date, payee, memo, void, cleared state |
-| `security_id` | FK `security` RESTRICT | yes | null only for cash-only activities without a security |
+| `security_id` | FK `security` RESTRICT | yes | null only for `dividend`, `interest`, `other_income`, `other_expense` and `cap_gain_*` (`CHECK`) |
 | `activity` | TEXT enum | no | the 23 Money activities (table below) |
 | `quantity_e8` | INTEGER | yes | unsigned; the activity gives the direction |
 | `price_e10` | INTEGER | yes | |
@@ -1197,7 +1197,7 @@ Staging version 5. The importer creates one `import_run`, maps each staging row 
 | `classification_value` | `classification_value` | null `classification_id`: the classification of the one slot it is used in. Used in both slots, or in none: stop and report counts (no rule yet). A slot whose `src_fld` is -1 or unknown: stop |
 | `txn_classification` | `txn_classification` | `slot` → the classification with that `mny_slot` |
 | `txn_split_classification` | `split_classification` | as above |
-| `investment_txn` | `txn` `kind = 'investment'`, `amount_cents` 0, no splits + `investment_txn` | header: `account_id`, `posted_on`, `payee_id`, `memo`, `is_void` as is, `cleared_state` `uncleared`. Detail: `src_security_id` → `security_id`; `src_act` → `activity` (table in 3.5); `amount_cents` → `total_cents`; `quantity_e6` x 100 → `quantity_e8`; `price_micros` x 10,000 → `price_e10`; `commission_cents` as is; `interest_cents` → `accrued_interest_cents`; `src_lot_type` → `lot_method` once its codes are known, else null and counted. An unknown `src_act` stops the import |
+| `investment_txn` | `txn` `kind = 'investment'`, `amount_cents` 0, no splits + `investment_txn` | header: `account_id`, `posted_on`, `payee_id`, `memo`, `is_void` as is, `cleared_state` `uncleared`. Detail: `src_security_id` → `security_id`; `src_act` → `activity` (table in 3.5); `amount_cents` → `total_cents`; `quantity_e6` x 100 → `quantity_e8`; `price_micros` x 10,000 → `price_e10`; `commission_cents` as is; `interest_cents` → `accrued_interest_cents`; `src_lot_type` → `lot_method` once its codes are known, else null and counted. An unknown `src_act` stops the import, as does a null `src_security_id` on an activity that needs a security (counted) |
 | `investment_txn.transfer_txn_id` | `txn_split.investment_txn_id` on the cash txn's split | that cash `txn` must have exactly one uncategorised split; otherwise counted and stopped |
 | `investment_txn.transfer_investment_id` | `investment_txn.transfer_txn_id` | |
 | `security` | `security` | `is_hidden`, `is_closed` as is; `kind` stays `other` until staging maps `SEC.sct`; currency = base |

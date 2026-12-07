@@ -32,7 +32,6 @@ BEGIN
   SELECT RAISE(ABORT, 'loan terms need a loan account');
 END;
 
-
 CREATE TRIGGER account_check_loan_kind BEFORE UPDATE OF kind ON account
 WHEN OLD.kind = 'loan' AND NEW.kind IS NOT 'loan' AND EXISTS (SELECT 1 FROM loan l WHERE l.account_id = OLD.id)
 BEGIN
