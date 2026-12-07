@@ -85,6 +85,7 @@ public final class ServerApp {
             cfg.appData(DSL, book.dsl());
             cfg.routes.get(AccountsHandler.LIST_PATH, AccountsHandler::list);
             cfg.routes.get(AccountsHandler.ITEM_PATH, AccountsHandler::get);
+            cfg.routes.get(RegisterHandler.PATH, RegisterHandler::get);
           }
           cfg.routes.ws(
               WS_PATH,
