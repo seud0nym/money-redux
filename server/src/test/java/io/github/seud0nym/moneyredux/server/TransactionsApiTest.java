@@ -258,6 +258,13 @@ class TransactionsApiTest {
     }
     HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
     assertLogHasNoCanary();
+    if (r.statusCode() >= 400) {
+      // An error answer carries a code and field names only, never a value sent or stored.
+      for (String canary : CANARIES) {
+        assertFalse(r.body().contains(canary), "error body must not contain " + canary);
+      }
+      assertFalse(r.body().contains("CANARY"), "error body must not contain a canary");
+    }
     JsonNode parsed = r.body() == null || r.body().isEmpty() ? null : json.readTree(r.body());
     return new Resp(r.statusCode(), parsed);
   }
@@ -1216,6 +1223,47 @@ class TransactionsApiTest {
             "{\"postedOn\":\"CANARY_MEMO\",\"amountCents\":1,\"splits\":[{\"amountCents\":1}]}");
     assertError(bad, 400, "BAD_REQUEST", "postedOn");
     assertFalse(bad.body().toString().contains("CANARY"));
+  }
+
+  @Test
+  void canaryValuesSentInBadPositionsAreNeverEchoed() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String path = "/api/accounts/" + a + "/transactions";
+    // sendRaw checks every error body and the log for canaries.
+    assertError(
+        sendRaw(
+            "POST",
+            path,
+            "{\"postedOn\":\"2024-03-01\",\"amountCents\":\"CANARY_AMOUNT\","
+                + "\"splits\":[{\"amountCents\":1}]}"),
+        400,
+        "BAD_REQUEST",
+        "amountCents");
+    assertError(
+        sendRaw(
+            "POST",
+            path,
+            "{\"postedOn\":\"2024-03-01\",\"amountCents\":1,"
+                + "\"splits\":[{\"amountCents\":1,\"CANARY_PROPERTY\":1}]}"),
+        400,
+        "BAD_REQUEST",
+        "splits[0]");
+    assertError(
+        post(a, body("2024-03-01", 1, line(1, "CANARY_CATEGORY_UID"))),
+        400,
+        "UNKNOWN_REFERENCE",
+        "splits[0].categoryUid");
+    assertError(
+        post(a, body("2024-03-01", 1, transfer(1, "CANARY_ACCOUNT_UID"))),
+        400,
+        "UNKNOWN_REFERENCE",
+        "splits[0].transferAccountUid");
+    assertError(sendRaw("POST", path, "{CANARY_NOT_JSON"), 400, "BAD_REQUEST", "body");
+    assertError(
+        sendRaw("PUT", "/api/transactions/CANARY_TXN_UID", "{CANARY_NOT_JSON"),
+        400,
+        "BAD_REQUEST",
+        "body");
   }
 
   // ---- 4. imported rows ------------------------------------------------------------------------
