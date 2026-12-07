@@ -1,0 +1,587 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
+
+import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.db.tables.Account;
+import io.github.seud0nym.moneyredux.server.db.tables.Txn;
+import io.github.seud0nym.moneyredux.server.db.tables.TxnSplit;
+import io.github.seud0nym.moneyredux.server.db.tables.records.TxnRecord;
+import io.github.seud0nym.moneyredux.server.db.tables.records.TxnSplitRecord;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.UpdatableRecord;
+
+/**
+ * Reads and writes one transaction with its lines, inside the caller's database transaction: every
+ * method either completes or throws, and the caller rolls back on a throw, so a failed request
+ * writes nothing.
+ *
+ * <p>Transfers follow schema design D1: each side is a transaction in its own account, and the two
+ * linking lines point at each other through {@code txn_split.transfer_split_id}. A transfer line
+ * made here gets its other side made here: a one-line transaction in the other account. After that,
+ * the other side's line follows this line's amount, and its transaction's amount stays the sum of
+ * its lines. A one-line other side also follows this side's void flag, and its date while the two
+ * dates are the same; it keeps its own cleared state, payee and memo. Removing a transfer removes
+ * its one-line other side. An other side that is one line of a split transaction is never removed,
+ * voided or unpaired from here: that is refused ({@link ErrorCode#TRANSFER_IN_SPLIT}), and the user
+ * edits the split transaction instead. Nor may the one-line side of such a transfer become a split
+ * transaction: with both sides split, neither could be removed from either side.
+ *
+ * <p>Investment activities and their cash legs are refused ({@link ErrorCode#INVESTMENT_TXN}):
+ * their detail lives in {@code investment_txn} and is edited with the investment work.
+ */
+final class TxnStore {
+
+  static final String STANDARD = "standard";
+  static final String INVESTMENT = "investment";
+
+  private final DSLContext dsl;
+  private final Map<String, Acct> accountsByUid = new HashMap<>();
+
+  TxnStore(DSLContext dsl) {
+    this.dsl = dsl;
+  }
+
+  /** An account as a transfer needs it. */
+  private record Acct(long id, String currency) {}
+
+  /**
+   * A request line checked against the book.
+   *
+   * @param kept the existing line it keeps, or null for a new line
+   * @param transferTo the other side's account, or null when the line is not a transfer
+   * @param transferAmount the other side's amount, when it is
+   */
+  private record Line(
+      int index,
+      TxnSplitRecord kept,
+      long amount,
+      Long categoryId,
+      String memo,
+      Acct transferTo,
+      long transferAmount) {
+
+    boolean isTransfer() {
+      return transferTo != null;
+    }
+  }
+
+  /** The other side of an existing transfer line that stays paired with it. */
+  private record OtherSide(TxnSplitRecord split, TxnRecord txn, boolean oneLine) {}
+
+  // ---- reads -----------------------------------------------------------------------------------
+
+  TxnDetail get(String uid) {
+    return detail(txn(uid).getId());
+  }
+
+  private TxnDetail detail(long id) {
+    Record t =
+        dsl.select(
+                TXN.UID,
+                ACCOUNT.UID,
+                TXN.POSTED_ON,
+                TXN.KIND,
+                TXN.NUMBER,
+                PAYEE.UID,
+                TXN.MEMO,
+                TXN.AMOUNT_CENTS,
+                TXN.CLEARED_STATE,
+                TXN.IS_VOID,
+                TXN.MNY_ID)
+            .from(TXN)
+            .join(ACCOUNT)
+            .on(ACCOUNT.ID.eq(TXN.ACCOUNT_ID))
+            .leftJoin(PAYEE)
+            .on(PAYEE.ID.eq(TXN.PAYEE_ID))
+            .where(TXN.ID.eq(id))
+            .fetchSingle();
+    TxnSplit s = TXN_SPLIT.as("s");
+    TxnSplit other = TXN_SPLIT.as("other");
+    Txn otherTxn = TXN.as("other_txn");
+    Account otherAccount = ACCOUNT.as("other_account");
+    List<TxnSplitDetail> splits =
+        dsl.select(
+                s.UID,
+                s.AMOUNT_CENTS,
+                CATEGORY.UID,
+                s.MEMO,
+                otherAccount.UID,
+                otherTxn.UID,
+                other.AMOUNT_CENTS,
+                s.INVESTMENT_TXN_ID)
+            .from(s)
+            .leftJoin(CATEGORY)
+            .on(CATEGORY.ID.eq(s.CATEGORY_ID))
+            .leftJoin(other)
+            .on(other.ID.eq(s.TRANSFER_SPLIT_ID))
+            .leftJoin(otherTxn)
+            .on(otherTxn.ID.eq(other.TXN_ID))
+            .leftJoin(otherAccount)
+            .on(otherAccount.ID.eq(otherTxn.ACCOUNT_ID))
+            .where(s.TXN_ID.eq(id))
+            .orderBy(s.LINE_NO)
+            .fetch(
+                r ->
+                    new TxnSplitDetail(
+                        r.get(s.UID),
+                        r.get(s.AMOUNT_CENTS),
+                        r.get(CATEGORY.UID),
+                        r.get(s.MEMO),
+                        r.get(otherAccount.UID),
+                        r.get(otherTxn.UID),
+                        r.get(other.AMOUNT_CENTS),
+                        r.get(s.INVESTMENT_TXN_ID) != null));
+    return new TxnDetail(
+        t.get(TXN.UID),
+        t.get(ACCOUNT.UID),
+        t.get(TXN.POSTED_ON),
+        t.get(TXN.KIND),
+        t.get(TXN.NUMBER),
+        t.get(PAYEE.UID),
+        t.get(TXN.MEMO),
+        t.get(TXN.AMOUNT_CENTS),
+        t.get(TXN.CLEARED_STATE),
+        t.get(TXN.IS_VOID) == 1,
+        t.get(TXN.MNY_ID) != null,
+        splits);
+  }
+
+  // ---- writes ----------------------------------------------------------------------------------
+
+  /** Creates a standard transaction in the account, with its lines and transfers' other sides. */
+  TxnDetail create(String accountUid, TxnInput in) {
+    Acct account = account(accountUid);
+    if (account == null) {
+      throw notFound();
+    }
+    Long payeeId = payeeId(in.payeeUid());
+    List<Line> lines = resolve(in, account, STANDARD, Map.of());
+
+    TxnRecord t = dsl.newRecord(TXN);
+    t.setUid(Uid.next());
+    t.setAccountId(account.id());
+    t.setKind(STANDARD);
+    header(t, in, payeeId);
+    t.insert();
+    for (Line line : lines) {
+      TxnSplitRecord s = insertLine(t.getId(), line);
+      if (line.isTransfer()) {
+        makeOtherSide(t, s, line);
+      }
+    }
+    return detail(t.getId());
+  }
+
+  /** Replaces the transaction's editable fields and lines; see the class comment for transfers. */
+  TxnDetail update(String uid, TxnInput in) {
+    TxnRecord t = txn(uid);
+    List<TxnSplitRecord> old = linesOf(t);
+    refuseInvestment(t, old);
+    Acct account =
+        dsl.select(ACCOUNT.ID, ACCOUNT.CURRENCY_CODE)
+            .from(ACCOUNT)
+            .where(ACCOUNT.ID.eq(t.getAccountId()))
+            .fetchSingle(r -> new Acct(r.value1(), r.value2()));
+    Long payeeId = payeeId(in.payeeUid());
+    Map<String, TxnSplitRecord> oldByUid = new HashMap<>();
+    old.forEach(s -> oldByUid.put(s.getUid(), s));
+    List<Line> lines = resolve(in, account, t.getKind(), oldByUid);
+
+    Map<Long, Line> keptById = new HashMap<>();
+    for (Line line : lines) {
+      if (line.kept() != null) {
+        keptById.put(line.kept().getId(), line);
+      }
+    }
+    String oldDate = t.getPostedOn();
+    boolean voidChanged = t.getIsVoid() != flag(in.voided());
+
+    // Every check comes before the first write.
+    Map<Long, OtherSide> staying = new HashMap<>();
+    Set<Long> otherTxnsToDelete = new LinkedHashSet<>();
+    for (TxnSplitRecord s : old) {
+      if (s.getTransferSplitId() == null) {
+        continue;
+      }
+      OtherSide o = otherSide(s);
+      refuseInvestment(o.txn(), linesOf(o.txn()));
+      Line line = keptById.get(s.getId());
+      boolean stays =
+          line != null
+              && line.isTransfer()
+              && line.transferTo().id() == o.txn().getAccountId().longValue();
+      if ((!stays || voidChanged) && !o.oneLine()) {
+        throw conflict(ErrorCode.TRANSFER_IN_SPLIT);
+      }
+      if (!o.oneLine() && old.size() == 1 && lines.size() > 1) {
+        // Splitting the one-line side of a transfer into a split transaction would leave both
+        // sides split, and then neither could be deleted, voided or unpaired from either side.
+        throw conflict(ErrorCode.TRANSFER_IN_SPLIT);
+      }
+      if (stays) {
+        staying.put(s.getId(), o);
+      } else {
+        otherTxnsToDelete.add(o.txn().getId());
+      }
+    }
+
+    header(t, in, payeeId);
+    if (t.changed()) {
+      t.update();
+    }
+    List<Long> removed = new ArrayList<>();
+    for (TxnSplitRecord s : old) {
+      if (!keptById.containsKey(s.getId())) {
+        removed.add(s.getId());
+      }
+    }
+    if (!removed.isEmpty()) {
+      dsl.deleteFrom(TXN_SPLIT).where(TXN_SPLIT.ID.in(removed)).execute();
+    }
+    if (!otherTxnsToDelete.isEmpty()) {
+      // The pointers from kept lines are cleared below; the key is checked at commit.
+      dsl.deleteFrom(TXN).where(TXN.ID.in(otherTxnsToDelete)).execute();
+    }
+
+    // (txn_id, line_no) is unique, so a kept line that moves first steps past every final number.
+    long spare = lines.size();
+    for (TxnSplitRecord s : old) {
+      spare = Math.max(spare, s.getLineNo() + 1);
+    }
+    for (Line line : lines) {
+      if (line.kept() != null && line.kept().getLineNo() != line.index()) {
+        line.kept().setLineNo(spare + line.index());
+        line.kept().update();
+      }
+    }
+    for (Line line : lines) {
+      TxnSplitRecord s;
+      OtherSide o = null;
+      if (line.kept() == null) {
+        s = insertLine(t.getId(), line);
+      } else {
+        s = line.kept();
+        o = staying.get(s.getId());
+        put(s, TXN_SPLIT.LINE_NO, (long) line.index());
+        put(s, TXN_SPLIT.AMOUNT_CENTS, line.amount());
+        put(s, TXN_SPLIT.CATEGORY_ID, line.categoryId());
+        put(s, TXN_SPLIT.MEMO, line.memo());
+        if (o == null) {
+          put(s, TXN_SPLIT.TRANSFER_SPLIT_ID, null);
+        }
+        if (s.changed()) {
+          s.update();
+        }
+      }
+      if (line.isTransfer()) {
+        if (o == null) {
+          makeOtherSide(t, s, line);
+        } else {
+          follow(t, o, line, oldDate);
+        }
+      }
+    }
+    return detail(t.getId());
+  }
+
+  /** Deletes the transaction and the other side of each of its transfers. */
+  void delete(String uid) {
+    TxnRecord t = txn(uid);
+    List<TxnSplitRecord> lines = linesOf(t);
+    refuseInvestment(t, lines);
+    Set<Long> ids = new LinkedHashSet<>();
+    ids.add(t.getId());
+    for (TxnSplitRecord s : lines) {
+      if (s.getTransferSplitId() != null) {
+        OtherSide o = otherSide(s);
+        refuseInvestment(o.txn(), linesOf(o.txn()));
+        if (!o.oneLine()) {
+          throw conflict(ErrorCode.TRANSFER_IN_SPLIT);
+        }
+        ids.add(o.txn().getId());
+      }
+    }
+    // One statement: the splits go by cascade, and the deferred transfer key holds at commit.
+    dsl.deleteFrom(TXN).where(TXN.ID.in(ids)).execute();
+  }
+
+  // ---- helpers ---------------------------------------------------------------------------------
+
+  /** Checks every line against the book, in request order, before anything is written. */
+  private List<Line> resolve(
+      TxnInput in, Acct account, String kind, Map<String, TxnSplitRecord> oldByUid) {
+    List<TxnSplitInput> splits = in.splits();
+    Set<String> seen = new HashSet<>();
+    long sum = 0;
+    for (int i = 0; i < splits.size(); i++) {
+      TxnSplitInput s = splits.get(i);
+      String at = at(i);
+      if (s.uid() != null && (!oldByUid.containsKey(s.uid()) || !seen.add(s.uid()))) {
+        throw TxnInputParser.badRequest(at + ".uid");
+      }
+      if (s.categoryUid() != null && s.transferAccountUid() != null) {
+        throw TxnInputParser.badRequest(at);
+      }
+      if (s.transferAmountCents() != null && s.transferAccountUid() == null) {
+        throw TxnInputParser.badRequest(at + ".transferAmountCents");
+      }
+      try {
+        sum = Math.addExact(sum, s.amountCents());
+      } catch (ArithmeticException e) {
+        throw TxnInputParser.badRequest("amountCents");
+      }
+    }
+    if (sum != in.amountCents()) {
+      throw new ApiException(400, ErrorCode.SPLITS_DO_NOT_SUM, Map.of());
+    }
+
+    List<Line> lines = new ArrayList<>(splits.size());
+    for (int i = 0; i < splits.size(); i++) {
+      TxnSplitInput s = splits.get(i);
+      String at = at(i);
+      Long categoryId = null;
+      if (s.categoryUid() != null) {
+        categoryId =
+            dsl.select(CATEGORY.ID)
+                .from(CATEGORY)
+                .where(CATEGORY.UID.eq(s.categoryUid()))
+                .fetchOne(CATEGORY.ID);
+        if (categoryId == null) {
+          throw unknown(at + ".categoryUid");
+        }
+      }
+      Acct to = null;
+      long otherAmount = 0;
+      if (s.transferAccountUid() != null) {
+        String field = at + ".transferAccountUid";
+        if (!STANDARD.equals(kind)) {
+          throw new ApiException(400, ErrorCode.TRANSFER_NOT_ALLOWED, Map.of("field", field));
+        }
+        to = account(s.transferAccountUid());
+        if (to == null) {
+          throw unknown(field);
+        }
+        if (to.id() == account.id()) {
+          throw new ApiException(400, ErrorCode.TRANSFER_SAME_ACCOUNT, Map.of("field", field));
+        }
+        otherAmount = otherAmount(s, account, to, at);
+      }
+      lines.add(
+          new Line(
+              i,
+              s.uid() == null ? null : oldByUid.get(s.uid()),
+              s.amountCents(),
+              categoryId,
+              s.memo(),
+              to,
+              otherAmount));
+    }
+    return lines;
+  }
+
+  /**
+   * The other side's amount: the negated amount when the currencies match (a given amount must be
+   * that), else the given amount, which must have the opposite sign (or both be zero, as Money
+   * keeps zero transfers).
+   */
+  private static long otherAmount(TxnSplitInput s, Acct from, Acct to, String at) {
+    String field = at + ".transferAmountCents";
+    long amount = s.amountCents();
+    Long given = s.transferAmountCents();
+    if (from.currency().equals(to.currency())) {
+      long negated;
+      try {
+        negated = Math.negateExact(amount);
+      } catch (ArithmeticException e) {
+        throw TxnInputParser.badRequest(at + ".amountCents");
+      }
+      if (given != null && given != negated) {
+        throw transferAmount(field);
+      }
+      return negated;
+    }
+    if (given == null
+        || !((amount < 0 && given > 0)
+            || (amount > 0 && given < 0)
+            || (amount == 0 && given == 0))) {
+      throw transferAmount(field);
+    }
+    return given;
+  }
+
+  /** Sets the header fields a request carries. */
+  private static void header(TxnRecord t, TxnInput in, Long payeeId) {
+    put(t, TXN.POSTED_ON, in.postedOn());
+    put(t, TXN.NUMBER, in.number());
+    put(t, TXN.PAYEE_ID, payeeId);
+    put(t, TXN.MEMO, in.memo());
+    put(t, TXN.AMOUNT_CENTS, in.amountCents());
+    put(t, TXN.CLEARED_STATE, in.clearedState());
+    put(t, TXN.IS_VOID, flag(in.voided()));
+    if (TxnInputParser.CLEARED_DEFAULT.equals(in.clearedState())) {
+      // Uncleared means off any statement (the table's CHECK requires it).
+      put(t, TXN.STATEMENT_ID, null);
+    }
+  }
+
+  private TxnSplitRecord insertLine(long txnId, Line line) {
+    TxnSplitRecord s = dsl.newRecord(TXN_SPLIT);
+    s.setUid(Uid.next());
+    s.setTxnId(txnId);
+    s.setLineNo((long) line.index());
+    s.setAmountCents(line.amount());
+    s.setCategoryId(line.categoryId());
+    s.setMemo(line.memo());
+    s.insert();
+    return s;
+  }
+
+  /** Makes a transfer line's other side: a one-line transaction in the other account. */
+  private void makeOtherSide(TxnRecord t, TxnSplitRecord s, Line line) {
+    TxnRecord o = dsl.newRecord(TXN);
+    o.setUid(Uid.next());
+    o.setAccountId(line.transferTo().id());
+    o.setPostedOn(t.getPostedOn());
+    o.setKind(STANDARD);
+    o.setPayeeId(t.getPayeeId());
+    o.setMemo(t.getMemo());
+    o.setAmountCents(line.transferAmount());
+    o.setClearedState(TxnInputParser.CLEARED_DEFAULT);
+    o.setIsVoid(t.getIsVoid());
+    o.insert();
+    TxnSplitRecord os = dsl.newRecord(TXN_SPLIT);
+    os.setUid(Uid.next());
+    os.setTxnId(o.getId());
+    os.setLineNo(0L);
+    os.setAmountCents(line.transferAmount());
+    os.setMemo(line.memo());
+    os.setTransferSplitId(s.getId());
+    os.insert();
+    s.setTransferSplitId(os.getId());
+    s.update();
+  }
+
+  /** Brings a staying other side in line with this side. */
+  private void follow(TxnRecord t, OtherSide o, Line line, String oldDate) {
+    put(o.split(), TXN_SPLIT.AMOUNT_CENTS, line.transferAmount());
+    if (o.split().changed()) {
+      o.split().update();
+    }
+    long total = 0;
+    for (Long cents :
+        dsl.select(TXN_SPLIT.AMOUNT_CENTS)
+            .from(TXN_SPLIT)
+            .where(TXN_SPLIT.TXN_ID.eq(o.txn().getId()))
+            .fetch(TXN_SPLIT.AMOUNT_CENTS)) {
+      total = Math.addExact(total, cents);
+    }
+    TxnRecord ot = o.txn();
+    put(ot, TXN.AMOUNT_CENTS, total);
+    if (o.oneLine()) {
+      put(ot, TXN.IS_VOID, t.getIsVoid());
+      if (ot.getPostedOn().equals(oldDate)) {
+        put(ot, TXN.POSTED_ON, t.getPostedOn());
+      }
+    }
+    if (ot.changed()) {
+      ot.update();
+    }
+  }
+
+  private OtherSide otherSide(TxnSplitRecord s) {
+    TxnSplitRecord split = dsl.fetchSingle(TXN_SPLIT, TXN_SPLIT.ID.eq(s.getTransferSplitId()));
+    TxnRecord txn = dsl.fetchSingle(TXN, TXN.ID.eq(split.getTxnId()));
+    return new OtherSide(
+        split, txn, dsl.fetchCount(TXN_SPLIT, TXN_SPLIT.TXN_ID.eq(txn.getId())) == 1);
+  }
+
+  private static void refuseInvestment(TxnRecord t, List<TxnSplitRecord> lines) {
+    if (INVESTMENT.equals(t.getKind())
+        || lines.stream().anyMatch(s -> s.getInvestmentTxnId() != null)) {
+      throw conflict(ErrorCode.INVESTMENT_TXN);
+    }
+  }
+
+  private TxnRecord txn(String uid) {
+    TxnRecord t = dsl.fetchOne(TXN, TXN.UID.eq(uid));
+    if (t == null) {
+      throw notFound();
+    }
+    return t;
+  }
+
+  private List<TxnSplitRecord> linesOf(TxnRecord t) {
+    return dsl.selectFrom(TXN_SPLIT)
+        .where(TXN_SPLIT.TXN_ID.eq(t.getId()))
+        .orderBy(TXN_SPLIT.LINE_NO)
+        .fetch();
+  }
+
+  /** The account with this uid, or null. Only its id and currency are read. */
+  private Acct account(String uid) {
+    return accountsByUid.computeIfAbsent(
+        uid,
+        u ->
+            dsl.select(ACCOUNT.ID, ACCOUNT.CURRENCY_CODE)
+                .from(ACCOUNT)
+                .where(ACCOUNT.UID.eq(u))
+                .fetchOne(r -> new Acct(r.value1(), r.value2())));
+  }
+
+  private Long payeeId(String uid) {
+    if (uid == null) {
+      return null;
+    }
+    Long id = dsl.select(PAYEE.ID).from(PAYEE).where(PAYEE.UID.eq(uid)).fetchOne(PAYEE.ID);
+    if (id == null) {
+      throw unknown("payeeUid");
+    }
+    return id;
+  }
+
+  /** Sets a field only when the value differs, so an unchanged row is not written or re-stamped. */
+  private static <T> void put(UpdatableRecord<?> r, Field<T> field, T value) {
+    if (!Objects.equals(r.get(field), value)) {
+      r.set(field, value);
+    }
+  }
+
+  private static long flag(boolean b) {
+    return b ? 1L : 0L;
+  }
+
+  private static String at(int i) {
+    return "splits[" + i + "]";
+  }
+
+  private static ApiException notFound() {
+    return new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+  }
+
+  private static ApiException conflict(ErrorCode code) {
+    return new ApiException(409, code, Map.of());
+  }
+
+  private static ApiException unknown(String field) {
+    return new ApiException(400, ErrorCode.UNKNOWN_REFERENCE, Map.of("field", field));
+  }
+
+  private static ApiException transferAmount(String field) {
+    return new ApiException(400, ErrorCode.TRANSFER_AMOUNT, Map.of("field", field));
+  }
+}
