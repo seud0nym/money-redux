@@ -117,6 +117,27 @@ class SeedTest {
   }
 
   @Test
+  void aBadFieldNamesTheFileAndItsPhysicalLineAndInsertsNothing() {
+    // Test fixture seed/zz/account_group.csv: a good row, a blank line, then a bad sort_order.
+    IllegalStateException e =
+        assertThrows(IllegalStateException.class, () -> Seed.accountGroups(book.dsl(), "zz"));
+    assertTrue(e.getMessage().contains("seed/zz/account_group.csv line 4"), e.getMessage());
+    assertEquals(0, book.dsl().fetchCount(ACCOUNT_GROUP));
+
+    // seed/zy/category.csv: a child whose parent never appears.
+    assertThrows(IllegalStateException.class, () -> Seed.categories(book.dsl(), "zy"));
+    assertEquals(0, book.dsl().fetchCount(CATEGORY));
+  }
+
+  @Test
+  void aRowTheDatabaseRefusesRollsBackTheRowsAlreadyInserted() {
+    // seed/zz/category.csv: a good row, then an income row with an expense type (the CHECK refuses
+    // it only at insert, after the first row is in).
+    assertThrows(RuntimeException.class, () -> Seed.categories(book.dsl(), "zz"));
+    assertEquals(0, book.dsl().fetchCount(CATEGORY));
+  }
+
+  @Test
   void uidsAreVersion7WithTheTimeFirst() {
     String a = Uid.of(0x0123_4567_89abL, -1L, -1L);
     assertEquals("01234567-89ab-7fff-bfff-ffffffffffff", a);

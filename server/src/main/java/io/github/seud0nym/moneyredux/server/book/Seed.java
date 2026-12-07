@@ -22,9 +22,9 @@ import org.jooq.DSLContext;
  * data, so the app loads these when it creates a book. Localised files live under {@code
  * seed/<locale>/}; a locale falls back to its language and then to {@code en}.
  *
- * <p>Each method inserts in one transaction and returns the number of rows inserted. The files are
- * part of the build, so a malformed one is a defect: it fails with {@link IllegalStateException}
- * naming the file and line, and inserts nothing.
+ * <p>Each method checks the whole file first, then inserts in one transaction. The files are part
+ * of the build, so a malformed one is a defect: it fails with {@link IllegalStateException} naming
+ * the file and line, and inserts nothing.
  */
 public final class Seed {
 
@@ -39,17 +39,24 @@ public final class Seed {
 
   /** Every currency, none enabled: the book's base currency is enabled when the book is made. */
   public static int currencies(DSLContext dsl) {
-    List<String[]> rows = read(ROOT + "currency.csv", "code,minor_units,is_historic");
+    String file = ROOT + "currency.csv";
+    record Currency(String code, long minorUnits, long historic) {}
+    List<Currency> rows = new ArrayList<>();
+    for (Row r : read(file, "code,minor_units,is_historic")) {
+      rows.add(
+          new Currency(
+              r.field(0), number(file, r.line(), r.field(1)), flag(file, r.line(), r.field(2))));
+    }
     return dsl.transactionResult(
         cfg -> {
           int n = 0;
-          for (String[] r : rows) {
+          for (Currency c : rows) {
             n +=
                 cfg.dsl()
                     .insertInto(CURRENCY)
-                    .set(CURRENCY.CODE, r[0])
-                    .set(CURRENCY.MINOR_UNITS, Long.parseLong(r[1]))
-                    .set(CURRENCY.IS_HISTORIC, flag(r[2]))
+                    .set(CURRENCY.CODE, c.code())
+                    .set(CURRENCY.MINOR_UNITS, c.minorUnits())
+                    .set(CURRENCY.IS_HISTORIC, c.historic())
                     .set(CURRENCY.IS_ENABLED, 0L)
                     .execute();
           }
@@ -67,29 +74,32 @@ public final class Seed {
    */
   public static Map<String, Long> accountGroups(DSLContext dsl, String locale) {
     String file = localised(locale, "account_group.csv");
-    List<String[]> rows = read(file, "name,sort_order,kinds");
+    record Group(String name, long sortOrder, List<String> kinds) {}
+    List<Group> rows = new ArrayList<>();
     Set<String> seen = new HashSet<>();
-    for (int i = 0; i < rows.size(); i++) {
-      for (String kind : rows.get(i)[2].split(" ")) {
+    for (Row r : read(file, "name,sort_order,kinds")) {
+      List<String> kinds = List.of(r.field(2).split(" "));
+      for (String kind : kinds) {
         if (!ACCOUNT_KINDS.contains(kind) || !seen.add(kind)) {
-          throw malformed(file, i + 2, "unknown or repeated account kind");
+          throw malformed(file, r.line(), "unknown or repeated account kind");
         }
       }
+      rows.add(new Group(r.field(0), number(file, r.line(), r.field(1)), kinds));
     }
     return dsl.transactionResult(
         cfg -> {
           Map<String, Long> byKind = new HashMap<>();
-          for (String[] r : rows) {
+          for (Group g : rows) {
             long id =
                 cfg.dsl()
                     .insertInto(ACCOUNT_GROUP)
                     .set(ACCOUNT_GROUP.UID, Uid.next())
-                    .set(ACCOUNT_GROUP.NAME, r[0])
-                    .set(ACCOUNT_GROUP.SORT_ORDER, Long.parseLong(r[1]))
+                    .set(ACCOUNT_GROUP.NAME, g.name())
+                    .set(ACCOUNT_GROUP.SORT_ORDER, g.sortOrder())
                     .returningResult(ACCOUNT_GROUP.ID)
                     .fetchOne()
                     .value1();
-            for (String kind : r[2].split(" ")) {
+            for (String kind : g.kinds()) {
               byKind.put(kind, id);
             }
           }
@@ -103,43 +113,61 @@ public final class Seed {
    */
   public static int categories(DSLContext dsl, String locale) {
     String file = localised(locale, "category.csv");
-    List<String[]> rows = read(file, "path,name,kind,expense_type,is_tax_related,role");
-    for (int i = 0; i < rows.size(); i++) {
-      String[] parts = rows.get(i)[0].split("/", -1);
-      if (parts.length < 2 || parts.length > 4 || !parts[0].equals(rows.get(i)[2])) {
-        throw malformed(file, i + 2, "path must be <kind>/<key>, up to three keys");
+    record Category(
+        String path,
+        String parentPath,
+        long depth,
+        String name,
+        String kind,
+        String expenseType,
+        long taxRelated,
+        String role) {}
+    List<Category> rows = new ArrayList<>();
+    Set<String> paths = new HashSet<>();
+    for (Row r : read(file, "path,name,kind,expense_type,is_tax_related,role")) {
+      String path = r.field(0);
+      String[] parts = path.split("/", -1);
+      if (parts.length < 2 || parts.length > 4 || !parts[0].equals(r.field(2))) {
+        throw malformed(file, r.line(), "path must be <kind>/<key>, up to three keys");
       }
+      String parentPath = parts.length == 2 ? null : path.substring(0, path.lastIndexOf('/'));
+      if (parentPath != null && !paths.contains(parentPath)) {
+        throw malformed(file, r.line(), "parent must come first");
+      }
+      if (!paths.add(path)) {
+        throw malformed(file, r.line(), "duplicate path");
+      }
+      rows.add(
+          new Category(
+              path,
+              parentPath,
+              parts.length - 2,
+              r.field(1),
+              r.field(2),
+              blankToNull(r.field(3)),
+              flag(file, r.line(), r.field(4)),
+              blankToNull(r.field(5))));
     }
     return dsl.transactionResult(
         cfg -> {
           Map<String, Long> ids = new HashMap<>();
-          int line = 1;
-          for (String[] r : rows) {
-            line++;
-            String path = r[0];
-            int cut = path.lastIndexOf('/');
-            boolean top = path.indexOf('/') == cut;
-            Long parentId = top ? null : ids.get(path.substring(0, cut));
-            if (!top && parentId == null) {
-              throw malformed(file, line, "parent must come first");
-            }
+          for (Category c : rows) {
+            Long parentId = c.parentPath() == null ? null : ids.get(c.parentPath());
             long id =
                 cfg.dsl()
                     .insertInto(CATEGORY)
                     .set(CATEGORY.UID, Uid.next())
                     .set(CATEGORY.PARENT_ID, parentId)
-                    .set(CATEGORY.DEPTH, (long) (path.split("/").length - 2))
-                    .set(CATEGORY.KIND, r[2])
-                    .set(CATEGORY.NAME, r[1])
-                    .set(CATEGORY.EXPENSE_TYPE, blankToNull(r[3]))
-                    .set(CATEGORY.IS_TAX_RELATED, flag(r[4]))
-                    .set(CATEGORY.ROLE, blankToNull(r[5]))
+                    .set(CATEGORY.DEPTH, c.depth())
+                    .set(CATEGORY.KIND, c.kind())
+                    .set(CATEGORY.NAME, c.name())
+                    .set(CATEGORY.EXPENSE_TYPE, c.expenseType())
+                    .set(CATEGORY.IS_TAX_RELATED, c.taxRelated())
+                    .set(CATEGORY.ROLE, c.role())
                     .returningResult(CATEGORY.ID)
                     .fetchOne()
                     .value1();
-            if (ids.put(path, id) != null) {
-              throw malformed(file, line, "duplicate path");
-            }
+            ids.put(c.path(), id);
           }
           return ids.size();
         });
@@ -169,8 +197,15 @@ public final class Seed {
     throw new IllegalStateException("seed file missing: " + ROOT + DEFAULT_LOCALE + "/" + name);
   }
 
+  /** A data row of a seed file, with its physical line number for error messages. */
+  record Row(int line, String[] fields) {
+    String field(int i) {
+      return fields[i];
+    }
+  }
+
   /** The data rows of a CSV file with a fixed header. Fields hold no commas or quotes. */
-  static List<String[]> read(String resource, String header) {
+  static List<Row> read(String resource, String header) {
     String text;
     try (InputStream in = Seed.class.getClassLoader().getResourceAsStream(resource)) {
       if (in == null) {
@@ -185,7 +220,7 @@ public final class Seed {
       throw malformed(resource, 1, "header must be " + header);
     }
     int columns = header.split(",").length;
-    List<String[]> rows = new ArrayList<>();
+    List<Row> rows = new ArrayList<>();
     for (int i = 1; i < lines.length; i++) {
       if (lines[i].isBlank()) {
         continue;
@@ -194,16 +229,23 @@ public final class Seed {
       if (fields.length != columns || lines[i].indexOf('"') >= 0 || fields[0].isBlank()) {
         throw malformed(resource, i + 1, "expected " + columns + " plain fields");
       }
-      rows.add(fields);
+      rows.add(new Row(i + 1, fields));
     }
     return rows;
   }
 
-  private static long flag(String s) {
+  private static long number(String resource, int line, String s) {
+    if (!s.matches("-?[0-9]{1,18}")) {
+      throw malformed(resource, line, "expected a whole number");
+    }
+    return Long.parseLong(s);
+  }
+
+  private static long flag(String resource, int line, String s) {
     return switch (s) {
       case "0" -> 0L;
       case "1" -> 1L;
-      default -> throw new IllegalStateException("seed flag must be 0 or 1");
+      default -> throw malformed(resource, line, "flag must be 0 or 1");
     };
   }
 

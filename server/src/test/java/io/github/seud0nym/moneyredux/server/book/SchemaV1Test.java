@@ -645,6 +645,44 @@ class SchemaV1Test extends SchemaV1Support {
   }
 
   @Test
+  void aMoveThatWouldPutADescendantBelowDepth2IsRefusedEvenUnderOrIgnore() throws Exception {
+    long other = category(null, 0, "expense", "CANARY_OTHER_ROOT");
+    long root = category(null, 0, "expense", "CANARY_MOVE_ROOT");
+    long child = category(root, 1, "expense", "CANARY_MOVE_CHILD");
+    long grand = category(child, 2, "expense", "CANARY_MOVE_GRAND");
+    String move = "update or ignore category set parent_id = ?, depth = 1 where id = ?";
+    assertRejected(move, other, root);
+    assertEquals(0L, scalarLong("select depth from category where id = ?", root));
+    assertEquals(2L, scalarLong("select depth from category where id = ?", grand));
+    assertEquals(0, count("select count(*) from v_chk_categories"));
+    // A move that fits is allowed, and the subtree follows.
+    exec("delete from category where id = ?", grand);
+    exec(move, other, root);
+    assertEquals(2L, scalarLong("select depth from category where id = ?", child));
+    assertEquals(0, count("select count(*) from v_chk_categories"));
+  }
+
+  @Test
+  void aCategoryCannotBeItsOwnParent() throws Exception {
+    long root = category(null, 0, "expense", "CANARY_SELF_ROOT");
+    assertRejected("update category set parent_id = id, depth = 1 where id = ?", root);
+    assertEquals(0L, scalarLong("select depth from category where id = ?", root));
+  }
+
+  @Test
+  void aClassificationValueCannotMoveUnderItsOwnDescendant() throws Exception {
+    long c = classification("CANARY_CLASS_CYCLE");
+    long a = classificationValue(c, null, "CANARY_VAL_A");
+    long b = classificationValue(c, a, "CANARY_VAL_B");
+    long d = classificationValue(c, b, "CANARY_VAL_D");
+    long e = classificationValue(c, null, "CANARY_VAL_E");
+    assertRejected("update classification_value set parent_id = ? where id = ?", d, a);
+    assertRejected("update classification_value set parent_id = ? where id = ?", b, a);
+    exec("update classification_value set parent_id = ? where id = ?", e, b);
+    assertEquals(e, scalarLong("select parent_id from classification_value where id = ?", b));
+  }
+
+  @Test
   void expenseTypeIsOnlyForExpenseCategories() throws Exception {
     long inc = category(null, 0, "income", "CANARY_INC_ET");
     long exp = category(null, 0, "expense", "CANARY_EXP_ET");

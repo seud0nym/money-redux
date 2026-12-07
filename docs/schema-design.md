@@ -504,7 +504,7 @@ Up to three levels. Income or expense is a column, not a top-level row (D4).
 Unique `(parent_id, name)`, with a partial unique index on `(kind, name) WHERE parent_id IS NULL`: Money keeps
 income and expense under separate roots, so a top-level name may be in both. Index: `(parent_id)`. Triggers refuse a
 row whose depth or kind does not follow its parent, and carry a change of depth or kind down to the descendants
-(clearing `expense_type` when they become income).
+(clearing `expense_type` when they become income); a move deeper is refused if a descendant would pass depth 2. `CHECK (parent_id != id)`.
 
 #### `classification`
 
@@ -524,7 +524,7 @@ A tagging dimension beside the category (Money's Classification 1 and 2). Any nu
 |---|---|---|---|
 | std | | | |
 | `classification_id` | FK `classification` RESTRICT | no | |
-| `parent_id` | FK `(parent_id, classification_id)` → `classification_value (id, classification_id)` RESTRICT | yes | sub-values (open question 14), in the same classification |
+| `parent_id` | FK `(parent_id, classification_id)` → `classification_value (id, classification_id)` RESTRICT | yes | sub-values (open question 14), in the same classification; a trigger refuses a move under its own descendant (no cycles) |
 | `name` | TEXT NOCASE | no | |
 | `is_hidden` | INTEGER | no | |
 | `mny_id` | INTEGER UNIQUE | yes | `hcat` of the value |

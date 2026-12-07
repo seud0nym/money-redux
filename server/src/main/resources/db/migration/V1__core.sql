@@ -204,6 +204,7 @@ CREATE TABLE category (
   created_at_ms INTEGER NOT NULL DEFAULT 0,
   updated_at_ms INTEGER NOT NULL DEFAULT 0,
   CHECK ((parent_id IS NULL) = (depth = 0)),
+  CHECK (parent_id != id),
   UNIQUE (parent_id, name)
 ) STRICT;
 
@@ -223,6 +224,17 @@ WHEN NEW.parent_id IS NOT NULL AND NOT EXISTS (
   SELECT 1 FROM category p WHERE p.id = NEW.parent_id AND p.depth + 1 = NEW.depth AND p.kind = NEW.kind)
 BEGIN
   SELECT RAISE(ABORT, 'category depth or kind does not match its parent');
+END;
+
+-- A move deeper must leave room for the whole subtree. Checked here, before category_cascade runs, so the cascade
+-- never needs a descendant below depth 2 (an outer UPDATE OR IGNORE would otherwise skip that row silently).
+CREATE TRIGGER category_check_subtree BEFORE UPDATE OF depth ON category
+WHEN NEW.depth > OLD.depth AND (
+  (NEW.depth >= 2 AND EXISTS (SELECT 1 FROM category c WHERE c.parent_id = NEW.id))
+  OR (NEW.depth >= 1 AND EXISTS (
+    SELECT 1 FROM category c JOIN category g ON g.parent_id = c.id WHERE c.parent_id = NEW.id)))
+BEGIN
+  SELECT RAISE(ABORT, 'category move would put a descendant below depth 2');
 END;
 
 -- Two explicit levels, because a trigger does not fire itself again (recursive_triggers is off). An expense
@@ -312,6 +324,19 @@ CREATE TABLE classification_value (
 CREATE UNIQUE INDEX classification_value_top_name ON classification_value (classification_id, name)
   WHERE parent_id IS NULL;
 CREATE INDEX classification_value_parent ON classification_value (parent_id);
+
+-- Sub-values form a tree: a value cannot be moved under itself or one of its own descendants. A new row has no
+-- descendants, so only a change of parent can make a cycle.
+CREATE TRIGGER classification_value_no_cycle BEFORE UPDATE OF parent_id ON classification_value
+WHEN NEW.parent_id IS NOT NULL AND NEW.id IN (
+  WITH RECURSIVE up (id) AS (
+    SELECT NEW.parent_id
+    UNION
+    SELECT v.parent_id FROM classification_value v JOIN up ON v.id = up.id WHERE v.parent_id IS NOT NULL)
+  SELECT id FROM up)
+BEGIN
+  SELECT RAISE(ABORT, 'classification value cannot be moved under its own descendant');
+END;
 
 -- 3.4 Transactions ---------------------------------------------------------------------------------------------
 
