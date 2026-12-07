@@ -15,5 +15,7 @@ public enum ErrorCode {
   /** Standalone: the server is shutting down and cannot take another window; launch again. */
   SHUTTING_DOWN,
   NOT_FOUND,
+  /** The change would duplicate something that must be unique, such as a category name. */
+  CONFLICT,
   INTERNAL_ERROR
 }
