@@ -66,6 +66,59 @@ Every error response is `{"code": "NOT_FOUND", "params": {}}`: a code from `Erro
 English sentence or exception text. Throw `ApiException` from a handler to return one. An unexpected exception is
 logged by class name only and returned as `INTERNAL_ERROR` (500).
 
+## Investments
+
+`GET /api/investments` lists every investment account with its holdings, computed on each request from the
+investment activities, tax lots, stock splits and latest prices (`InvestmentsHandler`, arithmetic in `Holdings`):
+
+- **Quantity**: adds minus removes, shorts netted in, in today's units: a quantity dated before a split's
+  `effective_on` is multiplied by `new_units / old_units`. Splits and prices dated after today are ignored. Void
+  activities count nowhere, and nor do lot disposals closed by one.
+- **Cost basis**: the remaining part of each lot's cost (`cost_cents`, else the opening activity's total). Null when
+  the lots' remaining quantity is not exactly the holding's quantity, a cost is missing, or the holding is short.
+- **Realised gain**: for each disposal closed by a sale, the sale's total pro rata to the quantity, less the lot's
+  cost pro rata. Null when a sale's quantity or a sold lot's cost is missing. Disposals by transfer or removal give
+  none.
+- **Market value**: the exact quantity (before its rounding to 10^-8) x latest price, in the security's currency. A
+  price dated before a split is put in today's units (divided by `new_units / old_units`), and the price returned is
+  that adjusted one. An account's value adds its own cash and its linked cash account's balance, as Money shows it. A
+  value-only account (D5) is valued at its balance, which its valuation adjustments set.
+
+Every product of scaled values is exact (`BigInteger`). Rounding is half-up, once for each figure the API returns
+for a holding, and once for each part that adds up to one: the cost basis is the sum of each lot's rounded cost
+share, and the realised gain the sum, over disposals, of rounded proceeds less rounded cost. Account totals add the
+holdings' figures, so they need no rounding. A figure that does not fit in 64 bits is null rather than an error.
+
+`POST /api/securities/{uid}/prices` enters a price (one per day, `source = 'manual'`). `POST
+/api/accounts/{uid}/valuations` records a value-only account's value on a day as a `valuation` transaction for the
+difference; it is refused (`valueCents`) if a later running balance would no longer fit in 64 bits. Both read the
+body strictly: one JSON object, nothing after it, no property twice.
+
+## Transactions
+
+`POST /api/accounts/{uid}/transactions` creates a transaction; `GET`, `PUT` and `DELETE /api/transactions/{uid}`
+read, replace and delete one (`TransactionsHandler`, rules in `TxnStore`). Each request is one database transaction:
+a refused request writes nothing. Like the other data routes, they are registered only when `ServerApp.create` is
+given an open `Book`; `Main` does not open one yet (book selection comes later), so for now they are exercised over
+HTTP by the integration tests (`TransactionsApiTest`).
+
+- Bodies must be `application/json` (else `UNSUPPORTED_MEDIA_TYPE`, 415), so a cross-site HTML form cannot post one.
+- Every transaction has one or more split lines, and they must sum to its amount (`SPLITS_DO_NOT_SUM`). Amounts must
+  be JSON integers; `1.5` or `"150"` is a `BAD_REQUEST`, never rounded. Errors name the field
+  (`splits[1].categoryUid`), never a value. A `PUT` keeps the lines it names by `uid` (with their classifications)
+  and deletes the others.
+- A line with `transferAccountUid` is one side of a transfer (schema design D1). The server makes the other side, a
+  one-line transaction in that account, and keeps it in step: its amount follows, and so do its void flag and, while
+  the two dates match, its date (the sides may then have their own dates, as D1 allows). In one currency the other
+  amount is the negated amount; `transferAmountCents` may be given only as exactly that. Across currencies the caller
+  must give `transferAmountCents`, with the opposite sign to the line (or zero for a zero line); otherwise
+  `TRANSFER_AMOUNT`. Removing or retargeting the line deletes the other side; deleting either side of a transfer
+  deletes both. A transfer whose other side is one line of a split transaction can change amount from either side,
+  but is removed, voided or retargeted only from the split transaction, and its one-line side cannot itself be split
+  (`TRANSFER_IN_SPLIT`, 409).
+- Imported rows are edited like any other and keep their Money id; a re-import replaces app edits (D15). Investment
+  activities and their cash legs are refused (`INVESTMENT_TXN`, 409) until the investment work.
+
 ## Web UI
 
 Files under `/web` on the classpath are served, and any other non-API path returns `/web/index.html` (the
@@ -101,3 +154,20 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
   fallback to the language and then `en`.
 - `mvn verify -pl server -am -Psqlite-crypt` builds and tests on `sqlite-jdbc-crypt`. CI runs it as a separate job
   that may fail without blocking (design question 18).
+
+## Money import
+
+`MnyImport.run(book, stagingFile, accountGroups, log)` imports the Money importer's staging file
+(`importer/mny/docs/staging-schema.md`, version 7) into a book that has its `book` row and no ledger yet (no accounts, categories, payees, institutions,
+classifications or transactions, so before any starter categories are seeded):
+the core ledger of `docs/schema-design.md` 6.1, then the 6.2 checks, all in one transaction. It returns the
+`import_run` id and every `ImportCount`; a failure is an `ImportException` with a reason, and the book is unchanged.
+
+- The staging file is opened read-only (`ReadOnlyFile`) and never written. Its rows are read with a few fixed
+  plain-SQL queries: the staging schema has no generated jOOQ classes.
+- `accountGroups` is the kind-to-group map `Seed.accountGroups` returned when the book was made.
+- Logs: `import.started`, one `import.counted` per count, `import.done`; on failure `import.failed` with the reason
+  and, where one row is at fault, its Money id; a failed check also logs `import.check_failed` with the check's name
+  and a count. Never a name, memo, amount, date or path.
+- Tests build synthetic staging files from the importer's `/schema/*.sql` (a test-scoped dependency) and stage the
+  synthetic `sample.mny` end to end.

@@ -83,7 +83,7 @@ public final class SyntheticMoney {
   public static final String MEMBERSHIP_NO = "CANARY_MEMBERNO_8b8b";
   public static final String SECURITY = "CANARY_SECURITY_5ec7";
   public static final String INSTITUTION = "CANARY_FI_f1a7";
-  public static final int PAY_ROWS = 4;
+  public static final int PAY_ROWS = 6;
   public static final String CAT_INCOME = "CANARY_CAT_INCOME_d00d";
   public static final String CAT_EXPENSE = "CANARY_CAT_EXPENSE_beef";
   public static final String CAT_FOOD = "CANARY_CAT_FOOD_f00d";
@@ -579,9 +579,10 @@ public final class SyntheticMoney {
               .addColumn(new ColumnBuilder("hct", DataType.LONG))
               .addColumn(new ColumnBuilder("szFull", DataType.TEXT))
               .addColumn(new ColumnBuilder("fldTrn", DataType.LONG))
+              .addColumn(new ColumnBuilder("ctid", DataType.LONG))
               .toTable(db);
-      ct.addRow(1, CLASS_ONE, 46);
-      ct.addRow(2, CLASS_ONE + "_TWO", -1);
+      ct.addRow(1, CLASS_ONE, 46, 1); // ctid is the slot
+      ct.addRow(2, CLASS_ONE + "_TWO", -1, 2);
 
       Table pgm =
           new TableBuilder("PGM")
@@ -640,11 +641,15 @@ public final class SyntheticMoney {
           new TableBuilder("PAY")
               .addColumn(new ColumnBuilder("hpay", DataType.LONG))
               .addColumn(new ColumnBuilder("szFull", DataType.TEXT))
+              .addColumn(new ColumnBuilder("hpayParent", DataType.LONG))
+              .addColumn(new ColumnBuilder("fHidden", DataType.BOOLEAN))
               .toTable(db);
-      pay.addRow(1, PAYEE);
-      pay.addRow(2, null);
-      pay.addRow(3, " " + PAYEE + "_PADDED ");
-      pay.addRow(4, PAYEE); // duplicate names are allowed
+      pay.addRow(1, PAYEE, null, false);
+      pay.addRow(2, null, null, false);
+      pay.addRow(3, " " + PAYEE + "_PADDED ", -1, false);
+      pay.addRow(4, PAYEE, null, false); // duplicate names are allowed
+      pay.addRow(5, PAYEE + "_ALIAS", 1, true); // a name variation of payee 1
+      pay.addRow(6, PAYEE + "_ALIAS_ORPHAN", 999, true); // parent names no payee: dropped
 
       Table spaced =
           new TableBuilder(SPACED_TABLE)

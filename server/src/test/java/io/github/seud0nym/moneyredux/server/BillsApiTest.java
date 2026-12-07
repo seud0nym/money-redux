@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -815,7 +818,11 @@ class BillsApiTest extends ScheduleApiTestBase {
       {"{\"occurrenceOn\":\"2025-02-30\"}", "occurrenceOn"},
       {"{\"occurrenceOn\":\"yesterday\"}", "occurrenceOn"},
       {"{\"occurrenceOn\":\"2025-01-05\",\"postedOn\":\"2025-13-01\"}", "postedOn"},
-      {"{\"occurrenceOn\":\"2025-01-05\",\"postedOn\":\"later\"}", "postedOn"}
+      {"{\"occurrenceOn\":\"2025-01-05\",\"postedOn\":\"later\"}", "postedOn"},
+      {"{\"occurrenceOn\":\"2025-01-05\",\"postedOn\":5}", "postedOn"},
+      {"{\"occurrenceOn\":\"2025-01-05\",\"CANARY_FIELD\":1}", "body"},
+      {"{\"occurrenceOn\":\"2025-01-05\",\"occurrenceOn\":\"2025-01-05\"}", "body"},
+      {"{\"occurrenceOn\":\"2025-01-05\"} {}", "body"}
     };
     for (String[] c : cases) {
       JsonNode e = post(enterPath(s), c[0], 400);
@@ -825,6 +832,29 @@ class BillsApiTest extends ScheduleApiTestBase {
           e.get("params").get("field").asText(),
           String.valueOf(c[0]));
     }
+    assertEquals(0, count("txn"));
+    assertEquals("2025-01-05", nextDue(s));
+  }
+
+  @Test
+  void enterAndSkipAcceptOnlyAJsonBody() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "monthly", 1, "2025-01-05", "2025-01-05");
+    for (String path : List.of(enterPath(s), skipPath(s))) {
+      for (String type : new String[] {"text/plain", "application/x-www-form-urlencoded", null}) {
+        HttpRequest.Builder b =
+            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + path))
+                .POST(HttpRequest.BodyPublishers.ofString(body("2025-01-05", null)));
+        if (type != null) {
+          b.header("Content-Type", type);
+        }
+        HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(415, r.statusCode(), path + " " + type);
+        assertEquals("UNSUPPORTED_MEDIA_TYPE", json.readTree(r.body()).get("code").asText());
+        assertErrorBodyHasNoCanary(r);
+      }
+    }
+    assertLogHasNoCanary();
     assertEquals(0, count("txn"));
     assertEquals("2025-01-05", nextDue(s));
   }
@@ -922,6 +952,8 @@ class BillsApiTest extends ScheduleApiTestBase {
     assertEquals("occurrenceOn", bad.get("params").get("field").asText());
     JsonNode noBody = post(skipPath(s), null, 400);
     assertEquals("body", noBody.get("params").get("field").asText());
+    JsonNode badPosted = post(skipPath(s), body("2025-01-10", "later"), 400);
+    assertEquals("postedOn", badPosted.get("params").get("field").asText());
     assertEquals("2025-01-10", nextDue(s));
     assertEquals(0, doneCount(s));
   }

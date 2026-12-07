@@ -25,6 +25,16 @@ public enum Code implements LogCode {
   BOOK_MIGRATED("book.migrated", Level.INFO, EnumSet.of(MIGRATIONS)),
   BOOK_CLOSED("book.closed", Level.INFO, EnumSet.noneOf(Field.class)),
   BOOK_FAILED("book.failed", Level.ERROR, EnumSet.of(BOOK_REASON, EXCEPTION)),
+  IMPORT_STARTED("import.started", Level.INFO, EnumSet.noneOf(Field.class)),
+  IMPORT_COUNTED("import.counted", Level.INFO, EnumSet.of(IMPORT_COUNT, COUNT)),
+  IMPORT_CHECK_FAILED(
+      "import.check_failed", Level.ERROR, EnumSet.of(COUNT), EnumSet.of(CHECK, MNY_ID)),
+  IMPORT_DONE("import.done", Level.INFO, EnumSet.of(IMPORT_RUN, MS)),
+  IMPORT_FAILED(
+      "import.failed",
+      Level.ERROR,
+      EnumSet.of(IMPORT_REASON),
+      EnumSet.of(EXCEPTION, COUNT, MNY_ID)),
   REQUEST_FAILED(
       "request.failed", Level.ERROR, EnumSet.of(STATUS, ERROR_CODE), EnumSet.of(EXCEPTION));
 

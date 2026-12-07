@@ -10,7 +10,12 @@ import { pseudo } from '../i18n/pseudo'
 import { App } from './App'
 
 vi.mock('../api/client', () => ({
-  api: { GET: vi.fn().mockResolvedValue({ data: { status: 'ok' }, error: undefined }) },
+  api: {
+    GET: vi.fn(async (path: string) => ({
+      data: path === '/api/accounts' ? { groups: [], accounts: [] } : { status: 'ok' },
+      error: undefined,
+    })),
+  },
 }))
 
 function renderAt(path: string, lng = 'en') {
@@ -26,10 +31,10 @@ function renderAt(path: string, lng = 'en') {
 }
 
 describe('app shell', () => {
-  it('shows the logo, the home page and navigates to a route', async () => {
+  it('shows the logo, the account list and navigates to a route', async () => {
     renderAt('/')
     expect(screen.getByRole('img', { name: 'money-redux' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Welcome' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('link', { name: 'About' }))
     expect(screen.getByRole('heading', { name: 'About' })).toBeInTheDocument()
   })
@@ -39,8 +44,8 @@ describe('app shell', () => {
     expect(screen.getByRole('heading', { name: 'Page not found' })).toBeInTheDocument()
   })
 
-  it('renders the pseudo-locale from the catalogue', () => {
+  it('renders the pseudo-locale from the catalogue', async () => {
     renderAt('/', PSEUDO_LOCALE)
-    expect(screen.getByRole('heading', { name: pseudo('Welcome') })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: pseudo('Accounts') })).toBeInTheDocument()
   })
 })

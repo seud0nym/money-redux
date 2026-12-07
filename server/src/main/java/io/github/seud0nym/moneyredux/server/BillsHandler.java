@@ -19,6 +19,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.jooq.DSLContext;
 
 /**
@@ -36,6 +37,9 @@ final class BillsHandler {
   static final String LIST_PATH = "/api/bills";
   static final String ENTER_PATH = "/api/bills/{uid}/enter";
   static final String SKIP_PATH = "/api/bills/{uid}/skip";
+
+  /** The properties of a {@link BillRequest}: any other is refused. */
+  private static final Set<String> REQUEST_FIELDS = Set.of("occurrenceOn", "postedOn");
 
   /** How far ahead {@code until} may reach: about ten years. */
   static final int MAX_DAYS_AHEAD = 3660;
@@ -145,12 +149,16 @@ final class BillsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
             status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void enter(Context ctx) {
-    BillRequest body = body(ctx);
-    LocalDate occurrenceOn = requiredDate(body.occurrenceOn(), "occurrenceOn");
-    LocalDate postedOn = body.postedOn() == null ? null : requiredDate(body.postedOn(), "postedOn");
+    JsonBody body = JsonBody.read(ctx, REQUEST_FIELDS);
+    LocalDate occurrenceOn = LocalDate.parse(body.requiredDate("occurrenceOn"));
+    String posted = body.optionalString("postedOn");
+    LocalDate postedOn = posted == null ? null : LocalDate.parse(body.requiredDate("postedOn"));
     String uid = ctx.pathParam("uid");
     BillResult result =
         ctx.appData(ServerApp.DSL)
@@ -178,11 +186,18 @@ final class BillsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
             status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void skip(Context ctx) {
-    BillRequest body = body(ctx);
-    LocalDate occurrenceOn = requiredDate(body.occurrenceOn(), "occurrenceOn");
+    JsonBody body = JsonBody.read(ctx, REQUEST_FIELDS);
+    LocalDate occurrenceOn = LocalDate.parse(body.requiredDate("occurrenceOn"));
+    if (body.optionalString("postedOn") != null) {
+      // Not used by a skip, but held to the same form as on enter.
+      body.requiredDate("postedOn");
+    }
     String uid = ctx.pathParam("uid");
     ctx.json(
         ctx.appData(ServerApp.DSL)
@@ -328,28 +343,6 @@ final class BillsHandler {
 
   private static ApiException badRequest(String field) {
     return new ApiException(400, ErrorCode.BAD_REQUEST, Map.of("field", field));
-  }
-
-  private static BillRequest body(Context ctx) {
-    BillRequest body;
-    try {
-      body = ctx.bodyAsClass(BillRequest.class);
-    } catch (Exception e) {
-      // Not JSON, or not this shape. Javalin passes Jackson's checked exceptions through
-      // unchecked, so Exception is caught. The parser's message can echo the body: not read.
-      throw badRequest("body");
-    }
-    if (body == null) {
-      throw badRequest("body");
-    }
-    return body;
-  }
-
-  private static LocalDate requiredDate(String v, String field) {
-    if (v == null || !RegisterHandler.isDate(v)) {
-      throw badRequest(field);
-    }
-    return LocalDate.parse(v);
   }
 
   /**
