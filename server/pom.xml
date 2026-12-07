@@ -55,6 +55,23 @@
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
     </dependency>
+    <!--
+      Tests only: the staging schema (/schema/*.sql) for synthetic staging fixtures, and the extractor, to stage the
+      synthetic sample .mny end to end. Its SQLite driver is left out so the server's own (plain or crypt) is the only
+      one on the test classpath; both are org.sqlite.
+    -->
+    <dependency>
+      <groupId>io.github.seud0nym.moneyredux</groupId>
+      <artifactId>importer-mny</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>org.xerial</groupId>
+          <artifactId>sqlite-jdbc</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
   </dependencies>
 
   <properties>

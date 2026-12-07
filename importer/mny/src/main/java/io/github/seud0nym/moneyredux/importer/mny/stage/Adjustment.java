@@ -42,7 +42,10 @@ public enum Adjustment {
    * raw value kept.
    */
   LIMIT_NOT_CREDIT_CARD,
-  /** Parent category id pointed at no category; made a top-level category. */
+  /**
+   * Parent id pointed at no row of the same entity (or, for a classification value, at a value of
+   * another classification), or at the row itself; dropped, so the row is top-level.
+   */
   PARENT_DANGLING,
   /** Parent links formed a cycle; the lowest id in the cycle was made top-level. */
   PARENT_CYCLE,
@@ -199,8 +202,12 @@ public enum Adjustment {
   KIND_DEFAULT_EXPENSE,
   /** Category's own type disagrees with its parent's kind; its own was kept. */
   KIND_DIFFERS_FROM_PARENT,
-  /** Category is hidden in Money; emitted anyway (transactions can use it). */
+  /** Category or payee is hidden in Money; emitted anyway (transactions can use it). */
   HIDDEN_KEPT,
+  /**
+   * Two CT rows have the same ctid (the classification slot); the later row is staged with no slot.
+   */
+  CLASSIFICATION_SLOT_DUPLICATE,
 
   // Transactions (TRN, TRN_SPLIT, TRN_XFER).
   /**

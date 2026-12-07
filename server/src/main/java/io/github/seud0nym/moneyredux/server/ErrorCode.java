@@ -19,5 +19,25 @@ public enum ErrorCode {
   UNSUPPORTED_MEDIA_TYPE,
   /** A valuation adjustment for an account that is not value-only (decision D5). */
   NOT_VALUE_ONLY,
+  /** A transaction's split lines do not add up to its amount. */
+  SPLITS_DO_NOT_SUM,
+  /** The uid in {@code field} names no row of the kind the field needs. */
+  UNKNOWN_REFERENCE,
+  /** A transfer line names its own transaction's account. */
+  TRANSFER_SAME_ACCOUNT,
+  /**
+   * A transfer's other amount is missing (the currencies differ), does not match (the currencies
+   * are the same), or has the same sign as the line.
+   */
+  TRANSFER_AMOUNT,
+  /** A transfer line on a transaction that cannot hold one (an opening balance or valuation). */
+  TRANSFER_NOT_ALLOWED,
+  /**
+   * The change would delete, move, void or unpair a transfer whose other side is one line of a
+   * split transaction: edit it from that transaction.
+   */
+  TRANSFER_IN_SPLIT,
+  /** An investment activity, or a transaction holding one's cash, cannot be changed here. */
+  INVESTMENT_TXN,
   INTERNAL_ERROR
 }

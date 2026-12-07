@@ -11,13 +11,20 @@ import java.util.Set;
 
 /**
  * PAY rows to staging payees. Pure: no I/O, no logging. Duplicate names are allowed (the loader
- * merges them).
+ * merges them). Money keeps a payee's name variations as hidden rows whose {@code hpayParent} is
+ * that payee (verified on the synthetic sample); parent and hidden flag are staged as they are.
  */
 public final class Payees {
 
-  public record Row(long hpay, String name) {}
+  /** One PAY row. {@code parent} is {@code hpayParent} (null or -1: none). */
+  public record Row(long hpay, String name, Long parent, boolean hidden) {
+    public Row(long hpay, String name) {
+      this(hpay, name, null, false);
+    }
+  }
 
-  public record Payee(long id, String name, List<Adjustment> notes) {}
+  public record Payee(
+      long id, String name, Long parentId, boolean hidden, List<Adjustment> notes) {}
 
   public record Result(List<Payee> payees, int sourceRows, Tally tally) {}
 
@@ -27,12 +34,14 @@ public final class Payees {
     List<Row> sorted = new ArrayList<>(rows);
     sorted.sort(Comparator.comparingLong(Row::hpay));
     Set<Long> seen = new HashSet<>();
-    Tally tally = new Tally();
-    List<Payee> out = new ArrayList<>(sorted.size());
     for (Row r : sorted) {
       if (!seen.add(r.hpay())) {
         throw StepFailure.of(Step.TRANSFORM, Reason.DUPLICATE_ID).id(r.hpay());
       }
+    }
+    Tally tally = new Tally();
+    List<Payee> out = new ArrayList<>(sorted.size());
+    for (Row r : sorted) {
       List<Adjustment> notes = new ArrayList<>();
       String name = MoneyValues.clean(r.name());
       if (name == null) {
@@ -41,8 +50,19 @@ public final class Payees {
       } else if (!name.equals(r.name())) {
         notes.add(Adjustment.NAME_TRIMMED);
       }
+      Long parent = r.parent();
+      if (parent != null && parent == -1) {
+        parent = null;
+      }
+      if (parent != null && (parent == r.hpay() || !seen.contains(parent))) {
+        parent = null;
+        notes.add(Adjustment.PARENT_DANGLING);
+      }
+      if (r.hidden()) {
+        notes.add(Adjustment.HIDDEN_KEPT);
+      }
       notes.forEach(tally::add);
-      out.add(new Payee(r.hpay(), name, List.copyOf(notes)));
+      out.add(new Payee(r.hpay(), name, parent, r.hidden(), List.copyOf(notes)));
     }
     return new Result(out, rows.size(), tally);
   }

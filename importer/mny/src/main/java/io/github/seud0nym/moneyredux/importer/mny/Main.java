@@ -71,6 +71,16 @@ public final class Main {
     System.exit(run(args, System.getenv(), console, Faults.NONE));
   }
 
+  /**
+   * Runs one command as the CLI would, without exiting: for callers in this build (the server's
+   * import tests). Returns the exit code.
+   */
+  public static int run(String[] args, Map<String, String> env, PrintStream console) {
+    // As main does: library log messages can echo values.
+    Log.silenceLibraryLogging();
+    return run(args, env, console, Faults.NONE);
+  }
+
   static int run(String[] args, Map<String, String> env, PrintStream console, Faults faults) {
     Log early = Log.consoleOnly(console);
     if (args.length == 0) {

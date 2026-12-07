@@ -1,0 +1,125 @@
+import { Alert, Anchor, Group, Loader, Stack, Switch, Table, Text, Title } from '@mantine/core'
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
+import type { components } from '../api/schema'
+import { formatMoney, intlLocale } from '../lib/money'
+import { useAccounts } from './useAccounts'
+
+type Account = components['schemas']['AccountSummary']
+
+interface Section {
+  key: string
+  title: string
+  accounts: Account[]
+}
+
+/** Per-currency totals as exact integers: a group can hold accounts in more than one currency. */
+function totals(accounts: Account[]) {
+  const sums = new Map<string, { balance: bigint; cleared: bigint }>()
+  for (const a of accounts) {
+    const currency = a.currency ?? ''
+    const sum = sums.get(currency) ?? { balance: 0n, cleared: 0n }
+    sum.balance += BigInt(a.balanceCents)
+    sum.cleared += BigInt(a.clearedBalanceCents)
+    sums.set(currency, sum)
+  }
+  return [...sums.entries()]
+}
+
+function AccountSection({ section, locale }: { section: Section; locale?: string }) {
+  const { t } = useTranslation()
+  return (
+    <Stack gap="xs" component="section" aria-label={section.title}>
+      <Title order={2} size="h4">
+        {section.title}
+      </Title>
+      <Table>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>{t('accounts.name')}</Table.Th>
+            <Table.Th ta="right">{t('accounts.balance')}</Table.Th>
+            <Table.Th ta="right">{t('accounts.cleared')}</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {section.accounts.map((a) => (
+            <Table.Tr key={a.uid}>
+              <Table.Td>
+                <Anchor component={Link} to={`/accounts/${a.uid}`}>
+                  {a.name}
+                </Anchor>
+                {a.closed && (
+                  <Text span c="dimmed" ml="xs">
+                    {t('accounts.closedTag')}
+                  </Text>
+                )}
+              </Table.Td>
+              <Table.Td ta="right">
+                {formatMoney(a.balanceCents, a.currency ?? '', locale)}
+              </Table.Td>
+              <Table.Td ta="right">
+                {formatMoney(a.clearedBalanceCents, a.currency ?? '', locale)}
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+        <Table.Tfoot>
+          {totals(section.accounts).map(([currency, sum]) => (
+            <Table.Tr key={currency} data-testid="group-total">
+              <Table.Th>{t('accounts.total')}</Table.Th>
+              <Table.Th ta="right">{formatMoney(sum.balance, currency, locale)}</Table.Th>
+              <Table.Th ta="right">{formatMoney(sum.cleared, currency, locale)}</Table.Th>
+            </Table.Tr>
+          ))}
+        </Table.Tfoot>
+      </Table>
+    </Stack>
+  )
+}
+
+export function AccountsPage() {
+  const { t, i18n } = useTranslation()
+  const { data, isPending, isError } = useAccounts()
+  const [showClosed, setShowClosed] = useState(false)
+  const locale = intlLocale(i18n.language)
+
+  if (isPending) return <Loader aria-label={t('accounts.loading')} />
+  if (isError) return <Alert color="red">{t('accounts.failed')}</Alert>
+
+  const groups = data.groups ?? []
+  const visible = (data.accounts ?? []).filter((a) => showClosed || !a.closed)
+  const sections: Section[] = groups.map((g) => ({
+    key: g.uid ?? '',
+    title: g.name ?? '',
+    accounts: visible.filter((a) => a.groupUid === g.uid),
+  }))
+  // Accounts with no group sit under a heading for their kind.
+  const known = new Set(groups.map((g) => g.uid))
+  const ungrouped = visible.filter((a) => !a.groupUid || !known.has(a.groupUid))
+  for (const kind of new Set(ungrouped.map((a) => a.kind ?? ''))) {
+    sections.push({
+      key: `kind:${kind}`,
+      title: t(`accounts.kind.${kind}`, { defaultValue: kind }),
+      accounts: ungrouped.filter((a) => (a.kind ?? '') === kind),
+    })
+  }
+  const shown = sections.filter((s) => s.accounts.length > 0)
+
+  return (
+    <Stack>
+      <Group justify="space-between">
+        <Title order={1}>{t('accounts.title')}</Title>
+        <Switch
+          label={t('accounts.showClosed')}
+          checked={showClosed}
+          onChange={(e) => setShowClosed(e.currentTarget.checked)}
+        />
+      </Group>
+      {shown.length === 0 && <Text c="dimmed">{t('accounts.empty')}</Text>}
+      {shown.map((s) => (
+        <AccountSection key={s.key} section={s} locale={locale} />
+      ))}
+    </Stack>
+  )
+}

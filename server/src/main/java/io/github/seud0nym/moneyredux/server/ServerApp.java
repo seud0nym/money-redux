@@ -90,6 +90,10 @@ public final class ServerApp {
             cfg.routes.post(InvestmentsHandler.PRICES_PATH, InvestmentsHandler::putPrice);
             cfg.routes.post(
                 InvestmentsHandler.VALUATIONS_PATH, InvestmentsHandler::createValuation);
+            cfg.routes.post(TransactionsHandler.CREATE_PATH, TransactionsHandler::create);
+            cfg.routes.get(TransactionsHandler.ITEM_PATH, TransactionsHandler::get);
+            cfg.routes.put(TransactionsHandler.ITEM_PATH, TransactionsHandler::update);
+            cfg.routes.delete(TransactionsHandler.ITEM_PATH, TransactionsHandler::delete);
           }
           cfg.routes.ws(
               WS_PATH,
