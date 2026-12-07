@@ -1231,15 +1231,15 @@ Staging version 6. The importer creates one `import_run`, maps each staging row 
 | `security_price` | `security_price` | `price_micros` x 10,000 → `price_e10`; `source` `list` → `import`, `transaction` → `transaction` |
 | `holding` | not stored | used as an import check: `v_holding` must equal `quantity_e6` x 100 |
 | `investment_lot` | `investment_lot` (+ `lot_disposal` when `src_close_htrn` is set) | `quantity_e6` x 100; unverified mapping of Money's lot chains |
-| `schedule` | `schedule` | `amount_method` `loan` for monthly x 1 and weekly x n loan payments (staging computed their split), else `fixed` (open question 6); dates, counts, `auto_enter`, `is_active` as is |
+| `schedule` | `schedule` | `amount_method` `loan` for monthly x 1 and weekly x n loan payments (staging computed their split), else `fixed` (open question 6); dates, counts, `auto_enter`, `is_active` as is; a negative `occurrences_done`: stop and report counts |
 | `schedule.transfer_account_id` | `schedule_split.transfer_account_id` on the uncategorised line; if the schedule has no uncategorised line, a synthesised one carrying the whole amount (counted) | for a loan payment, the transfer line gets `loan_part = 'principal'` and the line in the loan's interest category `interest` |
 | `schedule_split` | `schedule_split` | |
 | `budget` (live row) | `book.budget_start_month` from `starts_on` | `mode`, `frequency`, `ends_on` and `src_*` dropped and counted. Leftover (not live) budgets, with their groups and items, are counted and dropped: they hold nothing a user sees |
 | `budget_group` | `budget_group` | live budget's groups only; `other` kind: stop and report |
-| `budget_item` | `budget_line` | live budget's items only; `monthly_cents` not stored: used as a check against the computed figure; `linked_item_id`, `src_*` dropped and counted |
+| `budget_item` | `budget_line` | live budget's items only; `monthly_cents` not stored: used as a check against the computed figure; `linked_item_id`, `src_*` dropped and counted. No category and no name: a stand-in name, counted. Not custom with a null `amount_cents`, `frequency` or `interval_count`: stop and report counts. A `starts_on` that is not a real date (staging checks only its shape): stop and report counts |
 | `budget_item_month` | `budget_line_month` | |
-| `savings_goal` | `savings_goal` | null `name` gets a stand-in, counted; null `amount_cents` maps to null `target_cents` (Money allows a goal with no amount) |
-| `loyalty_program` | `loyalty_program` | `memo` → `notes`, `url` → `website`, `is_closed` as is. `unit` from `src_unit`: unknown code → `other`, counted. `expiry_months` = `src_period_expire` rounded half-up when it is a whole number of months, else null and counted (unit of the REAL unverified) |
+| `savings_goal` | `savings_goal` | null `name` gets a stand-in, counted; null `amount_cents` maps to null `target_cents` (Money allows a goal with no amount), and so does an amount of 0 or less, counted. A `target_on` that is not a real date: stop and report counts |
+| `loyalty_program` | `loyalty_program` | `memo` → `notes`, `url` → `website`, `is_closed` as is. `unit` from `src_unit`: unknown code → `other`, counted. `expiry_months` = `src_period_expire` rounded half-up when it is a whole number of months, else null and counted (unit of the REAL unverified); 0, or a value that rounds to 0, → null (no expiry), counted. Two programs whose names are equal ignoring case: stop and report counts (`name` is unique) |
 | `loyalty_award` | `loyalty_award` | `expire_entered` → `is_expiry_entered`; `txn_id` null (not in staging); `src_type` counted |
 | `v_chk_*` | app `v_chk_*` | re-run after import; any row fails the import |
 
