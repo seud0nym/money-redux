@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
+import io.github.seud0nym.moneyredux.server.standalone.Guard;
 import io.javalin.Javalin;
 import io.javalin.config.JavalinConfig;
 import io.javalin.config.Key;
@@ -11,6 +12,8 @@ import io.javalin.openapi.plugin.OpenApiPlugin;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /** Builds the Javalin app: API routes, OpenAPI description, error mapping and the web UI. */
@@ -24,16 +27,28 @@ public final class ServerApp {
   static final String API_PREFIX = "/api/";
   static final String OPENAPI_PATH = "/api/openapi.json";
 
+  /**
+   * Each app window holds a WebSocket here: it keeps a standalone server alive, and in server mode
+   * it will carry change notifications.
+   */
+  public static final String WS_PATH = "/api/ws";
+
+  /** Keeps idle window sockets open and finds dead ones. */
+  static final Duration PING_INTERVAL = Duration.ofSeconds(10);
+
   private ServerApp() {}
 
-  public static Javalin create(Config config, Log log) {
-    return create(config, log, null);
-  }
-
   /**
+   * @param windows counts the windows connected to {@link #WS_PATH}
+   * @param guard the standalone checks; required in standalone mode, null in server mode
    * @param extra further configuration, mainly extra routes in tests; may be null
    */
-  public static Javalin create(Config config, Log log, Consumer<JavalinConfig> extra) {
+  public static Javalin create(
+      Config config, Log log, WindowTracker windows, Guard guard, Consumer<JavalinConfig> extra) {
+    if ((config.mode() == Mode.STANDALONE) != (guard != null)) {
+      // Standalone without its checks would expose the API to every local user and web page.
+      throw new IllegalArgumentException("standalone mode needs a guard, server mode none");
+    }
     byte[] index = readIndex();
     return Javalin.create(
         cfg -> {
@@ -43,7 +58,20 @@ public final class ServerApp {
           cfg.registerPlugin(
               new OpenApiPlugin(openApi -> openApi.withDocumentationPath(OPENAPI_PATH)));
 
+          if (guard != null) {
+            guard.install(cfg);
+          }
           cfg.routes.get(HealthHandler.PATH, HealthHandler::get);
+          cfg.routes.ws(
+              WS_PATH,
+              ws -> {
+                ws.onConnect(
+                    ctx -> {
+                      ctx.enableAutomaticPings(PING_INTERVAL.toMillis(), TimeUnit.MILLISECONDS);
+                      windows.opened();
+                    });
+                ws.onClose(ctx -> windows.closed());
+              });
           if (extra != null) {
             extra.accept(cfg);
           }
@@ -78,13 +106,6 @@ public final class ServerApp {
                 });
           }
         });
-  }
-
-  /** Starts the app on the configured host and port. */
-  public static Javalin start(Config config, Log log) {
-    Javalin app = create(config, log);
-    app.start(config.host(), config.port());
-    return app;
   }
 
   private static byte[] readIndex() {

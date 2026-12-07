@@ -3,6 +3,9 @@ package io.github.seud0nym.moneyredux.server;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
+import io.github.seud0nym.moneyredux.server.standalone.AppWindow;
+import io.github.seud0nym.moneyredux.server.standalone.Standalone;
+import io.github.seud0nym.moneyredux.server.standalone.StandaloneException;
 import io.javalin.Javalin;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -48,14 +51,26 @@ public final class Main {
       return;
     }
 
+    if (config.mode() == Mode.SERVER) {
+      runServer(config, log);
+    } else {
+      runStandalone(config, log);
+    }
+  }
+
+  /** Server mode: no token, Host check, lock file or window; the WebSocket only counts windows. */
+  private static void runServer(Config config, Log log) {
     try {
-      Javalin app = ServerApp.start(config, log);
+      WindowTracker windows = WindowTracker.counting();
+      Javalin app = ServerApp.create(config, log, windows, null, null);
+      app.start(config.host(), config.port());
       Log running = log;
       Runtime.getRuntime()
           .addShutdownHook(
               new Thread(
                   () -> {
                     app.stop();
+                    windows.close();
                     running.event(Code.SERVER_STOPPED).emit();
                   }));
       log.event(Code.SERVER_STARTED)
@@ -65,6 +80,31 @@ public final class Main {
     } catch (RuntimeException e) {
       log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
       System.exit(1); // lint-allow-console
+    }
+  }
+
+  /** Standalone: start the server and open a window, or open a window on the running one. */
+  private static void runStandalone(Config config, Log log) {
+    Standalone.Launch launch;
+    try {
+      launch =
+          Standalone.launch(
+              config,
+              log,
+              new AppWindow(config.dataDir().resolve("browser")),
+              Standalone.Timing.of(config.shutdownGrace()),
+              code -> System.exit(code), // lint-allow-console
+              null);
+    } catch (StandaloneException e) {
+      // Already logged with its reason.
+      System.exit(1); // lint-allow-console
+      return;
+    }
+    if (launch instanceof Standalone.Started started) {
+      // Ctrl+C or logout: the same clean shutdown as an idle one (it runs once).
+      Runtime.getRuntime().addShutdownHook(new Thread(started::shutdown));
+    } else {
+      System.exit(0); // lint-allow-console
     }
   }
 }

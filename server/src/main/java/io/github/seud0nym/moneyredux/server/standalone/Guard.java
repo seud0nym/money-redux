@@ -1,0 +1,205 @@
+package io.github.seud0nym.moneyredux.server.standalone;
+
+import io.github.seud0nym.moneyredux.server.ApiException;
+import io.github.seud0nym.moneyredux.server.ErrorBody;
+import io.github.seud0nym.moneyredux.server.ErrorCode;
+import io.javalin.config.JavalinConfig;
+import io.javalin.http.Context;
+import io.javalin.openapi.HttpMethod;
+import io.javalin.openapi.OpenApi;
+import io.javalin.openapi.OpenApiContent;
+import io.javalin.openapi.OpenApiResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Standalone security (docs/architecture.md, Standalone security). Every request must carry a
+ * {@code Host} of {@code 127.0.0.1:<port>}, {@code localhost:<port>} or {@code [::1]:<port>}, else
+ * 403 {@code HOST_NOT_ALLOWED}: a page on another site whose name a DNS-rebinding attack points at
+ * 127.0.0.1 sends its own name. Every {@code /api/} request, the WebSocket included, must carry the
+ * per-launch token in the cookie {@link #cookieName(int)}, else 401 {@code UNAUTHORIZED}: other
+ * local users and other sites' pages cannot read or send it (HttpOnly, SameSite=Strict).
+ *
+ * <p>{@code GET /launch?code=<code>} spends a one-time launch code (valid {@link
+ * #LAUNCH_CODE_LIFETIME}), sets the cookie (HttpOnly, SameSite=Strict, Path=/) and redirects (303)
+ * to {@code /}; a bad, used or expired code gives 403 {@code LAUNCH_CODE_INVALID}. The token itself
+ * never appears in a URL. {@code POST /api/launch-codes} (token required) returns {@code {"code":
+ * "..."}}: how a second launch, which reads the token from the lock file, opens a window here.
+ */
+public final class Guard {
+
+  public static final Duration LAUNCH_CODE_LIFETIME = Duration.ofSeconds(60);
+  public static final String LAUNCH_PATH = "/launch";
+  public static final String LAUNCH_CODES_PATH = "/api/launch-codes";
+
+  static final String COOKIE_PREFIX = "mr_token_";
+  private static final String API_PREFIX = "/api/";
+  private static final int SECRET_BYTES = 32;
+
+  /** Codes are short-lived and few; the cap only bounds memory if something mints in a loop. */
+  private static final int MAX_PENDING_CODES = 32;
+
+  private static final SecureRandom RANDOM = new SecureRandom();
+
+  private final String token;
+  private final byte[] tokenBytes;
+  private final Runnable onLaunchCode;
+  private final Clock clock;
+  private final Map<String, Instant> codes = new HashMap<>();
+
+  private Guard(String token, Runnable onLaunchCode, Clock clock) {
+    this.token = token;
+    this.tokenBytes = token.getBytes(StandardCharsets.US_ASCII);
+    this.onLaunchCode = onLaunchCode;
+    this.clock = clock;
+  }
+
+  /**
+   * A guard with a new random token.
+   *
+   * @param onLaunchCode run before each launch code is issued (the window tracker's {@code
+   *     expectWindow}); it may throw an {@link ApiException} to refuse
+   */
+  public static Guard create(Runnable onLaunchCode) {
+    return new Guard(randomSecret(), onLaunchCode, Clock.systemUTC());
+  }
+
+  /** The per-launch token. */
+  public String token() {
+    return token;
+  }
+
+  /**
+   * The token cookie's name for a server on this port: {@code mr_token_<port>}. Cookies are not
+   * kept apart by port, so instances on other data folders must not overwrite each other's.
+   */
+  public static String cookieName(int port) {
+    return COOKIE_PREFIX + port;
+  }
+
+  /**
+   * A new one-time launch code.
+   *
+   * @throws ApiException from {@code onLaunchCode}, which runs first and may refuse (503 {@code
+   *     SHUTTING_DOWN}); no code is issued then
+   */
+  public String newLaunchCode() {
+    if (onLaunchCode != null) {
+      onLaunchCode.run();
+    }
+    String code = randomSecret();
+    synchronized (codes) {
+      Instant now = clock.instant();
+      codes.values().removeIf(expiry -> !expiry.isAfter(now));
+      if (codes.size() >= MAX_PENDING_CODES) {
+        // Drop the oldest-expiring code: a window that slow will simply need another launch.
+        Iterator<Map.Entry<String, Instant>> oldest =
+            codes.entrySet().stream().sorted(Map.Entry.comparingByValue()).limit(1).iterator();
+        codes.remove(oldest.next().getKey());
+      }
+      codes.put(code, now.plus(LAUNCH_CODE_LIFETIME));
+    }
+    return code;
+  }
+
+  /** Adds the checks and the launch routes to the app. */
+  public void install(JavalinConfig cfg) {
+    cfg.routes.before(this::check);
+    // The WebSocket upgrade does not pass through the HTTP before-handlers.
+    cfg.routes.wsBeforeUpgrade(this::check);
+    cfg.routes.get(LAUNCH_PATH, this::launch);
+    cfg.routes.post(LAUNCH_CODES_PATH, this::issueLaunchCode);
+  }
+
+  private void check(Context ctx) {
+    int port = ctx.req().getLocalPort();
+    if (!hostAllowed(ctx.header("Host"), port)) {
+      throw new ApiException(403, ErrorCode.HOST_NOT_ALLOWED, Map.of());
+    }
+    if (ctx.path().startsWith(API_PREFIX) && !tokenMatches(ctx.cookie(cookieName(port)))) {
+      throw new ApiException(401, ErrorCode.UNAUTHORIZED, Map.of());
+    }
+  }
+
+  static boolean hostAllowed(String host, int port) {
+    if (host == null) {
+      return false;
+    }
+    String h = host.toLowerCase(Locale.ROOT);
+    String suffix = ":" + port;
+    return h.equals("127.0.0.1" + suffix)
+        || h.equals("localhost" + suffix)
+        || h.equals("[::1]" + suffix);
+  }
+
+  private boolean tokenMatches(String presented) {
+    return presented != null
+        && MessageDigest.isEqual(tokenBytes, presented.getBytes(StandardCharsets.US_ASCII));
+  }
+
+  private void launch(Context ctx) {
+    if (!spend(ctx.queryParam("code"))) {
+      throw new ApiException(403, ErrorCode.LAUNCH_CODE_INVALID, Map.of());
+    }
+    int port = ctx.req().getLocalPort();
+    ctx.header(
+        "Set-Cookie", cookieName(port) + "=" + token + "; Path=/; HttpOnly; SameSite=Strict");
+    // Keep the spent code out of caches and out of the next page's Referer.
+    ctx.header("Cache-Control", "no-store");
+    ctx.header("Referrer-Policy", "no-referrer");
+    ctx.redirect("/", io.javalin.http.HttpStatus.SEE_OTHER);
+  }
+
+  private boolean spend(String code) {
+    if (code == null) {
+      return false;
+    }
+    synchronized (codes) {
+      Instant expiry = codes.remove(code);
+      return expiry != null && clock.instant().isBefore(expiry);
+    }
+  }
+
+  @OpenApi(
+      path = LAUNCH_CODES_PATH,
+      methods = HttpMethod.POST,
+      operationId = "createLaunchCode",
+      summary = "Standalone: a one-time code for GET /launch, to open another window",
+      tags = {"System"},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = LaunchCode.class)}),
+        @OpenApiResponse(
+            status = "401",
+            description = "UNAUTHORIZED: no token cookie",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            description = "HOST_NOT_ALLOWED",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "503",
+            description = "SHUTTING_DOWN: launch again to start a fresh server",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void issueLaunchCode(Context ctx) {
+    ctx.header("Cache-Control", "no-store");
+    ctx.json(new LaunchCode(newLaunchCode()));
+  }
+
+  private static String randomSecret() {
+    byte[] bytes = new byte[SECRET_BYTES];
+    RANDOM.nextBytes(bytes);
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+  }
+}

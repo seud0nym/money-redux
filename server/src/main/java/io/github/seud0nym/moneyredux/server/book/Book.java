@@ -8,6 +8,7 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -106,16 +107,41 @@ public final class Book implements AutoCloseable {
   }
 
   /**
-   * Logs the close. The data source opens a connection per use and holds none, so there is nothing
-   * to release; callers must stop using the book (and any {@link DSLContext} taken from it) before
-   * closing.
+   * Copies the write-ahead log into the main file and truncates it ({@code PRAGMA
+   * wal_checkpoint(TRUNCATE)}), so the file is complete on its own. Raw SQL: jOOQ has no PRAGMA.
+   *
+   * @throws BookException {@code CHECKPOINT_FAILED}, also when another connection kept it from
+   *     finishing
+   */
+  public void checkpoint() {
+    try (Connection c = dataSource.getConnection();
+        Statement st = c.createStatement();
+        ResultSet rs = st.executeQuery("pragma wal_checkpoint(TRUNCATE)")) {
+      // One row: busy (1 if it could not finish), WAL pages, pages checkpointed.
+      if (!rs.next() || rs.getInt(1) != 0) {
+        throw fail(log, new BookException(BookException.Reason.CHECKPOINT_FAILED, null));
+      }
+    } catch (SQLException e) {
+      throw fail(log, new BookException(BookException.Reason.CHECKPOINT_FAILED, e));
+    }
+  }
+
+  /**
+   * Checkpoints (see {@link #checkpoint()}; a failure is thrown and the book stays open, so the
+   * close can be retried), then logs the close. The data source opens a connection per use and
+   * holds none, so there is nothing to release; callers must stop using the book (and any {@link
+   * DSLContext} taken from it) before closing.
    */
   @Override
-  public void close() {
-    if (closed.compareAndSet(false, true)) {
-      // The data source opens a connection per use and keeps none, so nothing is held open here.
-      log.event(Code.BOOK_CLOSED).emit();
+  public synchronized void close() {
+    if (closed.get()) {
+      return;
     }
+    // The data source opens a connection per use and keeps none, so nothing is held open here.
+    // Closed only once the checkpoint has succeeded: a close that threw can be retried.
+    checkpoint();
+    closed.set(true);
+    log.event(Code.BOOK_CLOSED).emit();
   }
 
   private static Book connect(Path file, boolean create, Log log) {

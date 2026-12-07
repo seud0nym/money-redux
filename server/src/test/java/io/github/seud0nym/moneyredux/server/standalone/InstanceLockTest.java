@@ -1,0 +1,115 @@
+package io.github.seud0nym.moneyredux.server.standalone;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class InstanceLockTest {
+
+  @TempDir Path dir;
+
+  private Path lockFile() {
+    return dir.resolve(InstanceLock.FILE_NAME);
+  }
+
+  private static boolean absentOrEmpty(Path file) throws Exception {
+    return !Files.exists(file) || Files.size(file) == 0;
+  }
+
+  @Test
+  void fileNameIsMoneyReduxLock() {
+    assertEquals("money-redux.lock", InstanceLock.FILE_NAME);
+  }
+
+  @Test
+  void tryAcquireOnAnEmptyFolderSucceedsAndCreatesTheLockFile() throws Exception {
+    try (InstanceLock lock = InstanceLock.tryAcquire(dir).orElseThrow()) {
+      assertTrue(Files.isRegularFile(lockFile()));
+    }
+  }
+
+  @Test
+  void tryAcquireCreatesAMissingDataFolder() throws Exception {
+    Path nested = dir.resolve("CANARY_LOCK_a1").resolve("book");
+    try (InstanceLock lock = InstanceLock.tryAcquire(nested).orElseThrow()) {
+      assertTrue(Files.isRegularFile(nested.resolve(InstanceLock.FILE_NAME)));
+    }
+  }
+
+  @Test
+  void aSecondTryAcquireOnTheSameFolderWhileHeldReturnsEmpty() throws Exception {
+    try (InstanceLock first = InstanceLock.tryAcquire(dir).orElseThrow()) {
+      assertEquals(Optional.empty(), InstanceLock.tryAcquire(dir));
+    }
+  }
+
+  @Test
+  void publishedDetailsAreReadBack() throws Exception {
+    try (InstanceLock lock = InstanceLock.tryAcquire(dir).orElseThrow()) {
+      lock.publish(new InstanceLock.Instance(45678, 4242L, "CANARY_TOKEN_0001"));
+      assertEquals(
+          Optional.of(new InstanceLock.Instance(45678, 4242L, "CANARY_TOKEN_0001")),
+          InstanceLock.read(dir));
+    }
+  }
+
+  @Test
+  void afterCloseTheFileIsAbsentOrEmptyNothingIsReadableAndTheLockCanBeTakenAgain()
+      throws Exception {
+    InstanceLock lock = InstanceLock.tryAcquire(dir).orElseThrow();
+    lock.publish(new InstanceLock.Instance(45678, 4242L, "CANARY_TOKEN_0002"));
+    lock.close();
+    assertTrue(absentOrEmpty(lockFile()));
+    assertEquals(Optional.empty(), InstanceLock.read(dir));
+    try (InstanceLock again = InstanceLock.tryAcquire(dir).orElseThrow()) {
+      assertTrue(Files.exists(lockFile()));
+    }
+  }
+
+  @Test
+  void aStaleLockFileWithNoLockHeldIsTakenOver() throws Exception {
+    Files.writeString(lockFile(), "port=45678\npid=999999\ntoken=CANARY_STALE_0003\n");
+    try (InstanceLock lock = InstanceLock.tryAcquire(dir).orElseThrow()) {
+      lock.publish(new InstanceLock.Instance(11111, 1L, "CANARY_TOKEN_0004"));
+      assertEquals(11111, InstanceLock.read(dir).orElseThrow().port());
+    }
+  }
+
+  @Test
+  void readOfAMissingFileIsEmpty() {
+    assertEquals(Optional.empty(), InstanceLock.read(dir));
+  }
+
+  @Test
+  void readOfAGarbageFileIsEmpty() throws Exception {
+    Files.writeString(lockFile(), "CANARY_GARBAGE \u0000 not a lock file {{{");
+    assertEquals(Optional.empty(), InstanceLock.read(dir));
+  }
+
+  @Test
+  void readOfAnEmptyFileIsEmpty() throws Exception {
+    Files.createFile(lockFile());
+    assertEquals(Optional.empty(), InstanceLock.read(dir));
+  }
+
+  @Test
+  void theLockFileIsOwnerOnlyOnPosix() throws Exception {
+    assumeTrue(Files.getFileStore(dir).supportsFileAttributeView("posix"));
+    try (InstanceLock lock = InstanceLock.tryAcquire(dir).orElseThrow()) {
+      assertEquals(
+          PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(lockFile()));
+      lock.publish(new InstanceLock.Instance(45678, 4242L, "CANARY_TOKEN_0005"));
+      assertEquals(
+          PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(lockFile()));
+      assertFalse(Files.size(lockFile()) == 0);
+    }
+  }
+}

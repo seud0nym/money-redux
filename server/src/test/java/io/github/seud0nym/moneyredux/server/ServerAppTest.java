@@ -2,9 +2,11 @@ package io.github.seud0nym.moneyredux.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.standalone.Guard;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -14,6 +16,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -25,11 +28,16 @@ class ServerAppTest {
   private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
   private final HttpClient http = HttpClient.newHttpClient();
   private Javalin app;
+  private Guard guard;
+  private WindowTracker tracker;
 
   @AfterEach
   void stop() {
     if (app != null) {
       app.stop();
+    }
+    if (tracker != null) {
+      tracker.close();
     }
   }
 
@@ -39,16 +47,21 @@ class ServerAppTest {
         "127.0.0.1",
         0,
         Path.of("canary-data-dir"),
-        Path.of("canary-data-dir").resolve("logs"));
+        Path.of("canary-data-dir").resolve("logs"),
+        Duration.ofSeconds(15));
   }
 
   private void start(Mode mode) {
     Config c = config(mode);
     Log log = Log.consoleOnly(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+    tracker = WindowTracker.counting();
+    guard = mode == Mode.STANDALONE ? Guard.create(() -> {}) : null;
     app =
         ServerApp.create(
             c,
             log,
+            tracker,
+            guard,
             cfg -> {
               cfg.routes.get(
                   "/api/test/api-exception",
@@ -65,10 +78,18 @@ class ServerAppTest {
     app.start(c.host(), c.port());
   }
 
+  /** In standalone mode every request carries the token cookie, as the app window's would. */
+  private HttpRequest.Builder request(String path) {
+    HttpRequest.Builder b =
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + path));
+    if (guard != null) {
+      b.header("Cookie", Guard.cookieName(app.port()) + "=" + guard.token());
+    }
+    return b;
+  }
+
   private HttpResponse<String> get(String path) throws Exception {
-    return http.send(
-        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + path)).GET().build(),
-        HttpResponse.BodyHandlers.ofString());
+    return http.send(request(path).GET().build(), HttpResponse.BodyHandlers.ofString());
   }
 
   private static String contentType(HttpResponse<?> r) {
@@ -118,9 +139,7 @@ class ServerAppTest {
     start(Mode.STANDALONE);
     HttpResponse<String> r =
         http.send(
-            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + "/api/health"))
-                .POST(HttpRequest.BodyPublishers.noBody())
-                .build(),
+            request("/api/health").POST(HttpRequest.BodyPublishers.noBody()).build(),
             HttpResponse.BodyHandlers.ofString());
     assertEquals(404, r.statusCode());
     assertEquals("{\"code\":\"NOT_FOUND\",\"params\":{}}", r.body().replaceAll("\\s", ""));
@@ -197,5 +216,23 @@ class ServerAppTest {
     start(Mode.STANDALONE);
     HttpResponse<String> r = get("/api/health");
     assertFalse(r.body().contains("SPA_MARKER"));
+  }
+
+  @Test
+  void standaloneModeWithoutAGuardIsRefused() {
+    Config c = config(Mode.STANDALONE);
+    Log log = Log.consoleOnly(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> ServerApp.create(c, log, WindowTracker.counting(), null, null));
+  }
+
+  @Test
+  void serverModeWithAGuardIsRefused() {
+    Config c = config(Mode.SERVER);
+    Log log = Log.consoleOnly(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> ServerApp.create(c, log, WindowTracker.counting(), Guard.create(() -> {}), null));
   }
 }

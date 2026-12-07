@@ -1,0 +1,374 @@
+package io.github.seud0nym.moneyredux.server.standalone;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.Config;
+import io.github.seud0nym.moneyredux.server.Mode;
+import io.github.seud0nym.moneyredux.server.ServerApp;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class StandaloneTest {
+
+  /** A canary in the data folder name: it must never reach a log line. */
+  private static final String CANARY_DIR = "CANARY_LAUNCH_5e1d";
+
+  private static final Standalone.Timing TIMING =
+      new Standalone.Timing(Duration.ofMillis(300), Duration.ofSeconds(5));
+
+  @TempDir Path tmp;
+
+  private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+  private final HttpClient http = HttpClient.newHttpClient();
+  private final List<Standalone.Started> started = new ArrayList<>();
+  private final List<WebSocket> sockets = new ArrayList<>();
+  private Path dataDir;
+  private Log log;
+
+  /** Records what a launch did through its window opener and exit hook. */
+  private static final class Probe {
+    final List<String> urls = new CopyOnWriteArrayList<>();
+    final List<Integer> exits = new CopyOnWriteArrayList<>();
+    final Standalone.WindowOpener opener =
+        url -> {
+          urls.add(url);
+          return AppWindow.Browser.DEFAULT;
+        };
+  }
+
+  @AfterEach
+  void stop() {
+    for (WebSocket s : sockets) {
+      s.abort();
+    }
+    for (Standalone.Started s : started) {
+      s.shutdown();
+    }
+  }
+
+  private Config config() throws IOException {
+    if (dataDir == null) {
+      dataDir = Files.createDirectory(tmp.resolve(CANARY_DIR));
+    }
+    return new Config(
+        Mode.STANDALONE, "127.0.0.1", 0, dataDir, dataDir.resolve("logs"), Duration.ofSeconds(15));
+  }
+
+  private Log log() {
+    if (log == null) {
+      log = Log.consoleOnly(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+    }
+    return log;
+  }
+
+  private Standalone.Started launchStarted(Probe p) throws Exception {
+    Standalone.Launch l = Standalone.launch(config(), log(), p.opener, TIMING, p.exits::add, null);
+    Standalone.Started s = assertInstanceOf(Standalone.Started.class, l);
+    started.add(s);
+    return s;
+  }
+
+  private static String codeOf(String url) {
+    Matcher m = Pattern.compile("^http://127\\.0\\.0\\.1:(\\d+)/launch\\?code=(.+)$").matcher(url);
+    assertTrue(m.matches(), "launch url shape");
+    return m.group(2);
+  }
+
+  private static int portOf(String url) {
+    Matcher m = Pattern.compile("^http://127\\.0\\.0\\.1:(\\d+)/launch\\?code=").matcher(url);
+    assertTrue(m.find());
+    return Integer.parseInt(m.group(1));
+  }
+
+  private HttpResponse<String> get(String url, String cookie) throws Exception {
+    HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url));
+    if (cookie != null) {
+      b.header("Cookie", cookie);
+    }
+    return http.send(b.GET().build(), HttpResponse.BodyHandlers.ofString());
+  }
+
+  /** Opens the launch URL and returns the {@code name=value} cookie it sets. */
+  private String openLaunchUrl(String url) throws Exception {
+    HttpResponse<String> r = get(url, null);
+    assertEquals(303, r.statusCode());
+    return r.headers().firstValue("set-cookie").orElseThrow().split(";")[0];
+  }
+
+  private WebSocket connect(int port, String cookie) throws Exception {
+    WebSocket ws =
+        http.newWebSocketBuilder()
+            .header("Cookie", cookie)
+            .buildAsync(
+                URI.create("ws://127.0.0.1:" + port + ServerApp.WS_PATH),
+                new WebSocket.Listener() {})
+            .get(5, TimeUnit.SECONDS);
+    sockets.add(ws);
+    return ws;
+  }
+
+  private static void await(String what, BooleanSupplier condition) throws Exception {
+    long deadline = System.nanoTime() + Duration.ofSeconds(8).toNanos();
+    while (!condition.getAsBoolean()) {
+      if (System.nanoTime() > deadline) {
+        throw new AssertionError("timed out waiting for " + what);
+      }
+      Thread.sleep(20);
+    }
+  }
+
+  private static boolean refusesConnections(int port) {
+    try (Socket s = new Socket()) {
+      s.connect(new InetSocketAddress("127.0.0.1", port), 500);
+      return false;
+    } catch (IOException e) {
+      return true;
+    }
+  }
+
+  private boolean lockFileAbsentOrEmpty() throws IOException {
+    Path f = dataDir.resolve(InstanceLock.FILE_NAME);
+    return !Files.exists(f) || Files.size(f) == 0;
+  }
+
+  // ---- first launch ----
+
+  @Test
+  void firstLaunchStartsAndOpensAWindowOnALaunchUrlOnLoopback() throws Exception {
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    assertTrue(s.port() > 0);
+    assertEquals(1, p.urls.size());
+    assertTrue(p.urls.get(0).startsWith("http://127.0.0.1:" + s.port() + "/launch?code="));
+  }
+
+  @Test
+  void openingTheLaunchUrlSetsTheTokenCookieThatOpensTheApi() throws Exception {
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    String cookie = openLaunchUrl(p.urls.get(0));
+    assertTrue(cookie.startsWith(Guard.cookieName(s.port()) + "="));
+    assertEquals(200, get("http://127.0.0.1:" + s.port() + "/api/health", cookie).statusCode());
+    assertEquals(401, get("http://127.0.0.1:" + s.port() + "/api/health", null).statusCode());
+  }
+
+  @Test
+  void theLockFileHoldsThePortPidAndTheCookieToken() throws Exception {
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    String cookie = openLaunchUrl(p.urls.get(0));
+    InstanceLock.Instance i = InstanceLock.read(dataDir).orElseThrow();
+    assertEquals(s.port(), i.port());
+    assertEquals(ProcessHandle.current().pid(), i.pid());
+    assertEquals(cookie.substring(cookie.indexOf('=') + 1), i.token());
+  }
+
+  // ---- second launch ----
+
+  @Test
+  void aSecondLaunchOnTheSameFolderReusesTheRunningInstance() throws Exception {
+    Probe first = new Probe();
+    Standalone.Started s = launchStarted(first);
+    Probe second = new Probe();
+    Standalone.Launch l =
+        Standalone.launch(config(), log(), second.opener, TIMING, second.exits::add, null);
+    Standalone.Reused reused = assertInstanceOf(Standalone.Reused.class, l);
+    assertEquals(s.port(), reused.port());
+    assertEquals(1, second.urls.size());
+    assertEquals(s.port(), portOf(second.urls.get(0)));
+    assertEquals(s.port(), InstanceLock.read(dataDir).orElseThrow().port(), "no other server");
+    assertTrue(second.exits.isEmpty());
+  }
+
+  @Test
+  void theSecondLaunchUrlCodeWorksOnceAndTheFirstWindowsCodeIsSeparate() throws Exception {
+    Probe first = new Probe();
+    launchStarted(first);
+    Probe second = new Probe();
+    Standalone.launch(config(), log(), second.opener, TIMING, second.exits::add, null);
+    String url = second.urls.get(0);
+    assertNotEquals(codeOf(first.urls.get(0)), codeOf(url));
+    assertEquals(303, get(url, null).statusCode());
+    assertEquals(403, get(url, null).statusCode());
+  }
+
+  private static void assertNotEquals(String a, String b) {
+    assertFalse(a.equals(b));
+  }
+
+  // ---- grace shutdown ----
+
+  @Test
+  void whenTheLastWindowClosesAndNoneReturnsTheServerShutsDownCleanly() throws Exception {
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    AtomicBoolean closed = new AtomicBoolean();
+    s.onShutdown(() -> closed.set(true));
+    int port = s.port();
+    String cookie = openLaunchUrl(p.urls.get(0));
+    WebSocket ws = connect(port, cookie);
+    ws.sendClose(WebSocket.NORMAL_CLOSURE, "").get(5, TimeUnit.SECONDS);
+
+    await("exit", () -> !p.exits.isEmpty());
+    assertEquals(List.of(0), p.exits);
+    assertTrue(refusesConnections(port));
+    assertTrue(lockFileAbsentOrEmpty());
+    assertEquals(java.util.Optional.empty(), InstanceLock.read(dataDir));
+    assertTrue(closed.get(), "registered resource closed");
+  }
+
+  @Test
+  void aWindowReconnectingInsideTheGraceKeepsTheServerUp() throws Exception {
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    int port = s.port();
+    String cookie = openLaunchUrl(p.urls.get(0));
+    WebSocket first = connect(port, cookie);
+    first.sendClose(WebSocket.NORMAL_CLOSURE, "").get(5, TimeUnit.SECONDS);
+    connect(port, cookie);
+    Thread.sleep(900); // three times the grace
+    assertTrue(p.exits.isEmpty(), "must not exit while a window is connected");
+    assertEquals(200, get("http://127.0.0.1:" + port + "/api/health", cookie).statusCode());
+  }
+
+  @Test
+  void aWindowThatNeverConnectsEndsTheServerAfterTheFirstConnectAllowance() throws Exception {
+    Probe p = new Probe();
+    Standalone.Launch l =
+        Standalone.launch(
+            config(),
+            log(),
+            p.opener,
+            new Standalone.Timing(Duration.ofSeconds(5), Duration.ofMillis(300)),
+            p.exits::add,
+            null);
+    started.add((Standalone.Started) l);
+    await("exit", () -> !p.exits.isEmpty());
+    assertEquals(List.of(0), p.exits);
+  }
+
+  @Test
+  void theFirstWindowKeepsItsFirstConnectAllowanceAfterTheInitialLaunchCode() throws Exception {
+    // The initial launch code must not cut the first window's allowance down to the grace.
+    Probe p = new Probe();
+    Standalone.Launch l =
+        Standalone.launch(
+            config(),
+            log(),
+            p.opener,
+            new Standalone.Timing(Duration.ofMillis(200), Duration.ofSeconds(5)),
+            p.exits::add,
+            null);
+    Standalone.Started s = (Standalone.Started) l;
+    started.add(s);
+    Thread.sleep(800);
+    assertTrue(p.exits.isEmpty(), "server stopped before the first window's allowance");
+    String cookie = openLaunchUrl(p.urls.get(0));
+    WebSocket ws = connect(s.port(), cookie);
+    Thread.sleep(600);
+    assertTrue(p.exits.isEmpty());
+    ws.sendClose(WebSocket.NORMAL_CLOSURE, "").get(5, TimeUnit.SECONDS);
+    await("exit", () -> !p.exits.isEmpty());
+  }
+
+  // ---- shutdown() ----
+
+  @Test
+  void shutdownIsIdempotentAndALaterLaunchStartsAFreshServer() throws Exception {
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    int oldPort = s.port();
+    assertTrue(s.shutdown());
+    s.shutdown(); // a second call must not throw
+    assertTrue(refusesConnections(oldPort));
+    assertTrue(lockFileAbsentOrEmpty());
+
+    Probe again = new Probe();
+    Standalone.Started fresh = launchStarted(again);
+    assertTrue(refusesConnections(oldPort) || fresh.port() == oldPort);
+    assertEquals(fresh.port(), InstanceLock.read(dataDir).orElseThrow().port());
+    assertEquals(1, again.urls.size());
+    assertEquals(303, get(again.urls.get(0), null).statusCode());
+  }
+
+  @Test
+  void shutdownClosesRegisteredResourcesNewestFirst() throws Exception {
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    List<String> order = new ArrayList<>();
+    s.onShutdown(() -> order.add("first"));
+    s.onShutdown(() -> order.add("second"));
+    s.shutdown();
+    assertEquals(List.of("second", "first"), order);
+  }
+
+  @Test
+  void aFailingResourceMakesShutdownReportFailureButTheRestStillRun() throws Exception {
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    AtomicBoolean laterClosed = new AtomicBoolean();
+    s.onShutdown(() -> laterClosed.set(true));
+    s.onShutdown(
+        () -> {
+          throw new IllegalStateException("CANARY_CLOSE_FAILURE_0001");
+        });
+    assertFalse(s.shutdown());
+    assertTrue(laterClosed.get());
+    assertTrue(lockFileAbsentOrEmpty());
+    // The failed step is logged by class name only, never its message.
+    String logged = buffer.toString(StandardCharsets.UTF_8);
+    assertTrue(logged.contains("server.shutdown_step_failed"));
+    assertFalse(logged.contains("CANARY_CLOSE_FAILURE_0001"));
+  }
+
+  // ---- privacy ----
+
+  @Test
+  void noCanaryTokenOrLaunchCodeReachesTheLogsThroughALaunchAndShutdown() throws Exception {
+    Probe first = new Probe();
+    Standalone.Started s = launchStarted(first);
+    Probe second = new Probe();
+    Standalone.launch(config(), log(), second.opener, TIMING, second.exits::add, null);
+    String cookie = openLaunchUrl(first.urls.get(0));
+    String token = cookie.substring(cookie.indexOf('=') + 1);
+    String code1 = codeOf(first.urls.get(0));
+    String code2 = codeOf(second.urls.get(0));
+    WebSocket ws = connect(s.port(), cookie);
+    ws.sendClose(WebSocket.NORMAL_CLOSURE, "").get(5, TimeUnit.SECONDS);
+    await("exit", () -> !first.exits.isEmpty());
+    s.shutdown();
+
+    String logged = buffer.toString(StandardCharsets.UTF_8);
+    assertFalse(logged.contains(CANARY_DIR), "folder name leaked");
+    assertFalse(logged.contains(token), "token leaked");
+    assertFalse(logged.contains(code1), "launch code leaked");
+    assertFalse(logged.contains(code2), "launch code leaked");
+  }
+}

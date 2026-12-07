@@ -201,4 +201,55 @@ class BookTest {
     assertFalse(all.contains("CANARY_JUNK"));
     assertTrue(logged().contains("MIGRATION_FAILED"));
   }
+
+  // ---- checkpoint ----
+
+  private static long walSize(Path file) throws Exception {
+    Path wal = file.resolveSibling(file.getFileName() + "-wal");
+    return Files.exists(wal) ? Files.size(wal) : 0;
+  }
+
+  /**
+   * Writes rows on a connection the caller keeps open, so the write-ahead log is not auto-reset.
+   */
+  private static void writeRows(java.sql.Connection c) throws Exception {
+    try (var st = c.createStatement()) {
+      st.execute("create table canary_rows (n integer, t text) strict");
+      for (int i = 0; i < 200; i++) {
+        st.execute("insert into canary_rows values (" + i + ", 'CANARY_ROW_0000')");
+      }
+    }
+  }
+
+  @Test
+  void checkpointEmptiesTheWriteAheadLogAfterWrites() throws Exception {
+    try (Book book = Book.create(file, log);
+        var c = book.connection()) {
+      writeRows(c);
+      assertTrue(walSize(file) > 0, "the test needs a non-empty WAL before checkpointing");
+      book.checkpoint();
+      assertEquals(0, walSize(file));
+    }
+  }
+
+  @Test
+  void checkpointOnABookWithNoPendingWritesDoesNotFail() {
+    try (Book book = Book.create(file, log)) {
+      book.checkpoint();
+      book.checkpoint();
+    }
+  }
+
+  @Test
+  void closeCheckpointsTheWriteAheadLog() throws Exception {
+    Book book = Book.create(file, log);
+    try (var c = book.connection()) {
+      writeRows(c);
+      assertTrue(walSize(file) > 0, "the test needs a non-empty WAL before closing");
+      book.close();
+      assertEquals(0, walSize(file));
+    } finally {
+      book.close();
+    }
+  }
 }
