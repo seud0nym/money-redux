@@ -38,8 +38,11 @@ public final class Occurrences {
    *
    * @param transferAccountId the account on the other side of a transfer line, or null
    * @param loanPart {@code principal}, {@code interest}, {@code extra} or null
+   * @param movesMoney a transfer that can be entered (from an account, in the other account's
+   *     currency): only these change a projected loan balance
    */
-  public record Line(long amountCents, Long transferAccountId, String loanPart) {}
+  public record Line(
+      long amountCents, Long transferAccountId, String loanPart, boolean movesMoney) {}
 
   /**
    * A {@code schedule_exception}: {@code skip}, or a change of date, amount or both.
@@ -90,7 +93,8 @@ public final class Occurrences {
       Loan loan) {
 
     public Plan {
-      lines = lines.isEmpty() ? List.of(new Line(amountCents, null, null)) : List.copyOf(lines);
+      lines =
+          lines.isEmpty() ? List.of(new Line(amountCents, null, null, false)) : List.copyOf(lines);
       changes = Map.copyOf(changes);
     }
   }
@@ -434,8 +438,9 @@ public final class Occurrences {
         splitPayment(p, w, balance);
       }
       for (int k = 0; k < w.amounts.length; k++) {
-        Long to = p.lines().get(k).transferAccountId();
-        if (to != null && loanAccounts.contains(to)) {
+        Line line = p.lines().get(k);
+        Long to = line.transferAccountId();
+        if (line.movesMoney() && to != null && loanAccounts.contains(to)) {
           // The loan side receives the other side of the line.
           projected
               .computeIfAbsent(to, x -> new TreeMap<>())

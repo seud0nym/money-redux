@@ -1025,6 +1025,36 @@ class BillsApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void transfersThatCannotBeEnteredDoNotMoveTheLoanBalance() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = loanPayment(a, "monthly_rate");
+    String loanAccount = texts(bills("").get(0).get("lines"), "transferAccountUid").get(0);
+    // A reminder with no account, and a schedule in another currency, both before the payment.
+    String reminder = schedule(null, -1_000_000, "once", 1, "2025-01-12", "2025-01-12");
+    line(reminder, 0, -1_000_000, null, loanAccount, "extra", null);
+    String usd = account("CANARY_USD", "bank", "USD");
+    String foreign = schedule(usd, -1_000_000, "once", 1, "2025-01-13", "2025-01-13");
+    line(foreign, 0, -1_000_000, null, loanAccount, "extra", null);
+
+    JsonNode payment = null;
+    for (JsonNode b : bills("?until=2025-01-15")) {
+      if (b.get("scheduleUid").asText().equals(s)) {
+        payment = b;
+      }
+    }
+
+    assertNotNull(payment);
+    assertEquals(-50_000, parts(payment)[0]);
+    assertEquals(-50_000, parts(payment)[1]);
+    JsonNode r = post(enterPath(s), body("2025-01-15", null), 201);
+    assertEquals(
+        -50_000,
+        queryLong(
+            "select amount_cents from txn_split where txn_id = ? and line_no = 1",
+            id("txn", r.get("txnUid").asText())));
+  }
+
+  @Test
   void aOnceScheduleWithAHugeStoredIntervalIsStillListed() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
     String once = schedule(a, -100, "once", 1, "2025-01-15", "2025-01-15");

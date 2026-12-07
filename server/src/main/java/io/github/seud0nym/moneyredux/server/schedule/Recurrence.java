@@ -21,7 +21,7 @@ import java.time.YearMonth;
  */
 public record Recurrence(
     Frequency frequency,
-    int intervalCount,
+    long intervalCount,
     Integer monthDay,
     Integer monthDay2,
     LocalDate startOn) {
@@ -38,21 +38,26 @@ public record Recurrence(
     }
   }
 
+  /** The last date a book holds: its date checks accept years 0000 to 9999. */
+  public static final LocalDate LAST_DATE = LocalDate.of(9999, 12, 31);
+
   /**
    * The rule date after the occurrence {@code on}; null for a schedule that happens once, and when
-   * the next date would be past the last date a {@code LocalDate} holds.
+   * the next date would be after {@link #LAST_DATE}: there is no further occurrence.
    */
   public LocalDate next(LocalDate on) {
+    LocalDate after;
     try {
-      return step(on);
+      after = step(on);
     } catch (DateTimeException | ArithmeticException e) {
-      // Past year 999,999,999: there is no further occurrence.
+      // Past the last date a LocalDate holds, so past LAST_DATE too.
       return null;
     }
+    return after == null || after.isAfter(LAST_DATE) ? null : after;
   }
 
   private LocalDate step(LocalDate on) {
-    int n = intervalCount;
+    long n = intervalCount;
     return switch (frequency) {
       case ONCE -> null;
       case DAILY -> on.plusDays(n);
@@ -77,7 +82,7 @@ public record Recurrence(
     };
   }
 
-  private LocalDate semiMonthly(LocalDate on, int n) {
+  private LocalDate semiMonthly(LocalDate on, long n) {
     int d1;
     int d2;
     if (monthDay == null) {

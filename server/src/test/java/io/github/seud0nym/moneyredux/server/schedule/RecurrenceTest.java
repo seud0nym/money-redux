@@ -48,6 +48,21 @@ class RecurrenceTest {
     assertNull(rule(Frequency.DAILY, 1, null, null, "2025-01-20").next(LocalDate.MAX));
   }
 
+  @Test
+  void theRuleEndsAfterTheLastDateABookHolds() {
+    Recurrence daily = rule(Frequency.DAILY, 1, null, null, "2025-01-01");
+    assertEquals(d("9999-12-31"), daily.next(d("9999-12-30")));
+    assertNull(daily.next(d("9999-12-31")));
+    assertNull(rule(Frequency.MONTHLY, 1, -1, null, "2025-01-31").next(d("9999-12-31")));
+  }
+
+  @Test
+  void anIntervalBeyondAnIntIsKeptNotShortened() {
+    Recurrence r = new Recurrence(Frequency.DAILY, 2_147_483_648L, null, null, d("2025-01-01"));
+    assertEquals(2_147_483_648L, r.intervalCount());
+    assertNull(r.next(d("2025-01-01")));
+  }
+
   // ---- Frequency.of ----------------------------------------------------------------------------
 
   @Test

@@ -156,6 +156,7 @@ final class ScheduleStore {
       }
       boolean active = r.get(SCHEDULE.IS_ACTIVE) == 1L;
       String next = r.get(SCHEDULE.NEXT_DUE_ON);
+      String currency = r.get(ACCOUNT.CURRENCY_CODE);
       Occurrences.Plan plan =
           new Occurrences.Plan(
               rule,
@@ -168,7 +169,14 @@ final class ScheduleStore {
                   .map(
                       l ->
                           new Occurrences.Line(
-                              l.amountCents(), l.transferAccountId(), l.loanPart()))
+                              l.amountCents(),
+                              l.transferAccountId(),
+                              l.loanPart(),
+                              // Only a transfer that can be entered moves money: one from an
+                              // account, in that account's currency.
+                              l.transferAccountId() != null
+                                  && currency != null
+                                  && currency.equals(l.transferCurrency())))
                   .toList(),
               changes.getOrDefault(id, Map.of()),
               loan);
@@ -351,16 +359,11 @@ final class ScheduleStore {
   }
 
   /**
-   * The interval the rule steps by. A one-off schedule never steps, so its stored interval is not
-   * read. The schema allows any positive interval; one beyond an int is held at the int's maximum,
-   * which already steps past the last date a {@code LocalDate} holds, so the schedule ends after
-   * its next date instead of failing every list it is in.
+   * The interval the rule steps by: as stored, except for a one-off schedule, which never steps, so
+   * its stored interval is not read.
    */
-  static int ruleInterval(Frequency frequency, long stored) {
-    if (frequency == Frequency.ONCE) {
-      return 1;
-    }
-    return (int) Math.min(stored, Integer.MAX_VALUE);
+  static long ruleInterval(Frequency frequency, long stored) {
+    return frequency == Frequency.ONCE ? 1 : stored;
   }
 
   private static LocalDate date(String v) {

@@ -28,25 +28,25 @@ public final class LoanInterest {
    * @return null when the frequency has no rule
    */
   public static Long periodInterest(
-      long balanceCents, long annualRateE6, Frequency frequency, int intervalCount) {
+      long balanceCents, long annualRateE6, Frequency frequency, long intervalCount) {
     if (intervalCount < 1 || annualRateE6 < 0) {
       return null;
     }
-    long n = intervalCount;
+    BigInteger n = BigInteger.valueOf(intervalCount);
     // interest = |balance| x rateE6 x numerator / denominator, where rateE6 / 100,000,000 is the
     // annual fraction.
-    long numerator;
+    BigInteger numerator;
     long denominator;
     switch (frequency) {
       case WEEKLY -> {
-        numerator = 7 * n;
+        numerator = n.multiply(BigInteger.valueOf(7));
         denominator = 36_500_000_000L;
       }
       case SEMI_MONTHLY -> {
-        if (n != 1) {
+        if (intervalCount != 1) {
           return null;
         }
-        numerator = 1;
+        numerator = BigInteger.ONE;
         denominator = 2_400_000_000L;
       }
       case MONTHLY -> {
@@ -65,7 +65,7 @@ public final class LoanInterest {
         BigInteger.valueOf(balanceCents)
             .abs()
             .multiply(BigInteger.valueOf(annualRateE6))
-            .multiply(BigInteger.valueOf(numerator));
+            .multiply(numerator);
     BigInteger d = BigInteger.valueOf(denominator);
     // Half-up for a value >= 0: floor((2p + d) / 2d).
     return product.shiftLeft(1).add(d).divide(d.shiftLeft(1)).longValueExact();
