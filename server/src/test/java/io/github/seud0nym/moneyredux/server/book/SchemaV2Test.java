@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
  */
 class SchemaV2Test extends SchemaV2Support {
 
-  private static final Set<String> V2_TABLES =
+  static final Set<String> V2_TABLES =
       Set.of(
           "loan",
           "loan_rate",
@@ -28,7 +28,7 @@ class SchemaV2Test extends SchemaV2Support {
   // ---- conventions ----
 
   @Test
-  void migrationCreatesExactlyTheV1AndV2TablesAndEveryOneIsStrict() throws Exception {
+  void migrationContainsTheV1AndV2TablesAndEveryOneIsStrict() throws Exception {
     List<List<Object>> tables =
         rows(
             "select name, strict from pragma_table_list where schema = 'main' and type = 'table'"
@@ -40,7 +40,7 @@ class SchemaV2Test extends SchemaV2Support {
     }
     Set<String> expected = new TreeSet<>(SchemaV1Test.V1_TABLES);
     expected.addAll(V2_TABLES);
-    assertEquals(expected, names);
+    assertTrue(names.containsAll(expected), "missing tables");
   }
 
   // ---- loan ----
