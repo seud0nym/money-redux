@@ -15,6 +15,8 @@ public enum ErrorCode {
   /** Standalone: the server is shutting down and cannot take another window; launch again. */
   SHUTTING_DOWN,
   NOT_FOUND,
+  /** The change would duplicate something that must be unique, such as a category name. */
+  CONFLICT,
   /** A request body that is not {@code application/json}. */
   UNSUPPORTED_MEDIA_TYPE,
   /** A valuation adjustment for an account that is not value-only (decision D5). */
