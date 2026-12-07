@@ -61,6 +61,9 @@ class SchemaV2Test extends SchemaV2Support {
     long other = loanAccount("CANARY_LOAN_MOVE_OTHER");
     assertRejected("update loan set account_id = ? where account_id = ?", bank, la);
     assertRejected("update loan set account_id = ? where account_id = ?", other, la);
+    // account_id is the rowid: the same move through rowid is refused too.
+    assertRejected("update loan set rowid = ? where account_id = ?", bank, la);
+    assertRejected("update loan set rowid = ? where account_id = ?", other, la);
     assertEquals(1, count("select count(*) from loan where account_id = ?", la));
     // Other columns can still change.
     exec("update loan set interest_rule = 'monthly_rate' where account_id = ?", la);

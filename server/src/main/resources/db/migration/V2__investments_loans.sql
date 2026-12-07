@@ -475,9 +475,11 @@ BEGIN
 END;
 
 -- Sync keys made of a row's own columns cannot change: an UPDATE would move the row to a new key and leave no
--- tombstone for the old one. To change one, delete the row and insert it again.
+-- tombstone for the old one. To change one, delete the row and insert it again. loan.account_id and
+-- investment_txn.txn_id are INTEGER PRIMARY KEY, so an UPDATE can also change them through rowid: their triggers
+-- fire on every UPDATE, not only UPDATE OF the column.
 
-CREATE TRIGGER loan_key_unchanged BEFORE UPDATE OF account_id ON loan
+CREATE TRIGGER loan_key_unchanged BEFORE UPDATE ON loan
 WHEN NEW.account_id IS NOT OLD.account_id
 BEGIN
   SELECT RAISE(ABORT, 'loan account cannot change');
@@ -495,7 +497,7 @@ BEGIN
   SELECT RAISE(ABORT, 'security price key cannot change');
 END;
 
-CREATE TRIGGER investment_txn_key_unchanged BEFORE UPDATE OF txn_id ON investment_txn
+CREATE TRIGGER investment_txn_key_unchanged BEFORE UPDATE ON investment_txn
 WHEN NEW.txn_id IS NOT OLD.txn_id
 BEGIN
   SELECT RAISE(ABORT, 'investment txn key cannot change');

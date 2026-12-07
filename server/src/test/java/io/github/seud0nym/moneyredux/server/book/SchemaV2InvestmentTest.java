@@ -595,6 +595,8 @@ class SchemaV2InvestmentTest extends SchemaV2Support {
     long t = buy();
     long h = investmentHeader(invAcct);
     assertRejected("update investment_txn set txn_id = ? where txn_id = ?", h, t);
+    // txn_id is the rowid: the same move through rowid is refused too.
+    assertRejected("update investment_txn set rowid = ? where txn_id = ?", h, t);
     exec("update investment_txn set total_cents = 7 where txn_id = ?", t);
   }
 
