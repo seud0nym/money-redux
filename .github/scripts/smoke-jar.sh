@@ -4,12 +4,22 @@
 set -u
 jar="${1:?usage: smoke-jar.sh <jar>}"
 work="$(mktemp -d)"
-port=18099
-java -jar "$jar" --mode=server --host=127.0.0.1 --port="$port" \
+java -jar "$jar" --mode=server --host=127.0.0.1 --port=0 \
   --data-dir="$work/data" --log-dir="$work/logs" >"$work/server-output" 2>&1 &
 pid=$!
 cleanup() { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -rf "$work"; }
 trap cleanup EXIT
+
+# A free port chosen by the server, read from this process's own startup event (never a fixed port another
+# instance could hold). Only the port number is taken from the output.
+port=""
+for _ in $(seq 1 60); do
+  if ! kill -0 "$pid" 2>/dev/null; then echo "FAIL: the jar exited before it started"; exit 1; fi
+  port="$(sed -n 's/.*event=server.started .*port=\([0-9][0-9]*\).*/\1/p' "$work/server-output" | head -n 1)"
+  [ -n "$port" ] && break
+  sleep 1
+done
+if [ -z "$port" ]; then echo "FAIL: the jar did not report that it started"; exit 1; fi
 
 ok=0
 for _ in $(seq 1 30); do
