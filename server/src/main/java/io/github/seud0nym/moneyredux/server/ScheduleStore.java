@@ -33,9 +33,10 @@ import org.jooq.impl.DSL;
 
 /**
  * Reads schedules with their lines, exceptions and loans, ready for {@link Occurrences}. Shared by
- * the bills and forecast endpoints.
+ * the bills and forecast endpoints, and by the Money import's checks (the next bill it reads must
+ * be staging's).
  */
-final class ScheduleStore {
+public final class ScheduleStore {
 
   private ScheduleStore() {}
 
@@ -43,7 +44,7 @@ final class ScheduleStore {
    * One split line with what the API shows of it. {@code id} is null for the single uncategorised
    * line of a schedule with no stored lines.
    */
-  record LineInfo(
+  public record LineInfo(
       Long id,
       long lineNo,
       long amountCents,
@@ -58,7 +59,7 @@ final class ScheduleStore {
       String memo) {}
 
   /** A schedule as read, with the plan its occurrences come from. */
-  record Loaded(
+  public record Loaded(
       long id,
       String uid,
       boolean active,
@@ -79,7 +80,7 @@ final class ScheduleStore {
       Occurrences.Plan plan) {}
 
   /** Every schedule that is active and has a next date, in id order. */
-  static List<Loaded> active(DSLContext dsl) {
+  public static List<Loaded> active(DSLContext dsl) {
     return read(dsl, SCHEDULE.IS_ACTIVE.eq(1L).and(SCHEDULE.NEXT_DUE_ON.isNotNull()));
   }
 
@@ -361,7 +362,7 @@ final class ScheduleStore {
   }
 
   /** Booked loan balances read in the given (transaction's) context. */
-  static Occurrences.BookedBalance booked(DSLContext dsl) {
+  public static Occurrences.BookedBalance booked(DSLContext dsl) {
     return (accountId, on) -> balanceBefore(dsl, accountId, on);
   }
 
