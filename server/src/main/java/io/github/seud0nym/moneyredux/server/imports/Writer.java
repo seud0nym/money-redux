@@ -109,6 +109,9 @@ final class Writer {
         || db.fetchExists(SAVINGS_GOAL)) {
       throw new ImportException(Reason.BOOK_NOT_EMPTY);
     }
+    if (s.sourceIdentity() == null) {
+      throw new ImportException(Reason.SOURCE_IDENTITY_MISSING);
+    }
     // Staging holds every amount in hundredths; the app stores the base currency's minor units.
     if (db.select(CURRENCY.MINOR_UNITS)
                 .from(CURRENCY)
@@ -128,6 +131,9 @@ final class Writer {
             .set(IMPORT_RUN.STATUS, "running")
             .returning(IMPORT_RUN.ID)
             .fetchOne(IMPORT_RUN.ID);
+
+    // D15: a later re-import must come from the same Money file.
+    db.update(BOOK).set(BOOK.MNY_IDENTITY, s.sourceIdentity()).execute();
 
     institutions();
     accounts(base);
@@ -753,6 +759,15 @@ final class Writer {
    * check view added by a later migration is then checked without a change here.
    */
   private void checkViews() {
+    checkViews(db, log);
+  }
+
+  /**
+   * Every check view of the app schema ({@code v_chk_*}) must return no rows; logs each that does.
+   *
+   * @throws ImportException {@code CHECK_FAILED}
+   */
+  static void checkViews(DSLContext db, Log log) {
     List<String> views =
         db.select(DSL.field(DSL.name("name"), String.class))
             .from(DSL.table(DSL.name("sqlite_master")))

@@ -174,7 +174,8 @@ public final class Main {
   private static int raw(Path money, Path outDir, String password, Log log, Faults faults) {
     try (MoneySource source = MoneySource.open(money, password, log, faults)) {
       RawArchiver.SourceFacts facts =
-          new RawArchiver.SourceFacts(source.sizeBytes(), source.mtime(), Instant.now());
+          new RawArchiver.SourceFacts(
+              source.sizeBytes(), source.mtime(), Instant.now(), source.identity());
       RawArchiver.Summary summary =
           new RawArchiver(log, faults).archive(source.database(), facts, outDir);
       return summary.result() == Result.PASS ? EXIT_PASS : EXIT_VERIFY_FAILED;

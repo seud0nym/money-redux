@@ -1,0 +1,1010 @@
+package io.github.seud0nym.moneyredux.server.imports;
+
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_GROUP;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_GROUP;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_LINE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_LINE_MONTH;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION_VALUE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.IMPORT_RUN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.INSTITUTION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_LOT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.LOAN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.LOAN_RATE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.LOT_DISPOSAL;
+import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE_ALIAS;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SAVINGS_GOAL;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY_PRICE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SPLIT_CLASSIFICATION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
+
+import io.github.seud0nym.moneyredux.common.log.Ident;
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.db.DefaultSchema;
+import io.github.seud0nym.moneyredux.server.imports.ImportException.Reason;
+import io.github.seud0nym.moneyredux.server.log.Code;
+import io.github.seud0nym.moneyredux.server.log.Field;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.BiFunction;
+import java.util.function.Predicate;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.ForeignKey;
+import org.jooq.Record;
+import org.jooq.Table;
+import org.jooq.TableField;
+import org.jooq.exception.DataAccessException;
+import org.jooq.impl.DSL;
+
+/**
+ * A re-import of the Money file a book was imported from (docs/schema-design.md, D15): Money wins.
+ *
+ * <p>The staging file is first imported in full into a book in memory, by the same {@link Writer}
+ * and with the same checks as a first import. That fresh book is what Money holds now. The real
+ * book is then brought to match it, table by table, in one transaction:
+ *
+ * <ul>
+ *   <li>Rows are matched by table and key. An imported row's key is its Money id ({@code mny_id});
+ *       an account's opening transaction (which has none) is keyed by its account; a row of a child
+ *       table (a split line, a loan's rates, a budget line's months...) by its parent's key and its
+ *       place in the parent (line number, month, date...). Rows made in the app ({@code mny_id}
+ *       null, or a child of such a row) are never written.
+ *   <li>A row in Money and not in the book is inserted; one in both that differs is updated to
+ *       Money's values; one in the book and gone from Money is deleted, or hidden when rows made in
+ *       the app still use it and its table can hide rows. Any other row still in use stops the
+ *       re-import ({@code DELETED_ROW_IN_USE}).
+ *   <li>Every column of an imported row is Money's, except the few the app owns ({@code appOwned}
+ *       below: settings Money does not hold, such as an account's group). Those are kept.
+ *   <li>A row updated or deleted that was edited in the app since the previous import ({@code
+ *       updated_at_ms} later than that run's finish) is counted as a replaced app edit.
+ * </ul>
+ *
+ * <p>Afterwards the book's imported rows are compared with the fresh book's again, and the check
+ * views are run. Any difference stops the re-import and the book is left as it was.
+ *
+ * <p>Logs carry counts, table names and Money ids only.
+ */
+final class Reimport {
+
+  /** A placeholder for a unique text column, while rows swap or reuse values. */
+  private static final String PLACEHOLDER = "~reimport~";
+
+  /** How one table is matched and written. */
+  private static final class Spec {
+    final Table<?> table;
+
+    /** The surrogate key {@code id}, or null for a table keyed by its parent. */
+    final TableField<?, Long> id;
+
+    Table<?> parent;
+    TableField<?, Long> parentField;
+
+    /** A child row's place in its parent; null when a parent has at most one. */
+    BiFunction<Side, Record, String> place;
+
+    /** Whether a child row's place is its position among its parent's rows. */
+    boolean ordinal;
+
+    /** Column to the table it refers to. Compared by the referred row's key, not its id. */
+    final Map<TableField<?, ?>, Table<?>> refs = new LinkedHashMap<>();
+
+    /** References to the same table, written once every row is: transfer links. */
+    final Set<TableField<?, ?>> late = new LinkedHashSet<>();
+
+    /** Columns Money does not hold: set on insert, then the app's. */
+    final Set<TableField<?, ?>> appOwned = new HashSet<>();
+
+    /** Unique columns, given a placeholder while rows change. */
+    final List<TableField<?, ?>> unique = new ArrayList<>();
+
+    /** {@code is_hidden}, for a table whose rows gone from Money can be hidden. */
+    TableField<?, Long> hidden;
+
+    /** For a child table that also holds rows from elsewhere: the rows the import owns. */
+    Predicate<Record> ownedOnly;
+
+    /** Money's columns, in table order, without the late ones. */
+    List<TableField<?, ?>> compared;
+
+    @SuppressWarnings("unchecked")
+    Spec(Table<?> table) {
+      this.table = table;
+      this.id = (TableField<?, Long>) table.field("id");
+    }
+
+    Spec child(
+        TableField<?, Long> parentField, Table<?> parent, BiFunction<Side, Record, String> place) {
+      this.parent = parent;
+      this.parentField = parentField;
+      this.place = place;
+      refs.put(parentField, parent);
+      return this;
+    }
+
+    Spec ref(TableField<?, ?> field, Table<?> to) {
+      refs.put(field, to);
+      return this;
+    }
+
+    Spec late(TableField<?, ?> field) {
+      refs.put(field, table);
+      late.add(field);
+      return this;
+    }
+
+    Spec appOwned(TableField<?, ?>... fields) {
+      appOwned.addAll(List.of(fields));
+      return this;
+    }
+
+    Spec unique(TableField<?, ?>... fields) {
+      unique.addAll(List.of(fields));
+      return this;
+    }
+
+    Spec hidden(TableField<?, Long> field) {
+      hidden = field;
+      return this;
+    }
+
+    Spec done() {
+      Set<String> skip =
+          Set.of("id", "uid", "created_at_ms", "updated_at_ms", "mny_id", "import_run_id");
+      List<TableField<?, ?>> cols = new ArrayList<>();
+      for (org.jooq.Field<?> f : table.fields()) {
+        TableField<?, ?> tf = (TableField<?, ?>) f;
+        if (!skip.contains(f.getName()) && !appOwned.contains(tf) && !late.contains(tf)) {
+          cols.add(tf);
+        }
+      }
+      compared = List.copyOf(cols);
+      return this;
+    }
+
+    boolean isChild() {
+      return parent != null;
+    }
+
+    String name() {
+      return table.getName();
+    }
+  }
+
+  /**
+   * Every table a Money import writes, each after the tables it refers to (references to its own
+   * table aside).
+   */
+  private static final List<Spec> SPECS =
+      List.of(
+          new Spec(INSTITUTION)
+              .appOwned(INSTITUTION.WEBSITE, INSTITUTION.PHONE, INSTITUTION.CONTACT_NAME)
+              .unique(INSTITUTION.NAME)
+              .done(),
+          new Spec(ACCOUNT)
+              .ref(ACCOUNT.INSTITUTION_ID, INSTITUTION)
+              .late(ACCOUNT.RELATED_ACCOUNT_ID)
+              .appOwned(
+                  ACCOUNT.ACCOUNT_GROUP_ID,
+                  ACCOUNT.INCLUDE_IN_FORECAST,
+                  ACCOUNT.SORT_ORDER,
+                  ACCOUNT.IS_VALUE_ONLY,
+                  ACCOUNT.ACCOUNT_NUMBER_LAST4,
+                  ACCOUNT.ACCOUNT_NUMBER_SECRET,
+                  ACCOUNT.MINIMUM_PAYMENT_CENTS,
+                  ACCOUNT.PAYMENT_DUE_DAY,
+                  ACCOUNT.ANNUAL_RATE_E6,
+                  ACCOUNT.LOYALTY_PROGRAM_ID)
+              .unique(ACCOUNT.NAME)
+              .done(),
+          // Parents before children: the import writes them in that order, so in id order.
+          new Spec(CATEGORY)
+              .ref(CATEGORY.PARENT_ID, CATEGORY)
+              .appOwned(
+                  CATEGORY.EXPENSE_TYPE,
+                  CATEGORY.IS_TAX_RELATED,
+                  CATEGORY.IS_HIDDEN,
+                  CATEGORY.ROLE,
+                  CATEGORY.SORT_ORDER)
+              .unique(CATEGORY.NAME)
+              .hidden(CATEGORY.IS_HIDDEN)
+              .done(),
+          new Spec(PAYEE)
+              .appOwned(PAYEE.DEFAULT_CATEGORY_ID, PAYEE.NOTES)
+              .hidden(PAYEE.IS_HIDDEN)
+              .done(),
+          new Spec(PAYEE_ALIAS)
+              .child(
+                  PAYEE_ALIAS.PAYEE_ID,
+                  PAYEE,
+                  (s, r) -> r.get(PAYEE_ALIAS.MATCH_TYPE) + "#" + r.get(PAYEE_ALIAS.PATTERN))
+              .unique(PAYEE_ALIAS.PATTERN)
+              .done(),
+          new Spec(CLASSIFICATION).unique(CLASSIFICATION.NAME, CLASSIFICATION.MNY_SLOT).done(),
+          new Spec(CLASSIFICATION_VALUE)
+              .ref(CLASSIFICATION_VALUE.CLASSIFICATION_ID, CLASSIFICATION)
+              .ref(CLASSIFICATION_VALUE.PARENT_ID, CLASSIFICATION_VALUE)
+              .appOwned(CLASSIFICATION_VALUE.IS_HIDDEN)
+              .unique(CLASSIFICATION_VALUE.NAME)
+              .hidden(CLASSIFICATION_VALUE.IS_HIDDEN)
+              .done(),
+          new Spec(SECURITY)
+              .appOwned(
+                  SECURITY.EXCHANGE, SECURITY.IS_TAX_EXEMPT, SECURITY.MATURITY_ON, SECURITY.NOTES)
+              .hidden(SECURITY.IS_HIDDEN)
+              .done(),
+          // Prices from Money only: downloaded and typed prices are the app's.
+          withOwned(
+              new Spec(SECURITY_PRICE)
+                  .child(
+                      SECURITY_PRICE.SECURITY_ID,
+                      SECURITY,
+                      (s, r) -> String.valueOf(r.get(SECURITY_PRICE.AS_OF)))
+                  .done(),
+              r -> "import".equals(r.get(SECURITY_PRICE.SOURCE))),
+          new Spec(TXN)
+              .ref(TXN.ACCOUNT_ID, ACCOUNT)
+              .ref(TXN.PAYEE_ID, PAYEE)
+              .appOwned(TXN.EXTERNAL_ID, TXN.SCHEDULE_ID, TXN.SCHEDULE_OCCURRENCE_ON)
+              .done(),
+          new Spec(INVESTMENT_TXN)
+              .child(INVESTMENT_TXN.TXN_ID, TXN, null)
+              .ref(INVESTMENT_TXN.SECURITY_ID, SECURITY)
+              .ref(INVESTMENT_TXN.CATEGORY_ID, CATEGORY)
+              .late(INVESTMENT_TXN.TRANSFER_TXN_ID)
+              // Money's lot type is not known, so not imported (INVESTMENT_LOT_TYPE_DROPPED).
+              .appOwned(INVESTMENT_TXN.LOT_METHOD)
+              .done(),
+          new Spec(TXN_SPLIT)
+              .child(TXN_SPLIT.TXN_ID, TXN, (s, r) -> String.valueOf(r.get(TXN_SPLIT.LINE_NO)))
+              .ref(TXN_SPLIT.CATEGORY_ID, CATEGORY)
+              .ref(TXN_SPLIT.INVESTMENT_TXN_ID, INVESTMENT_TXN)
+              .late(TXN_SPLIT.TRANSFER_SPLIT_ID)
+              .appOwned(TXN_SPLIT.IS_TAX_RELATED, TXN_SPLIT.EXPENSE_TYPE)
+              .done(),
+          new Spec(TXN_CLASSIFICATION)
+              .child(
+                  TXN_CLASSIFICATION.TXN_ID,
+                  TXN,
+                  (s, r) -> s.keyOf(CLASSIFICATION, r.get(TXN_CLASSIFICATION.CLASSIFICATION_ID)))
+              .ref(TXN_CLASSIFICATION.CLASSIFICATION_ID, CLASSIFICATION)
+              .ref(TXN_CLASSIFICATION.VALUE_ID, CLASSIFICATION_VALUE)
+              .done(),
+          new Spec(SPLIT_CLASSIFICATION)
+              .child(
+                  SPLIT_CLASSIFICATION.SPLIT_ID,
+                  TXN_SPLIT,
+                  (s, r) -> s.keyOf(CLASSIFICATION, r.get(SPLIT_CLASSIFICATION.CLASSIFICATION_ID)))
+              .ref(SPLIT_CLASSIFICATION.CLASSIFICATION_ID, CLASSIFICATION)
+              .ref(SPLIT_CLASSIFICATION.VALUE_ID, CLASSIFICATION_VALUE)
+              .done(),
+          new Spec(LOAN)
+              .child(LOAN.ACCOUNT_ID, ACCOUNT, null)
+              .ref(LOAN.INTEREST_CATEGORY_ID, CATEGORY)
+              .done(),
+          new Spec(LOAN_RATE)
+              .child(
+                  LOAN_RATE.ACCOUNT_ID,
+                  LOAN,
+                  (s, r) -> String.valueOf(r.get(LOAN_RATE.EFFECTIVE_ON)))
+              .done(),
+          new Spec(INVESTMENT_LOT)
+              .ref(INVESTMENT_LOT.ACCOUNT_ID, ACCOUNT)
+              .ref(INVESTMENT_LOT.SECURITY_ID, SECURITY)
+              .ref(INVESTMENT_LOT.OPEN_TXN_ID, INVESTMENT_TXN)
+              .done(),
+          ordinal(
+              new Spec(LOT_DISPOSAL)
+                  .child(LOT_DISPOSAL.LOT_ID, INVESTMENT_LOT, null)
+                  .ref(LOT_DISPOSAL.CLOSE_TXN_ID, INVESTMENT_TXN)
+                  .done()),
+          new Spec(SCHEDULE).ref(SCHEDULE.ACCOUNT_ID, ACCOUNT).ref(SCHEDULE.PAYEE_ID, PAYEE).done(),
+          new Spec(SCHEDULE_SPLIT)
+              .child(
+                  SCHEDULE_SPLIT.SCHEDULE_ID,
+                  SCHEDULE,
+                  (s, r) -> String.valueOf(r.get(SCHEDULE_SPLIT.LINE_NO)))
+              .ref(SCHEDULE_SPLIT.CATEGORY_ID, CATEGORY)
+              .ref(SCHEDULE_SPLIT.TRANSFER_ACCOUNT_ID, ACCOUNT)
+              .done(),
+          new Spec(BUDGET_GROUP).done(),
+          new Spec(BUDGET_LINE)
+              .ref(BUDGET_LINE.GROUP_ID, BUDGET_GROUP)
+              .ref(BUDGET_LINE.CATEGORY_ID, CATEGORY)
+              .done(),
+          new Spec(BUDGET_LINE_MONTH)
+              .child(
+                  BUDGET_LINE_MONTH.LINE_ID,
+                  BUDGET_LINE,
+                  (s, r) -> String.valueOf(r.get(BUDGET_LINE_MONTH.MONTH)))
+              .done(),
+          new Spec(SAVINGS_GOAL)
+              .ref(SAVINGS_GOAL.ACCOUNT_ID, ACCOUNT)
+              .appOwned(SAVINGS_GOAL.NOTES)
+              .done());
+
+  private static Spec withOwned(Spec s, Predicate<Record> owned) {
+    s.ownedOnly = owned;
+    return s;
+  }
+
+  private static Spec ordinal(Spec s) {
+    s.ordinal = true;
+    return s;
+  }
+
+  /**
+   * The table whose keys a reference to {@code t} is read in: an investment activity and a loan are
+   * keyed by their transaction and account.
+   */
+  private static Table<?> space(Table<?> t) {
+    if (t.equals(INVESTMENT_TXN)) {
+      return TXN;
+    }
+    if (t.equals(LOAN)) {
+      return ACCOUNT;
+    }
+    return t;
+  }
+
+  /** One row the import owns: its key and Money's values, references as keys. */
+  private record Row(
+      Record rec,
+      String key,
+      String parentKey,
+      List<Object> values,
+      List<Object> late,
+      long updatedAt) {}
+
+  /** The rows of one book, keyed. */
+  private static final class Side {
+    private final DSLContext db;
+
+    /** The fresh book in memory, where every row is the import's. */
+    private final boolean fresh;
+
+    private final Set<Long> mnyRuns;
+    private final Map<Table<?>, Map<Long, String>> keyOfId = new HashMap<>();
+    private final Map<Table<?>, Map<String, Long>> idOfKey = new HashMap<>();
+    private final Map<Table<?>, LinkedHashMap<String, Row>> owned = new HashMap<>();
+
+    Side(DSLContext db, boolean fresh) {
+      this.db = db;
+      this.fresh = fresh;
+      this.mnyRuns =
+          new HashSet<>(
+              db.select(IMPORT_RUN.ID)
+                  .from(IMPORT_RUN)
+                  .where(IMPORT_RUN.SOURCE.eq("mny"))
+                  .fetch(IMPORT_RUN.ID));
+      for (Spec s : SPECS) {
+        load(s);
+      }
+    }
+
+    LinkedHashMap<String, Row> owned(Spec s) {
+      return owned.get(s.table);
+    }
+
+    /** The key of a row of {@code t} by its id: the import's key, else {@code a} and the id. */
+    String keyOf(Table<?> t, Object id) {
+      if (id == null) {
+        return null;
+      }
+      String key = keyOfId.getOrDefault(space(t), Map.of()).get(((Number) id).longValue());
+      return key == null ? "?" + id : key;
+    }
+
+    /** The id of the row of {@code t} with this key. */
+    Long idOf(Table<?> t, String key) {
+      if (key == null) {
+        return null;
+      }
+      Long id = idOfKey.getOrDefault(space(t), Map.of()).get(key);
+      if (id == null) {
+        // Money refers to a row the book does not have: a bug here, stopped by the caller.
+        throw new IllegalStateException("unresolved reference");
+      }
+      return id;
+    }
+
+    void register(Table<?> t, String key, long id) {
+      keyOfId.computeIfAbsent(space(t), k -> new HashMap<>()).put(id, key);
+      idOfKey.computeIfAbsent(space(t), k -> new HashMap<>()).put(key, id);
+    }
+
+    private static boolean ownedKey(String key) {
+      return key != null && !key.startsWith("a") && !key.startsWith("?");
+    }
+
+    private void load(Spec s) {
+      List<? extends Record> rows =
+          db.selectFrom(s.table).orderBy(s.table.getPrimaryKey().getFields()).fetch();
+      List<String> keys = new ArrayList<>(rows.size());
+      List<String> parents = new ArrayList<>(rows.size());
+      Map<String, Integer> ordinals = new HashMap<>();
+      for (Record r : rows) {
+        String parentKey = null;
+        String key = null;
+        if (!s.isChild()) {
+          key = entityKey(s, r);
+        } else {
+          parentKey = keyOf(s.parent, r.get(s.parentField));
+          if (ownedKey(parentKey) && (s.ownedOnly == null || s.ownedOnly.test(r))) {
+            if (s.ordinal) {
+              key = parentKey + "#" + ordinals.merge(parentKey, 1, Integer::sum);
+            } else if (s.place == null) {
+              key = parentKey;
+            } else {
+              key = parentKey + "#" + s.place.apply(this, r);
+            }
+          }
+        }
+        if (s.id != null) {
+          long id = r.get(s.id);
+          register(s.table, key == null ? "a" + id : key, id);
+        }
+        keys.add(key);
+        parents.add(parentKey);
+      }
+      LinkedHashMap<String, Row> own = new LinkedHashMap<>();
+      for (int i = 0; i < rows.size(); i++) {
+        String key = keys.get(i);
+        if (key == null) {
+          continue;
+        }
+        Record r = rows.get(i);
+        own.put(
+            key,
+            new Row(
+                r,
+                key,
+                parents.get(i),
+                canonical(s, r, s.compared),
+                canonical(s, r, s.late),
+                ((Number) r.get(s.table.field("updated_at_ms"))).longValue()));
+      }
+      owned.put(s.table, own);
+    }
+
+    private String entityKey(Spec s, Record r) {
+      Object mny = r.get(s.table.field("mny_id"));
+      if (mny != null) {
+        return "m" + mny;
+      }
+      // D8: an account's opening balance transaction has no Money id; it is keyed by its account.
+      if (s.table.equals(TXN)
+          && "opening".equals(r.get(TXN.KIND))
+          && (fresh || mnyRuns.contains(r.get(TXN.IMPORT_RUN_ID)))) {
+        String account = keyOf(ACCOUNT, r.get(TXN.ACCOUNT_ID));
+        if (ownedKey(account)) {
+          return "o" + account;
+        }
+      }
+      return null;
+    }
+
+    private List<Object> canonical(Spec s, Record r, java.util.Collection<TableField<?, ?>> cols) {
+      List<Object> out = new ArrayList<>(cols.size());
+      for (TableField<?, ?> f : cols) {
+        Table<?> ref = s.refs.get(f);
+        Object v = r.get(f);
+        out.add(ref == null ? v : keyOf(ref, v));
+      }
+      return out;
+    }
+  }
+
+  /** What one table needs. */
+  private static final class Plan {
+    /** Keys of fresh rows the book does not have. */
+    final Set<String> inserts = new HashSet<>();
+
+    /** Key to the book's row, for rows that differ. */
+    final Map<String, Row> updates = new LinkedHashMap<>();
+
+    final List<Row> gone = new ArrayList<>();
+
+    /** Fresh rows whose late columns must be written. */
+    final List<Row> late = new ArrayList<>();
+  }
+
+  // ----------------------------------------------------------------------------------------------
+
+  /** Whether the book already has a Money import, so the next is a re-import. */
+  static boolean applies(DSLContext db) {
+    return db.fetchExists(
+        IMPORT_RUN, IMPORT_RUN.SOURCE.eq("mny").and(IMPORT_RUN.STATUS.eq("done")));
+  }
+
+  /**
+   * Re-imports {@code staged} into {@code book}.
+   *
+   * @throws ImportException with a reason; the book is unchanged
+   */
+  static ImportResult run(Book book, Staged staged, Map<String, Long> accountGroups, Log log) {
+    // Cheap refusals first, before the fresh import.
+    checkIdentity(book.dsl(), staged);
+    try (Book scratch = Book.inMemory(log)) {
+      copyReferenceRows(book.dsl(), scratch.dsl());
+      ImportResult money =
+          scratch
+              .dsl()
+              .transactionResult(cfg -> new Writer(cfg.dsl(), staged, accountGroups, log).run());
+      Side fresh = new Side(scratch.dsl(), true);
+      return book.dsl()
+          .transactionResult(cfg -> new Reimport(cfg.dsl(), fresh, staged, money, log).sync());
+    }
+  }
+
+  private static void checkIdentity(DSLContext db, Staged staged) {
+    Record r = db.select(BOOK.BASE_CURRENCY_CODE, BOOK.MNY_IDENTITY).from(BOOK).fetchOne();
+    if (r == null) {
+      throw new ImportException(Reason.NO_BOOK);
+    }
+    if (staged.sourceIdentity() == null) {
+      throw new ImportException(Reason.SOURCE_IDENTITY_MISSING);
+    }
+    String identity = r.get(BOOK.MNY_IDENTITY);
+    if (identity == null) {
+      throw new ImportException(Reason.BOOK_IDENTITY_MISSING);
+    }
+    if (!identity.equals(staged.sourceIdentity())) {
+      throw new ImportException(Reason.DIFFERENT_FILE);
+    }
+  }
+
+  /**
+   * The rows a fresh import needs from the book: its currencies, account groups (with the same ids,
+   * so the account group map holds in both) and the {@code book} row.
+   */
+  private static void copyReferenceRows(DSLContext from, DSLContext to) {
+    for (Table<?> t : List.of(CURRENCY, ACCOUNT_GROUP, BOOK)) {
+      for (Record r : from.selectFrom(t).fetch()) {
+        to.insertInto(t).set(r.intoMap()).execute();
+      }
+    }
+  }
+
+  // ----------------------------------------------------------------------------------------------
+
+  private final DSLContext db;
+  private final Side fresh;
+  private final Staged staged;
+  private final ImportResult money;
+  private final Log log;
+  private final Map<Table<?>, EnumMap<SyncAction, Long>> counts = new LinkedHashMap<>();
+  private final Map<Table<?>, Set<String>> keptHidden = new HashMap<>();
+  private Side real;
+  private long runId;
+  private long lastFinish;
+
+  private Reimport(DSLContext db, Side fresh, Staged staged, ImportResult money, Log log) {
+    this.db = db;
+    this.fresh = fresh;
+    this.staged = staged;
+    this.money = money;
+    this.log = log;
+    for (Spec s : SPECS) {
+      EnumMap<SyncAction, Long> m = new EnumMap<>(SyncAction.class);
+      for (SyncAction a : SyncAction.values()) {
+        m.put(a, 0L);
+      }
+      counts.put(s.table, m);
+      keptHidden.put(s.table, new HashSet<>());
+    }
+  }
+
+  private void add(Spec s, SyncAction a) {
+    counts.get(s.table).merge(a, 1L, Long::sum);
+  }
+
+  private ImportResult sync() {
+    checkIdentity(db, staged);
+    if (!applies(db)) {
+      throw new ImportException(Reason.NO_BOOK);
+    }
+    lastFinish =
+        db.select(DSL.max(IMPORT_RUN.FINISHED_AT_MS))
+            .from(IMPORT_RUN)
+            .where(IMPORT_RUN.SOURCE.eq("mny").and(IMPORT_RUN.STATUS.eq("done")))
+            .fetchOne(0, Long.class);
+    long startedAt = System.currentTimeMillis();
+    runId =
+        db.insertInto(IMPORT_RUN)
+            .set(IMPORT_RUN.UID, Uid.next())
+            .set(IMPORT_RUN.SOURCE, "mny")
+            .set(IMPORT_RUN.SOURCE_VERSION, sourceVersion())
+            .set(IMPORT_RUN.STARTED_AT_MS, startedAt)
+            .set(IMPORT_RUN.STATUS, "running")
+            .returning(IMPORT_RUN.ID)
+            .fetchOne(IMPORT_RUN.ID);
+    real = new Side(db, false);
+
+    Map<Spec, Plan> plans = new LinkedHashMap<>();
+    for (Spec s : SPECS) {
+      plans.put(s, plan(s));
+    }
+    for (Spec s : SPECS) {
+      clear(s, plans.get(s));
+    }
+    for (Spec s : SPECS) {
+      write(s, plans.get(s));
+    }
+    for (Spec s : SPECS) {
+      writeLate(s, plans.get(s));
+    }
+    for (int i = SPECS.size() - 1; i >= 0; i--) {
+      Spec s = SPECS.get(i);
+      remove(s, plans.get(s));
+    }
+
+    verify();
+    Writer.checkViews(db, log);
+
+    Map<String, Map<SyncAction, Long>> synced = new LinkedHashMap<>();
+    for (Spec s : SPECS) {
+      synced.put(s.name(), counts.get(s.table));
+    }
+    ImportResult result = new ImportResult(runId, money.counts(), synced);
+    db.update(IMPORT_RUN)
+        .set(IMPORT_RUN.STATUS, "done")
+        .set(IMPORT_RUN.FINISHED_AT_MS, Math.max(startedAt, System.currentTimeMillis()))
+        .set(IMPORT_RUN.COUNTS_JSON, countsJson(result))
+        .where(IMPORT_RUN.ID.eq(runId))
+        .execute();
+    return result;
+  }
+
+  private String sourceVersion() {
+    String extractor = staged.extractorVersion() == null ? "unknown" : staged.extractorVersion();
+    return "staging " + MnyImport.STAGING_VERSION + "; extractor " + extractor + "; re-import";
+  }
+
+  private Plan plan(Spec s) {
+    Plan p = new Plan();
+    LinkedHashMap<String, Row> book = real.owned(s);
+    for (Row f : fresh.owned(s).values()) {
+      Row r = book.get(f.key());
+      if (r == null) {
+        p.inserts.add(f.key());
+        if (f.late().stream().anyMatch(Objects::nonNull)) {
+          p.late.add(f);
+        }
+        continue;
+      }
+      boolean lateDiffers = !f.late().equals(r.late());
+      if (!f.values().equals(r.values()) || lateDiffers) {
+        p.updates.put(f.key(), r);
+      }
+      if (lateDiffers) {
+        p.late.add(f);
+      }
+    }
+    Set<String> keys = fresh.owned(s).keySet();
+    for (Row r : book.values()) {
+      if (!keys.contains(r.key())) {
+        p.gone.add(r);
+      }
+    }
+    return p;
+  }
+
+  /**
+   * Before any row is written: unique columns of rows that change or go get a placeholder, and the
+   * late references of rows that change or go are cleared, so that values can move between rows.
+   */
+  private void clear(Spec s, Plan p) {
+    if (s.unique.isEmpty() && s.late.isEmpty()) {
+      return;
+    }
+    Set<String> lateChanges = new HashSet<>();
+    for (Row f : p.late) {
+      lateChanges.add(f.key());
+    }
+    List<Row> rows = new ArrayList<>(p.gone);
+    rows.addAll(p.updates.values());
+    for (Row r : rows) {
+      boolean gone = !p.updates.containsKey(r.key());
+      Map<org.jooq.Field<?>, Object> m = new LinkedHashMap<>();
+      for (TableField<?, ?> f : s.unique) {
+        m.put(f, f.getType() == String.class ? PLACEHOLDER + r.rec().get("uid") : null);
+      }
+      if (gone || lateChanges.contains(r.key())) {
+        for (TableField<?, ?> f : s.late) {
+          m.put(f, null);
+        }
+      }
+      if (!m.isEmpty()) {
+        db.update(s.table).set(m).where(pk(s.table, r.rec())).execute();
+      }
+    }
+  }
+
+  /** Inserts and updates, in the fresh book's order (a parent before its children). */
+  private void write(Spec s, Plan p) {
+    for (Row f : fresh.owned(s).values()) {
+      if (p.inserts.contains(f.key())) {
+        insert(s, f);
+        add(s, SyncAction.INSERTED);
+      } else if (p.updates.containsKey(f.key())) {
+        Row r = p.updates.get(f.key());
+        Map<org.jooq.Field<?>, Object> m = values(s, f);
+        if (s.table.equals(TXN)) {
+          m.put(TXN.IMPORT_RUN_ID, runId);
+        }
+        keepAppOwnedValid(s, f, m);
+        db.update(s.table).set(m).where(pk(s.table, r.rec())).execute();
+        add(s, SyncAction.UPDATED);
+        if (r.updatedAt() > lastFinish) {
+          add(s, SyncAction.REPLACED_APP_EDITS);
+        }
+      }
+    }
+  }
+
+  /**
+   * The app's columns that the schema allows only with some values of Money's (an account's kind, a
+   * category's kind): cleared when Money's value no longer allows them. They are already clear
+   * otherwise, so setting them is harmless.
+   */
+  private static void keepAppOwnedValid(Spec s, Row f, Map<org.jooq.Field<?>, Object> m) {
+    if (s.table.equals(ACCOUNT)) {
+      String kind = f.rec().get(ACCOUNT.KIND);
+      if (!"credit_card".equals(kind)) {
+        m.put(ACCOUNT.MINIMUM_PAYMENT_CENTS, null);
+        m.put(ACCOUNT.PAYMENT_DUE_DAY, null);
+      }
+      if ("loan".equals(kind) || "investment".equals(kind)) {
+        m.put(ACCOUNT.ANNUAL_RATE_E6, null);
+      }
+      if (!"asset".equals(kind) && !"investment".equals(kind)) {
+        m.put(ACCOUNT.IS_VALUE_ONLY, 0L);
+      }
+    } else if (s.table.equals(CATEGORY) && !"expense".equals(f.rec().get(CATEGORY.KIND))) {
+      m.put(CATEGORY.EXPENSE_TYPE, null);
+    }
+  }
+
+  private void insert(Spec s, Row f) {
+    Map<org.jooq.Field<?>, Object> m = values(s, f);
+    for (TableField<?, ?> a : s.appOwned) {
+      m.put(a, f.rec().get(a));
+    }
+    if (s.table.field("uid") != null) {
+      m.put(s.table.field("uid"), Uid.next());
+    }
+    if (s.table.field("mny_id") != null) {
+      m.put(s.table.field("mny_id"), f.rec().get(s.table.field("mny_id")));
+    }
+    if (s.table.equals(TXN)) {
+      m.put(TXN.IMPORT_RUN_ID, runId);
+    }
+    if (s.ownedOnly != null) {
+      // A row from elsewhere in the same place (a downloaded price on the same day): Money wins.
+      Condition same = DSL.noCondition();
+      for (TableField<?, ?> k : s.table.getPrimaryKey().getFields()) {
+        same = same.and(eq(k, m.get(k)));
+      }
+      if (db.deleteFrom(s.table).where(same).execute() > 0) {
+        add(s, SyncAction.REPLACED_APP_EDITS);
+      }
+    }
+    if (s.id != null) {
+      long id = db.insertInto(s.table).set(m).returningResult(s.id).fetchOne(0, Long.class);
+      real.register(s.table, f.key(), id);
+    } else {
+      db.insertInto(s.table).set(m).execute();
+    }
+  }
+
+  /** Money's values of a fresh row, references resolved to the book's ids. */
+  private Map<org.jooq.Field<?>, Object> values(Spec s, Row f) {
+    Map<org.jooq.Field<?>, Object> m = new LinkedHashMap<>();
+    for (int i = 0; i < s.compared.size(); i++) {
+      TableField<?, ?> col = s.compared.get(i);
+      Table<?> ref = s.refs.get(col);
+      m.put(col, ref == null ? f.rec().get(col) : real.idOf(ref, (String) f.values().get(i)));
+    }
+    return m;
+  }
+
+  /** Transfer links, once both sides exist. */
+  private void writeLate(Spec s, Plan p) {
+    for (Row f : p.late) {
+      Map<org.jooq.Field<?>, Object> m = new LinkedHashMap<>();
+      int i = 0;
+      for (TableField<?, ?> col : s.late) {
+        m.put(col, real.idOf(s.table, (String) f.late().get(i++)));
+      }
+      Condition where =
+          s.id != null
+              ? s.id.eq(real.idOf(s.table, f.key()))
+              : s.parentField.eq(real.idOf(s.parent, f.key()));
+      db.update(s.table).set(m).where(where).execute();
+    }
+  }
+
+  /**
+   * Rows gone from Money, deleted once nothing else uses them. A row still used by rows made in the
+   * app is hidden where its table can hide rows; otherwise the re-import stops.
+   */
+  private void remove(Spec s, Plan p) {
+    List<Row> pending = new ArrayList<>(p.gone);
+    boolean progress = true;
+    while (progress && !pending.isEmpty()) {
+      progress = false;
+      for (var it = pending.iterator(); it.hasNext(); ) {
+        Row r = it.next();
+        if (referenced(s.table, r.rec())) {
+          continue;
+        }
+        db.deleteFrom(s.table).where(pk(s.table, r.rec())).execute();
+        add(s, SyncAction.DELETED);
+        if (s.isChild()
+            && fresh.owned.get(s.parent).containsKey(r.parentKey())
+            && r.updatedAt() > lastFinish) {
+          // A line the app added to, or changed in, a row Money still has.
+          add(s, SyncAction.REPLACED_APP_EDITS);
+        }
+        it.remove();
+        progress = true;
+      }
+    }
+    if (pending.isEmpty()) {
+      return;
+    }
+    if (s.hidden == null) {
+      Object mny = s.table.field("mny_id") == null ? null : pending.get(0).rec().get("mny_id");
+      var event =
+          log.event(Code.IMPORT_CHECK_FAILED)
+              .with(Field.CHECK, Ident.of(s.name(), 1))
+              .with(Field.COUNT, pending.size());
+      if (mny != null) {
+        event.with(Field.MNY_ID, ((Number) mny).longValue());
+      }
+      event.emit();
+      throw new ImportException(
+          Reason.DELETED_ROW_IN_USE, null, mny == null ? null : ((Number) mny).longValue());
+    }
+    for (Row r : pending) {
+      Map<org.jooq.Field<?>, Object> m = new LinkedHashMap<>();
+      for (TableField<?, ?> f : s.unique) {
+        m.put(f, r.rec().get(f));
+      }
+      m.put(s.hidden, 1L);
+      try {
+        db.update(s.table).set(m).where(pk(s.table, r.rec())).execute();
+      } catch (DataAccessException e) {
+        // Its name was taken meanwhile by a row Money added: hiding it would make a duplicate.
+        long mny = ((Number) r.rec().get("mny_id")).longValue();
+        log.event(Code.IMPORT_CHECK_FAILED)
+            .with(Field.CHECK, Ident.of(s.name(), 1))
+            .with(Field.COUNT, 1)
+            .with(Field.MNY_ID, mny)
+            .emit();
+        throw new ImportException(Reason.HIDDEN_NAME_TAKEN, e, mny);
+      }
+      if (((Number) r.rec().get(s.hidden)).longValue() == 0L) {
+        add(s, SyncAction.HIDDEN);
+      }
+      keptHidden.get(s.table).add(r.key());
+    }
+  }
+
+  /** Whether any row of any table refers to this one. */
+  private boolean referenced(Table<?> table, Record rec) {
+    for (Table<?> other : DefaultSchema.DEFAULT_SCHEMA.getTables()) {
+      for (ForeignKey<?, ?> fk : other.getReferences()) {
+        if (!fk.getKey().getTable().equals(table)) {
+          continue;
+        }
+        Condition c = DSL.noCondition();
+        boolean possible = true;
+        for (int i = 0; i < fk.getFields().size(); i++) {
+          Object v = rec.get(fk.getKeyFields().get(i));
+          if (v == null) {
+            possible = false;
+            break;
+          }
+          c = c.and(eq(fk.getFields().get(i), v));
+        }
+        if (possible && db.fetchExists(other, c)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** The book's imported rows, read again, must be the fresh book's. */
+  private void verify() {
+    Side after = new Side(db, false);
+    boolean ok = true;
+    for (Spec s : SPECS) {
+      LinkedHashMap<String, Row> want = fresh.owned(s);
+      LinkedHashMap<String, Row> have = after.owned(s);
+      long wrong = 0;
+      for (Row f : want.values()) {
+        Row r = have.get(f.key());
+        if (r == null || !f.values().equals(r.values()) || !f.late().equals(r.late())) {
+          wrong++;
+        }
+      }
+      for (String key : have.keySet()) {
+        if (!want.containsKey(key) && !keptHidden.get(s.table).contains(key)) {
+          wrong++;
+        }
+      }
+      if (wrong > 0) {
+        ok = false;
+        log.event(Code.IMPORT_CHECK_FAILED)
+            .with(Field.CHECK, Ident.of(s.name(), 1))
+            .with(Field.COUNT, wrong)
+            .emit();
+      }
+    }
+    if (!ok) {
+      throw new ImportException(Reason.REIMPORT_MISMATCH);
+    }
+  }
+
+  private static Condition pk(Table<?> table, Record rec) {
+    Condition c = DSL.noCondition();
+    for (TableField<?, ?> f : table.getPrimaryKey().getFields()) {
+      c = c.and(eq(f, rec.get(f)));
+    }
+    return c;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Condition eq(org.jooq.Field<?> f, Object v) {
+    return ((org.jooq.Field<Object>) f).eq(v);
+  }
+
+  private static String countsJson(ImportResult r) {
+    StringBuilder b = new StringBuilder("{\"replaced_app_edits\":");
+    b.append(r.synced(SyncAction.REPLACED_APP_EDITS)).append(",\"tables\":{");
+    boolean firstTable = true;
+    for (Map.Entry<String, Map<SyncAction, Long>> t : r.synced().entrySet()) {
+      b.append(firstTable ? "" : ",").append('"').append(t.getKey()).append("\":{");
+      firstTable = false;
+      boolean first = true;
+      for (Map.Entry<SyncAction, Long> a : t.getValue().entrySet()) {
+        b.append(first ? "" : ",").append('"').append(a.getKey().key()).append("\":");
+        b.append(a.getValue());
+        first = false;
+      }
+      b.append('}');
+    }
+    b.append("},\"money\":{");
+    boolean first = true;
+    for (Map.Entry<ImportCount, Long> e : r.counts().entrySet()) {
+      b.append(first ? "" : ",").append('"').append(e.getKey().key()).append("\":");
+      b.append(e.getValue());
+      first = false;
+    }
+    return b.append("}}").toString();
+  }
+}

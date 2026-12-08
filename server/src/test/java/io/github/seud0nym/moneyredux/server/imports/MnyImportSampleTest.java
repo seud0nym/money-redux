@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server.imports;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_LINE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION_VALUE;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.seud0nym.moneyredux.server.Holdings;
 import io.github.seud0nym.moneyredux.server.book.ReadOnlyFile;
+import io.github.seud0nym.moneyredux.server.db.DefaultSchema;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -207,6 +209,32 @@ class MnyImportSampleTest {
       assertTrue(bk.dsl().fetchCount(BUDGET_LINE) > 0);
       assertEquals(1, bk.dsl().fetchCount(SAVINGS_GOAL));
 
+      // The book records the sample's identity, and a re-import of the same file changes nothing
+      // (issue #27): not one row written in any table.
+      String identity = bk.dsl().select(BOOK.MNY_IDENTITY).from(BOOK).fetchOne(BOOK.MNY_IDENTITY);
+      assertTrue(identity.matches("[0-9a-f]{64}"));
+      java.util.Map<String, Object> before = new java.util.LinkedHashMap<>();
+      for (var t : DefaultSchema.DEFAULT_SCHEMA.getTables()) {
+        if (t.getPrimaryKey() != null && !t.getName().equals("import_run")) {
+          before.put(
+              t.getName(),
+              bk.dsl().selectFrom(t).orderBy(t.getPrimaryKey().getFields()).fetch().intoMaps());
+        }
+      }
+      ImportResult again = MnyImport.run(bk.book, staging, bk.groups, bk.log);
+      assertTrue(again.reimport());
+      for (SyncAction a : SyncAction.values()) {
+        assertEquals(0L, again.synced(a), a.key());
+      }
+      for (var t : DefaultSchema.DEFAULT_SCHEMA.getTables()) {
+        if (before.containsKey(t.getName())) {
+          assertEquals(
+              before.get(t.getName()),
+              bk.dsl().selectFrom(t).orderBy(t.getPrimaryKey().getFields()).fetch().intoMaps(),
+              t.getName());
+        }
+      }
+
       // Sample text never reaches a log or the console: the book's, the extractor's console and
       // the extractor's log files.
       StringBuilder all = new StringBuilder(bk.logged());
@@ -221,6 +249,7 @@ class MnyImportSampleTest {
         assertFalse(text.contains(name), name);
       }
       assertFalse(text.contains(tmp.toString()));
+      assertFalse(text.contains(identity), "the file identity is never logged");
     }
   }
 }

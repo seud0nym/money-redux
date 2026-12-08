@@ -1,0 +1,766 @@
+package io.github.seud0nym.moneyredux.server.imports;
+
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_GROUP;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_LINE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_LINE_MONTH;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION_VALUE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.IMPORT_RUN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.INSTITUTION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_LOT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.LOAN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.LOAN_RATE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.LOT_DISPOSAL;
+import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE_ALIAS;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SAVINGS_GOAL;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY_PRICE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SPLIT_CLASSIFICATION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.V_ACCOUNT_BALANCE;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.seud0nym.moneyredux.server.book.Uid;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.jooq.Record;
+import org.jooq.Table;
+import org.jooq.TableField;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Re-importing the same Money file (issue #27, docs/schema-design.md D15): Money wins, rows made in
+ * the app are never touched. Synthetic canary data only; every test's captured log and console are
+ * checked for leaks afterwards.
+ */
+class ReimportTest {
+
+  /** Every table a Money import writes. */
+  private static final List<Table<?>> TABLES =
+      List.of(
+          INSTITUTION,
+          ACCOUNT,
+          CATEGORY,
+          PAYEE,
+          PAYEE_ALIAS,
+          CLASSIFICATION,
+          CLASSIFICATION_VALUE,
+          SECURITY,
+          SECURITY_PRICE,
+          TXN,
+          INVESTMENT_TXN,
+          TXN_SPLIT,
+          TXN_CLASSIFICATION,
+          SPLIT_CLASSIFICATION,
+          LOAN,
+          LOAN_RATE,
+          INVESTMENT_LOT,
+          LOT_DISPOSAL,
+          SCHEDULE,
+          SCHEDULE_SPLIT,
+          BUDGET_GROUP,
+          BUDGET_LINE,
+          BUDGET_LINE_MONTH,
+          SAVINGS_GOAL,
+          BOOK);
+
+  @TempDir Path tmp;
+
+  private BookFixture bk;
+  private int fixtureCount;
+  private PrintStream savedOut;
+  private PrintStream savedErr;
+  private final ByteArrayOutputStream console = new ByteArrayOutputStream();
+
+  @BeforeEach
+  void setUp() {
+    savedOut = System.out;
+    savedErr = System.err;
+    PrintStream capture = new PrintStream(console, true, StandardCharsets.UTF_8);
+    System.setOut(capture);
+    System.setErr(capture);
+    bk = BookFixture.create(tmp, true);
+  }
+
+  @AfterEach
+  void logIsClean() {
+    try {
+      System.setOut(savedOut);
+      System.setErr(savedErr);
+      String printed = console.toString(StandardCharsets.UTF_8).toUpperCase(Locale.ROOT);
+      assertFalse(printed.contains("CANARY"), "no canary text on the console");
+      String log = bk.logged();
+      assertFalse(log.toUpperCase(Locale.ROOT).contains("CANARY"), "no canary text in the log");
+      assertFalse(log.contains(tmp.toString()), "no path in the log");
+      assertFalse(log.contains(StagingFixture.IDENTITY), "no file identity in the log");
+      assertFalse(log.replace("org.sqlite.", "").contains(".sqlite"), "no file name in the log");
+      assertFalse(log.contains(".db"), "no file name in the log");
+      for (String line : log.split("\n")) {
+        if (line.isBlank()) {
+          continue;
+        }
+        Matcher m = EVENT.matcher(line);
+        assertTrue(m.find(), "every line is an event");
+        assertTrue(
+            m.group(1).startsWith("import.") || m.group(1).startsWith("book."),
+            "only import and book events: " + m.group(1));
+      }
+    } finally {
+      bk.close();
+    }
+  }
+
+  private static final Pattern EVENT = Pattern.compile("event=(\\S+)");
+
+  // ---- the Money file ----
+
+  /**
+   * One synthetic Money file with something in every table the import writes: an institution, a
+   * bank account with an opening balance, savings, an investment and a loan account, a spare
+   * account with nothing in it, a category tree, payees (one with a name variation), a
+   * classification, standard, split, classified and transfer transactions, a security with a price
+   * and a buy, a loan with a payment schedule, a budget and a savings goal.
+   */
+  private StagingFixture money() {
+    return StagingFixture.create(tmp, "stg" + (fixtureCount++) + ".sqlite")
+        .institution(801, "CANARY_INST", null, false)
+        .account(101, "CANARY_BANK", "bank", "2024-01-01", 10_000_000)
+        .set("account", 101, "institution_id", 801L)
+        .account(102, "CANARY_INVEST", "investment", "2024-01-01", 0)
+        .set("account", 102, "related_account_id", 101L)
+        .account(103, "CANARY_LOAN", "loan", "2024-01-01", -1_000_000)
+        .account(104, "CANARY_SAVINGS", "bank", "2024-01-01", 0)
+        .account(105, "CANARY_SPARE", "bank", "2024-01-01", 0)
+        .category(301, null, "CANARY_FOOD", "expense")
+        .category(302, 301L, "CANARY_GROCERIES", "expense")
+        .category(303, null, "CANARY_INTEREST", "expense")
+        .category(305, null, "CANARY_SPARE_CAT", "expense")
+        .payee(201, "CANARY_SHOP", null, false)
+        .payee(202, "CANARY_SHOP_VARIANT", 201L, true)
+        .payee(203, "CANARY_OTHER", null, false)
+        .classification(1701, "CANARY_CLS", 1)
+        .classificationValue(601, 1701L, null, "CANARY_CV")
+        .txn(1001, 101, "2024-01-31", -2500)
+        .set("txn", 1001, "payee_id", 201L)
+        .split(1001, 0, 302L, -2500, "CANARY_MEMO_ONE")
+        .txnClassification(1001, 1, 601)
+        .txn(1002, 101, "2024-02-01", -1000)
+        .split(1002, 0, 301L, -600, null)
+        .split(1002, 1, 302L, -400, null)
+        .splitClassification(1002, 1, 1, 601)
+        .txn(1003, 101, "2024-02-02", -5000)
+        .txn(1004, 104, "2024-02-02", 5000)
+        .transfer(1003, 1004)
+        .txn(1006, 101, "2024-02-03", -100)
+        .set("txn", 1006, "payee_id", 203L)
+        .split(1006, 0, 301L, -100, null)
+        .security(501, "CANARY_SECURITY")
+        .price(501, "2024-03-01", 5_000_000)
+        .inv(2001, 102, "2024-02-01", 501L, 1, 5000, 10_000_000L, 5_000_000L)
+        .set("investment_txn", 2001, "transfer_txn_id", 1005L)
+        .set("investment_txn", 2001, "commission_cents", 0L)
+        .txn(1005, 101, "2024-02-01", -5000)
+        .split(1005, 0, null, -5000, null)
+        .inv(2002, 102, "2024-02-10", 501L, 2, -2000, 4_000_000L, 5_000_000L)
+        .holding(102, 501, 6_000_000)
+        .lot(1, 102, 501, 4_000_000, "2024-02-01", "2024-02-10", 2001L, 2002L)
+        .lot(2, 102, 501, 6_000_000, "2024-02-01", null, 2001L, null)
+        .loan(103, 6_000_000L, 20_000L, 303L)
+        .schedule(901, 101L, -20_000, "monthly", 1, "2024-02-15", "2024-02-15")
+        .set("schedule", 901, "month_day", 15L)
+        .scheduleSplit(901, 0, 301L, -20_000)
+        .budget(1801, true, "2024-07-01")
+        .budgetGroup(1811, 1801, "expense", "CANARY_GROUP")
+        .budgetItem(1821, 1801, 1811L, 301L, -10_000L, "weekly", 1, -43_482L)
+        .budgetItem(1822, 1801, null, null, null, null, null, -1_000L)
+        .set("budget_item", 1822, "is_custom", 1L)
+        .set("budget_item", 1822, "name", "CANARY_LINE")
+        .budgetMonth(1822, 1, -6_000)
+        .budgetMonth(1822, 12, -6_000)
+        .goal(1831, "CANARY_GOAL", "2025-06-30", 500_000L);
+  }
+
+  private ImportResult run(StagingFixture fx) {
+    return MnyImport.run(bk.book, fx.path(), bk.groups, bk.log);
+  }
+
+  // ---- helpers ----
+
+  /** Every row of every imported table, in key order: to tell that nothing changed. */
+  private Map<String, List<Map<String, Object>>> snapshot() {
+    Map<String, List<Map<String, Object>>> all = new LinkedHashMap<>();
+    for (Table<?> t : TABLES) {
+      all.put(
+          t.getName(),
+          bk.dsl().selectFrom(t).orderBy(t.getPrimaryKey().getFields()).fetch().intoMaps());
+    }
+    return all;
+  }
+
+  private long id(Table<?> t, long mnyId) {
+    @SuppressWarnings("unchecked")
+    TableField<?, Long> mny = (TableField<?, Long>) t.field("mny_id");
+    return bk.dsl()
+        .select(t.field("id", Long.class))
+        .from(t)
+        .where(mny.eq(mnyId))
+        .fetchOne(0, Long.class);
+  }
+
+  private String uid(Table<?> t, long mnyId) {
+    @SuppressWarnings("unchecked")
+    TableField<?, Long> mny = (TableField<?, Long>) t.field("mny_id");
+    return bk.dsl()
+        .select(t.field("uid", String.class))
+        .from(t)
+        .where(mny.eq(mnyId))
+        .fetchOne(0, String.class);
+  }
+
+  private long balance(long accountMnyId) {
+    return bk.dsl()
+        .select(V_ACCOUNT_BALANCE.BALANCE_CENTS)
+        .from(V_ACCOUNT_BALANCE)
+        .where(V_ACCOUNT_BALANCE.ACCOUNT_ID.eq(id(ACCOUNT, accountMnyId)))
+        .fetchOne(V_ACCOUNT_BALANCE.BALANCE_CENTS);
+  }
+
+  private long lastFinish() {
+    return bk.dsl()
+        .select(IMPORT_RUN.FINISHED_AT_MS)
+        .from(IMPORT_RUN)
+        .orderBy(IMPORT_RUN.ID.desc())
+        .limit(1)
+        .fetchOne(IMPORT_RUN.FINISHED_AT_MS);
+  }
+
+  /** A transaction made in the app: no Money id, one line. */
+  private long appTxn(long accountId, Long payeeId, Long categoryId, long amount) {
+    long txn =
+        bk.dsl()
+            .insertInto(TXN)
+            .set(TXN.UID, Uid.next())
+            .set(TXN.ACCOUNT_ID, accountId)
+            .set(TXN.POSTED_ON, "2024-03-05")
+            .set(TXN.KIND, "standard")
+            .set(TXN.PAYEE_ID, payeeId)
+            .set(TXN.AMOUNT_CENTS, amount)
+            .set(TXN.MEMO, "CANARY_APP_TXN")
+            .returning(TXN.ID)
+            .fetchOne(TXN.ID);
+    bk.dsl()
+        .insertInto(TXN_SPLIT)
+        .set(TXN_SPLIT.UID, Uid.next())
+        .set(TXN_SPLIT.TXN_ID, txn)
+        .set(TXN_SPLIT.LINE_NO, 0L)
+        .set(TXN_SPLIT.AMOUNT_CENTS, amount)
+        .set(TXN_SPLIT.CATEGORY_ID, categoryId)
+        .execute();
+    return txn;
+  }
+
+  private void assertStops(ImportException.Reason reason, StagingFixture fx) {
+    Map<String, List<Map<String, Object>>> before = snapshot();
+    long runs = bk.dsl().fetchCount(IMPORT_RUN);
+    Path staging = fx.path();
+    ImportException e =
+        assertThrows(
+            ImportException.class, () -> MnyImport.run(bk.book, staging, bk.groups, bk.log));
+    assertEquals(reason, e.reason());
+    assertEquals(before, snapshot(), "the book is unchanged");
+    assertEquals(runs, bk.dsl().fetchCount(IMPORT_RUN), "no run is recorded");
+    assertTrue(bk.logged().contains("import_reason=" + reason.name()));
+  }
+
+  private long countsJson(long runId, String path) {
+    Object v =
+        bk.dsl()
+            .fetchValue(
+                "select json_extract(counts_json, ?) from import_run where id = ?", path, runId);
+    return ((Number) v).longValue();
+  }
+
+  // ---- no changes ----
+
+  @Test
+  void theSameFileAgainChangesNothing() {
+    ImportResult first = run(money());
+    assertFalse(first.reimport());
+    Map<String, List<Map<String, Object>>> before = snapshot();
+
+    ImportResult again = run(money());
+
+    assertTrue(again.reimport());
+    for (SyncAction a : SyncAction.values()) {
+      assertEquals(0L, again.synced(a), a + " over every table");
+    }
+    assertEquals(before, snapshot(), "not one row written, not even its updated time");
+    assertEquals(2, bk.dsl().fetchCount(IMPORT_RUN, IMPORT_RUN.STATUS.eq("done")));
+    assertEquals(0L, countsJson(again.importRunId(), "$.tables.txn.inserted"));
+    assertEquals(0L, countsJson(again.importRunId(), "$.replaced_app_edits"));
+    assertEquals(
+        first.count(ImportCount.TXN),
+        countsJson(again.importRunId(), "$.money.txn"),
+        "what Money holds is recorded too");
+    assertTrue(bk.logged().contains("event=import.done"));
+  }
+
+  @Test
+  void everyTableTheImportWritesIsSynced() {
+    run(money());
+    ImportResult again = run(money());
+    for (Table<?> t : TABLES) {
+      if (t != BOOK) {
+        assertTrue(again.synced().containsKey(t.getName()), t.getName());
+        assertTrue(bk.dsl().fetchCount(t) > 0, "the fixture fills " + t.getName());
+      }
+    }
+  }
+
+  // ---- added, changed and deleted in Money ----
+
+  @Test
+  void rowsAddedChangedAndDeletedInMoneyAreApplied() {
+    run(money());
+    String bankUid = uid(ACCOUNT, 101);
+    String changedUid = uid(TXN, 1001);
+    long changedSplit =
+        bk.dsl()
+            .select(TXN_SPLIT.ID)
+            .from(TXN_SPLIT)
+            .where(TXN_SPLIT.TXN_ID.eq(id(TXN, 1001)))
+            .fetchOne(TXN_SPLIT.ID);
+
+    ImportResult r =
+        run(
+            money()
+                // Added: a transaction and a category.
+                .category(304, null, "CANARY_FUEL", "expense")
+                .txn(1010, 101, "2024-03-01", -700)
+                .split(1010, 0, 304L, -700, null)
+                // Changed: an amount, a line and a payee's name.
+                .set("txn", 1001, "amount_cents", -3000L)
+                .exec("update txn_split set amount_cents = -3000 where txn_id = 1001")
+                .set("payee", 203, "name", "CANARY_OTHER_RENAMED")
+                // Deleted: a split transaction with its classified line.
+                .exec("delete from txn_split_classification where txn_id = 1002")
+                .exec("delete from txn_split where txn_id = 1002")
+                .exec("delete from txn where id = 1002"));
+
+    assertEquals(1L, r.synced("txn", SyncAction.INSERTED));
+    assertEquals(1L, r.synced("txn", SyncAction.UPDATED));
+    assertEquals(1L, r.synced("txn", SyncAction.DELETED));
+    assertEquals(1L, r.synced("txn_split", SyncAction.INSERTED));
+    assertEquals(1L, r.synced("txn_split", SyncAction.UPDATED));
+    assertEquals(2L, r.synced("txn_split", SyncAction.DELETED));
+    assertEquals(1L, r.synced("split_classification", SyncAction.DELETED));
+    assertEquals(1L, r.synced("category", SyncAction.INSERTED));
+    assertEquals(1L, r.synced("payee", SyncAction.UPDATED));
+    assertEquals(0L, r.synced(SyncAction.REPLACED_APP_EDITS), "the app edited nothing");
+    assertEquals(0L, r.synced("account", SyncAction.UPDATED));
+
+    assertEquals(bankUid, uid(ACCOUNT, 101), "matched rows keep their identity");
+    assertEquals(changedUid, uid(TXN, 1001));
+    assertEquals(
+        changedSplit,
+        bk.dsl()
+            .select(TXN_SPLIT.ID)
+            .from(TXN_SPLIT)
+            .where(TXN_SPLIT.TXN_ID.eq(id(TXN, 1001)))
+            .fetchOne(TXN_SPLIT.ID),
+        "a changed line is updated in place");
+    assertEquals(
+        -3000L, bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1001L)).fetchOne().getAmountCents());
+    assertEquals(0, bk.dsl().fetchCount(TXN, TXN.MNY_ID.eq(1002L)));
+    assertEquals(
+        "CANARY_OTHER_RENAMED",
+        bk.dsl().selectFrom(PAYEE).where(PAYEE.MNY_ID.eq(203L)).fetchOne().getName());
+    // 100,000.00 - 30.00 - 50.00 (transfer) - 1.00 - 50.00 (buy) - 7.00
+    assertEquals(10_000_000L - 3000 - 5000 - 100 - 5000 - 700, balance(101));
+    assertEquals(3L, r.synced(SyncAction.INSERTED), "a transaction, its line and a category");
+  }
+
+  @Test
+  void accountsThatSwapNamesInMoneyAreApplied() {
+    run(money());
+    ImportResult r =
+        run(
+            money()
+                .set("account", 101, "name", "CANARY_SWAP")
+                .set("account", 104, "name", "CANARY_BANK")
+                .set("account", 101, "name", "CANARY_SAVINGS"));
+    assertEquals(2L, r.synced("account", SyncAction.UPDATED));
+    assertEquals(
+        "CANARY_SAVINGS",
+        bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.MNY_ID.eq(101L)).fetchOne().getName());
+    assertEquals(
+        "CANARY_BANK",
+        bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.MNY_ID.eq(104L)).fetchOne().getName());
+  }
+
+  @Test
+  void aTransferMovedToAnotherTransactionIsRelinked() {
+    run(money());
+    ImportResult r =
+        run(
+            money()
+                // 1003 now pairs with a new 1011; 1004 stays as a deposit of its own.
+                .set("txn", 1004, "transfer_txn_id", null)
+                .split(1004, 0, 301L, 5000, null)
+                .txn(1011, 104, "2024-02-02", 5000)
+                .exec("update txn set transfer_txn_id = 1011 where id = 1003")
+                .exec("update txn set transfer_txn_id = 1003 where id = 1011"));
+    assertEquals(1L, r.synced("txn", SyncAction.INSERTED));
+    long a = id(TXN, 1003);
+    long b = id(TXN, 1011);
+    Long linked =
+        bk.dsl()
+            .select(TXN_SPLIT.TRANSFER_SPLIT_ID)
+            .from(TXN_SPLIT)
+            .where(TXN_SPLIT.TXN_ID.eq(a))
+            .fetchOne(TXN_SPLIT.TRANSFER_SPLIT_ID);
+    assertEquals(
+        b,
+        bk.dsl()
+            .select(TXN_SPLIT.TXN_ID)
+            .from(TXN_SPLIT)
+            .where(TXN_SPLIT.ID.eq(linked))
+            .fetchOne(TXN_SPLIT.TXN_ID));
+    assertNull(
+        bk.dsl()
+            .select(TXN_SPLIT.TRANSFER_SPLIT_ID)
+            .from(TXN_SPLIT)
+            .where(TXN_SPLIT.TXN_ID.eq(id(TXN, 1004)))
+            .fetchOne(TXN_SPLIT.TRANSFER_SPLIT_ID));
+  }
+
+  @Test
+  void investmentsSchedulesAndBudgetsFollowMoney() {
+    run(money());
+    ImportResult r =
+        run(
+            money()
+                .exec("update security_price set price_micros = 6000000")
+                .price(501, "2024-04-01", 7_000_000)
+                .set("schedule", 901, "amount_cents", -25_000L)
+                .exec("update schedule_split set amount_cents = -25000 where schedule_id = 901")
+                .set("budget_item", 1821, "name", "CANARY_RENAMED_LINE")
+                .exec("update budget_item_month set amount_cents = -7200")
+                .set("budget_item", 1822, "monthly_cents", -1_200L)
+                .exec("update loan set payment_cents = 25000 where account_id = 103")
+                .set("savings_goal", 1831, "target_on", "2026-06-30"));
+    assertEquals(1L, r.synced("security_price", SyncAction.UPDATED));
+    assertEquals(1L, r.synced("security_price", SyncAction.INSERTED));
+    assertEquals(1L, r.synced("schedule", SyncAction.UPDATED));
+    assertEquals(1L, r.synced("schedule_split", SyncAction.UPDATED));
+    assertEquals(1L, r.synced("budget_line", SyncAction.UPDATED));
+    assertEquals(2L, r.synced("budget_line_month", SyncAction.UPDATED));
+    assertEquals(1L, r.synced("loan", SyncAction.UPDATED));
+    assertEquals(1L, r.synced("savings_goal", SyncAction.UPDATED));
+    assertEquals(25_000L, bk.dsl().selectFrom(LOAN).fetchSingle().getPaymentCents());
+  }
+
+  // ---- edited in the app ----
+
+  @Test
+  void anAppEditSinceTheLastImportIsReplacedAndCounted() {
+    run(money());
+    long after = lastFinish() + 1_000;
+    // Edits made in the app after the import (updated_at_ms set explicitly: same-millisecond
+    // timing would make the test flaky).
+    bk.dsl()
+        .update(TXN)
+        .set(TXN.MEMO, "CANARY_APP_MEMO")
+        .set(TXN.UPDATED_AT_MS, after)
+        .where(TXN.MNY_ID.eq(1001L))
+        .execute();
+    // A classification the app added to an imported transaction.
+    bk.dsl()
+        .insertInto(TXN_CLASSIFICATION)
+        .set(TXN_CLASSIFICATION.TXN_ID, id(TXN, 1006))
+        .set(TXN_CLASSIFICATION.CLASSIFICATION_ID, id(CLASSIFICATION, 1701))
+        .set(TXN_CLASSIFICATION.VALUE_ID, id(CLASSIFICATION_VALUE, 601))
+        .execute();
+    // Columns Money does not hold are the app's: kept, and not an edit to replace.
+    bk.dsl()
+        .update(PAYEE)
+        .set(PAYEE.NOTES, "CANARY_APP_NOTE")
+        .set(PAYEE.UPDATED_AT_MS, after)
+        .where(PAYEE.MNY_ID.eq(201L))
+        .execute();
+    long cash = bk.groups.get("cash");
+    bk.dsl()
+        .update(ACCOUNT)
+        .set(ACCOUNT.ACCOUNT_GROUP_ID, cash)
+        .set(ACCOUNT.UPDATED_AT_MS, after)
+        .where(ACCOUNT.MNY_ID.eq(101L))
+        .execute();
+
+    ImportResult r = run(money());
+
+    assertEquals(1L, r.synced("txn", SyncAction.UPDATED));
+    assertEquals(1L, r.synced("txn", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(1L, r.synced("txn_classification", SyncAction.DELETED));
+    assertEquals(1L, r.synced("txn_classification", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(2L, r.synced(SyncAction.REPLACED_APP_EDITS));
+    assertEquals(2L, countsJson(r.importRunId(), "$.replaced_app_edits"));
+    assertNull(bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1001L)).fetchOne().getMemo());
+    assertEquals(
+        "CANARY_APP_NOTE",
+        bk.dsl().selectFrom(PAYEE).where(PAYEE.MNY_ID.eq(201L)).fetchOne().getNotes());
+    assertEquals(
+        cash,
+        bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.MNY_ID.eq(101L)).fetchOne().getAccountGroupId());
+    assertEquals(0L, r.synced("payee", SyncAction.UPDATED));
+    assertEquals(0L, r.synced("account", SyncAction.UPDATED));
+    assertTrue(bk.logged().contains("event=import.synced"));
+    assertTrue(bk.logged().contains("sync_action=REPLACED_APP_EDITS"));
+  }
+
+  @Test
+  void aChangeInMoneyToARowTheAppDidNotEditIsNotCountedAsReplaced() {
+    run(money());
+    // Edited before the first import finished: not since the last import.
+    bk.dsl()
+        .update(TXN)
+        .set(TXN.UPDATED_AT_MS, lastFinish() - 1)
+        .where(TXN.MNY_ID.eq(1001L))
+        .execute();
+    ImportResult r = run(money().set("txn", 1001, "memo", "CANARY_NEW_MEMO"));
+    assertEquals(1L, r.synced("txn", SyncAction.UPDATED));
+    assertEquals(0L, r.synced(SyncAction.REPLACED_APP_EDITS));
+  }
+
+  // ---- rows made in the app ----
+
+  @Test
+  void rowsMadeInTheAppAreNeverTouchedAndAGonePayeeTheyUseIsHidden() {
+    run(money());
+    long payee =
+        bk.dsl()
+            .insertInto(PAYEE)
+            .set(PAYEE.UID, Uid.next())
+            .set(PAYEE.NAME, "CANARY_APP_PAYEE")
+            .returning(PAYEE.ID)
+            .fetchOne(PAYEE.ID);
+    long account =
+        bk.dsl()
+            .insertInto(ACCOUNT)
+            .set(ACCOUNT.UID, Uid.next())
+            .set(ACCOUNT.NAME, "CANARY_APP_ACCOUNT")
+            .set(ACCOUNT.KIND, "cash")
+            .set(ACCOUNT.CURRENCY_CODE, "AUD")
+            .set(ACCOUNT.OPENED_ON, "2024-01-01")
+            .set(ACCOUNT.INCLUDE_IN_FORECAST, 1L)
+            .returning(ACCOUNT.ID)
+            .fetchOne(ACCOUNT.ID);
+    long inAppAccount = appTxn(account, payee, null, -300);
+    // App transactions in an imported account, on an imported payee and category.
+    long inImported = appTxn(id(ACCOUNT, 101), id(PAYEE, 203), id(CATEGORY, 301), -400);
+    List<Record> appRows =
+        List.of(
+            bk.dsl().selectFrom(PAYEE).where(PAYEE.ID.eq(payee)).fetchOne(),
+            bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.ID.eq(account)).fetchOne(),
+            bk.dsl().selectFrom(TXN).where(TXN.ID.eq(inAppAccount)).fetchOne(),
+            bk.dsl().selectFrom(TXN).where(TXN.ID.eq(inImported)).fetchOne());
+
+    // Money drops payee 203 (and its one transaction): the app still uses it, so it is hidden.
+    ImportResult r =
+        run(
+            money()
+                .exec("delete from txn_split where txn_id = 1006")
+                .exec("delete from txn where id = 1006")
+                .exec("delete from payee where id = 203"));
+
+    assertEquals(1L, r.synced("payee", SyncAction.HIDDEN));
+    assertEquals(0L, r.synced("payee", SyncAction.DELETED));
+    assertEquals(1L, r.synced("txn", SyncAction.DELETED));
+    var hidden = bk.dsl().selectFrom(PAYEE).where(PAYEE.MNY_ID.eq(203L)).fetchOne();
+    assertEquals(1L, hidden.getIsHidden());
+    assertEquals("CANARY_OTHER", hidden.getName(), "a hidden row keeps its name");
+    assertEquals(
+        appRows,
+        List.of(
+            bk.dsl().selectFrom(PAYEE).where(PAYEE.ID.eq(payee)).fetchOne(),
+            bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.ID.eq(account)).fetchOne(),
+            bk.dsl().selectFrom(TXN).where(TXN.ID.eq(inAppAccount)).fetchOne(),
+            bk.dsl().selectFrom(TXN).where(TXN.ID.eq(inImported)).fetchOne()),
+        "app rows are untouched");
+
+    // Again: the payee stays hidden, and nothing more is counted.
+    ImportResult again =
+        run(
+            money()
+                .exec("delete from txn_split where txn_id = 1006")
+                .exec("delete from txn where id = 1006")
+                .exec("delete from payee where id = 203"));
+    assertEquals(0L, again.synced(SyncAction.HIDDEN));
+    assertEquals(0L, again.synced(SyncAction.DELETED));
+  }
+
+  @Test
+  void aGonePayeeNothingUsesIsDeleted() {
+    run(money());
+    ImportResult r =
+        run(
+            money()
+                .exec("delete from txn_split where txn_id = 1006")
+                .exec("delete from txn where id = 1006")
+                .exec("delete from payee where id = 203"));
+    assertEquals(1L, r.synced("payee", SyncAction.DELETED));
+    assertEquals(0, bk.dsl().fetchCount(PAYEE, PAYEE.MNY_ID.eq(203L)));
+  }
+
+  @Test
+  void aGoneAccountTheAppStillUsesStopsTheReimport() {
+    run(money());
+    appTxn(id(ACCOUNT, 105), null, null, -100);
+    assertStops(
+        ImportException.Reason.DELETED_ROW_IN_USE,
+        money().exec("delete from account where id = 105"));
+    assertTrue(bk.logged().contains("mny_id=105"));
+  }
+
+  @Test
+  void aGoneCategoryTheAppStillUsesIsHidden() {
+    run(money());
+    appTxn(id(ACCOUNT, 101), null, id(CATEGORY, 305), -100);
+    ImportResult r = run(money().exec("delete from category where id = 305"));
+    assertEquals(1L, r.synced("category", SyncAction.HIDDEN));
+    var hidden = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(305L)).fetchOne();
+    assertEquals(1L, hidden.getIsHidden());
+    assertEquals("CANARY_SPARE_CAT", hidden.getName());
+  }
+
+  @Test
+  void aGoneCategoryWhoseNameMoneyGaveToANewOneStops() {
+    run(money());
+    appTxn(id(ACCOUNT, 101), null, id(CATEGORY, 305), -100);
+    assertStops(
+        ImportException.Reason.HIDDEN_NAME_TAKEN,
+        money()
+            .exec("delete from category where id = 305")
+            .category(306, null, "CANARY_SPARE_CAT", "expense"));
+    assertTrue(bk.logged().contains("mny_id=305"));
+  }
+
+  @Test
+  void appSettingsMoneyDoesNotHoldAreKept() {
+    run(money());
+    bk.dsl()
+        .update(INVESTMENT_TXN)
+        .set(INVESTMENT_TXN.LOT_METHOD, "fifo")
+        .where(INVESTMENT_TXN.TXN_ID.eq(id(TXN, 2001)))
+        .execute();
+    bk.dsl()
+        .update(TXN_SPLIT)
+        .set(TXN_SPLIT.IS_TAX_RELATED, 1L)
+        .where(TXN_SPLIT.TXN_ID.eq(id(TXN, 1001)))
+        .execute();
+    ImportResult r = run(money());
+    assertEquals(0L, r.synced(SyncAction.UPDATED));
+    assertEquals(
+        "fifo",
+        bk.dsl()
+            .select(INVESTMENT_TXN.LOT_METHOD)
+            .from(INVESTMENT_TXN)
+            .where(INVESTMENT_TXN.TXN_ID.eq(id(TXN, 2001)))
+            .fetchOne(INVESTMENT_TXN.LOT_METHOD));
+  }
+
+  @Test
+  void aKindChangedInMoneyClearsTheAppSettingsItNoLongerAllows() {
+    run(money());
+    bk.dsl()
+        .update(CATEGORY)
+        .set(CATEGORY.EXPENSE_TYPE, "necessary")
+        .where(CATEGORY.MNY_ID.eq(305L))
+        .execute();
+    ImportResult r = run(money().set("category", 305, "kind", "income"));
+    assertEquals(1L, r.synced("category", SyncAction.UPDATED));
+    var cat = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(305L)).fetchOne();
+    assertEquals("income", cat.getKind());
+    assertNull(cat.getExpenseType());
+  }
+
+  // ---- refusals and failures ----
+
+  @Test
+  void anotherMoneyFileIsRefused() {
+    run(money());
+    assertStops(
+        ImportException.Reason.DIFFERENT_FILE, money().setMeta("source_identity", "f".repeat(64)));
+  }
+
+  @Test
+  void aBookWithNoRecordedIdentityIsRefused() {
+    run(money());
+    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).execute();
+    assertStops(ImportException.Reason.BOOK_IDENTITY_MISSING, money());
+  }
+
+  @Test
+  void aStagingFileWithoutAnIdentityIsRefused() {
+    run(money());
+    assertStops(
+        ImportException.Reason.SOURCE_IDENTITY_MISSING,
+        money().exec("delete from meta where key = 'source_identity'"));
+  }
+
+  @Test
+  void aReimportThatFailsPartWayChangesNothing() {
+    run(money());
+    // An account made in the app with the name of an account Money adds later.
+    bk.dsl()
+        .insertInto(ACCOUNT)
+        .set(ACCOUNT.UID, Uid.next())
+        .set(ACCOUNT.NAME, "CANARY_LATER")
+        .set(ACCOUNT.KIND, "cash")
+        .set(ACCOUNT.CURRENCY_CODE, "AUD")
+        .set(ACCOUNT.OPENED_ON, "2024-01-01")
+        .set(ACCOUNT.INCLUDE_IN_FORECAST, 1L)
+        .execute();
+    assertStops(
+        ImportException.Reason.WRITE_FAILED,
+        money()
+            .set("txn", 1001, "memo", "CANARY_CHANGED")
+            .account(106, "CANARY_LATER", "bank", "2024-01-01", 0));
+    assertNotEquals(
+        "CANARY_CHANGED",
+        bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1001L)).fetchOne().getMemo());
+  }
+
+  @Test
+  void aReimportThatFailsMoneysOwnChecksChangesNothing() {
+    run(money());
+    // A split line that does not add up to its transaction: the fresh import's checks stop it.
+    assertStops(
+        ImportException.Reason.CHECK_FAILED,
+        money().exec("update txn_split set amount_cents = -1 where txn_id = 1001"));
+  }
+}

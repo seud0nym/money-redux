@@ -11,8 +11,11 @@ import io.github.seud0nym.moneyredux.importer.mny.Step;
 import io.github.seud0nym.moneyredux.importer.mny.StepFailure;
 import io.github.seud0nym.moneyredux.importer.mny.log.Code;
 import io.github.seud0nym.moneyredux.importer.mny.log.Field;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 
 /**
  * A read-only view of a Money file. The file itself is never opened: it is copied into a private
@@ -21,6 +24,11 @@ import java.nio.file.Path;
  */
 public final class MoneySource implements AutoCloseable {
 
+  /** Header offset of the MSISAM salt, the 4 random bytes that identify a Money file. */
+  static final int SALT_OFFSET = 0x72;
+
+  static final int SALT_LENGTH = 4;
+
   private final Log log;
   private final Path workDir;
   private final Path copy;
@@ -28,6 +36,7 @@ public final class MoneySource implements AutoCloseable {
   private Database db;
   private long sizeBytes;
   private java.time.Instant mtime;
+  private String identity;
 
   private MoneySource(Log log, Path workDir, Path copy) {
     this.log = log;
@@ -73,6 +82,7 @@ public final class MoneySource implements AutoCloseable {
           if (!copy.toFile().setReadOnly()) {
             throw StepFailure.of(Step.COPY, Reason.EXCEPTION);
           }
+          identity = identityOf(copy);
           faults.at(Faults.Point.AFTER_COPY, 0, -1);
           log.event(Code.SOURCE_COPIED)
               .with(Field.SIZE_DIGITS, Long.toString(copySize).length())
@@ -111,6 +121,35 @@ public final class MoneySource implements AutoCloseable {
 
   public java.time.Instant mtime() {
     return mtime;
+  }
+
+  /**
+   * The file's identity: the SHA-256, in lowercase hex, of the MSISAM salt at header offset 0x72.
+   * It differs between files and is assumed (not yet verified, docs/money-notes.md) to stay the
+   * same when Money saves the file, so a consumer can tell a re-import of the same file from
+   * another file without the file's name. Null for a file too short to have the salt (such a file
+   * does not open).
+   */
+  public String identity() {
+    return identity;
+  }
+
+  static String identityOf(Path file) throws java.io.IOException {
+    byte[] salt = new byte[SALT_LENGTH];
+    try (InputStream in = Files.newInputStream(file)) {
+      in.skipNBytes(SALT_OFFSET);
+      if (in.readNBytes(salt, 0, SALT_LENGTH) != SALT_LENGTH) {
+        return null;
+      }
+    } catch (java.io.EOFException tooShort) {
+      return null;
+    }
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(salt));
+    } catch (java.security.NoSuchAlgorithmException e) {
+      // Every Java platform has SHA-256.
+      throw new IllegalStateException(e);
+    }
   }
 
   @Override

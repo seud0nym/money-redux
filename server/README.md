@@ -159,15 +159,23 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
 ## Money import
 
 `MnyImport.run(book, stagingFile, accountGroups, log)` imports the Money importer's staging file
-(`importer/mny/docs/staging-schema.md`, version 7) into a book that has its `book` row and no ledger yet (no accounts, categories, payees, institutions,
+(`importer/mny/docs/staging-schema.md`, version 8) into a book that has its `book` row and no ledger yet (no accounts, categories, payees, institutions,
 classifications or transactions, so before any starter categories are seeded):
 the core ledger of `docs/schema-design.md` 6.1, then the 6.2 checks, all in one transaction. It returns the
 `import_run` id and every `ImportCount`; a failure is an `ImportException` with a reason, and the book is unchanged.
+The first import records the Money file's identity (`book.mny_identity`, staging's `meta.source_identity`).
+
+Into a book that already has a Money import, the same call re-imports (`Reimport`, design D15): the staging file is
+imported in full into a book in memory, with every check of a first import, then the book is brought to match it in
+one transaction, by table and Money id. The result also holds, per table, the rows inserted, updated, deleted and
+hidden, and the app edits replaced (`SyncAction`); `import_run.counts_json` stores them. A staging file from another
+Money file is refused (`DIFFERENT_FILE`). The copy is held in memory only (SQLite temporary storage too), never in a file.
 
 - The staging file is opened read-only (`ReadOnlyFile`) and never written. Its rows are read with a few fixed
   plain-SQL queries: the staging schema has no generated jOOQ classes.
 - `accountGroups` is the kind-to-group map `Seed.accountGroups` returned when the book was made.
-- Logs: `import.started`, one `import.counted` per count, `import.done`; on failure `import.failed` with the reason
+- Logs: `import.started`, one `import.counted` per count, on a re-import one `import.synced` per table and action
+  that is not zero, `import.done`; on failure `import.failed` with the reason
   and, where one row is at fault, its Money id; a failed check also logs `import.check_failed` with the check's name
   and a count. Never a name, memo, amount, date or path.
 - Tests build synthetic staging files from the importer's `/schema/*.sql` (a test-scoped dependency) and stage the

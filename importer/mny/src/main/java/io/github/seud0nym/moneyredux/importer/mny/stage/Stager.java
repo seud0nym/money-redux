@@ -62,8 +62,9 @@ public final class Stager {
           "/schema/0004_loans.sql",
           "/schema/0005_budgets.sql",
           "/schema/0006_institutions.sql",
-          "/schema/0007_payees_classifications.sql");
-  static final String SCHEMA_VERSION = "7";
+          "/schema/0007_payees_classifications.sql",
+          "/schema/0008_source_identity.sql");
+  static final String SCHEMA_VERSION = "8";
   private static final int MAX_CHECK_IDS = 20;
 
   /** Columns the transform reads. Names are Money's (see docs/money-notes.md). */
@@ -423,6 +424,7 @@ public final class Stager {
     String extractedAt;
     String sourceSize;
     String sourceMtime;
+    String sourceIdentity;
     try (RawReader raw = RawReader.open(rawFile, log)) {
       raw.require(NEEDS);
       raw.profile(NEEDS);
@@ -430,6 +432,7 @@ public final class Stager {
       extractedAt = StepFailure.guard(Step.READ_RAW, () -> raw.meta("extracted_at"));
       sourceSize = StepFailure.guard(Step.READ_RAW, () -> raw.meta("source_size_bytes"));
       sourceMtime = StepFailure.guard(Step.READ_RAW, () -> raw.meta("source_mtime"));
+      sourceIdentity = StepFailure.guard(Step.READ_RAW, () -> raw.meta("source_identity"));
     }
 
     for (Map.Entry<Long, Integer> e : t.accounts().countByType().entrySet()) {
@@ -564,7 +567,7 @@ public final class Stager {
         StepFailure.guard(
             Step.WRITE_STAGING,
             () -> {
-              write(conn, t, extractedAt, sourceSize, sourceMtime);
+              write(conn, t, extractedAt, sourceSize, sourceMtime, sourceIdentity);
               return null;
             });
         written = true;
@@ -1099,7 +1102,12 @@ public final class Stager {
   }
 
   private static void write(
-      Connection conn, Transformed t, String extractedAt, String sourceSize, String sourceMtime)
+      Connection conn,
+      Transformed t,
+      String extractedAt,
+      String sourceSize,
+      String sourceMtime,
+      String sourceIdentity)
       throws Exception {
     try (Statement st = conn.createStatement()) {
       for (String sql : schemas()) {
@@ -1119,6 +1127,7 @@ public final class Stager {
         {"extracted_at", extractedAt},
         {"source_size_bytes", sourceSize},
         {"source_mtime", sourceMtime},
+        {"source_identity", sourceIdentity},
       };
       for (String[] r : rows) {
         if (r[1] == null) {

@@ -341,10 +341,15 @@ class StageTest {
             "extracted_at",
             "extractor_version",
             "schema_version",
+            "source_identity",
             "source_mtime",
             "source_size_bytes"),
         meta.stream().map(r -> r.get(0)).toList());
-    assertTrue(meta.contains(row("schema_version", "7")));
+    assertTrue(meta.contains(row("schema_version", "8")));
+    String identity =
+        (String)
+            meta.stream().filter(r -> r.get(0).equals("source_identity")).findFirst().get().get(1);
+    assertTrue(identity.matches("[0-9a-f]{64}"), "the identity is a SHA-256 in hex");
     assertTrue(meta.contains(row("source_size_bytes", Long.toString(Files.size(money)))));
   }
 
