@@ -157,6 +157,9 @@ final class CategoriesHandler {
             status = "400",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
+            status = "415",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
             status = "409",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })

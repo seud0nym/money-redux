@@ -141,6 +141,9 @@ final class PayeesHandler {
             content = {@OpenApiContent(from = PayeeItem.class)}),
         @OpenApiResponse(
             status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void create(Context ctx) {
