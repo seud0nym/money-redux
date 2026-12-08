@@ -24,11 +24,11 @@ public final class MnyExtractor implements Extractor {
   @Override
   public Path extract(Path money, String password, Path workDir) {
     Path out = workDir.resolve("out");
+    // Not created here: the importer makes it owner-only itself and refuses one that is not.
     Path report = workDir.resolve("report");
     int exit;
     try {
       Files.createDirectories(out);
-      Files.createDirectories(report);
       exit =
           Main.run(
               new String[] {
