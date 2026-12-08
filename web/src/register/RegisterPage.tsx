@@ -57,7 +57,8 @@ function AccountRegister({ uid }: { uid: string }) {
   const currency = account.data?.currency
   // The entry row waits for the account list too: a transfer's label and other currency come
   // from it, and an editor's draft is made once.
-  const accountsLoaded = accounts.isSuccess
+  // Loaded once is enough: a later refresh that fails keeps the list, and the row being typed.
+  const accountsLoaded = accounts.data !== undefined
   const ctx = useMemo<EntryContext | undefined>(() => {
     if (!currency || !accountsLoaded) return undefined
     const names = new Map(accountList.map((a) => [a.uid, a]))
@@ -221,7 +222,7 @@ function AccountRegister({ uid }: { uid: string }) {
           )}
         </>
       )}
-      {accounts.isError && (
+      {accounts.isError && !accountsLoaded && (
         <Alert color="red">
           <Group justify="space-between">
             <Text size="sm">{t('register.entry.accountsFailed')}</Text>

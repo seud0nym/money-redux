@@ -642,6 +642,34 @@ describe('second review fixes', () => {
     expect(screen.queryByRole('form', { name: 'New transaction' })).toBeNull()
   })
 
+  it('a failing account refresh after a save keeps the next entry being typed', async () => {
+    const user = userEvent.setup()
+    let accountReads = 0
+    handler = (c) => {
+      if (c.method === 'GET' && c.path === '/api/accounts') {
+        accountReads += 1
+        return accountReads > 1 ? { error: { code: 'INTERNAL_ERROR' } } : undefined
+      }
+      return undefined
+    }
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '1{Enter}')
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    const next = await entryForm()
+    await user.type(within(next).getByLabelText('Memo', { selector: 'input' }), 'Canary next')
+    await waitFor(() => expect(accountReads).toBeGreaterThan(1))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(
+      within(screen.getByRole('form', { name: 'New transaction' })).getByLabelText('Memo', {
+        selector: 'input',
+      }),
+    ).toHaveValue('Canary next')
+  })
+
   it('focus goes back to the grid when an edit ends', async () => {
     const user = userEvent.setup()
     renderPage()
