@@ -1,0 +1,45 @@
+name: Release
+
+# On a version tag (v1.2.3), build the single runnable jar and attach it to a GitHub release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  jar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Set up Node (version from web/.nvmrc)
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build and test
+        run: mvn -B -ntp verify
+
+      - name: Smoke test the jar
+        run: bash .github/scripts/smoke-jar.sh server/target/money-redux.jar
+
+      - name: Name the jar after the tag
+        run: cp server/target/money-redux.jar "money-redux-${GITHUB_REF_NAME}.jar"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "money-redux-${GITHUB_REF_NAME}.jar" \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
