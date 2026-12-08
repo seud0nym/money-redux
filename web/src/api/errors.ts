@@ -61,7 +61,8 @@ export function errorText(t: TFunction, err: unknown): string {
     /^[A-Z_]+$/.test(err.code) &&
     t(`errors.${err.code}`, { defaultValue: '' })
   ) {
-    return t(`errors.${err.code}`, { ...err.params, field: fieldName(t, err.params.field) })
+    // Only the field is shown: a parameter the UI does not know might carry a value.
+    return t(`errors.${err.code}`, { field: fieldName(t, err.params.field) })
   }
   return t('errors.UNKNOWN')
 }

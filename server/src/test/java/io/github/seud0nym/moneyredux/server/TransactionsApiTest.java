@@ -54,7 +54,9 @@ class TransactionsApiTest {
     "CANARY_USD",
     "CANARY_SHARES",
     "CANARY_CLASS",
-    "CANARY_VALUE"
+    "CANARY_VALUE",
+    "CANARY_HOME",
+    "CANARY_UTILITIES"
   };
 
   @TempDir Path tmp;
