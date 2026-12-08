@@ -37,11 +37,11 @@ using structure only (see `privacy-and-logging.md`).
     the key, then XOR every other `mNum` with it. The old MoneyRedux importer did this with an account named
     `_Twilite` whose comment held its own number. Characters beyond the known number's length stay unknown.
   - Staging does not carry account numbers yet.
-- **The salt as the file's identity (unverified).** Staging 8's `meta.source_identity` is the SHA-256 of the salt at
-  0x72, and a re-import is refused when it differs from the book's (design D15). That two files differ is shown
-  above; that Money keeps the salt when it saves a file again (edits, closing, backups restored) is assumed, not yet
-  checked on a real file or a sample. To check: extract a file, edit and save it in Money, extract again, and compare
-  the two `source_identity` values (same or different; never paste the value).
+- **The salt as the file's identity.** Staging 8's `meta.source_identity` is the SHA-256 of the salt at 0x72, and a
+  re-import is refused when it differs from the book's (design D15). **Verified on a real file (2026-12-08):** an
+  extract, then a transaction added and two others marked cleared in Money, then another extract gave the same
+  `source_identity`, though the file's size and time changed. A new file made in Money gave a different one. A backup
+  restored in Money is **(unverified)**: it may get a new salt, and then a re-import is refused as `DIFFERENT_FILE`.
 - Institutions and account details, found by structure and checked on the synthetic sample (2026-12-07) against its
   Account Balances report (`sample-account_balances.csv`, columns Bank Name and Limit):
   - `FI` is the institution list: `hfi` the id, `szFull` the name (also `fHidden`, `mComment`, `haddr` into `ADDR`,

@@ -57,7 +57,7 @@ Key and value pairs about the run. It holds no financial data and never the sour
 | `extracted_at` | when the raw archive was made, UTC ISO-8601 |
 | `source_size_bytes` | size of the Money file |
 | `source_mtime` | the Money file's modification time, UTC ISO-8601 |
-| `source_identity` | the file's identity (version 8): SHA-256, lowercase hex, of the 4-byte MSISAM salt at header offset 0x72. The salt differs between files and is assumed (not yet verified) to stay the same when Money saves the file, so a consumer can refuse a re-import of another file. Never the file's name; but the hash does not hide the salt (2^32 values), so a consumer must not log it |
+| `source_identity` | the file's identity (version 8): SHA-256, lowercase hex, of the 4-byte MSISAM salt at header offset 0x72. The salt differs between files and stays the same when Money edits and saves the file (verified; see `money-notes.md`), so a consumer can refuse a re-import of another file. Never the file's name; but the hash does not hide the salt (2^32 values), so a consumer must not log it |
 
 ## Accounts
 
