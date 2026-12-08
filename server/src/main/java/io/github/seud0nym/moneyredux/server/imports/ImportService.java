@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -67,10 +68,35 @@ public final class ImportService implements AutoCloseable {
     this.tempRoot = tempRoot;
     this.log = log;
     try {
-      Files.createDirectories(tempRoot);
+      prepareRoot(tempRoot);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /**
+   * Makes the temp root owner-only and empties it: it holds nothing but a run in progress and
+   * upload spool files, so anything found at start is left over from a process that was killed, and
+   * holds a Money file.
+   */
+  private void prepareRoot(Path root) throws IOException {
+    Files.createDirectories(root);
+    try {
+      Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwx------"));
+    } catch (UnsupportedOperationException notPosix) {
+      // No POSIX permissions here: nothing to set.
+    }
+    try (Stream<Path> left = Files.list(root)) {
+      for (Path p : left.toList()) {
+        deleteQuietly(p);
+      }
+    }
+    Files.createDirectories(spoolDir());
+  }
+
+  /** Where the web layer spools an upload too big for memory; deleted when the request ends. */
+  public Path spoolDir() {
+    return tempRoot.resolve("spool");
   }
 
   /** Where uploads and each run's folder go: the web layer points its upload cache here too. */
@@ -152,6 +178,10 @@ public final class ImportService implements AutoCloseable {
       outcome = ImportStatus.failed(e.reason().name(), e.mnyId());
     } catch (RuntimeException e) {
       log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
+    } catch (Error e) {
+      // Reported as failed below, but never swallowed.
+      log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
+      throw e;
     } finally {
       // The user's file and staging are gone before anyone is told the run ended.
       deleteQuietly(work);

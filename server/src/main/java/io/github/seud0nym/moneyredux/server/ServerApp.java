@@ -129,7 +129,7 @@ public final class ServerApp {
           if (book != null && imports != null) {
             // An upload larger than memory is spooled here, not to the system temp folder; the
             // server deletes it when the request ends.
-            cfg.jetty.multipartConfig.cacheDirectory(imports.tempRoot().toString());
+            cfg.jetty.multipartConfig.cacheDirectory(imports.spoolDir().toString());
             cfg.jetty.multipartConfig.maxFileSize(MAX_UPLOAD_GB, SizeUnit.GB);
             cfg.jetty.multipartConfig.maxTotalRequestSize(MAX_UPLOAD_GB, SizeUnit.GB);
             cfg.appData(IMPORTS, imports);

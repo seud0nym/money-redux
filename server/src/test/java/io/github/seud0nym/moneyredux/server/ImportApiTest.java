@@ -299,8 +299,12 @@ class ImportApiTest {
 
   private void assertTempRootEmpty() throws IOException {
     if (Files.exists(tempRoot)) {
-      try (Stream<Path> s = Files.list(tempRoot)) {
-        assertEquals(List.of(), s.toList(), "the import temp root is left empty");
+      // Only the (empty) spool folder may remain.
+      try (Stream<Path> s = Files.walk(tempRoot)) {
+        assertEquals(
+            List.of(tempRoot, tempRoot.resolve("spool")),
+            s.sorted().toList(),
+            "the import temp root is left empty");
       }
     }
   }
@@ -583,5 +587,51 @@ class ImportApiTest {
     assertTrue(accountCount() > 0);
     assertTempRootEmpty();
     assertNoCanaryInLog();
+    // The importer's own log files carry no path or upload name either.
+    try (Stream<Path> logs = Files.walk(tmp.resolve("importer-logs"))) {
+      for (Path f : logs.filter(Files::isRegularFile).toList()) {
+        String text = Files.readString(f, StandardCharsets.ISO_8859_1);
+        assertFalse(text.contains(tempRoot.toString()), "importer log has no temp path");
+        assertFalse(text.contains(UPLOAD_NAME), "importer log has no upload name");
+      }
+    }
+  }
+
+  // ---- uploads bigger than memory --------------------------------------------------------------
+
+  /** Bigger than Jetty's in-memory limit, so the upload is spooled to disk. */
+  private static byte[] bigUpload() {
+    byte[] big = new byte[3 * 1024 * 1024];
+    byte[] canary = "CANARY_BIG_UPLOAD".getBytes(StandardCharsets.UTF_8);
+    for (int i = 0; i + canary.length < big.length; i += canary.length) {
+      System.arraycopy(canary, 0, big, i, canary.length);
+    }
+    return big;
+  }
+
+  @Test
+  void aSpooledUploadLeavesNothingBehindWhenTheRunSucceeds() throws Exception {
+    assertEquals(
+        202, postImport(multipart(bigUpload(), UPLOAD_NAME, PASSWORD, null), true).statusCode());
+    assertEquals("DONE", awaitFinished().get("state").asText());
+    assertTempRootEmpty();
+    assertNoCanaryInLog();
+  }
+
+  @Test
+  void aSpooledUploadLeavesNothingBehindWhenTheRunFails() throws Exception {
+    extractor.failure = new ExtractFailed(ExtractFailed.Kind.FAILED);
+    assertEquals(
+        202, postImport(multipart(bigUpload(), UPLOAD_NAME, PASSWORD, null), true).statusCode());
+    assertEquals("FAILED", awaitFinished().get("state").asText());
+    assertTempRootEmpty();
+  }
+
+  @Test
+  void aSpooledUploadRefusedEarlyLeavesNothingBehind() throws Exception {
+    // No request header: refused before the file is looked at.
+    assertEquals(
+        400, postImport(multipart(bigUpload(), UPLOAD_NAME, PASSWORD, null), false).statusCode());
+    assertTempRootEmpty();
   }
 }
