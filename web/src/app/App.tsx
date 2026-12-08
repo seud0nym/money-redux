@@ -3,6 +3,7 @@ import '@mantine/core/styles.css'
 import { Route, Routes } from 'react-router-dom'
 import { Shell } from './Shell'
 import { AccountsPage } from '../accounts/AccountsPage'
+import { RegisterPage } from '../register/RegisterPage'
 import { AboutPage, NotFoundPage } from './pages'
 
 // The brand's stamp red (docs/brand/README.md) is the primary colour.
@@ -30,6 +31,7 @@ export function App() {
       <Routes>
         <Route element={<Shell />}>
           <Route index element={<AccountsPage />} />
+          <Route path="accounts/:uid" element={<RegisterPage />} />
           <Route path="about" element={<AboutPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>

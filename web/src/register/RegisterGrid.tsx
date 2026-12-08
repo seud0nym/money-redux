@@ -1,0 +1,269 @@
+import { createColumnHelper, tableFeatures, useTable } from '@tanstack/react-table'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { KeyboardEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+import { dateFormatter } from '../lib/date'
+import { formatMoney } from '../lib/money'
+import classes from './RegisterGrid.module.css'
+import type { RegisterRow } from './useRegister'
+
+export const ROW_HEIGHT = 32
+export const HEADER_HEIGHT = 36
+
+/** How close to a loaded edge, in rows, the grid reads the next page that way. */
+const EDGE = 20
+
+const features = tableFeatures({})
+const helper = createColumnHelper<typeof features, RegisterRow>()
+
+/** Column ids in display order, each with its grid track and whether it holds a number. */
+const LAYOUT = [
+  ['date', '7rem', false],
+  ['number', '5rem', false],
+  ['payee', 'minmax(8rem, 2fr)', false],
+  ['category', 'minmax(8rem, 2fr)', false],
+  ['memo', 'minmax(6rem, 1.5fr)', false],
+  ['cleared', '2.5rem', false],
+  ['amount', '8rem', true],
+  ['balance', '8rem', true],
+] as const
+const TEMPLATE = LAYOUT.map(([, track]) => track).join(' ')
+const NUMERIC = new Set<string>(LAYOUT.filter(([, , numeric]) => numeric).map(([id]) => id))
+
+export interface RegisterGridProps {
+  rows: RegisterRow[]
+  currency: string
+  locale?: string
+  /** Where the grid opens: the first row (a jump) or the last (the newest rows). */
+  landing: 'start' | 'end'
+  hasPrevious: boolean
+  hasNext: boolean
+  /** Whether a page is being read; the grid asks for no other until it ends. */
+  loading: boolean
+  loadPrevious: () => void
+  loadNext: () => void
+}
+
+/**
+ * The register as a virtualised grid: only the rows in view are in the page. It reads more rows as
+ * the view nears either loaded edge, and keeps the rows in view still when older rows are added
+ * above them. Mount a new grid (a new `key`) for each new read, so it lands afresh.
+ */
+export function RegisterGrid({
+  rows,
+  currency,
+  locale,
+  landing,
+  hasPrevious,
+  hasNext,
+  loading,
+  loadPrevious,
+  loadNext,
+}: RegisterGridProps) {
+  const { t } = useTranslation()
+  const idPrefix = useId()
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  const columns = useMemo(() => {
+    const date = dateFormatter(locale)
+    const money = (cents: number) => formatMoney(cents, currency, locale)
+    const separator = t('register.pathSeparator')
+    return helper.columns([
+      helper.accessor('postedOn', {
+        id: 'date',
+        header: () => t('register.column.date'),
+        cell: (c) => date(c.getValue() ?? ''),
+      }),
+      helper.accessor('number', { id: 'number', header: () => t('register.column.number') }),
+      helper.accessor('payeeName', { id: 'payee', header: () => t('register.column.payee') }),
+      helper.display({
+        id: 'category',
+        header: () => t('register.column.category'),
+        cell: ({ row: { original: r } }) => {
+          if (r.splitCount > 1) return t('register.split')
+          if (r.transfer) {
+            const key = r.amountCents < 0 ? 'register.transferTo' : 'register.transferFrom'
+            return t(key, { account: r.transfer.accountName })
+          }
+          return (r.categoryPath ?? []).join(separator)
+        },
+      }),
+      helper.accessor('memo', { id: 'memo', header: () => t('register.column.memo') }),
+      helper.display({
+        id: 'cleared',
+        header: () => t('register.column.clearedShort'),
+        cell: ({ row: { original: r } }) => {
+          const state = r.voided ? 'void' : r.clearedState
+          if (state !== 'void' && state !== 'cleared' && state !== 'reconciled') return null
+          return (
+            <span title={t(`register.state.${state}.name`)}>
+              {t(`register.state.${state}.mark`)}
+            </span>
+          )
+        },
+      }),
+      helper.accessor('amountCents', {
+        id: 'amount',
+        header: () => t('register.column.amount'),
+        cell: (c) => money(c.getValue()),
+      }),
+      helper.accessor('runningBalanceCents', {
+        id: 'balance',
+        header: () => t('register.column.balance'),
+        cell: (c) => money(c.getValue()),
+      }),
+    ])
+  }, [t, locale, currency])
+
+  const table = useTable({ features, columns, data: rows, getRowId: (r) => r.uid ?? '' })
+  const tableRows = table.getRowModel().rows
+  const count = tableRows.length
+
+  // The virtualizer returns fresh functions each render by design; this app does not use the React
+  // Compiler, so nothing memoises them.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    getItemKey: (index) => tableRows[index]?.id ?? index,
+    overscan: 10,
+    paddingStart: HEADER_HEIGHT,
+    scrollPaddingStart: HEADER_HEIGHT,
+    // Keeps the rows in view where they are when older rows are added above them.
+    anchorTo: 'end',
+    initialOffset: () =>
+      landing === 'end' ? Math.max(0, HEADER_HEIGHT + count * ROW_HEIGHT - viewHeight()) : 0,
+  })
+
+  function viewHeight() {
+    return scrollRef.current?.clientHeight ?? 0
+  }
+
+  // The active row, by id, so that rows added above it do not move it.
+  const [activeId, setActiveId] = useState<string | undefined>(() =>
+    landing === 'end' ? tableRows[count - 1]?.id : tableRows[0]?.id,
+  )
+  const activeIndex = useMemo(
+    () => (activeId === undefined ? -1 : tableRows.findIndex((r) => r.id === activeId)),
+    [tableRows, activeId],
+  )
+
+  // Land once, when the grid mounts.
+  const landed = useRef(false)
+  useLayoutEffect(() => {
+    if (landed.current) return
+    landed.current = true
+    if (count > 0) {
+      virtualizer.scrollToIndex(landing === 'end' ? count - 1 : 0, {
+        align: landing === 'end' ? 'end' : 'start',
+      })
+    }
+  }, [count, landing, virtualizer])
+
+  // Read on as the view nears a loaded edge, or while the rows (a filter's matches) are too few
+  // to reach one.
+  const items = virtualizer.getVirtualItems()
+  const first = items[0]?.index
+  const last = items[items.length - 1]?.index
+  useEffect(() => {
+    if (loading) return
+    if (hasPrevious && (first === undefined || first <= EDGE)) loadPrevious()
+    else if (hasNext && (last === undefined || last >= count - 1 - EDGE)) loadNext()
+  }, [first, last, count, loading, hasPrevious, hasNext, loadPrevious, loadNext])
+
+  function moveTo(index: number) {
+    if (count === 0) return
+    const target = Math.min(count - 1, Math.max(0, index))
+    setActiveId(tableRows[target].id)
+    virtualizer.scrollToIndex(target, { align: 'auto' })
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    const screen = Math.max(1, Math.floor((viewHeight() - HEADER_HEIGHT) / ROW_HEIGHT) - 1)
+    // With no active row in view (a filter hid it), keys start from the first row shown.
+    const from = activeIndex >= 0 ? activeIndex : (first ?? 0)
+    const moves: Record<string, number> = {
+      ArrowDown: from + 1,
+      ArrowUp: from - 1,
+      PageDown: from + screen,
+      PageUp: from - screen,
+      Home: 0,
+      End: count - 1,
+    }
+    if (!(e.key in moves)) return
+    e.preventDefault()
+    moveTo(moves[e.key])
+  }
+
+  const rowId = (id: string) => `${idPrefix}-row-${id}`
+  const headers = table.getHeaderGroups()[0]?.headers ?? []
+
+  return (
+    <div
+      ref={scrollRef}
+      className={classes.grid}
+      role="grid"
+      aria-label={t('register.grid')}
+      aria-rowcount={count + 1}
+      aria-activedescendant={activeIndex >= 0 ? rowId(tableRows[activeIndex].id) : undefined}
+      tabIndex={0}
+      onKeyDown={onKeyDown}
+    >
+      <div
+        role="row"
+        aria-rowindex={1}
+        className={classes.header}
+        style={{ gridTemplateColumns: TEMPLATE, height: HEADER_HEIGHT }}
+      >
+        {headers.map((h) => (
+          <div
+            key={h.id}
+            role="columnheader"
+            aria-label={t(`register.column.${h.column.id}`)}
+            className={NUMERIC.has(h.column.id) ? classes.numeric : undefined}
+          >
+            <table.FlexRender header={h} />
+          </div>
+        ))}
+      </div>
+      <div
+        role="rowgroup"
+        style={{ height: virtualizer.getTotalSize() - HEADER_HEIGHT, position: 'relative' }}
+      >
+        {items.map((item) => {
+          const row = tableRows[item.index]
+          const active = item.index === activeIndex
+          return (
+            <div
+              key={row.id}
+              id={rowId(row.id)}
+              role="row"
+              aria-rowindex={item.index + 2}
+              aria-selected={active}
+              data-voided={row.original.voided || undefined}
+              className={classes.row}
+              style={{
+                gridTemplateColumns: TEMPLATE,
+                height: ROW_HEIGHT,
+                transform: `translateY(${item.start - HEADER_HEIGHT}px)`,
+              }}
+              onClick={() => setActiveId(row.id)}
+            >
+              {row.getAllCells().map((cell) => (
+                <div
+                  key={cell.id}
+                  role="gridcell"
+                  className={NUMERIC.has(cell.column.id) ? classes.numeric : undefined}
+                >
+                  <table.FlexRender cell={cell} />
+                </div>
+              ))}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

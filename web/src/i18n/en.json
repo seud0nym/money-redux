@@ -44,5 +44,48 @@
     "ok": "Running",
     "failed": "Unreachable",
     "loading": "Checking"
+  },
+  "register": {
+    "title": "Register",
+    "grid": "Register",
+    "column": {
+      "date": "Date",
+      "number": "Number",
+      "payee": "Payee",
+      "category": "Category",
+      "memo": "Memo",
+      "cleared": "Cleared",
+      "clearedShort": "C",
+      "amount": "Amount",
+      "balance": "Balance"
+    },
+    "split": "Split",
+    "transferTo": "Transfer to {{account}}",
+    "transferFrom": "Transfer from {{account}}",
+    "pathSeparator": " : ",
+    "state": {
+      "cleared": {
+        "mark": "C",
+        "name": "Cleared"
+      },
+      "reconciled": {
+        "mark": "R",
+        "name": "Reconciled"
+      },
+      "void": {
+        "mark": "V",
+        "name": "Void"
+      }
+    },
+    "filter": "Filter",
+    "from": "From",
+    "to": "To",
+    "jumpTo": "Jump to date",
+    "jump": "Go",
+    "loading": "Loading the register",
+    "loadingMore": "Loading more rows",
+    "failed": "The register could not be loaded.",
+    "empty": "No transactions.",
+    "noMatches": "No transactions match the filter."
   }
 }

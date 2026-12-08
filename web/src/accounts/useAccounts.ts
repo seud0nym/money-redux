@@ -11,3 +11,14 @@ export function useAccounts() {
     },
   })
 }
+
+export function useAccount(uid: string) {
+  return useQuery({
+    queryKey: ['account', uid],
+    queryFn: async () => {
+      const { data, error } = await api.GET('/api/accounts/{uid}', { params: { path: { uid } } })
+      if (error || !data) throw new Error('account')
+      return data
+    },
+  })
+}

@@ -1,0 +1,64 @@
+.grid {
+  position: relative;
+  overflow: auto;
+  height: max(20rem, calc(100dvh - 15rem));
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  font-size: var(--mantine-font-size-sm);
+  outline: none;
+}
+
+.grid:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
+.header,
+.row {
+  display: grid;
+  align-items: center;
+  column-gap: var(--mantine-spacing-sm);
+  padding-inline: var(--mantine-spacing-sm);
+  min-width: 52rem;
+}
+
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-weight: 600;
+  background: var(--mantine-color-body);
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.row > div,
+.header > div {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.row[aria-selected='true'] {
+  background: var(--mantine-primary-color-light);
+}
+
+.row[data-voided] {
+  color: var(--mantine-color-dimmed);
+}
+
+.row[data-voided] .numeric {
+  text-decoration: line-through;
+}
+
+.numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
