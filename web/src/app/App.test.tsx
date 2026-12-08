@@ -11,10 +11,34 @@ import { App } from './App'
 
 vi.mock('../api/client', () => ({
   api: {
-    GET: vi.fn(async (path: string) => ({
-      data: path === '/api/accounts' ? { groups: [], accounts: [] } : { status: 'ok' },
-      error: undefined,
-    })),
+    GET: vi.fn(async (path: string) => {
+      let data: unknown = { status: 'ok' }
+      if (path === '/api/accounts') data = { groups: [], accounts: [] }
+      else if (path === '/api/accounts/{uid}')
+        data = {
+          uid: 'a-1',
+          name: 'Canary Cheque',
+          kind: 'bank',
+          currency: 'USD',
+          balanceCents: 0,
+          clearedBalanceCents: 0,
+          reconciledBalanceCents: 0,
+          closed: false,
+          favourite: false,
+        }
+      else if (path === '/api/accounts/{uid}/register')
+        data = {
+          accountUid: 'a-1',
+          currency: 'USD',
+          startBalanceCents: 0,
+          totalRows: 0,
+          firstIndex: 0,
+          rows: [],
+          prevCursor: null,
+          nextCursor: null,
+        }
+      return { data, error: undefined }
+    }),
   },
 }))
 
@@ -37,6 +61,11 @@ describe('app shell', () => {
     expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('link', { name: 'About' }))
     expect(screen.getByRole('heading', { name: 'About' })).toBeInTheDocument()
+  })
+
+  it('shows the register at an account route', async () => {
+    renderAt('/accounts/a-1')
+    expect(await screen.findByRole('grid', { name: 'Register' })).toBeInTheDocument()
   })
 
   it('shows the not-found page for an unknown route', () => {
