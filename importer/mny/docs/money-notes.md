@@ -40,8 +40,8 @@ using structure only (see `privacy-and-logging.md`).
 - **The salt as the file's identity.** Staging 8's `meta.source_identity` is the SHA-256 of the salt at 0x72, and a
   re-import is refused when it differs from the book's (design D15). **Verified on a real file (2026-12-08):** an
   extract, then a transaction added and two others marked cleared in Money, then another extract gave the same
-  `source_identity`, though the file's size and time changed. A new file made in Money gave a different one. A backup
-  restored in Money is **(unverified)**: it may get a new salt, and then a re-import is refused as `DIFFERENT_FILE`.
+  `source_identity`, though the file's size and time changed. A backup restored in Money also kept it. A new file made
+  in Money gave a different one.
 - Institutions and account details, found by structure and checked on the synthetic sample (2026-12-07) against its
   Account Balances report (`sample-account_balances.csv`, columns Bank Name and Limit):
   - `FI` is the institution list: `hfi` the id, `szFull` the name (also `fHidden`, `mComment`, `haddr` into `ADDR`,

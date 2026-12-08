@@ -1195,9 +1195,8 @@ How it is done (`server/.../imports/Reimport`, issue #27):
 - The identity guards against importing the wrong Money file by mistake; it is not proof of origin. A staging file
   is trusted as the importer's own output from a file the user chose (four salt bytes can also repeat between
   files).
-- Money keeps the salt at 0x72 when it edits and saves a file (verified on a real file,
-  `importer/mny/docs/money-notes.md`). Whether a backup restored in Money keeps it is not verified; if it does not,
-  a re-import from the restored file is refused as `DIFFERENT_FILE`.
+- Money keeps the salt at 0x72 when it edits and saves a file, and when it restores a backup (verified on a real
+  file, `importer/mny/docs/money-notes.md`); a new file gets a different one.
 - `counts_json`: `{"replaced_app_edits": n, "tables": {"<table>": {"inserted", "updated", "deleted", "hidden",
   "replaced_app_edits"}}, "money": {<the first import's counts for this file>}}`.
 - Afterwards every imported row is compared with the copy again and the `v_chk_*` views are run; any difference
