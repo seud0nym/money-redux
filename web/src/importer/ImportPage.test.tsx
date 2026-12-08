@@ -59,8 +59,9 @@ describe('ImportPage', () => {
     vi.stubGlobal('fetch', fetchMock)
     renderPage()
     const user = userEvent.setup()
+    await screen.findByText('Money file')
     await user.upload(
-      await screen.findByLabelText('Money file'),
+      document.querySelector('input[type="file"]') as HTMLInputElement,
       new File(['x'], 'canary.mny', { type: 'application/octet-stream' }),
     )
     await user.type(screen.getByLabelText(/Password/), 'canary-password')

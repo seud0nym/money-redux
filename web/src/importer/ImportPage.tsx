@@ -21,19 +21,20 @@ import { type ImportStatus, useImportInfo, useStartImport } from './useImport'
 function Result({ result }: { result: NonNullable<ImportStatus['result']> }) {
   const { t, i18n } = useTranslation()
   const number = new Intl.NumberFormat(i18n.language)
-  const counts = Object.entries(result.counts).filter(([, n]) => n > 0)
-  const synced = Object.entries(result.synced).filter(([, a]) =>
+  const counts = Object.entries(result.counts ?? {}).filter(([, n]) => n > 0)
+  const synced = Object.entries(result.synced ?? {}).filter(([, a]) =>
     Object.values(a).some((n) => n > 0),
   )
   return (
     <Stack gap="sm">
-      <Alert color="green" title={t(result.reimport ? 'import.done.reimport' : 'import.done.first')}>
+      <Alert
+        color="green"
+        title={t(result.reimport ? 'import.done.reimport' : 'import.done.first')}
+      >
         {t(result.checksPassed ? 'import.checks.passed' : 'import.checks.failed')}
       </Alert>
       {result.reimport && (
-        <Text>
-          {t('import.replacedAppEdits', { count: result.replacedAppEdits })}
-        </Text>
+        <Text>{t('import.replacedAppEdits', { count: result.replacedAppEdits })}</Text>
       )}
       {result.identityAdopted && <Text>{t('import.identityAdopted')}</Text>}
       <Title order={2} size="h4">
@@ -89,7 +90,9 @@ export function ImportPage() {
   if (info.isError) {
     return <Alert color="red">{t('import.failed')}</Alert>
   }
-  const { marker, status } = info.data
+  // The generated types mark every object property optional; the server always sends these.
+  const marker = info.data.marker ?? { accountName: '', accountNumber: '' }
+  const status: ImportStatus = info.data.status ?? { state: 'IDLE' }
   const running = status.state === 'RUNNING' || start.isPending
 
   return (
@@ -107,7 +110,7 @@ export function ImportPage() {
         <Group gap="xs">
           <Text>{t('import.marker.number')}</Text>
           <Code data-testid="marker-number">{marker.accountNumber}</Code>
-          <CopyButton value={marker.accountNumber}>
+          <CopyButton value={marker.accountNumber ?? ''}>
             {({ copied, copy }) => (
               <Button size="compact-sm" variant="default" onClick={copy}>
                 {t(copied ? 'import.marker.copied' : 'import.marker.copy')}
@@ -167,7 +170,7 @@ export function ImportPage() {
           {t(`import.reason.${status.reason}`, {
             defaultValue: t('import.reason.OTHER', { code: status.reason }),
           })}
-          {status.mnyId != null && ` ${t('import.mnyId', { id: status.mnyId })}`}
+          {status.mnyId != null && <Text>{t('import.mnyId', { id: status.mnyId })}</Text>}
           <Text>{t('import.unchanged')}</Text>
         </Alert>
       )}
