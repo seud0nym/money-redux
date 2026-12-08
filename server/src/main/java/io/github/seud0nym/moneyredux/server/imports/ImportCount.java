@@ -79,6 +79,11 @@ public enum ImportCount {
   SCHEDULE_TRANSFER_SPLIT_SYNTHESISED,
   /** A loan payment schedule whose principal and interest are worked out for each payment. */
   SCHEDULE_LOAN_PAYMENT,
+  /**
+   * A schedule staged as active whose next date is past its end date, or whose occurrences are all
+   * done: it has ended, so it has no next bill to check.
+   */
+  SCHEDULE_ENDED,
   /** The live budget's mode, frequency, end date and raw codes: not stored. */
   BUDGET_SETTINGS_DROPPED,
   /** A budget left over from switching between Essential and Advanced: dropped. */

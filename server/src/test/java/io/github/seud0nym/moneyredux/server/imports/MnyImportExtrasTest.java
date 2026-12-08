@@ -426,6 +426,13 @@ class MnyImportExtrasTest {
     assertEquals(ImportException.Reason.BOOK_NOT_EMPTY, e.reason());
   }
 
+  @Test
+  void bookWhoseBaseCurrencyHasNoCentsIsRefused() {
+    // Staging holds amounts in hundredths; a yen book would store them 100 times too large.
+    bk.dsl().update(BOOK).set(BOOK.BASE_CURRENCY_CODE, "JPY").execute();
+    assertStops(ImportException.Reason.BASE_CURRENCY_NOT_CENTS, withBuy());
+  }
+
   // ---- loans and schedules ----
 
   /**
@@ -606,11 +613,21 @@ class MnyImportExtrasTest {
   }
 
   @Test
-  void activeScheduleWithNoNextBillInTheAppStops() {
-    // Ended before its next date: the bills page would show nothing, staging shows a bill.
-    assertStops(
-        ImportException.Reason.SCHEDULE_MISMATCH,
-        withLoan().set("schedule", 601, "end_on", "2024-02-01"));
+  void activeScheduleWithAllItsOccurrencesDoneIsCountedAsEnded() {
+    ImportResult r =
+        run(
+            withLoan()
+                .set("schedule", 601, "max_occurrences", 3L)
+                .set("schedule", 601, "occurrences_done", 3L));
+    assertEquals(1L, r.count(ImportCount.SCHEDULE_ENDED));
+  }
+
+  @Test
+  void activeScheduleWhoseNextDateIsPastItsEndIsCountedAsEnded() {
+    // Staging keeps it active until its end date has passed; the app already shows no bill.
+    ImportResult r = run(withLoan().set("schedule", 601, "end_on", "2024-02-01"));
+    assertEquals(1L, r.count(ImportCount.SCHEDULE_ENDED));
+    assertEquals(1, bk.dsl().fetchCount(SCHEDULE));
   }
 
   // ---- budget and savings goals ----
@@ -692,6 +709,13 @@ class MnyImportExtrasTest {
     assertEquals(1L, r.count(ImportCount.BUDGET_LINE_LINK_DROPPED));
     assertEquals(1L, r.count(ImportCount.SAVINGS_GOAL_NAME_STAND_IN));
     assertEquals(1L, r.count(ImportCount.SAVINGS_GOAL_TARGET_DROPPED));
+  }
+
+  @Test
+  void liveLineInALeftoverBudgetsGroupStops() {
+    assertStops(
+        ImportException.Reason.BUDGET_LINE_GROUP_MISSING,
+        withBudget().set("budget_item", 721, "group_id", 712L));
   }
 
   @Test

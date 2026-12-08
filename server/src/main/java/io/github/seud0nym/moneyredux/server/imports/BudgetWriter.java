@@ -125,6 +125,10 @@ final class BudgetWriter {
       if (item.linkedItemId() != null) {
         c.add(ImportCount.BUDGET_LINE_LINK_DROPPED);
       }
+      Long group = item.groupId() == null ? null : groups.get(item.groupId());
+      if (item.groupId() != null && group == null) {
+        throw Ctx.stop(Reason.BUDGET_LINE_GROUP_MISSING, item.id());
+      }
       List<BudgetMonth> own = byItem.getOrDefault(item.id(), List.of());
       if (item.monthlyCents() != null && !item.monthlyCents().equals(monthlyCents(item, own))) {
         wrongMonthly++;
@@ -134,7 +138,7 @@ final class BudgetWriter {
           c.db
               .insertInto(BUDGET_LINE)
               .set(BUDGET_LINE.UID, Uid.next())
-              .set(BUDGET_LINE.GROUP_ID, item.groupId() == null ? null : groups.get(item.groupId()))
+              .set(BUDGET_LINE.GROUP_ID, group)
               .set(BUDGET_LINE.CATEGORY_ID, category)
               .set(BUDGET_LINE.NAME, name)
               .set(BUDGET_LINE.AMOUNT_CENTS, item.amountCents())

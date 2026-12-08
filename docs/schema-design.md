@@ -1207,7 +1207,8 @@ Staging version 7. The importer creates one `import_run`, maps each staging row 
 classifications on transactions) is `server/.../imports/MnyImport`; its counts are the `ImportCount` constants and its
 stops the `ImportException.Reason` constants. It refuses a book that already has a Money import (re-import is #27), and one that already has a ledger
 (accounts, categories, payees, institutions, classifications or transactions): it makes the whole ledger, so it runs
-before any starter categories are seeded (section 7).
+before any starter categories are seeded (section 7). Staging holds every amount in hundredths, so it also refuses a
+book whose base currency has other than two decimal places.
 
 ### 6.1 Entity by entity
 
@@ -1241,7 +1242,7 @@ before any starter categories are seeded (section 7).
 | `schedule_split` | `schedule_split` | |
 | `budget` (live row) | `book.budget_start_month` from `starts_on` | `mode`, `frequency`, `ends_on` and `src_*` dropped and counted. Leftover (not live) budgets, with their groups and items, are counted and dropped: they hold nothing a user sees |
 | `budget_group` | `budget_group` | live budget's groups only; `other` kind: stop and report |
-| `budget_item` | `budget_line` | live budget's items only; `monthly_cents` not stored: used as a check against the computed figure; `linked_item_id`, `src_*` dropped and counted. No category and no name: the stand-in name `#` and the Money id, counted. Not custom with a null `amount_cents`, `frequency` or `interval_count`: stop and report counts. A `starts_on` that is not a real date (staging checks only its shape): stop and report counts |
+| `budget_item` | `budget_line` | live budget's items only; a group that is not one of the live budget's: stop; `monthly_cents` not stored: used as a check against the computed figure; `linked_item_id`, `src_*` dropped and counted. No category and no name: the stand-in name `#` and the Money id, counted. Not custom with a null `amount_cents`, `frequency` or `interval_count`: stop and report counts. A `starts_on` that is not a real date (staging checks only its shape): stop and report counts |
 | `budget_item_month` | `budget_line_month` | |
 | `savings_goal` | `savings_goal` | null `name` gets the stand-in `#` and the Money id, counted; null `amount_cents` maps to null `target_cents` (Money allows a goal with no amount), and so does an amount of 0 or less, counted. A `target_on` that is not a real date: stop and report counts |
 | `loyalty_program` | `loyalty_program` | `memo` → `notes`, `url` → `website`, `is_closed` as is. `unit` from `src_unit`: unknown code → `other`, counted. `expiry_months` = `src_period_expire` rounded half-up when it is a whole number of months, else null and counted (unit of the REAL unverified); 0, or a value that rounds to 0, → null (no expiry), counted. Two programs whose names are equal ignoring case: stop and report counts (`name` is unique) |
@@ -1264,7 +1265,9 @@ The investments, loans, schedules and budget add, in the same transaction: each 
 each positive holding at its security's latest price, plus the balances of the non-investment accounts linked to it
 in either direction; no value when a held security has no price), against `v_account_value`
 (`ACCOUNT_VALUE_MISMATCH`); each active schedule's next bill, from the app's occurrence rules and the booked balances
-(which give a loan payment's split), against the staged `next_due_on`, amount and lines (`SCHEDULE_MISMATCH`); each
+(which give a loan payment's split), against the staged `next_due_on`, amount and lines (`SCHEDULE_MISMATCH`). A
+schedule staged as active whose next date is past its end date, or whose occurrences are all done, has ended in the
+app and has no next bill: counted, not checked (staging marks it ended only once its end date has passed). Each
 budget line's monthly figure against the staged `monthly_cents` (`BUDGET_MONTHLY_MISMATCH`).
 
 ### 6.3 What staging does not carry (and what is lost)

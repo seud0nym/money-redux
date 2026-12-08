@@ -338,6 +338,11 @@ final class PlanWriter {
       Iterator<LocalDate> dates = Occurrences.ruleDates(l.plan());
       LocalDate next = dates.hasNext() ? dates.next() : null;
       Occurrences.Occurrence o = next == null ? null : Occurrences.entry(l.plan(), next, booked);
+      if (o == null && ended(sc)) {
+        // Staging marks a schedule ended only once its end date is past; the app ends it sooner.
+        c.add(ImportCount.SCHEDULE_ENDED);
+        continue;
+      }
       boolean ok =
           o != null
               && o.dueOn().toString().equals(sc.nextDueOn())
@@ -356,5 +361,13 @@ final class PlanWriter {
     if (wrong > 0) {
       throw c.checkFailed("schedule", wrong, first, Reason.SCHEDULE_MISMATCH);
     }
+  }
+
+  /** Its next date is past its end date, or all its occurrences are done. */
+  private static boolean ended(Schedule sc) {
+    return (sc.endOn() != null
+            && sc.nextDueOn() != null
+            && sc.nextDueOn().compareTo(sc.endOn()) > 0)
+        || (sc.maxOccurrences() != null && sc.occurrencesDone() >= sc.maxOccurrences());
   }
 }

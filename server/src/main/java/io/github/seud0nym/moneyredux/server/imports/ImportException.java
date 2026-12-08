@@ -24,6 +24,8 @@ public final class ImportException extends RuntimeException implements FailureWr
      * transactions, securities, schedules, budget lines or savings goals.
      */
     BOOK_NOT_EMPTY,
+    /** The book's base currency does not have two decimal places, as staging's amounts do. */
+    BASE_CURRENCY_NOT_CENTS,
     /** A payee with a parent (Money's name variation) that is not hidden. */
     PAYEE_ALIAS_NOT_HIDDEN,
     /** A name variation of a name variation. */
@@ -92,6 +94,8 @@ public final class ImportException extends RuntimeException implements FailureWr
     BUDGET_LINE_INCOMPLETE,
     /** A budget, budget line or savings goal date that is not a real date. */
     BUDGET_DATE_INVALID,
+    /** A live budget line whose group is not one of the live budget's groups. */
+    BUDGET_LINE_GROUP_MISSING,
     /** After the import, a budget line's monthly figure differs from staging's. */
     BUDGET_MONTHLY_MISMATCH,
     /** A write to the book failed. */

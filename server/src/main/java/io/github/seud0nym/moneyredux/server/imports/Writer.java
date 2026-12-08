@@ -6,6 +6,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_LINE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION_VALUE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.IMPORT_RUN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.INSTITUTION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
@@ -107,6 +108,15 @@ final class Writer {
         || db.fetchExists(BUDGET_LINE)
         || db.fetchExists(SAVINGS_GOAL)) {
       throw new ImportException(Reason.BOOK_NOT_EMPTY);
+    }
+    // Staging holds every amount in hundredths; the app stores the base currency's minor units.
+    if (db.select(CURRENCY.MINOR_UNITS)
+                .from(CURRENCY)
+                .where(CURRENCY.CODE.eq(base))
+                .fetchOne(CURRENCY.MINOR_UNITS)
+            instanceof Long units
+        && units != 2) {
+      throw new ImportException(Reason.BASE_CURRENCY_NOT_CENTS);
     }
     long startedAt = System.currentTimeMillis();
     runId =
