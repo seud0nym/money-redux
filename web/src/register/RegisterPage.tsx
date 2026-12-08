@@ -46,8 +46,11 @@ export function RegisterPage() {
 
   const accountList = useMemo(() => accounts.data?.accounts ?? [], [accounts.data])
   const currency = account.data?.currency
+  // The entry row waits for the account list too: a transfer's label and other currency come
+  // from it, and an editor's draft is made once.
+  const accountsSettled = accounts.isSuccess || accounts.isError
   const ctx = useMemo<EntryContext | undefined>(() => {
-    if (!currency) return undefined
+    if (!currency || !accountsSettled) return undefined
     const names = new Map(accountList.map((a) => [a.uid, a]))
     return {
       accountUid: uid,
@@ -58,7 +61,7 @@ export function RegisterPage() {
         t('register.entry.transferOption', { account: names.get(other)?.name ?? '' }),
       pathSeparator: t('register.pathSeparator'),
     }
-  }, [uid, currency, locale, accountList, t])
+  }, [uid, currency, accountsSettled, locale, accountList, t])
 
   /** Back to a new entry, with focus back in the grid when an edit ends. */
   function endEdit() {

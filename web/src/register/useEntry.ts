@@ -78,6 +78,8 @@ export interface Save {
   input: TxnInput
   /** A name typed that matches no payee: created first, and the transaction refers to it. */
   newPayeeName?: string
+  /** Told of the payee created, so that a retry after a refused save refers to it. */
+  onPayeeCreated?: (payee: PayeeItem) => void
 }
 
 /**
@@ -94,12 +96,13 @@ function refresh(client: QueryClient) {
 export function useSaveTxn(accountUid: string) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async ({ uid, input, newPayeeName }: Save): Promise<TxnDetail> => {
+    mutationFn: async ({ uid, input, newPayeeName, onPayeeCreated }: Save): Promise<TxnDetail> => {
       let payeeUid = input.payeeUid
       if (newPayeeName) {
         const { data, error } = await api.POST('/api/payees', { body: { name: newPayeeName } })
         if (error || !data?.uid) throw apiError(error)
         payeeUid = data.uid
+        onPayeeCreated?.(data)
         void client.invalidateQueries({ queryKey: ['payees'] })
       }
       const body = { ...input, payeeUid }

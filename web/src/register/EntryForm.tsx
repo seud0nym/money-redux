@@ -46,8 +46,10 @@ export function EntryForm({
   const [splitOpen, setSplitOpen] = useState(false)
   const save = useSaveTxn(ctx.accountUid)
   const dateRef = useRef<HTMLInputElement>(null)
-  // The latest draft, for a payee's last transaction that arrives after more typing.
+  // Counts payee picks and changes, so that a payee's last transaction that arrives after
+  // another pick or a different name is dropped.
   const pending = useRef(0)
+  const pickedName = useRef(initial.payeeUid ? initial.payeeName : undefined)
 
   useEffect(() => {
     if (autoFocus) dateRef.current?.focus()
@@ -62,6 +64,7 @@ export function EntryForm({
   }
 
   function pickPayee(p: PayeeItem) {
+    pickedName.current = p.name ?? ''
     setDraft((d) => ({ ...d, payeeUid: p.uid, payeeName: p.name ?? '', payeeText: p.name ?? '' }))
     if (!p.uid || !canFill(draft)) return
     const ticket = ++pending.current
@@ -76,6 +79,23 @@ export function EntryForm({
     )
   }
 
+  /** Typing away from the payee picked forgets it, and any fill from it still on its way. */
+  function changePayee(payeeText: string) {
+    if (pickedName.current !== undefined && payeeText !== pickedName.current) {
+      pickedName.current = undefined
+      pending.current += 1
+      setDraft((d) => ({ ...d, payeeText, payeeUid: undefined, payeeName: undefined }))
+    } else {
+      setDraft((d) => ({ ...d, payeeText }))
+    }
+  }
+
+  /** A payee created by a save is kept, so a save retried after an error does not make another. */
+  function payeeCreated(p: PayeeItem) {
+    pickedName.current = p.name ?? ''
+    setDraft((d) => ({ ...d, payeeUid: p.uid, payeeName: p.name ?? '', payeeText: p.name ?? '' }))
+  }
+
   function submit(e: FormEvent) {
     e.preventDefault()
     if (save.isPending) return
@@ -87,10 +107,13 @@ export function EntryForm({
       return
     }
     setError(undefined)
-    save.mutate(request, {
-      onSuccess: (saved) => onSaved(saved, draft),
-      onError: setError,
-    })
+    save.mutate(
+      { ...request, onPayeeCreated: payeeCreated },
+      {
+        onSuccess: (saved) => onSaved(saved, draft),
+        onError: setError,
+      },
+    )
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLFormElement>) {
@@ -133,7 +156,7 @@ export function EntryForm({
               label={t('register.entry.payee')}
               text={draft.payeeText}
               pickedName={draft.payeeUid ? draft.payeeName : undefined}
-              onText={(payeeText) => setDraft((d) => ({ ...d, payeeText }))}
+              onText={changePayee}
               onPick={pickPayee}
             />
             {split ? (
