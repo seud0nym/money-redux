@@ -670,6 +670,8 @@ final class Reimport {
     for (Spec s : SPECS) {
       clear(s, plans.get(s));
     }
+    // Before any link is written: a link is unique, so an app side must not still hold one.
+    removeAppTransferSides();
     // Rows gone from Money that nothing uses go first, so they are not in the way of the writes
     // (a category moved deeper still holding a child Money deleted).
     for (int i = SPECS.size() - 1; i >= 0; i--) {
@@ -682,7 +684,6 @@ final class Reimport {
     for (Spec s : SPECS) {
       writeLate(s, plans.get(s));
     }
-    removeAppTransferSides();
     for (int i = SPECS.size() - 1; i >= 0; i--) {
       Spec s = SPECS.get(i);
       remove(s, plans.get(s));
@@ -860,6 +861,30 @@ final class Reimport {
 
   /** Inserts and updates, in the fresh book's order (a parent before its children). */
   private void write(Spec s, Plan p) {
+    writeRows(s, p);
+    if (s.table.equals(CATEGORY)) {
+      restoreExpenseTypes(s);
+    }
+  }
+
+  /**
+   * A category whose kind changes clears its subcategories' expense types (the schema's cascade),
+   * an app setting. A subcategory Money then moves under an expense category gets its own back.
+   */
+  private void restoreExpenseTypes(Spec s) {
+    for (Row r : real.owned(s).values()) {
+      String type = r.rec().get(CATEGORY.EXPENSE_TYPE);
+      Row f = fresh.owned(s).get(r.key());
+      if (type != null && f != null && "expense".equals(f.rec().get(CATEGORY.KIND))) {
+        db.update(CATEGORY)
+            .set(CATEGORY.EXPENSE_TYPE, type)
+            .where(CATEGORY.ID.eq(r.rec().get(CATEGORY.ID)).and(CATEGORY.EXPENSE_TYPE.isNull()))
+            .execute();
+      }
+    }
+  }
+
+  private void writeRows(Spec s, Plan p) {
     for (Row f : fresh.owned(s).values()) {
       if (p.inserts.contains(f.key())) {
         insert(s, f);
@@ -964,9 +989,11 @@ final class Reimport {
 
   /**
    * The other side of a transfer the app made from an imported line (a one-line transaction the app
-   * adds in the other account). Money's line wins, so where it no longer points back, that side
-   * goes with the edit that made it, as when the app removes a transfer. An app transaction of more
-   * lines cannot be undone that way, so the re-import stops.
+   * adds in the other account). Money's line wins, so where it no longer points back (its link is
+   * cleared by now, as Money never links to an app row), that side goes with the edit that made it,
+   * as when the app removes a transfer: counted as a deleted transaction, the edit itself on the
+   * line's update. An app transaction of more lines cannot be undone that way, so the re-import
+   * stops.
    */
   private void removeAppTransferSides() {
     var s = TXN_SPLIT.as("s");
@@ -990,6 +1017,7 @@ final class Reimport {
         stopForAppRow(txns, line == null ? null : line.rec().get(TXN.MNY_ID));
       }
       db.deleteFrom(TXN).where(TXN.ID.eq(appTxn)).execute();
+      add(txns, SyncAction.DELETED);
     }
   }
 

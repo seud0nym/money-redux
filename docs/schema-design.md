@@ -1182,14 +1182,19 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   subcategories with it (the schema's cascade), so one with a subcategory made in the app stops the re-import
   (`APP_ROW_CONFLICT`, with the category's Money id). A transfer the app made from an imported line added a
   one-line transaction in the other account; when Money's line no longer points to it, that transaction goes with
-  the edit, as when the app removes a transfer (the line's update counts the replaced edit). If that transaction
-  has more lines, the re-import stops (`APP_ROW_CONFLICT`).
+  the edit, as when the app removes a transfer, before any link is written (counted as a deleted transaction; the
+  line's update counts the replaced edit). If that transaction has more lines, the re-import stops
+  (`APP_ROW_CONFLICT`). An expense type the schema's cascade clears from an imported subcategory (its parent became
+  income) comes back when Money moves it under an expense category.
 - A book whose first import recorded no identity (one imported before `book.mny_identity` existed) cannot be
   re-imported (`BOOK_IDENTITY_MISSING`).
 - Order: rows gone from Money that nothing uses are deleted before any write (a category moved deeper must not
   still hold a subcategory Money deleted); rows are written in the fresh copy's order, shallower categories first;
   unique values (names, an investment activity's cash leg) are given up before they move. A row already hidden by an earlier re-import, whose name nothing needs, is left as it is. The
   budget's start month (`book.budget_start_month`) is Money's and is set and checked with the rows.
+- The identity guards against importing the wrong Money file by mistake; it is not proof of origin. A staging file
+  is trusted as the importer's own output from a file the user chose (four salt bytes can also repeat between
+  files).
 - The file's identity assumes Money keeps the salt at 0x72 when it saves a file. That is not yet verified
   (`importer/mny/docs/money-notes.md`); if it is wrong, every re-import is refused as `DIFFERENT_FILE`.
 - `counts_json`: `{"replaced_app_edits": n, "tables": {"<table>": {"inserted", "updated", "deleted", "hidden",

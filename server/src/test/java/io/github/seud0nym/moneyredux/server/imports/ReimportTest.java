@@ -860,8 +860,55 @@ class ReimportTest {
     assertNull(line.getTransferSplitId());
     assertEquals(id(CATEGORY, 301), line.getCategoryId());
     assertEquals(1L, r.synced("txn_split", SyncAction.UPDATED));
+    assertEquals(1L, r.synced("txn", SyncAction.DELETED), "the other side, counted as deleted");
     assertEquals(1L, r.synced(SyncAction.REPLACED_APP_EDITS), "one edit, counted once");
     assertEquals(savings, balance(104));
+  }
+
+  @Test
+  void aTransferTheAppMadeThatMoneyGivesAnotherPartnerIsRelinked() {
+    run(money());
+    long other = appTransferFrom1006(1);
+    ImportResult r =
+        run(
+            money()
+                .exec("delete from txn_split where txn_id = 1006")
+                .txn(1012, 104, "2024-02-03", 100)
+                .transfer(1006, 1012));
+    assertEquals(0, bk.dsl().fetchCount(TXN, TXN.ID.eq(other)), "the app's other side goes");
+    Long linked =
+        bk.dsl()
+            .select(TXN_SPLIT.TRANSFER_SPLIT_ID)
+            .from(TXN_SPLIT)
+            .where(TXN_SPLIT.TXN_ID.eq(id(TXN, 1006)))
+            .fetchOne(TXN_SPLIT.TRANSFER_SPLIT_ID);
+    assertEquals(
+        id(TXN, 1012),
+        bk.dsl()
+            .select(TXN_SPLIT.TXN_ID)
+            .from(TXN_SPLIT)
+            .where(TXN_SPLIT.ID.eq(linked))
+            .fetchOne(TXN_SPLIT.TXN_ID),
+        "Money's partner");
+    assertEquals(1L, r.synced("txn", SyncAction.INSERTED));
+  }
+
+  @Test
+  void anExpenseTypeTheCategoryCascadeClearsComesBackWhenMoneyMovesTheSubcategory() {
+    run(money().category(307, 305L, "CANARY_MID", "expense"));
+    bk.dsl()
+        .update(CATEGORY)
+        .set(CATEGORY.EXPENSE_TYPE, "necessary")
+        .where(CATEGORY.MNY_ID.eq(307L))
+        .execute();
+    // 305 becomes income; its subcategory moves under the expense category 301.
+    run(
+        money()
+            .set("category", 305, "kind", "income")
+            .category(307, 301L, "CANARY_MID", "expense"));
+    var mid = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(307L)).fetchOne();
+    assertEquals(id(CATEGORY, 301), mid.getParentId());
+    assertEquals("necessary", mid.getExpenseType());
   }
 
   @Test
