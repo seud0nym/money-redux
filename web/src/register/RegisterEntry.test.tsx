@@ -495,6 +495,42 @@ describe('review fixes', () => {
     expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[1]).payeeUid).toBe('p-new')
   })
 
+  it('a payee typed while a new one is being created is kept, not replaced', async () => {
+    const user = userEvent.setup()
+    let created: (a: Answer) => void = () => {}
+    let refuse = true
+    handler = (c) => {
+      if (c.method === 'POST' && c.path === '/api/payees') {
+        return new Promise<Answer>((resolve) => {
+          created = resolve
+        })
+      }
+      if (c.method === 'POST' && c.path === '/api/accounts/{uid}/transactions' && refuse) {
+        refuse = false
+        return { error: { code: 'TRANSFER_AMOUNT', params: {} } }
+      }
+      return undefined
+    }
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    const payee = within(form).getByLabelText('Payee', { selector: 'input' })
+    await user.type(payee, 'Canary Typo')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '5{Enter}')
+    await waitFor(() => expect(sent('POST', '/api/payees')).toHaveLength(1))
+    await user.clear(payee)
+    await user.type(payee, 'Canary Fixed')
+    created({ data: { uid: 'p-typo', name: 'Canary Typo', hidden: false } })
+    expect(await within(form).findByText(/other account's currency/)).toBeInTheDocument()
+    expect(payee).toHaveValue('Canary Fixed')
+
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('POST', '/api/payees')).toHaveLength(2))
+    expect(sent('POST', '/api/payees')[1].init.body).toEqual({ name: 'Canary Fixed' })
+  })
+
   it('an edit waits for the account list, so a transfer keeps its other amount', async () => {
     const user = userEvent.setup()
     let release: () => void = () => {}

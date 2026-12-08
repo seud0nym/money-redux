@@ -49,6 +49,11 @@ export function EntryForm({
   // Counts payee picks and changes, so that a payee's last transaction that arrives after
   // another pick or a different name is dropped.
   const pending = useRef(0)
+  // The draft as last rendered, for answers that arrive after more typing.
+  const latest = useRef(draft)
+  useEffect(() => {
+    latest.current = draft
+  }, [draft])
   const pickedName = useRef(initial.payeeUid ? initial.payeeName : undefined)
 
   useEffect(() => {
@@ -90,10 +95,15 @@ export function EntryForm({
     }
   }
 
-  /** A payee created by a save is kept, so a save retried after an error does not make another. */
+  /**
+   * A payee created by a save is kept, so a save retried after an error does not make another; but
+   * only while the payee field still reads the name sent, so that a correction typed meanwhile wins.
+   */
   function payeeCreated(p: PayeeItem) {
+    const d = latest.current
+    if (d.payeeUid || d.payeeText.trim() !== (p.name ?? '')) return
     pickedName.current = p.name ?? ''
-    setDraft((d) => ({ ...d, payeeUid: p.uid, payeeName: p.name ?? '', payeeText: p.name ?? '' }))
+    setDraft((x) => ({ ...x, payeeUid: p.uid, payeeName: p.name ?? '', payeeText: p.name ?? '' }))
   }
 
   function submit(e: FormEvent) {
