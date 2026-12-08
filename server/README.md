@@ -176,14 +176,18 @@ one transaction, by table and Money id. The result also holds, per table, the ro
 hidden, and the app edits replaced (`SyncAction`); `import_run.counts_json` stores them. A staging file from another
 Money file is refused (`DIFFERENT_FILE`). A re-import needs the identity the first import recorded: a book whose
 first import recorded none (`book.mny_identity` null, as for a book imported before it existed) is refused
-(`BOOK_IDENTITY_MISSING`), even with its own Money file. A change in Money that would change a row made in the app
+(`BOOK_IDENTITY_MISSING`), even with its own Money file, unless the caller passes `ownFileConfirmed` (the user
+confirms the staging file is from the book's own Money file): the identity is then recorded in the re-import's
+transaction, and the result's `identityAdopted` and `counts_json`'s `identity_adopted` say so. A book that has an
+identity never takes another. A change in Money that would change a row made in the app
 stops the re-import (`APP_ROW_CONFLICT`). The copy is held in memory only (SQLite temporary storage too), never in a file.
 
 - The staging file is opened read-only (`ReadOnlyFile`) and never written. Its rows are read with a few fixed
   plain-SQL queries: the staging schema has no generated jOOQ classes.
 - `accountGroups` is the kind-to-group map `Seed.accountGroups` returned when the book was made.
 - Logs: `import.started`, one `import.counted` per count, on a re-import one `import.synced` per table and action
-  that is not zero, `import.done`; on failure `import.failed` with the reason
+  that is not zero and `import.identity_adopted` when the identity was adopted (never the identity itself),
+  `import.done`; on failure `import.failed` with the reason
   and, where one row is at fault, its Money id; a failed check also logs `import.check_failed` with the check's name
   and a count. Never a name, memo, amount, date or path.
 - Tests build synthetic staging files from the importer's `/schema/*.sql` (a test-scoped dependency) and stage the

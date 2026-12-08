@@ -30,6 +30,8 @@ public enum Code implements LogCode {
   IMPORT_CHECK_FAILED(
       "import.check_failed", Level.ERROR, EnumSet.of(COUNT), EnumSet.of(CHECK, MNY_ID)),
   IMPORT_SYNCED("import.synced", Level.INFO, EnumSet.of(TABLE, SYNC_ACTION, COUNT)),
+  /** A book with no Money file identity took the re-imported file's (issue #109). */
+  IMPORT_IDENTITY_ADOPTED("import.identity_adopted", Level.INFO, EnumSet.noneOf(Field.class)),
   IMPORT_DONE("import.done", Level.INFO, EnumSet.of(IMPORT_RUN, MS)),
   IMPORT_FAILED(
       "import.failed",
