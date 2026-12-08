@@ -13,12 +13,13 @@ import java.util.Set;
  * in one account. Everything is exact (BigInteger) until the single half-up rounding of each
  * figure; nothing here multiplies scaled values in SQL (docs/schema-design.md, section 1,
  * Arithmetic). A figure that does not fit in a long is null (unknown), so one extreme holding
- * cannot stop the others from being listed.
+ * cannot stop the others from being listed. The Money import's checks use the same activity sets
+ * and market value.
  */
-final class Holdings {
+public final class Holdings {
 
   /** Activities that raise the net quantity (adds, and the closing side of a short). */
-  static final Set<String> ADDS =
+  public static final Set<String> ADDS =
       Set.of(
           "buy",
           "reinvest_dividend",
@@ -32,7 +33,7 @@ final class Holdings {
           "transfer_out_short");
 
   /** Activities that lower the net quantity (removes, and the opening side of a short). */
-  static final Set<String> REMOVES =
+  public static final Set<String> REMOVES =
       Set.of("sell", "remove_shares", "transfer_out", "short_sell", "transfer_in_short");
 
   /** Quantities are units x 10^8 and prices x 10^10: their product is major units x 10^18. */
@@ -153,7 +154,7 @@ final class Holdings {
    * 10^8) at a price given as a fraction (see {@link Units#price}), in minor units of a currency
    * with {@code minorUnits} decimal places, rounded once; null if it does not fit in a long.
    */
-  static Long marketValue(
+  public static Long marketValue(
       BigInteger quantityNumerator,
       BigInteger quantityDenominator,
       BigInteger[] priceE10,

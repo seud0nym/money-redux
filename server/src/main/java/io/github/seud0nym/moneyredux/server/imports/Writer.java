@@ -2,13 +2,18 @@ package io.github.seud0nym.moneyredux.server.imports;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_LINE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION_VALUE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.IMPORT_RUN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.INSTITUTION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE_ALIAS;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SAVINGS_GOAL;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SPLIT_CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
@@ -37,12 +42,17 @@ import org.jooq.DSLContext;
 import org.jooq.Table;
 import org.jooq.impl.DSL;
 
-/** One import, inside the book's transaction: every write, then the checks. */
+/**
+ * One import, inside the book's transaction: the core ledger, then investments ({@link
+ * InvestmentWriter}), loans and schedules ({@link PlanWriter}) and the budget ({@link
+ * BudgetWriter}); then every check.
+ */
 final class Writer {
 
   private static final Set<String> FORECAST_KINDS = Set.of("bank", "cash", "credit_card");
 
-  private record SplitKey(long txnId, long splitNo) {}
+  /** A staged split line: its transaction and line number. */
+  record SplitKey(long txnId, long splitNo) {}
 
   private final DSLContext db;
   private final Staged s;
@@ -86,13 +96,27 @@ final class Writer {
     }
     // A Money import makes the whole ledger, so the book must have none yet (no starter
     // categories either: design section 7). Merging into an existing ledger is not supported.
+    // Budget groups are not looked at: a new book may be seeded with them (design section 7).
     if (db.fetchExists(ACCOUNT)
         || db.fetchExists(CATEGORY)
         || db.fetchExists(PAYEE)
         || db.fetchExists(INSTITUTION)
         || db.fetchExists(CLASSIFICATION)
-        || db.fetchExists(TXN)) {
+        || db.fetchExists(TXN)
+        || db.fetchExists(SECURITY)
+        || db.fetchExists(SCHEDULE)
+        || db.fetchExists(BUDGET_LINE)
+        || db.fetchExists(SAVINGS_GOAL)) {
       throw new ImportException(Reason.BOOK_NOT_EMPTY);
+    }
+    // Staging holds every amount in hundredths; the app stores the base currency's minor units.
+    if (db.select(CURRENCY.MINOR_UNITS)
+                .from(CURRENCY)
+                .where(CURRENCY.CODE.eq(base))
+                .fetchOne(CURRENCY.MINOR_UNITS)
+            instanceof Long units
+        && units != 2) {
+      throw new ImportException(Reason.BASE_CURRENCY_NOT_CENTS);
     }
     long startedAt = System.currentTimeMillis();
     runId =
@@ -115,9 +139,21 @@ final class Writer {
     transfers();
     splitTransfers();
     txnClassifications();
+    Ctx ctx = new Ctx(db, log, runId, base, counts);
+    InvestmentWriter investments = new InvestmentWriter(ctx, s, accounts, payees, splits);
+    investments.write();
+    PlanWriter plans = new PlanWriter(ctx, s, accounts, payees, categories);
+    plans.write();
+    BudgetWriter budgets = new BudgetWriter(ctx, s, categories);
+    budgets.write();
 
     checkBalances();
-    checkCounts();
+    if (!(checkCounts() & investments.counts() & plans.counts() & budgets.counts())) {
+      throw new ImportException(Reason.COUNT_MISMATCH);
+    }
+    investments.checkHoldings();
+    investments.checkAccountValues();
+    plans.checkNextBills();
     checkViews();
 
     db.update(IMPORT_RUN)
@@ -638,7 +674,8 @@ final class Writer {
     }
   }
 
-  private void checkCounts() {
+  /** The core ledger's row counts against staging's; logs each table that differs. */
+  private boolean checkCounts() {
     long stagedTopPayees = s.payees().stream().filter(p -> p.parentId() == null).count();
     long stagedVariations = s.payees().size() - stagedTopPayees;
     long stagedSlotted = s.classifications().stream().filter(c -> c.slot() != null).count();
@@ -673,7 +710,9 @@ final class Writer {
                 db.fetchCount(CLASSIFICATION_VALUE, CLASSIFICATION_VALUE.MNY_ID.isNotNull()))
             & same(
                 TXN,
-                s.txns().size() + counts.get(ImportCount.OPENING_TXN),
+                s.txns().size()
+                    + counts.get(ImportCount.OPENING_TXN)
+                    + s.investments().txns().size(),
                 db.fetchCount(TXN, runTxns))
             & same(
                 TXN_SPLIT,
@@ -694,9 +733,7 @@ final class Writer {
                         .join(TXN)
                         .on(TXN.ID.eq(TXN_SPLIT.TXN_ID)),
                     runTxns));
-    if (!ok) {
-      throw new ImportException(Reason.COUNT_MISMATCH);
-    }
+    return ok;
   }
 
   private boolean same(Table<?> table, long staged, long app) {

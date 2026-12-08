@@ -237,4 +237,167 @@ final class StagingFixture implements AutoCloseable {
         slot,
         valueId);
   }
+
+  StagingFixture security(long id, String name) {
+    return exec("insert into security (id, name, symbol) values (?, ?, ?)", id, name, "CNRY");
+  }
+
+  StagingFixture price(long securityId, String asOf, long priceMicros) {
+    return exec(
+        "insert into security_price (security_id, as_of, price_micros) values (?, ?, ?)",
+        securityId,
+        asOf,
+        priceMicros);
+  }
+
+  StagingFixture holding(long accountId, long securityId, long quantityE6) {
+    return exec(
+        "insert into holding (account_id, security_id, quantity_e6) values (?, ?, ?)",
+        accountId,
+        securityId,
+        quantityE6);
+  }
+
+  /** A non-void investment activity; adjust with {@link #set}. */
+  StagingFixture inv(
+      long id,
+      long accountId,
+      String postedOn,
+      Long securityId,
+      int act,
+      long amountCents,
+      Long quantityE6,
+      Long priceMicros) {
+    return exec(
+        "insert into investment_txn (id, account_id, posted_on, src_security_id, src_act,"
+            + " amount_cents, quantity_e6, price_micros) values (?, ?, ?, ?, ?, ?, ?, ?)",
+        id,
+        accountId,
+        postedOn,
+        securityId,
+        act,
+        amountCents,
+        quantityE6,
+        priceMicros);
+  }
+
+  StagingFixture lot(
+      long id,
+      long accountId,
+      long securityId,
+      long quantityE6,
+      String openedOn,
+      String closedOn,
+      Long openHtrn,
+      Long closeHtrn) {
+    return exec(
+        "insert into investment_lot (id, account_id, security_id, quantity_e6, opened_on,"
+            + " closed_on, src_open_htrn, src_close_htrn) values (?, ?, ?, ?, ?, ?, ?, ?)",
+        id,
+        accountId,
+        securityId,
+        quantityE6,
+        openedOn,
+        closedOn,
+        openHtrn,
+        closeHtrn);
+  }
+
+  StagingFixture loan(long accountId, Long annualRateE6, Long paymentCents, Long interestCategory) {
+    return exec(
+        "insert into loan (account_id, annual_rate_e6, payment_cents, interest_category_id)"
+            + " values (?, ?, ?, ?)",
+        accountId,
+        annualRateE6,
+        paymentCents,
+        interestCategory);
+  }
+
+  /** An active schedule; adjust with {@link #set}. */
+  StagingFixture schedule(
+      long id,
+      Long accountId,
+      long amountCents,
+      String frequency,
+      int intervalCount,
+      String startOn,
+      String nextDueOn) {
+    return exec(
+        "insert into schedule (id, account_id, amount_cents, frequency, interval_count, start_on,"
+            + " next_due_on) values (?, ?, ?, ?, ?, ?, ?)",
+        id,
+        accountId,
+        amountCents,
+        frequency,
+        intervalCount,
+        startOn,
+        nextDueOn);
+  }
+
+  StagingFixture scheduleSplit(long scheduleId, int splitNo, Long categoryId, long amountCents) {
+    return exec(
+        "insert into schedule_split (schedule_id, split_no, category_id, amount_cents)"
+            + " values (?, ?, ?, ?)",
+        scheduleId,
+        splitNo,
+        categoryId,
+        amountCents);
+  }
+
+  StagingFixture budget(long id, boolean live, String startsOn) {
+    return exec(
+        "insert into budget (id, mode, is_live, starts_on) values (?, 'essential', ?, ?)",
+        id,
+        live ? 1 : 0,
+        startsOn);
+  }
+
+  StagingFixture budgetGroup(long id, long budgetId, String kind, String name) {
+    return exec(
+        "insert into budget_group (id, budget_id, kind, name) values (?, ?, ?, ?)",
+        id,
+        budgetId,
+        kind,
+        name);
+  }
+
+  /** A budget line that is not custom; adjust with {@link #set}. */
+  StagingFixture budgetItem(
+      long id,
+      long budgetId,
+      Long groupId,
+      Long categoryId,
+      Long amountCents,
+      String frequency,
+      Integer intervalCount,
+      Long monthlyCents) {
+    return exec(
+        "insert into budget_item (id, budget_id, group_id, category_id, amount_cents, frequency,"
+            + " interval_count, monthly_cents) values (?, ?, ?, ?, ?, ?, ?, ?)",
+        id,
+        budgetId,
+        groupId,
+        categoryId,
+        amountCents,
+        frequency,
+        intervalCount,
+        monthlyCents);
+  }
+
+  StagingFixture budgetMonth(long itemId, int month, long amountCents) {
+    return exec(
+        "insert into budget_item_month (item_id, month, amount_cents) values (?, ?, ?)",
+        itemId,
+        month,
+        amountCents);
+  }
+
+  StagingFixture goal(long id, String name, String targetOn, Long amountCents) {
+    return exec(
+        "insert into savings_goal (id, name, target_on, amount_cents) values (?, ?, ?, ?)",
+        id,
+        name,
+        targetOn,
+        amountCents);
+  }
 }

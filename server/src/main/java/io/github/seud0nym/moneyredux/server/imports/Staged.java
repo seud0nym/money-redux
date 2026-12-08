@@ -6,14 +6,19 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Name;
 import org.jooq.Record;
+import org.jooq.Result;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
+import org.jooq.impl.SQLDataType;
 
 /**
- * The rows of a staging file that the core-ledger import reads, in Money id order. The staging
- * schema has no generated jOOQ classes (it belongs to the importer), so these few fixed queries are
- * plain SQL; none takes a parameter.
+ * The rows of a staging file that the import reads, in Money id order: the core ledger here, with
+ * {@link StagedInvestments} and {@link StagedPlanning}. The staging schema has no generated jOOQ
+ * classes (it belongs to the importer), so these few fixed queries are plain SQL; none takes a
+ * parameter.
  */
 record Staged(
     String extractorVersion,
@@ -28,7 +33,9 @@ record Staged(
     List<SplitTransfer> splitTransfers,
     List<TxnClass> txnClasses,
     List<SplitClass> splitClasses,
-    Map<Long, Long> balances) {
+    Map<Long, Long> balances,
+    StagedInvestments investments,
+    StagedPlanning planning) {
 
   record Institution(long id, String name, String notes, boolean hidden) {}
 
@@ -81,7 +88,7 @@ record Staged(
   static Staged read(Connection connection, int version) {
     DSLContext db = DSL.using(connection, SQLDialect.SQLITE);
     Map<String, String> meta = new HashMap<>();
-    for (Record r : db.fetch("select key, value from meta")) {
+    for (Record r : rows(db, "SS", "select key, value from meta")) {
       meta.put(r.get(0, String.class), r.get(1, String.class));
     }
     // meta first: a SQLite file without the staging tables is not a staging file at all.
@@ -92,14 +99,16 @@ record Staged(
       throw new ImportException(Reason.STAGING_VERSION);
     }
     Map<Long, Long> balances = new HashMap<>();
-    for (Record r : db.fetch("select account_id, balance_cents from v_account_balance")) {
+    for (Record r : rows(db, "LL", "select account_id, balance_cents from v_account_balance")) {
       balances.put(r.get(0, Long.class), r.get(1, Long.class));
     }
     return new Staged(
         meta.get("extractor_version"),
-        db.fetch("select id, name, notes, is_hidden from institution order by id")
+        rows(db, "LSSL", "select id, name, notes, is_hidden from institution order by id")
             .map(r -> new Institution(lng(r, 0), str(r, 1), str(r, 2), bool(r, 3))),
-        db.fetch(
+        rows(
+                db,
+                "LSSSSLLLLLLS",
                 "select id, name, kind, opened_on, closed_on, opening_balance_cents,"
                     + " related_account_id, institution_id, is_favourite, credit_limit_cents,"
                     + " src_limit_cents, notes from account order by id")
@@ -118,16 +127,20 @@ record Staged(
                         opt(r, 9),
                         opt(r, 10),
                         str(r, 11))),
-        db.fetch("select id, name, parent_id, is_hidden from payee order by id")
+        rows(db, "LSLL", "select id, name, parent_id, is_hidden from payee order by id")
             .map(r -> new Payee(lng(r, 0), str(r, 1), opt(r, 2), bool(r, 3))),
-        db.fetch("select id, parent_id, name, kind from category order by id")
+        rows(db, "LLSS", "select id, parent_id, name, kind from category order by id")
             .map(r -> new Category(lng(r, 0), opt(r, 1), str(r, 2), str(r, 3))),
-        db.fetch("select id, name, slot from classification order by id")
+        rows(db, "LSL", "select id, name, slot from classification order by id")
             .map(r -> new Classification(lng(r, 0), str(r, 1), opt(r, 2))),
-        db.fetch(
+        rows(
+                db,
+                "LLSL",
                 "select id, classification_id, name, parent_id from classification_value order by id")
             .map(r -> new Value(lng(r, 0), opt(r, 1), str(r, 2), opt(r, 3))),
-        db.fetch(
+        rows(
+                db,
+                "LLSSLSLLSL",
                 "select id, account_id, posted_on, number, payee_id, memo, amount_cents,"
                     + " transfer_txn_id, cleared_state, is_void from txn order by id")
             .map(
@@ -143,21 +156,49 @@ record Staged(
                         opt(r, 7),
                         str(r, 8),
                         bool(r, 9))),
-        db.fetch(
+        rows(
+                db,
+                "LLLLS",
                 "select txn_id, split_no, category_id, amount_cents, memo from txn_split"
                     + " order by txn_id, split_no")
             .map(r -> new Split(lng(r, 0), lng(r, 1), opt(r, 2), lng(r, 3), str(r, 4))),
-        db.fetch(
+        rows(
+                db,
+                "LLL",
                 "select txn_id, split_no, transfer_txn_id from split_transfer"
                     + " order by txn_id, split_no")
             .map(r -> new SplitTransfer(lng(r, 0), lng(r, 1), lng(r, 2))),
-        db.fetch("select txn_id, slot, value_id from txn_classification order by txn_id, slot")
+        rows(
+                db,
+                "LLL",
+                "select txn_id, slot, value_id from txn_classification order by txn_id, slot")
             .map(r -> new TxnClass(lng(r, 0), lng(r, 1), lng(r, 2))),
-        db.fetch(
+        rows(
+                db,
+                "LLLL",
                 "select txn_id, split_no, slot, value_id from txn_split_classification"
                     + " order by txn_id, split_no, slot")
             .map(r -> new SplitClass(lng(r, 0), lng(r, 1), lng(r, 2), lng(r, 3))),
-        balances);
+        balances,
+        StagedInvestments.read(db),
+        StagedPlanning.read(db));
+  }
+
+  /**
+   * Runs one fixed query, reading column i as {@code types.charAt(i)} says: {@code L} a 64-bit
+   * integer, {@code S} text. Without the types the driver reads a column declared {@code INTEGER}
+   * as a 32-bit int, and a value past 2^31 (a quantity x 10^6 above 2,147 units) wraps.
+   */
+  static Result<Record> rows(DSLContext db, String types, String sql) {
+    Field<?>[] fields = new Field<?>[types.length()];
+    for (int i = 0; i < fields.length; i++) {
+      Name name = DSL.name("c" + i);
+      fields[i] =
+          types.charAt(i) == 'S'
+              ? DSL.field(name, SQLDataType.VARCHAR)
+              : DSL.field(name, SQLDataType.BIGINT);
+    }
+    return db.resultQuery(sql).coerce(fields).fetch();
   }
 
   private static long lng(Record r, int i) {

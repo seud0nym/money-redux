@@ -12,10 +12,10 @@ import java.sql.Connection;
 import java.util.Map;
 
 /**
- * Imports a Money staging file (importer/mny/docs/staging-schema.md) into a book: the core ledger
- * of docs/schema-design.md section 6.1, then the checks of section 6.2, in one database
- * transaction. Any failure leaves the book as it was and is reported as an {@link ImportException}
- * with a reason.
+ * Imports a Money staging file (importer/mny/docs/staging-schema.md) into a book: the core ledger,
+ * investments, loans, schedules, the budget and savings goals of docs/schema-design.md section 6.1,
+ * then the checks of section 6.2, in one database transaction. Any failure leaves the book as it
+ * was and is reported as an {@link ImportException} with a reason.
  *
  * <p>The staging file is opened read-only and never written. Logs carry counts, reason codes and
  * Money ids only.

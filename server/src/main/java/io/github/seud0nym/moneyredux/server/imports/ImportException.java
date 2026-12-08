@@ -20,10 +20,12 @@ public final class ImportException extends RuntimeException implements FailureWr
     /** The book already has a Money import (re-import is a separate feature). */
     ALREADY_IMPORTED,
     /**
-     * The book already has accounts, categories, payees, institutions, classifications or
-     * transactions.
+     * The book already has accounts, categories, payees, institutions, classifications,
+     * transactions, securities, schedules, budget lines or savings goals.
      */
     BOOK_NOT_EMPTY,
+    /** The book's base currency does not have two decimal places, as staging's amounts do. */
+    BASE_CURRENCY_NOT_CENTS,
     /** A payee with a parent (Money's name variation) that is not hidden. */
     PAYEE_ALIAS_NOT_HIDDEN,
     /** A name variation of a name variation. */
@@ -59,6 +61,43 @@ public final class ImportException extends RuntimeException implements FailureWr
     COUNT_MISMATCH,
     /** After the import, a check view of the app schema returns rows. */
     CHECK_FAILED,
+    /** An investment activity names no staged security, or none where its activity needs one. */
+    SECURITY_MISSING,
+    /** An investment activity with no activity code, or one not known. */
+    INVESTMENT_ACTIVITY_UNKNOWN,
+    /** An investment activity with a negative quantity, price or commission. */
+    INVESTMENT_NEGATIVE,
+    /** An investment activity whose amount has the sign of the opposite cash movement. */
+    INVESTMENT_AMOUNT_SIGN,
+    /**
+     * An investment activity's cash transaction is not one uncategorised line that is not a
+     * transfer, or is the cash of another activity too.
+     */
+    INVESTMENT_CASH_LEG,
+    /** A transfer of shares whose other side does not point back. */
+    INVESTMENT_TRANSFER_UNPAIRED,
+    /** A lot with a negative quantity, or no date that can be told. */
+    LOT_UNUSABLE,
+    /** After the import, a holding differs from staging's. */
+    HOLDING_MISMATCH,
+    /** After the import, an investment account's value differs from staging's. */
+    ACCOUNT_VALUE_MISMATCH,
+    /** A schedule with a negative count of occurrences done. */
+    SCHEDULE_OCCURRENCES_NEGATIVE,
+    /** A scheduled transfer whose lines have not exactly one uncategorised line to carry it. */
+    SCHEDULE_TRANSFER_LINE,
+    /** After the import, a schedule's next date, amount or lines differ from staging's. */
+    SCHEDULE_MISMATCH,
+    /** A budget group of a kind the app does not have. */
+    BUDGET_GROUP_OTHER,
+    /** A budget line that is not custom but has no amount, frequency or interval. */
+    BUDGET_LINE_INCOMPLETE,
+    /** A budget, budget line or savings goal date that is not a real date. */
+    BUDGET_DATE_INVALID,
+    /** A live budget line whose group is not one of the live budget's groups. */
+    BUDGET_LINE_GROUP_MISSING,
+    /** After the import, a budget line's monthly figure differs from staging's. */
+    BUDGET_MONTHLY_MISMATCH,
     /** A write to the book failed. */
     WRITE_FAILED
   }

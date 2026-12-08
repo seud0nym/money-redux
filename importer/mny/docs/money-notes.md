@@ -215,6 +215,9 @@ head row):
   does not count the days between its payments (15 or 16).
 - Staging applies these rules to the next due payment of every loan schedule (`LOAN_INTEREST_COMPUTED`: 8 of 8 on the
   sample). Daily loans have no rule and keep the template (`LOAN_SPLIT_UNSUPPORTED`), as does a loan with no rate.
+- Staging 7 does not carry the Principal line's transfer: on the synthetic sample (2026-12-08) no schedule with a line
+  in a loan's interest category has a `transfer_account_id`. The app import therefore cannot tie a payment schedule to
+  its loan, imports every loan with the `manual` interest rule and keeps the staged (already split) lines.
 
 ## Investments (`TRN_INV`, `SEC`, `SP`)
 
@@ -264,6 +267,13 @@ head row):
   bond bought at 1.00). Staging stages that price with `source = 'transaction'` (`PRICE_FROM_TRANSACTION`).
 - Money keeps no lots for some securities (sample: a cash management trust, a savings bond and an "other" security),
   so the lot check flags them even though the holding is right.
+- `TRN.amt` on an investment row is signed from the holding's side (synthetic sample, 2026-12-08, every row): positive
+  for Buy, Other Expense, Add Shares and Cover Short (cash goes into the holding); negative for Sell, Dividend,
+  Interest, Other Income, Return of Capital, Short Sell and every reinvest and capital-gains code (cash comes out, or
+  income is booked against it); 0 for Remove Shares and the four transfer codes (Add Shares can also be 0). The app
+  import keeps the absolute value as the activity's total and stops on a sign that contradicts its activity.
+- Money keeps an open lot of quantity 0 for a short position (sample: 2, from Short Sell and Transfer In Short). It
+  holds nothing; the app import skips it, counted.
 
 - `TRN_INV` rows join to `TRN` by `htrn`; `act` is the activity type, `hsec` the security. `SP` holds prices over time.
 - Staging carries only today's holdings and the latest prices. The extractor computes quantities from the full history,

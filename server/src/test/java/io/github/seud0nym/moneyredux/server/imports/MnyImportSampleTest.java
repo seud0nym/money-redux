@@ -1,10 +1,18 @@
 package io.github.seud0nym.moneyredux.server.imports;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_LINE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION_VALUE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.LOAN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.LOAN_RATE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE_ALIAS;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SAVINGS_GOAL;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.V_ACCOUNT_BALANCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -12,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.seud0nym.moneyredux.server.Holdings;
 import io.github.seud0nym.moneyredux.server.book.ReadOnlyFile;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -37,7 +46,7 @@ class MnyImportSampleTest {
   @TempDir Path tmp;
 
   @Test
-  void sampleImportsAndMatchesTheKnownBalancesAliasesAndClassifications() throws Exception {
+  void sampleImportsAndMatchesItsKnownValues() throws Exception {
     assertTrue(Files.isRegularFile(SAMPLE), "synthetic sample is beside the importer");
     Path out = Files.createDirectories(tmp.resolve("out"));
     ByteArrayOutputStream console = new ByteArrayOutputStream();
@@ -63,7 +72,14 @@ class MnyImportSampleTest {
 
     Path bookDir = Files.createDirectories(tmp.resolve("book"));
     try (BookFixture bk = BookFixture.create(bookDir, true)) {
-      ImportResult r = MnyImport.run(bk.book, staging, bk.groups, bk.log);
+      ImportResult r;
+      try {
+        r = MnyImport.run(bk.book, staging, bk.groups, bk.log);
+      } catch (ImportException e) {
+        // Reason codes, Money ids and the book's typed log only: no sample text.
+        throw new AssertionError(
+            "import stopped: " + e.reason() + " at " + e.mnyId() + "\n" + bk.logged(), e);
+      }
       assertNotNull(r);
 
       // Every non-investment account balance equals staging's.
@@ -143,6 +159,53 @@ class MnyImportSampleTest {
               .fetchOne();
       assertEquals(top.getId(), sub.getParentId());
       assertEquals(4, bk.dsl().fetchCount(TXN_CLASSIFICATION));
+
+      // Investments: the Telstra holding is 640 units after its split (sample README), worked out
+      // from the imported activities; every holding and account value was checked by the import.
+      long telstra =
+          bk.dsl()
+              .select(SECURITY.ID)
+              .from(SECURITY)
+              .where(SECURITY.NAME.eq("Telstra"))
+              .fetchSingle()
+              .value1();
+      long units = 0;
+      for (var a :
+          bk.dsl()
+              .select(INVESTMENT_TXN.ACTIVITY, INVESTMENT_TXN.QUANTITY_E8)
+              .from(INVESTMENT_TXN)
+              .join(TXN)
+              .on(TXN.ID.eq(INVESTMENT_TXN.TXN_ID))
+              .where(INVESTMENT_TXN.SECURITY_ID.eq(telstra))
+              .and(TXN.IS_VOID.eq(0L))
+              .and(INVESTMENT_TXN.QUANTITY_E8.isNotNull())
+              .fetch()) {
+        if (Holdings.ADDS.contains(a.value1())) {
+          units += a.value2();
+        } else if (Holdings.REMOVES.contains(a.value1())) {
+          units -= a.value2();
+        }
+      }
+      assertEquals(640L * 100_000_000L, units);
+      assertTrue(r.count(ImportCount.INVESTMENT_TXN) > 0);
+      assertTrue(r.count(ImportCount.INVESTMENT_LOT) > 0);
+
+      // Loans, schedules and the budget (sample-scheduled_bills.csv, sample README).
+      assertEquals(8, bk.dsl().fetchCount(LOAN));
+      assertEquals(8, bk.dsl().fetchCount(LOAN_RATE));
+      assertEquals(15, bk.dsl().fetchCount(SCHEDULE));
+      var mortgage =
+          bk.dsl()
+              .select(SCHEDULE.NEXT_DUE_ON, SCHEDULE.AMOUNT_CENTS)
+              .from(SCHEDULE)
+              .join(PAYEE)
+              .on(PAYEE.ID.eq(SCHEDULE.PAYEE_ID))
+              .where(PAYEE.NAME.eq("Big Bank"))
+              .fetchSingle();
+      assertEquals("2026-12-27", mortgage.value1());
+      assertEquals(-676_481L, mortgage.value2());
+      assertTrue(bk.dsl().fetchCount(BUDGET_LINE) > 0);
+      assertEquals(1, bk.dsl().fetchCount(SAVINGS_GOAL));
 
       // Sample text never reaches a log or the console: the book's, the extractor's console and
       // the extractor's log files.
