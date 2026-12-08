@@ -19,6 +19,7 @@ import java.sql.Statement;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
@@ -341,10 +342,22 @@ class StageTest {
             "extracted_at",
             "extractor_version",
             "schema_version",
+            "source_identity",
             "source_mtime",
             "source_size_bytes"),
         meta.stream().map(r -> r.get(0)).toList());
-    assertTrue(meta.contains(row("schema_version", "7")));
+    assertTrue(meta.contains(row("schema_version", "8")));
+    String identity =
+        (String)
+            meta.stream().filter(r -> r.get(0).equals("source_identity")).findFirst().get().get(1);
+    assertTrue(identity.matches("[0-9a-f]{64}"), "the identity is a SHA-256 in hex");
+    byte[] salt = Arrays.copyOfRange(Files.readAllBytes(money), 0x72, 0x76);
+    // assertTrue, not assertEquals: a failure must not print an identity.
+    assertTrue(
+        HexFormat.of()
+            .formatHex(MessageDigest.getInstance("SHA-256").digest(salt))
+            .equals(identity),
+        "the identity is the SHA-256 of the four bytes at 0x72");
     assertTrue(meta.contains(row("source_size_bytes", Long.toString(Files.size(money)))));
   }
 
@@ -440,6 +453,16 @@ class StageTest {
     TestRun.Result r = stage(d[0], d[1]);
     assertEquals(Main.EXIT_FAILURE, r.exit());
     assertTrue(r.console().contains("step=READ_RAW reason=RAW_FORMAT_UNSUPPORTED"), r.console());
+  }
+
+  @Test
+  void rawWithoutAnIdentityIsRefusedAndStagingIsKept() throws Exception {
+    Path[] d = alteredRaw("no_identity", "DELETE FROM _raw_meta WHERE key = 'source_identity'");
+    byte[] before = sha256(d[0].resolve("staging.sqlite"));
+    TestRun.Result r = stage(d[0], d[1]);
+    assertEquals(Main.EXIT_FAILURE, r.exit());
+    assertTrue(r.console().contains("step=READ_RAW reason=RAW_IDENTITY_MISSING"), r.console());
+    assertArrayEquals(before, sha256(d[0].resolve("staging.sqlite")));
   }
 
   @Test

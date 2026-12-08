@@ -1,6 +1,8 @@
 package io.github.seud0nym.moneyredux.server.book;
 
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
 import javax.sql.DataSource;
 import org.sqlite.SQLiteConfig;
 import org.sqlite.SQLiteDataSource;
@@ -32,6 +34,21 @@ final class ConnectionFactory {
    */
   static boolean isUsable(Path file) {
     return file.toString().indexOf('?') < 0;
+  }
+
+  /**
+   * One connection to a new, private database in memory, with the book's foreign key setting and
+   * temporary storage in memory too. The database lives as long as the connection; it is never
+   * written to a file.
+   */
+  static Connection inMemory() throws SQLException {
+    SQLiteConfig config = new SQLiteConfig();
+    config.enforceForeignKeys(true);
+    // Temporary tables, indexes and large sorts too: the default may spill them to a temp file.
+    config.setTempStore(SQLiteConfig.TempStore.MEMORY);
+    SQLiteDataSource ds = new SQLiteDataSource(config);
+    ds.setUrl("jdbc:sqlite::memory:");
+    return ds.getConnection();
   }
 
   /**

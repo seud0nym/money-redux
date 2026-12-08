@@ -20,7 +20,9 @@ public final class BookException extends RuntimeException implements FailureWrap
     OPEN_FAILED,
     MIGRATION_FAILED,
     /** The write-ahead log could not be copied into the main file. */
-    CHECKPOINT_FAILED
+    CHECKPOINT_FAILED,
+    /** A book in memory could not be closed. */
+    CLOSE_FAILED
   }
 
   private final Reason reason;

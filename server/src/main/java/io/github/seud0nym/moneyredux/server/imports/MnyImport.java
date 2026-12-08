@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server.imports;
 
+import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.ReadOnlyFile;
@@ -17,13 +18,16 @@ import java.util.Map;
  * then the checks of section 6.2, in one database transaction. Any failure leaves the book as it
  * was and is reported as an {@link ImportException} with a reason.
  *
+ * <p>Into a book that already has a Money import, the same Money file is re-imported instead
+ * ({@link Reimport}, design D15): only what changed in Money is applied, and Money wins.
+ *
  * <p>The staging file is opened read-only and never written. Logs carry counts, reason codes and
  * Money ids only.
  */
 public final class MnyImport {
 
   /** The staging schema version this build reads. */
-  public static final int STAGING_VERSION = 7;
+  public static final int STAGING_VERSION = 8;
 
   private MnyImport() {}
 
@@ -39,21 +43,39 @@ public final class MnyImport {
     ImportResult result;
     try {
       Staged staged = read(staging);
-      result =
-          book.dsl()
-              .transactionResult(cfg -> new Writer(cfg.dsl(), staged, accountGroups, log).run());
+      if (Reimport.applies(book.dsl())) {
+        result = Reimport.run(book, staged, accountGroups, log);
+      } else {
+        result =
+            book.dsl()
+                .transactionResult(cfg -> new Writer(cfg.dsl(), staged, accountGroups, log).run());
+      }
     } catch (ImportException e) {
       throw fail(log, e);
     } catch (RuntimeException e) {
       throw fail(log, new ImportException(Reason.WRITE_FAILED, e));
     }
     // Committed. A failure to log from here on is not a failed import, so it is not reported as
-    // one (a retry would only meet ALREADY_IMPORTED).
+    // one.
     for (Map.Entry<ImportCount, Long> e : result.counts().entrySet()) {
       log.event(Code.IMPORT_COUNTED)
           .with(Field.IMPORT_COUNT, e.getKey())
           .with(Field.COUNT, e.getValue())
           .emit();
+    }
+    int table = 0;
+    for (Map.Entry<String, Map<SyncAction, Long>> t : result.synced().entrySet()) {
+      table++;
+      for (Map.Entry<SyncAction, Long> a : t.getValue().entrySet()) {
+        if (a.getValue() == 0) {
+          continue;
+        }
+        log.event(Code.IMPORT_SYNCED)
+            .with(Field.TABLE, Ident.of(t.getKey(), table))
+            .with(Field.SYNC_ACTION, a.getKey())
+            .with(Field.COUNT, a.getValue())
+            .emit();
+      }
     }
     log.event(Code.IMPORT_DONE)
         .with(Field.IMPORT_RUN, result.importRunId())

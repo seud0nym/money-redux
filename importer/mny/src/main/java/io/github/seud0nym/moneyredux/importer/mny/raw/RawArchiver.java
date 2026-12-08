@@ -82,9 +82,13 @@ public final class RawArchiver {
 
   private record Copied(SourceTable src, int declared, long read, long written) {}
 
-  /** Facts about the Money file recorded in {@code _raw_meta}. Never its name or path. */
+  /**
+   * Facts about the Money file recorded in {@code _raw_meta}. Never its name or path.
+   *
+   * @param identity the hash of the file's salt ({@code MoneySource.identity()}), or null
+   */
   public record SourceFacts(
-      long sizeBytes, java.time.Instant mtime, java.time.Instant extractedAt) {}
+      long sizeBytes, java.time.Instant mtime, java.time.Instant extractedAt, String identity) {}
 
   public Summary archive(Database db, SourceFacts facts, Path outDir) {
     if (!Files.isDirectory(outDir)) {
@@ -207,6 +211,11 @@ public final class RawArchiver {
       meta.setString(
           2, facts.mtime().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString());
       meta.executeUpdate();
+      if (facts.identity() != null) {
+        meta.setString(1, "source_identity");
+        meta.setString(2, facts.identity());
+        meta.executeUpdate();
+      }
       meta.setString(1, "extracted_at");
       meta.setString(
           2, facts.extractedAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString());

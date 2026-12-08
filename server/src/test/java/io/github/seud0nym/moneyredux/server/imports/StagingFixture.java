@@ -12,7 +12,7 @@ import java.sql.Statement;
 import java.util.List;
 
 /**
- * Test helper: builds a synthetic staging file by applying the importer's seven schema files in
+ * Test helper: builds a synthetic staging file by applying the importer's eight schema files in
  * order (they are on the test classpath as {@code /schema/...}), then offers small insert helpers.
  * Foreign keys stay off on this connection so rows can be inserted in any order, and so a fixture
  * can hold deliberately inconsistent data. Synthetic canary data only.
@@ -27,7 +27,11 @@ final class StagingFixture implements AutoCloseable {
           "0004_loans.sql",
           "0005_budgets.sql",
           "0006_institutions.sql",
-          "0007_payees_classifications.sql");
+          "0007_payees_classifications.sql",
+          "0008_source_identity.sql");
+
+  /** The fixture's {@code meta.source_identity}: one synthetic Money file. */
+  static final String IDENTITY = "0123456789abcdef".repeat(4);
 
   private final Path file;
   private Connection conn;
@@ -44,7 +48,8 @@ final class StagingFixture implements AutoCloseable {
       for (String script : SCRIPTS) {
         apply(script);
       }
-      exec("insert into meta (key, value) values ('schema_version', '7')");
+      exec("insert into meta (key, value) values ('schema_version', '8')");
+      exec("insert into meta (key, value) values ('source_identity', '" + IDENTITY + "')");
       exec("insert into meta (key, value) values ('extractor_version', 'test')");
     } catch (SQLException | IOException e) {
       throw new IllegalStateException("staging fixture could not be built", e);

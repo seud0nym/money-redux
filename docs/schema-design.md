@@ -351,6 +351,7 @@ One row: settings of this set of books.
 | `name` | TEXT | no | |
 | `base_currency_code` | TEXT FK `currency` RESTRICT | no | reports and net worth convert to this |
 | `budget_start_month` | INTEGER | no | 1–12, default 1 |
+| `mny_identity` | TEXT | yes | the Money file the book was imported from (D15): staging's `meta.source_identity`, a SHA-256 in lowercase hex of the file's MSISAM salt, never its name; set by the first import, null before. Sensitive: the hash does not hide the salt, so never logged or returned (docs/privacy-and-logging.md) |
 | `created_at_ms`, `updated_at_ms` | INTEGER | no | |
 
 #### `app_user`
@@ -1151,6 +1152,56 @@ the source of truth for everything that came from it:
 - Reconciliation states come from Money while it is the source; the app's own reconciliation (deferred past v0.1)
   only applies to app-created rows until the user stops importing.
 
+How it is done (`server/.../imports/Reimport`, issue #27):
+
+- The staging file is imported in full into a book in memory, by the first import's code and with all its checks.
+  That copy is what Money holds now; it is held in memory only (temporary storage too), never in a file. The book is then made to match it.
+- Keys: an imported row's `mny_id`; an account's opening balance transaction (D8, no `mny_id`) by its account; a row
+  of a child table by its parent's key and its place in the parent: `txn_split` and `schedule_split` by line number,
+  `txn_classification` and `split_classification` by classification, `payee_alias` by match type and pattern,
+  `loan_rate` by date, `security_price` by date (only rows with `source = 'import'`), `budget_line_month` by month,
+  `lot_disposal` by order within its lot, `investment_txn` and `loan` one per parent. A child row belongs to its
+  parent: one the app added to an imported row is replaced like any other edit. A price from elsewhere on a day
+  Money also has a price is replaced by Money's (counted as a replaced app edit).
+- Every column of an imported row is Money's (references compared by the referred row's key) except the columns
+  Money does not hold, which stay the app's: `institution` website, phone and contact; `account` group, forecast
+  flag, sort order, value-only flag, account number (`account_number_last4` and `account_number_secret`), minimum
+  payment, due day, rate and loyalty program; `category` expense type, tax flag, hidden flag, role and sort order;
+  `payee` default category and notes; `classification_value.is_hidden`; `security` exchange, tax-exempt flag,
+  maturity and notes; `txn` external id and schedule link (`schedule_id`, `schedule_occurrence_on`);
+  `investment_txn.lot_method` (Money's lot type is not imported); `txn_split` tax flag and expense type;
+  `savings_goal.notes`. Where Money changes a kind the schema ties them to (an account that is no longer a credit
+  card, a category no longer an expense), the app's values it no longer allows are cleared. Everything else the
+  import writes, schedule and loan settings included, is Money's and is reset to Money's value.
+- "Hidden instead of deleted" applies to payees, categories, securities and classification values (the tables with
+  `is_hidden`). A row of any other table gone from Money that rows made in the app still use stops the re-import
+  (`DELETED_ROW_IN_USE`, with its Money id), and nothing changes.
+- An app row in the way of Money's (an account made in the app with the name of a new Money account) stops the
+  re-import (`WRITE_FAILED`). So does a row to hide whose name a row Money added has taken (`HIDDEN_NAME_TAKEN`).
+- Rows made in the app are not changed by a Money change either. A category whose kind Money changes takes its
+  subcategories with it (the schema's cascade), so one with a subcategory made in the app stops the re-import
+  (`APP_ROW_CONFLICT`, with the category's Money id). A transfer the app made from an imported line added a
+  one-line transaction in the other account; when Money's line no longer points to it, that transaction goes with
+  the edit, as when the app removes a transfer, before any link is written (counted as a deleted transaction; the
+  line's update counts the replaced edit). If that transaction has more lines, the re-import stops
+  (`APP_ROW_CONFLICT`). An expense type the schema's cascade clears from an imported subcategory (its parent became
+  income) comes back when Money moves it under an expense category.
+- A book whose first import recorded no identity (one imported before `book.mny_identity` existed) cannot be
+  re-imported (`BOOK_IDENTITY_MISSING`).
+- Order: rows gone from Money that nothing uses are deleted before any write (a category moved deeper must not
+  still hold a subcategory Money deleted); rows are written in the fresh copy's order, shallower categories first;
+  unique values (names, an investment activity's cash leg) are given up before they move. A row already hidden by an earlier re-import, whose name nothing needs, is left as it is. The
+  budget's start month (`book.budget_start_month`) is Money's and is set and checked with the rows.
+- The identity guards against importing the wrong Money file by mistake; it is not proof of origin. A staging file
+  is trusted as the importer's own output from a file the user chose (four salt bytes can also repeat between
+  files).
+- Money keeps the salt at 0x72 when it edits and saves a file, and when it restores a backup (verified on a real
+  file, `importer/mny/docs/money-notes.md`); a new file gets a different one.
+- `counts_json`: `{"replaced_app_edits": n, "tables": {"<table>": {"inserted", "updated", "deleted", "hidden",
+  "replaced_app_edits"}}, "money": {<the first import's counts for this file>}}`.
+- Afterwards every imported row is compared with the copy again and the `v_chk_*` views are run; any difference
+  stops the re-import (`REIMPORT_MISMATCH`, `CHECK_FAILED`).
+
 ### Security review of the least certain decisions
 
 | Decision | Change? | Why |
@@ -1202,10 +1253,10 @@ by 100 and prices by 10,000, so nothing is lost.
 
 ## 6. Staging to app mapping
 
-Staging version 7. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
+Staging version 8. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
 "Counted" means the import logs a count by reason, as the extractor does. The core ledger (institutions to
 classifications on transactions) is `server/.../imports/MnyImport`; its counts are the `ImportCount` constants and its
-stops the `ImportException.Reason` constants. It refuses a book that already has a Money import (re-import is #27), and one that already has a ledger
+stops the `ImportException.Reason` constants. Into a book that already has a Money import it re-imports instead (D15). A first import refuses a book that already has a ledger
 (accounts, categories, payees, institutions, classifications or transactions): it makes the whole ledger, so it runs
 before any starter categories are seeded (section 7). Staging holds every amount in hundredths, so it also refuses a
 book whose base currency has other than two decimal places.
@@ -1214,7 +1265,7 @@ book whose base currency has other than two decimal places.
 
 | Staging | App | Notes |
 |---|---|---|
-| `meta` | `import_run.source_version`, `counts_json` | refuse a `schema_version` or `user_version` other than 7 |
+| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity` | refuse a `schema_version` or `user_version` other than 8, and a file without `source_identity` |
 | `institution` | `institution` | `name`, `notes` as is; `is_hidden` not stored (counted when set) |
 | `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5); `account_group_id` from the kind's seeded group (counted when there is none); `include_in_forecast` 1 for bank, cash and credit card |
 | `account.opening_balance_cents` | `txn` `kind = 'opening'` + one split | skipped when 0; `posted_on` = `opened_on`, `reconciled`, one uncategorised line; inserted before the standard transactions |

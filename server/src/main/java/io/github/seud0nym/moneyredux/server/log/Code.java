@@ -29,6 +29,7 @@ public enum Code implements LogCode {
   IMPORT_COUNTED("import.counted", Level.INFO, EnumSet.of(IMPORT_COUNT, COUNT)),
   IMPORT_CHECK_FAILED(
       "import.check_failed", Level.ERROR, EnumSet.of(COUNT), EnumSet.of(CHECK, MNY_ID)),
+  IMPORT_SYNCED("import.synced", Level.INFO, EnumSet.of(TABLE, SYNC_ACTION, COUNT)),
   IMPORT_DONE("import.done", Level.INFO, EnumSet.of(IMPORT_RUN, MS)),
   IMPORT_FAILED(
       "import.failed",

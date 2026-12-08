@@ -9,6 +9,7 @@ import io.github.seud0nym.moneyredux.server.Mode;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.imports.ImportCount;
 import io.github.seud0nym.moneyredux.server.imports.ImportException;
+import io.github.seud0nym.moneyredux.server.imports.SyncAction;
 import io.github.seud0nym.moneyredux.server.standalone.AppWindow;
 import io.github.seud0nym.moneyredux.server.standalone.StandaloneException;
 import java.util.Locale;
@@ -30,6 +31,10 @@ public enum Field implements LogField {
   STANDALONE_REASON(StandaloneException.Reason.class),
   IMPORT_REASON(ImportException.Reason.class),
   IMPORT_COUNT(ImportCount.class),
+  /** What a re-import did to a table's rows. */
+  SYNC_ACTION(SyncAction.class),
+  /** A table of the app schema. */
+  TABLE(FieldKind.IDENT),
   /** A number of rows. */
   COUNT(FieldKind.NUM),
   /** The app's id of an import run. */

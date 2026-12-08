@@ -377,7 +377,7 @@ class MnyImportTest {
     var run = bk.dsl().selectFrom(IMPORT_RUN).fetchOne();
     assertEquals(r.importRunId(), run.getId());
     assertEquals("mny", run.getSource());
-    assertEquals("staging 7; extractor test", run.getSourceVersion());
+    assertEquals("staging 8; extractor test", run.getSourceVersion());
     assertEquals("done", run.getStatus());
     assertNotNull(run.getStartedAtMs());
     assertNotNull(run.getFinishedAtMs());
@@ -1173,17 +1173,29 @@ class MnyImportTest {
   }
 
   @Test
-  void secondImportIntoTheSameBookIsRefusedAndTheFirstIsKept() {
-    run(valid());
-    long runs = bk.dsl().fetchCount(IMPORT_RUN);
-    Path again = valid().path();
-    ImportException e =
-        assertThrows(ImportException.class, () -> MnyImport.run(bk.book, again, bk.groups, bk.log));
-    assertEquals(ImportException.Reason.ALREADY_IMPORTED, e.reason());
-    assertEquals(runs, bk.dsl().fetchCount(IMPORT_RUN));
+  void secondImportIntoTheSameBookIsAReimportAndTheFirstIsKept() {
+    ImportResult first = run(valid());
+    assertFalse(first.reimport());
+    ImportResult again = run(valid());
+    assertTrue(again.reimport(), "the same file again is a re-import (ReimportTest)");
+    assertEquals(2, bk.dsl().fetchCount(IMPORT_RUN));
     assertEquals(1, bk.dsl().fetchCount(ACCOUNT));
     assertEquals(1, bk.dsl().fetchCount(PAYEE));
-    assertTrue(logged().contains("import_reason=ALREADY_IMPORTED"));
+  }
+
+  @Test
+  void firstImportRecordsTheMoneyFileIdentity() {
+    run(valid());
+    assertEquals(
+        StagingFixture.IDENTITY,
+        bk.dsl().select(BOOK.MNY_IDENTITY).from(BOOK).fetchOne(BOOK.MNY_IDENTITY));
+  }
+
+  @Test
+  void stagingWithoutTheMoneyFileIdentityStops() {
+    assertStops(
+        ImportException.Reason.SOURCE_IDENTITY_MISSING,
+        valid().exec("delete from meta where key = 'source_identity'"));
   }
 
   @Test
@@ -1193,12 +1205,12 @@ class MnyImportTest {
   }
 
   @Test
-  void stagingSchemaVersionInMetaOtherThanSevenStops() {
+  void stagingSchemaVersionInMetaOtherThanEightStops() {
     assertStops(ImportException.Reason.STAGING_VERSION, valid().setMeta("schema_version", "6"));
   }
 
   @Test
-  void stagingUserVersionOtherThanSevenStops() {
+  void stagingUserVersionOtherThanEightStops() {
     assertStops(ImportException.Reason.STAGING_VERSION, valid().setUserVersion(6));
   }
 

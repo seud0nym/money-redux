@@ -18,6 +18,7 @@ import org.flywaydb.core.api.output.MigrateResult;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
+import org.jooq.tools.jdbc.SingleConnectionDataSource;
 
 /**
  * One set of books: a SQLite file, migrated to the schema this build expects. The API layer opens
@@ -36,10 +37,44 @@ public final class Book implements AutoCloseable {
   private final AtomicBoolean closed = new AtomicBoolean();
   private final Log log;
 
+  /** The one connection of a book in memory, or null for a book in a file. */
+  private final Connection memory;
+
   private Book(DataSource dataSource, Log log) {
+    this(dataSource, log, null);
+  }
+
+  private Book(DataSource dataSource, Log log, Connection memory) {
     this.dataSource = dataSource;
     this.dsl = DSL.using(dataSource, SQLDialect.SQLITE);
     this.log = log;
+    this.memory = memory;
+  }
+
+  /**
+   * A new, empty book in memory, migrated to the current schema: for work that needs the app schema
+   * but must leave nothing behind, such as a re-import's fresh copy of a Money file. It is held in
+   * memory only (temporary storage too), never in a file, so no copy of the user's data outlives
+   * it; {@link #close()} discards it. Every use shares its one connection, so it is for one thread
+   * at a time.
+   *
+   * @throws BookException {@code OPEN_FAILED} or {@code MIGRATION_FAILED}
+   */
+  public static Book inMemory(Log log) {
+    Connection connection;
+    try {
+      connection = ConnectionFactory.inMemory();
+    } catch (SQLException | RuntimeException e) {
+      throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
+    }
+    Book book = new Book(new SingleConnectionDataSource(connection), log, connection);
+    try {
+      book.migrate(MIGRATIONS);
+    } catch (BookException e) {
+      book.close();
+      throw e;
+    }
+    return book;
   }
 
   /**
@@ -135,6 +170,16 @@ public final class Book implements AutoCloseable {
   @Override
   public synchronized void close() {
     if (closed.get()) {
+      return;
+    }
+    if (memory != null) {
+      // Nothing to checkpoint: closing the connection discards the database.
+      closed.set(true);
+      try {
+        memory.close();
+      } catch (SQLException e) {
+        throw fail(log, new BookException(BookException.Reason.CLOSE_FAILED, e));
+      }
       return;
     }
     // The data source opens a connection per use and keeps none, so nothing is held open here.

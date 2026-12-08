@@ -22,6 +22,7 @@ import org.jooq.impl.SQLDataType;
  */
 record Staged(
     String extractorVersion,
+    String sourceIdentity,
     List<Institution> institutions,
     List<Account> accounts,
     List<Payee> payees,
@@ -81,6 +82,11 @@ record Staged(
 
   record SplitClass(long txnId, long splitNo, long slot, long valueId) {}
 
+  /** The Money file's identity, if it is one (64 lowercase hex digits); else null. */
+  private static String identity(String value) {
+    return value != null && value.matches("[0-9a-f]{64}") ? value : null;
+  }
+
   /**
    * @throws ImportException {@code STAGING_VERSION} when the file is another schema version; any
    *     other exception means the file is not a readable staging file
@@ -104,6 +110,7 @@ record Staged(
     }
     return new Staged(
         meta.get("extractor_version"),
+        identity(meta.get("source_identity")),
         rows(db, "LSSL", "select id, name, notes, is_hidden from institution order by id")
             .map(r -> new Institution(lng(r, 0), str(r, 1), str(r, 2), bool(r, 3))),
         rows(

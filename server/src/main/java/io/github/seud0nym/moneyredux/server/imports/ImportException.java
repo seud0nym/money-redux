@@ -17,8 +17,35 @@ public final class ImportException extends RuntimeException implements FailureWr
     STAGING_VERSION,
     /** The book has no {@code book} row, so no base currency. */
     NO_BOOK,
-    /** The book already has a Money import (re-import is a separate feature). */
+    /** A first import into a book that already has a Money import (a re-import is made instead). */
     ALREADY_IMPORTED,
+    /**
+     * The staging file does not name the Money file it came from ({@code meta.source_identity}).
+     */
+    SOURCE_IDENTITY_MISSING,
+    /** A re-import into a book whose first import recorded no Money file identity. */
+    BOOK_IDENTITY_MISSING,
+    /** A re-import from another Money file than the one the book was imported from. */
+    DIFFERENT_FILE,
+    /**
+     * A re-import would delete a row gone from Money that rows made in the app still use, and the
+     * row cannot be hidden instead (only payees, categories, securities and classification values
+     * can).
+     */
+    DELETED_ROW_IN_USE,
+    /**
+     * A row gone from Money that rows made in the app still use would be hidden, but a row Money
+     * added has taken its name.
+     */
+    HIDDEN_NAME_TAKEN,
+    /**
+     * A change Money made to an imported row would change a row made in the app: a category whose
+     * kind changes over a subcategory made in the app, or an imported line the app made a transfer
+     * from a transaction of more than one line.
+     */
+    APP_ROW_CONFLICT,
+    /** After a re-import, the book's imported rows differ from what Money holds. */
+    REIMPORT_MISMATCH,
     /**
      * The book already has accounts, categories, payees, institutions, classifications,
      * transactions, securities, schedules, budget lines or savings goals.
