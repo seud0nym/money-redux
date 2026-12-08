@@ -80,10 +80,15 @@ export async function readPage(uid: string, range: Range, param: PageParam): Pro
       }
     }
     case 'before':
-      return linked(
-        await get(uid, { from: range.from, to: dayBefore(param.date), direction: 'backward' }),
-        'end',
-      )
+      return {
+        ...linked(
+          await get(uid, { from: range.from, to: dayBefore(param.date), direction: 'backward' }),
+          'end',
+        ),
+        // This page ends the narrowed range, so its own nextCursor is null. A refetch rebuilds the
+        // pages from the first by their next links, so link on to the jump's page explicitly.
+        next: { read: 'from', date: param.date },
+      }
     case 'cursor':
       return linked(
         await get(uid, { ...range, cursor: param.cursor, direction: param.direction }),

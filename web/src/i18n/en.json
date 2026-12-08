@@ -86,6 +86,7 @@
     "loadingMore": "Loading more rows",
     "failed": "The register could not be loaded.",
     "empty": "No transactions.",
-    "noMatches": "No transactions match the filter."
+    "noMatches": "No transactions match the filter.",
+    "retry": "Try again"
   }
 }

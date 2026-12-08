@@ -1,6 +1,7 @@
 import { createColumnHelper, tableFeatures, useTable } from '@tanstack/react-table'
-import { useVirtualizer } from '@tanstack/react-virtual'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
+import type { Range } from '@tanstack/react-virtual'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { dateFormatter } from '../lib/date'
@@ -120,6 +121,29 @@ export function RegisterGrid({
   const tableRows = table.getRowModel().rows
   const count = tableRows.length
 
+  // The active row, by id, so that rows added above it do not move it.
+  const [activeId, setActiveId] = useState<string | undefined>(() =>
+    landing === 'end' ? tableRows[count - 1]?.id : tableRows[0]?.id,
+  )
+  const activeIndex = useMemo(
+    () => (activeId === undefined ? -1 : tableRows.findIndex((r) => r.id === activeId)),
+    [tableRows, activeId],
+  )
+
+  // The rows in view plus overscan, without the active row added below: the edges reads go by.
+  const shown = useRef<{ first?: number; last?: number }>({})
+  // Keeps the active row rendered even when scrolled out of view, so aria-activedescendant always
+  // names a row in the page.
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const indexes = defaultRangeExtractor(range)
+      shown.current = { first: indexes[0], last: indexes[indexes.length - 1] }
+      if (activeIndex < 0 || indexes.includes(activeIndex)) return indexes
+      return [...indexes, activeIndex].sort((a, b) => a - b)
+    },
+    [activeIndex],
+  )
+
   // The virtualizer returns fresh functions each render by design; this app does not use the React
   // Compiler, so nothing memoises them.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -129,6 +153,7 @@ export function RegisterGrid({
     estimateSize: () => ROW_HEIGHT,
     getItemKey: (index) => tableRows[index]?.id ?? index,
     overscan: 10,
+    rangeExtractor,
     paddingStart: HEADER_HEIGHT,
     scrollPaddingStart: HEADER_HEIGHT,
     // Keeps the rows in view where they are when older rows are added above them.
@@ -140,15 +165,6 @@ export function RegisterGrid({
   function viewHeight() {
     return scrollRef.current?.clientHeight ?? 0
   }
-
-  // The active row, by id, so that rows added above it do not move it.
-  const [activeId, setActiveId] = useState<string | undefined>(() =>
-    landing === 'end' ? tableRows[count - 1]?.id : tableRows[0]?.id,
-  )
-  const activeIndex = useMemo(
-    () => (activeId === undefined ? -1 : tableRows.findIndex((r) => r.id === activeId)),
-    [tableRows, activeId],
-  )
 
   // Land once, when the grid mounts.
   const landed = useRef(false)
@@ -162,15 +178,17 @@ export function RegisterGrid({
     }
   }, [count, landing, virtualizer])
 
-  // Read on as the view nears a loaded edge, or while the rows (a filter's matches) are too few
-  // to reach one.
+  // Read on as the view nears a loaded edge, or while there are no rows at all (a filter that
+  // matches none of those loaded). Before the grid has measured itself it shows no rows; that is
+  // not an edge, so nothing is read until it has.
   const items = virtualizer.getVirtualItems()
-  const first = items[0]?.index
-  const last = items[items.length - 1]?.index
+  const { first, last } = items.length > 0 ? shown.current : {}
   useEffect(() => {
     if (loading) return
-    if (hasPrevious && (first === undefined || first <= EDGE)) loadPrevious()
-    else if (hasNext && (last === undefined || last >= count - 1 - EDGE)) loadNext()
+    const atStart = count === 0 || (first !== undefined && first <= EDGE)
+    const atEnd = count === 0 || (last !== undefined && last >= count - 1 - EDGE)
+    if (hasPrevious && atStart) loadPrevious()
+    else if (hasNext && atEnd) loadNext()
   }, [first, last, count, loading, hasPrevious, hasNext, loadPrevious, loadNext])
 
   function moveTo(index: number) {

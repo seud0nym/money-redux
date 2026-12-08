@@ -1,5 +1,5 @@
 import { Alert, Button, Group, Loader, Stack, Text, TextInput, Title } from '@mantine/core'
-import { useCallback, useDeferredValue, useMemo, useState } from 'react'
+import { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router-dom'
@@ -19,12 +19,20 @@ export function RegisterPage() {
 
   const [range, setRange] = useState<Range>({})
   const [jump, setJump] = useState<Jump>()
+  // Counts every jump, and is never reset: a repeated jump is always a new read.
+  const jumps = useRef(0)
   const [jumpDate, setJumpDate] = useState('')
   const [text, setText] = useState('')
   const needle = useDeferredValue(text.trim().toLocaleLowerCase(locale))
 
   const register = useRegister(uid, range, jump)
   const { fetchPreviousPage, fetchNextPage } = register
+  // Which way a page read failed, for this read only. Automatic reading stops that way until the
+  // user tries again, so a failing server is not asked again and again.
+  const readKey = JSON.stringify([uid, range, jump?.seq ?? 0])
+  const [failed, setFailed] = useState({ key: '', previous: false, next: false })
+  const failedPrevious = failed.key === readKey && failed.previous
+  const failedNext = failed.key === readKey && failed.next
   const pages = register.data?.pages
   const rows = useMemo(
     () => (pages ?? []).flatMap((p) => p.rows ?? []).filter((r) => matchesText(r, needle, locale)),
@@ -32,11 +40,24 @@ export function RegisterPage() {
   )
   // A call while a read is under way is ignored rather than restarting it, so a fast scroll that
   // asks twice reads once.
-  const loadPrevious = useCallback(
-    () => void fetchPreviousPage({ cancelRefetch: false }),
-    [fetchPreviousPage],
-  )
-  const loadNext = useCallback(() => void fetchNextPage({ cancelRefetch: false }), [fetchNextPage])
+  const loadPrevious = useCallback(async () => {
+    const result = await fetchPreviousPage({ cancelRefetch: false })
+    if (result.isFetchPreviousPageError) {
+      setFailed((f) => ({ key: readKey, previous: true, next: f.key === readKey && f.next }))
+    }
+  }, [fetchPreviousPage, readKey])
+  const loadNext = useCallback(async () => {
+    const result = await fetchNextPage({ cancelRefetch: false })
+    if (result.isFetchNextPageError) {
+      setFailed((f) => ({ key: readKey, previous: f.key === readKey && f.previous, next: true }))
+    }
+  }, [fetchNextPage, readKey])
+
+  /** Clears the failures, so the grid reads on at the edge it is near; or reads afresh. */
+  function retry() {
+    setFailed({ key: '', previous: false, next: false })
+    if (!pages) void register.refetch()
+  }
 
   function setEnd(end: keyof Range, value: string) {
     setRange((r) => ({ ...r, [end]: value || undefined }))
@@ -45,7 +66,9 @@ export function RegisterPage() {
 
   function onJump(e: FormEvent) {
     e.preventDefault()
-    if (jumpDate) setJump((j) => ({ date: jumpDate, seq: (j?.seq ?? 0) + 1 }))
+    if (!jumpDate) return
+    jumps.current += 1
+    setJump({ date: jumpDate, seq: jumps.current })
   }
 
   const more = register.hasPreviousPage || register.hasNextPage
@@ -87,20 +110,28 @@ export function RegisterPage() {
           <Loader size="sm" aria-label={t('register.loadingMore')} />
         )}
       </Group>
-      {register.isError && <Alert color="red">{t('register.failed')}</Alert>}
+      {((!pages && register.isError) || failedPrevious || failedNext) && (
+        <Alert color="red">
+          <Group justify="space-between">
+            <Text size="sm">{t('register.failed')}</Text>
+            <Button size="xs" variant="default" onClick={retry}>
+              {t('register.retry')}
+            </Button>
+          </Group>
+        </Alert>
+      )}
       {register.isPending && <Loader aria-label={t('register.loading')} />}
       {pages && (
         <>
           <RegisterGrid
             // A new read lands afresh.
-            key={JSON.stringify([range, jump?.seq])}
+            key={readKey}
             rows={rows}
             currency={pages?.[0]?.currency ?? ''}
             locale={locale}
             landing={pages?.[0]?.landing ?? 'end'}
-            // After a failed read that way, stop: reading again at once would only fail again.
-            hasPrevious={register.hasPreviousPage && !register.isFetchPreviousPageError}
-            hasNext={register.hasNextPage && !register.isFetchNextPageError}
+            hasPrevious={register.hasPreviousPage && !failedPrevious}
+            hasNext={register.hasNextPage && !failedNext}
             loading={register.isFetching}
             loadPrevious={loadPrevious}
             loadNext={loadNext}

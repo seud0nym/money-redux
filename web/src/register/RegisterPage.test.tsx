@@ -539,11 +539,14 @@ describe('text filter', () => {
     mockApi((q) =>
       q.cursor === 'P'
         ? page([row(1, { payeeName: 'Canary Needle' })])
-        : page(rows(11, 20), { prevCursor: 'P' }),
+        : page(rows(11, 70), { prevCursor: 'P' }),
     )
     renderPage()
-    await findGrid()
-    await screen.findByText('Canary Payee 020')
+    const grid = await findGrid()
+    await screen.findByText('Canary Payee 070')
+    // Landed at the bottom of 60 rows, far from the top edge: nothing reads the page before yet.
+    await waitFor(() => expect(grid.scrollTop).toBeGreaterThanOrEqual(bottomOf(60)))
+    expect(registerQueries()).not.toContainEqual(expect.objectContaining({ cursor: 'P' }))
     await userEvent.type(screen.getByLabelText('Filter'), 'needle')
     await waitFor(() =>
       expect(registerQueries()).toContainEqual(
@@ -622,5 +625,72 @@ describe('register states', () => {
     mockApi(() => page([]))
     renderPage()
     expect(await screen.findByText('No transactions.')).toBeInTheDocument()
+  })
+})
+
+describe('review fixes', () => {
+  it('keeps the active row in the page when it scrolls out of view', async () => {
+    mockApi(() => page(rows(1, 200)))
+    renderPage()
+    const grid = await findGrid()
+    await waitFor(() => expect(rowOf('Canary Payee 200')).toHaveAttribute('aria-selected', 'true'))
+    scrollTo(grid, 0)
+    await screen.findByText('Canary Payee 001')
+    const target = document.getElementById(grid.getAttribute('aria-activedescendant') ?? '')
+    expect(target).toHaveTextContent('Canary Payee 200')
+  })
+
+  it('stops reading a way that failed until the user tries again', async () => {
+    let fail = true
+    mockApi((q) => {
+      if (q.cursor === 'P') return fail ? undefined : page(rows(1, 30))
+      return page(rows(31, 60), { prevCursor: 'P' })
+    })
+    renderPage()
+    const grid = await findGrid()
+    await screen.findByText('Canary Payee 060')
+    scrollTo(grid, 0)
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    expect(screen.getByText('The register could not be loaded.')).toBeInTheDocument()
+    const reads = () => registerQueries().filter((q) => q.cursor === 'P').length
+    const failedReads = reads()
+    scrollTo(grid, 1)
+    scrollTo(grid, 0)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(reads()).toBe(failedReads)
+
+    fail = false
+    await userEvent.click(retry)
+    await waitFor(() => expect(reads()).toBe(failedReads + 1))
+    await waitFor(() =>
+      expect(screen.queryByText('The register could not be loaded.')).not.toBeInTheDocument(),
+    )
+  })
+
+  it('lands on the date when the same jump is repeated after the range changes', async () => {
+    const D = '2024-02-10' // row 40
+    mockApi((q) => {
+      if (q.from === D) return page(rows(40, 59))
+      if (q.to === dayBefore(D)) return page(rows(20, 39))
+      return page(rows(1, 30))
+    })
+    renderPage()
+    await findGrid()
+    await screen.findByText('Canary Payee 030')
+    const jumpTo = async () => {
+      fireEvent.change(screen.getByLabelText('Jump to date'), { target: { value: D } })
+      await userEvent.click(screen.getByRole('button', { name: 'Go' }))
+    }
+    await jumpTo()
+    await screen.findByText('Canary Payee 040')
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2024-01-05' } })
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '' } })
+    await screen.findByText('Canary Payee 030')
+    await jumpTo()
+    await waitFor(() => {
+      const grid = screen.getByRole('grid', { name: 'Register' })
+      const target = document.getElementById(grid.getAttribute('aria-activedescendant') ?? '')
+      expect(target).toHaveTextContent('Canary Payee 040')
+    })
   })
 })
