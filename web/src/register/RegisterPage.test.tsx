@@ -695,6 +695,40 @@ describe('review fixes', () => {
     expect(again[0].cursor).toBeUndefined()
   })
 
+  it('cancels a read left behind and reads the newest rows afresh when opened again', async () => {
+    // The read of the earlier page never answers; it ends only when it is cancelled.
+    let abandoned: AbortSignal | undefined
+    get.mockImplementation(
+      async (path: string, init: { params: { query?: Query }; signal?: AbortSignal }) => {
+        if (path !== REGISTER) return { data: account, error: undefined }
+        if (init.params.query?.cursor !== 'P') {
+          return { data: page(rows(31, 90), { prevCursor: 'P' }), error: undefined }
+        }
+        abandoned = init.signal
+        return new Promise((_, reject) =>
+          init.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+        )
+      },
+    )
+    const client = testClient()
+    const first = renderPage(client)
+    const grid = await findGrid()
+    await screen.findByText('Canary Payee 090')
+    scrollTo(grid, 0)
+    await waitFor(() => expect(abandoned).toBeDefined())
+    first.unmount()
+    await waitFor(() => expect(abandoned?.aborted).toBe(true))
+    await new Promise((r) => setTimeout(r, 10))
+    const before = registerQueries().length
+
+    renderPage(client)
+    await screen.findByText('Canary Payee 090')
+    await waitFor(() => expect(registerQueries().length).toBe(before + 1))
+    const again = registerQueries()[before]
+    expect(again.direction).toBe('backward')
+    expect(again.cursor).toBeUndefined()
+  })
+
   it('lands on the date when the same jump is repeated after the range changes', async () => {
     const D = '2024-02-10' // row 40
     mockApi((q) => {

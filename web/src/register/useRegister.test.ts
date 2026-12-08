@@ -50,4 +50,11 @@ describe('readPage', () => {
     expect(query.from).toBeUndefined()
     expect(query.cursor).toBeUndefined()
   })
+
+  it('passes the cancellation signal to every request', async () => {
+    const signal = new AbortController().signal
+    await readPage('a-1', {}, { read: 'from', date: '2024-02-10', jump: true }, signal)
+    expect(get).toHaveBeenCalledTimes(2)
+    for (const call of get.mock.calls) expect(call[1].signal).toBe(signal)
+  })
 })

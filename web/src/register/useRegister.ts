@@ -35,9 +35,14 @@ export interface Jump {
   seq: number
 }
 
-async function get(uid: string, query: Range & { cursor?: string; direction: string }) {
+async function get(
+  uid: string,
+  query: Range & { cursor?: string; direction: string },
+  signal?: AbortSignal,
+) {
   const { data, error } = await api.GET('/api/accounts/{uid}/register', {
     params: { path: { uid }, query: { ...query, limit: PAGE_SIZE } },
+    signal,
   })
   if (error || !data) throw new Error('register')
   return data
@@ -63,17 +68,22 @@ function linked(page: Page, landing: LoadedPage['landing']): LoadedPage {
  * narrowed to end the day before. A cursor is a row's key, valid with any range, so from then on
  * both directions page through the full range.
  */
-export async function readPage(uid: string, range: Range, param: PageParam): Promise<LoadedPage> {
+export async function readPage(
+  uid: string,
+  range: Range,
+  param: PageParam,
+  signal?: AbortSignal,
+): Promise<LoadedPage> {
   switch (param.read) {
     case 'newest':
-      return linked(await get(uid, { ...range, direction: 'backward' }), 'end')
+      return linked(await get(uid, { ...range, direction: 'backward' }, signal), 'end')
     case 'from': {
       const start = range.from && range.from > param.date ? range.from : param.date
-      const page = await get(uid, { from: start, to: range.to, direction: 'forward' })
+      const page = await get(uid, { from: start, to: range.to, direction: 'forward' }, signal)
       if (param.jump && !page.rows?.length) {
         // Nothing on or after the date jumped to: open at the newest rows instead. Only a jump does
         // this; as the link on from the page before a jump, an empty page is the answer.
-        return linked(await get(uid, { ...range, direction: 'backward' }), 'end')
+        return linked(await get(uid, { ...range, direction: 'backward' }, signal), 'end')
       }
       return {
         ...linked(page, 'start'),
@@ -83,7 +93,11 @@ export async function readPage(uid: string, range: Range, param: PageParam): Pro
     case 'before':
       return {
         ...linked(
-          await get(uid, { from: range.from, to: dayBefore(param.date), direction: 'backward' }),
+          await get(
+            uid,
+            { from: range.from, to: dayBefore(param.date), direction: 'backward' },
+            signal,
+          ),
           'end',
         ),
         // This page ends the narrowed range, so its own nextCursor is null. A refetch rebuilds the
@@ -92,7 +106,7 @@ export async function readPage(uid: string, range: Range, param: PageParam): Pro
       }
     case 'cursor':
       return linked(
-        await get(uid, { ...range, cursor: param.cursor, direction: param.direction }),
+        await get(uid, { ...range, cursor: param.cursor, direction: param.direction }, signal),
         'end',
       )
   }
@@ -102,7 +116,10 @@ export async function readPage(uid: string, range: Range, param: PageParam): Pro
 export function useRegister(uid: string, range: Range, jump?: Jump) {
   return useInfiniteQuery({
     queryKey: ['register', uid, range.from ?? null, range.to ?? null, jump ?? null],
-    queryFn: ({ pageParam }) => readPage(uid, range, pageParam),
+    // Passing the signal lets Query cancel a read nothing waits for any more: one for a selection
+    // that was replaced, or for a register that was left. A cancelled read keeps no pages, so a
+    // register opened again reads its newest rows afresh.
+    queryFn: ({ pageParam, signal }) => readPage(uid, range, pageParam, signal),
     initialPageParam: (jump
       ? { read: 'from', date: jump.date, jump: true }
       : { read: 'newest' }) as PageParam,
