@@ -113,6 +113,7 @@ public final class ServerApp {
                 InvestmentsHandler.VALUATIONS_PATH, InvestmentsHandler::createValuation);
             cfg.routes.get(PayeesHandler.PATH, PayeesHandler::list);
             cfg.routes.post(PayeesHandler.PATH, PayeesHandler::create);
+            cfg.routes.get(PayeesHandler.LAST_PATH, PayeesHandler::last);
             cfg.routes.get(CategoriesHandler.PATH, CategoriesHandler::list);
             cfg.routes.post(CategoriesHandler.PATH, CategoriesHandler::create);
             cfg.routes.get(ClassificationsHandler.PATH, ClassificationsHandler::list);

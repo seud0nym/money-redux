@@ -26,15 +26,17 @@ import org.jooq.Record;
 import org.jooq.impl.DSL;
 
 /**
- * {@code GET /api/payees} (list and search) and {@code POST /api/payees} (create inline from
- * entry). A search matches the payee's name or any of its aliases' patterns, as text anywhere in
- * them; regex aliases are matched as text, never run. Names starting with the search come first.
+ * {@code GET /api/payees} (list and search), {@code POST /api/payees} (create inline from entry)
+ * and {@code GET /api/payees/{uid}/last} (the latest transaction to copy on entry). A search
+ * matches the payee's name or any of its aliases' patterns, as text anywhere in them; regex aliases
+ * are matched as text, never run. Names starting with the search come first.
  */
 final class PayeesHandler {
 
   private static final Set<String> NEW_PAYEE_FIELDS = Set.of("name", "defaultCategoryUid");
 
   static final String PATH = "/api/payees";
+  static final String LAST_PATH = "/api/payees/{uid}/last";
 
   private PayeesHandler() {}
 
@@ -126,6 +128,40 @@ final class PayeesHandler {
               byName ? null : aliases.get(r.get(PAYEE.ID))));
     }
     ctx.json(new PayeeList(items));
+  }
+
+  @OpenApi(
+      path = LAST_PATH,
+      methods = HttpMethod.GET,
+      operationId = "lastPayeeTransaction",
+      summary =
+          "The payee's latest transaction in an account, for entry to copy its category and amount",
+      tags = {"Payees"},
+      pathParams = {@OpenApiParam(name = "uid", required = true, description = "The payee")},
+      queryParams = {
+        @OpenApiParam(name = "account", required = true, description = "The account to look in")
+      },
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = PayeeLast.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void last(Context ctx) {
+    String account = ctx.queryParam("account");
+    if (account == null || account.isBlank()) {
+      throw Lists.badRequest("account");
+    }
+    String uid = ctx.pathParam("uid");
+    ctx.json(
+        new PayeeLast(
+            ctx.appData(ServerApp.DSL)
+                .transactionResult(tx -> new TxnStore(tx.dsl()).lastForPayee(uid, account))));
   }
 
   @OpenApi(

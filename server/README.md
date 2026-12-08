@@ -119,6 +119,11 @@ HTTP by the integration tests (`TransactionsApiTest`).
   (`TRANSFER_IN_SPLIT`, 409).
 - Imported rows are edited like any other and keep their Money id; a re-import replaces app edits (D15). Investment
   activities and their cash legs are refused (`INVESTMENT_TXN`, 409) until the investment work.
+- Each line of a transaction read gives its category's `categoryPath` (names from the top level down; empty for none),
+  so an editor can show the lines without reading the categories.
+- `GET /api/payees/{uid}/last?account={uid}` gives the payee's latest transaction in that account (latest date, then
+  latest entered; standard, not void, no investment cash), or `{"transaction": null}`, for entry to copy its category
+  and amount.
 
 ## Web UI
 

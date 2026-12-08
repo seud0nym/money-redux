@@ -1,0 +1,67 @@
+import type { TFunction } from 'i18next'
+
+/**
+ * An error as the server reports it, or as the UI checks it before sending: a code and structural
+ * parameters (such as `field`), never a sentence. Turned into text by {@link errorText}.
+ */
+export class ApiError extends Error {
+  readonly code: string
+  readonly params: Record<string, string>
+
+  constructor(code: string, params: Record<string, string> = {}) {
+    super(code)
+    this.name = 'ApiError'
+    this.code = code
+    this.params = params
+  }
+}
+
+/** The error body of a failed request (`{code, params}`) as an {@link ApiError}; `UNKNOWN` if it is not one. */
+export function apiError(body: unknown): ApiError {
+  if (typeof body !== 'object' || body === null) return new ApiError('UNKNOWN')
+  const { code, params } = body as { code?: unknown; params?: unknown }
+  if (typeof code !== 'string' || !code) return new ApiError('UNKNOWN')
+  const out: Record<string, string> = {}
+  if (typeof params === 'object' && params !== null) {
+    for (const [k, v] of Object.entries(params)) {
+      if (typeof v === 'string') out[k] = v
+    }
+  }
+  return new ApiError(code, out)
+}
+
+const LINE = /^splits\[(\d+)\](?:\.(\w+))?$/
+/** Keys under `errors.field` that are templates, not field names. */
+const TEMPLATES = new Set(['line', 'lineOnly', 'other'])
+
+/**
+ * The name of the field an error names, such as `postedOn` or `splits[1].amountCents` ("Line 2:
+ * Amount"). A field the catalogue does not know is named generically, never by its raw path.
+ */
+export function fieldName(t: TFunction, path?: string): string {
+  if (!path) return ''
+  const named = (field: string) =>
+    /^\w+$/.test(field) && !TEMPLATES.has(field) && t(`errors.field.${field}`, { defaultValue: '' })
+      ? t(`errors.field.${field}`)
+      : t('errors.field.other')
+  const line = LINE.exec(path)
+  if (line) {
+    const n = Number(line[1]) + 1
+    return line[2]
+      ? t('errors.field.line', { line: n, field: named(line[2]) })
+      : t('errors.field.lineOnly', { line: n })
+  }
+  return named(path)
+}
+
+/** The text for an error: an {@link ApiError}'s code and parameters, else a generic message. */
+export function errorText(t: TFunction, err: unknown): string {
+  if (
+    err instanceof ApiError &&
+    /^[A-Z_]+$/.test(err.code) &&
+    t(`errors.${err.code}`, { defaultValue: '' })
+  ) {
+    return t(`errors.${err.code}`, { ...err.params, field: fieldName(t, err.params.field) })
+  }
+  return t('errors.UNKNOWN')
+}

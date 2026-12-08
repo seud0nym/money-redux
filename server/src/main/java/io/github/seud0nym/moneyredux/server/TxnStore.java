@@ -8,6 +8,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
 
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.db.tables.Account;
+import io.github.seud0nym.moneyredux.server.db.tables.Category;
 import io.github.seud0nym.moneyredux.server.db.tables.Txn;
 import io.github.seud0nym.moneyredux.server.db.tables.TxnSplit;
 import io.github.seud0nym.moneyredux.server.db.tables.records.TxnRecord;
@@ -20,10 +21,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
 import org.jooq.UpdatableRecord;
+import org.jooq.impl.DSL;
 
 /**
  * Reads and writes one transaction with its lines, inside the caller's database transaction: every
@@ -111,6 +114,9 @@ final class TxnStore {
             .where(TXN.ID.eq(id))
             .fetchSingle();
     TxnSplit s = TXN_SPLIT.as("s");
+    Category c0 = CATEGORY.as("c0");
+    Category c1 = CATEGORY.as("c1");
+    Category c2 = CATEGORY.as("c2");
     TxnSplit other = TXN_SPLIT.as("other");
     Txn otherTxn = TXN.as("other_txn");
     Account otherAccount = ACCOUNT.as("other_account");
@@ -118,15 +124,22 @@ final class TxnStore {
         dsl.select(
                 s.UID,
                 s.AMOUNT_CENTS,
-                CATEGORY.UID,
+                c0.UID,
+                c0.NAME,
+                c1.NAME,
+                c2.NAME,
                 s.MEMO,
                 otherAccount.UID,
                 otherTxn.UID,
                 other.AMOUNT_CENTS,
                 s.INVESTMENT_TXN_ID)
             .from(s)
-            .leftJoin(CATEGORY)
-            .on(CATEGORY.ID.eq(s.CATEGORY_ID))
+            .leftJoin(c0)
+            .on(c0.ID.eq(s.CATEGORY_ID))
+            .leftJoin(c1)
+            .on(c1.ID.eq(c0.PARENT_ID))
+            .leftJoin(c2)
+            .on(c2.ID.eq(c1.PARENT_ID))
             .leftJoin(other)
             .on(other.ID.eq(s.TRANSFER_SPLIT_ID))
             .leftJoin(otherTxn)
@@ -140,7 +153,12 @@ final class TxnStore {
                     new TxnSplitDetail(
                         r.get(s.UID),
                         r.get(s.AMOUNT_CENTS),
-                        r.get(CATEGORY.UID),
+                        r.get(c0.UID),
+                        r.get(c0.UID) == null
+                            ? List.of()
+                            : Stream.of(r.get(c2.NAME), r.get(c1.NAME), r.get(c0.NAME))
+                                .filter(Objects::nonNull)
+                                .toList(),
                         r.get(s.MEMO),
                         r.get(otherAccount.UID),
                         r.get(otherTxn.UID),
@@ -159,6 +177,35 @@ final class TxnStore {
         t.get(TXN.IS_VOID) == 1,
         t.get(TXN.MNY_ID) != null,
         splits);
+  }
+
+  /**
+   * The payee's latest transaction in the account, for entry to copy: the latest date, then the one
+   * entered last; standard, not void and holding no investment cash. Null when there is none.
+   */
+  TxnDetail lastForPayee(String payeeUid, String accountUid) {
+    Acct account = account(accountUid);
+    Long payeeId =
+        dsl.select(PAYEE.ID).from(PAYEE).where(PAYEE.UID.eq(payeeUid)).fetchOne(PAYEE.ID);
+    if (account == null || payeeId == null) {
+      throw notFound();
+    }
+    Long id =
+        dsl.select(TXN.ID)
+            .from(TXN)
+            .where(TXN.PAYEE_ID.eq(payeeId))
+            .and(TXN.ACCOUNT_ID.eq(account.id()))
+            .and(TXN.KIND.eq(STANDARD))
+            .and(TXN.IS_VOID.eq(0L))
+            .andNotExists(
+                DSL.selectOne()
+                    .from(TXN_SPLIT)
+                    .where(TXN_SPLIT.TXN_ID.eq(TXN.ID))
+                    .and(TXN_SPLIT.INVESTMENT_TXN_ID.isNotNull()))
+            .orderBy(TXN.POSTED_ON.desc(), TXN.ID.desc())
+            .limit(1)
+            .fetchOne(TXN.ID);
+    return id == null ? null : detail(id);
   }
 
   // ---- writes ----------------------------------------------------------------------------------

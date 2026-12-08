@@ -1436,4 +1436,126 @@ class TransactionsApiTest {
     assertTrue(required.containsAll(List.of("postedOn", "amountCents", "splits")), "" + required);
     assertFalse(required.contains("clearedState"), "defaulted fields stay optional");
   }
+
+  // ---- 6. category path on each split line ------------------------------------------------------
+
+  /** A category under parent (depth is the parent's depth + 1). */
+  private String childCategory(String parentUid, String name) throws SQLException {
+    String uid = Uid.next();
+    exec(
+        "insert into category(uid, parent_id, depth, kind, name)"
+            + " select ?, id, depth + 1, 'expense', ? from category where uid = ?",
+        uid,
+        name,
+        parentUid);
+    return uid;
+  }
+
+  private static List<String> path(JsonNode splitLine) {
+    JsonNode p = splitLine.get("categoryPath");
+    assertNotNull(p, "categoryPath present");
+    assertTrue(p.isArray(), "categoryPath is an array: " + p);
+    List<String> names = new ArrayList<>();
+    p.forEach(n -> names.add(n.asText()));
+    return names;
+  }
+
+  @Test
+  void categoryPathListsThreeLevelNamesFromTheTopDown() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String top = category("CANARY_HOME");
+    String mid = childCategory(top, "CANARY_UTILITIES");
+    String leaf = childCategory(mid, "CANARY_POWER");
+
+    JsonNode created = create(a, body("2024-03-01", -100, line(-100, leaf)));
+
+    assertEquals(
+        List.of("CANARY_HOME", "CANARY_UTILITIES", "CANARY_POWER"),
+        path(created.get("splits").get(0)));
+    assertEquals(
+        List.of("CANARY_HOME", "CANARY_UTILITIES", "CANARY_POWER"),
+        path(detail(created.get("uid").asText()).get("splits").get(0)));
+  }
+
+  @Test
+  void categoryPathOfADepthOneCategoryHasTwoNames() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String top = category("CANARY_HOME");
+    String leaf = childCategory(top, "CANARY_POWER");
+
+    JsonNode created = create(a, body("2024-03-01", -100, line(-100, leaf)));
+
+    assertEquals(List.of("CANARY_HOME", "CANARY_POWER"), path(created.get("splits").get(0)));
+  }
+
+  @Test
+  void categoryPathOfATopLevelCategoryIsItsOwnNameAlone() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String top = category("CANARY_BILLS");
+    String uid = txn(a, "2024-03-01", "standard", -100);
+    split(uid, 0, -100, top);
+
+    assertEquals(List.of("CANARY_BILLS"), path(detail(uid).get("splits").get(0)));
+  }
+
+  @Test
+  void categoryPathIsEmptyForAnUncategorisedLine() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+
+    JsonNode created = create(a, simple("2024-03-01", -100));
+
+    JsonNode p = created.get("splits").get(0).get("categoryPath");
+    assertNotNull(p, "categoryPath present even when empty");
+    assertTrue(p.isArray());
+    assertEquals(0, p.size());
+  }
+
+  @Test
+  void categoryPathIsEmptyForATransferLineOnBothSides() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+
+    JsonNode created = create(a, body("2024-03-01", -500, transfer(-500, b)));
+
+    assertEquals(List.of(), path(created.get("splits").get(0)));
+    String other = created.get("splits").get(0).get("transferTxnUid").asText();
+    assertEquals(List.of(), path(detail(other).get("splits").get(0)));
+  }
+
+  @Test
+  void categoryPathIsGivenPerLineInAMixedSplitOnPost() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String top = category("CANARY_HOME");
+    String leaf = childCategory(top, "CANARY_POWER");
+
+    JsonNode created =
+        create(a, body("2024-03-01", -600, line(-100, leaf), line(-200), transfer(-300, b)));
+
+    JsonNode lines = created.get("splits");
+    assertEquals(List.of("CANARY_HOME", "CANARY_POWER"), path(lines.get(0)));
+    assertEquals(List.of(), path(lines.get(1)));
+    assertEquals(List.of(), path(lines.get(2)));
+  }
+
+  @Test
+  void putReturnsTheCategoryPathOfTheNewCategoryAndNotTheOldOne() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String top = category("CANARY_HOME");
+    String leaf = childCategory(top, "CANARY_POWER");
+    String bills = category("CANARY_BILLS");
+    JsonNode created = create(a, body("2024-03-01", -100, line(-100, leaf)));
+    String lineUid = created.get("splits").get(0).get("uid").asText();
+
+    JsonNode changed =
+        update(
+            created.get("uid").asText(),
+            body("2024-03-01", -100, line(-100, bills).put("uid", lineUid)));
+    assertEquals(List.of("CANARY_BILLS"), path(changed.get("splits").get(0)));
+
+    JsonNode cleared =
+        update(
+            created.get("uid").asText(), body("2024-03-01", -100, line(-100).put("uid", lineUid)));
+    assertEquals(List.of(), path(cleared.get("splits").get(0)));
+  }
 }

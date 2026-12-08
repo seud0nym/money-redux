@@ -1,16 +1,25 @@
-import { Alert, Button, Group, Loader, Stack, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Button, Group, Loader, Modal, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router-dom'
-import { useAccount } from '../accounts/useAccounts'
+import { useAccount, useAccounts } from '../accounts/useAccounts'
+import { errorText } from '../api/errors'
+import { today } from '../lib/date'
 import { intlLocale } from '../lib/money'
+import { emptyDraft } from './draft'
+import type { EntryContext } from './draft'
+import { EditEntry, EntryForm } from './EntryForm'
 import { matchesText } from './filter'
 import { RegisterGrid } from './RegisterGrid'
+import { useDeleteTxn } from './useEntry'
 import { useRegister } from './useRegister'
-import type { Jump, Range } from './useRegister'
+import type { Jump, RegisterRow, Range } from './useRegister'
 
-/** One account's register: read-only, opening at the newest rows. */
+/**
+ * One account's register, opening at the newest rows, with the entry row under it: a new
+ * transaction, or the row being edited (Enter or a double click on a row; Delete deletes one).
+ */
 export function RegisterPage() {
   const { uid = '' } = useParams()
   const { t, i18n } = useTranslation()
@@ -24,6 +33,55 @@ export function RegisterPage() {
   const [jumpDate, setJumpDate] = useState('')
   const [text, setText] = useState('')
   const needle = useDeferredValue(text.trim().toLocaleLowerCase(locale))
+
+  const accounts = useAccounts()
+  const [editing, setEditing] = useState<RegisterRow>()
+  const [deleting, setDeleting] = useState<RegisterRow>()
+  // A new entry starts on the date of the last one saved, for runs of entries from one statement.
+  const [entryDate, setEntryDate] = useState(today)
+  // Counts the new entries started, so each starts afresh.
+  const [entries, setEntries] = useState(0)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const remove = useDeleteTxn()
+
+  const accountList = useMemo(() => accounts.data?.accounts ?? [], [accounts.data])
+  const currency = account.data?.currency
+  const ctx = useMemo<EntryContext | undefined>(() => {
+    if (!currency) return undefined
+    const names = new Map(accountList.map((a) => [a.uid, a]))
+    return {
+      accountUid: uid,
+      currency,
+      locale,
+      currencyOf: (other) => names.get(other)?.currency,
+      transferLabel: (other) =>
+        t('register.entry.transferOption', { account: names.get(other)?.name ?? '' }),
+      pathSeparator: t('register.pathSeparator'),
+    }
+  }, [uid, currency, locale, accountList, t])
+
+  /** Back to a new entry, with focus back in the grid when an edit ends. */
+  function endEdit() {
+    setEditing(undefined)
+    setEntries((n) => n + 1)
+    gridRef.current?.focus()
+  }
+
+  function confirmDelete() {
+    if (!deleting?.uid) return
+    remove.mutate(deleting.uid, {
+      onSuccess: () => {
+        if (editing?.uid === deleting.uid) endEdit()
+        setDeleting(undefined)
+        gridRef.current?.focus()
+      },
+    })
+  }
+
+  function askDelete(row: RegisterRow) {
+    remove.reset()
+    setDeleting(row)
+  }
 
   const register = useRegister(uid, range, jump)
   const { fetchPreviousPage, fetchNextPage } = register
@@ -141,12 +199,60 @@ export function RegisterPage() {
             loading={register.isFetching}
             loadPrevious={loadPrevious}
             loadNext={loadNext}
+            onEdit={setEditing}
+            onDelete={askDelete}
+            gridRef={gridRef}
           />
           {empty && (
             <Text c="dimmed">{needle ? t('register.noMatches') : t('register.empty')}</Text>
           )}
         </>
       )}
+      {ctx &&
+        (editing?.uid ? (
+          <EditEntry
+            key={`edit-${editing.uid}`}
+            uid={editing.uid}
+            payeeName={editing.payeeName ?? undefined}
+            ctx={ctx}
+            accounts={accountList}
+            autoFocus
+            onSaved={endEdit}
+            onCancel={endEdit}
+            onDelete={() => askDelete(editing)}
+          />
+        ) : (
+          <EntryForm
+            key={`new-${entries}`}
+            initial={emptyDraft(entryDate)}
+            ctx={ctx}
+            accounts={accountList}
+            autoFocus={entries > 0}
+            onSaved={(_, draft) => {
+              setEntryDate(draft.postedOn)
+              setEntries((n) => n + 1)
+            }}
+            onCancel={() => setEntries((n) => n + 1)}
+          />
+        ))}
+      <Modal
+        opened={deleting !== undefined}
+        onClose={() => setDeleting(undefined)}
+        title={t('register.entry.deleteTitle')}
+      >
+        <Stack>
+          <Text size="sm">{t('register.entry.deleteConfirm')}</Text>
+          {remove.isError && <Alert color="red">{errorText(t, remove.error)}</Alert>}
+          <Group justify="end">
+            <Button variant="default" onClick={() => setDeleting(undefined)}>
+              {t('register.entry.cancel')}
+            </Button>
+            <Button color="red" loading={remove.isPending} onClick={confirmDelete} data-autofocus>
+              {t('register.entry.delete')}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </Stack>
   )
 }
