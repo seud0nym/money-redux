@@ -38,6 +38,16 @@ public enum Code implements LogCode {
       Level.ERROR,
       EnumSet.of(IMPORT_REASON),
       EnumSet.of(EXCEPTION, COUNT, MNY_ID)),
+  /** The importer's extract step ended without a staging file; its own log has the reason. */
+  IMPORT_EXTRACT_FAILED("import.extract_failed", Level.ERROR, EnumSet.of(EXTRACT_KIND)),
+  /** An import run failed for a reason not named by the importer or the import itself. */
+  IMPORT_JOB_FAILED("import.job_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
+  /** An import's temporary folder could not be deleted. */
+  IMPORT_CLEANUP_FAILED(
+      "import.cleanup_failed", Level.ERROR, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
+  /** A progress message could not be sent to a window. */
+  IMPORT_PROGRESS_FAILED(
+      "import.progress_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
   REQUEST_FAILED(
       "request.failed", Level.ERROR, EnumSet.of(STATUS, ERROR_CODE), EnumSet.of(EXCEPTION));
 

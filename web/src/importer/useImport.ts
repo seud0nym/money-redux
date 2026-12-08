@@ -1,0 +1,79 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import { api } from '../api/client'
+import { apiError } from '../api/errors'
+import type { components } from '../api/schema'
+
+export type ImportInfo = components['schemas']['ImportInfo']
+export type ImportStatus = components['schemas']['ImportStatus']
+
+const KEY = ['import']
+
+/** The header the upload must carry: a custom header keeps another site's page from posting here. */
+const REQUEST_HEADER = 'X-MoneyRedux-Request'
+
+/** The marker account and the import's state. Follows the WebSocket; polls while a run is going. */
+export function useImportInfo() {
+  const client = useQueryClient()
+  const query = useQuery({
+    queryKey: KEY,
+    // The socket is the main route; this covers a missed message or a dropped socket.
+    refetchInterval: (q) => (q.state.data?.status?.state === 'RUNNING' ? 2000 : false),
+    queryFn: async () => {
+      const { data, error } = await api.GET('/api/import')
+      if (error || !data) throw new Error('import')
+      return data
+    },
+  })
+
+  useEffect(() => {
+    if (typeof WebSocket === 'undefined') return
+    const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
+    const socket = new WebSocket(`${scheme}://${window.location.host}/api/ws`)
+    socket.onmessage = (event) => {
+      let message: { type?: string; status?: ImportStatus }
+      try {
+        message = JSON.parse(String(event.data))
+      } catch {
+        return
+      }
+      if (message.type !== 'import' || !message.status) return
+      const status = message.status
+      client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
+    }
+    return () => socket.close()
+  }, [client])
+
+  return query
+}
+
+export interface ImportRequest {
+  file: File
+  password: string
+  confirmOwnFile: boolean
+}
+
+/** Uploads the Money file. Resolves with the first status (running); later ones arrive as messages. */
+export function useStartImport() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ file, password, confirmOwnFile }: ImportRequest) => {
+      const form = new FormData()
+      if (password) form.append('password', password)
+      if (confirmOwnFile) form.append('confirmOwnFile', 'true')
+      // The file goes last: the server reads the other parts first.
+      form.append('file', file)
+      const response = await fetch('/api/import', {
+        method: 'POST',
+        headers: { [REQUEST_HEADER]: 'web' },
+        body: form,
+      })
+      const body: unknown = await response.json().catch(() => null)
+      if (!response.ok) throw apiError(body)
+      return body as ImportStatus
+    },
+    onSuccess: (status) => {
+      client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
+    },
+  })
+}

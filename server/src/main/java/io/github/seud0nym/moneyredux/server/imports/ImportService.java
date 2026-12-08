@@ -1,0 +1,198 @@
+package io.github.seud0nym.moneyredux.server.imports;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.ApiException;
+import io.github.seud0nym.moneyredux.server.ErrorCode;
+import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.log.Code;
+import io.github.seud0nym.moneyredux.server.log.Field;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+/**
+ * Runs a Money import in the background, one at a time: the uploaded file is copied into a fresh
+ * folder under {@code tempRoot}, the importer extracts it to staging there, {@link MnyImport} reads
+ * staging into the book, and the folder is deleted before the run is reported finished (also when
+ * it fails). Each change of {@link ImportStatus} goes to the listeners.
+ *
+ * <p>The folder holds the user's Money file, so the file's name is never read, and logs carry
+ * reason codes and counts only. Into a book that already has a Money import this is a re-import
+ * ({@link MnyImport}).
+ */
+public final class ImportService implements AutoCloseable {
+
+  private final Book book;
+  private final Supplier<Map<String, Long>> accountGroups;
+  private final Extractor extractor;
+  private final Path tempRoot;
+  private final Log log;
+  private final ExecutorService worker =
+      Executors.newSingleThreadExecutor(
+          r -> {
+            Thread t = new Thread(r, "import");
+            t.setDaemon(true);
+            return t;
+          });
+  private final List<Consumer<ImportStatus>> listeners = new CopyOnWriteArrayList<>();
+
+  private ImportStatus status = ImportStatus.idle();
+
+  /**
+   * @param accountGroups account kind to {@code account_group.id}, as {@code Seed.accountGroups}
+   *     returned it; asked for at each run
+   * @param tempRoot where each run's folder is made; created if missing, and it must be local
+   */
+  public ImportService(
+      Book book,
+      Supplier<Map<String, Long>> accountGroups,
+      Extractor extractor,
+      Path tempRoot,
+      Log log) {
+    this.book = book;
+    this.accountGroups = accountGroups;
+    this.extractor = extractor;
+    this.tempRoot = tempRoot;
+    this.log = log;
+    try {
+      Files.createDirectories(tempRoot);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /** Where uploads and each run's folder go: the web layer points its upload cache here too. */
+  public Path tempRoot() {
+    return tempRoot;
+  }
+
+  /** Calls {@code listener} with each new status, from the thread that changed it. */
+  public void onChange(Consumer<ImportStatus> listener) {
+    listeners.add(listener);
+  }
+
+  public synchronized ImportStatus status() {
+    return status;
+  }
+
+  /**
+   * Copies the file and starts the run.
+   *
+   * @param money the uploaded file's bytes
+   * @param password the Money file's password, or null
+   * @param ownFileConfirmed the user confirms the file is the book's own Money file (see {@link
+   *     MnyImport#run(Book, Path, Map, boolean, Log)})
+   * @return the status, RUNNING
+   * @throws ApiException 409 {@code CONFLICT} when a run is in progress
+   */
+  public ImportStatus start(InputStream money, String password, boolean ownFileConfirmed) {
+    synchronized (this) {
+      if (ImportStatus.RUNNING.equals(status.state())) {
+        throw new ApiException(409, ErrorCode.CONFLICT, Map.of());
+      }
+      // Claimed before the copy, so a second upload cannot start while this one is read.
+      status = ImportStatus.running(ImportStatus.EXTRACTING);
+    }
+    Path work = null;
+    Path file;
+    try {
+      work = Files.createTempDirectory(tempRoot, "import-");
+      file = work.resolve("money.mny");
+      Files.copy(money, file);
+    } catch (IOException | RuntimeException e) {
+      deleteQuietly(work);
+      publish(ImportStatus.failed("INTERNAL_ERROR", null));
+      log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
+      throw new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
+    }
+    ImportStatus first = status();
+    Path runDir = work;
+    // Told before the worker starts, so the first message is always ahead of the later ones.
+    notifyListeners(first);
+    try {
+      worker.execute(() -> run(runDir, file, password, ownFileConfirmed));
+    } catch (RuntimeException e) {
+      deleteQuietly(runDir);
+      publish(ImportStatus.failed("INTERNAL_ERROR", null));
+      throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
+    }
+    return first;
+  }
+
+  private void run(Path work, Path file, String password, boolean ownFileConfirmed) {
+    ImportStatus outcome = ImportStatus.failed("INTERNAL_ERROR", null);
+    try {
+      Path staging = extractor.extract(file, password, work);
+      publish(ImportStatus.running(ImportStatus.IMPORTING));
+      ImportResult r =
+          MnyImport.run(book, staging, new HashMap<>(accountGroups.get()), ownFileConfirmed, log);
+      outcome = ImportStatus.done(r);
+    } catch (ExtractFailed e) {
+      log.event(Code.IMPORT_EXTRACT_FAILED).with(Field.EXTRACT_KIND, e.kind()).emit();
+      outcome =
+          ImportStatus.failed(
+              e.kind() == ExtractFailed.Kind.VERIFY_FAILED
+                  ? "EXTRACT_VERIFY_FAILED"
+                  : "EXTRACT_FAILED",
+              null);
+    } catch (ImportException e) {
+      // Already logged by MnyImport, with its reason.
+      outcome = ImportStatus.failed(e.reason().name(), e.mnyId());
+    } catch (RuntimeException e) {
+      log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
+    } finally {
+      // The user's file and staging are gone before anyone is told the run ended.
+      deleteQuietly(work);
+      publish(outcome);
+    }
+  }
+
+  private void publish(ImportStatus next) {
+    synchronized (this) {
+      status = next;
+    }
+    notifyListeners(next);
+  }
+
+  private void notifyListeners(ImportStatus s) {
+    for (Consumer<ImportStatus> l : listeners) {
+      try {
+        l.accept(s);
+      } catch (RuntimeException e) {
+        // A window that cannot be told must not stop the import.
+        log.event(Code.IMPORT_PROGRESS_FAILED).with(Field.EXCEPTION, e).emit();
+      }
+    }
+  }
+
+  private void deleteQuietly(Path dir) {
+    if (dir == null) {
+      return;
+    }
+    try (Stream<Path> walk = Files.walk(dir)) {
+      for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+        Files.deleteIfExists(p);
+      }
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.IMPORT_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+  }
+
+  /** Stops accepting runs; one in progress finishes. */
+  @Override
+  public void close() {
+    worker.shutdown();
+  }
+}

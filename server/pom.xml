@@ -56,15 +56,14 @@
       <artifactId>junit-jupiter</artifactId>
     </dependency>
     <!--
-      Tests only: the staging schema (/schema/*.sql) for synthetic staging fixtures, and the extractor, to stage the
-      synthetic sample .mny end to end. Its SQLite driver is left out so the server's own (plain or crypt) is the only
-      one on the test classpath; both are org.sqlite.
+      The extractor, which the import endpoint runs on an uploaded Money file; its staging schema (/schema/*.sql) also
+      serves the tests' synthetic staging fixtures. Its SQLite driver is left out so the server's own (plain or crypt)
+      is the only one on the classpath; both are org.sqlite.
     -->
     <dependency>
       <groupId>io.github.seud0nym.moneyredux</groupId>
       <artifactId>importer-mny</artifactId>
       <version>${project.version}</version>
-      <scope>test</scope>
       <exclusions>
         <exclusion>
           <groupId>org.xerial</groupId>

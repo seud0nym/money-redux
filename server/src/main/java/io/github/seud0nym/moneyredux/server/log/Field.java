@@ -7,6 +7,7 @@ import io.github.seud0nym.moneyredux.server.ConfigKey;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
 import io.github.seud0nym.moneyredux.server.Mode;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.imports.ExtractFailed;
 import io.github.seud0nym.moneyredux.server.imports.ImportCount;
 import io.github.seud0nym.moneyredux.server.imports.ImportException;
 import io.github.seud0nym.moneyredux.server.imports.SyncAction;
@@ -44,6 +45,8 @@ public enum Field implements LogField {
   /** The name of a check view of the app schema. */
   CHECK(FieldKind.IDENT),
   MS(FieldKind.NUM),
+  /** Why the extract step gave no staging file. */
+  EXTRACT_KIND(ExtractFailed.Kind.class),
   EXCEPTION(FieldKind.EXCEPTION);
 
   private final FieldKind kind;

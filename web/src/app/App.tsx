@@ -3,6 +3,7 @@ import '@mantine/core/styles.css'
 import { Route, Routes } from 'react-router-dom'
 import { Shell } from './Shell'
 import { AccountsPage } from '../accounts/AccountsPage'
+import { ImportPage } from '../importer/ImportPage'
 import { RegisterPage } from '../register/RegisterPage'
 import { AboutPage, NotFoundPage } from './pages'
 
@@ -32,6 +33,7 @@ export function App() {
         <Route element={<Shell />}>
           <Route index element={<AccountsPage />} />
           <Route path="accounts/:uid" element={<RegisterPage />} />
+          <Route path="import" element={<ImportPage />} />
           <Route path="about" element={<AboutPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
