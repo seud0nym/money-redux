@@ -12,9 +12,15 @@ import java.util.Map;
  *     fresh import of the same staging file
  * @param synced for a re-import, by table name in the order the tables are written, what was done
  *     to the book's rows (every action, zeros included); empty for a first import
+ * @param identityAdopted for a re-import, whether the book had no recorded Money file identity and
+ *     took the staging file's, on the user's confirmation that it is the book's own file (issue
+ *     #109); false for a first import, which always records it
  */
 public record ImportResult(
-    long importRunId, Map<ImportCount, Long> counts, Map<String, Map<SyncAction, Long>> synced) {
+    long importRunId,
+    Map<ImportCount, Long> counts,
+    Map<String, Map<SyncAction, Long>> synced,
+    boolean identityAdopted) {
   public ImportResult {
     EnumMap<ImportCount, Long> all = new EnumMap<>(ImportCount.class);
     for (ImportCount c : ImportCount.values()) {
@@ -34,7 +40,7 @@ public record ImportResult(
 
   /** A first import. */
   public ImportResult(long importRunId, Map<ImportCount, Long> counts) {
-    this(importRunId, counts, Map.of());
+    this(importRunId, counts, Map.of(), false);
   }
 
   public long count(ImportCount c) {

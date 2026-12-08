@@ -285,12 +285,22 @@ class ReimportTest {
   }
 
   private void assertStops(ImportException.Reason reason, StagingFixture fx) {
+    assertStops(reason, fx, false);
+  }
+
+  /**
+   * @param ownFileConfirmed whether the user confirms the staging comes from the book's own Money
+   *     file
+   */
+  private void assertStops(
+      ImportException.Reason reason, StagingFixture fx, boolean ownFileConfirmed) {
     Map<String, List<Map<String, Object>>> before = snapshot();
     long runs = bk.dsl().fetchCount(IMPORT_RUN);
     Path staging = fx.path();
     ImportException e =
         assertThrows(
-            ImportException.class, () -> MnyImport.run(bk.book, staging, bk.groups, bk.log));
+            ImportException.class,
+            () -> MnyImport.run(bk.book, staging, bk.groups, ownFileConfirmed, bk.log));
     assertEquals(reason, e.reason());
     assertEquals(before, snapshot(), "the book is unchanged");
     assertEquals(runs, bk.dsl().fetchCount(IMPORT_RUN), "no run is recorded");
@@ -949,6 +959,108 @@ class ReimportTest {
     run(money());
     bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).execute();
     assertStops(ImportException.Reason.BOOK_IDENTITY_MISSING, money());
+  }
+
+  // ---- adopting the identity (issue #109) ----
+
+  private String bookIdentity() {
+    return bk.dsl().select(BOOK.MNY_IDENTITY).from(BOOK).fetchOne(BOOK.MNY_IDENTITY);
+  }
+
+  private ImportResult runConfirmed(StagingFixture fx) {
+    return MnyImport.run(bk.book, fx.path(), bk.groups, true, bk.log);
+  }
+
+  @Test
+  void aConfirmedOwnFileAdoptsTheIdentityThenReimportsNormally() {
+    run(money());
+    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).execute();
+
+    ImportResult adopted = runConfirmed(money().set("txn", 1001, "memo", "CANARY_CHANGED"));
+
+    assertTrue(adopted.identityAdopted());
+    assertEquals(StagingFixture.IDENTITY, bookIdentity());
+    assertEquals(
+        "CANARY_CHANGED",
+        bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1001L)).fetchOne().getMemo());
+    assertEquals(1, adopted.synced("txn", SyncAction.UPDATED));
+    assertEquals(1, countsJson(adopted.importRunId(), "$.identity_adopted"));
+    assertTrue(bk.logged().contains("event=import.identity_adopted"));
+
+    // From now on the book is re-imported as any other, with no confirmation.
+    ImportResult again = run(money().set("txn", 1001, "memo", "CANARY_AGAIN"));
+    assertFalse(again.identityAdopted());
+    assertEquals(0, countsJson(again.importRunId(), "$.identity_adopted"));
+    assertEquals(1, again.synced("txn", SyncAction.UPDATED));
+    assertEquals(StagingFixture.IDENTITY, bookIdentity());
+  }
+
+  @Test
+  void withoutConfirmationABookWithNoIdentityIsStillRefused() {
+    run(money());
+    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).execute();
+    assertStops(ImportException.Reason.BOOK_IDENTITY_MISSING, money(), false);
+    assertNull(bookIdentity());
+  }
+
+  @Test
+  void aConfirmedReimportThatFailsAdoptsNothing() {
+    run(money());
+    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).execute();
+    // A split line that does not add up to its transaction: the fresh import's checks stop it.
+    assertStops(
+        ImportException.Reason.CHECK_FAILED,
+        money().exec("update txn_split set amount_cents = -1 where txn_id = 1001"),
+        true);
+    assertNull(bookIdentity());
+    assertFalse(bk.logged().contains("event=import.identity_adopted"));
+  }
+
+  @Test
+  void aConfirmedReimportThatFailsInTheBookAdoptsNothing() {
+    run(money());
+    bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).execute();
+    // An account made in the app with the name of an account Money adds: the write fails.
+    bk.dsl()
+        .insertInto(ACCOUNT)
+        .set(ACCOUNT.UID, Uid.next())
+        .set(ACCOUNT.NAME, "CANARY_LATER")
+        .set(ACCOUNT.KIND, "cash")
+        .set(ACCOUNT.CURRENCY_CODE, "AUD")
+        .set(ACCOUNT.OPENED_ON, "2024-01-01")
+        .set(ACCOUNT.INCLUDE_IN_FORECAST, 1L)
+        .execute();
+    assertStops(
+        ImportException.Reason.WRITE_FAILED,
+        money().account(106, "CANARY_LATER", "bank", "2024-01-01", 0),
+        true);
+    assertNull(bookIdentity());
+  }
+
+  @Test
+  void confirmationNeverReadoptsABookThatHasAnIdentity() {
+    run(money());
+    assertStops(
+        ImportException.Reason.DIFFERENT_FILE,
+        money().setMeta("source_identity", "f".repeat(64)),
+        true);
+    assertEquals(StagingFixture.IDENTITY, bookIdentity());
+
+    // Its own file, confirmed or not, is an ordinary re-import: nothing is adopted.
+    ImportResult r = runConfirmed(money());
+    assertFalse(r.identityAdopted());
+    assertEquals(0, countsJson(r.importRunId(), "$.identity_adopted"));
+    assertFalse(bk.logged().contains("event=import.identity_adopted"));
+    assertEquals(StagingFixture.IDENTITY, bookIdentity());
+  }
+
+  @Test
+  void confirmationOnAFirstImportAdoptsNothing() {
+    ImportResult r = runConfirmed(money());
+    assertFalse(r.reimport());
+    assertFalse(r.identityAdopted());
+    assertEquals(StagingFixture.IDENTITY, bookIdentity());
+    assertFalse(bk.logged().contains("event=import.identity_adopted"));
   }
 
   @Test

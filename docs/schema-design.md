@@ -1187,7 +1187,10 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   (`APP_ROW_CONFLICT`). An expense type the schema's cascade clears from an imported subcategory (its parent became
   income) comes back when Money moves it under an expense category.
 - A book whose first import recorded no identity (one imported before `book.mny_identity` existed) cannot be
-  re-imported (`BOOK_IDENTITY_MISSING`).
+  re-imported (`BOOK_IDENTITY_MISSING`), unless the user confirms in the request that the staging file comes from
+  the book's own Money file. The staging file's identity is then recorded in the re-import's transaction, so a
+  failed re-import records nothing, and the run's `counts_json` says so (`identity_adopted`); later re-imports
+  check it as usual. A book that has an identity never takes another, confirmed or not (`DIFFERENT_FILE`).
 - Order: rows gone from Money that nothing uses are deleted before any write (a category moved deeper must not
   still hold a subcategory Money deleted); rows are written in the fresh copy's order, shallower categories first;
   unique values (names, an investment activity's cash leg) are given up before they move. A row already hidden by an earlier re-import, whose name nothing needs, is left as it is. The
@@ -1197,7 +1200,7 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   files).
 - Money keeps the salt at 0x72 when it edits and saves a file, and when it restores a backup (verified on a real
   file, `importer/mny/docs/money-notes.md`); a new file gets a different one.
-- `counts_json`: `{"replaced_app_edits": n, "tables": {"<table>": {"inserted", "updated", "deleted", "hidden",
+- `counts_json`: `{"replaced_app_edits": n, "identity_adopted": 0 or 1, "tables": {"<table>": {"inserted", "updated", "deleted", "hidden",
   "replaced_app_edits"}}, "money": {<the first import's counts for this file>}}`.
 - Afterwards every imported row is compared with the copy again and the `v_chk_*` views are run; any difference
   stops the re-import (`REIMPORT_MISMATCH`, `CHECK_FAILED`).

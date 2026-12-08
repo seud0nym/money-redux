@@ -543,11 +543,20 @@ final class Reimport {
   /**
    * Re-imports {@code staged} into {@code book}.
    *
+   * @param ownFileConfirmed the user confirms that {@code staged} comes from the book's own Money
+   *     file. Only a book with no recorded identity (imported before it existed) uses it: the
+   *     staging file's identity is then recorded, in the re-import's transaction. A book that has
+   *     an identity ignores it.
    * @throws ImportException with a reason; the book is unchanged
    */
-  static ImportResult run(Book book, Staged staged, Map<String, Long> accountGroups, Log log) {
+  static ImportResult run(
+      Book book,
+      Staged staged,
+      Map<String, Long> accountGroups,
+      boolean ownFileConfirmed,
+      Log log) {
     // Cheap refusals first, before the fresh import.
-    checkIdentity(book.dsl(), staged);
+    checkIdentity(book.dsl(), staged, ownFileConfirmed);
     ImportResult money;
     Side fresh;
     long startMonth;
@@ -564,10 +573,18 @@ final class Reimport {
     }
     return book.dsl()
         .transactionResult(
-            cfg -> new Reimport(cfg.dsl(), fresh, startMonth, staged, money, log).sync());
+            cfg ->
+                new Reimport(cfg.dsl(), fresh, startMonth, staged, money, ownFileConfirmed, log)
+                    .sync());
   }
 
-  private static void checkIdentity(DSLContext db, Staged staged) {
+  /**
+   * Refuses a staging file that is not from the book's Money file.
+   *
+   * @return whether the staging file's identity is to be adopted: the book has none and the user
+   *     confirmed the file is the book's own
+   */
+  private static boolean checkIdentity(DSLContext db, Staged staged, boolean ownFileConfirmed) {
     Record r = db.select(BOOK.BASE_CURRENCY_CODE, BOOK.MNY_IDENTITY).from(BOOK).fetchOne();
     if (r == null) {
       throw new ImportException(Reason.NO_BOOK);
@@ -577,11 +594,15 @@ final class Reimport {
     }
     String identity = r.get(BOOK.MNY_IDENTITY);
     if (identity == null) {
+      if (ownFileConfirmed) {
+        return true;
+      }
       throw new ImportException(Reason.BOOK_IDENTITY_MISSING);
     }
     if (!identity.equals(staged.sourceIdentity())) {
       throw new ImportException(Reason.DIFFERENT_FILE);
     }
+    return false;
   }
 
   /**
@@ -606,6 +627,10 @@ final class Reimport {
 
   private final Staged staged;
   private final ImportResult money;
+
+  /** The user confirmed the staging file is the book's own (see {@link #run}). */
+  private final boolean ownFileConfirmed;
+
   private final Log log;
   private final Map<Table<?>, EnumMap<SyncAction, Long>> counts = new LinkedHashMap<>();
   private final Map<Table<?>, Set<String>> keptHidden = new HashMap<>();
@@ -618,12 +643,19 @@ final class Reimport {
   private long lastFinish;
 
   private Reimport(
-      DSLContext db, Side fresh, long startMonth, Staged staged, ImportResult money, Log log) {
+      DSLContext db,
+      Side fresh,
+      long startMonth,
+      Staged staged,
+      ImportResult money,
+      boolean ownFileConfirmed,
+      Log log) {
     this.db = db;
     this.fresh = fresh;
     this.startMonth = startMonth;
     this.staged = staged;
     this.money = money;
+    this.ownFileConfirmed = ownFileConfirmed;
     this.log = log;
     for (Spec s : SPECS) {
       EnumMap<SyncAction, Long> m = new EnumMap<>(SyncAction.class);
@@ -641,9 +673,21 @@ final class Reimport {
   }
 
   private ImportResult sync() {
-    checkIdentity(db, staged);
+    boolean adopt = checkIdentity(db, staged, ownFileConfirmed);
     if (!applies(db)) {
       throw new ImportException(Reason.NO_BOOK);
+    }
+    if (adopt) {
+      // Issue #109: a book imported before the identity existed takes this file's, as a first
+      // import would have; any failure below rolls it back with the rest.
+      int adopted =
+          db.update(BOOK)
+              .set(BOOK.MNY_IDENTITY, staged.sourceIdentity())
+              .where(BOOK.MNY_IDENTITY.isNull())
+              .execute();
+      if (adopted != 1) {
+        throw new ImportException(Reason.WRITE_FAILED);
+      }
     }
     lastFinish =
         db.select(DSL.max(IMPORT_RUN.FINISHED_AT_MS))
@@ -700,7 +744,7 @@ final class Reimport {
     for (Spec s : SPECS) {
       synced.put(s.name(), counts.get(s.table));
     }
-    ImportResult result = new ImportResult(runId, money.counts(), synced);
+    ImportResult result = new ImportResult(runId, money.counts(), synced, adopt);
     db.update(IMPORT_RUN)
         .set(IMPORT_RUN.STATUS, "done")
         .set(IMPORT_RUN.FINISHED_AT_MS, Math.max(startedAt, System.currentTimeMillis()))
@@ -1176,7 +1220,9 @@ final class Reimport {
 
   private static String countsJson(ImportResult r) {
     StringBuilder b = new StringBuilder("{\"replaced_app_edits\":");
-    b.append(r.synced(SyncAction.REPLACED_APP_EDITS)).append(",\"tables\":{");
+    b.append(r.synced(SyncAction.REPLACED_APP_EDITS));
+    b.append(",\"identity_adopted\":").append(r.identityAdopted() ? 1 : 0);
+    b.append(",\"tables\":{");
     boolean firstTable = true;
     for (Map.Entry<String, Map<SyncAction, Long>> t : r.synced().entrySet()) {
       b.append(firstTable ? "" : ",").append('"').append(t.getKey()).append("\":{");

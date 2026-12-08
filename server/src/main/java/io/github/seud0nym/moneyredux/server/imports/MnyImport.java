@@ -32,19 +32,34 @@ public final class MnyImport {
   private MnyImport() {}
 
   /**
-   * @param accountGroups account kind to {@code account_group.id}, as {@code Seed.accountGroups}
-   *     returned it; an account of a kind not in it gets no group
-   * @throws ImportException with a reason; the book is unchanged
+   * An import without the user's confirmation that the staging file is the book's own: see {@link
+   * #run(Book, Path, Map, boolean, Log)}.
    */
   public static ImportResult run(
       Book book, Path staging, Map<String, Long> accountGroups, Log log) {
+    return run(book, staging, accountGroups, false, log);
+  }
+
+  /**
+   * @param accountGroups account kind to {@code account_group.id}, as {@code Seed.accountGroups}
+   *     returned it; an account of a kind not in it gets no group
+   * @param ownFileConfirmed the user confirms that the staging file comes from the book's own Money
+   *     file. Used only by a re-import into a book with no recorded identity (one imported before
+   *     it existed): the identity is then recorded with the re-import ({@link
+   *     ImportResult#identityAdopted()}). Without it such a book is refused ({@code
+   *     BOOK_IDENTITY_MISSING}); a book that has an identity never takes another ({@code
+   *     DIFFERENT_FILE}).
+   * @throws ImportException with a reason; the book is unchanged
+   */
+  public static ImportResult run(
+      Book book, Path staging, Map<String, Long> accountGroups, boolean ownFileConfirmed, Log log) {
     long started = System.nanoTime();
     log.event(Code.IMPORT_STARTED).emit();
     ImportResult result;
     try {
       Staged staged = read(staging);
       if (Reimport.applies(book.dsl())) {
-        result = Reimport.run(book, staged, accountGroups, log);
+        result = Reimport.run(book, staged, accountGroups, ownFileConfirmed, log);
       } else {
         result =
             book.dsl()
@@ -57,6 +72,10 @@ public final class MnyImport {
     }
     // Committed. A failure to log from here on is not a failed import, so it is not reported as
     // one.
+    if (result.identityAdopted()) {
+      // That it was adopted, never the identity itself.
+      log.event(Code.IMPORT_IDENTITY_ADOPTED).emit();
+    }
     for (Map.Entry<ImportCount, Long> e : result.counts().entrySet()) {
       log.event(Code.IMPORT_COUNTED)
           .with(Field.IMPORT_COUNT, e.getKey())
