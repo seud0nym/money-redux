@@ -1150,7 +1150,11 @@ class TransactionsApiTest {
       {ok + "\"splits\":[{}]}", "splits[0].amountCents"},
       {"{\"postedOn\":\"2024-03-01\",\"amountCents\":-100}", "splits"},
       {ok + "\"splits\":[]}", "splits"},
-      {ok + "\"splits\":{}}", "splits"}
+      {ok + "\"splits\":{}}", "splits"},
+      {ok + "\"splits\":[" + line + "]} CANARY_TRAILING", "body"},
+      {ok + "\"splits\":[" + line + "]}{}", "body"},
+      {ok + "\"amountCents\":-200,\"splits\":[" + line + "]}", "body"},
+      {ok + "\"splits\":[{\"amountCents\":-100,\"amountCents\":-100}]}", "body"}
     };
     for (String[] c : cases) {
       Resp r = sendRaw("POST", "/api/accounts/" + a + "/transactions", c[0]);

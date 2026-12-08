@@ -873,6 +873,28 @@ class BillsApiTest extends ScheduleApiTestBase {
     assertEquals("2025-01-05", nextDue(s));
   }
 
+  @Test
+  void enterAndSkipRefuseTrailingContentAndDuplicateProperties() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "monthly", 1, "2025-01-05", "2025-01-05");
+    String ok = body("2025-01-05", null);
+    for (String path : List.of(enterPath(s), skipPath(s))) {
+      for (String bad :
+          new String[] {
+            ok + " CANARY_TRAILING",
+            ok + "{}",
+            "{\"occurrenceOn\":\"2025-01-05\",\"occurrenceOn\":\"2025-01-05\"}"
+          }) {
+        JsonNode e = post(path, bad, 400);
+        assertEquals("BAD_REQUEST", e.get("code").asText(), bad);
+        assertEquals("body", e.get("params").get("field").asText(), bad);
+      }
+    }
+    assertLogHasNoCanary();
+    assertEquals(0, count("txn"));
+    assertEquals("2025-01-05", nextDue(s));
+  }
+
   // ---- 6. skip ---------------------------------------------------------------------------------
 
   @Test

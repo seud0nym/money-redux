@@ -155,7 +155,7 @@ final class BillsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void enter(Context ctx) {
-    JsonBody body = JsonBody.read(ctx, REQUEST_FIELDS);
+    RequestBody body = RequestBody.read(ctx, REQUEST_FIELDS);
     LocalDate occurrenceOn = LocalDate.parse(body.requiredDate("occurrenceOn"));
     String posted = body.optionalString("postedOn");
     LocalDate postedOn = posted == null ? null : LocalDate.parse(body.requiredDate("postedOn"));
@@ -192,7 +192,7 @@ final class BillsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void skip(Context ctx) {
-    JsonBody body = JsonBody.read(ctx, REQUEST_FIELDS);
+    RequestBody body = RequestBody.read(ctx, REQUEST_FIELDS);
     LocalDate occurrenceOn = LocalDate.parse(body.requiredDate("occurrenceOn"));
     if (body.optionalString("postedOn") != null) {
       // Not used by a skip, but held to the same form as on enter.

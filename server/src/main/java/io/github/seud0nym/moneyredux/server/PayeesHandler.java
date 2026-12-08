@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.OrderField;
@@ -30,6 +31,8 @@ import org.jooq.impl.DSL;
  * them; regex aliases are matched as text, never run. Names starting with the search come first.
  */
 final class PayeesHandler {
+
+  private static final Set<String> NEW_PAYEE_FIELDS = Set.of("name", "defaultCategoryUid");
 
   static final String PATH = "/api/payees";
 
@@ -142,7 +145,9 @@ final class PayeesHandler {
       })
   static void create(Context ctx) {
     DSLContext dsl = ctx.appData(ServerApp.DSL);
-    NewPayee in = Lists.body(ctx, NewPayee.class);
+    RequestBody body = RequestBody.read(ctx, NEW_PAYEE_FIELDS);
+    NewPayee in =
+        new NewPayee(body.optionalString("name"), body.optionalString("defaultCategoryUid"));
     String name = Lists.name(in.name());
     Long categoryId = null;
     if (in.defaultCategoryUid() != null) {
