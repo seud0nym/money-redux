@@ -282,6 +282,8 @@ final class Reimport {
               .ref(TXN_SPLIT.INVESTMENT_TXN_ID, INVESTMENT_TXN)
               .late(TXN_SPLIT.TRANSFER_SPLIT_ID)
               .appOwned(TXN_SPLIT.IS_TAX_RELATED, TXN_SPLIT.EXPENSE_TYPE)
+              // One cash leg per investment activity: a leg Money moves to another line moves free.
+              .unique(TXN_SPLIT.INVESTMENT_TXN_ID)
               .done(),
           new Spec(TXN_CLASSIFICATION)
               .child(
@@ -546,16 +548,23 @@ final class Reimport {
   static ImportResult run(Book book, Staged staged, Map<String, Long> accountGroups, Log log) {
     // Cheap refusals first, before the fresh import.
     checkIdentity(book.dsl(), staged);
+    ImportResult money;
+    Side fresh;
+    long startMonth;
+    // The fresh book is read whole and closed before the book's transaction, so nothing can fail
+    // after that commits.
     try (Book scratch = Book.inMemory(log)) {
       copyReferenceRows(book.dsl(), scratch.dsl());
-      ImportResult money =
+      money =
           scratch
               .dsl()
               .transactionResult(cfg -> new Writer(cfg.dsl(), staged, accountGroups, log).run());
-      Side fresh = new Side(scratch.dsl(), true);
-      return book.dsl()
-          .transactionResult(cfg -> new Reimport(cfg.dsl(), fresh, staged, money, log).sync());
+      fresh = new Side(scratch.dsl(), true);
+      startMonth = scratch.dsl().select(BOOK.BUDGET_START_MONTH).from(BOOK).fetchOne(0, Long.class);
     }
+    return book.dsl()
+        .transactionResult(
+            cfg -> new Reimport(cfg.dsl(), fresh, startMonth, staged, money, log).sync());
   }
 
   private static void checkIdentity(DSLContext db, Staged staged) {
@@ -591,18 +600,28 @@ final class Reimport {
 
   private final DSLContext db;
   private final Side fresh;
+
+  /** The budget's start month, a book setting the budget import sets from Money. */
+  private final long startMonth;
+
   private final Staged staged;
   private final ImportResult money;
   private final Log log;
   private final Map<Table<?>, EnumMap<SyncAction, Long>> counts = new LinkedHashMap<>();
   private final Map<Table<?>, Set<String>> keptHidden = new HashMap<>();
+
+  /** Rows gone from Money and already hidden, whose names nothing needs: left as they are. */
+  private final Map<Table<?>, Set<String>> leftHidden = new HashMap<>();
+
   private Side real;
   private long runId;
   private long lastFinish;
 
-  private Reimport(DSLContext db, Side fresh, Staged staged, ImportResult money, Log log) {
+  private Reimport(
+      DSLContext db, Side fresh, long startMonth, Staged staged, ImportResult money, Log log) {
     this.db = db;
     this.fresh = fresh;
+    this.startMonth = startMonth;
     this.staged = staged;
     this.money = money;
     this.log = log;
@@ -613,6 +632,7 @@ final class Reimport {
       }
       counts.put(s.table, m);
       keptHidden.put(s.table, new HashSet<>());
+      leftHidden.put(s.table, new HashSet<>());
     }
   }
 
@@ -646,8 +666,15 @@ final class Reimport {
     for (Spec s : SPECS) {
       plans.put(s, plan(s));
     }
+    checkCategoryKinds(spec(CATEGORY), plans.get(spec(CATEGORY)));
     for (Spec s : SPECS) {
       clear(s, plans.get(s));
+    }
+    // Rows gone from Money that nothing uses go first, so they are not in the way of the writes
+    // (a category moved deeper still holding a child Money deleted).
+    for (int i = SPECS.size() - 1; i >= 0; i--) {
+      Spec s = SPECS.get(i);
+      deleteUnused(s, plans.get(s).gone);
     }
     for (Spec s : SPECS) {
       write(s, plans.get(s));
@@ -655,10 +682,15 @@ final class Reimport {
     for (Spec s : SPECS) {
       writeLate(s, plans.get(s));
     }
+    removeAppTransferSides();
     for (int i = SPECS.size() - 1; i >= 0; i--) {
       Spec s = SPECS.get(i);
       remove(s, plans.get(s));
     }
+    db.update(BOOK)
+        .set(BOOK.BUDGET_START_MONTH, startMonth)
+        .where(BOOK.BUDGET_START_MONTH.ne(startMonth))
+        .execute();
 
     verify();
     Writer.checkViews(db, log);
@@ -675,6 +707,61 @@ final class Reimport {
         .where(IMPORT_RUN.ID.eq(runId))
         .execute();
     return result;
+  }
+
+  private static Spec spec(Table<?> t) {
+    for (Spec s : SPECS) {
+      if (s.table.equals(t)) {
+        return s;
+      }
+    }
+    throw new IllegalArgumentException("no spec");
+  }
+
+  /**
+   * A category whose kind Money changes takes its subcategories with it (the schema's cascade). A
+   * subcategory made in the app would be changed by that, so the re-import stops instead.
+   */
+  private void checkCategoryKinds(Spec s, Plan p) {
+    int kind = s.compared.indexOf(CATEGORY.KIND);
+    for (Map.Entry<String, Row> e : p.updates.entrySet()) {
+      Row f = fresh.owned(s).get(e.getKey());
+      Row r = e.getValue();
+      if (Objects.equals(f.values().get(kind), r.values().get(kind))) {
+        continue;
+      }
+      long id = r.rec().get(CATEGORY.ID);
+      boolean appBelow =
+          db.fetchExists(
+              CATEGORY,
+              CATEGORY
+                  .MNY_ID
+                  .isNull()
+                  .and(
+                      CATEGORY
+                          .PARENT_ID
+                          .eq(id)
+                          .or(
+                              CATEGORY.PARENT_ID.in(
+                                  DSL.select(DSL.field("id", Long.class))
+                                      .from(DSL.table("category"))
+                                      .where(DSL.field("parent_id", Long.class).eq(id))))));
+      if (appBelow) {
+        stopForAppRow(s, r.rec().get(CATEGORY.MNY_ID));
+      }
+    }
+  }
+
+  private void stopForAppRow(Spec s, Long mny) {
+    var event =
+        log.event(Code.IMPORT_CHECK_FAILED)
+            .with(Field.CHECK, Ident.of(s.name(), 1))
+            .with(Field.COUNT, 1);
+    if (mny != null) {
+      event.with(Field.MNY_ID, mny);
+    }
+    event.emit();
+    throw new ImportException(Reason.APP_ROW_CONFLICT, null, mny);
   }
 
   private String sourceVersion() {
@@ -717,6 +804,11 @@ final class Reimport {
    */
   private void clear(Spec s, Plan p) {
     if (s.unique.isEmpty() && s.late.isEmpty()) {
+      for (Row r : p.gone) {
+        if (alreadyHidden(s, r)) {
+          leftHidden.get(s.table).add(r.key());
+        }
+      }
       return;
     }
     Set<String> lateChanges = new HashSet<>();
@@ -727,6 +819,10 @@ final class Reimport {
     rows.addAll(p.updates.values());
     for (Row r : rows) {
       boolean gone = !p.updates.containsKey(r.key());
+      if (gone && alreadyHidden(s, r) && !nameNeeded(s, r)) {
+        leftHidden.get(s.table).add(r.key());
+        continue;
+      }
       Map<org.jooq.Field<?>, Object> m = new LinkedHashMap<>();
       for (TableField<?, ?> f : s.unique) {
         m.put(f, f.getType() == String.class ? PLACEHOLDER + r.rec().get("uid") : null);
@@ -740,6 +836,26 @@ final class Reimport {
         db.update(s.table).set(m).where(pk(s.table, r.rec())).execute();
       }
     }
+  }
+
+  private static boolean alreadyHidden(Spec s, Row r) {
+    return s.hidden != null && ((Number) r.rec().get(s.hidden)).longValue() == 1L;
+  }
+
+  /** Whether a fresh row has one of this row's unique values, so it must give it up first. */
+  private boolean nameNeeded(Spec s, Row r) {
+    for (TableField<?, ?> u : s.unique) {
+      Object v = r.rec().get(u);
+      for (Row f : fresh.owned(s).values()) {
+        Object w = f.rec().get(u);
+        if (v instanceof String a && w instanceof String b
+            ? a.equalsIgnoreCase(b)
+            : v != null && v.equals(w)) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** Inserts and updates, in the fresh book's order (a parent before its children). */
@@ -847,31 +963,43 @@ final class Reimport {
   }
 
   /**
+   * The other side of a transfer the app made from an imported line (a one-line transaction the app
+   * adds in the other account). Money's line wins, so where it no longer points back, that side
+   * goes with the edit that made it, as when the app removes a transfer. An app transaction of more
+   * lines cannot be undone that way, so the re-import stops.
+   */
+  private void removeAppTransferSides() {
+    var s = TXN_SPLIT.as("s");
+    var x = TXN_SPLIT.as("x");
+    Spec txns = spec(TXN);
+    for (Record r :
+        db.select(s.TXN_ID, x.TXN_ID)
+            .from(s)
+            .join(x)
+            .on(x.ID.eq(s.TRANSFER_SPLIT_ID))
+            .where(x.TRANSFER_SPLIT_ID.isDistinctFrom(s.ID))
+            .fetch()) {
+      long appTxn = r.get(s.TXN_ID);
+      String mine = real.keyOf(TXN, appTxn);
+      String theirs = real.keyOf(TXN, r.get(x.TXN_ID));
+      if (Side.ownedKey(mine) || !Side.ownedKey(theirs)) {
+        continue; // Not an app side of an imported line: the checks afterwards judge it.
+      }
+      if (db.fetchCount(TXN_SPLIT, TXN_SPLIT.TXN_ID.eq(appTxn)) != 1) {
+        Row line = real.owned(txns).get(theirs);
+        stopForAppRow(txns, line == null ? null : line.rec().get(TXN.MNY_ID));
+      }
+      db.deleteFrom(TXN).where(TXN.ID.eq(appTxn)).execute();
+    }
+  }
+
+  /**
    * Rows gone from Money, deleted once nothing else uses them. A row still used by rows made in the
    * app is hidden where its table can hide rows; otherwise the re-import stops.
    */
   private void remove(Spec s, Plan p) {
-    List<Row> pending = new ArrayList<>(p.gone);
-    boolean progress = true;
-    while (progress && !pending.isEmpty()) {
-      progress = false;
-      for (var it = pending.iterator(); it.hasNext(); ) {
-        Row r = it.next();
-        if (referenced(s.table, r.rec())) {
-          continue;
-        }
-        db.deleteFrom(s.table).where(pk(s.table, r.rec())).execute();
-        add(s, SyncAction.DELETED);
-        if (s.isChild()
-            && fresh.owned.get(s.parent).containsKey(r.parentKey())
-            && r.updatedAt() > lastFinish) {
-          // A line the app added to, or changed in, a row Money still has.
-          add(s, SyncAction.REPLACED_APP_EDITS);
-        }
-        it.remove();
-        progress = true;
-      }
-    }
+    List<Row> pending = p.gone;
+    deleteUnused(s, pending);
     if (pending.isEmpty()) {
       return;
     }
@@ -889,6 +1017,10 @@ final class Reimport {
           Reason.DELETED_ROW_IN_USE, null, mny == null ? null : ((Number) mny).longValue());
     }
     for (Row r : pending) {
+      keptHidden.get(s.table).add(r.key());
+      if (leftHidden.get(s.table).contains(r.key())) {
+        continue; // Hidden by an earlier re-import, and nothing about it changes.
+      }
       Map<org.jooq.Field<?>, Object> m = new LinkedHashMap<>();
       for (TableField<?, ?> f : s.unique) {
         m.put(f, r.rec().get(f));
@@ -906,10 +1038,33 @@ final class Reimport {
             .emit();
         throw new ImportException(Reason.HIDDEN_NAME_TAKEN, e, mny);
       }
-      if (((Number) r.rec().get(s.hidden)).longValue() == 0L) {
+      if (!alreadyHidden(s, r)) {
         add(s, SyncAction.HIDDEN);
       }
-      keptHidden.get(s.table).add(r.key());
+    }
+  }
+
+  /** Deletes the rows of {@code pending} that nothing uses, and takes them out of it. */
+  private void deleteUnused(Spec s, List<Row> pending) {
+    boolean progress = true;
+    while (progress && !pending.isEmpty()) {
+      progress = false;
+      for (var it = pending.iterator(); it.hasNext(); ) {
+        Row r = it.next();
+        if (referenced(s.table, r.rec())) {
+          continue;
+        }
+        db.deleteFrom(s.table).where(pk(s.table, r.rec())).execute();
+        add(s, SyncAction.DELETED);
+        // An app edit lost with the row: for a child row, only while its parent stays (a line the
+        // app added to, or changed in, a row Money still has); a parent that goes counts its own.
+        boolean counts = !s.isChild() || fresh.owned.get(s.parent).containsKey(r.parentKey());
+        if (counts && r.updatedAt() > lastFinish) {
+          add(s, SyncAction.REPLACED_APP_EDITS);
+        }
+        it.remove();
+        progress = true;
+      }
     }
   }
 
@@ -964,6 +1119,14 @@ final class Reimport {
             .with(Field.COUNT, wrong)
             .emit();
       }
+    }
+    Long month = db.select(BOOK.BUDGET_START_MONTH).from(BOOK).fetchOne(0, Long.class);
+    if (month == null || month != startMonth) {
+      ok = false;
+      log.event(Code.IMPORT_CHECK_FAILED)
+          .with(Field.CHECK, Ident.of(BOOK.getName(), 1))
+          .with(Field.COUNT, 1)
+          .emit();
     }
     if (!ok) {
       throw new ImportException(Reason.REIMPORT_MISMATCH);

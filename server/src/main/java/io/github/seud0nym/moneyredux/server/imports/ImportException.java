@@ -38,6 +38,12 @@ public final class ImportException extends RuntimeException implements FailureWr
      * added has taken its name.
      */
     HIDDEN_NAME_TAKEN,
+    /**
+     * A change Money made to an imported row would change a row made in the app: a category whose
+     * kind changes over a subcategory made in the app, or an imported line the app made a transfer
+     * from a transaction of more than one line.
+     */
+    APP_ROW_CONFLICT,
     /** After a re-import, the book's imported rows differ from what Money holds. */
     REIMPORT_MISMATCH,
     /**

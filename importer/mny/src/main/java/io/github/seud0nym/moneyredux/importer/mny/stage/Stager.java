@@ -434,6 +434,10 @@ public final class Stager {
       sourceMtime = StepFailure.guard(Step.READ_RAW, () -> raw.meta("source_mtime"));
       sourceIdentity = StepFailure.guard(Step.READ_RAW, () -> raw.meta("source_identity"));
     }
+    if (sourceIdentity == null) {
+      // An archive from before the identity was recorded: the server would refuse its staging.
+      throw StepFailure.of(Step.READ_RAW, Reason.RAW_IDENTITY_MISSING);
+    }
 
     for (Map.Entry<Long, Integer> e : t.accounts().countByType().entrySet()) {
       log.event(Code.STAGE_ACCOUNT_KIND)

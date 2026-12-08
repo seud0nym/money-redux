@@ -169,7 +169,10 @@ Into a book that already has a Money import, the same call re-imports (`Reimport
 imported in full into a book in memory, with every check of a first import, then the book is brought to match it in
 one transaction, by table and Money id. The result also holds, per table, the rows inserted, updated, deleted and
 hidden, and the app edits replaced (`SyncAction`); `import_run.counts_json` stores them. A staging file from another
-Money file is refused (`DIFFERENT_FILE`). The copy is held in memory only (SQLite temporary storage too), never in a file.
+Money file is refused (`DIFFERENT_FILE`). A re-import needs the identity the first import recorded: a book whose
+first import recorded none (`book.mny_identity` null, as for a book imported before it existed) is refused
+(`BOOK_IDENTITY_MISSING`), even with its own Money file. A change in Money that would change a row made in the app
+stops the re-import (`APP_ROW_CONFLICT`). The copy is held in memory only (SQLite temporary storage too), never in a file.
 
 - The staging file is opened read-only (`ReadOnlyFile`) and never written. Its rows are read with a few fixed
   plain-SQL queries: the staging schema has no generated jOOQ classes.

@@ -23,6 +23,11 @@ public enum Reason {
   /** raw.sqlite was written by a different archive format version; rerun the raw step. */
   RAW_FORMAT_UNSUPPORTED,
   RAW_NOT_A_FILE,
+  /**
+   * raw.sqlite holds no source_identity: it was written before the identity was recorded; rerun the
+   * raw step.
+   */
+  RAW_IDENTITY_MISSING,
   /** A column the transform needs is missing or has an unexpected type. */
   MISSING_COLUMN,
   /** ACCT.at holds a code with no known account kind. */

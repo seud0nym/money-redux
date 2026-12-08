@@ -612,7 +612,8 @@ class ReimportTest {
             bk.dsl().selectFrom(TXN).where(TXN.ID.eq(inImported)).fetchOne()),
         "app rows are untouched");
 
-    // Again: the payee stays hidden, and nothing more is counted.
+    // Again: the payee stays hidden, as it is, and nothing more is counted.
+    var hiddenBefore = bk.dsl().selectFrom(PAYEE).where(PAYEE.MNY_ID.eq(203L)).fetchOne();
     ImportResult again =
         run(
             money()
@@ -621,6 +622,10 @@ class ReimportTest {
                 .exec("delete from payee where id = 203"));
     assertEquals(0L, again.synced(SyncAction.HIDDEN));
     assertEquals(0L, again.synced(SyncAction.DELETED));
+    assertEquals(
+        hiddenBefore,
+        bk.dsl().selectFrom(PAYEE).where(PAYEE.MNY_ID.eq(203L)).fetchOne(),
+        "not written again, not even its updated time");
   }
 
   @Test
@@ -655,6 +660,13 @@ class ReimportTest {
     var hidden = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(305L)).fetchOne();
     assertEquals(1L, hidden.getIsHidden());
     assertEquals("CANARY_SPARE_CAT", hidden.getName());
+
+    ImportResult again = run(money().exec("delete from category where id = 305"));
+    assertEquals(0L, again.synced(SyncAction.HIDDEN));
+    assertEquals(
+        hidden,
+        bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(305L)).fetchOne(),
+        "a category already hidden is not written again");
   }
 
   @Test
@@ -708,6 +720,174 @@ class ReimportTest {
     assertNull(cat.getExpenseType());
   }
 
+  @Test
+  void aCashLegMovedToANewTransactionInMoneyIsApplied() {
+    run(money());
+    ImportResult r =
+        run(
+            money()
+                .exec("delete from txn_split where txn_id = 1005")
+                .exec("delete from txn where id = 1005")
+                .txn(1007, 101, "2024-02-01", -5000)
+                .split(1007, 0, null, -5000, null)
+                .set("investment_txn", 2001, "transfer_txn_id", 1007L));
+    assertEquals(1L, r.synced("txn", SyncAction.INSERTED));
+    assertEquals(1L, r.synced("txn", SyncAction.DELETED));
+    assertEquals(
+        id(TXN, 1007),
+        bk.dsl()
+            .select(TXN_SPLIT.TXN_ID)
+            .from(TXN_SPLIT)
+            .where(TXN_SPLIT.INVESTMENT_TXN_ID.eq(id(TXN, 2001)))
+            .fetchOne(TXN_SPLIT.TXN_ID),
+        "the cash leg is the new line");
+  }
+
+  @Test
+  void aCategoryMovedDeeperOnceMoneyDeletesItsSubcategoryIsApplied() {
+    run(
+        money()
+            .category(307, 301L, "CANARY_MID", "expense")
+            .category(308, 307L, "CANARY_LEAF", "expense"));
+    ImportResult r = run(money().category(307, 302L, "CANARY_MID", "expense"));
+    assertEquals(1L, r.synced("category", SyncAction.UPDATED));
+    assertEquals(1L, r.synced("category", SyncAction.DELETED));
+    var mid = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(307L)).fetchOne();
+    assertEquals(id(CATEGORY, 302), mid.getParentId());
+    assertEquals(2L, mid.getDepth());
+  }
+
+  @Test
+  void categoriesThatChangePlacesInMoneyAreApplied() {
+    run(
+        money()
+            .category(307, 301L, "CANARY_MID", "expense")
+            .category(308, 307L, "CANARY_LEAF", "expense"));
+    // The middle one goes a level down, its subcategory a level up: the subcategory must move
+    // first.
+    ImportResult r =
+        run(
+            money()
+                .category(307, 302L, "CANARY_MID", "expense")
+                .category(308, 301L, "CANARY_LEAF", "expense"));
+    assertEquals(2L, r.synced("category", SyncAction.UPDATED));
+    var mid = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(307L)).fetchOne();
+    var leaf = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(308L)).fetchOne();
+    assertEquals(2L, mid.getDepth());
+    assertEquals(id(CATEGORY, 301), leaf.getParentId());
+    assertEquals(1L, leaf.getDepth());
+  }
+
+  @Test
+  void theBudgetStartMonthFollowsMoney() {
+    run(money());
+    assertEquals(7L, bk.dsl().fetchValue(BOOK.BUDGET_START_MONTH));
+    run(money().exec("update budget set starts_on = '2024-04-01' where id = 1801"));
+    assertEquals(4L, bk.dsl().fetchValue(BOOK.BUDGET_START_MONTH));
+  }
+
+  @Test
+  void anImportedRowEditedInTheAppAndDeletedInMoneyCountsAsReplaced() {
+    run(money());
+    bk.dsl()
+        .update(TXN)
+        .set(TXN.MEMO, "CANARY_APP_MEMO")
+        .set(TXN.UPDATED_AT_MS, lastFinish() + 1_000)
+        .where(TXN.MNY_ID.eq(1006L))
+        .execute();
+    ImportResult r =
+        run(
+            money()
+                .exec("delete from txn_split where txn_id = 1006")
+                .exec("delete from txn where id = 1006"));
+    assertEquals(1L, r.synced("txn", SyncAction.DELETED));
+    assertEquals(1L, r.synced("txn", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(0L, r.synced("txn_split", SyncAction.REPLACED_APP_EDITS));
+  }
+
+  /**
+   * Makes the imported line of 1006 a transfer to the savings account, as the app does: a new
+   * transaction there, of {@code lines} lines, the first the other side.
+   */
+  private long appTransferFrom1006(int lines) {
+    long line =
+        bk.dsl()
+            .select(TXN_SPLIT.ID)
+            .from(TXN_SPLIT)
+            .where(TXN_SPLIT.TXN_ID.eq(id(TXN, 1006)))
+            .fetchOne(TXN_SPLIT.ID);
+    long other = appTxn(id(ACCOUNT, 104), null, null, 100);
+    for (int i = 1; i < lines; i++) {
+      bk.dsl()
+          .insertInto(TXN_SPLIT)
+          .set(TXN_SPLIT.UID, Uid.next())
+          .set(TXN_SPLIT.TXN_ID, other)
+          .set(TXN_SPLIT.LINE_NO, (long) i)
+          .set(TXN_SPLIT.AMOUNT_CENTS, 0L)
+          .execute();
+    }
+    bk.dsl()
+        .update(TXN_SPLIT)
+        .set(TXN_SPLIT.TRANSFER_SPLIT_ID, line)
+        .where(TXN_SPLIT.TXN_ID.eq(other).and(TXN_SPLIT.LINE_NO.eq(0L)))
+        .execute();
+    long otherLine =
+        bk.dsl()
+            .select(TXN_SPLIT.ID)
+            .from(TXN_SPLIT)
+            .where(TXN_SPLIT.TXN_ID.eq(other).and(TXN_SPLIT.LINE_NO.eq(0L)))
+            .fetchOne(TXN_SPLIT.ID);
+    bk.dsl()
+        .update(TXN_SPLIT)
+        .setNull(TXN_SPLIT.CATEGORY_ID)
+        .set(TXN_SPLIT.TRANSFER_SPLIT_ID, otherLine)
+        .set(TXN_SPLIT.UPDATED_AT_MS, lastFinish() + 1_000)
+        .where(TXN_SPLIT.ID.eq(line))
+        .execute();
+    return other;
+  }
+
+  @Test
+  void aTransferTheAppMadeFromAnImportedLineIsUndoneWithItsOtherSide() {
+    run(money());
+    long savings = balance(104);
+    long other = appTransferFrom1006(1);
+
+    ImportResult r = run(money());
+
+    assertEquals(0, bk.dsl().fetchCount(TXN, TXN.ID.eq(other)), "the app's other side goes");
+    var line = bk.dsl().selectFrom(TXN_SPLIT).where(TXN_SPLIT.TXN_ID.eq(id(TXN, 1006))).fetchOne();
+    assertNull(line.getTransferSplitId());
+    assertEquals(id(CATEGORY, 301), line.getCategoryId());
+    assertEquals(1L, r.synced("txn_split", SyncAction.UPDATED));
+    assertEquals(1L, r.synced(SyncAction.REPLACED_APP_EDITS), "one edit, counted once");
+    assertEquals(savings, balance(104));
+  }
+
+  @Test
+  void aTransferTheAppMadeToATransactionOfMoreLinesStops() {
+    run(money());
+    appTransferFrom1006(2);
+    assertStops(ImportException.Reason.APP_ROW_CONFLICT, money());
+    assertTrue(bk.logged().contains("mny_id=1006"));
+  }
+
+  @Test
+  void aCategoryKindChangedInMoneyOverASubcategoryMadeInTheAppStops() {
+    run(money());
+    bk.dsl()
+        .insertInto(CATEGORY)
+        .set(CATEGORY.UID, Uid.next())
+        .set(CATEGORY.PARENT_ID, id(CATEGORY, 305))
+        .set(CATEGORY.DEPTH, 1L)
+        .set(CATEGORY.KIND, "expense")
+        .set(CATEGORY.NAME, "CANARY_APP_SUBCAT")
+        .execute();
+    assertStops(
+        ImportException.Reason.APP_ROW_CONFLICT, money().set("category", 305, "kind", "income"));
+    assertTrue(bk.logged().contains("mny_id=305"));
+  }
+
   // ---- refusals and failures ----
 
   @Test
@@ -748,6 +928,7 @@ class ReimportTest {
     assertStops(
         ImportException.Reason.WRITE_FAILED,
         money()
+            .set("institution", 801, "name", "CANARY_INST_RENAMED")
             .set("txn", 1001, "memo", "CANARY_CHANGED")
             .account(106, "CANARY_LATER", "bank", "2024-01-01", 0));
     assertNotEquals(

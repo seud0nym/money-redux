@@ -21,7 +21,10 @@ public enum SyncAction {
    */
   REPLACED_APP_EDITS;
 
-  /** The key in {@code counts_json} and in the log. */
+  /**
+   * The key in {@code counts_json}. The log ({@code import.synced}) writes the constant's name
+   * instead, such as {@code REPLACED_APP_EDITS}.
+   */
   public String key() {
     return name().toLowerCase(Locale.ROOT);
   }
