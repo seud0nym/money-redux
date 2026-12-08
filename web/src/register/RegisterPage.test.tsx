@@ -99,9 +99,13 @@ function registerQueries(): Query[] {
     .map((c) => (c[1] as { params: { query: Query } }).params.query)
 }
 
-function renderPage() {
+function testClient() {
   const client = createQueryClient()
   client.setDefaultOptions({ queries: { retry: false } })
+  return client
+}
+
+function renderPage(client = testClient()) {
   return render(
     <MantineProvider>
       <I18nextProvider i18n={createI18n('en-US')}>
@@ -665,6 +669,30 @@ describe('review fixes', () => {
     await waitFor(() =>
       expect(screen.queryByText('The register could not be loaded.')).not.toBeInTheDocument(),
     )
+  })
+
+  it('reads only the newest rows again when the register is opened again', async () => {
+    mockApi((q) => (q.cursor === 'P' ? page(rows(1, 30)) : page(rows(31, 90), { prevCursor: 'P' })))
+    const client = testClient()
+    const first = renderPage(client)
+    const grid = await findGrid()
+    await screen.findByText('Canary Payee 090')
+    scrollTo(grid, 0)
+    await waitFor(() =>
+      expect(registerQueries()).toContainEqual(expect.objectContaining({ cursor: 'P' })),
+    )
+    first.unmount()
+    // The pages are dropped once nothing shows them (on the next tick).
+    await new Promise((r) => setTimeout(r, 10))
+    const before = registerQueries().length
+
+    renderPage(client)
+    await screen.findByText('Canary Payee 090')
+    await new Promise((r) => setTimeout(r, 50))
+    const again = registerQueries().slice(before)
+    expect(again).toHaveLength(1)
+    expect(again[0].direction).toBe('backward')
+    expect(again[0].cursor).toBeUndefined()
   })
 
   it('lands on the date when the same jump is repeated after the range changes', async () => {

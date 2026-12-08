@@ -1,5 +1,5 @@
 import { Alert, Button, Group, Loader, Stack, Text, TextInput, Title } from '@mantine/core'
-import { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router-dom'
@@ -33,6 +33,12 @@ export function RegisterPage() {
   const [failed, setFailed] = useState({ key: '', previous: false, next: false })
   const failedPrevious = failed.key === readKey && failed.previous
   const failedNext = failed.key === readKey && failed.next
+  // The read on screen now, so that a page read that ends after the read has changed records
+  // nothing: its result may describe the newer read.
+  const currentKey = useRef(readKey)
+  useEffect(() => {
+    currentKey.current = readKey
+  }, [readKey])
   const pages = register.data?.pages
   const rows = useMemo(
     () => (pages ?? []).flatMap((p) => p.rows ?? []).filter((r) => matchesText(r, needle, locale)),
@@ -42,13 +48,13 @@ export function RegisterPage() {
   // asks twice reads once.
   const loadPrevious = useCallback(async () => {
     const result = await fetchPreviousPage({ cancelRefetch: false })
-    if (result.isFetchPreviousPageError) {
+    if (result.isFetchPreviousPageError && currentKey.current === readKey) {
       setFailed((f) => ({ key: readKey, previous: true, next: f.key === readKey && f.next }))
     }
   }, [fetchPreviousPage, readKey])
   const loadNext = useCallback(async () => {
     const result = await fetchNextPage({ cancelRefetch: false })
-    if (result.isFetchNextPageError) {
+    if (result.isFetchNextPageError && currentKey.current === readKey) {
       setFailed((f) => ({ key: readKey, previous: f.key === readKey && f.previous, next: true }))
     }
   }, [fetchNextPage, readKey])

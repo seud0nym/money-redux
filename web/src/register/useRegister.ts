@@ -18,7 +18,7 @@ export interface Range {
 /** Which rows a request reads. Cursor reads use the range; the others narrow it at a date. */
 export type PageParam =
   | { read: 'newest' }
-  | { read: 'from'; date: string }
+  | { read: 'from'; date: string; jump?: true }
   | { read: 'before'; date: string }
   | { read: 'cursor'; cursor: string; direction: 'forward' | 'backward' }
 
@@ -70,8 +70,9 @@ export async function readPage(uid: string, range: Range, param: PageParam): Pro
     case 'from': {
       const start = range.from && range.from > param.date ? range.from : param.date
       const page = await get(uid, { from: start, to: range.to, direction: 'forward' })
-      if (!page.rows?.length) {
-        // Nothing on or after the date: open at the newest rows instead.
+      if (param.jump && !page.rows?.length) {
+        // Nothing on or after the date jumped to: open at the newest rows instead. Only a jump does
+        // this; as the link on from the page before a jump, an empty page is the answer.
         return linked(await get(uid, { ...range, direction: 'backward' }), 'end')
       }
       return {
@@ -102,8 +103,15 @@ export function useRegister(uid: string, range: Range, jump?: Jump) {
   return useInfiniteQuery({
     queryKey: ['register', uid, range.from ?? null, range.to ?? null, jump ?? null],
     queryFn: ({ pageParam }) => readPage(uid, range, pageParam),
-    initialPageParam: (jump ? { read: 'from', date: jump.date } : { read: 'newest' }) as PageParam,
+    initialPageParam: (jump
+      ? { read: 'from', date: jump.date, jump: true }
+      : { read: 'newest' }) as PageParam,
     getPreviousPageParam: (first) => first.prev,
     getNextPageParam: (last) => last.next,
+    // No automatic rereads: a refetch replays every loaded page, which a filter can make the whole
+    // range. Leaving the page drops the pages, so opening it again reads the newest rows afresh.
+    gcTime: 0,
+    staleTime: Infinity,
+    refetchOnReconnect: false,
   })
 }

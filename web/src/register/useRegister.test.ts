@@ -19,7 +19,10 @@ function emptyPage() {
 }
 
 describe('readPage', () => {
-  beforeEach(() => get.mockResolvedValue({ data: emptyPage(), error: undefined }))
+  beforeEach(() => {
+    get.mockReset()
+    get.mockResolvedValue({ data: emptyPage(), error: undefined })
+  })
 
   it('links the page before a jump on to the jump, so a refetch keeps the pages after it', async () => {
     const page = await readPage('a-1', {}, { read: 'before', date: '2024-02-10' })
@@ -30,5 +33,21 @@ describe('readPage', () => {
       },
     })
     expect(page.next).toEqual({ read: 'from', date: '2024-02-10' })
+  })
+
+  it('answers an empty link on from the page before a jump with an empty page', async () => {
+    const page = await readPage('a-1', {}, { read: 'from', date: '2024-02-10' })
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(page.rows).toEqual([])
+    expect(page.next).toBeUndefined()
+  })
+
+  it('opens at the newest rows when nothing is on or after the date jumped to', async () => {
+    await readPage('a-1', {}, { read: 'from', date: '2024-02-10', jump: true })
+    expect(get).toHaveBeenCalledTimes(2)
+    const query = get.mock.calls[1][1].params.query
+    expect(query.direction).toBe('backward')
+    expect(query.from).toBeUndefined()
+    expect(query.cursor).toBeUndefined()
   })
 })
