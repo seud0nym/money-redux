@@ -87,7 +87,8 @@ volumes:
   money-redux-data:
 ```
 
-Then open `http://<host>:8080`. The image sets `MONEYREDUX_MODE=server` and the other settings in
+Then open `http://<host>:8080`. Server mode has no login yet (`docs/architecture.md`): publish the port on a trusted
+LAN only, never to the internet, and put TLS in front with a reverse proxy. The image sets `MONEYREDUX_MODE=server` and the other settings in
 [`server/README.md`](server/README.md) can be passed as `MONEYREDUX_*` environment variables. The data volume must
 be on local disk, not a network share. To use a host folder instead of a named volume, make it owned by user and
 group 10001 and not writable by others (`chown 10001:10001 <folder> && chmod 700 <folder>`), then mount it at
