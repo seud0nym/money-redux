@@ -1,0 +1,134 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
+import { api } from '../api/client'
+import { apiError } from '../api/errors'
+import type { components } from '../api/schema'
+
+export type TxnDetail = components['schemas']['TxnDetail']
+export type TxnInput = components['schemas']['TxnInput']
+export type PayeeItem = components['schemas']['PayeeItem']
+export type CategoryItem = components['schemas']['CategoryItem']
+
+/** How many matches a picker shows. */
+const PICKER_LIMIT = 20
+
+/** Payees whose name or alias holds `q`, best match first; the first few when it is blank. */
+export function usePayeeSearch(q: string) {
+  return useQuery({
+    queryKey: ['payees', q],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await api.GET('/api/payees', {
+        params: { query: { q: q || undefined, limit: PICKER_LIMIT } },
+        signal,
+      })
+      if (error || !data) throw apiError(error)
+      return data.payees ?? []
+    },
+    placeholderData: (previous) => previous,
+  })
+}
+
+/** Categories whose path (names joined by ":") holds `q`; the first few when it is blank. */
+export function useCategorySearch(q: string) {
+  return useQuery({
+    queryKey: ['categories', q],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await api.GET('/api/categories', {
+        params: { query: { q: q || undefined, limit: PICKER_LIMIT } },
+        signal,
+      })
+      if (error || !data) throw apiError(error)
+      return data.categories ?? []
+    },
+    placeholderData: (previous) => previous,
+  })
+}
+
+/** The payee's latest transaction in the account, to copy on entry, or null when it has none. */
+export async function readLast(payeeUid: string, accountUid: string): Promise<TxnDetail | null> {
+  const { data, error } = await api.GET('/api/payees/{uid}/last', {
+    params: { path: { uid: payeeUid }, query: { account: accountUid } },
+  })
+  if (error || !data) throw apiError(error)
+  return data.transaction ?? null
+}
+
+/** One transaction with its lines, for editing. Read afresh each time an editor opens. */
+export function useTxn(uid: string) {
+  return useQuery({
+    queryKey: ['transaction', uid],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await api.GET('/api/transactions/{uid}', {
+        params: { path: { uid } },
+        signal,
+      })
+      if (error || !data) throw apiError(error)
+      return data
+    },
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+  })
+}
+
+/** What a save sends: a new transaction or a replacement, and a payee to create first, if any. */
+export interface Save {
+  /** The transaction replaced; a new one when absent. */
+  uid?: string
+  input: TxnInput
+  /** A name typed that matches no payee: created first, and the transaction refers to it. */
+  newPayeeName?: string
+  /** Told of the payee created, so that a retry after a refused save refers to it. */
+  onPayeeCreated?: (payee: PayeeItem) => void
+}
+
+/**
+ * Every register and balance can change with a write: a transfer changes another account too. The
+ * register reads afresh in place, keeping the rows loaded.
+ */
+function refresh(client: QueryClient) {
+  void client.invalidateQueries({ queryKey: ['register'] })
+  void client.invalidateQueries({ queryKey: ['accounts'] })
+  void client.invalidateQueries({ queryKey: ['account'] })
+}
+
+/** Creates or replaces a transaction in the account, creating a new payee first when asked. */
+export function useSaveTxn(accountUid: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ uid, input, newPayeeName, onPayeeCreated }: Save): Promise<TxnDetail> => {
+      let payeeUid = input.payeeUid
+      if (newPayeeName) {
+        const { data, error } = await api.POST('/api/payees', { body: { name: newPayeeName } })
+        if (error || !data?.uid) throw apiError(error)
+        payeeUid = data.uid
+        onPayeeCreated?.(data)
+        void client.invalidateQueries({ queryKey: ['payees'] })
+      }
+      const body = { ...input, payeeUid }
+      const { data, error } = uid
+        ? await api.PUT('/api/transactions/{uid}', { params: { path: { uid } }, body })
+        : await api.POST('/api/accounts/{uid}/transactions', {
+            params: { path: { uid: accountUid } },
+            body,
+          })
+      if (error || !data) throw apiError(error)
+      return data
+    },
+    onSuccess: () => refresh(client),
+  })
+}
+
+/** Deletes a transaction (and the other side of each of its transfers). */
+export function useDeleteTxn() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (uid: string) => {
+      const { error, response } = await api.DELETE('/api/transactions/{uid}', {
+        params: { path: { uid } },
+      })
+      if (error || !response.ok) throw apiError(error)
+    },
+    onSuccess: () => refresh(client),
+  })
+}

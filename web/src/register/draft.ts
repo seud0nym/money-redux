@@ -1,0 +1,237 @@
+import { ApiError } from '../api/errors'
+import { formatAmountInput, fractionDigits, parseAmount } from '../lib/amount'
+import type { Save, TxnDetail, TxnInput } from './useEntry'
+
+/** What a line posts to: nothing yet (uncategorised), a category, or another account (a transfer). */
+export type Target =
+  | { kind: 'none' }
+  | { kind: 'category'; uid: string; label: string }
+  | { kind: 'transfer'; accountUid: string; label: string }
+
+export const NO_TARGET: Target = { kind: 'none' }
+
+/** One split line as typed. Amounts are text until saved; `targetText` is the picker's text. */
+export interface LineDraft {
+  /** Stable React key. */
+  key: string
+  /** The existing line kept on save, so its classifications and transfer stay. */
+  uid?: string
+  target: Target
+  targetText: string
+  memo: string
+  amount: string
+  /** For a transfer to an account in another currency: the amount on its side. */
+  otherAmount: string
+}
+
+/** A transaction as typed in the entry row. One line is the simple form; more is a split. */
+export interface Draft {
+  uid?: string
+  postedOn: string
+  number: string
+  payeeUid?: string
+  /** The payee picked: its uid is used only while the text still reads its name. */
+  payeeName?: string
+  payeeText: string
+  memo: string
+  amount: string
+  clearedState: TxnInput['clearedState']
+  voided: boolean
+  lines: LineDraft[]
+}
+
+/** What turning text into a request, or a transaction into text, needs to know. */
+export interface EntryContext {
+  accountUid: string
+  currency: string
+  locale?: string
+  /** The currency of another account, for a transfer line. */
+  currencyOf: (accountUid: string) => string | undefined
+  /** A transfer target's label. */
+  transferLabel: (accountUid: string) => string
+  /** Joins a category's path into its label. */
+  pathSeparator: string
+}
+
+let keys = 0
+function nextKey(): string {
+  keys += 1
+  return `line-${keys}`
+}
+
+export function emptyLine(): LineDraft {
+  return {
+    key: nextKey(),
+    target: NO_TARGET,
+    targetText: '',
+    memo: '',
+    amount: '',
+    otherAmount: '',
+  }
+}
+
+export function emptyDraft(postedOn: string): Draft {
+  return {
+    postedOn,
+    number: '',
+    payeeText: '',
+    memo: '',
+    amount: '',
+    clearedState: 'uncleared',
+    voided: false,
+    lines: [emptyLine()],
+  }
+}
+
+/** A line with nothing typed in it, which a split drops. */
+export function isBlankLine(l: LineDraft): boolean {
+  return l.target.kind === 'none' && !l.targetText.trim() && !l.memo.trim() && !l.amount.trim()
+}
+
+function otherCurrency(target: Target, ctx: EntryContext): string | undefined {
+  if (target.kind !== 'transfer') return undefined
+  const other = ctx.currencyOf(target.accountUid)
+  return other && other !== ctx.currency ? other : undefined
+}
+
+/** The currency of the other side of a line, when it needs its own amount; else undefined. */
+export function needsOtherAmount(line: LineDraft, ctx: EntryContext): string | undefined {
+  return otherCurrency(line.target, ctx)
+}
+
+/** The lines of a transaction as typed text, without their uids when `copy` (a new transaction). */
+function linesOf(t: TxnDetail, ctx: EntryContext, copy: boolean): LineDraft[] {
+  const digits = fractionDigits(ctx.currency, ctx.locale)
+  const lines = (t.splits ?? []).map((s): LineDraft => {
+    let target: Target = NO_TARGET
+    if (s.transferAccountUid) {
+      target = {
+        kind: 'transfer',
+        accountUid: s.transferAccountUid,
+        label: ctx.transferLabel(s.transferAccountUid),
+      }
+    } else if (s.categoryUid) {
+      target = {
+        kind: 'category',
+        uid: s.categoryUid,
+        label: (s.categoryPath ?? []).join(ctx.pathSeparator),
+      }
+    }
+    const other = otherCurrency(target, ctx)
+    return {
+      key: nextKey(),
+      uid: copy ? undefined : s.uid,
+      target,
+      targetText: target.kind === 'none' ? '' : target.label,
+      memo: s.memo ?? '',
+      amount: formatAmountInput(s.amountCents, digits, ctx.locale),
+      otherAmount:
+        other && s.transferAmountCents != null
+          ? formatAmountInput(s.transferAmountCents, fractionDigits(other, ctx.locale), ctx.locale)
+          : '',
+    }
+  })
+  return lines.length > 0 ? lines : [emptyLine()]
+}
+
+/**
+ * A transaction read for editing, as a draft. The payee's name comes from the register row, used
+ * only if the row names the payee the transaction read does: a row read before another window
+ * changed the payee would otherwise show the old name over the new uid.
+ */
+export function draftFromTxn(
+  t: TxnDetail,
+  row: { payeeUid?: string | null; payeeName?: string | null },
+  ctx: EntryContext,
+): Draft {
+  const payeeName = row.payeeUid === t.payeeUid ? (row.payeeName ?? undefined) : undefined
+  const digits = fractionDigits(ctx.currency, ctx.locale)
+  return {
+    uid: t.uid,
+    postedOn: t.postedOn ?? '',
+    number: t.number ?? '',
+    payeeUid: t.payeeUid ?? undefined,
+    payeeName: t.payeeUid ? (payeeName ?? '') : undefined,
+    payeeText: t.payeeUid ? (payeeName ?? '') : '',
+    memo: t.memo ?? '',
+    amount: formatAmountInput(t.amountCents, digits, ctx.locale),
+    clearedState: t.clearedState as TxnInput['clearedState'],
+    voided: t.voided,
+    lines: linesOf(t, ctx, false),
+  }
+}
+
+/** Whether a new draft has no category, transfer or amount yet, so a payee's last ones may fill it. */
+export function canFill(d: Draft): boolean {
+  return !d.uid && !d.amount.trim() && d.lines.length === 1 && isBlankLine(d.lines[0])
+}
+
+/** The draft with the category (or split, or transfer) and amount of the payee's last transaction. */
+export function fillFrom(d: Draft, last: TxnDetail, ctx: EntryContext): Draft {
+  const digits = fractionDigits(ctx.currency, ctx.locale)
+  return {
+    ...d,
+    amount: formatAmountInput(last.amountCents, digits, ctx.locale),
+    lines: linesOf(last, ctx, true),
+  }
+}
+
+function amount(text: string, currency: string, ctx: EntryContext, field: string): number {
+  const cents = parseAmount(text, fractionDigits(currency, ctx.locale), ctx.locale)
+  if (cents === null) throw new ApiError('AMOUNT_INVALID', { field })
+  return cents
+}
+
+/**
+ * The request a draft makes, checked first so that typing errors are reported by field before
+ * anything is sent. Throws an {@link ApiError} with a code and field, as the server would.
+ */
+export function toSave(d: Draft, ctx: EntryContext): Save {
+  if (!d.postedOn) throw new ApiError('DATE_REQUIRED', { field: 'postedOn' })
+  const total = amount(d.amount, ctx.currency, ctx, 'amountCents')
+  const split = d.lines.length > 1
+  const lines = split ? d.lines.filter((l) => !isBlankLine(l)) : d.lines
+  const splits = lines.map((l, i): TxnInput['splits'][number] => {
+    if (l.target.kind === 'none' && l.targetText.trim()) {
+      throw new ApiError('TARGET_UNKNOWN', { field: split ? `splits[${i}]` : 'categoryUid' })
+    }
+    const cents = split ? amount(l.amount, ctx.currency, ctx, `splits[${i}].amountCents`) : total
+    const other = otherCurrency(l.target, ctx)
+    return {
+      uid: l.uid ?? null,
+      amountCents: cents,
+      categoryUid: l.target.kind === 'category' ? l.target.uid : null,
+      memo: l.memo.trim() || null,
+      transferAccountUid: l.target.kind === 'transfer' ? l.target.accountUid : null,
+      transferAmountCents: other
+        ? amount(
+            l.otherAmount,
+            other,
+            ctx,
+            split ? `splits[${i}].transferAmountCents` : 'transferAmountCents',
+          )
+        : null,
+    }
+  })
+  if (splits.length === 0) throw new ApiError('SPLITS_DO_NOT_SUM')
+  if (splits.reduce((sum, s) => sum + BigInt(s.amountCents), 0n) !== BigInt(total)) {
+    throw new ApiError('SPLITS_DO_NOT_SUM')
+  }
+
+  const payeeText = d.payeeText.trim()
+  const picked = d.payeeUid && payeeText === (d.payeeName ?? '').trim()
+  return {
+    uid: d.uid,
+    input: {
+      postedOn: d.postedOn,
+      number: d.number.trim() || null,
+      payeeUid: picked ? d.payeeUid : null,
+      memo: d.memo.trim() || null,
+      amountCents: total,
+      clearedState: d.clearedState,
+      voided: d.voided,
+      splits,
+    },
+    newPayeeName: !picked && payeeText ? payeeText : undefined,
+  }
+}

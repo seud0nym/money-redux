@@ -1,8 +1,9 @@
+import { useMergedRef } from '@mantine/hooks'
 import { createColumnHelper, tableFeatures, useTable } from '@tanstack/react-table'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import type { Range } from '@tanstack/react-virtual'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
+import type { KeyboardEvent, Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import { dateFormatter } from '../lib/date'
 import { formatMoney } from '../lib/money'
@@ -44,6 +45,12 @@ export interface RegisterGridProps {
   loading: boolean
   loadPrevious: () => void
   loadNext: () => void
+  /** Enter or a double click on a row: edit it. */
+  onEdit?: (row: RegisterRow) => void
+  /** Delete on a row: delete it (after asking). */
+  onDelete?: (row: RegisterRow) => void
+  /** The grid's focusable element, to give focus back to it. */
+  gridRef?: Ref<HTMLDivElement>
 }
 
 /**
@@ -61,10 +68,14 @@ export function RegisterGrid({
   loading,
   loadPrevious,
   loadNext,
+  onEdit,
+  onDelete,
+  gridRef,
 }: RegisterGridProps) {
   const { t } = useTranslation()
   const idPrefix = useId()
   const scrollRef = useRef<HTMLDivElement>(null)
+  const ref = useMergedRef(scrollRef, gridRef)
 
   const columns = useMemo(() => {
     const date = dateFormatter(locale)
@@ -199,6 +210,17 @@ export function RegisterGrid({
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    const active = activeIndex >= 0 ? tableRows[activeIndex].original : undefined
+    if (active && e.key === 'Enter' && onEdit) {
+      e.preventDefault()
+      onEdit(active)
+      return
+    }
+    if (active && e.key === 'Delete' && onDelete) {
+      e.preventDefault()
+      onDelete(active)
+      return
+    }
     const screen = Math.max(1, Math.floor((viewHeight() - HEADER_HEIGHT) / ROW_HEIGHT) - 1)
     // With no active row in view (a filter hid it), keys start from the first row shown.
     const from = activeIndex >= 0 ? activeIndex : (first ?? 0)
@@ -220,7 +242,7 @@ export function RegisterGrid({
 
   return (
     <div
-      ref={scrollRef}
+      ref={ref}
       className={classes.grid}
       role="grid"
       aria-label={t('register.grid')}
@@ -268,6 +290,10 @@ export function RegisterGrid({
                 transform: `translateY(${item.start - HEADER_HEIGHT}px)`,
               }}
               onClick={() => setActiveId(row.id)}
+              onDoubleClick={() => {
+                setActiveId(row.id)
+                onEdit?.(row.original)
+              }}
             >
               {row.getAllCells().map((cell) => (
                 <div

@@ -1,0 +1,905 @@
+import { MantineProvider } from '@mantine/core'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { I18nextProvider } from 'react-i18next'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
+import { vi } from 'vitest'
+import { createQueryClient } from '../api/queryClient'
+import { createI18n } from '../i18n'
+import { RegisterPage } from './RegisterPage'
+
+// Synthetic data only, with canary strings.
+const VIEWPORT = 640
+const HEADER_HEIGHT = 36
+
+type Call = { method: string; path: string; init: Record<string, unknown> }
+type Answer = { data?: unknown; error?: unknown; status?: number }
+type Handler = (call: Call) => Answer | undefined | Promise<Answer | undefined>
+
+const calls: Call[] = []
+let handler: Handler = () => undefined
+
+function call(method: string) {
+  return async (path: string, init: Record<string, unknown> = {}) => {
+    const c = { method, path, init }
+    calls.push(c)
+    const a = (await handler(c)) ?? defaults(c)
+    return {
+      data: a.data,
+      error: a.error,
+      response: { ok: a.error === undefined, status: a.status ?? (a.error ? 400 : 200) },
+    }
+  }
+}
+
+vi.mock('../api/client', () => ({
+  api: { GET: call('GET'), POST: call('POST'), PUT: call('PUT'), DELETE: call('DELETE') },
+}))
+
+const ACCOUNT = 'a-cheque'
+const SAVINGS = 'a-savings'
+const EURO = 'a-euro'
+
+const accounts = [
+  { uid: ACCOUNT, name: 'Canary Cheque', kind: 'bank', currency: 'USD', closed: false },
+  { uid: SAVINGS, name: 'Canary Savings', kind: 'bank', currency: 'USD', closed: false },
+  { uid: EURO, name: 'Canary Euro', kind: 'bank', currency: 'EUR', closed: false },
+  { uid: 'a-old', name: 'Canary Closed', kind: 'bank', currency: 'USD', closed: true },
+].map((a) => ({ ...a, balanceCents: 0, clearedBalanceCents: 0, favourite: false }))
+
+const categories = [
+  {
+    uid: 'c-groceries',
+    name: 'Canary Groceries',
+    parentUid: 'c-food',
+    depth: 1,
+    kind: 'expense',
+    path: ['Canary Food', 'Canary Groceries'],
+    hidden: false,
+  },
+  {
+    uid: 'c-power',
+    name: 'Canary Power',
+    parentUid: null,
+    depth: 0,
+    kind: 'expense',
+    path: ['Canary Power'],
+    hidden: false,
+  },
+]
+
+const payees = [{ uid: 'p-shop', name: 'Canary Shop', hidden: false }]
+
+const registerRow = {
+  uid: 't-1',
+  postedOn: '2024-03-01',
+  kind: 'standard',
+  number: null,
+  payeeUid: 'p-shop',
+  payeeName: 'Canary Shop',
+  memo: 'Canary memo',
+  amountCents: -1234,
+  clearedState: 'cleared',
+  voided: false,
+  runningBalanceCents: 10000,
+  splitCount: 1,
+  categoryUid: 'c-power',
+  categoryPath: ['Canary Power'],
+  transfer: null,
+}
+
+function detail(overrides: Record<string, unknown> = {}) {
+  return {
+    uid: 't-1',
+    accountUid: ACCOUNT,
+    postedOn: '2024-03-01',
+    kind: 'standard',
+    number: null,
+    payeeUid: 'p-shop',
+    memo: 'Canary memo',
+    amountCents: -1234,
+    clearedState: 'cleared',
+    voided: false,
+    imported: false,
+    splits: [
+      {
+        uid: 's-1',
+        amountCents: -1234,
+        categoryUid: 'c-power',
+        categoryPath: ['Canary Power'],
+        memo: null,
+        transferAccountUid: null,
+        transferTxnUid: null,
+        transferAmountCents: null,
+        investmentCash: false,
+      },
+    ],
+    ...overrides,
+  }
+}
+
+function query(c: Call): Record<string, unknown> {
+  return ((c.init.params as { query?: Record<string, unknown> })?.query ?? {}) as Record<
+    string,
+    unknown
+  >
+}
+
+function defaults(c: Call): Answer {
+  const q = String(query(c).q ?? '').toLowerCase()
+  switch (`${c.method} ${c.path}`) {
+    case 'GET /api/accounts/{uid}':
+      return { data: accounts[0] }
+    case 'GET /api/accounts':
+      return { data: { groups: [], accounts } }
+    case 'GET /api/accounts/{uid}/register':
+      return {
+        data: {
+          accountUid: ACCOUNT,
+          currency: 'USD',
+          startBalanceCents: 0,
+          totalRows: 1,
+          firstIndex: 0,
+          rows: [registerRow],
+          prevCursor: null,
+          nextCursor: null,
+        },
+      }
+    case 'GET /api/payees':
+      return {
+        data: { payees: payees.filter((p) => p.name.toLowerCase().includes(q)) },
+      }
+    case 'GET /api/categories':
+      return {
+        data: {
+          categories: categories.filter((x) => x.path.join(':').toLowerCase().includes(q)),
+        },
+      }
+    case 'GET /api/payees/{uid}/last':
+      return { data: { transaction: null } }
+    case 'GET /api/transactions/{uid}':
+      return { data: detail() }
+    case 'POST /api/payees':
+      return { data: { uid: 'p-new', name: (c.init.body as { name: string }).name, hidden: false } }
+    case 'POST /api/accounts/{uid}/transactions':
+      return { data: detail({ uid: 't-new' }), status: 201 }
+    case 'PUT /api/transactions/{uid}':
+      return { data: detail() }
+    case 'DELETE /api/transactions/{uid}':
+      return { status: 204 }
+  }
+  throw new Error(`unexpected ${c.method} ${c.path}`)
+}
+
+function sent(method: string, path: string): Call[] {
+  return calls.filter((c) => c.method === method && c.path === path)
+}
+
+function bodyOf(c: Call) {
+  return c.init.body as {
+    postedOn: string
+    payeeUid: string | null
+    memo: string | null
+    amountCents: number
+    clearedState: string
+    splits: Array<Record<string, unknown>>
+  }
+}
+
+function renderPage(lng = 'en-US') {
+  const client = createQueryClient()
+  client.setDefaultOptions({ queries: { retry: false } })
+  return render(
+    <MantineProvider env="test">
+      <I18nextProvider i18n={createI18n(lng)}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={[`/accounts/${ACCOUNT}`]}>
+            <Routes>
+              <Route
+                path="/accounts/:uid"
+                element={
+                  <>
+                    <RegisterPage />
+                    <Link to={`/accounts/${SAVINGS}`} aria-label={TO_SAVINGS} />
+                  </>
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </I18nextProvider>
+    </MantineProvider>,
+  )
+}
+
+const TO_SAVINGS = 'Open Canary Savings'
+
+async function entryForm(name = 'New transaction') {
+  return screen.findByRole('form', { name })
+}
+
+/** Types into a picker and picks the option with this name. */
+async function pick(
+  user: ReturnType<typeof userEvent.setup>,
+  field: HTMLElement,
+  text: string,
+  option: string,
+) {
+  await user.clear(field)
+  await user.type(field, text)
+  await user.click(await screen.findByRole('option', { name: option }))
+}
+
+// jsdom does no layout: the grid needs a height to show rows.
+const originals: Record<string, PropertyDescriptor | undefined> = {}
+beforeAll(() => {
+  for (const prop of ['clientHeight', 'scrollHeight']) {
+    originals[prop] = Object.getOwnPropertyDescriptor(HTMLElement.prototype, prop)
+  }
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get: () => VIEWPORT,
+  })
+  Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      const body = this.querySelector<HTMLElement>(':scope > [role="rowgroup"]')
+      return body ? HEADER_HEIGHT + parseFloat(body.style.height || '0') : 0
+    },
+  })
+  Element.prototype.scrollTo ??= function () {}
+  Element.prototype.scrollIntoView ??= function () {}
+})
+
+afterAll(() => {
+  for (const prop of ['clientHeight', 'scrollHeight']) {
+    const original = originals[prop]
+    if (original) Object.defineProperty(HTMLElement.prototype, prop, original)
+    else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[prop]
+  }
+})
+
+beforeEach(() => {
+  calls.length = 0
+  handler = () => undefined
+})
+
+describe('new entry', () => {
+  it('tabs through date, number, payee, category, memo and amount, and Enter saves', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    const date = within(form).getByLabelText('Date', { selector: 'input' })
+    fireEvent.change(date, { target: { value: '2024-05-06' } })
+    date.focus()
+    await user.tab()
+    expect(within(form).getByLabelText('Number', { selector: 'input' })).toHaveFocus()
+    await user.keyboard('101')
+    await user.tab()
+    expect(within(form).getByLabelText('Payee', { selector: 'input' })).toHaveFocus()
+    await user.keyboard('Canary Newcomer')
+    await user.tab()
+    const category = within(form).getByLabelText('Category', { selector: 'input' })
+    expect(category).toHaveFocus()
+    await user.keyboard('gro')
+    await user.click(await screen.findByRole('option', { name: 'Canary Food : Canary Groceries' }))
+    await user.click(within(form).getByLabelText('Memo', { selector: 'input' }))
+    await user.keyboard('Canary note')
+    await user.tab()
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveFocus()
+    await user.keyboard('-12.50{Enter}')
+
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    expect(sent('POST', '/api/payees')[0].init.body).toEqual({ name: 'Canary Newcomer' })
+    const body = bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0])
+    expect(body).toMatchObject({
+      postedOn: '2024-05-06',
+      number: '101',
+      payeeUid: 'p-new',
+      memo: 'Canary note',
+      amountCents: -1250,
+      clearedState: 'uncleared',
+    })
+    expect(body.splits).toEqual([
+      {
+        uid: null,
+        amountCents: -1250,
+        categoryUid: 'c-groceries',
+        memo: null,
+        transferAccountUid: null,
+        transferAmountCents: null,
+      },
+    ])
+    // A fresh row for the next entry, on the same date.
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('form', { name: 'New transaction' })).getByLabelText('Amount', {
+          selector: 'input',
+        }),
+      ).toHaveValue(''),
+    )
+    expect(
+      within(screen.getByRole('form', { name: 'New transaction' })).getByLabelText('Date', {
+        selector: 'input',
+      }),
+    ).toHaveValue('2024-05-06')
+  })
+
+  it('Esc cancels: the row is cleared and nothing is sent', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    await user.type(within(form).getByLabelText('Memo', { selector: 'input' }), 'Canary discard')
+    await user.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('form', { name: 'New transaction' })).getByLabelText('Memo', {
+          selector: 'input',
+        }),
+      ).toHaveValue(''),
+    )
+    expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(0)
+  })
+
+  it('picking a payee fills in the category and amount of its last transaction here', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.path === '/api/payees/{uid}/last'
+        ? {
+            data: {
+              transaction: detail({
+                amountCents: -4200,
+                splits: [{ ...detail().splits[0], amountCents: -4200 }],
+              }),
+            },
+          }
+        : undefined
+    renderPage()
+    const form = await entryForm()
+    await pick(
+      user,
+      within(form).getByLabelText('Payee', { selector: 'input' }),
+      'shop',
+      'Canary Shop',
+    )
+
+    await waitFor(() =>
+      expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-42.00'),
+    )
+    expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue(
+      'Canary Power',
+    )
+    const last = sent('GET', '/api/payees/{uid}/last')[0]
+    expect(last.init.params).toMatchObject({ path: { uid: 'p-shop' }, query: { account: ACCOUNT } })
+
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    const body = bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0])
+    expect(body.payeeUid).toBe('p-shop')
+    expect(body.splits[0]).toMatchObject({ uid: null, amountCents: -4200, categoryUid: 'c-power' })
+    expect(sent('POST', '/api/payees')).toHaveLength(0)
+  })
+
+  it('does not overwrite an amount already typed', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.path === '/api/payees/{uid}/last' ? { data: { transaction: detail() } } : undefined
+    renderPage()
+    const form = await entryForm()
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-1.00')
+    await pick(
+      user,
+      within(form).getByLabelText('Payee', { selector: 'input' }),
+      'shop',
+      'Canary Shop',
+    )
+    await waitFor(() =>
+      expect(within(form).getByLabelText('Payee', { selector: 'input' })).toHaveValue(
+        'Canary Shop',
+      ),
+    )
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-1.00')
+    expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue('')
+  })
+
+  it('a transfer goes to another account; closed accounts and this one are not offered', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    const category = within(form).getByLabelText('Category', { selector: 'input' })
+    await user.type(category, 'canary')
+    expect(
+      await screen.findByRole('option', { name: 'Transfer: Canary Savings' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Transfer: Canary Closed' })).toBeNull()
+    expect(screen.queryByRole('option', { name: 'Transfer: Canary Cheque' })).toBeNull()
+    await user.click(screen.getByRole('option', { name: 'Transfer: Canary Savings' }))
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-100{Enter}')
+
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).splits[0]).toMatchObject({
+      amountCents: -10000,
+      categoryUid: null,
+      transferAccountUid: SAVINGS,
+      transferAmountCents: null,
+    })
+  })
+
+  it('a transfer to another currency asks for the amount on its side', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    await pick(
+      user,
+      within(form).getByLabelText('Category', { selector: 'input' }),
+      'euro',
+      'Transfer: Canary Euro',
+    )
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-100')
+    await user.type(
+      within(form).getByLabelText('Amount in EUR', { selector: 'input' }),
+      '92.50{Enter}',
+    )
+
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).splits[0]).toMatchObject({
+      transferAccountUid: EURO,
+      transferAmountCents: 9250,
+    })
+  })
+})
+
+describe('review fixes', () => {
+  it('a payee fill that arrives after the payee was changed is dropped', async () => {
+    const user = userEvent.setup()
+    let answer: (a: Answer) => void = () => {}
+    handler = (c) =>
+      c.path === '/api/payees/{uid}/last'
+        ? new Promise<Answer>((resolve) => {
+            answer = resolve
+          })
+        : undefined
+    renderPage()
+    const form = await entryForm()
+    const payee = within(form).getByLabelText('Payee', { selector: 'input' })
+    await pick(user, payee, 'shop', 'Canary Shop')
+    await waitFor(() => expect(sent('GET', '/api/payees/{uid}/last')).toHaveLength(1))
+    await user.clear(payee)
+    await user.type(payee, 'Canary Other')
+    answer({ data: { transaction: detail() } })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('')
+    expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue('')
+  })
+
+  it('a save retried after a refusal reuses the payee the first try created', async () => {
+    const user = userEvent.setup()
+    let refuse = true
+    handler = (c) => {
+      if (c.method === 'POST' && c.path === '/api/accounts/{uid}/transactions' && refuse) {
+        refuse = false
+        return {
+          error: { code: 'TRANSFER_AMOUNT', params: { field: 'splits[0].transferAmountCents' } },
+        }
+      }
+      return undefined
+    }
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    await user.type(within(form).getByLabelText('Payee', { selector: 'input' }), 'Canary Newcomer')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '5{Enter}')
+    expect(await within(form).findByText(/Other amount/)).toBeInTheDocument()
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(2))
+    expect(sent('POST', '/api/payees')).toHaveLength(1)
+    expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[1]).payeeUid).toBe('p-new')
+  })
+
+  it('a payee typed while a new one is being created is kept, not replaced', async () => {
+    const user = userEvent.setup()
+    let created: (a: Answer) => void = () => {}
+    let refuse = true
+    handler = (c) => {
+      if (c.method === 'POST' && c.path === '/api/payees') {
+        return new Promise<Answer>((resolve) => {
+          created = resolve
+        })
+      }
+      if (c.method === 'POST' && c.path === '/api/accounts/{uid}/transactions' && refuse) {
+        refuse = false
+        return { error: { code: 'TRANSFER_AMOUNT', params: {} } }
+      }
+      return undefined
+    }
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    const payee = within(form).getByLabelText('Payee', { selector: 'input' })
+    await user.type(payee, 'Canary Typo')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '5{Enter}')
+    await waitFor(() => expect(sent('POST', '/api/payees')).toHaveLength(1))
+    await user.clear(payee)
+    await user.type(payee, 'Canary Fixed')
+    created({ data: { uid: 'p-typo', name: 'Canary Typo', hidden: false } })
+    expect(await within(form).findByText(/other account's currency/)).toBeInTheDocument()
+    expect(payee).toHaveValue('Canary Fixed')
+
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('POST', '/api/payees')).toHaveLength(2))
+    expect(sent('POST', '/api/payees')[1].init.body).toEqual({ name: 'Canary Fixed' })
+  })
+
+  it('an edit waits for the account list, so a transfer keeps its other amount', async () => {
+    const user = userEvent.setup()
+    let release: () => void = () => {}
+    const accountsLoaded = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    handler = async (c) => {
+      if (c.method === 'GET' && c.path === '/api/accounts') {
+        await accountsLoaded
+        return undefined
+      }
+      if (c.path === '/api/transactions/{uid}') {
+        return {
+          data: detail({
+            splits: [
+              {
+                ...detail().splits[0],
+                categoryUid: null,
+                categoryPath: [],
+                transferAccountUid: EURO,
+                transferTxnUid: 't-euro',
+                transferAmountCents: 1100,
+              },
+            ],
+          }),
+        }
+      }
+      return undefined
+    }
+    renderPage()
+    const grid = await screen.findByRole('grid', { name: 'Register' })
+    await within(grid).findByText('Canary Shop')
+    grid.focus()
+    await user.keyboard('{Enter}')
+    expect(screen.queryByRole('form', { name: 'Edit transaction' })).toBeNull()
+    release()
+    const form = await entryForm('Edit transaction')
+    await waitFor(() =>
+      expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue(
+        'Transfer: Canary Euro',
+      ),
+    )
+    expect(within(form).getByLabelText('Amount in EUR', { selector: 'input' })).toHaveValue('11.00')
+  })
+})
+
+describe('second review fixes', () => {
+  async function editFirstRow(user: ReturnType<typeof userEvent.setup>) {
+    const grid = await screen.findByRole('grid', { name: 'Register' })
+    await within(grid).findByText('Canary Shop')
+    grid.focus()
+    await user.keyboard('{Enter}')
+    const form = await entryForm('Edit transaction')
+    await waitFor(() =>
+      expect(within(form).getByLabelText('Memo', { selector: 'input' })).toHaveValue('Canary memo'),
+    )
+    return { grid, form }
+  }
+
+  it('moving to another account drops the edit open in this one', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await editFirstRow(user)
+    await user.click(screen.getByRole('link', { name: TO_SAVINGS }))
+    expect(await entryForm()).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'Edit transaction' })).toBeNull()
+  })
+
+  it('clearing the category and leaving it leaves the line uncategorised', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    const category = within(form).getByLabelText('Category', { selector: 'input' })
+    await pick(user, category, 'power', 'Canary Power')
+    await user.clear(category)
+    await user.tab()
+    expect(category).toHaveValue('')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '1{Enter}')
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).splits[0].categoryUid).toBe(
+      null,
+    )
+  })
+
+  it('when the accounts cannot be read, says so instead of offering entry', async () => {
+    handler = (c) =>
+      c.method === 'GET' && c.path === '/api/accounts'
+        ? { error: { code: 'INTERNAL_ERROR' } }
+        : undefined
+    renderPage()
+    expect(
+      await screen.findByText(
+        'The accounts could not be loaded, so transactions cannot be entered yet.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'New transaction' })).toBeNull()
+  })
+
+  it('a failing account refresh after a save keeps the next entry being typed', async () => {
+    const user = userEvent.setup()
+    let accountReads = 0
+    handler = (c) => {
+      if (c.method === 'GET' && c.path === '/api/accounts') {
+        accountReads += 1
+        return accountReads > 1 ? { error: { code: 'INTERNAL_ERROR' } } : undefined
+      }
+      return undefined
+    }
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '1{Enter}')
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    const next = await entryForm()
+    await user.type(within(next).getByLabelText('Memo', { selector: 'input' }), 'Canary next')
+    await waitFor(() => expect(accountReads).toBeGreaterThan(1))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(
+      within(screen.getByRole('form', { name: 'New transaction' })).getByLabelText('Memo', {
+        selector: 'input',
+      }),
+    ).toHaveValue('Canary next')
+  })
+
+  it('focus goes back to the grid when an edit ends', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const { grid } = await editFirstRow(user)
+    await user.keyboard('{Escape}')
+    expect(await entryForm()).toBeInTheDocument()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(grid).toHaveFocus()
+  })
+
+  it('an edit does not show a stale row payee name over a changed payee', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.path === '/api/transactions/{uid}' ? { data: detail({ payeeUid: 'p-other' }) } : undefined
+    renderPage()
+    const { form } = await editFirstRow(user)
+    expect(within(form).getByLabelText('Payee', { selector: 'input' })).toHaveValue('')
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(1))
+    expect(bodyOf(sent('PUT', '/api/transactions/{uid}')[0]).payeeUid).toBe('p-other')
+  })
+})
+
+describe('amounts and errors', () => {
+  it('reads amounts in the user locale', async () => {
+    const user = userEvent.setup()
+    renderPage('de-DE')
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    await user.type(
+      within(form).getByLabelText('Amount', { selector: 'input' }),
+      '-1.234,56{Enter}',
+    )
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).amountCents).toBe(-123456)
+  })
+
+  it('refuses an amount that is not one in the locale, naming the field, and sends nothing', async () => {
+    const user = userEvent.setup()
+    renderPage('de-DE')
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '12.50{Enter}')
+    expect(await within(form).findByText('Amount is not a valid amount.')).toBeInTheDocument()
+    expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(0)
+  })
+
+  it('a category typed but not picked is refused', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    await user.type(within(form).getByLabelText('Category', { selector: 'input' }), 'zzz-canary')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '1{Enter}')
+    expect(
+      await within(form).findByText('Category: choose a category or transfer from the list.'),
+    ).toBeInTheDocument()
+    expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(0)
+  })
+
+  it('shows a server error from its code and parameters, never a raw message', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.method === 'POST' && c.path === '/api/accounts/{uid}/transactions'
+        ? { error: { code: 'TRANSFER_AMOUNT', params: { field: 'splits[0].transferAmountCents' } } }
+        : undefined
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '5{Enter}')
+    expect(
+      await within(form).findByText(
+        "Line 1: Other amount: the amount in the other account's currency is missing or does not match.",
+      ),
+    ).toBeInTheDocument()
+  })
+})
+
+describe('split editor', () => {
+  it('splits the amount into lines that must add up, then saves them in order', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-30.00')
+    await user.click(within(form).getByRole('button', { name: 'Split' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Split lines' })
+    await pick(
+      user,
+      within(dialog).getByLabelText('Line 1: Category', { selector: 'input' }),
+      'gro',
+      'Canary Food : Canary Groceries',
+    )
+    await user.clear(within(dialog).getByLabelText('Line 1: Amount', { selector: 'input' }))
+    await user.type(within(dialog).getByLabelText('Line 1: Amount', { selector: 'input' }), '-20')
+    expect(within(dialog).getByText('Left to assign: -$10.00')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Done' }))
+    expect(
+      await within(dialog).findByText('The split lines do not add up to the amount.'),
+    ).toBeInTheDocument()
+
+    await pick(
+      user,
+      within(dialog).getByLabelText('Line 2: Category', { selector: 'input' }),
+      'power',
+      'Canary Power',
+    )
+    await user.type(
+      within(dialog).getByLabelText('Line 2: Memo', { selector: 'input' }),
+      'Canary line memo',
+    )
+    await user.type(within(dialog).getByLabelText('Line 2: Amount', { selector: 'input' }), '-10')
+    expect(within(dialog).getByText('Left to assign: $0.00')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue(
+      'Split (2 lines)',
+    )
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    const body = bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0])
+    expect(body.amountCents).toBe(-3000)
+    expect(body.splits).toEqual([
+      expect.objectContaining({ amountCents: -2000, categoryUid: 'c-groceries', memo: null }),
+      expect.objectContaining({
+        amountCents: -1000,
+        categoryUid: 'c-power',
+        memo: 'Canary line memo',
+      }),
+    ])
+  })
+})
+
+describe('editing and deleting rows', () => {
+  async function selectedRow() {
+    const grid = await screen.findByRole('grid', { name: 'Register' })
+    await within(grid).findByText('Canary Shop')
+    return grid
+  }
+
+  it('Enter on a row edits it; saving replaces it, keeping its line', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const grid = await selectedRow()
+    grid.focus()
+    await user.keyboard('{Enter}')
+
+    const form = await entryForm('Edit transaction')
+    await waitFor(() =>
+      expect(within(form).getByLabelText('Memo', { selector: 'input' })).toHaveValue('Canary memo'),
+    )
+    expect(within(form).getByLabelText('Date', { selector: 'input' })).toHaveValue('2024-03-01')
+    expect(within(form).getByLabelText('Payee', { selector: 'input' })).toHaveValue('Canary Shop')
+    expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue(
+      'Canary Power',
+    )
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-12.34')
+
+    await user.clear(within(form).getByLabelText('Amount', { selector: 'input' }))
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-15{Enter}')
+    await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(1))
+    const put = sent('PUT', '/api/transactions/{uid}')[0]
+    expect(put.init.params).toEqual({ path: { uid: 't-1' } })
+    expect(bodyOf(put)).toMatchObject({
+      payeeUid: 'p-shop',
+      amountCents: -1500,
+      clearedState: 'cleared',
+      splits: [expect.objectContaining({ uid: 's-1', amountCents: -1500, categoryUid: 'c-power' })],
+    })
+    expect(await entryForm()).toBeInTheDocument()
+    expect(sent('POST', '/api/payees')).toHaveLength(0)
+  })
+
+  it('Esc ends an edit without saving', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const grid = await selectedRow()
+    fireEvent.doubleClick(within(grid).getByText('Canary Shop'))
+    const form = await entryForm('Edit transaction')
+    await waitFor(() =>
+      expect(within(form).getByLabelText('Memo', { selector: 'input' })).toHaveValue('Canary memo'),
+    )
+    await user.keyboard('{Escape}')
+    expect(await entryForm()).toBeInTheDocument()
+    expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(0)
+  })
+
+  it('Delete on a row asks, then deletes it', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const grid = await selectedRow()
+    grid.focus()
+    await user.keyboard('{Delete}')
+    const dialog = await screen.findByRole('dialog', { name: 'Delete transaction' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(sent('DELETE', '/api/transactions/{uid}')).toHaveLength(1))
+    expect(sent('DELETE', '/api/transactions/{uid}')[0].init.params).toEqual({
+      path: { uid: 't-1' },
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('a refused delete shows why and keeps the row', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.method === 'DELETE'
+        ? { error: { code: 'TRANSFER_IN_SPLIT', params: {} }, status: 409 }
+        : undefined
+    renderPage()
+    const grid = await selectedRow()
+    grid.focus()
+    await user.keyboard('{Delete}')
+    const dialog = await screen.findByRole('dialog', { name: 'Delete transaction' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    expect(
+      await within(dialog).findByText(
+        'The other side of this transfer is one line of a split: edit it from that transaction.',
+      ),
+    ).toBeInTheDocument()
+  })
+})

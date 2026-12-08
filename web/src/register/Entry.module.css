@@ -1,0 +1,26 @@
+.entry {
+  display: grid;
+  grid-template-columns: 9.5rem 5rem minmax(8rem, 2fr) minmax(8rem, 2fr) minmax(6rem, 1.5fr) 8rem;
+  gap: var(--mantine-spacing-xs);
+  align-items: end;
+}
+
+@media (max-width: 48em) {
+  .entry {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.grow {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.amount {
+  flex: 0 0 8rem;
+}
+
+.amount input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
