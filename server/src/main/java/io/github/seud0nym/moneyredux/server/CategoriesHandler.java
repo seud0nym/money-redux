@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Record;
@@ -28,6 +29,8 @@ import org.jooq.exception.IntegrityConstraintViolationException;
  * joined by a colon, so "food:gro" finds a category named Groceries under Food.
  */
 final class CategoriesHandler {
+
+  private static final Set<String> NEW_CATEGORY_FIELDS = Set.of("name", "parentUid", "kind");
 
   static final String PATH = "/api/categories";
 
@@ -154,12 +157,20 @@ final class CategoriesHandler {
             status = "400",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
+            status = "415",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
             status = "409",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void create(Context ctx) {
     DSLContext dsl = ctx.appData(ServerApp.DSL);
-    NewCategory in = Lists.body(ctx, NewCategory.class);
+    RequestBody body = RequestBody.read(ctx, NEW_CATEGORY_FIELDS);
+    NewCategory in =
+        new NewCategory(
+            body.optionalString("name"),
+            body.optionalString("parentUid"),
+            body.optionalString("kind"));
     String name = Lists.name(in.name());
     if (in.kind() != null && !in.kind().equals("income") && !in.kind().equals("expense")) {
       throw Lists.badRequest("kind");

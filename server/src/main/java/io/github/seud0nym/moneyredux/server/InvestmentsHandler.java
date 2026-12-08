@@ -409,11 +409,11 @@ final class InvestmentsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void putPrice(Context ctx) {
-    JsonBody body = JsonBody.read(ctx, PRICE_FIELDS);
+    RequestBody body = RequestBody.read(ctx, PRICE_FIELDS);
     String asOf = body.requiredDate("asOf");
     long priceE10 = body.requiredLong("priceE10");
     if (priceE10 < 0) {
-      throw JsonBody.badRequest("priceE10");
+      throw RequestBody.badRequest("priceE10");
     }
     String uid = ctx.pathParam("uid");
     ctx.json(
@@ -474,7 +474,7 @@ final class InvestmentsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void createValuation(Context ctx) {
-    JsonBody body = JsonBody.read(ctx, VALUATION_FIELDS);
+    RequestBody body = RequestBody.read(ctx, VALUATION_FIELDS);
     String postedOn = body.requiredDate("postedOn");
     long valueCents = body.requiredLong("valueCents");
     String memo = body.optionalString("memo");
@@ -559,7 +559,7 @@ final class InvestmentsHandler {
       }
       return amount;
     } catch (ArithmeticException e) {
-      throw JsonBody.badRequest("valueCents");
+      throw RequestBody.badRequest("valueCents");
     }
   }
 }

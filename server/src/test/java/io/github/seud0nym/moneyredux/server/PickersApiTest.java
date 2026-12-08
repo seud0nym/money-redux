@@ -375,6 +375,31 @@ class PickersApiTest {
   }
 
   @Test
+  void createRefusesTrailingContentAndDuplicatePropertiesAndUnknownOnes() throws Exception {
+    long payees = count("select count(*) from payee");
+    long categories = count("select count(*) from category");
+    String[] bodies = {
+      "{\"name\":\"CANARY_A\",\"kind\":\"expense\"} CANARY_TRAILING",
+      "{\"name\":\"CANARY_A\",\"kind\":\"expense\"}{}",
+      "{\"name\":\"CANARY_A\",\"name\":\"CANARY_B\",\"kind\":\"expense\"}",
+      "{\"name\":\"CANARY_A\",\"kind\":\"expense\",\"CANARY_PROP\":1}"
+    };
+    for (String path : new String[] {"/api/payees", "/api/categories"}) {
+      for (String bad : bodies) {
+        if (path.equals("/api/payees")) {
+          bad = bad.replace(",\"kind\":\"expense\"", ""); // payees have no kind
+        }
+        JsonNode e = post(path, bad, 400);
+        assertEquals("BAD_REQUEST", e.get("code").asText(), path + " " + bad);
+        assertEquals("body", e.get("params").get("field").asText(), path + " " + bad);
+        assertFalse(e.toString().contains("CANARY"));
+      }
+    }
+    assertEquals(payees, count("select count(*) from payee"));
+    assertEquals(categories, count("select count(*) from category"));
+  }
+
+  @Test
   void createCategoryRejectsBadInputAndDuplicates() throws Exception {
     String top =
         post("/api/categories", "{\"name\":\"CANARY_Top\",\"kind\":\"expense\"}", 201)

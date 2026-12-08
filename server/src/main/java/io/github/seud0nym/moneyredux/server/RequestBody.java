@@ -1,0 +1,160 @@
+package io.github.seud0nym.moneyredux.server;
+
+import com.fasterxml.jackson.core.StreamReadFeature;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import io.javalin.http.Context;
+import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The one strict reader for a JSON request body, used by every write endpoint. It refuses anything
+ * but {@code application/json} (415). A body that is not exactly one JSON object, has content after
+ * it, gives a property twice or holds an unknown property is a {@code BAD_REQUEST} with field
+ * {@code body}. Field readers name the field's path (such as {@code splits[1].amountCents}) and
+ * never echo a value. Integers must be JSON integers within a long: {@code 1.5}, {@code 1.0} and
+ * {@code "150"} are refused rather than rounded or converted. The parser's exceptions can quote the
+ * body, so they are dropped: never logged or returned.
+ */
+final class RequestBody {
+
+  private static final ObjectMapper MAPPER =
+      JsonMapper.builder()
+          .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+          .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+          .build();
+
+  private final Map<?, ?> map;
+  private final String path;
+
+  private RequestBody(Map<?, ?> map, String path) {
+    this.map = map;
+    this.path = path;
+  }
+
+  /** The request's body as a JSON object holding only {@code allowed} properties. */
+  static RequestBody read(Context ctx, Set<String> allowed) {
+    // Only JSON: a cross-site HTML form can post text/plain or form data without a CORS preflight,
+    // but not application/json.
+    String type = ctx.contentType();
+    if (type == null || !type.split(";", 2)[0].trim().equalsIgnoreCase("application/json")) {
+      throw new ApiException(415, ErrorCode.UNSUPPORTED_MEDIA_TYPE, Map.of());
+    }
+    Object body;
+    try {
+      body = MAPPER.readValue(ctx.bodyAsBytes(), Object.class);
+    } catch (Exception e) {
+      // Not JSON. The parser's exception can quote the body, so nothing of it is kept.
+      throw badRequest("body");
+    }
+    if (!(body instanceof Map<?, ?> m)) {
+      throw badRequest("body");
+    }
+    return of(m, allowed, "body", "");
+  }
+
+  private static RequestBody of(Map<?, ?> m, Set<String> allowed, String at, String path) {
+    for (Object key : m.keySet()) {
+      if (!allowed.contains(key)) {
+        // Names the object holding the property, not the property: it may be anything.
+        throw badRequest(at);
+      }
+    }
+    return new RequestBody(m, path);
+  }
+
+  /** A string, or null when absent or null. */
+  String optionalString(String field) {
+    Object v = map.get(field);
+    if (v == null || v instanceof String) {
+      return (String) v;
+    }
+    throw badRequest(at(field));
+  }
+
+  String requiredString(String field) {
+    String v = optionalString(field);
+    if (v == null) {
+      throw badRequest(at(field));
+    }
+    return v;
+  }
+
+  /** A required {@code YYYY-MM-DD} date. */
+  String requiredDate(String field) {
+    String v = requiredString(field);
+    if (!RegisterHandler.isDate(v)) {
+      throw badRequest(at(field));
+    }
+    return v;
+  }
+
+  /** A required JSON integer within a long. */
+  long requiredLong(String field) {
+    Object v = map.get(field);
+    if (v == null) {
+      throw badRequest(at(field));
+    }
+    return integer(v, at(field));
+  }
+
+  /** A JSON integer within a long, or null when absent or null. */
+  Long optionalLong(String field) {
+    Object v = map.get(field);
+    return v == null ? null : integer(v, at(field));
+  }
+
+  /** A boolean, or null when absent or null. */
+  Boolean optionalBoolean(String field) {
+    Object v = map.get(field);
+    if (v == null || v instanceof Boolean) {
+      return (Boolean) v;
+    }
+    throw badRequest(at(field));
+  }
+
+  /**
+   * A required non-empty array of objects holding only {@code allowed} properties, at most {@code
+   * max} long. The paths of its elements are {@code field[i]}.
+   */
+  List<RequestBody> objectList(String field, Set<String> allowed, int max) {
+    if (!(map.get(field) instanceof List<?> list) || list.isEmpty() || list.size() > max) {
+      throw badRequest(at(field));
+    }
+    List<RequestBody> out = new ArrayList<>(list.size());
+    for (int i = 0; i < list.size(); i++) {
+      String element = at(field) + "[" + i + "]";
+      if (!(list.get(i) instanceof Map<?, ?> m)) {
+        throw badRequest(element);
+      }
+      out.add(of(m, allowed, element, element + "."));
+    }
+    return out;
+  }
+
+  private String at(String field) {
+    return path + field;
+  }
+
+  /** A JSON integer within a long: Jackson reads integers as Integer, Long or BigInteger. */
+  private static long integer(Object v, String at) {
+    if (v instanceof Integer i) {
+      return i;
+    }
+    if (v instanceof Long l) {
+      return l;
+    }
+    if (v instanceof BigInteger b && b.bitLength() < Long.SIZE) {
+      return b.longValueExact();
+    }
+    throw badRequest(at);
+  }
+
+  static ApiException badRequest(String field) {
+    return new ApiException(400, ErrorCode.BAD_REQUEST, Map.of("field", field));
+  }
+}

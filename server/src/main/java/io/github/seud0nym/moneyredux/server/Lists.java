@@ -59,18 +59,4 @@ final class Lists {
     }
     return raw.strip();
   }
-
-  /** The JSON request body as {@code type}; a body that does not parse is a bad request. */
-  static <T> T body(Context ctx, Class<T> type) {
-    T body;
-    try {
-      body = ctx.bodyAsClass(type);
-    } catch (Exception e) {
-      throw badRequest("body");
-    }
-    if (body == null) {
-      throw badRequest("body");
-    }
-    return body;
-  }
 }
