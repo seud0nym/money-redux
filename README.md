@@ -42,6 +42,22 @@ You need JDK 25 and Maven 3.9 or later.
 mvn -B verify
 ```
 
+## Running the jar
+
+`mvn -B verify` also produces one runnable jar with the web UI inside: `server/target/money-redux.jar`. Tagged
+releases attach it as `money-redux-<tag>.jar` on the GitHub releases page. It needs only Java 25, on any OS. From
+the repository root after a build:
+
+```
+java -jar server/target/money-redux.jar
+```
+
+For a downloaded release, use its file name instead (`java -jar money-redux-<tag>.jar`).
+
+Double-clicking the jar does the same on a desktop where `.jar` files open with Java. Standalone mode starts the
+server on a free loopback port and opens the app in its own window; closing the window stops the server. For a
+household server, add `--mode=server` (settings: [`server/README.md`](server/README.md)).
+
 The Money importer can already be run on its own: see [`importer/mny/README.md`](importer/mny/README.md).
 
 ## Licence

@@ -8,8 +8,9 @@ the shared error body and the web UI file serving, the book file (F4, below) and
 
 ## Run
 
-The entry point is `io.github.seud0nym.moneyredux.server.Main`. A single runnable jar comes with the packaging issues
-(#41, #42); until then run `Main` from an IDE or tests.
+The entry point is `io.github.seud0nym.moneyredux.server.Main`. From the repository root, `mvn verify -pl server -am` builds `server/target/money-redux.jar`, a shaded jar holding the
+server, its dependencies and the web UI: `java -jar server/target/money-redux.jar`. CI smoke-tests it (`.github/scripts/smoke-jar.sh`), and a `v*` tag attaches it to
+a GitHub release (`.github/workflows/release.yml`).
 
 ## Configuration
 
