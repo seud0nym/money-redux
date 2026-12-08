@@ -23,6 +23,6 @@ EXPOSE 8080
 
 # The port accepting connections is the check; the image has no curl.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${MONEYREDUX_PORT:-8080}"]
 
 ENTRYPOINT ["java", "-jar", "/opt/money-redux/money-redux.jar"]

@@ -18,11 +18,9 @@ env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
-  image:
+  # Builds and tests with read-only access: no step here can write packages.
+  jar:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,6 +43,30 @@ jobs:
       - name: Build and test
         run: mvn -B -ntp verify
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jar
+          path: server/target/money-redux.jar
+          if-no-files-found: error
+
+  # Only this job can write packages. It runs no project build: it wraps the tested jar, smoke-tests that exact
+  # image, then pushes that same image (not a rebuild).
+  image:
+    needs: jar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: jar
+          path: server/target
+
       - name: Image name (lower case)
         run: echo "IMAGE=${IMAGE,,}" >> "$GITHUB_ENV"
 
@@ -59,16 +81,17 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
 
-      - name: Build the image (not pushed yet)
+      - name: Build the image (loaded locally, not pushed)
         uses: docker/build-push-action@v6
         with:
           context: .
           load: true
-          tags: money-redux:smoke
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
 
       - name: Smoke test the image
         run: |
-          docker run -d --name smoke -p 8080:8080 money-redux:smoke
+          docker run -d --name smoke -p 8080:8080 "${IMAGE}:${DOCKER_METADATA_OUTPUT_VERSION}"
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8080/api/health | grep -q '"status":"ok"'; then echo "healthy"; exit 0; fi
             sleep 2
@@ -83,10 +106,5 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+      - name: Publish the tested image
+        run: docker push --all-tags "$IMAGE"
