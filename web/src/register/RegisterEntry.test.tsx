@@ -3,7 +3,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { createI18n } from '../i18n'
@@ -196,7 +196,15 @@ function renderPage(lng = 'en-US') {
         <QueryClientProvider client={client}>
           <MemoryRouter initialEntries={[`/accounts/${ACCOUNT}`]}>
             <Routes>
-              <Route path="/accounts/:uid" element={<RegisterPage />} />
+              <Route
+                path="/accounts/:uid"
+                element={
+                  <>
+                    <RegisterPage />
+                    <Link to={`/accounts/${SAVINGS}`} aria-label={TO_SAVINGS} />
+                  </>
+                }
+              />
             </Routes>
           </MemoryRouter>
         </QueryClientProvider>
@@ -204,6 +212,8 @@ function renderPage(lng = 'en-US') {
     </MantineProvider>,
   )
 }
+
+const TO_SAVINGS = 'Open Canary Savings'
 
 async function entryForm(name = 'New transaction') {
   return screen.findByRole('form', { name })
@@ -574,6 +584,84 @@ describe('review fixes', () => {
       ),
     )
     expect(within(form).getByLabelText('Amount in EUR', { selector: 'input' })).toHaveValue('11.00')
+  })
+})
+
+describe('second review fixes', () => {
+  async function editFirstRow(user: ReturnType<typeof userEvent.setup>) {
+    const grid = await screen.findByRole('grid', { name: 'Register' })
+    await within(grid).findByText('Canary Shop')
+    grid.focus()
+    await user.keyboard('{Enter}')
+    const form = await entryForm('Edit transaction')
+    await waitFor(() =>
+      expect(within(form).getByLabelText('Memo', { selector: 'input' })).toHaveValue('Canary memo'),
+    )
+    return { grid, form }
+  }
+
+  it('moving to another account drops the edit open in this one', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await editFirstRow(user)
+    await user.click(screen.getByRole('link', { name: TO_SAVINGS }))
+    expect(await entryForm()).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'Edit transaction' })).toBeNull()
+  })
+
+  it('clearing the category and leaving it leaves the line uncategorised', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    const category = within(form).getByLabelText('Category', { selector: 'input' })
+    await pick(user, category, 'power', 'Canary Power')
+    await user.clear(category)
+    await user.tab()
+    expect(category).toHaveValue('')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '1{Enter}')
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).splits[0].categoryUid).toBe(
+      null,
+    )
+  })
+
+  it('when the accounts cannot be read, says so instead of offering entry', async () => {
+    handler = (c) =>
+      c.method === 'GET' && c.path === '/api/accounts'
+        ? { error: { code: 'INTERNAL_ERROR' } }
+        : undefined
+    renderPage()
+    expect(
+      await screen.findByText(
+        'The accounts could not be loaded, so transactions cannot be entered yet.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'New transaction' })).toBeNull()
+  })
+
+  it('focus goes back to the grid when an edit ends', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const { grid } = await editFirstRow(user)
+    await user.keyboard('{Escape}')
+    expect(await entryForm()).toBeInTheDocument()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(grid).toHaveFocus()
+  })
+
+  it('an edit does not show a stale row payee name over a changed payee', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.path === '/api/transactions/{uid}' ? { data: detail({ payeeUid: 'p-other' }) } : undefined
+    renderPage()
+    const { form } = await editFirstRow(user)
+    expect(within(form).getByLabelText('Payee', { selector: 'input' })).toHaveValue('')
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(1))
+    expect(bodyOf(sent('PUT', '/api/transactions/{uid}')[0]).payeeUid).toBe('p-other')
   })
 })
 

@@ -157,8 +157,9 @@ export function TargetPicker({
       value={text}
       data={data}
       filter={SERVER_FILTERED}
-      selectFirstOptionOnChange
-      autoSelectOnBlur
+      // Completes a search, but leaves a cleared field uncategorised.
+      selectFirstOptionOnChange={text.trim() !== ''}
+      autoSelectOnBlur={text.trim() !== ''}
       onChange={onText}
       onOptionSubmit={pick}
     />

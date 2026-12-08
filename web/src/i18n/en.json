@@ -115,6 +115,7 @@
       "done": "Done",
       "saving": "Saving",
       "loading": "Loading the transaction",
+      "accountsFailed": "The accounts could not be loaded, so transactions cannot be entered yet.",
       "deleteTitle": "Delete transaction",
       "deleteConfirm": "Delete this transaction? The other side of a transfer is deleted with it.",
       "hint": "Enter saves, Esc cancels. In the register, Enter edits the selected row and Delete deletes it."

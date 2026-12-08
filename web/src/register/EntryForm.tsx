@@ -279,16 +279,17 @@ export function EntryForm({
 
 export interface EditEntryProps extends Omit<EntryFormProps, 'initial'> {
   uid: string
-  payeeName?: string
+  /** The register row edited: its payee's name labels the payee field. */
+  row: { payeeUid?: string | null; payeeName?: string | null }
 }
 
 /** The entry row editing an existing transaction: reads it, then shows it in the form. */
-export function EditEntry({ uid, payeeName, ctx, onCancel, ...rest }: EditEntryProps) {
+export function EditEntry({ uid, row, ctx, onCancel, ...rest }: EditEntryProps) {
   const { t } = useTranslation()
   const txn = useTxn(uid)
   // The draft is made once, when the transaction arrives; later reads do not reset the typing.
   const [initial, setInitial] = useState<Draft>()
-  if (txn.data && !initial) setInitial(draftFromTxn(txn.data, payeeName, ctx))
+  if (txn.data && !initial) setInitial(draftFromTxn(txn.data, row, ctx))
 
   if (initial) return <EntryForm initial={initial} ctx={ctx} onCancel={onCancel} {...rest} />
   if (txn.isError) {

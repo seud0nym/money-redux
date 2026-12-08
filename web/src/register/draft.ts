@@ -134,12 +134,17 @@ function linesOf(t: TxnDetail, ctx: EntryContext, copy: boolean): LineDraft[] {
   return lines.length > 0 ? lines : [emptyLine()]
 }
 
-/** A transaction read for editing, as a draft. `payeeName` comes from the register row. */
+/**
+ * A transaction read for editing, as a draft. The payee's name comes from the register row, used
+ * only if the row names the payee the transaction read does: a row read before another window
+ * changed the payee would otherwise show the old name over the new uid.
+ */
 export function draftFromTxn(
   t: TxnDetail,
-  payeeName: string | undefined,
+  row: { payeeUid?: string | null; payeeName?: string | null },
   ctx: EntryContext,
 ): Draft {
+  const payeeName = row.payeeUid === t.payeeUid ? (row.payeeName ?? undefined) : undefined
   const digits = fractionDigits(ctx.currency, ctx.locale)
   return {
     uid: t.uid,

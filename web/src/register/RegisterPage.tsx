@@ -22,6 +22,12 @@ import type { Jump, RegisterRow, Range } from './useRegister'
  */
 export function RegisterPage() {
   const { uid = '' } = useParams()
+  // Keyed by account, so that nothing selected, edited or typed in one account's register is
+  // carried into another's.
+  return <AccountRegister key={uid} uid={uid} />
+}
+
+function AccountRegister({ uid }: { uid: string }) {
   const { t, i18n } = useTranslation()
   const locale = intlLocale(i18n.language)
   const account = useAccount(uid)
@@ -41,6 +47,9 @@ export function RegisterPage() {
   const [entryDate, setEntryDate] = useState(today)
   // Counts the new entries started, so each starts afresh.
   const [entries, setEntries] = useState(0)
+  // Whether a new entry row takes focus: after a new entry is saved or cancelled, not after an
+  // edit ends, which gives focus back to the grid.
+  const [focusEntry, setFocusEntry] = useState(false)
   const gridRef = useRef<HTMLDivElement>(null)
   const remove = useDeleteTxn()
 
@@ -48,9 +57,9 @@ export function RegisterPage() {
   const currency = account.data?.currency
   // The entry row waits for the account list too: a transfer's label and other currency come
   // from it, and an editor's draft is made once.
-  const accountsSettled = accounts.isSuccess || accounts.isError
+  const accountsLoaded = accounts.isSuccess
   const ctx = useMemo<EntryContext | undefined>(() => {
-    if (!currency || !accountsSettled) return undefined
+    if (!currency || !accountsLoaded) return undefined
     const names = new Map(accountList.map((a) => [a.uid, a]))
     return {
       accountUid: uid,
@@ -61,12 +70,13 @@ export function RegisterPage() {
         t('register.entry.transferOption', { account: names.get(other)?.name ?? '' }),
       pathSeparator: t('register.pathSeparator'),
     }
-  }, [uid, currency, accountsSettled, locale, accountList, t])
+  }, [uid, currency, accountsLoaded, locale, accountList, t])
 
   /** Back to a new entry, with focus back in the grid when an edit ends. */
   function endEdit() {
     setEditing(undefined)
     setEntries((n) => n + 1)
+    setFocusEntry(false)
     gridRef.current?.focus()
   }
 
@@ -211,12 +221,22 @@ export function RegisterPage() {
           )}
         </>
       )}
+      {accounts.isError && (
+        <Alert color="red">
+          <Group justify="space-between">
+            <Text size="sm">{t('register.entry.accountsFailed')}</Text>
+            <Button size="xs" variant="default" onClick={() => void accounts.refetch()}>
+              {t('register.retry')}
+            </Button>
+          </Group>
+        </Alert>
+      )}
       {ctx &&
         (editing?.uid ? (
           <EditEntry
             key={`edit-${editing.uid}`}
             uid={editing.uid}
-            payeeName={editing.payeeName ?? undefined}
+            row={editing}
             ctx={ctx}
             accounts={accountList}
             autoFocus
@@ -230,12 +250,16 @@ export function RegisterPage() {
             initial={emptyDraft(entryDate)}
             ctx={ctx}
             accounts={accountList}
-            autoFocus={entries > 0}
+            autoFocus={focusEntry}
             onSaved={(_, draft) => {
               setEntryDate(draft.postedOn)
               setEntries((n) => n + 1)
+              setFocusEntry(true)
             }}
-            onCancel={() => setEntries((n) => n + 1)}
+            onCancel={() => {
+              setEntries((n) => n + 1)
+              setFocusEntry(true)
+            }}
           />
         ))}
       <Modal
