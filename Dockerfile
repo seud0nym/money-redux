@@ -1,0 +1,28 @@
+# Container image for server mode. It wraps the jar that `mvn -B verify` builds (server/target/money-redux.jar),
+# so build the jar first; the publish workflow does exactly that and tests it before building the image.
+FROM eclipse-temurin:25-jre
+
+# Fixed non-root user. The data folder must not be writable by group or others, so it is owner-only.
+RUN groupadd --system --gid 10001 moneyredux \
+ && useradd --system --uid 10001 --gid moneyredux --no-create-home --shell /usr/sbin/nologin moneyredux \
+ && mkdir /data \
+ && chown moneyredux:moneyredux /data \
+ && chmod 700 /data
+
+COPY --chown=root:root server/target/money-redux.jar /opt/money-redux/money-redux.jar
+
+ENV MONEYREDUX_MODE=server \
+    MONEYREDUX_HOST=0.0.0.0 \
+    MONEYREDUX_PORT=8080 \
+    MONEYREDUX_DATA_DIR=/data
+
+USER moneyredux:moneyredux
+WORKDIR /data
+VOLUME /data
+EXPOSE 8080
+
+# The port accepting connections is the check; the image has no curl.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${MONEYREDUX_PORT:-8080}"]
+
+ENTRYPOINT ["java", "-jar", "/opt/money-redux/money-redux.jar"]
