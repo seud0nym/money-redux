@@ -148,7 +148,7 @@ final class Writer {
     Ctx ctx = new Ctx(db, log, runId, base, counts);
     InvestmentWriter investments = new InvestmentWriter(ctx, s, accounts, payees, splits);
     investments.write();
-    PlanWriter plans = new PlanWriter(ctx, s, accounts, payees, categories);
+    PlanWriter plans = new PlanWriter(ctx, s, accounts, payees, categories, txns);
     plans.write();
     BudgetWriter budgets = new BudgetWriter(ctx, s, categories);
     budgets.write();

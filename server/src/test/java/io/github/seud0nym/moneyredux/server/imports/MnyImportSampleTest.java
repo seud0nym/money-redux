@@ -206,6 +206,27 @@ class MnyImportSampleTest {
               .fetchSingle();
       assertEquals("2026-12-27", mortgage.value1());
       assertEquals(-676_481L, mortgage.value2());
+
+      // Bill links (staging 9): every entered payment's occurrence date is its posted date.
+      assertEquals(14, bk.dsl().fetchCount(TXN, TXN.SCHEDULE_ID.isNotNull()));
+      assertEquals(
+          14,
+          bk.dsl()
+              .fetchCount(
+                  TXN, TXN.SCHEDULE_ID.isNotNull(), TXN.SCHEDULE_OCCURRENCE_ON.eq(TXN.POSTED_ON)));
+      assertEquals(14L, r.count(ImportCount.SCHEDULE_LINK));
+      // Amount methods: no schedule keeps 'loan' while every sample loan's interest rule is manual.
+      assertEquals(
+          1,
+          bk.dsl()
+              .fetchCount(
+                  SCHEDULE, SCHEDULE.AMOUNT_METHOD.eq("average"), SCHEDULE.ESTIMATE_COUNT.eq(3L)));
+      assertEquals(1, bk.dsl().fetchCount(SCHEDULE, SCHEDULE.AMOUNT_METHOD.eq("average")));
+      assertEquals(0, bk.dsl().fetchCount(SCHEDULE, SCHEDULE.AMOUNT_METHOD.eq("loan")));
+      assertEquals(14, bk.dsl().fetchCount(SCHEDULE, SCHEDULE.AMOUNT_METHOD.eq("fixed")));
+      assertEquals(0, bk.dsl().fetchCount(SCHEDULE, SCHEDULE.AMOUNT_METHOD.eq("card_spending")));
+      assertEquals(8L, r.count(ImportCount.SCHEDULE_LOAN_METHOD_FIXED));
+
       assertTrue(bk.dsl().fetchCount(BUDGET_LINE) > 0);
       assertEquals(1, bk.dsl().fetchCount(SAVINGS_GOAL));
 

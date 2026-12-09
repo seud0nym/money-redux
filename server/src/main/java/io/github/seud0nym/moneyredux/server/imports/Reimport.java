@@ -76,7 +76,8 @@ import org.jooq.impl.DSL;
  *       the app still use it and its table can hide rows. Any other row still in use stops the
  *       re-import ({@code DELETED_ROW_IN_USE}).
  *   <li>Every column of an imported row is Money's, except the few the app owns ({@code appOwned}
- *       below: settings Money does not hold, such as an account's group). Those are kept.
+ *       below: settings Money does not hold, such as an account's group). Those are kept. A
+ *       transaction's schedule link is the app's too, but one it lacks is filled from Money's.
  *   <li>A row updated or deleted that was edited in the app since the previous import ({@code
  *       updated_at_ms} later than that run's finish) is counted as a replaced app edit.
  * </ul>
@@ -87,6 +88,14 @@ import org.jooq.impl.DSL;
  * <p>Logs carry counts, table names and Money ids only.
  */
 final class Reimport {
+
+  /**
+   * A transaction's link to the schedule occurrence it paid: the app's, but filled from Money's
+   * where the book has none ({@link #fillScheduleLinks}), never copied on insert (the fresh book's
+   * schedule ids are not the book's).
+   */
+  private static final Set<TableField<?, ?>> SCHEDULE_LINK =
+      Set.of(TXN.SCHEDULE_ID, TXN.SCHEDULE_OCCURRENCE_ON);
 
   /** A placeholder for a unique text column, while rows swap or reuse values. */
   private static final String PLACEHOLDER = "~reimport~";
@@ -728,6 +737,7 @@ final class Reimport {
     for (Spec s : SPECS) {
       writeLate(s, plans.get(s));
     }
+    fillScheduleLinks(plans.get(spec(TXN)));
     for (int i = SPECS.size() - 1; i >= 0; i--) {
       Spec s = SPECS.get(i);
       remove(s, plans.get(s));
@@ -975,7 +985,9 @@ final class Reimport {
   private void insert(Spec s, Row f) {
     Map<org.jooq.Field<?>, Object> m = values(s, f);
     for (TableField<?, ?> a : s.appOwned) {
-      m.put(a, f.rec().get(a));
+      if (!SCHEDULE_LINK.contains(a)) {
+        m.put(a, f.rec().get(a));
+      }
     }
     if (s.table.field("uid") != null) {
       m.put(s.table.field("uid"), Uid.next());
@@ -1013,6 +1025,31 @@ final class Reimport {
       m.put(col, ref == null ? f.rec().get(col) : real.idOf(ref, (String) f.values().get(i)));
     }
     return m;
+  }
+
+  /**
+   * Money's link from a bill payment to the schedule occurrence it paid, on each imported
+   * transaction of the book that has none (D15): a link the app set is kept, and so is one Money no
+   * longer has. Run once every schedule is written. A fill on a row not otherwise written counts as
+   * an update.
+   */
+  private void fillScheduleLinks(Plan p) {
+    Spec s = spec(TXN);
+    for (Row f : fresh.owned(s).values()) {
+      Object schedule = f.rec().get(TXN.SCHEDULE_ID);
+      if (schedule == null) {
+        continue;
+      }
+      int filled =
+          db.update(TXN)
+              .set(TXN.SCHEDULE_OCCURRENCE_ON, f.rec().get(TXN.SCHEDULE_OCCURRENCE_ON))
+              .set(TXN.SCHEDULE_ID, real.idOf(SCHEDULE, fresh.keyOf(SCHEDULE, schedule)))
+              .where(TXN.ID.eq(real.idOf(TXN, f.key())).and(TXN.SCHEDULE_ID.isNull()))
+              .execute();
+      if (filled == 1 && !p.inserts.contains(f.key()) && !p.updates.containsKey(f.key())) {
+        add(s, SyncAction.UPDATED);
+      }
+    }
   }
 
   /** Transfer links, once both sides exist. */
@@ -1140,11 +1177,16 @@ final class Reimport {
     }
   }
 
-  /** Whether any row of any table refers to this one. */
+  /**
+   * Whether any row of any table refers to this one. A transaction's schedule link does not count:
+   * a schedule gone from Money goes, and the link with it (the schema's {@code ON DELETE SET NULL}
+   * keeps the occurrence date).
+   */
   private boolean referenced(Table<?> table, Record rec) {
     for (Table<?> other : DefaultSchema.DEFAULT_SCHEMA.getTables()) {
       for (ForeignKey<?, ?> fk : other.getReferences()) {
-        if (!fk.getKey().getTable().equals(table)) {
+        if (!fk.getKey().getTable().equals(table)
+            || (fk.getTable().equals(TXN) && fk.getFields().contains(TXN.SCHEDULE_ID))) {
           continue;
         }
         Condition c = DSL.noCondition();
