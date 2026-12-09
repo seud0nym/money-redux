@@ -102,23 +102,10 @@ class OwnerOnlyTest {
   }
 
   @Test
-  void systemAndAdministratorsDoNotMakeAWindowsDirectoryShared() throws Exception {
-    Path dir = Files.createDirectories(tmp.resolve("canary-trusted"));
-    assumeTrue(acl(dir), "needs ACLs without POSIX permissions");
-    OwnerOnly.restrict(dir);
-    AclFileAttributeView view = Files.getFileAttributeView(dir, AclFileAttributeView.class);
-    List<AclEntry> widened = new ArrayList<>(view.getAcl());
-    for (String sid : OwnerOnly.WINDOWS_TRUSTED_ACCOUNTS) {
-      widened.add(
-          AclEntry.newBuilder()
-              .setType(AclEntryType.ALLOW)
-              .setPrincipal(
-                  dir.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(sid))
-              .setPermissions(EnumSet.allOf(AclEntryPermission.class))
-              .build());
-    }
-    view.setAcl(widened);
-    assertTrue(OwnerOnly.isPrivateDirectory(dir));
+  void anExistingFolderIsNeverRestrictedByCreateDirectories() throws Exception {
+    Path dir = Files.createDirectories(tmp.resolve("canary-existing"));
+    assumeTrue(!posix(dir), "POSIX permissions make createDirectories idempotent");
+    assertThrows(FileAlreadyExistsException.class, () -> OwnerOnly.createDirectories(dir));
   }
 
   @Test

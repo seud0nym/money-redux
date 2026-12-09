@@ -12,11 +12,11 @@ import java.nio.file.attribute.AclEntryFlag;
 import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.GroupPrincipal;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
 import java.nio.file.attribute.UserPrincipalNotFoundException;
 import java.util.EnumSet;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -87,14 +87,22 @@ public final class OwnerOnly {
   /**
    * Creates the folder and any missing parents. Where the file system has POSIX permissions, every
    * folder made is {@code rwx------} from the moment it exists; otherwise (Windows) the folder
-   * itself is restricted to its owner after it is made.
+   * itself is restricted to its owner after it is made. Where there are no POSIX permissions, only
+   * a folder this call makes is restricted, so one that appears first is never changed.
+   *
+   * @throws java.nio.file.FileAlreadyExistsException without POSIX permissions, if the folder
+   *     itself already exists
    */
   public static void createDirectories(Path dir) throws IOException {
     if (supports(dir, "posix")) {
       Files.createDirectories(
           dir, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
     } else {
-      Files.createDirectories(dir);
+      Path parent = dir.toAbsolutePath().getParent();
+      if (parent != null) {
+        Files.createDirectories(parent);
+      }
+      Files.createDirectory(dir);
       restrict(dir);
     }
   }
@@ -140,9 +148,12 @@ public final class OwnerOnly {
 
   /**
    * True if the folder is a real folder (not a link) that only its owner can use. With POSIX
-   * permissions: no group or other access, and owned by the current user. Otherwise (Windows): no
-   * ACL entry allows anyone but the owner, SYSTEM or Administrators, who can take ownership anyway.
-   * A file system with neither view cannot be checked, so is not private.
+   * permissions: no group or other access, and owned by the current user. Otherwise (Windows): it
+   * is owned by the current user (or a group, as for an elevated user) and no ACL entry allows
+   * anyone but that owner. This is deliberately strict: SYSTEM and Administrators are not exempted,
+   * because they can only be recognised by their localized names. A folder the importer made, or
+   * {@link #restrict} was applied to, passes. A file system with neither view cannot be checked, so
+   * is not private.
    */
   public static boolean isPrivateDirectory(Path dir) throws IOException {
     if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
@@ -160,40 +171,33 @@ public final class OwnerOnly {
       return !shared && owner.equals(me);
     }
     if (supports(dir, "acl")) {
+      // The owner is the current user, or a group (an elevated user's files are owned by the
+      // Administrators group): whoever else could own it could not be made to share it by us, and
+      // an owner can always rewrite the ACL.
+      if (!(owner instanceof GroupPrincipal)) {
+        UserPrincipal me;
+        try {
+          me =
+              dir.getFileSystem()
+                  .getUserPrincipalLookupService()
+                  .lookupPrincipalByName(System.getProperty("user.name"));
+        } catch (UserPrincipalNotFoundException unknown) {
+          return false;
+        }
+        if (!owner.equals(me)) {
+          return false;
+        }
+      }
       AclFileAttributeView view =
           Files.getFileAttributeView(dir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-      Set<UserPrincipal> trusted = trustedWindowsPrincipals(dir);
       for (AclEntry entry : view.getAcl()) {
-        if (entry.type() == AclEntryType.ALLOW
-            && !entry.principal().equals(owner)
-            && !trusted.contains(entry.principal())) {
+        if (entry.type() == AclEntryType.ALLOW && !entry.principal().equals(owner)) {
           return false;
         }
       }
       return true;
     }
     return false;
-  }
-
-  /**
-   * SYSTEM and Administrators can always take over a Windows file, so allowing them adds no
-   * exposure. Windows resolves the English well-known names to the real accounts whatever the
-   * display language, and principals are then compared by SID, not by the (localized) name an ACL
-   * entry shows. The JDK cannot look an account up from a SID string.
-   */
-  public static final List<String> WINDOWS_TRUSTED_ACCOUNTS =
-      List.of("NT AUTHORITY\\SYSTEM", "BUILTIN\\Administrators");
-
-  private static Set<UserPrincipal> trustedWindowsPrincipals(Path p) throws IOException {
-    Set<UserPrincipal> out = new HashSet<>();
-    for (String name : WINDOWS_TRUSTED_ACCOUNTS) {
-      try {
-        out.add(p.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(name));
-      } catch (UserPrincipalNotFoundException absent) {
-        // Not resolvable here: nothing extra is trusted, so the folder is refused (fails safe).
-      }
-    }
-    return out;
   }
 
   private static boolean supports(Path p, String view) {

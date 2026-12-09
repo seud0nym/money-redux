@@ -604,14 +604,20 @@ final class PrivateReport {
    * Creates the private directory (owner-only) or, if it exists, refuses one that is not a real
    * directory, is accessible to others, or is owned by another user: such a directory would let
    * another local user swap the report's temporary file. On Windows, owner-only means an ACL with
-   * no allow entry for anyone but the owner, SYSTEM and Administrators.
+   * no allow entry for anyone but the owner, so an existing folder made with Explorer (which also
+   * lists SYSTEM and Administrators) is refused: let the importer create it.
    */
   public static void createPrivateDir(Path dir) throws IOException {
     if (Files.exists(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
       checkPrivateDir(dir);
       return;
     }
-    OwnerOnly.createDirectories(dir);
+    try {
+      OwnerOnly.createDirectories(dir);
+    } catch (java.nio.file.FileAlreadyExistsException raced) {
+      // Made by someone else since the check: validate it, never change it.
+      checkPrivateDir(dir);
+    }
   }
 
   static void checkPrivateDir(Path dir) throws IOException {
