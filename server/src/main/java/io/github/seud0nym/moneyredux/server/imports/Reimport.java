@@ -635,7 +635,7 @@ final class Reimport {
   }
 
   /**
-   * The rows a fresh import needs from the book:its currencies, account groups (with the same ids,
+   * The rows a fresh import needs from the book: its currencies, account groups (with the same ids,
    * so the account group map holds in both) and the {@code book} row.
    */
   private static void copyReferenceRows(DSLContext from, DSLContext to) {
