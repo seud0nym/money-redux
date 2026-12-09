@@ -1,0 +1,185 @@
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Code,
+  CopyButton,
+  FileInput,
+  Group,
+  Loader,
+  PasswordInput,
+  Stack,
+  Table,
+  Text,
+  Title,
+} from '@mantine/core'
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { errorText } from '../api/errors'
+import { type ImportStatus, useImportInfo, useStartImport } from './useImport'
+
+function Result({ result }: { result: NonNullable<ImportStatus['result']> }) {
+  const { t, i18n } = useTranslation()
+  const number = new Intl.NumberFormat(i18n.language)
+  const counts = Object.entries(result.counts ?? {}).filter(([, n]) => n > 0)
+  const synced = Object.entries(result.synced ?? {}).filter(([, a]) =>
+    Object.values(a).some((n) => n > 0),
+  )
+  return (
+    <Stack gap="sm">
+      <Alert
+        color="green"
+        title={t(result.reimport ? 'import.done.reimport' : 'import.done.first')}
+      >
+        {t(result.checksPassed ? 'import.checks.passed' : 'import.checks.failed')}
+      </Alert>
+      {result.reimport && (
+        <Text>{t('import.replacedAppEdits', { count: result.replacedAppEdits })}</Text>
+      )}
+      {result.identityAdopted && <Text>{t('import.identityAdopted')}</Text>}
+      <Title order={2} size="h4">
+        {t('import.counts')}
+      </Title>
+      <Table aria-label={t('import.counts')}>
+        <Table.Tbody>
+          {counts.map(([name, n]) => (
+            <Table.Tr key={name}>
+              <Table.Td>{t(`import.count.${name}`, { defaultValue: name })}</Table.Td>
+              <Table.Td ta="right">{number.format(n)}</Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+      {result.reimport && synced.length > 0 && (
+        <>
+          <Title order={2} size="h4">
+            {t('import.synced')}
+          </Title>
+          <Table aria-label={t('import.synced')}>
+            <Table.Tbody>
+              {synced.map(([table, actions]) => (
+                <Table.Tr key={table}>
+                  <Table.Td>{t(`import.table.${table}`, { defaultValue: table })}</Table.Td>
+                  <Table.Td>
+                    {Object.entries(actions)
+                      .filter(([, n]) => n > 0)
+                      .map(([action, n]) => t(`import.action.${action}`, { count: n }))
+                      .join(', ')}
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </>
+      )}
+    </Stack>
+  )
+}
+
+export function ImportPage() {
+  const { t } = useTranslation()
+  const info = useImportInfo()
+  const start = useStartImport()
+  const [file, setFile] = useState<File | null>(null)
+  const [password, setPassword] = useState('')
+  const [confirmOwnFile, setConfirmOwnFile] = useState(false)
+
+  if (info.isPending) {
+    return <Loader aria-label={t('import.loading')} />
+  }
+  if (info.isError) {
+    return <Alert color="red">{t('import.failed')}</Alert>
+  }
+  // The generated types mark every object property optional; the server always sends these.
+  const marker = info.data.marker ?? { accountName: '', accountNumber: '' }
+  const status: ImportStatus = info.data.status ?? { state: 'IDLE' }
+  const running = status.state === 'RUNNING' || start.isPending
+
+  return (
+    <Stack>
+      <Title order={1}>{t('import.title')}</Title>
+
+      <Stack gap="xs" component="section" aria-label={t('import.marker.title')}>
+        <Title order={2} size="h4">
+          {t('import.marker.title')}
+        </Title>
+        <Text>{t('import.marker.intro')}</Text>
+        <Text>
+          {t('import.marker.name')} <Code>{marker.accountName}</Code>
+        </Text>
+        <Group gap="xs">
+          <Text>{t('import.marker.number')}</Text>
+          <Code data-testid="marker-number">{marker.accountNumber}</Code>
+          <CopyButton value={marker.accountNumber ?? ''}>
+            {({ copied, copy }) => (
+              <Button size="compact-sm" variant="default" onClick={copy}>
+                {t(copied ? 'import.marker.copied' : 'import.marker.copy')}
+              </Button>
+            )}
+          </CopyButton>
+        </Group>
+        <Text c="dimmed">{t('import.marker.optional')}</Text>
+      </Stack>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (file) start.mutate({ file, password, confirmOwnFile })
+        }}
+      >
+        <Stack gap="sm" maw={480}>
+          <FileInput
+            label={t('import.file')}
+            accept=".mny,.mbf"
+            value={file}
+            onChange={(f) => {
+              setFile(f)
+              // The confirmation is for the file it was given for.
+              setConfirmOwnFile(false)
+            }}
+            disabled={running}
+          />
+          <PasswordInput
+            label={t('import.password')}
+            value={password}
+            onChange={(e) => setPassword(e.currentTarget.value)}
+            autoComplete="off"
+            disabled={running}
+          />
+          <Checkbox
+            label={t('import.confirmOwnFile')}
+            checked={confirmOwnFile}
+            onChange={(e) => setConfirmOwnFile(e.currentTarget.checked)}
+            disabled={running}
+          />
+          <Group>
+            <Button type="submit" disabled={!file || running}>
+              {t('import.start')}
+            </Button>
+          </Group>
+        </Stack>
+      </form>
+
+      {start.isError && <Alert color="red">{errorText(t, start.error)}</Alert>}
+
+      {running && (
+        <Group role="status">
+          <Loader size="sm" />
+          <Text>{t(`import.step.${status.step ?? 'EXTRACTING'}`)}</Text>
+        </Group>
+      )}
+
+      {status.state === 'FAILED' && (
+        <Alert color="red" title={t('import.failedTitle')}>
+          {t(`import.reason.${status.reason}`, {
+            defaultValue: t('import.reason.OTHER', { code: status.reason }),
+          })}
+          {status.mnyId != null && <Text>{t('import.mnyId', { id: status.mnyId })}</Text>}
+          <Text>{t('import.unchanged')}</Text>
+        </Alert>
+      )}
+
+      {status.state === 'DONE' && status.result && <Result result={status.result} />}
+    </Stack>
+  )
+}

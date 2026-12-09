@@ -2,19 +2,24 @@ package io.github.seud0nym.moneyredux.server;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.github.seud0nym.moneyredux.server.standalone.Guard;
 import io.javalin.Javalin;
 import io.javalin.config.JavalinConfig;
 import io.javalin.config.Key;
+import io.javalin.config.SizeUnit;
 import io.javalin.http.staticfiles.Location;
 import io.javalin.openapi.plugin.OpenApiPlugin;
+import io.javalin.websocket.WsContext;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.jooq.DSLContext;
@@ -26,6 +31,9 @@ public final class ServerApp {
 
   /** The open book's jOOQ context, for handlers; set only when a book is given. */
   static final Key<DSLContext> DSL = new Key<>("moneyredux.dsl");
+
+  /** The import service, for handlers; set only when a book and a service are given. */
+  static final Key<ImportService> IMPORTS = new Key<>("moneyredux.imports");
 
   /** The clock "today" is read from: the system clock, or a fixed one in tests. */
   static final Key<Clock> CLOCK = new Key<>("moneyredux.clock");
@@ -44,6 +52,9 @@ public final class ServerApp {
 
   /** Keeps idle window sockets open and finds dead ones. */
   static final Duration PING_INTERVAL = Duration.ofSeconds(10);
+
+  /** The largest upload accepted, in GB: the file's size is not known beforehand. */
+  static final long MAX_UPLOAD_GB = 4;
 
   private ServerApp() {}
 
@@ -80,11 +91,32 @@ public final class ServerApp {
       Book book,
       Clock clock,
       Consumer<JavalinConfig> extra) {
+    return create(config, log, windows, guard, book, clock, null, extra);
+  }
+
+  /**
+   * As above, with the service that imports an uploaded Money file; its routes are registered only
+   * when both a book and a service are given. Each import's progress is sent to every window
+   * connected to {@link #WS_PATH}.
+   */
+  public static Javalin create(
+      Config config,
+      Log log,
+      WindowTracker windows,
+      Guard guard,
+      Book book,
+      Clock clock,
+      ImportService imports,
+      Consumer<JavalinConfig> extra) {
     if ((config.mode() == Mode.STANDALONE) != (guard != null)) {
       // Standalone without its checks would expose the API to every local user and web page.
       throw new IllegalArgumentException("standalone mode needs a guard, server mode none");
     }
     byte[] index = readIndex();
+    Set<WsContext> sockets = ConcurrentHashMap.newKeySet();
+    if (book != null && imports != null) {
+      imports.onChange(status -> broadcast(sockets, ImportHandler.ImportMessage.of(status), log));
+    }
     return Javalin.create(
         cfg -> {
           cfg.startup.showJavalinBanner = false;
@@ -94,12 +126,25 @@ public final class ServerApp {
           cfg.registerPlugin(
               new OpenApiPlugin(openApi -> openApi.withDocumentationPath(OPENAPI_PATH)));
 
+          if (book != null && imports != null) {
+            // An upload larger than memory is spooled here, not to the system temp folder; the
+            // server deletes it when the request ends.
+            cfg.jetty.multipartConfig.cacheDirectory(imports.spoolDir().toString());
+            cfg.jetty.multipartConfig.maxFileSize(MAX_UPLOAD_GB, SizeUnit.GB);
+            cfg.jetty.multipartConfig.maxTotalRequestSize(MAX_UPLOAD_GB, SizeUnit.GB);
+            cfg.appData(IMPORTS, imports);
+          }
+
           if (guard != null) {
             guard.install(cfg);
           }
           cfg.routes.get(HealthHandler.PATH, HealthHandler::get);
           if (book != null) {
             cfg.appData(DSL, book.dsl());
+            if (imports != null) {
+              cfg.routes.get(ImportHandler.PATH, ImportHandler::info);
+              cfg.routes.post(ImportHandler.PATH, ImportHandler::start);
+            }
             cfg.routes.get(AccountsHandler.LIST_PATH, AccountsHandler::list);
             cfg.routes.get(AccountsHandler.ITEM_PATH, AccountsHandler::get);
             cfg.routes.get(RegisterHandler.PATH, RegisterHandler::get);
@@ -128,9 +173,14 @@ public final class ServerApp {
                 ws.onConnect(
                     ctx -> {
                       ctx.enableAutomaticPings(PING_INTERVAL.toMillis(), TimeUnit.MILLISECONDS);
+                      sockets.add(ctx);
                       windows.opened();
                     });
-                ws.onClose(ctx -> windows.closed());
+                ws.onClose(
+                    ctx -> {
+                      sockets.remove(ctx);
+                      windows.closed();
+                    });
               });
           if (extra != null) {
             extra.accept(cfg);
@@ -166,6 +216,18 @@ public final class ServerApp {
                 });
           }
         });
+  }
+
+  /** Sends {@code message} to every connected window; one that cannot be reached is dropped. */
+  private static void broadcast(Set<WsContext> sockets, Object message, Log log) {
+    for (WsContext ctx : sockets) {
+      try {
+        ctx.send(message);
+      } catch (RuntimeException e) {
+        sockets.remove(ctx);
+        log.event(Code.IMPORT_PROGRESS_FAILED).with(Field.EXCEPTION, e).emit();
+      }
+    }
   }
 
   private static byte[] readIndex() {

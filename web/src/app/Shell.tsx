@@ -13,6 +13,7 @@ import { NavLink, Outlet } from 'react-router-dom'
 import logoDark from '@brand/logo-dark.svg'
 import logoLight from '@brand/logo-light.svg'
 import { useHealth } from '../api/useHealth'
+import { useImportEvents } from '../importer/useImport'
 
 function ThemeToggle() {
   const { t } = useTranslation()
@@ -48,6 +49,7 @@ function HealthBadge() {
 
 export function Shell() {
   const { t } = useTranslation()
+  useImportEvents()
   const scheme = useComputedColorScheme('light')
   return (
     <AppShell header={{ height: 64 }} padding="md">
@@ -64,6 +66,7 @@ export function Shell() {
               <NavLink to="/" end>
                 {t('nav.home')}
               </NavLink>
+              <NavLink to="/import">{t('nav.import')}</NavLink>
               <NavLink to="/about">{t('nav.about')}</NavLink>
             </Group>
           </Group>

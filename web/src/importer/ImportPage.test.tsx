@@ -1,0 +1,109 @@
+import { MantineProvider } from '@mantine/core'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { I18nextProvider } from 'react-i18next'
+import { MemoryRouter } from 'react-router-dom'
+import { vi } from 'vitest'
+import { createQueryClient } from '../api/queryClient'
+import { createI18n } from '../i18n'
+import { ImportPage } from './ImportPage'
+
+// Synthetic data only.
+const marker = { accountName: '_MoneyRedux', accountNumber: '0123456789' }
+const idle = { state: 'IDLE', step: null, reason: null, mnyId: null, result: null }
+
+const get = vi.fn()
+vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...args) } }))
+
+function renderPage() {
+  const client = createQueryClient()
+  client.setDefaultOptions({ queries: { retry: false } })
+  return render(
+    <MantineProvider>
+      <I18nextProvider i18n={createI18n('en-US')}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <ImportPage />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </I18nextProvider>
+    </MantineProvider>,
+  )
+}
+
+function info(status: unknown) {
+  get.mockResolvedValue({ data: { marker, status } })
+}
+
+describe('ImportPage', () => {
+  afterEach(() => {
+    get.mockReset()
+    vi.unstubAllGlobals()
+  })
+
+  it('shows the marker account and its number', async () => {
+    info(idle)
+    renderPage()
+    expect(await screen.findByText('_MoneyRedux')).toBeInTheDocument()
+    expect(screen.getByTestId('marker-number')).toHaveTextContent('0123456789')
+    expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled()
+  })
+
+  it('uploads the file with the request header and the password', async () => {
+    info(idle)
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...idle, state: 'RUNNING', step: 'EXTRACTING' }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderPage()
+    const user = userEvent.setup()
+    await screen.findByText('Money file')
+    await user.upload(
+      document.querySelector('input[type="file"]') as HTMLInputElement,
+      new File(['x'], 'canary.mny', { type: 'application/octet-stream' }),
+    )
+    await user.type(screen.getByLabelText(/Password/), 'canary-password')
+    await user.click(screen.getByRole('button', { name: 'Import' }))
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/import')
+    expect((init.headers as Record<string, string>)['X-MoneyRedux-Request']).toBeTruthy()
+    const form = init.body as FormData
+    expect(form.get('password')).toBe('canary-password')
+    expect(form.get('file')).toBeInstanceOf(File)
+    expect(await screen.findByText('Reading the Money file…')).toBeInTheDocument()
+  })
+
+  it('shows the counts, checks and replaced edits of a finished re-import', async () => {
+    info({
+      ...idle,
+      state: 'DONE',
+      result: {
+        importRunId: 2,
+        reimport: true,
+        identityAdopted: false,
+        checksPassed: true,
+        counts: { ACCOUNT: 3, PAYEE: 0 },
+        replacedAppEdits: 2,
+        synced: { txn: { INSERTED: 4, UPDATED: 0 } },
+      },
+    })
+    renderPage()
+    expect(await screen.findByText('All checks passed.')).toBeInTheDocument()
+    expect(screen.getByText('Accounts')).toBeInTheDocument()
+    expect(screen.queryByText('Payees')).not.toBeInTheDocument()
+    expect(screen.getByText(/2 changes made here were replaced/)).toBeInTheDocument()
+  })
+
+  it('names a failure by its reason and says the book is unchanged', async () => {
+    info({ ...idle, state: 'FAILED', reason: 'DIFFERENT_FILE' })
+    renderPage()
+    expect(
+      await screen.findByText(/not the Money file this book was imported from/),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Your book was not changed.')).toBeInTheDocument()
+  })
+})

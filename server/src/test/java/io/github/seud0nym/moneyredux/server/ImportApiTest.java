@@ -1,0 +1,637 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.Seed;
+import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.imports.ExtractFailed;
+import io.github.seud0nym.moneyredux.server.imports.Extractor;
+import io.github.seud0nym.moneyredux.server.imports.ImportService;
+import io.github.seud0nym.moneyredux.server.imports.MnyExtractor;
+import io.github.seud0nym.moneyredux.server.imports.StagingSamples;
+import io.javalin.Javalin;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The import API: GET/POST /api/import and the status messages on /api/ws, over a fresh book and a
+ * fake extractor that hands back a synthetic staging file. Synthetic data, canary strings.
+ */
+class ImportApiTest {
+
+  private static final String PASSWORD = "CANARY_PASSWORD_ONE";
+  private static final String UPLOAD_NAME = "CANARY_UPLOAD_NAME.mny";
+  private static final String UPLOAD_CONTENT = "CANARY_FILE_CONTENT_ONE";
+  private static final String[] CANARIES = {
+    PASSWORD,
+    "CANARY_UPLOAD_NAME",
+    UPLOAD_CONTENT,
+    "CANARY_ACCT_ONE",
+    "CANARY_PAYEE_ONE",
+    "CANARY_MEMO_ONE",
+    "CANARY_INSTITUTION_ONE"
+  };
+  private static final String BOUNDARY = "----CanaryBoundary7MA4YWxk";
+
+  @TempDir Path tmp;
+
+  private final ByteArrayOutputStream logBuffer = new ByteArrayOutputStream();
+  private final HttpClient http = HttpClient.newHttpClient();
+  private final ObjectMapper json = new ObjectMapper();
+  private final List<WebSocket> sockets = new ArrayList<>();
+
+  private Log log;
+  private Book book;
+  private WindowTracker tracker;
+  private Javalin app;
+  private Path tempRoot;
+  private Path stagingTemplate;
+  private Map<String, Long> groups;
+  private FakeExtractor extractor;
+
+  /**
+   * A fake extractor: records what it was given, optionally blocks, then fails or copies staging.
+   */
+  private final class FakeExtractor implements Extractor {
+    final List<String> passwords = new CopyOnWriteArrayList<>();
+    final List<byte[]> uploads = new CopyOnWriteArrayList<>();
+    final CountDownLatch entered = new CountDownLatch(1);
+    volatile CountDownLatch gate;
+    volatile RuntimeException failure;
+
+    @Override
+    public Path extract(Path money, String password, Path workDir) {
+      passwords.add(password);
+      try {
+        uploads.add(Files.readAllBytes(money));
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+      entered.countDown();
+      CountDownLatch g = gate;
+      if (g != null) {
+        try {
+          if (!g.await(20, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("gate never opened");
+          }
+        } catch (InterruptedException e) {
+          throw new IllegalStateException(e);
+        }
+      }
+      if (failure != null) {
+        throw failure;
+      }
+      try {
+        return Files.copy(
+            stagingTemplate,
+            workDir.resolve("staging.sqlite"),
+            StandardCopyOption.REPLACE_EXISTING);
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    }
+  }
+
+  @BeforeEach
+  void start() throws Exception {
+    log = Log.consoleOnly(new PrintStream(logBuffer, true, StandardCharsets.UTF_8));
+    book = Book.create(tmp.resolve("book.db"), log);
+    Seed.currencies(book.dsl());
+    groups = new HashMap<>(Seed.accountGroups(book.dsl(), "en"));
+    book.dsl()
+        .insertInto(BOOK)
+        .set(BOOK.ID, 1L)
+        .set(BOOK.UID, Uid.next())
+        .set(BOOK.NAME, "CANARY_BOOK")
+        .set(BOOK.BASE_CURRENCY_CODE, "AUD")
+        .execute();
+    Path stagingDir = Files.createDirectories(tmp.resolve("staging-template"));
+    stagingTemplate = StagingSamples.minimal(stagingDir, "template.sqlite");
+    tempRoot = tmp.resolve("import-temp");
+    extractor = new FakeExtractor();
+    startServer(extractor, true);
+  }
+
+  private void startServer(Extractor ex, boolean withService) {
+    tracker = WindowTracker.counting();
+    Config c =
+        new Config(
+            Mode.SERVER,
+            "127.0.0.1",
+            0,
+            Path.of("canary-data-dir"),
+            true,
+            Path.of("canary-data-dir").resolve("logs"),
+            Duration.ofSeconds(15));
+    ImportService imports =
+        withService ? new ImportService(book, () -> groups, ex, tempRoot, log) : null;
+    app = ServerApp.create(c, log, tracker, null, book, Clock.systemUTC(), imports, null);
+    app.start(c.host(), c.port());
+  }
+
+  @AfterEach
+  void stop() throws Exception {
+    if (extractor != null && extractor.gate != null) {
+      extractor.gate.countDown();
+    }
+    for (WebSocket ws : sockets) {
+      ws.abort();
+    }
+    app.stop();
+    tracker.close();
+    book.close();
+  }
+
+  // ---- helpers ---------------------------------------------------------------------------------
+
+  private String url(String path) {
+    return "http://127.0.0.1:" + app.port() + path;
+  }
+
+  /**
+   * A multipart body by hand; a null fileBytes omits the file part, a null field omits that field.
+   */
+  private static byte[] multipart(
+      byte[] fileBytes, String fileName, String password, String confirmOwnFile) {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    try {
+      if (fileBytes != null) {
+        out.write(
+            ("--"
+                    + BOUNDARY
+                    + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
+                    + fileName
+                    + "\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+                .getBytes(StandardCharsets.UTF_8));
+        out.write(fileBytes);
+        out.write("\r\n".getBytes(StandardCharsets.UTF_8));
+      }
+      String[][] fields = {{"password", password}, {"confirmOwnFile", confirmOwnFile}};
+      for (String[] field : fields) {
+        if (field[1] != null) {
+          out.write(
+              ("--"
+                      + BOUNDARY
+                      + "\r\nContent-Disposition: form-data; name=\""
+                      + field[0]
+                      + "\"\r\n\r\n"
+                      + field[1]
+                      + "\r\n")
+                  .getBytes(StandardCharsets.UTF_8));
+        }
+      }
+      out.write(("--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    return out.toByteArray();
+  }
+
+  private HttpResponse<String> postImport(byte[] body, boolean withHeader) throws Exception {
+    HttpRequest.Builder b =
+        HttpRequest.newBuilder(URI.create(url("/api/import")))
+            .header("Content-Type", "multipart/form-data; boundary=" + BOUNDARY);
+    if (withHeader) {
+      b.header("X-MoneyRedux-Request", "1");
+    }
+    return http.send(
+        b.POST(HttpRequest.BodyPublishers.ofByteArray(body)).build(),
+        HttpResponse.BodyHandlers.ofString());
+  }
+
+  private HttpResponse<String> postUpload() throws Exception {
+    return postImport(
+        multipart(UPLOAD_CONTENT.getBytes(StandardCharsets.UTF_8), UPLOAD_NAME, PASSWORD, null),
+        true);
+  }
+
+  private JsonNode status() throws Exception {
+    HttpResponse<String> r =
+        http.send(
+            HttpRequest.newBuilder(URI.create(url("/api/import"))).build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, r.statusCode());
+    return json.readTree(r.body()).get("status");
+  }
+
+  private boolean stateIs(String state) {
+    try {
+      return status().get("state").asText().equals(state);
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  /** Polls GET /api/import until the state is DONE or FAILED, and returns that status. */
+  private JsonNode awaitFinished() throws Exception {
+    await("the import to finish", () -> stateIs("DONE") || stateIs("FAILED"));
+    return status();
+  }
+
+  private static void await(String what, BooleanSupplier condition) throws Exception {
+    long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+    while (!condition.getAsBoolean()) {
+      if (System.nanoTime() > deadline) {
+        throw new AssertionError("timed out waiting for " + what);
+      }
+      Thread.sleep(20);
+    }
+  }
+
+  private WebSocket connect(List<String> messages) throws Exception {
+    WebSocket ws =
+        http.newWebSocketBuilder()
+            .buildAsync(
+                URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH),
+                new WebSocket.Listener() {
+                  private final StringBuilder partial = new StringBuilder();
+
+                  @Override
+                  public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
+                    partial.append(data);
+                    if (last) {
+                      messages.add(partial.toString());
+                      partial.setLength(0);
+                    }
+                    w.request(1);
+                    return null;
+                  }
+                })
+            .get(5, TimeUnit.SECONDS);
+    sockets.add(ws);
+    return ws;
+  }
+
+  private void assertTempRootEmpty() throws IOException {
+    if (Files.exists(tempRoot)) {
+      // Only the (empty) spool folder may remain.
+      try (Stream<Path> s = Files.walk(tempRoot)) {
+        assertEquals(
+            List.of(tempRoot, tempRoot.resolve("spool")),
+            s.sorted().toList(),
+            "the import temp root is left empty");
+      }
+    }
+  }
+
+  private void assertNoCanaryInLog() {
+    String logged = logBuffer.toString(StandardCharsets.UTF_8);
+    for (String canary : CANARIES) {
+      assertFalse(logged.contains(canary), "log must not contain " + canary);
+    }
+    assertFalse(logged.contains(tempRoot.toString()), "log must not contain the temp root path");
+  }
+
+  private long accountCount() {
+    return book.dsl().fetchCount(ACCOUNT);
+  }
+
+  private static void assertFailedWith(JsonNode st, String reason) {
+    assertEquals("FAILED", st.get("state").asText(), st.toString());
+    assertEquals(reason, st.get("reason").asText());
+    assertTrue(st.get("result") == null || st.get("result").isNull(), "no result on failure");
+  }
+
+  private static boolean hasDone(List<String> messages) {
+    return messages.stream().anyMatch(m -> m.contains("\"DONE\""));
+  }
+
+  // ---- info ------------------------------------------------------------------------------------
+
+  @Test
+  void infoReturnsMarkerWithDigitOnlyAccountNumberAndIdleStatus() throws Exception {
+    HttpResponse<String> r =
+        http.send(
+            HttpRequest.newBuilder(URI.create(url("/api/import"))).build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, r.statusCode());
+    JsonNode body = json.readTree(r.body());
+    assertEquals("_MoneyRedux", body.get("marker").get("accountName").asText());
+    String number = body.get("marker").get("accountNumber").asText();
+    assertFalse(number.isEmpty());
+    assertTrue(number.matches("[0-9]+"), "digits only");
+    JsonNode st = body.get("status");
+    assertEquals("IDLE", st.get("state").asText());
+    assertTrue(st.get("step").isNull());
+    assertTrue(st.get("reason").isNull());
+    assertTrue(st.get("result").isNull());
+  }
+
+  // ---- happy path ------------------------------------------------------------------------------
+
+  @Test
+  void uploadRunsTheImportToDoneAndReportsCounts() throws Exception {
+    HttpResponse<String> r = postUpload();
+    assertEquals(202, r.statusCode(), r.body());
+    assertEquals("RUNNING", json.readTree(r.body()).get("state").asText());
+
+    JsonNode st = awaitFinished();
+    assertEquals("DONE", st.get("state").asText(), st.toString());
+    assertTrue(st.get("step").isNull());
+    JsonNode result = st.get("result");
+    assertTrue(result.get("importRunId").asLong() > 0);
+    assertFalse(result.get("reimport").asBoolean());
+    assertTrue(result.get("checksPassed").asBoolean());
+    assertEquals(1, result.get("counts").get("ACCOUNT").asLong());
+    assertTrue(result.has("replacedAppEdits"));
+    assertTrue(result.has("synced"));
+    assertEquals(1, accountCount());
+    assertTempRootEmpty();
+
+    assertEquals(List.of(PASSWORD), extractor.passwords);
+    assertEquals(1, extractor.uploads.size());
+    assertEquals(UPLOAD_CONTENT, new String(extractor.uploads.get(0), StandardCharsets.UTF_8));
+    assertNoCanaryInLog();
+  }
+
+  @Test
+  void webSocketReceivesExtractingThenImportingThenDoneInOrder() throws Exception {
+    List<String> messages = new CopyOnWriteArrayList<>();
+    connect(messages);
+    assertEquals(202, postUpload().statusCode());
+    awaitFinished();
+    await("the DONE message", () -> hasDone(messages));
+
+    List<String> seen = new ArrayList<>();
+    for (String m : messages) {
+      JsonNode n = json.readTree(m);
+      if (!"import".equals(n.get("type").asText())) {
+        continue;
+      }
+      JsonNode s = n.get("status");
+      String tag = s.get("state").asText();
+      if (!s.get("step").isNull()) {
+        tag += "/" + s.get("step").asText();
+      }
+      if (seen.isEmpty() || !seen.get(seen.size() - 1).equals(tag)) {
+        seen.add(tag);
+      }
+    }
+    assertEquals(List.of("RUNNING/EXTRACTING", "RUNNING/IMPORTING", "DONE"), seen);
+  }
+
+  @Test
+  void everyConnectedSocketReceivesTheStatusMessages() throws Exception {
+    List<String> a = new CopyOnWriteArrayList<>();
+    List<String> b = new CopyOnWriteArrayList<>();
+    connect(a);
+    connect(b);
+    assertEquals(202, postUpload().statusCode());
+    awaitFinished();
+    await("DONE on both sockets", () -> hasDone(a) && hasDone(b));
+  }
+
+  @Test
+  void absentPasswordIsPassedToTheExtractorAsNullOrEmpty() throws Exception {
+    byte[] body =
+        multipart(UPLOAD_CONTENT.getBytes(StandardCharsets.UTF_8), UPLOAD_NAME, null, null);
+    assertEquals(202, postImport(body, true).statusCode());
+    assertEquals("DONE", awaitFinished().get("state").asText());
+    String pw = extractor.passwords.get(0);
+    assertTrue(pw == null || pw.isEmpty(), "no password given");
+  }
+
+  @Test
+  void reimportOfTheSameStagingFileIntoTheSameBookIsMarkedReimport() throws Exception {
+    assertEquals(202, postUpload().statusCode());
+    JsonNode first = awaitFinished();
+    assertEquals("DONE", first.get("state").asText(), first.toString());
+    assertFalse(first.get("result").get("reimport").asBoolean());
+    long firstRun = first.get("result").get("importRunId").asLong();
+
+    assertEquals(202, postUpload().statusCode());
+    await(
+        "a second finished run",
+        () -> {
+          try {
+            JsonNode s = status();
+            return s.get("state").asText().equals("DONE")
+                && s.get("result").get("importRunId").asLong() != firstRun;
+          } catch (Exception e) {
+            return false;
+          }
+        });
+    JsonNode st = status();
+    assertTrue(st.get("result").get("reimport").asBoolean(), st.toString());
+    assertTrue(st.get("result").get("checksPassed").asBoolean());
+    assertEquals(1, accountCount(), "a re-import does not duplicate rows");
+    assertTempRootEmpty();
+  }
+
+  // ---- failures --------------------------------------------------------------------------------
+
+  @Test
+  void extractFailedGivesFailedWithExtractFailedReasonAndEmptyTempRoot() throws Exception {
+    extractor.failure = new ExtractFailed(ExtractFailed.Kind.FAILED);
+    assertEquals(202, postUpload().statusCode());
+    assertFailedWith(awaitFinished(), "EXTRACT_FAILED");
+    assertTempRootEmpty();
+    assertEquals(0, accountCount());
+    assertNoCanaryInLog();
+  }
+
+  @Test
+  void extractVerifyFailedGivesFailedWithVerifyReasonAndEmptyTempRoot() throws Exception {
+    extractor.failure = new ExtractFailed(ExtractFailed.Kind.VERIFY_FAILED);
+    assertEquals(202, postUpload().statusCode());
+    assertFailedWith(awaitFinished(), "EXTRACT_VERIFY_FAILED");
+    assertTempRootEmpty();
+    assertEquals(0, accountCount());
+  }
+
+  @Test
+  void unexpectedExceptionGivesInternalErrorAndNeverEchoesItsMessage() throws Exception {
+    extractor.failure = new RuntimeException("CANARY_EXCEPTION_MESSAGE " + PASSWORD);
+    assertEquals(202, postUpload().statusCode());
+    JsonNode st = awaitFinished();
+    assertFailedWith(st, "INTERNAL_ERROR");
+    assertFalse(st.toString().contains("CANARY_EXCEPTION_MESSAGE"));
+    assertTempRootEmpty();
+    assertFalse(logBuffer.toString(StandardCharsets.UTF_8).contains("CANARY_EXCEPTION_MESSAGE"));
+    assertNoCanaryInLog();
+  }
+
+  @Test
+  void importFailureGivesFailedWithTheImportReasonAndLeavesTheBookUnchanged() throws Exception {
+    book.dsl().deleteFrom(BOOK).execute();
+    assertEquals(202, postUpload().statusCode());
+    assertFailedWith(awaitFinished(), "NO_BOOK");
+    assertEquals(0, accountCount());
+    assertEquals(0, book.dsl().fetchCount(BOOK));
+    assertTempRootEmpty();
+    assertNoCanaryInLog();
+  }
+
+  @Test
+  void aNewUploadIsAcceptedAfterAFailedRun() throws Exception {
+    extractor.failure = new ExtractFailed(ExtractFailed.Kind.FAILED);
+    assertEquals(202, postUpload().statusCode());
+    assertFailedWith(awaitFinished(), "EXTRACT_FAILED");
+    extractor.failure = null;
+    assertEquals(202, postUpload().statusCode());
+    await("DONE", () -> stateIs("DONE"));
+    assertEquals(1, accountCount());
+  }
+
+  // ---- request validation ----------------------------------------------------------------------
+
+  @Test
+  void postWithoutTheRequestHeaderIsBadRequestForTheHeaderField() throws Exception {
+    HttpResponse<String> r =
+        postImport(multipart("x".getBytes(StandardCharsets.UTF_8), UPLOAD_NAME, null, null), false);
+    assertEquals(400, r.statusCode());
+    JsonNode e = json.readTree(r.body());
+    assertEquals("BAD_REQUEST", e.get("code").asText());
+    assertEquals("header", e.get("params").get("field").asText());
+    assertEquals(0, extractor.passwords.size(), "nothing ran");
+  }
+
+  @Test
+  void postWithoutTheFilePartIsBadRequestForTheFileField() throws Exception {
+    HttpResponse<String> r = postImport(multipart(null, null, PASSWORD, null), true);
+    assertEquals(400, r.statusCode());
+    JsonNode e = json.readTree(r.body());
+    assertEquals("BAD_REQUEST", e.get("code").asText());
+    assertEquals("file", e.get("params").get("field").asText());
+    assertEquals(0, extractor.passwords.size(), "nothing ran");
+    assertFalse(r.body().contains(PASSWORD));
+    assertNoCanaryInLog();
+  }
+
+  @Test
+  void secondPostWhileARunIsInProgressIsConflictAndTheFirstStillCompletes() throws Exception {
+    extractor.gate = new CountDownLatch(1);
+    assertEquals(202, postUpload().statusCode());
+    assertTrue(extractor.entered.await(10, TimeUnit.SECONDS));
+    JsonNode running = status();
+    assertEquals("RUNNING", running.get("state").asText());
+    assertEquals("EXTRACTING", running.get("step").asText());
+
+    HttpResponse<String> second = postUpload();
+    assertEquals(409, second.statusCode());
+    assertEquals("CONFLICT", json.readTree(second.body()).get("code").asText());
+    assertEquals(1, extractor.passwords.size(), "the second upload never reached the extractor");
+
+    extractor.gate.countDown();
+    JsonNode st = awaitFinished();
+    assertEquals("DONE", st.get("state").asText(), st.toString());
+    assertEquals(1, accountCount());
+    assertTempRootEmpty();
+  }
+
+  // ---- route registration ----------------------------------------------------------------------
+
+  @Test
+  void importRoutesAreNotRegisteredWithoutAnImportService() throws Exception {
+    app.stop();
+    tracker.close();
+    startServer(extractor, false);
+    HttpResponse<String> r =
+        http.send(
+            HttpRequest.newBuilder(URI.create(url("/api/import"))).build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(404, r.statusCode());
+  }
+
+  // ---- the real extractor ----------------------------------------------------------------------
+
+  @Test
+  void realMnyExtractorImportsTheSyntheticSampleToDone() throws Exception {
+    Path sample = Path.of("../importer/mny/src/test/resources/synthetic/sample.mny");
+    assertTrue(Files.isRegularFile(sample), "synthetic sample is beside the importer");
+    app.stop();
+    tracker.close();
+    startServer(new MnyExtractor(tmp.resolve("importer-logs")), true);
+    HttpResponse<String> r =
+        postImport(multipart(Files.readAllBytes(sample), UPLOAD_NAME, null, null), true);
+    assertEquals(202, r.statusCode(), r.body());
+    JsonNode st = awaitFinished();
+    assertEquals("DONE", st.get("state").asText(), st.toString());
+    assertTrue(st.get("result").get("checksPassed").asBoolean());
+    assertTrue(st.get("result").get("counts").get("ACCOUNT").asLong() > 0);
+    assertTrue(accountCount() > 0);
+    assertTempRootEmpty();
+    assertNoCanaryInLog();
+    // The importer's own log files carry no path or upload name either.
+    try (Stream<Path> logs = Files.walk(tmp.resolve("importer-logs"))) {
+      for (Path f : logs.filter(Files::isRegularFile).toList()) {
+        String text = Files.readString(f, StandardCharsets.ISO_8859_1);
+        assertFalse(text.contains(tempRoot.toString()), "importer log has no temp path");
+        assertFalse(text.contains(UPLOAD_NAME), "importer log has no upload name");
+      }
+    }
+  }
+
+  // ---- uploads bigger than memory --------------------------------------------------------------
+
+  /** Bigger than Jetty's in-memory limit, so the upload is spooled to disk. */
+  private static byte[] bigUpload() {
+    byte[] big = new byte[3 * 1024 * 1024];
+    byte[] canary = "CANARY_BIG_UPLOAD".getBytes(StandardCharsets.UTF_8);
+    for (int i = 0; i + canary.length < big.length; i += canary.length) {
+      System.arraycopy(canary, 0, big, i, canary.length);
+    }
+    return big;
+  }
+
+  @Test
+  void aSpooledUploadLeavesNothingBehindWhenTheRunSucceeds() throws Exception {
+    assertEquals(
+        202, postImport(multipart(bigUpload(), UPLOAD_NAME, PASSWORD, null), true).statusCode());
+    assertEquals("DONE", awaitFinished().get("state").asText());
+    assertTempRootEmpty();
+    assertNoCanaryInLog();
+  }
+
+  @Test
+  void aSpooledUploadLeavesNothingBehindWhenTheRunFails() throws Exception {
+    extractor.failure = new ExtractFailed(ExtractFailed.Kind.FAILED);
+    assertEquals(
+        202, postImport(multipart(bigUpload(), UPLOAD_NAME, PASSWORD, null), true).statusCode());
+    assertEquals("FAILED", awaitFinished().get("state").asText());
+    assertTempRootEmpty();
+  }
+
+  @Test
+  void aSpooledUploadRefusedEarlyLeavesNothingBehind() throws Exception {
+    // No request header: refused before the file is looked at.
+    assertEquals(
+        400, postImport(multipart(bigUpload(), UPLOAD_NAME, PASSWORD, null), false).statusCode());
+    assertTempRootEmpty();
+  }
+}
