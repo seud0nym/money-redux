@@ -632,6 +632,12 @@ The header of every register row, cash or investment, in one account.
 | `external_id` | TEXT | yes | institution's id (OFX FITID) for later downloads; unique per account |
 | `import_run_id` | FK `import_run` SET NULL | yes | |
 | `mny_id` | INTEGER UNIQUE | yes | `htrn` |
+| `revision` | INTEGER | no | the version an editor holds (optimistic concurrency); V6, issue #147. See below |
+
+`revision` starts at 0 (the insert trigger's own stamp does not count). Any later update of the row's data moves it by one (the `txn_updated` trigger, which also stamps
+`updated_at_ms`). A writer that changes only the transaction's lines, or the other side of one of its transfers,
+moves it itself with `SET revision = revision + 1`, which stamps nothing: `updated_at_ms` means only that the row's
+own data changed, which is what a re-import compares to find edits made in the app.
 
 Indexes: `(account_id, posted_on, id)` (register, balances), `(payee_id)`, `(statement_id)`, `(schedule_id,
 schedule_occurrence_on)`, unique `(account_id, external_id) WHERE external_id IS NOT NULL`, unique `(account_id)

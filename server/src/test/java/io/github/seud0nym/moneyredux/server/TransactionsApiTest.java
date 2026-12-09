@@ -287,13 +287,12 @@ class TransactionsApiTest {
     return send("POST", "/api/accounts/" + accountUid + "/transactions", body);
   }
 
-  /** The transaction's current version (its updated_at_ms), or 0 when there is no such row. */
+  /** The transaction's current version (its revision), or -1 when there is no such row. */
   private long currentVersion(String txnUid) throws SQLException {
-    try (PreparedStatement ps =
-        conn.prepareStatement("select updated_at_ms from txn where uid = ?")) {
+    try (PreparedStatement ps = conn.prepareStatement("select revision from txn where uid = ?")) {
       ps.setString(1, txnUid);
       try (ResultSet rs = ps.executeQuery()) {
-        return rs.next() ? rs.getLong(1) : 0;
+        return rs.next() ? rs.getLong(1) : -1;
       }
     }
   }
@@ -1435,16 +1434,20 @@ class TransactionsApiTest {
 
   // ---- 4b. concurrency: the version of a transaction ------------------------------------------
 
-  /** Pins updated_at_ms of every transaction to a known old value so a later stamp differs. */
+  /**
+   * Pins updated_at_ms of every transaction to a known old value so a later stamp differs. Being a
+   * change of data, it moves every revision too.
+   */
   private void ageAll() throws SQLException {
     exec("update txn set updated_at_ms = 1000");
   }
 
-  /** Every txn and txn_split row with its amounts and stamps, as one comparable string. */
+  /** Every txn and txn_split row with its amounts, stamps and versions, as one string. */
   private String snapshot() throws SQLException {
     return str(
             "select coalesce(group_concat(x, '|'), '') from (select 't' || id || ',' || uid || ','"
-                + " || amount_cents || ',' || updated_at_ms || ',' || posted_on || ',' ||"
+                + " || amount_cents || ',' || updated_at_ms || ',' || revision || ',' ||"
+                + " posted_on || ',' ||"
                 + " coalesce(memo, '') as x from txn order by id)")
         + "#"
         + str(
@@ -1553,7 +1556,7 @@ class TransactionsApiTest {
     ageAll();
     String before = snapshot();
 
-    assertError(delete(t[0], 5), 409, "STALE", null);
+    assertError(delete(t[0], 1_000_000), 409, "STALE", null);
 
     assertEquals(before, snapshot());
     assertConsistent();
@@ -1566,11 +1569,14 @@ class TransactionsApiTest {
     String[] s = seedTransferIntoMultiSplit(a, b);
     ageAll();
     // With the current version the same call is TRANSFER_IN_SPLIT (see the tests in 2b).
-    assertError(delete(s[0], 1000), 409, "TRANSFER_IN_SPLIT", null);
+    assertError(delete(s[0], currentVersion(s[0])), 409, "TRANSFER_IN_SPLIT", null);
 
-    assertError(delete(s[0], 7), 409, "STALE", null);
+    assertError(delete(s[0], 1_000_000), 409, "STALE", null);
     assertError(
-        put(s[0], 7, body("2024-03-01", -500, line(-500).put("uid", s[2]))), 409, "STALE", null);
+        put(s[0], 1_000_000, body("2024-03-01", -500, line(-500).put("uid", s[2]))),
+        409,
+        "STALE",
+        null);
   }
 
   @Test
@@ -1583,9 +1589,9 @@ class TransactionsApiTest {
         id("txn", invTxn));
     ageAll();
 
-    assertError(delete(invTxn, 1000), 409, "INVESTMENT_TXN", null);
-    assertError(delete(invTxn, 7), 409, "STALE", null);
-    assertError(put(invTxn, 7, simple("2024-06-30", 4_200)), 409, "STALE", null);
+    assertError(delete(invTxn, currentVersion(invTxn)), 409, "INVESTMENT_TXN", null);
+    assertError(delete(invTxn, 1_000_000), 409, "STALE", null);
+    assertError(put(invTxn, 1_000_000, simple("2024-06-30", 4_200)), 409, "STALE", null);
   }
 
   @Test
@@ -1596,12 +1602,12 @@ class TransactionsApiTest {
     ageAll();
     ObjectNode bad = simple("2024-03-01", -100).put("payeeUid", Uid.next());
 
-    assertError(put(t, 1000, bad), 400, "UNKNOWN_REFERENCE", "payeeUid");
-    assertError(put(t, 7, bad), 409, "STALE", null);
+    assertError(put(t, currentVersion(t), bad), 400, "UNKNOWN_REFERENCE", "payeeUid");
+    assertError(put(t, 1_000_000, bad), 409, "STALE", null);
   }
 
   @Test
-  void theVersionIsInEveryDetailAndEqualsTheStoredUpdateStamp() throws Exception {
+  void theVersionIsInEveryDetailAndEqualsTheStoredRevision() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
 
     JsonNode created = create(a, simple("2024-03-01", -100));
@@ -1675,6 +1681,7 @@ class TransactionsApiTest {
     String l0 = created.get("splits").get(0).get("uid").asText();
     String l1 = created.get("splits").get(1).get("uid").asText();
     ageAll();
+    long before = currentVersion(t);
 
     JsonNode memo =
         update(
@@ -1684,10 +1691,11 @@ class TransactionsApiTest {
                 -300,
                 line(-100, bills).put("uid", l0).put("memo", "CANARY_MEMO"),
                 line(-200).put("uid", l1)));
-    assertNotEquals(1000, memo.get("version").asLong(), "line memo change re-stamps");
+    assertNotEquals(before, memo.get("version").asLong(), "line memo change moves it");
     assertEquals(memo.get("version").asLong(), currentVersion(t));
+    assertEquals(1000, num("select updated_at_ms from txn where uid = ?", t), "header unstamped");
 
-    ageAll();
+    before = currentVersion(t);
     JsonNode category =
         update(
             t,
@@ -1696,16 +1704,16 @@ class TransactionsApiTest {
                 -300,
                 line(-100, power).put("uid", l0).put("memo", "CANARY_MEMO"),
                 line(-200).put("uid", l1)));
-    assertNotEquals(1000, category.get("version").asLong(), "line category change re-stamps");
+    assertNotEquals(before, category.get("version").asLong(), "line category change moves it");
 
-    ageAll();
+    before = currentVersion(t);
     JsonNode removed =
         update(
             t,
             body("2024-03-01", -100, line(-100, power).put("uid", l0).put("memo", "CANARY_MEMO")));
-    assertNotEquals(1000, removed.get("version").asLong(), "removing a line re-stamps");
+    assertNotEquals(before, removed.get("version").asLong(), "removing a line moves it");
 
-    ageAll();
+    before = currentVersion(t);
     JsonNode added =
         update(
             t,
@@ -1714,7 +1722,7 @@ class TransactionsApiTest {
                 -300,
                 line(-100, power).put("uid", l0).put("memo", "CANARY_MEMO"),
                 line(-200)));
-    assertNotEquals(1000, added.get("version").asLong(), "adding a line re-stamps");
+    assertNotEquals(before, added.get("version").asLong(), "adding a line moves it");
   }
 
   @Test
@@ -1725,6 +1733,7 @@ class TransactionsApiTest {
     String[] t = seedTransfer(a, b, "2024-03-01", 500);
     ageAll();
     long otherBefore = currentVersion(t[2]);
+    long mineBefore = currentVersion(t[0]);
 
     // Only this side's header memo changes; nothing stored on the other side does.
     JsonNode edited =
@@ -1735,7 +1744,10 @@ class TransactionsApiTest {
 
     assertNotEquals(otherBefore, currentVersion(t[2]));
     assertNotEquals(otherBefore, detail(t[2]).get("version").asLong());
-    assertNotEquals(1000, edited.get("version").asLong());
+    assertNotEquals(mineBefore, edited.get("version").asLong());
+    // Nothing stored on the other side changed, so it is not stamped: a later re-import must not
+    // take it for an edit made in the app (issue #147).
+    assertEquals(1000, num("select updated_at_ms from txn where uid = ?", t[2]));
     assertEquals(
         edited.get("version").asLong(), detail(t[0]).get("version").asLong(), "own version");
   }
@@ -1776,6 +1788,23 @@ class TransactionsApiTest {
 
     assertNotEquals(mine, detail(t[0]).get("version").asLong());
     assertError(delete(t[0], mine), 409, "STALE", null);
+  }
+
+  @Test
+  void anUpdateOfOnlyTheRevisionStampsNothingAndAnUpdateOfDataMovesBoth() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String t = txn(a, "2024-03-01", "standard", -100);
+    split(t, 0, -100, null);
+    ageAll();
+    long revision = currentVersion(t);
+
+    exec("update txn set revision = revision + 1 where uid = ?", t);
+    assertEquals(revision + 1, currentVersion(t));
+    assertEquals(1000, num("select updated_at_ms from txn where uid = ?", t));
+
+    exec("update txn set memo = 'CANARY_MEMO' where uid = ?", t);
+    assertEquals(revision + 2, currentVersion(t));
+    assertTrue(num("select updated_at_ms from txn where uid = ?", t) > 1000);
   }
 
   @Test

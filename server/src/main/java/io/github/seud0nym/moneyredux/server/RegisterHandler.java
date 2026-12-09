@@ -217,7 +217,7 @@ final class RegisterHandler {
               amount,
               r.get(TXN.CLEARED_STATE),
               voided,
-              r.get(TXN.UPDATED_AT_MS),
+              r.get(TXN.REVISION),
               balance,
               s.count(),
               s.categoryUid(),
@@ -288,7 +288,7 @@ final class RegisterHandler {
             TXN.AMOUNT_CENTS,
             TXN.CLEARED_STATE,
             TXN.IS_VOID,
-            TXN.UPDATED_AT_MS)
+            TXN.REVISION)
         .from(TXN)
         .leftJoin(PAYEE)
         .on(PAYEE.ID.eq(TXN.PAYEE_ID))
