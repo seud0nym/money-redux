@@ -20,11 +20,11 @@ import java.util.Set;
  * hold a secret (the lock file's token, a launch page's code, a browser profile's cookies), in case
  * the data folder is somewhere other users can read.
  */
-final class OwnerOnly {
+public final class OwnerOnly {
 
   private OwnerOnly() {}
 
-  static void restrict(Path path) throws IOException {
+  public static void restrict(Path path) throws IOException {
     boolean dir = Files.isDirectory(path);
     Set<String> views = path.getFileSystem().supportedFileAttributeViews();
     if (views.contains("posix")) {

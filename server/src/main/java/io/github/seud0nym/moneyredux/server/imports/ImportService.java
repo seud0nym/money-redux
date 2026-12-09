@@ -6,12 +6,12 @@ import io.github.seud0nym.moneyredux.server.ErrorCode;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
+import io.github.seud0nym.moneyredux.server.standalone.OwnerOnly;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -81,11 +81,8 @@ public final class ImportService implements AutoCloseable {
    */
   private void prepareRoot(Path root) throws IOException {
     Files.createDirectories(root);
-    try {
-      Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwx------"));
-    } catch (UnsupportedOperationException notPosix) {
-      // No POSIX permissions here: nothing to set.
-    }
+    // Owner-only (a POSIX mode, or an ACL on Windows); refuses to go on if it cannot be.
+    OwnerOnly.restrict(root);
     try (Stream<Path> left = Files.list(root)) {
       for (Path p : left.toList()) {
         deleteQuietly(p);

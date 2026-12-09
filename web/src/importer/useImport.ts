@@ -12,9 +12,8 @@ const KEY = ['import']
 /** The header the upload must carry: a custom header keeps another site's page from posting here. */
 const REQUEST_HEADER = 'X-MoneyRedux-Request'
 
-/** The marker account and the import's state. Follows the WebSocket; polls while a run is going. */
+/** The marker account and the import's state. Fed by {@link useImportEvents}; polls while a run is going. */
 export function useImportInfo() {
-  const client = useQueryClient()
   const query = useQuery({
     queryKey: KEY,
     // The socket is the main route; this covers a missed message or a dropped socket.
@@ -25,24 +24,6 @@ export function useImportInfo() {
       return data
     },
   })
-
-  useEffect(() => {
-    if (typeof WebSocket === 'undefined') return
-    const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
-    const socket = new WebSocket(`${scheme}://${window.location.host}/api/ws`)
-    socket.onmessage = (event) => {
-      let message: { type?: string; status?: ImportStatus }
-      try {
-        message = JSON.parse(String(event.data))
-      } catch {
-        return
-      }
-      if (message.type !== 'import' || !message.status) return
-      const status = message.status
-      client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
-    }
-    return () => socket.close()
-  }, [client])
 
   return query
 }
@@ -76,4 +57,36 @@ export function useStartImport() {
       client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
     },
   })
+}
+
+/**
+ * Listens on the server's WebSocket for the import's progress, for the whole app: the import screen
+ * shows it, and when a run finishes every query is refetched, so other open screens (accounts,
+ * registers) show the new data.
+ */
+export function useImportEvents() {
+  const client = useQueryClient()
+  useEffect(() => {
+    if (typeof WebSocket === 'undefined') return
+    const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
+    let socket: WebSocket
+    try {
+      socket = new WebSocket(`${scheme}://${window.location.host}/api/ws`)
+    } catch {
+      return
+    }
+    socket.onmessage = (event) => {
+      let message: { type?: string; status?: ImportStatus }
+      try {
+        message = JSON.parse(String(event.data))
+      } catch {
+        return
+      }
+      if (message.type !== 'import' || !message.status) return
+      const status = message.status
+      client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
+      if (status.state === 'DONE') void client.invalidateQueries()
+    }
+    return () => socket.close()
+  }, [client])
 }
