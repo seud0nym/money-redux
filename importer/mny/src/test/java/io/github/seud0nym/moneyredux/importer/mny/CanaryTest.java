@@ -606,14 +606,11 @@ class CanaryTest {
 
   /**
    * The importer refuses a private directory that anyone but the owner can access, so tests create
-   * it 0700 (where the file system has POSIX permissions; the importer does not check elsewhere).
+   * it owner-only (0700, or an owner-only ACL on Windows).
    */
   static Path ownerOnlyDir(Path dir) throws java.io.IOException {
     Path created = Files.createDirectories(dir);
-    if (Posix.supported(created)) {
-      Files.setPosixFilePermissions(
-          created, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
-    }
+    io.github.seud0nym.moneyredux.common.fs.OwnerOnly.restrict(created);
     return created;
   }
 }

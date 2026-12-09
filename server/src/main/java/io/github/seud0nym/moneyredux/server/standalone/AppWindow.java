@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server.standalone;
 
+import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
