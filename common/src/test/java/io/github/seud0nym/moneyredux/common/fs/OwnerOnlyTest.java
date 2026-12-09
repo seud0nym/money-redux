@@ -102,6 +102,26 @@ class OwnerOnlyTest {
   }
 
   @Test
+  void systemAndAdministratorsDoNotMakeAWindowsDirectoryShared() throws Exception {
+    Path dir = Files.createDirectories(tmp.resolve("canary-trusted"));
+    assumeTrue(acl(dir), "needs ACLs without POSIX permissions");
+    OwnerOnly.restrict(dir);
+    AclFileAttributeView view = Files.getFileAttributeView(dir, AclFileAttributeView.class);
+    List<AclEntry> widened = new ArrayList<>(view.getAcl());
+    for (String sid : List.of("S-1-5-18", "S-1-5-32-544")) {
+      widened.add(
+          AclEntry.newBuilder()
+              .setType(AclEntryType.ALLOW)
+              .setPrincipal(
+                  dir.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(sid))
+              .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+              .build());
+    }
+    view.setAcl(widened);
+    assertTrue(OwnerOnly.isPrivateDirectory(dir));
+  }
+
+  @Test
   void aFileIsNotAPrivateDirectory() throws Exception {
     Path file = Files.createFile(tmp.resolve("canary-file"));
     assertFalse(OwnerOnly.isPrivateDirectory(file));

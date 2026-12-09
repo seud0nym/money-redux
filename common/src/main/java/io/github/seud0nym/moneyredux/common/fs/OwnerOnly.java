@@ -14,7 +14,9 @@ import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
+import java.nio.file.attribute.UserPrincipalNotFoundException;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -160,10 +162,11 @@ public final class OwnerOnly {
     if (supports(dir, "acl")) {
       AclFileAttributeView view =
           Files.getFileAttributeView(dir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+      Set<UserPrincipal> trusted = trustedWindowsPrincipals(dir);
       for (AclEntry entry : view.getAcl()) {
         if (entry.type() == AclEntryType.ALLOW
             && !entry.principal().equals(owner)
-            && !TRUSTED_WINDOWS_PRINCIPALS.contains(entry.principal().getName())) {
+            && !trusted.contains(entry.principal())) {
           return false;
         }
       }
@@ -172,9 +175,21 @@ public final class OwnerOnly {
     return false;
   }
 
-  /** Accounts that can always take over a Windows file, so they add no exposure. */
-  private static final Set<String> TRUSTED_WINDOWS_PRINCIPALS =
-      Set.of("NT AUTHORITY\\SYSTEM", "BUILTIN\\Administrators");
+  /**
+   * SYSTEM and Administrators can always take over a Windows file, so allowing them adds no
+   * exposure. They are looked up by well-known SID, never by name: the names are localized.
+   */
+  private static Set<UserPrincipal> trustedWindowsPrincipals(Path p) throws IOException {
+    Set<UserPrincipal> out = new HashSet<>();
+    for (String sid : List.of("S-1-5-18", "S-1-5-32-544")) {
+      try {
+        out.add(p.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(sid));
+      } catch (UserPrincipalNotFoundException absent) {
+        // Not resolvable here: nothing extra is trusted.
+      }
+    }
+    return out;
+  }
 
   private static boolean supports(Path p, String view) {
     return p.getFileSystem().supportedFileAttributeViews().contains(view);
