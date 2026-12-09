@@ -16,3 +16,5 @@ window.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 }
+// Mantine's dropdowns scroll the active option into view.
+Element.prototype.scrollIntoView ??= () => {}

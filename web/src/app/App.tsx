@@ -1,11 +1,16 @@
-import { MantineProvider, createTheme } from '@mantine/core'
+import { Loader, MantineProvider, createTheme } from '@mantine/core'
 import '@mantine/core/styles.css'
+import { Suspense, lazy } from 'react'
 import { Route, Routes } from 'react-router-dom'
+import { PageErrorBoundary } from './PageErrorBoundary'
 import { Shell } from './Shell'
 import { AccountsPage } from '../accounts/AccountsPage'
 import { ImportPage } from '../importer/ImportPage'
 import { RegisterPage } from '../register/RegisterPage'
 import { AboutPage, NotFoundPage } from './pages'
+
+// The forecast chart brings in ECharts, so the bills page loads when it is first opened.
+const BillsPage = lazy(() => import('../bills/BillsPage').then((m) => ({ default: m.BillsPage })))
 
 // The brand's stamp red (docs/brand/README.md) is the primary colour.
 const theme = createTheme({
@@ -33,6 +38,16 @@ export function App() {
         <Route element={<Shell />}>
           <Route index element={<AccountsPage />} />
           <Route path="accounts/:uid" element={<RegisterPage />} />
+          <Route
+            path="bills"
+            element={
+              <PageErrorBoundary>
+                <Suspense fallback={<Loader />}>
+                  <BillsPage />
+                </Suspense>
+              </PageErrorBoundary>
+            }
+          />
           <Route path="import" element={<ImportPage />} />
           <Route path="about" element={<AboutPage />} />
           <Route path="*" element={<NotFoundPage />} />
