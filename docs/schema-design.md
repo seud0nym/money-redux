@@ -1176,8 +1176,9 @@ How it is done (`server/.../imports/Reimport`, issue #27):
 - Schedule links (issue #106): a transaction's link to the schedule occurrence it paid is the app's, but Money's
   link fills one the book's imported transaction lacks (`schedule_id` null), once the schedules are written: a book
   imported before links were imported gets them, and a new Money payment arrives linked. A link the book has is
-  kept, whether the app set it or an earlier import did, even where Money's differs or Money has none. A fill on a
-  row not otherwise written counts as an update. A schedule gone from Money goes even while transactions link to
+  kept, whether the app set it or an earlier import did, even where Money's differs or Money has none. A link
+  cleared in the app is not remembered: the next re-import fills it again from Money's. A fill on a row not otherwise
+  written counts as an update. A schedule gone from Money goes even while transactions link to
   it: their `schedule_id` is cleared and `schedule_occurrence_on` kept (`ON DELETE SET NULL`). A schedule's
   `amount_method` and `estimate_count` are Money's, like the rest of the schedule.
 - "Hidden instead of deleted" applies to payees, categories, securities and classification values (the tables with
