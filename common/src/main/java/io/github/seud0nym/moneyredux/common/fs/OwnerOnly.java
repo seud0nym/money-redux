@@ -98,7 +98,12 @@ public final class OwnerOnly {
       Files.createDirectories(
           dir, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
     } else {
-      Path parent = dir.toAbsolutePath().getParent();
+      // A trailing "." names its parent, which would then already exist.
+      dir = dir.toAbsolutePath();
+      while (dir.getFileName() != null && dir.getFileName().toString().equals(".")) {
+        dir = dir.getParent();
+      }
+      Path parent = dir.getParent();
       if (parent != null) {
         Files.createDirectories(parent);
       }

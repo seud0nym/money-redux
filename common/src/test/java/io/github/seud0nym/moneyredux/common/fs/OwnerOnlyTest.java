@@ -109,6 +109,13 @@ class OwnerOnlyTest {
   }
 
   @Test
+  void aTrailingDotNamesTheFolderItselfNotItsParent() throws Exception {
+    Path made = tmp.resolve("canary-dot");
+    OwnerOnly.createDirectories(made.resolve("."));
+    assertTrue(OwnerOnly.isPrivateDirectory(made));
+  }
+
+  @Test
   void aFileIsNotAPrivateDirectory() throws Exception {
     Path file = Files.createFile(tmp.resolve("canary-file"));
     assertFalse(OwnerOnly.isPrivateDirectory(file));
