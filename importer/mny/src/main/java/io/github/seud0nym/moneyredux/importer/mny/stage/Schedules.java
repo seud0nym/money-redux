@@ -468,6 +468,9 @@ public final class Schedules {
         method = "card_spending";
       } else if (loanWorked) {
         method = "loan";
+      } else if (estimate != null) { // averaged here from payments (template 0.00)
+        method = "average";
+        estimateCount = (int) est;
       } else if (nz(b.cEstInst()) > 0) { // the latest row holds the current setting
         method = "average";
         estimateCount = (int) nz(b.cEstInst());
@@ -535,7 +538,8 @@ public final class Schedules {
 
   /**
    * Most occurrences {@link #occurrenceOn} advances from its segment row: beyond it (a corrupt
-   * TRN.iinst), the date is unknown rather than slow to work out or out of the calendar.
+   * TRN.iinst), the date is unknown rather than slow to work out or out of the calendar. A date
+   * after year 9999 is unknown too.
    */
   static final long MAX_ADVANCE = 100_000;
 
@@ -575,8 +579,12 @@ public final class Schedules {
     if (f == null || iinst - nz(seg.iinst()) > maxAdvance) {
       return null;
     }
-    return ScheduleRules.advance(
-        MoneyValues.usableDate(seg.dt()), f, (int) Math.max(0, iinst - nz(seg.iinst())));
+    LocalDate on =
+        ScheduleRules.advance(
+            MoneyValues.usableDate(seg.dt()), f, (int) Math.max(0, iinst - nz(seg.iinst())));
+    // Staging dates are YYYY-MM-DD: a year beyond 9999 is not one (only a corrupt ordinal gets
+    // there).
+    return maxAdvance != Long.MAX_VALUE && on.getYear() > 9999 ? null : on;
   }
 
   /**

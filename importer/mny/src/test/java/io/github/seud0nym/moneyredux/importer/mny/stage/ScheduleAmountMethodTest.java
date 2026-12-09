@@ -225,4 +225,40 @@ class ScheduleAmountMethodTest {
     assertNull(Schedules.occurrenceOn(rows, Schedules.MAX_ADVANCE + 1));
     assertNull(Schedules.occurrenceOn(rows, Long.MAX_VALUE));
   }
+
+  @Test
+  void zeroTemplateAveragedFromPaymentsIsAverageEvenWhenTheLatestRowIsNot() {
+    var r =
+        Schedules.transform(
+            List.of(head(3L), row(2, 1, "2026-02-15", -1L, -1L)),
+            List.of(template("0.00", 7L)),
+            List.of(),
+            List.of(),
+            Set.of(7L, 8L),
+            Set.of(),
+            Set.of(),
+            Set.of(),
+            List.of(
+                new ScheduleCheck.Payment(20, 1, LocalDate.of(2025, 11, 15), -1000),
+                new ScheduleCheck.Payment(21, 1, LocalDate.of(2025, 12, 15), -2000)),
+            Map.of(),
+            Map.of(),
+            (acct, on) -> 0L,
+            Set.of(),
+            TODAY);
+    var s = one(r);
+    assertEquals(-1500, s.amountCents(), "the amount is the average");
+    assertEquals("average", s.amountMethod(), "so the method says so");
+    assertEquals(3, s.estimateCount());
+  }
+
+  @Test
+  void occurrenceAfterYear9999IsUnknown() {
+    var yearly =
+        List.of(
+            new BillProfile.Row(
+                1, 3L, 5L, 1.0, "2026-01-15T00:00:00", 0L, null, -1L, -1L, 1L, 0L, 10L, -1L, -1L));
+    assertEquals(LocalDate.of(9999, 1, 15), Schedules.occurrenceOn(yearly, 9999 - 2026));
+    assertNull(Schedules.occurrenceOn(yearly, 10000 - 2026));
+  }
 }
