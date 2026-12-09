@@ -675,6 +675,9 @@ final class Reimport {
   private long runId;
   private long lastFinish;
 
+  /** Keys of rows going whose children, also going, the app edited: by the parent's table. */
+  private final Map<Table<?>, Set<String>> editedBelow = new HashMap<>();
+
   private Reimport(
       DSLContext db,
       Side fresh,
@@ -1231,10 +1234,17 @@ final class Reimport {
         db.deleteFrom(s.table).where(pk(s.table, r.rec())).execute();
         add(s, SyncAction.DELETED);
         // An app edit lost with the row: for a child row, only while its parent stays (a line the
-        // app added to, or changed in, a row Money still has); a parent that goes counts its own.
+        // app added to, or changed in, a row Money still has). A parent that goes counts its own,
+        // and once for any edit of its children: editing only a line stamps the line, not the
+        // parent (issue #147), and the children go first.
         boolean counts = !s.isChild() || fresh.owned.get(s.parent).containsKey(r.parentKey());
-        if (counts && r.updatedAt() > lastFinish) {
+        boolean edited =
+            r.updatedAt() > lastFinish
+                || editedBelow.getOrDefault(s.table, Set.of()).contains(r.key());
+        if (edited && counts) {
           add(s, SyncAction.REPLACED_APP_EDITS);
+        } else if (edited) {
+          editedBelow.computeIfAbsent(s.parent, k -> new HashSet<>()).add(r.parentKey());
         }
         it.remove();
         progress = true;

@@ -900,6 +900,34 @@ class ReimportTest {
         "only the side the app edited counts, not the side whose version it moved");
   }
 
+  @Test
+  void aLineOnlyEditOfATransactionMoneyDeletesCountsAsReplacedOnce() {
+    run(money());
+    // The app edits only a line of 1002: the line is stamped, its header is not (issue #147).
+    bk.dsl()
+        .update(TXN_SPLIT)
+        .set(TXN_SPLIT.MEMO, "CANARY_APP_MEMO")
+        .set(TXN_SPLIT.UPDATED_AT_MS, lastFinish() + 1_000)
+        .where(TXN_SPLIT.TXN_ID.eq(id(TXN, 1002)).and(TXN_SPLIT.LINE_NO.eq(0L)))
+        .execute();
+    bk.dsl()
+        .update(TXN)
+        .set(TXN.REVISION, TXN.REVISION.plus(1L))
+        .where(TXN.MNY_ID.eq(1002L))
+        .execute();
+
+    ImportResult r =
+        run(
+            money()
+                .exec("delete from txn_split_classification where txn_id = 1002")
+                .exec("delete from txn_split where txn_id = 1002")
+                .exec("delete from txn where id = 1002"));
+
+    assertEquals(1L, r.synced("txn", SyncAction.DELETED));
+    assertEquals(1L, r.synced("txn", SyncAction.REPLACED_APP_EDITS), "the edit, on its header");
+    assertEquals(1L, r.synced(SyncAction.REPLACED_APP_EDITS), "counted once");
+  }
+
   /**
    * Makes the imported line of 1006 a transfer to the savings account, as the app does: a new
    * transaction there, of {@code lines} lines, the first the other side.
