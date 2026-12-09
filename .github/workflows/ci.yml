@@ -134,5 +134,7 @@ jobs:
           java-version: '25'
           cache: maven
 
+      # bash, not the runner's default PowerShell, which splits -Dweb.skip=true at the dot.
       - name: Build and test the Java modules
+        shell: bash
         run: mvn -B -ntp verify -Dweb.skip=true
