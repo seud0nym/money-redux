@@ -3,6 +3,7 @@ import {
   Badge,
   Button,
   Group,
+  List,
   Loader,
   Select,
   Stack,
@@ -14,7 +15,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAccounts } from '../accounts/useAccounts'
 import { errorText } from '../api/errors'
-import { addDays } from './forecast'
+import { addDays, lowPoints, type Forecast } from './forecast'
 import { dateFormatter, today } from '../lib/date'
 import { formatMoney, intlLocale } from '../lib/money'
 import { ForecastChart } from './ForecastChart'
@@ -140,6 +141,26 @@ function BillsSection({ locale }: { locale?: string }) {
   )
 }
 
+/** The chart's low points as text: the chart shows them only on hover. */
+function LowPoints({ forecast, locale }: { forecast: Forecast; locale?: string }) {
+  const { t } = useTranslation()
+  const date = dateFormatter(locale)
+  const lows = lowPoints(forecast.days ?? [])
+  if (lows.length === 0) return null
+  return (
+    <List size="sm" aria-label={t('bills.forecast.lowPoints')}>
+      {lows.map((d) => (
+        <List.Item key={d.on}>
+          {t('bills.forecast.lowPoint', {
+            date: date(d.on ?? ''),
+            amount: formatMoney(d.balanceCents, forecast.currency ?? '', locale),
+          })}
+        </List.Item>
+      ))}
+    </List>
+  )
+}
+
 function ForecastSection({ locale }: { locale?: string }) {
   const { t } = useTranslation()
   const accounts = useAccounts()
@@ -194,6 +215,7 @@ function ForecastSection({ locale }: { locale?: string }) {
             </Text>
           )}
           <ForecastChart forecast={f} />
+          <LowPoints forecast={f} locale={locale} />
         </>
       )}
     </Stack>

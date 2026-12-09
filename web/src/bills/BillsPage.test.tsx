@@ -163,7 +163,9 @@ describe('bills list', () => {
       Promise.resolve(
         path === '/api/bills'
           ? { data: { bills: [] }, error: undefined }
-          : { data: accounts, error: undefined },
+          : path === '/api/accounts'
+            ? { data: accounts, error: undefined }
+            : { data: forecast, error: undefined },
       ),
     )
     renderPage()
@@ -203,6 +205,16 @@ describe('forecast', () => {
   })
 })
 
+describe('low points', () => {
+  it('lists the low points as text, for those who cannot hover the chart', async () => {
+    renderPage()
+    const list = await screen.findByRole('list', { name: 'Low points' })
+    const items = within(list).getAllByRole('listitem')
+    expect(items).toHaveLength(1)
+    expect(items[0]).toHaveTextContent('1/2/30: $400.00')
+  })
+})
+
 describe('forecast chart options', () => {
   const option = forecastOption(forecast, 'Balance', 'Low point', 'en-US', false)
 
@@ -213,6 +225,12 @@ describe('forecast chart options', () => {
     expect(series.markPoint.data).toEqual([
       { name: '2030-01-02', coord: ['2030-01-02', 40000], value: 40000 },
     ])
+  })
+
+  it('keeps value-axis ticks to whole cents and localises the pointer date', () => {
+    expect(option.yAxis.minInterval).toBe(1)
+    expect(option.yAxis.axisLabel.formatter(0)).toBe('$0.00')
+    expect(option.xAxis.axisPointer.label.formatter({ value: '2030-01-02' })).toBe('1/2/30')
   })
 
   it('formats the axis and tooltip as money from integer cents', () => {

@@ -2,6 +2,7 @@ import { Loader, MantineProvider, createTheme } from '@mantine/core'
 import '@mantine/core/styles.css'
 import { Suspense, lazy } from 'react'
 import { Route, Routes } from 'react-router-dom'
+import { PageErrorBoundary } from './PageErrorBoundary'
 import { Shell } from './Shell'
 import { AccountsPage } from '../accounts/AccountsPage'
 import { ImportPage } from '../importer/ImportPage'
@@ -40,9 +41,11 @@ export function App() {
           <Route
             path="bills"
             element={
-              <Suspense fallback={<Loader />}>
-                <BillsPage />
-              </Suspense>
+              <PageErrorBoundary>
+                <Suspense fallback={<Loader />}>
+                  <BillsPage />
+                </Suspense>
+              </PageErrorBoundary>
             }
           />
           <Route path="import" element={<ImportPage />} />

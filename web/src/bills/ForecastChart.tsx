@@ -35,8 +35,14 @@ export function forecastOption(
       type: 'category',
       data: days.map((d) => d.on),
       axisLabel: { formatter: (v: string) => date(v) },
+      axisPointer: { label: { formatter: (p: { value: string }) => date(p.value) } },
     },
-    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => money(v) } },
+    yAxis: {
+      type: 'value',
+      // Ticks stay whole cents: the money formatter takes integers only.
+      minInterval: 1,
+      axisLabel: { formatter: (v: number) => money(v) },
+    },
     series: [
       {
         name: seriesName,

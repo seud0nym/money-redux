@@ -343,7 +343,13 @@
       "omitted_other": "{{count}} transfers from schedules in another currency or with no account are left out.",
       "balance": "Balance",
       "low": "Low point",
-      "chartLabel": "Forecast balance by day, low points marked"
+      "chartLabel": "Forecast balance by day, low points marked",
+      "lowPoints": "Low points",
+      "lowPoint": "{{date}}: {{amount}}"
     }
+  },
+  "pageError": {
+    "failed": "This page could not be loaded. Check your connection and try again.",
+    "reload": "Reload"
   }
 }
