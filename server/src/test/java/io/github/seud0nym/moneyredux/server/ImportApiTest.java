@@ -31,8 +31,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -66,6 +72,7 @@ class ImportApiTest {
     "CANARY_MEMO_ONE",
     "CANARY_INSTITUTION_ONE"
   };
+  private static final long LAST_MODIFIED = 1_700_000_000_000L;
   private static final String BOUNDARY = "----CanaryBoundary7MA4YWxk";
 
   @TempDir Path tmp;
@@ -90,6 +97,7 @@ class ImportApiTest {
   private final class FakeExtractor implements Extractor {
     final List<String> passwords = new CopyOnWriteArrayList<>();
     final List<byte[]> uploads = new CopyOnWriteArrayList<>();
+    final List<Long> lastModifiedMs = new CopyOnWriteArrayList<>();
     final CountDownLatch entered = new CountDownLatch(1);
     volatile CountDownLatch gate;
     volatile RuntimeException failure;
@@ -99,6 +107,7 @@ class ImportApiTest {
       passwords.add(password);
       try {
         uploads.add(Files.readAllBytes(money));
+        lastModifiedMs.add(Files.getLastModifiedTime(money).toMillis());
       } catch (IOException e) {
         throw new UncheckedIOException(e);
       }
@@ -117,12 +126,26 @@ class ImportApiTest {
         throw failure;
       }
       try {
-        return Files.copy(
-            stagingTemplate,
-            workDir.resolve("staging.sqlite"),
-            StandardCopyOption.REPLACE_EXISTING);
-      } catch (IOException e) {
-        throw new UncheckedIOException(e);
+        Path staging =
+            Files.copy(
+                stagingTemplate,
+                workDir.resolve("staging.sqlite"),
+                StandardCopyOption.REPLACE_EXISTING);
+        // Like the real extractor: staging's source_mtime is the upload's modification time.
+        Instant saved =
+            Files.getLastModifiedTime(money).toInstant().truncatedTo(ChronoUnit.SECONDS);
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + staging);
+            PreparedStatement ps = c.prepareStatement("update meta set value = ? where key = ?")) {
+          ps.setString(1, saved.toString());
+          ps.setString(2, "source_mtime");
+          ps.executeUpdate();
+          ps.setString(1, saved.plusSeconds(3600).toString());
+          ps.setString(2, "extracted_at");
+          ps.executeUpdate();
+        }
+        return staging;
+      } catch (IOException | SQLException e) {
+        throw new IllegalStateException(e);
       }
     }
   }
@@ -188,6 +211,17 @@ class ImportApiTest {
    */
   private static byte[] multipart(
       byte[] fileBytes, String fileName, String password, String confirmOwnFile) {
+    return multipart(
+        fileBytes, fileName, password, confirmOwnFile, String.valueOf(LAST_MODIFIED), null);
+  }
+
+  private static byte[] multipart(
+      byte[] fileBytes,
+      String fileName,
+      String password,
+      String confirmOwnFile,
+      String lastModified,
+      String confirmOlder) {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     try {
       if (fileBytes != null) {
@@ -201,7 +235,12 @@ class ImportApiTest {
         out.write(fileBytes);
         out.write("\r\n".getBytes(StandardCharsets.UTF_8));
       }
-      String[][] fields = {{"password", password}, {"confirmOwnFile", confirmOwnFile}};
+      String[][] fields = {
+        {"password", password},
+        {"confirmOwnFile", confirmOwnFile},
+        {"lastModified", lastModified},
+        {"confirmOlder", confirmOlder}
+      };
       for (String[] field : fields) {
         if (field[1] != null) {
           out.write(
@@ -237,6 +276,19 @@ class ImportApiTest {
   private HttpResponse<String> postUpload() throws Exception {
     return postImport(
         multipart(UPLOAD_CONTENT.getBytes(StandardCharsets.UTF_8), UPLOAD_NAME, PASSWORD, null),
+        true);
+  }
+
+  private HttpResponse<String> postUpload(String lastModified, String confirmOlder)
+      throws Exception {
+    return postImport(
+        multipart(
+            UPLOAD_CONTENT.getBytes(StandardCharsets.UTF_8),
+            UPLOAD_NAME,
+            PASSWORD,
+            null,
+            lastModified,
+            confirmOlder),
         true);
   }
 
@@ -552,6 +604,59 @@ class ImportApiTest {
     assertEquals("DONE", st.get("state").asText(), st.toString());
     assertEquals(1, accountCount());
     assertTempRootEmpty();
+  }
+
+  @Test
+  void theUploadsLastModifiedIsSetOnTheCopyTheExtractorReads() throws Exception {
+    assertEquals(202, postUpload().statusCode());
+    assertEquals("DONE", awaitFinished().get("state").asText());
+    assertEquals(List.of(LAST_MODIFIED), extractor.lastModifiedMs);
+  }
+
+  @Test
+  void postWithoutLastModifiedIsBadRequestForThatField() throws Exception {
+    assertLastModifiedRefused(null);
+  }
+
+  @Test
+  void postWithANonNumericLastModifiedIsBadRequestForThatField() throws Exception {
+    assertLastModifiedRefused("CANARY_NOT_A_NUMBER");
+  }
+
+  @Test
+  void postWithAZeroLastModifiedIsBadRequestForThatField() throws Exception {
+    assertLastModifiedRefused("0");
+  }
+
+  @Test
+  void postWithANegativeLastModifiedIsBadRequestForThatField() throws Exception {
+    assertLastModifiedRefused("-1000");
+  }
+
+  private void assertLastModifiedRefused(String lastModified) throws Exception {
+    HttpResponse<String> r = postUpload(lastModified, null);
+    assertEquals(400, r.statusCode());
+    JsonNode e = json.readTree(r.body());
+    assertEquals("BAD_REQUEST", e.get("code").asText());
+    assertEquals("lastModified", e.get("params").get("field").asText());
+    assertEquals(0, extractor.passwords.size(), "nothing ran");
+  }
+
+  // ---- snapshot order --------------------------------------------------------------------------
+
+  @Test
+  void anOlderSnapshotIsRefusedWithSourceOlderUnlessConfirmOlderIsTrue() throws Exception {
+    assertEquals(202, postUpload("1800000000000", null).statusCode());
+    assertEquals("DONE", awaitFinished().get("state").asText());
+
+    assertEquals(202, postUpload("1700000000000", null).statusCode());
+    assertFailedWith(awaitFinished(), "SOURCE_OLDER");
+
+    assertEquals(202, postUpload("1700000000000", "true").statusCode());
+    JsonNode st = awaitFinished();
+    assertEquals("DONE", st.get("state").asText(), st.toString());
+    assertTrue(st.get("result").get("reimport").asBoolean());
+    assertEquals(1, accountCount());
   }
 
   // ---- route registration ----------------------------------------------------------------------

@@ -415,6 +415,8 @@ One row per import (Money, later QIF/OFX). Lets the user see and undo what an im
 | `started_at_ms`, `finished_at_ms` | INTEGER | no / yes | |
 | `status` | TEXT enum | no | `running`, `done`, `failed`; `done` and `failed` need `finished_at_ms` |
 | `counts_json` | TEXT | yes | per-entity counts and counted exclusions; never data values |
+| `source_saved_at_ms` | INTEGER | yes | when the source file was last saved (Money: the file's modification time, D15b); null before V5 and for sources that give none; `>= 0` |
+| `source_extracted_at_ms` | INTEGER | yes | when the source was extracted (Money: staging's `meta.extracted_at`); null as above; `>= 0` |
 
 #### `deleted_row`
 
@@ -1213,6 +1215,36 @@ How it is done (`server/.../imports/Reimport`, issue #27):
 - Afterwards every imported row is compared with the copy again and the `v_chk_*` views are run; any difference
   stops the re-import (`REIMPORT_MISMATCH`, `CHECK_FAILED`).
 
+### D15b. Snapshot order (amendment, confirmed 2026-12-09, issue #110)
+
+The identity says which Money file a staging file came from, not which version of it. Re-importing an older
+snapshot of the same file would roll the book back, so each Money import records when its source was saved and a
+re-import refuses an older one.
+
+- `import_run.source_saved_at_ms` is the Money file's modification time (staging's `meta.source_mtime`, whole
+  seconds) and `source_extracted_at_ms` is staging's `meta.extracted_at`. The first import and every re-import
+  record both. Runs before V5 have neither.
+- The file is uploaded, and the server's copy of it would carry the time of the upload. The web page sends the
+  file's own time (`File.lastModified`) with it (`lastModified`, epoch milliseconds, required), and the server sets
+  its copy's modification time to that before extracting, so staging's `source_mtime` is when Money saved the file.
+- A re-import whose saved time is earlier than the last done Money import's (the latest by id) is refused
+  (`SOURCE_OLDER`). An equal time is allowed: the same snapshot again changes nothing. A last run with no saved time
+  (one before V5) is not compared.
+- A staging file whose saved time is later than its extraction time is refused, on a first import or a re-import
+  (`SOURCE_TIME_FUTURE`). The server runs the extraction, so the file's time is ahead of the server's clock, and
+  recording it would make every correct later save look older. A staging file without either time is refused
+  (`SOURCE_TIME_MISSING`).
+- The saved time comes from the clock of the PC that saved the file. It guards against a mistake (an old copy or an
+  old extract chosen by accident), not proof of order, and it can be wrong: a file copied back from a backup with
+  its old time kept, a clock set back when Money saved, or a time recorded while a clock was ahead (so every correct
+  save since looks older). The user then confirms in the request (`confirmOlder`) that the older snapshot is to be
+  imported, and the re-import goes ahead as any other. The run records its own saved time, and the next re-import
+  is compared with that one, so confirming once also clears a bad time recorded earlier. `SOURCE_TIME_FUTURE` and
+  `SOURCE_TIME_MISSING` cannot be confirmed past: the fix is the clock, then a new save in Money.
+- Not verified on a real file: whether Money's own restore of a backup writes a file with the time of the restore.
+  That is expected, as it writes the file anew; then a restore is simply newer and needs no confirmation.
+- The times are not logged or returned; a refusal carries its reason code only.
+
 ### Security review of the least certain decisions
 
 | Decision | Change? | Why |
@@ -1276,7 +1308,7 @@ book whose base currency has other than two decimal places.
 
 | Staging | App | Notes |
 |---|---|---|
-| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity` | refuse a `schema_version` or `user_version` other than 9, and a file without `source_identity` |
+| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity`; `source_mtime` to `import_run.source_saved_at_ms`, `extracted_at` to `import_run.source_extracted_at_ms` | refuse a `schema_version` or `user_version` other than 9; a file without `source_identity`, `source_mtime` or `extracted_at`; and a `source_mtime` later than `extracted_at` (D15b) |
 | `institution` | `institution` | `name`, `notes` as is; `is_hidden` not stored (counted when set) |
 | `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5); `account_group_id` from the kind's seeded group (counted when there is none); `include_in_forecast` 1 for bank, cash and credit card |
 | `account.opening_balance_cents` | `txn` `kind = 'opening'` + one split | skipped when 0; `posted_on` = `opened_on`, `reconciled`, one uncategorised line; inserted before the standard transactions |
