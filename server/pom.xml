@@ -25,6 +25,21 @@
       <groupId>io.javalin</groupId>
       <artifactId>javalin</artifactId>
     </dependency>
+    <!--
+      Jackson 2 (com.fasterxml) is used directly for request bodies (RequestBody) and in tests; javalin-openapi-plugin
+      brings it in, so it is declared here to pin the version. Jackson 3 (tools.jackson) arrives separately through
+      Flyway's SQLite module; the two use different packages and coexist, so both are expected in the jar.
+    -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
+    <!-- jOOQ's classes carry JAXB annotations; without the API on the compile classpath javac warns about each. -->
+    <dependency>
+      <groupId>jakarta.xml.bind</groupId>
+      <artifactId>jakarta.xml.bind-api</artifactId>
+      <scope>provided</scope>
+    </dependency>
     <dependency>
       <groupId>io.javalin.community.openapi</groupId>
       <artifactId>javalin-openapi-plugin</artifactId>
@@ -99,6 +114,11 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-compiler-plugin</artifactId>
         <configuration>
+          <!-- A new compiler warning fails the build, so they are fixed (or suppressed with a reason) as they appear. -->
+          <failOnWarning>true</failOnWarning>
+          <compilerArgs>
+            <arg>-Xlint:all,-processing,-classfile</arg>
+          </compilerArgs>
           <!-- Builds the OpenAPI description from the @OpenApi annotations on handlers. -->
           <annotationProcessorPaths>
             <path>
@@ -198,15 +218,40 @@
                     <exclude>META-INF/*.EC</exclude>
                     <exclude>META-INF/versions/**/module-info.class</exclude>
                     <exclude>module-info.class</exclude>
+                    <!-- Dependencies' manifests and READMEs are not wanted; the manifest below is the jar's own. -->
+                    <exclude>META-INF/MANIFEST.MF</exclude>
+                    <exclude>META-INF/README.txt</exclude>
+                  </excludes>
+                </filter>
+                <filter>
+                  <!-- jackson-core 2.x ships this licence file empty; the 3.x copy has the MIT text, which stays. -->
+                  <artifact>com.fasterxml.jackson.core:jackson-core</artifact>
+                  <excludes>
+                    <exclude>META-INF/FastDoubleParser-LICENSE</exclude>
                   </excludes>
                 </filter>
               </filters>
               <transformers>
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                <!-- Overlapping licence and notice files are concatenated, not dropped, so attributions stay in the jar. -->
+                <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer">
+                  <resource>META-INF/LICENSE</resource>
+                </transformer>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer">
+                  <resource>META-INF/LICENSE.txt</resource>
+                </transformer>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer">
+                  <resource>META-INF/LICENSE.md</resource>
+                </transformer>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ApacheNoticeResourceTransformer">
+                  <addHeader>false</addHeader>
+                </transformer>
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                   <mainClass>io.github.seud0nym.moneyredux.server.Main</mainClass>
                   <manifestEntries>
                     <Multi-Release>true</Multi-Release>
+                    <!-- sqlite-jdbc loads its native library; allow it so JDK 24+ does not warn (and 26+ block). -->
+                    <Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access>
                   </manifestEntries>
                 </transformer>
               </transformers>
@@ -311,6 +356,11 @@
                   <name>org.jooq.meta.sqlite.SQLiteDatabase</name>
                   <excludes>flyway_schema_history | sqlite_.*</excludes>
                   <!--
+                    jOOQ reads CHECK constraints by replaying each table's DDL on its own, which fails on every foreign
+                    key (a stack trace per table). The generated code does not use them; the database enforces them.
+                  -->
+                  <includeCheckConstraints>false</includeCheckConstraints>
+                  <!--
                     SQLite INTEGER is 64 bits; jOOQ reads it as Java Integer by default, which would overflow cents,
                     scaled quantities and epoch milliseconds. Every INTEGER column is a Long. A view's computed
                     columns have no declared type, so they are typed by name: amounts, flags, ids and counts are Long,
@@ -333,6 +383,10 @@
                 </database>
                 <generate>
                   <deprecated>false</deprecated>
+                  <!-- Nothing uses implicit join paths; the self-referencing account key makes their names clash. -->
+                  <implicitJoinPathsToOne>false</implicitJoinPathsToOne>
+                  <implicitJoinPathsToMany>false</implicitJoinPathsToMany>
+                  <implicitJoinPathsManyToMany>false</implicitJoinPathsManyToMany>
                   <javaTimeTypes>true</javaTimeTypes>
                 </generate>
                 <target>

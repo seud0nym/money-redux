@@ -8,6 +8,8 @@ import io.github.seud0nym.moneyredux.common.log.FailureWrapper;
  */
 public final class ConfigException extends Exception implements FailureWrapper {
 
+  private static final long serialVersionUID = 1L;
+
   public enum Reason {
     UNKNOWN_FLAG,
     INVALID_VALUE,

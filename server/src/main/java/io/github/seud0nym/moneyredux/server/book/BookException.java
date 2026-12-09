@@ -8,6 +8,8 @@ import io.github.seud0nym.moneyredux.common.log.FailureWrapper;
  */
 public final class BookException extends RuntimeException implements FailureWrapper {
 
+  private static final long serialVersionUID = 1L;
+
   public enum Reason {
     /** {@code open} on a file that does not exist. */
     NOT_FOUND,
