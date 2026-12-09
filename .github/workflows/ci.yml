@@ -157,7 +157,7 @@ jobs:
                 jstack "$pid" 2>/dev/null | awk '
                   /^"main"/ { on = 1; next }
                   /^$/ { on = 0 }
-                  on && /^\tat / { print }' >> "$samples"
+                  on && /^\tat / { print }' >> "$samples" || true
                 echo "--- sample" >> "$samples"
               done
             done

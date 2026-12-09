@@ -56,7 +56,9 @@ class CanaryTest {
    * "1987"), so leak checks must not search them.
    */
   static String withoutTimings(String log) {
-    return log.replaceAll("\\bts=\\S+", "ts=").replaceAll("\\bms=\\d+", "ms=");
+    // Only real log fields: ts= opens a log line, and ms= is a whole space-separated field, so
+    // path text such as ".../ts=work/..." (where a leak would show) is left alone.
+    return log.replaceAll("(?m)^ts=\\S+", "ts=").replaceAll("(?<=\\s)ms=\\d+(?=\\s|$)", "ms=");
   }
 
   static void assertNoCanary(String rawText) {
