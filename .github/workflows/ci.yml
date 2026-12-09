@@ -141,9 +141,28 @@ jobs:
       # A test that hangs fails by name after two minutes (JUnit's default timeout). If the build
       # is still running after 10 minutes, the watchdog prints every JVM's thread dump, so a hang
       # that the timeout cannot interrupt (blocked native I/O) still shows where it is stuck.
+      #
+      # The importer and server import tests run about 20 times slower here than on Linux. The
+      # sampler takes the test JVM's main-thread stack every 3 seconds and prints the most frequent
+      # frames at the end, to show where the time goes. Remove it once that is fixed.
       - name: Build and test the Java modules
         shell: bash
         run: |
+          samples="$RUNNER_TEMP/main-thread-samples.txt"
+          : > "$samples"
+          (
+            while true; do
+              sleep 3
+              for pid in $(jps -l | grep -i surefire | cut -d' ' -f1); do
+                jstack "$pid" 2>/dev/null | awk '
+                  /^"main"/ { on = 1; next }
+                  /^$/ { on = 0 }
+                  on && /^\tat / { print }' >> "$samples"
+                echo "--- sample" >> "$samples"
+              done
+            done
+          ) &
+          sampler=$!
           (
             sleep 600
             for pid in $(jps -q); do
@@ -155,5 +174,8 @@ jobs:
           watchdog=$!
           status=0
           mvn -B -ntp verify -Dweb.skip=true -Djunit.jupiter.execution.timeout.default=120s || status=$?
-          kill "$watchdog" 2>/dev/null || true
+          kill "$sampler" "$watchdog" 2>/dev/null || true
+          echo "::group::Most frequent main-thread frames ($(grep -c -- '--- sample' "$samples") samples)"
+          grep -v -- '--- sample' "$samples" | sort | uniq -c | sort -rn | head -60
+          echo "::endgroup::"
           exit "$status"
