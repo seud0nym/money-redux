@@ -62,6 +62,46 @@ jobs:
       - name: Privacy guard self-test
         run: python3 -I .claude/hooks/test_hooks.py
 
+      # Handed to the container job, so the image is built from exactly the jar that was tested here.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jar
+          path: server/target/money-redux.jar
+          if-no-files-found: error
+
+  # Builds the Docker image (never pushed) and checks that it starts and answers, so a change to the Dockerfile or
+  # to its base image (Dependabot proposes those) is verified before merge, not first at publish time on main.
+  container:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: jar
+          path: server/target
+
+      - name: Build the image (loaded locally, not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: money-redux:ci
+
+      - name: Smoke test the image
+        run: |
+          docker run -d --name smoke -p 8080:8080 money-redux:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/health | grep -q '"status":"ok"'; then echo "healthy"; exit 0; fi
+            sleep 2
+          done
+          echo "image did not become healthy"
+          docker logs smoke | tail -n 20
+          exit 1
+
   # Design question 18: the same server build and tests on the encryption-capable driver. Allowed to fail for
   # now (the job shows red in the checks list but does not block a merge); it is how we learn early if it breaks.
   sqlite-crypt:
