@@ -1335,10 +1335,10 @@ archive has the data) or stays empty:
 | `institution.website`, `phone`, `contact_name` | `FI.haddr` into `ADDR` (unverified: empty in the sample) | empty |
 | `account_number_last4`, `account_number_secret` | `ACCT.mNum`, scrambled with one key per file (D11a) | empty until the importer unlocks account numbers (D11a, #13); then last four always, the full number only on opt-in |
 | `category.is_tax_related`, `expense_type`, `is_hidden` | `CAT.fTax`, `lType`, `fHidden` | not tax-related, no expense type, hidden categories shown |
-| `txn.schedule_id`, `schedule_occurrence_on` | `TRN.hbillHead` | entered bills not linked to their schedule |
-| `schedule.amount_method`, `estimate_count` | `BILL.cEstInst`, `TRN.fCCPmt` | treated as fixed amounts |
+| `txn.schedule_id`, `schedule_occurrence_on` | `TRN.hbillHead`, `TRN.iinst`: in staging 9 (#6) | entered bills not linked to their schedule |
+| `schedule.amount_method`, `estimate_count` | `BILL.cEstInst`, `TRN.fCCPmt`: in staging 9 (#6) | treated as fixed amounts |
 | loan payment `schedule_split.transfer_account_id` | `BILL` → `TRN_XFER` for the principal line | every loan imports with `interest_rule` `manual`; its payment schedule keeps Money's lines |
-| `schedule_exception` | per-occurrence `BILL` rows | none (Money's next date is still right) |
+| `schedule_exception` | per-occurrence `BILL` rows: not yet told apart from series edits; staging 9 counts them (#6) | none (Money's next date is still right) |
 | `investment_txn.category_id`, classifications on investment rows | `TRN` | default role categories |
 | `security.kind` | `SEC.sct` | `other` |
 | `security_split` | Money's split records (table not yet identified) | holdings still right (staging nets them); split history absent |

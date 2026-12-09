@@ -2,7 +2,7 @@
 
 `staging.sqlite` is the extractor's output and its contract with any consumer: a loader for a budgeting app, a
 report, an export. This page explains what each table means, the units and signs it uses, and what can be null. The
-DDL in `schema/0001_staging.sql` to `schema/0008_source_identity.sql` is the authority. Where this page and the DDL disagree,
+DDL in `schema/0001_staging.sql` to `schema/0009_bill_links.sql` is the authority. Where this page and the DDL disagree,
 the DDL wins and this page is wrong.
 
 Staging is target-neutral. It drops nothing Money holds that the extractor understands. A consumer filters what it
@@ -15,7 +15,7 @@ cannot use; the extractor never filters for a target.
 - **Only published when it passes.** The extractor builds staging in a temp file and moves it into place only when
   every count reconciles with the raw archive and every integrity check passes. A failed run leaves the previous file
   untouched, so a `staging.sqlite` that exists has passed.
-- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `8`. The schema files are applied in order,
+- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `9`. The schema files are applied in order,
   and each later file only adds tables and columns. A consumer should check the version and refuse one it does not
   know.
 - **SQLite 3.37 or later.** All tables are `STRICT`. Open the file read-only, with `PRAGMA foreign_keys = ON` if you
@@ -52,7 +52,7 @@ Key and value pairs about the run. It holds no financial data and never the sour
 
 | Key | Value |
 |---|---|
-| `schema_version` | `8` |
+| `schema_version` | `9` |
 | `extractor_version` | the extractor's version |
 | `extracted_at` | when the raw archive was made, UTC ISO-8601 |
 | `source_size_bytes` | size of the Money file |
@@ -170,6 +170,9 @@ One row per side of a cash transaction (Money `TRN`). These rows are left out, a
 | `cleared_state` | no | `uncleared`, `cleared` or `reconciled` |
 | `is_void` | no | 1 for a voided transaction. It is kept, but counts nowhere: not in balances, splits or checks. |
 | `src_flags` | no | raw `grftt` (bit 8 void; others in `docs/money-notes.md`) |
+| `schedule_id` | yes | Version 9. The schedule a bill payment was entered from (`TRN.hbillHead`). Null for any other row, and for a payment whose schedule was not staged (counted). A void payment keeps its link. |
+| `schedule_occurrence_on` | yes | Version 9. The date the schedule's rule gives the occurrence paid. Money keeps the occurrence's number (`TRN.iinst`), not its date; staging works the date out with the rule `next_due_on` uses. It is usually, but need not be, `posted_on` (an early or late payment; counted). Null when it cannot be worked out (counted). |
+| `src_bill_iinst` | yes | Version 9. Raw `TRN.iinst` of a bill payment: the occurrence paid, 0 the first (a negative value is kept, with no occurrence date) |
 
 A transfer between two accounts is two rows. A transfer whose other side is one line of a split transaction is an
 ordinary row here, linked through `split_transfer`.
@@ -301,8 +304,17 @@ current state). Account, payee, amount, memo and categories come from the bill's
 | `auto_enter` | no | Money enters it automatically |
 | `is_active` | no | 0 once ended, abandoned (long overdue), or on a closed account |
 | `src_frq`, `src_frq_inst` | yes | raw `frq` and `cFrqInst` |
+| `amount_method` | no | Version 9. How the amount is worked out: `fixed` (as Money holds it); `average` (Money's average of the last `estimate_count` payments; `amount_cents` is the current figure); `card_spending` (a credit card payment taking the card planner's estimated spending); `loan` (principal and interest worked out from the loan's terms for each payment; `schedule_split` holds the next one). A card payment with an amount of its own is `fixed`. |
+| `estimate_count` | yes | Version 9. Payments averaged, for `average` only |
+| `src_est_inst` | yes | Version 9. Raw `BILL.cEstInst` (-1: not estimated) |
+| `src_cc_pmt` | yes | Version 9. Raw `TRN.fCCPmt` of the template: 1 for a credit card payment; null when the file has no such column |
 
 Schedules whose frequency staging cannot represent are left out and counted.
+
+Money keeps a row per edit of a schedule, from the occurrence edited on. An edit of one occurrence alone (moved or
+skipped) cannot yet be told apart from an edit of the series, so staging has no per-occurrence exceptions: it counts
+each later row (on the series' date, or moved) and each schedule with a skip recorded, and the raw archive keeps
+them. `next_due_on` already allows for them.
 
 ### `schedule_split`
 
@@ -422,6 +434,8 @@ staging if any returns rows. A consumer can rerun them.
 | `v_chk_split_transfers` | a split transfer joins two accounts with opposite amounts |
 | `v_chk_budget_live` | exactly one live budget when any budget exists |
 | `v_chk_classification_slots` | a value of a known classification is used only in that classification's slot; a sub-value is in its parent's classification |
+| `v_chk_schedule_amount_method` | a schedule has `estimate_count` exactly when its `amount_method` is `average` |
+| `v_chk_txn_schedule` | a transaction with an occurrence date has a schedule |
 
 The run also checks that every staged table's row count reconciles with the raw archive, counting the rows left out
 by reason. It logs only counts and pass or fail, and exits 1 if verification fails.
@@ -430,7 +444,7 @@ by reason. It logs only counts and pass or fail, and exits 1 if verification fai
 
 These stay in the raw archive:
 - bill templates and Money's other internal transaction rows;
-- the history of edits to a schedule;
+- the history of edits to a schedule, including edits of one occurrence (counted);
 - membership numbers;
 - classifications on investment transactions;
 - any Money table staging does not model.

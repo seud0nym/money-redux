@@ -28,7 +28,42 @@ public final class BillProfile {
       Long iinst,
       Long lHtrn,
       Long cEstInst,
-      Long cDaysAutoEnter) {}
+      Long cDaysAutoEnter,
+      Long iinstLastSkipped) {
+    /** A row from a file without BILL.iinstLastSkipped. */
+    public Row(
+        long hbill,
+        Long st,
+        Long frq,
+        Double cFrqInst,
+        String dt,
+        Long iinstNextUnpaid,
+        String dtMax,
+        Long cInstMax,
+        Long itrnLink,
+        Long hbillHead,
+        Long iinst,
+        Long lHtrn,
+        Long cEstInst,
+        Long cDaysAutoEnter) {
+      this(
+          hbill,
+          st,
+          frq,
+          cFrqInst,
+          dt,
+          iinstNextUnpaid,
+          dtMax,
+          cInstMax,
+          itrnLink,
+          hbillHead,
+          iinst,
+          lHtrn,
+          cEstInst,
+          cDaysAutoEnter,
+          null);
+    }
+  }
 
   private BillProfile() {}
 

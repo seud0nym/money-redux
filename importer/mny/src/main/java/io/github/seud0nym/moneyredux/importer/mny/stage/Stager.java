@@ -63,8 +63,9 @@ public final class Stager {
           "/schema/0005_budgets.sql",
           "/schema/0006_institutions.sql",
           "/schema/0007_payees_classifications.sql",
-          "/schema/0008_source_identity.sql");
-  static final String SCHEMA_VERSION = "8";
+          "/schema/0008_source_identity.sql",
+          "/schema/0009_bill_links.sql");
+  static final String SCHEMA_VERSION = "9";
   private static final int MAX_CHECK_IDS = 20;
 
   /** Columns the transform reads. Names are Money's (see docs/money-notes.md). */
@@ -384,7 +385,8 @@ public final class Stager {
       Map<Long, Long> billOfTxn,
       List<Transactions.XferLink> xferLinks,
       Map<Long, Loans.Loan> loans,
-      Budgets.Result budgets) {
+      Budgets.Result budgets,
+      BillLinks.Result billLinks) {
     int stagedRows() {
       return institutions.institutions().size()
           + accounts.accounts().size()
@@ -480,6 +482,7 @@ public final class Stager {
           .emit();
     }
     logAdjustments(Entity.TXN, t.txns().tally());
+    logAdjustments(Entity.TXN, t.billLinks().tally());
     for (Map.Entry<Adjustment, Integer> e : t.txns().orphanParentReasons().entrySet()) {
       log.event(Code.STAGE_ORPHAN_PARENT)
           .with(Field.ADJUSTMENT, e.getKey())
@@ -667,21 +670,48 @@ public final class Stager {
     Connection c = raw.connection();
     boolean catHasHct = raw.hasColumn("CAT", "hct");
     Map<Long, Long> billOfTxn = new HashMap<>();
+    Map<Long, Long> instOfTxn = new HashMap<>();
     if (raw.hasColumn("TRN", "hbillHead")) {
+      // TRN.iinst: the occurrence a bill payment paid (0 the first; docs/money-notes.md).
+      String iinst = raw.hasColumn("TRN", "iinst") ? "iinst" : "NULL";
       StepFailure.guard(
           Step.READ_RAW,
           () -> {
             try (Statement st = c.createStatement();
                 ResultSet rs =
                     st.executeQuery(
-                        "SELECT htrn, hbillHead FROM TRN WHERE hbillHead IS NOT NULL AND hbillHead != -1")) {
+                        "SELECT htrn, hbillHead, "
+                            + iinst
+                            + " FROM TRN WHERE hbillHead IS NOT NULL AND hbillHead != -1")) {
               while (rs.next()) {
                 billOfTxn.put(rs.getLong(1), rs.getLong(2));
+                Long inst = RawReader.getLong(rs, 3);
+                if (inst != null) {
+                  instOfTxn.put(rs.getLong(1), inst);
+                }
               }
             }
             return null;
           });
     }
+    // TRN.fCCPmt: a credit card payment's template (docs/money-notes.md). Null: no such column.
+    Set<Long> cardPaymentTrn = raw.hasColumn("TRN", "fCCPmt") ? new HashSet<>() : null;
+    if (cardPaymentTrn != null) {
+      StepFailure.guard(
+          Step.READ_RAW,
+          () -> {
+            try (Statement st = c.createStatement();
+                ResultSet rs =
+                    st.executeQuery(
+                        "SELECT htrn FROM TRN WHERE fCCPmt IS NOT NULL AND fCCPmt != 0")) {
+              while (rs.next()) {
+                cardPaymentTrn.add(rs.getLong(1));
+              }
+            }
+            return null;
+          });
+    }
+    String lastSkipped = raw.hasColumn("BILL", "iinstLastSkipped") ? "iinstLastSkipped" : "NULL";
     List<Budgets.BudgetRow> bgt = new ArrayList<>();
     List<Budgets.GroupRow> bkt = new ArrayList<>();
     List<Budgets.ItemRow> itm = new ArrayList<>();
@@ -930,7 +960,9 @@ public final class Stager {
             try (ResultSet rs =
                 st.executeQuery(
                     "SELECT hbill, st, frq, cFrqInst, dt, iinstNextUnpaid, dtMax, cInstMax,"
-                        + " itrnLink, hbillHead, iinst, lHtrn, cEstInst, cDaysAutoEnter FROM BILL")) {
+                        + " itrnLink, hbillHead, iinst, lHtrn, cEstInst, cDaysAutoEnter, "
+                        + lastSkipped
+                        + " FROM BILL")) {
               while (rs.next()) {
                 bills.add(
                     new BillProfile.Row(
@@ -947,7 +979,8 @@ public final class Stager {
                         RawReader.getLong(rs, 11),
                         RawReader.getLong(rs, 12),
                         RawReader.getLong(rs, 13),
-                        RawReader.getLong(rs, 14)));
+                        RawReader.getLong(rs, 14),
+                        RawReader.getLong(rs, 15)));
               }
             }
             try (ResultSet rs = st.executeQuery("SELECT hct, szFull, fldTrn, ctid FROM CT")) {
@@ -1069,6 +1102,28 @@ public final class Stager {
                 }
                 return b;
               };
+          Schedules.Result scheduled =
+              Schedules.transform(
+                  bills,
+                  trn,
+                  splitLinks,
+                  xferLinks,
+                  accountIds,
+                  closedIds(a),
+                  payeeIds,
+                  categoryIds,
+                  payments(tx, billOfTxn),
+                  cardSpending,
+                  loans,
+                  loanBalances,
+                  cardPaymentTrn,
+                  runDate);
+          Set<Long> scheduleIds = new HashSet<>();
+          scheduled.schedules().forEach(x -> scheduleIds.add(x.id()));
+          Map<Long, LocalDate> txnDates = new HashMap<>();
+          tx.txns().forEach(x -> txnDates.put(x.id(), x.postedOn()));
+          Set<Long> investmentIds = new HashSet<>();
+          tx.investments().forEach(x -> investmentIds.add(x.id()));
           return new Transformed(
               fis,
               a,
@@ -1083,25 +1138,14 @@ public final class Stager {
               Investments.transform(
                   sec, sp, inv, lot, tx.investments(), accountIds, Investments.DEFAULT_SIGNS),
               BillProfile.profile(bills, stagedIds, excludedIds, allIds, trnDates, runDate),
-              Schedules.transform(
-                  bills,
-                  trn,
-                  splitLinks,
-                  xferLinks,
-                  accountIds,
-                  closedIds(a),
-                  payeeIds,
-                  categoryIds,
-                  payments(tx, billOfTxn),
-                  cardSpending,
-                  loans,
-                  loanBalances,
-                  runDate),
+              scheduled,
               bills,
               billOfTxn,
               xferLinks,
               loans,
-              Budgets.transform(bgt, bkt, itm, goal, categoryIds));
+              Budgets.transform(bgt, bkt, itm, goal, categoryIds),
+              BillLinks.transform(
+                  bills, billOfTxn, instOfTxn, scheduleIds, txnDates, investmentIds));
         });
   }
 
@@ -1217,8 +1261,9 @@ public final class Stager {
     try (PreparedStatement ps =
         conn.prepareStatement(
             "INSERT INTO txn (id, account_id, posted_on, number,"
-                + " payee_id, memo, amount_cents, transfer_txn_id, cleared_state, is_void, src_flags)"
-                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                + " payee_id, memo, amount_cents, transfer_txn_id, cleared_state, is_void, src_flags,"
+                + " schedule_id, schedule_occurrence_on, src_bill_iinst)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
       int n = 0;
       for (Transactions.Txn x : t.txns().txns()) {
         ps.setLong(1, x.id());
@@ -1232,6 +1277,13 @@ public final class Stager {
         ps.setString(9, x.clearedState());
         ps.setInt(10, x.isVoid() ? 1 : 0);
         ps.setLong(11, x.srcFlags());
+        BillLinks.Link link = t.billLinks().byTxn().get(x.id());
+        setLong(ps, 12, link == null ? null : link.scheduleId());
+        setText(
+            ps,
+            13,
+            link == null || link.occurrenceOn() == null ? null : link.occurrenceOn().toString());
+        setLong(ps, 14, link == null ? null : link.srcIinst());
         ps.addBatch();
         if (++n % 5000 == 0) {
           ps.executeBatch();
@@ -1348,7 +1400,8 @@ public final class Stager {
             "INSERT INTO schedule (id, account_id, transfer_account_id,"
                 + " payee_id, memo, amount_cents, frequency, interval_count, month_day, month_day_2, start_on,"
                 + " next_due_on, end_on, max_occurrences, occurrences_done, auto_enter, is_active, src_frq,"
-                + " src_frq_inst) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                + " src_frq_inst, amount_method, estimate_count, src_est_inst, src_cc_pmt)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
       for (Schedules.Schedule x : t.schedules().schedules()) {
         ps.setLong(1, x.id());
         setLong(ps, 2, x.accountId());
@@ -1373,6 +1426,10 @@ public final class Stager {
         } else {
           ps.setDouble(19, x.srcFrqInst());
         }
+        ps.setString(20, x.amountMethod());
+        setLong(ps, 21, x.estimateCount() == null ? null : x.estimateCount().longValue());
+        setLong(ps, 22, x.srcEstInst());
+        setLong(ps, 23, x.srcCcPmt());
         ps.addBatch();
       }
       ps.executeBatch();

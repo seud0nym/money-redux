@@ -63,7 +63,11 @@ public final class Schedules {
       boolean autoEnter,
       boolean active,
       Long srcFrq,
-      Double srcFrqInst) {}
+      Double srcFrqInst,
+      String amountMethod,
+      Integer estimateCount,
+      Long srcEstInst,
+      Long srcCcPmt) {}
 
   public record Split(
       long scheduleId, int splitNo, Long categoryId, long amountCents, String memo) {}
@@ -194,6 +198,49 @@ public final class Schedules {
       Map<Long, Loans.Loan> loans,
       Loans.Balances loanBalances,
       LocalDate today) {
+    return transform(
+        bills,
+        trn,
+        splitLinks,
+        xferLinks,
+        accountIds,
+        closedAccountIds,
+        payeeIds,
+        categoryIds,
+        payments,
+        cardSpending,
+        loans,
+        loanBalances,
+        Set.of(),
+        today);
+  }
+
+  /**
+   * As above; {@code cardPaymentTrn} (htrn of TRN rows with {@code fCCPmt} set; null when the file
+   * has no such column) marks a credit card payment's template. One whose template holds 0.00 is
+   * worked out from the card planner ({@code card_spending}); one with an amount is {@code fixed}
+   * (Money lists the template amount).
+   *
+   * <p>Each schedule's {@code amountMethod}: {@code card_spending} when its amount came from the
+   * planner, {@code loan} when its principal and interest were worked out from the loan, {@code
+   * average} (Money's average of the last {@code cEstInst} payments) when estimated, {@code
+   * card_spending} for a card payment template of 0.00, else {@code fixed}.
+   */
+  public static Result transform(
+      List<BillProfile.Row> bills,
+      List<Transactions.Row> trn,
+      List<Transactions.SplitLink> splitLinks,
+      List<Transactions.XferLink> xferLinks,
+      Set<Long> accountIds,
+      Set<Long> closedAccountIds,
+      Set<Long> payeeIds,
+      Set<Long> categoryIds,
+      List<ScheduleCheck.Payment> payments,
+      Map<Long, Long> cardSpending,
+      Map<Long, Loans.Loan> loans,
+      Loans.Balances loanBalances,
+      Set<Long> cardPaymentTrn,
+      LocalDate today) {
     Map<Long, List<ScheduleCheck.Payment>> paidByHead = new HashMap<>();
     payments.forEach(p -> paidByHead.computeIfAbsent(p.head(), k -> new ArrayList<>()).add(p));
     Map<Long, Transactions.Row> trnById = new HashMap<>();
@@ -272,24 +319,9 @@ public final class Schedules {
       // above the head's
       // next unpaid instance holds the date of that occurrence; advance from it by the remaining
       // occurrences.
-      long nextInst = nz(head.iinstNextUnpaid());
-      BillProfile.Row seg = head;
-      for (BillProfile.Row r : rowsByHead.getOrDefault(head.hbill(), List.of(head))) {
-        if (nz(r.iinst()) <= nextInst
-            && nz(r.iinst()) >= nz(seg.iinst())
-            && MoneyValues.usableDate(r.dt()) != null) {
-          seg = r;
-        }
-      }
-      ScheduleRules.Frequency segFreq = ScheduleRules.frequency(seg.frq(), seg.cFrqInst());
-      if (segFreq == null) {
-        segFreq = f;
-      }
-      LocalDate next =
-          ScheduleRules.advance(
-              MoneyValues.usableDate(seg.dt()),
-              segFreq,
-              (int) Math.max(0, nextInst - nz(seg.iinst())));
+      List<BillProfile.Row> billRows = rowsByHead.getOrDefault(head.hbill(), List.of(head));
+      LocalDate next = fromSegment(head, billRows, nz(head.iinstNextUnpaid()), f);
+      countEdits(billRows, tally);
       LocalDate end = MoneyValues.usableDate(b.dtMax());
       Integer max = nz(b.cInstMax()) > 0 ? (int) nz(b.cInstMax()) : null;
       boolean ended =
@@ -304,6 +336,10 @@ public final class Schedules {
       }
 
       long amount = expectedCents(t.amt(), head.hbill(), tally);
+      long templateCents = amount;
+      boolean cardPayment = cardPaymentTrn != null && cardPaymentTrn.contains(t.htrn());
+      boolean fromPlanner = false;
+      boolean loanWorked = false;
       long est = nz(b.cEstInst()) > 0 ? nz(b.cEstInst()) : nz(head.cEstInst());
       Long estimate =
           estimatedAmount(amount, est, paidByHead.getOrDefault(head.hbill(), List.of()));
@@ -320,6 +356,7 @@ public final class Schedules {
             amount != 0 || pr == null ? null : cardAmount(cardSpending, t.hacct(), pr.hacct());
         if (spend != null) {
           amount = spend;
+          fromPlanner = true;
           tally.add(Adjustment.SCHEDULE_AMOUNT_CARD_SPENDING);
         }
         if (pr != null
@@ -351,31 +388,7 @@ public final class Schedules {
         monthDay2 = first == 15 ? -1 : first + 15;
       }
 
-      Schedule s =
-          new Schedule(
-              head.hbill(),
-              account,
-              transferAccount,
-              payee,
-              t.memo(),
-              amount,
-              f.frequency(),
-              f.intervalCount(),
-              monthDay,
-              monthDay2,
-              start,
-              next.isBefore(start) ? start : next,
-              end,
-              max,
-              (int) Math.max(0, nz(b.iinstNextUnpaid())),
-              nz(b.cDaysAutoEnter()) != -1,
-              isActive,
-              b.frq(),
-              b.cFrqInst());
-      out.add(s);
-      if (isActive) {
-        active.merge(f.frequency() + "x" + f.intervalCount(), 1, Integer::sum);
-      }
+      LocalDate nextDue = next.isBefore(start) ? start : next;
 
       // Splits: template children in iSplit order, else one split with the template's own category.
       if (transferAccount == null) {
@@ -423,13 +436,14 @@ public final class Schedules {
                   principal,
                   interest,
                   loan,
-                  loanBalances.before(loan.accountId(), s.nextDueOn()),
+                  loanBalances.before(loan.accountId(), nextDue),
                   f.frequency(),
                   f.intervalCount());
           if (worked == null) {
             tally.add(Adjustment.LOAN_SPLIT_UNSUPPORTED);
           } else {
             cents = worked;
+            loanWorked = true;
             tally.add(Adjustment.LOAN_INTEREST_COMPUTED);
           }
         }
@@ -447,8 +461,162 @@ public final class Schedules {
           tally.add(Adjustment.SPLIT_REMAINDER_ADDED);
         }
       }
+
+      String method;
+      Integer estimateCount = null;
+      if (fromPlanner) {
+        method = "card_spending";
+      } else if (loanWorked) {
+        method = "loan";
+      } else if (estimate != null) { // averaged here from payments (template 0.00)
+        method = "average";
+        estimateCount = (int) est;
+      } else if (nz(b.cEstInst()) > 0) { // the latest row holds the current setting
+        method = "average";
+        estimateCount = (int) nz(b.cEstInst());
+      } else if (cardPayment && templateCents == 0) {
+        method = "card_spending";
+      } else {
+        method = "fixed";
+      }
+      out.add(
+          new Schedule(
+              head.hbill(),
+              account,
+              transferAccount,
+              payee,
+              t.memo(),
+              amount,
+              f.frequency(),
+              f.intervalCount(),
+              monthDay,
+              monthDay2,
+              start,
+              nextDue,
+              end,
+              max,
+              (int) Math.max(0, nz(b.iinstNextUnpaid())),
+              nz(b.cDaysAutoEnter()) != -1,
+              isActive,
+              b.frq(),
+              b.cFrqInst(),
+              method,
+              estimateCount,
+              b.cEstInst(),
+              cardPaymentTrn == null ? null : cardPayment ? 1L : 0L));
+      if (isActive) {
+        active.merge(f.frequency() + "x" + f.intervalCount(), 1, Integer::sum);
+      }
     }
     return new Result(out, splits, heads, skipped, tally, active);
+  }
+
+  /**
+   * The date a schedule's rule gives occurrence {@code iinst} (0 the first), by the segment rule:
+   * of the schedule's rows with a usable date and an {@code iinst} not above it, the one with the
+   * greatest {@code iinst} carries the date of its own occurrence; advance from it by the rest.
+   * Money records a payment's occurrence as this number (TRN.iinst), not as a date. Null when
+   * {@code iinst} is negative, no row starts on or before it, or that row's frequency is
+   * unsupported.
+   */
+  public static LocalDate occurrenceOn(List<BillProfile.Row> rowsOfSchedule, long iinst) {
+    if (iinst < 0) {
+      return null;
+    }
+    List<BillProfile.Row> rows = new ArrayList<>();
+    for (BillProfile.Row r : rowsOfSchedule) {
+      if (r.iinst() != null && r.iinst() >= 0) {
+        rows.add(r);
+      }
+    }
+    try {
+      return fromSegment(null, rows, iinst, null, MAX_ADVANCE);
+    } catch (java.time.DateTimeException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Most occurrences {@link #occurrenceOn} advances from its segment row: beyond it (a corrupt
+   * TRN.iinst), the date is unknown rather than slow to work out or out of the calendar. A date
+   * after year 9999 is unknown too.
+   */
+  static final long MAX_ADVANCE = 100_000;
+
+  /**
+   * Segment rule from {@code seg} (null: none yet) or a later row; {@code fallback} stands in for
+   * an unsupported frequency on the segment row.
+   */
+  private static LocalDate fromSegment(
+      BillProfile.Row seg,
+      List<BillProfile.Row> rows,
+      long iinst,
+      ScheduleRules.Frequency fallback) {
+    return fromSegment(seg, rows, iinst, fallback, Long.MAX_VALUE);
+  }
+
+  /** As above; null when more than {@code maxAdvance} occurrences past the segment row. */
+  private static LocalDate fromSegment(
+      BillProfile.Row seg,
+      List<BillProfile.Row> rows,
+      long iinst,
+      ScheduleRules.Frequency fallback,
+      long maxAdvance) {
+    for (BillProfile.Row r : rows) {
+      if (nz(r.iinst()) <= iinst
+          && (seg == null || nz(r.iinst()) >= nz(seg.iinst()))
+          && MoneyValues.usableDate(r.dt()) != null) {
+        seg = r;
+      }
+    }
+    if (seg == null) {
+      return null;
+    }
+    ScheduleRules.Frequency f = ScheduleRules.frequency(seg.frq(), seg.cFrqInst());
+    if (f == null) {
+      f = fallback;
+    }
+    if (f == null || iinst - nz(seg.iinst()) > maxAdvance) {
+      return null;
+    }
+    LocalDate on =
+        ScheduleRules.advance(
+            MoneyValues.usableDate(seg.dt()), f, (int) Math.max(0, iinst - nz(seg.iinst())));
+    // Staging dates are YYYY-MM-DD: a year beyond 9999 is not one (only a corrupt ordinal gets
+    // there).
+    return maxAdvance != Long.MAX_VALUE && on.getYear() > 9999 ? null : on;
+  }
+
+  /**
+   * Counts a schedule's later rows (iinst above 0), each an edit from that occurrence on or of that
+   * occurrence alone (not yet told apart, so none is staged as an exception): on the date the
+   * series gives it, or moved. A schedule with a skipped occurrence recorded is counted once.
+   */
+  private static void countEdits(List<BillProfile.Row> rows, Tally tally) {
+    boolean skip = false;
+    for (BillProfile.Row r : rows) {
+      if (r.iinstLastSkipped() != null && r.iinstLastSkipped() >= 0) {
+        skip = true;
+      }
+      if (r.iinst() == null || r.iinst() <= 0) {
+        continue;
+      }
+      List<BillProfile.Row> before = new ArrayList<>();
+      for (BillProfile.Row o : rows) {
+        if (o.iinst() != null && o.iinst() >= 0 && o.iinst() < r.iinst()) {
+          before.add(o);
+        }
+      }
+      LocalDate onRule = occurrenceOn(before, r.iinst());
+      LocalDate own = MoneyValues.usableDate(r.dt());
+      tally.add(
+          own != null && own.equals(onRule)
+              ? Adjustment.SCHEDULE_EDIT_ON_RULE
+              : Adjustment.SCHEDULE_EDIT_MOVED);
+    }
+    if (skip) {
+      tally.add(Adjustment.SCHEDULE_SKIP_RECORDED);
+    }
   }
 
   /**
