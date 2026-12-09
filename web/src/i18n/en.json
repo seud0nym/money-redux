@@ -6,7 +6,8 @@
   "nav": {
     "home": "Home",
     "about": "About",
-    "import": "Import"
+    "import": "Import",
+    "bills": "Bills"
   },
   "theme": {
     "toggle": "Switch between light and dark theme"
@@ -139,6 +140,11 @@
     "AMOUNT_INVALID": "{{field}} is not a valid amount.",
     "DATE_REQUIRED": "Enter a date.",
     "TARGET_UNKNOWN": "{{field}}: choose a category or transfer from the list.",
+    "BILL_ENDED": "This schedule has ended.",
+    "BILL_NOT_DUE": "This occurrence is no longer the next one: the list has been refreshed.",
+    "BILL_NO_ACCOUNT": "This bill has no account, so it cannot be entered.",
+    "BILL_SPLITS_MISMATCH": "The lines do not add up to the amount: correct the schedule first.",
+    "BILL_TRANSFER_CURRENCY": "A transfer line is in another currency, so this bill cannot be entered.",
     "field": {
       "postedOn": "Date",
       "number": "Number",
@@ -306,6 +312,38 @@
       "REIMPORT_MISMATCH": "After the re-import, the book did not match Money.",
       "WRITE_FAILED": "The book could not be written.",
       "OTHER": "The import stopped (code {{code}})."
+    }
+  },
+  "bills": {
+    "title": "Bills and forecast",
+    "upcoming": "Upcoming bills",
+    "loading": "Loading",
+    "failed": "The bills could not be loaded.",
+    "empty": "No scheduled bills.",
+    "due": "Due",
+    "payee": "Payee",
+    "account": "Account",
+    "amount": "Amount",
+    "overdue": "Overdue",
+    "noAccount": "No account: a reminder only",
+    "splitsMismatch": "The lines do not add up to the amount",
+    "enter": "Enter",
+    "skip": "Skip",
+    "enterFor": "Enter {{payee}} due {{date}}",
+    "skipFor": "Skip {{payee}} due {{date}}",
+    "forecast": {
+      "title": "Forecast",
+      "account": "Account",
+      "horizon": "Look ahead",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "failed": "The forecast could not be loaded.",
+      "summary": "{{account}}: {{start}} today, {{end}} at the end.",
+      "omitted_one": "{{count}} transfer from a schedule in another currency or with no account is left out.",
+      "omitted_other": "{{count}} transfers from schedules in another currency or with no account are left out.",
+      "balance": "Balance",
+      "low": "Low point",
+      "chartLabel": "Forecast balance by day, low points marked"
     }
   }
 }
