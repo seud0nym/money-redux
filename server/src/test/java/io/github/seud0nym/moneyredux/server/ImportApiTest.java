@@ -630,8 +630,16 @@ class ImportApiTest {
   @Test
   void aSpooledUploadRefusedEarlyLeavesNothingBehind() throws Exception {
     // No request header: refused before the file is looked at.
-    assertEquals(
-        400, postImport(multipart(bigUpload(), UPLOAD_NAME, PASSWORD, null), false).statusCode());
+    // The server answers before it reads the 3 MB body and closes the connection, so a client
+    // still writing may see a broken pipe instead of the 400. Both are the early refusal; what
+    // matters is that no import ran and nothing was left behind.
+    try {
+      assertEquals(
+          400, postImport(multipart(bigUpload(), UPLOAD_NAME, PASSWORD, null), false).statusCode());
+    } catch (IOException refusedWhileSending) {
+      status(); // the server is still answering
+      assertFalse(stateIs("DONE") || stateIs("FAILED"), "no import ran");
+    }
     assertTempRootEmpty();
   }
 }
