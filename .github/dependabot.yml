@@ -34,6 +34,13 @@ updates:
       dev-tooling:
         dependency-type: development
         update-types: [minor, patch]
+    ignore:
+      # openapi-typescript (generates the API types) peers on TypeScript 5.x; revisit when it supports 7.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      # Keep the Node types on the runtime's major (web/.nvmrc).
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
     directory: /
