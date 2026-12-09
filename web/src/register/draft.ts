@@ -27,6 +27,8 @@ export interface LineDraft {
 /** A transaction as typed in the entry row. One line is the simple form; more is a split. */
 export interface Draft {
   uid?: string
+  /** The version of the transaction read for editing, sent back so a stale save is refused. */
+  version?: number
   postedOn: string
   number: string
   payeeUid?: string
@@ -148,6 +150,7 @@ export function draftFromTxn(
   const digits = fractionDigits(ctx.currency, ctx.locale)
   return {
     uid: t.uid,
+    version: t.version,
     postedOn: t.postedOn ?? '',
     number: t.number ?? '',
     payeeUid: t.payeeUid ?? undefined,
@@ -222,6 +225,7 @@ export function toSave(d: Draft, ctx: EntryContext): Save {
   const picked = d.payeeUid && payeeText === (d.payeeName ?? '').trim()
   return {
     uid: d.uid,
+    version: d.version,
     input: {
       postedOn: d.postedOn,
       number: d.number.trim() || null,

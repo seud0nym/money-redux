@@ -117,6 +117,12 @@ HTTP by the integration tests (`TransactionsApiTest`).
   deletes both. A transfer whose other side is one line of a split transaction can change amount from either side,
   but is removed, voided or retargeted only from the split transaction, and its one-line side cannot itself be split
   (`TRANSFER_IN_SPLIT`, 409).
+- Concurrency is optimistic. A transaction read carries a `version` (its `updated_at_ms`; register rows carry it
+  too), and `PUT` and `DELETE` must send the version read as `?version=` (missing or not a whole number:
+  `BAD_REQUEST`). A different version is refused with `STALE` (409) before anything is written, so an editor open in
+  one window cannot save old values over a change saved from another. An update that changes anything, its lines
+  included, moves on the version of the transaction and of the other side of each of its transfers, so an edit to
+  either side makes an editor of the other side stale; an update that changes nothing keeps the version.
 - Imported rows are edited like any other and keep their Money id; a re-import replaces app edits (D15). Investment
   activities and their cash legs are refused (`INVESTMENT_TXN`, 409) until the investment work.
 - Each line of a transaction read gives its category's `categoryPath` (names from the top level down; empty for none),

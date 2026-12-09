@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
-import { apiError } from '../api/errors'
+import { ApiError, apiError } from '../api/errors'
 import type { components } from '../api/schema'
 
 export type TxnDetail = components['schemas']['TxnDetail']
@@ -75,6 +75,8 @@ export function useTxn(uid: string) {
 export interface Save {
   /** The transaction replaced; a new one when absent. */
   uid?: string
+  /** The version of the transaction replaced, as read: the server refuses a stale one (`STALE`). */
+  version?: number
   input: TxnInput
   /** A name typed that matches no payee: created first, and the transaction refers to it. */
   newPayeeName?: string
@@ -92,11 +94,34 @@ function refresh(client: QueryClient) {
   void client.invalidateQueries({ queryKey: ['account'] })
 }
 
+/**
+ * Reads every register and balance afresh, as after a write. Given a transaction, also forgets its
+ * cached read, so an editor opened on it next waits for a fresh one.
+ */
+export function useRefresh(): (txnUid?: string) => void {
+  const client = useQueryClient()
+  return (txnUid) => {
+    if (txnUid) client.removeQueries({ queryKey: ['transaction', txnUid] })
+    refresh(client)
+  }
+}
+
+/** Whether a write was refused because the transaction changed after it was read. */
+export function isStale(err: unknown): boolean {
+  return err instanceof ApiError && err.code === 'STALE'
+}
+
 /** Creates or replaces a transaction in the account, creating a new payee first when asked. */
 export function useSaveTxn(accountUid: string) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async ({ uid, input, newPayeeName, onPayeeCreated }: Save): Promise<TxnDetail> => {
+    mutationFn: async ({
+      uid,
+      version,
+      input,
+      newPayeeName,
+      onPayeeCreated,
+    }: Save): Promise<TxnDetail> => {
       let payeeUid = input.payeeUid
       if (newPayeeName) {
         const { data, error } = await api.POST('/api/payees', { body: { name: newPayeeName } })
@@ -106,8 +131,12 @@ export function useSaveTxn(accountUid: string) {
         void client.invalidateQueries({ queryKey: ['payees'] })
       }
       const body = { ...input, payeeUid }
+      if (uid && version === undefined) throw new ApiError('UNKNOWN')
       const { data, error } = uid
-        ? await api.PUT('/api/transactions/{uid}', { params: { path: { uid } }, body })
+        ? await api.PUT('/api/transactions/{uid}', {
+            params: { path: { uid }, query: { version: version as number } },
+            body,
+          })
         : await api.POST('/api/accounts/{uid}/transactions', {
             params: { path: { uid: accountUid } },
             body,
@@ -119,13 +148,19 @@ export function useSaveTxn(accountUid: string) {
   })
 }
 
+/** A transaction to delete, at the version read: the server refuses a stale one (`STALE`). */
+export interface Deletion {
+  uid: string
+  version: number
+}
+
 /** Deletes a transaction (and the other side of each of its transfers). */
 export function useDeleteTxn() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async (uid: string) => {
+    mutationFn: async ({ uid, version }: Deletion) => {
       const { error, response } = await api.DELETE('/api/transactions/{uid}', {
-        params: { path: { uid } },
+        params: { path: { uid }, query: { version } },
       })
       if (error || !response.ok) throw apiError(error)
     },

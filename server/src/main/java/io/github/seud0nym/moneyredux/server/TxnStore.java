@@ -46,6 +46,13 @@ import org.jooq.impl.DSL;
  *
  * <p>Investment activities and their cash legs are refused ({@link ErrorCode#INVESTMENT_TXN}):
  * their detail lives in {@code investment_txn} and is edited with the investment work.
+ *
+ * <p>Concurrency is optimistic. A transaction's version is its {@code updated_at_ms}, which the
+ * {@code txn_updated} trigger moves forward on every update of the row. An update or delete names
+ * the version its editor read, and a different one is refused ({@link ErrorCode#STALE}) before
+ * anything is written. An update that changes the transaction in any way, its lines included, moves
+ * on the version of the transaction and of the other side of each of its transfers, so an editor of
+ * either side holding the old version is refused. An update that changes nothing moves nothing.
  */
 final class TxnStore {
 
@@ -105,7 +112,8 @@ final class TxnStore {
                 TXN.AMOUNT_CENTS,
                 TXN.CLEARED_STATE,
                 TXN.IS_VOID,
-                TXN.MNY_ID)
+                TXN.MNY_ID,
+                TXN.UPDATED_AT_MS)
             .from(TXN)
             .join(ACCOUNT)
             .on(ACCOUNT.ID.eq(TXN.ACCOUNT_ID))
@@ -176,6 +184,7 @@ final class TxnStore {
         t.get(TXN.CLEARED_STATE),
         t.get(TXN.IS_VOID) == 1,
         t.get(TXN.MNY_ID) != null,
+        t.get(TXN.UPDATED_AT_MS),
         splits);
   }
 
@@ -234,9 +243,15 @@ final class TxnStore {
     return detail(t.getId());
   }
 
-  /** Replaces the transaction's editable fields and lines; see the class comment for transfers. */
-  TxnDetail update(String uid, TxnInput in) {
+  /**
+   * Replaces the transaction's editable fields and lines, if it is still at the version given; see
+   * the class comment for transfers and versions.
+   */
+  TxnDetail update(String uid, long version, TxnInput in) {
+    lockForWrite();
     TxnRecord t = txn(uid);
+    requireVersion(t, version);
+    TxnDetail before = detail(t.getId());
     List<TxnSplitRecord> old = linesOf(t);
     refuseInvestment(t, old);
     Acct account =
@@ -343,12 +358,24 @@ final class TxnStore {
         }
       }
     }
+    TxnDetail after = detail(t.getId());
+    if (after.equals(before)) {
+      return after;
+    }
+    // The detail shows each transfer's other side, and any change to the other side shows here
+    // too, so comparing this side's detail finds every change.
+    touch(t.getId());
     return detail(t.getId());
   }
 
-  /** Deletes the transaction and the other side of each of its transfers. */
-  void delete(String uid) {
+  /**
+   * Deletes the transaction and the other side of each of its transfers, if it is still at the
+   * version given.
+   */
+  void delete(String uid, long version) {
+    lockForWrite();
     TxnRecord t = txn(uid);
+    requireVersion(t, version);
     List<TxnSplitRecord> lines = linesOf(t);
     refuseInvestment(t, lines);
     Set<Long> ids = new LinkedHashSet<>();
@@ -555,6 +582,43 @@ final class TxnStore {
     TxnRecord txn = dsl.fetchSingle(TXN, TXN.ID.eq(split.getTxnId()));
     return new OtherSide(
         split, txn, dsl.fetchCount(TXN_SPLIT, TXN_SPLIT.TXN_ID.eq(txn.getId())) == 1);
+  }
+
+  /**
+   * Takes the database's write lock before the version is read, as {@code InvestmentsHandler} does:
+   * of two writes that read the same version, the second then waits for the first and reads its
+   * version, so it is refused as stale. Without the lock, its snapshot would go stale and its write
+   * fail as an internal error. SQLite starts the write transaction with this statement, though it
+   * changes no row.
+   */
+  private void lockForWrite() {
+    dsl.update(TXN).set(TXN.ACCOUNT_ID, TXN.ACCOUNT_ID).where(DSL.falseCondition()).execute();
+  }
+
+  /** Refuses the request when the transaction is no longer at the version its editor read. */
+  private static void requireVersion(TxnRecord t, long version) {
+    if (t.getUpdatedAtMs() != version) {
+      throw conflict(ErrorCode.STALE);
+    }
+  }
+
+  /**
+   * Moves on the version of the transaction and of the other side of each of its transfers. Any
+   * update that does not set {@code updated_at_ms} itself moves it forward ({@code txn_updated}),
+   * so this sets a column to its own value, as the lock in {@code InvestmentsHandler} does.
+   */
+  private void touch(long txnId) {
+    TxnSplit other = TXN_SPLIT.as("other");
+    Set<Long> ids = new LinkedHashSet<>();
+    ids.add(txnId);
+    ids.addAll(
+        dsl.select(other.TXN_ID)
+            .from(TXN_SPLIT)
+            .join(other)
+            .on(other.ID.eq(TXN_SPLIT.TRANSFER_SPLIT_ID))
+            .where(TXN_SPLIT.TXN_ID.eq(txnId))
+            .fetch(other.TXN_ID));
+    dsl.update(TXN).set(TXN.ACCOUNT_ID, TXN.ACCOUNT_ID).where(TXN.ID.in(ids)).execute();
   }
 
   private static void refuseInvestment(TxnRecord t, List<TxnSplitRecord> lines) {

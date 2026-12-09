@@ -287,12 +287,33 @@ class TransactionsApiTest {
     return send("POST", "/api/accounts/" + accountUid + "/transactions", body);
   }
 
-  private Resp put(String txnUid, JsonNode body) throws Exception {
-    return send("PUT", "/api/transactions/" + txnUid, body);
+  /** The transaction's current version (its updated_at_ms), or 0 when there is no such row. */
+  private long currentVersion(String txnUid) throws SQLException {
+    try (PreparedStatement ps =
+        conn.prepareStatement("select updated_at_ms from txn where uid = ?")) {
+      ps.setString(1, txnUid);
+      try (ResultSet rs = ps.executeQuery()) {
+        return rs.next() ? rs.getLong(1) : 0;
+      }
+    }
   }
 
+  /** PUT sending the version the database holds now (the common case in the older tests). */
+  private Resp put(String txnUid, JsonNode body) throws Exception {
+    return put(txnUid, currentVersion(txnUid), body);
+  }
+
+  private Resp put(String txnUid, long version, JsonNode body) throws Exception {
+    return send("PUT", "/api/transactions/" + txnUid + "?version=" + version, body);
+  }
+
+  /** DELETE sending the version the database holds now. */
   private Resp delete(String txnUid) throws Exception {
-    return send("DELETE", "/api/transactions/" + txnUid, null);
+    return delete(txnUid, currentVersion(txnUid));
+  }
+
+  private Resp delete(String txnUid, long version) throws Exception {
+    return send("DELETE", "/api/transactions/" + txnUid + "?version=" + version, null);
   }
 
   /** POST that must answer 201; the book must stay consistent. */
@@ -1410,6 +1431,400 @@ class TransactionsApiTest {
 
     assertFalse(txnExists(t));
     assertEquals(1, num("select count(*) from deleted_row where row_key = ?", t));
+  }
+
+  // ---- 4b. concurrency: the version of a transaction ------------------------------------------
+
+  /** Pins updated_at_ms of every transaction to a known old value so a later stamp differs. */
+  private void ageAll() throws SQLException {
+    exec("update txn set updated_at_ms = 1000");
+  }
+
+  /** Every txn and txn_split row with its amounts and stamps, as one comparable string. */
+  private String snapshot() throws SQLException {
+    return str(
+            "select coalesce(group_concat(x, '|'), '') from (select 't' || id || ',' || uid || ','"
+                + " || amount_cents || ',' || updated_at_ms || ',' || posted_on || ',' ||"
+                + " coalesce(memo, '') as x from txn order by id)")
+        + "#"
+        + str(
+            "select coalesce(group_concat(x, '|'), '') from (select 's' || id || ',' || uid || ','"
+                + " || txn_id || ',' || line_no || ',' || amount_cents || ',' ||"
+                + " coalesce(category_id, '') || ',' || coalesce(memo, '') as x from txn_split"
+                + " order by id)");
+  }
+
+  private static void assertVersionParamError(Resp r) {
+    assertError(r, 400, "BAD_REQUEST", "version");
+  }
+
+  @Test
+  void putWithoutAVersionIsABadRequestOnTheVersionField() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String t = txn(a, "2024-03-01", "standard", -100);
+    split(t, 0, -100, null);
+
+    assertVersionParamError(send("PUT", "/api/transactions/" + t, simple("2024-03-01", -100)));
+    assertVersionParamError(
+        send("PUT", "/api/transactions/" + t + "?version=", simple("2024-03-01", -100)));
+  }
+
+  @Test
+  void putWithANonNumericOrFractionalVersionIsABadRequestOnTheVersionField() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String t = txn(a, "2024-03-01", "standard", -100);
+    split(t, 0, -100, null);
+    String before = snapshot();
+
+    for (String bad : new String[] {"abc", "1.5", "1e3", "0x10", "12abc"}) {
+      assertVersionParamError(
+          send("PUT", "/api/transactions/" + t + "?version=" + bad, simple("2024-03-01", -100)));
+    }
+    assertEquals(before, snapshot());
+  }
+
+  @Test
+  void deleteWithoutAValidVersionIsABadRequestOnTheVersionFieldAndDeletesNothing()
+      throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String t = txn(a, "2024-03-01", "standard", -100);
+    split(t, 0, -100, null);
+
+    assertVersionParamError(send("DELETE", "/api/transactions/" + t, null));
+    assertVersionParamError(send("DELETE", "/api/transactions/" + t + "?version=", null));
+    assertVersionParamError(send("DELETE", "/api/transactions/" + t + "?version=abc", null));
+    assertVersionParamError(send("DELETE", "/api/transactions/" + t + "?version=2.5", null));
+
+    assertTrue(txnExists(t));
+    assertEquals(0, num("select count(*) from deleted_row"));
+  }
+
+  @Test
+  void anUnknownTransactionIsNotFoundWhateverTheVersion() throws Exception {
+    String missing = Uid.next();
+
+    assertError(put(missing, 0, simple("2024-03-01", -1)), 404, "NOT_FOUND", null);
+    assertError(put(missing, 123_456, simple("2024-03-01", -1)), 404, "NOT_FOUND", null);
+    assertError(delete(missing, 0), 404, "NOT_FOUND", null);
+    assertError(delete(missing, 123_456), 404, "NOT_FOUND", null);
+  }
+
+  @Test
+  void aPutWithAStaleVersionIsAConflictStaleAndWritesNothing() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String bills = category("CANARY_BILLS");
+    String t = txn(a, "2024-03-01", "standard", -100);
+    split(t, 0, -100, null);
+    ageAll();
+    long version = currentVersion(t);
+    String before = snapshot();
+
+    Resp r =
+        put(t, version + 1, body("2024-04-01", -300, line(-300, bills)).put("memo", "CANARY_MEMO"));
+
+    assertError(r, 409, "STALE", null);
+    assertEquals(before, snapshot());
+    assertEquals(version, currentVersion(t));
+    assertEquals(0, num("select count(*) from deleted_row"));
+  }
+
+  @Test
+  void aDeleteWithAStaleVersionIsAConflictStaleAndDeletesNothing() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String t = txn(a, "2024-03-01", "standard", -100);
+    split(t, 0, -100, null);
+    ageAll();
+    long version = currentVersion(t);
+    String before = snapshot();
+
+    assertError(delete(t, version - 1), 409, "STALE", null);
+
+    assertEquals(before, snapshot());
+    assertEquals(0, num("select count(*) from deleted_row"));
+    assertEquals(204, delete(t, version).status());
+    assertFalse(txnExists(t));
+  }
+
+  @Test
+  void aStaleDeleteOfATransferLeavesBothSidesInPlace() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String[] t = seedTransfer(a, b, "2024-03-01", 500);
+    ageAll();
+    String before = snapshot();
+
+    assertError(delete(t[0], 5), 409, "STALE", null);
+
+    assertEquals(before, snapshot());
+    assertConsistent();
+  }
+
+  @Test
+  void staleIsReportedBeforeTransferInSplitOnPutAndDelete() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String[] s = seedTransferIntoMultiSplit(a, b);
+    ageAll();
+    // With the current version the same call is TRANSFER_IN_SPLIT (see the tests in 2b).
+    assertError(delete(s[0], 1000), 409, "TRANSFER_IN_SPLIT", null);
+
+    assertError(delete(s[0], 7), 409, "STALE", null);
+    assertError(
+        put(s[0], 7, body("2024-03-01", -500, line(-500).put("uid", s[2]))), 409, "STALE", null);
+  }
+
+  @Test
+  void staleIsReportedBeforeInvestmentTxn() throws Exception {
+    String shares = account("CANARY_SHARES", "investment");
+    String invTxn = txn(shares, "2024-06-30", "investment", 0);
+    exec(
+        "insert into investment_txn(txn_id, security_id, activity, total_cents)"
+            + " values (?, null, 'dividend', 4200)",
+        id("txn", invTxn));
+    ageAll();
+
+    assertError(delete(invTxn, 1000), 409, "INVESTMENT_TXN", null);
+    assertError(delete(invTxn, 7), 409, "STALE", null);
+    assertError(put(invTxn, 7, simple("2024-06-30", 4_200)), 409, "STALE", null);
+  }
+
+  @Test
+  void staleIsReportedBeforeAnUnknownReferenceInTheBody() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String t = txn(a, "2024-03-01", "standard", -100);
+    split(t, 0, -100, null);
+    ageAll();
+    ObjectNode bad = simple("2024-03-01", -100).put("payeeUid", Uid.next());
+
+    assertError(put(t, 1000, bad), 400, "UNKNOWN_REFERENCE", "payeeUid");
+    assertError(put(t, 7, bad), 409, "STALE", null);
+  }
+
+  @Test
+  void theVersionIsInEveryDetailAndEqualsTheStoredUpdateStamp() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+
+    JsonNode created = create(a, simple("2024-03-01", -100));
+    String uid = created.get("uid").asText();
+
+    assertTrue(created.get("version").isIntegralNumber(), "version is a whole number");
+    assertEquals(currentVersion(uid), created.get("version").asLong());
+    assertEquals(currentVersion(uid), detail(uid).get("version").asLong());
+    JsonNode updated = update(uid, simple("2024-03-02", -100));
+    assertEquals(currentVersion(uid), updated.get("version").asLong());
+  }
+
+  @Test
+  void aChangingPutReturnsANewVersionThatGetReturnsAndTheOldOneIsThenStale() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String t = txn(a, "2024-03-01", "standard", -100);
+    split(t, 0, -100, null);
+    ageAll();
+    long old = detail(t).get("version").asLong();
+
+    Resp r = put(t, old, simple("2024-03-01", -100).put("memo", "CANARY_MEMO"));
+
+    assertEquals(200, r.status(), String.valueOf(r.body()));
+    long fresh = r.body().get("version").asLong();
+    assertNotEquals(old, fresh);
+    assertEquals(fresh, detail(t).get("version").asLong());
+    assertError(put(t, old, simple("2024-03-01", -100)), 409, "STALE", null);
+    assertError(delete(t, old), 409, "STALE", null);
+    assertEquals(
+        200, put(t, fresh, simple("2024-03-01", -100).put("memo", "CANARY_MEMO")).status());
+  }
+
+  @Test
+  void aPutThatChangesNothingLeavesTheVersionUnchanged() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String bills = category("CANARY_BILLS");
+    JsonNode created =
+        create(
+            a,
+            body("2024-03-01", -300, line(-100, bills).put("memo", "CANARY_MEMO"), line(-200))
+                .put("memo", "CANARY_MEMO"));
+    String t = created.get("uid").asText();
+    ageAll();
+    JsonNode current = detail(t);
+    long version = current.get("version").asLong();
+    ObjectNode same =
+        body(
+                "2024-03-01",
+                -300,
+                line(-100, bills)
+                    .put("memo", "CANARY_MEMO")
+                    .put("uid", current.get("splits").get(0).get("uid").asText()),
+                line(-200).put("uid", current.get("splits").get(1).get("uid").asText()))
+            .put("memo", "CANARY_MEMO");
+    String before = snapshot();
+
+    JsonNode again = update(t, same);
+
+    assertEquals(version, again.get("version").asLong());
+    assertEquals(version, currentVersion(t));
+    assertEquals(before, snapshot());
+  }
+
+  @Test
+  void changingOnlyASplitLineChangesTheVersion() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String bills = category("CANARY_BILLS");
+    String power = category("CANARY_POWER");
+    JsonNode created = create(a, body("2024-03-01", -300, line(-100, bills), line(-200)));
+    String t = created.get("uid").asText();
+    String l0 = created.get("splits").get(0).get("uid").asText();
+    String l1 = created.get("splits").get(1).get("uid").asText();
+    ageAll();
+
+    JsonNode memo =
+        update(
+            t,
+            body(
+                "2024-03-01",
+                -300,
+                line(-100, bills).put("uid", l0).put("memo", "CANARY_MEMO"),
+                line(-200).put("uid", l1)));
+    assertNotEquals(1000, memo.get("version").asLong(), "line memo change re-stamps");
+    assertEquals(memo.get("version").asLong(), currentVersion(t));
+
+    ageAll();
+    JsonNode category =
+        update(
+            t,
+            body(
+                "2024-03-01",
+                -300,
+                line(-100, power).put("uid", l0).put("memo", "CANARY_MEMO"),
+                line(-200).put("uid", l1)));
+    assertNotEquals(1000, category.get("version").asLong(), "line category change re-stamps");
+
+    ageAll();
+    JsonNode removed =
+        update(
+            t,
+            body("2024-03-01", -100, line(-100, power).put("uid", l0).put("memo", "CANARY_MEMO")));
+    assertNotEquals(1000, removed.get("version").asLong(), "removing a line re-stamps");
+
+    ageAll();
+    JsonNode added =
+        update(
+            t,
+            body(
+                "2024-03-01",
+                -300,
+                line(-100, power).put("uid", l0).put("memo", "CANARY_MEMO"),
+                line(-200)));
+    assertNotEquals(1000, added.get("version").asLong(), "adding a line re-stamps");
+  }
+
+  @Test
+  void editingOneSideOfATransferChangesTheVersionOfTheOtherSideEvenForAHeaderOnlyChange()
+      throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String[] t = seedTransfer(a, b, "2024-03-01", 500);
+    ageAll();
+    long otherBefore = currentVersion(t[2]);
+
+    // Only this side's header memo changes; nothing stored on the other side does.
+    JsonNode edited =
+        update(
+            t[0],
+            body("2024-03-01", -500, transfer(-500, b).put("uid", t[1]))
+                .put("memo", "CANARY_MEMO"));
+
+    assertNotEquals(otherBefore, currentVersion(t[2]));
+    assertNotEquals(otherBefore, detail(t[2]).get("version").asLong());
+    assertNotEquals(1000, edited.get("version").asLong());
+    assertEquals(
+        edited.get("version").asLong(), detail(t[0]).get("version").asLong(), "own version");
+  }
+
+  @Test
+  void aStaleEditorOfTheOtherSideOfATransferIsRefusedOnPutAndDelete() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String[] t = seedTransfer(a, b, "2024-03-01", 500);
+    ageAll();
+    long heldByOtherEditor = detail(t[2]).get("version").asLong();
+
+    update(
+        t[0],
+        body("2024-03-01", -500, transfer(-500, b).put("uid", t[1])).put("memo", "CANARY_MEMO"));
+
+    assertError(
+        put(t[2], heldByOtherEditor, body("2024-03-01", 500, line(500).put("uid", t[3]))),
+        409,
+        "STALE",
+        null);
+    assertError(delete(t[2], heldByOtherEditor), 409, "STALE", null);
+    assertTrue(txnExists(t[2]));
+    assertConsistent();
+  }
+
+  @Test
+  void editingTheOtherSideOfATransferChangesThisSidesVersionToo() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String[] t = seedTransfer(a, b, "2024-03-01", 500);
+    ageAll();
+    long mine = detail(t[0]).get("version").asLong();
+
+    update(
+        t[2],
+        body("2024-03-01", 500, transfer(500, a).put("uid", t[3])).put("memo", "CANARY_MEMO"));
+
+    assertNotEquals(mine, detail(t[0]).get("version").asLong());
+    assertError(delete(t[0], mine), 409, "STALE", null);
+  }
+
+  @Test
+  void theRegisterRowVersionEqualsTheDetailVersion() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String t = txn(a, "2024-03-01", "standard", -100);
+    split(t, 0, -100, null);
+    ageAll();
+
+    JsonNode rows = get("/api/accounts/" + a + "/register", 200).get("rows");
+
+    assertEquals(1, rows.size());
+    assertTrue(rows.get(0).get("version").isIntegralNumber());
+    assertEquals(detail(t).get("version").asLong(), rows.get(0).get("version").asLong());
+    long fresh = update(t, simple("2024-03-05", -100)).get("version").asLong();
+    assertEquals(
+        fresh,
+        get("/api/accounts/" + a + "/register", 200).get("rows").get(0).get("version").asLong());
+  }
+
+  @Test
+  void theOpenApiDescriptionRequiresTheVersionQueryParameterOnPutAndDelete() throws Exception {
+    JsonNode one = get("/api/openapi.json", 200).get("paths").get("/api/transactions/{uid}");
+
+    for (String method : new String[] {"put", "delete"}) {
+      JsonNode found = null;
+      for (JsonNode p : one.get(method).get("parameters")) {
+        if ("version".equals(p.get("name").asText())) {
+          found = p;
+        }
+      }
+      assertNotNull(found, method + " has a version parameter");
+      assertEquals("query", found.get("in").asText());
+      assertTrue(found.get("required").asBoolean(), method + " version is required");
+    }
+  }
+
+  @Test
+  void theOpenApiDescriptionRequiresVersionOnTxnDetailAndRegisterRow() throws Exception {
+    JsonNode schemas = get("/api/openapi.json", 200).get("components").get("schemas");
+
+    for (String name : new String[] {"TxnDetail", "RegisterRow"}) {
+      JsonNode schema = schemas.get(name);
+      assertNotNull(schema, name);
+      assertNotNull(schema.get("properties").get("version"), name + ".version property");
+      List<String> required = new ArrayList<>();
+      schema.get("required").forEach(n -> required.add(n.asText()));
+      assertTrue(required.contains("version"), name + " requires version: " + required);
+    }
   }
 
   // ---- 5. OpenAPI ------------------------------------------------------------------------------
