@@ -1017,6 +1017,7 @@ class ReimportTest {
         run(
             money()
                 .txn(1011, 101, "2024-02-15", -20_000)
+                .split(1011, 0, null, -20_000, null)
                 .set("txn", 1011, "schedule_id", 901L)
                 .set("txn", 1011, "schedule_occurrence_on", "2024-02-15"));
 

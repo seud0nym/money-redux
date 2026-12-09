@@ -571,6 +571,7 @@ class MnyImportExtrasTest {
   private StagingFixture withLinkedPayment() {
     return withLoan()
         .txn(1001, 101, "2024-01-15", -20_000)
+        .split(1001, 0, null, -20_000, null)
         .set("txn", 1001, "schedule_id", 601L)
         .set("txn", 1001, "schedule_occurrence_on", "2024-01-15");
   }
