@@ -92,7 +92,7 @@ jobs:
       - name: Smoke test the image
         run: bash .github/scripts/smoke-image.sh "${IMAGE}:${DOCKER_METADATA_OUTPUT_VERSION}"
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
