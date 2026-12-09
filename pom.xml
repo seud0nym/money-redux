@@ -42,7 +42,7 @@
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
     <!-- Dependency versions, shared by every module. -->
-    <jakarta-xml-bind.version>4.0.2</jakarta-xml-bind.version>
+    <jakarta-xml-bind.version>4.0.5</jakarta-xml-bind.version>
     <jackson.version>2.23.0</jackson.version>
     <jackcess.version>5.0.4</jackcess.version>
     <jackcess-encrypt.version>5.0.2</jackcess-encrypt.version>
