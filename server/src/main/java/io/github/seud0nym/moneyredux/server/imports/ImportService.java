@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -114,13 +115,16 @@ public final class ImportService implements AutoCloseable {
    * Copies the file and starts the run.
    *
    * @param money the uploaded file's bytes
+   * @param savedAtMs when the file was last saved, epoch milliseconds (the browser's {@code
+   *     File.lastModified}): set as the copy's modification time, so staging records it (design
+   *     D15b)
    * @param password the Money file's password, or null
-   * @param ownFileConfirmed the user confirms the file is the book's own Money file (see {@link
-   *     MnyImport#run(Book, Path, Map, boolean, Log)})
+   * @param confirmed what the user confirms (see {@link MnyImport.Confirmed})
    * @return the status, RUNNING
    * @throws ApiException 409 {@code CONFLICT} when a run is in progress
    */
-  public ImportStatus start(InputStream money, String password, boolean ownFileConfirmed) {
+  public ImportStatus start(
+      InputStream money, long savedAtMs, String password, MnyImport.Confirmed confirmed) {
     synchronized (this) {
       if (ImportStatus.RUNNING.equals(status.state())) {
         throw new ApiException(409, ErrorCode.CONFLICT, Map.of());
@@ -134,6 +138,7 @@ public final class ImportService implements AutoCloseable {
       work = Files.createTempDirectory(tempRoot, "import-");
       file = work.resolve("money.mny");
       Files.copy(money, file);
+      Files.setLastModifiedTime(file, FileTime.fromMillis(savedAtMs));
     } catch (IOException | RuntimeException e) {
       deleteQuietly(work);
       publish(ImportStatus.failed("INTERNAL_ERROR", null));
@@ -145,7 +150,7 @@ public final class ImportService implements AutoCloseable {
     // Told before the worker starts, so the first message is always ahead of the later ones.
     notifyListeners(first);
     try {
-      worker.execute(() -> run(runDir, file, password, ownFileConfirmed));
+      worker.execute(() -> run(runDir, file, password, confirmed));
     } catch (RuntimeException e) {
       deleteQuietly(runDir);
       publish(ImportStatus.failed("INTERNAL_ERROR", null));
@@ -154,13 +159,13 @@ public final class ImportService implements AutoCloseable {
     return first;
   }
 
-  private void run(Path work, Path file, String password, boolean ownFileConfirmed) {
+  private void run(Path work, Path file, String password, MnyImport.Confirmed confirmed) {
     ImportStatus outcome = ImportStatus.failed("INTERNAL_ERROR", null);
     try {
       Path staging = extractor.extract(file, password, work);
       publish(ImportStatus.running(ImportStatus.IMPORTING));
       ImportResult r =
-          MnyImport.run(book, staging, new HashMap<>(accountGroups.get()), ownFileConfirmed, log);
+          MnyImport.run(book, staging, new HashMap<>(accountGroups.get()), confirmed, log);
       outcome = ImportStatus.done(r);
     } catch (ExtractFailed e) {
       log.event(Code.IMPORT_EXTRACT_FAILED).with(Field.EXTRACT_KIND, e.kind()).emit();

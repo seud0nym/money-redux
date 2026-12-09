@@ -77,6 +77,69 @@ describe('ImportPage', () => {
     expect(await screen.findByText('Reading the Money file…')).toBeInTheDocument()
   })
 
+  it('sends the file last-modified time, and no confirmOlder when not ticked', async () => {
+    info(idle)
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...idle, state: 'RUNNING', step: 'EXTRACTING' }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderPage()
+    const user = userEvent.setup()
+    await screen.findByText('Money file')
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    await user.upload(
+      input,
+      new File(['x'], 'canary.mny', {
+        type: 'application/octet-stream',
+        lastModified: 1700000000000,
+      }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Import' }))
+    const first = (fetchMock.mock.calls[0] as [string, RequestInit])[1].body as FormData
+    expect(first.get('lastModified')).toBe('1700000000000')
+    expect(first.has('confirmOlder')).toBe(false)
+  })
+
+  it('sends confirmOlder when ticked', async () => {
+    info(idle)
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...idle, state: 'RUNNING', step: 'EXTRACTING' }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderPage()
+    const user = userEvent.setup()
+    await screen.findByText('Money file')
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    await user.upload(
+      input,
+      new File(['x'], 'canary.mny', {
+        type: 'application/octet-stream',
+        lastModified: 1700000000000,
+      }),
+    )
+    await user.click(screen.getByLabelText(/older snapshot/i))
+    await user.click(screen.getByRole('button', { name: 'Import' }))
+    const second = (fetchMock.mock.calls[0] as [string, RequestInit])[1].body as FormData
+    expect(second.get('lastModified')).toBe('1700000000000')
+    expect(second.get('confirmOlder')).toBe('true')
+  })
+
+  it('clears the older-snapshot confirmation when another file is chosen', async () => {
+    info(idle)
+    renderPage()
+    const user = userEvent.setup()
+    await screen.findByText('Money file')
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    await user.upload(input, new File(['x'], 'canary-one.mny'))
+    const box = screen.getByLabelText(/older snapshot/i)
+    await user.click(box)
+    expect(box).toBeChecked()
+    await user.upload(input, new File(['y'], 'canary-two.mny'))
+    expect(screen.getByLabelText(/older snapshot/i)).not.toBeChecked()
+  })
+
   it('shows the counts, checks and replaced edits of a finished re-import', async () => {
     info({
       ...idle,

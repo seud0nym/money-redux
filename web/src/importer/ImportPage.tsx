@@ -83,6 +83,7 @@ export function ImportPage() {
   const [file, setFile] = useState<File | null>(null)
   const [password, setPassword] = useState('')
   const [confirmOwnFile, setConfirmOwnFile] = useState(false)
+  const [confirmOlder, setConfirmOlder] = useState(false)
 
   if (info.isPending) {
     return <Loader aria-label={t('import.loading')} />
@@ -124,7 +125,7 @@ export function ImportPage() {
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (file) start.mutate({ file, password, confirmOwnFile })
+          if (file) start.mutate({ file, password, confirmOwnFile, confirmOlder })
         }}
       >
         <Stack gap="sm" maw={480}>
@@ -134,8 +135,9 @@ export function ImportPage() {
             value={file}
             onChange={(f) => {
               setFile(f)
-              // The confirmation is for the file it was given for.
+              // The confirmations are for the file they were given for.
               setConfirmOwnFile(false)
+              setConfirmOlder(false)
             }}
             disabled={running}
           />
@@ -150,6 +152,12 @@ export function ImportPage() {
             label={t('import.confirmOwnFile')}
             checked={confirmOwnFile}
             onChange={(e) => setConfirmOwnFile(e.currentTarget.checked)}
+            disabled={running}
+          />
+          <Checkbox
+            label={t('import.confirmOlder')}
+            checked={confirmOlder}
+            onChange={(e) => setConfirmOlder(e.currentTarget.checked)}
             disabled={running}
           />
           <Group>

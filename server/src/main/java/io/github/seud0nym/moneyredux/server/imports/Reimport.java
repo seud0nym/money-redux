@@ -552,20 +552,23 @@ final class Reimport {
   /**
    * Re-imports {@code staged} into {@code book}.
    *
-   * @param ownFileConfirmed the user confirms that {@code staged} comes from the book's own Money
-   *     file. Only a book with no recorded identity (imported before it existed) uses it: the
-   *     staging file's identity is then recorded, in the re-import's transaction. A book that has
-   *     an identity ignores it.
+   * @param confirmed what the user confirms. {@code ownFile}: {@code staged} comes from the book's
+   *     own Money file. Only a book with no recorded identity (imported before it existed) uses it:
+   *     the staging file's identity is then recorded, in the re-import's transaction. A book that
+   *     has an identity ignores it. {@code older}: a snapshot saved earlier than the last import's
+   *     is to be imported all the same (design D15b).
    * @throws ImportException with a reason; the book is unchanged
    */
   static ImportResult run(
       Book book,
       Staged staged,
       Map<String, Long> accountGroups,
-      boolean ownFileConfirmed,
+      MnyImport.Confirmed confirmed,
       Log log) {
     // Cheap refusals first, before the fresh import.
-    checkIdentity(book.dsl(), staged, ownFileConfirmed);
+    checkIdentity(book.dsl(), staged, confirmed.ownFile());
+    staged.checkSourceTimes();
+    checkOrder(book.dsl(), staged, confirmed.older());
     ImportResult money;
     Side fresh;
     long startMonth;
@@ -583,8 +586,7 @@ final class Reimport {
     return book.dsl()
         .transactionResult(
             cfg ->
-                new Reimport(cfg.dsl(), fresh, startMonth, staged, money, ownFileConfirmed, log)
-                    .sync());
+                new Reimport(cfg.dsl(), fresh, startMonth, staged, money, confirmed, log).sync());
   }
 
   /**
@@ -615,6 +617,24 @@ final class Reimport {
   }
 
   /**
+   * Refuses a snapshot saved earlier than the last done Money import's (design D15b), unless the
+   * user confirms it. An equal time is the same snapshot again. A last run that recorded no saved
+   * time (one before V5) is not compared.
+   */
+  private static void checkOrder(DSLContext db, Staged staged, boolean olderConfirmed) {
+    Long last =
+        db.select(IMPORT_RUN.SOURCE_SAVED_AT_MS)
+            .from(IMPORT_RUN)
+            .where(IMPORT_RUN.SOURCE.eq("mny").and(IMPORT_RUN.STATUS.eq("done")))
+            .orderBy(IMPORT_RUN.ID.desc())
+            .limit(1)
+            .fetchOne(IMPORT_RUN.SOURCE_SAVED_AT_MS);
+    if (last != null && staged.sourceSavedAtMs() < last && !olderConfirmed) {
+      throw new ImportException(Reason.SOURCE_OLDER);
+    }
+  }
+
+  /**
    * The rows a fresh import needs from the book: its currencies, account groups (with the same ids,
    * so the account group map holds in both) and the {@code book} row.
    */
@@ -637,8 +657,8 @@ final class Reimport {
   private final Staged staged;
   private final ImportResult money;
 
-  /** The user confirmed the staging file is the book's own (see {@link #run}). */
-  private final boolean ownFileConfirmed;
+  /** What the user confirmed (see {@link #run}). */
+  private final MnyImport.Confirmed confirmed;
 
   private final Log log;
   private final Map<Table<?>, EnumMap<SyncAction, Long>> counts = new LinkedHashMap<>();
@@ -657,14 +677,14 @@ final class Reimport {
       long startMonth,
       Staged staged,
       ImportResult money,
-      boolean ownFileConfirmed,
+      MnyImport.Confirmed confirmed,
       Log log) {
     this.db = db;
     this.fresh = fresh;
     this.startMonth = startMonth;
     this.staged = staged;
     this.money = money;
-    this.ownFileConfirmed = ownFileConfirmed;
+    this.confirmed = confirmed;
     this.log = log;
     for (Spec s : SPECS) {
       EnumMap<SyncAction, Long> m = new EnumMap<>(SyncAction.class);
@@ -682,7 +702,8 @@ final class Reimport {
   }
 
   private ImportResult sync() {
-    boolean adopt = checkIdentity(db, staged, ownFileConfirmed);
+    boolean adopt = checkIdentity(db, staged, confirmed.ownFile());
+    checkOrder(db, staged, confirmed.older());
     if (!applies(db)) {
       throw new ImportException(Reason.NO_BOOK);
     }
@@ -709,6 +730,8 @@ final class Reimport {
             .set(IMPORT_RUN.UID, Uid.next())
             .set(IMPORT_RUN.SOURCE, "mny")
             .set(IMPORT_RUN.SOURCE_VERSION, sourceVersion())
+            .set(IMPORT_RUN.SOURCE_SAVED_AT_MS, staged.sourceSavedAtMs())
+            .set(IMPORT_RUN.SOURCE_EXTRACTED_AT_MS, staged.extractedAtMs())
             .set(IMPORT_RUN.STARTED_AT_MS, startedAt)
             .set(IMPORT_RUN.STATUS, "running")
             .returning(IMPORT_RUN.ID)

@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.imports.ImportStatus;
 import io.github.seud0nym.moneyredux.server.imports.MarkerAccount;
+import io.github.seud0nym.moneyredux.server.imports.MnyImport;
 import io.javalin.http.Context;
 import io.javalin.http.UploadedFile;
 import io.javalin.openapi.HttpMethod;
@@ -34,6 +35,8 @@ final class ImportHandler {
   static final String FILE_PART = "file";
   static final String PASSWORD_PART = "password";
   static final String OWN_FILE_PART = "confirmOwnFile";
+  static final String OLDER_PART = "confirmOlder";
+  static final String LAST_MODIFIED_PART = "lastModified";
 
   /** The WebSocket message type that carries an {@link ImportStatus}. */
   static final String WS_TYPE = "import";
@@ -72,9 +75,11 @@ final class ImportHandler {
       operationId = "startImport",
       summary = "Import an uploaded Money file in the background",
       description =
-          "Multipart: part file (the .mny), optional part password, optional part confirmOwnFile"
-              + " (true to confirm the file is the book's own Money file). Header"
-              + " X-MoneyRedux-Request is required.",
+          "Multipart: part file (the .mny); part lastModified, required (when the file was last"
+              + " saved, epoch milliseconds, as the browser's File.lastModified); optional part"
+              + " password; optional part confirmOwnFile (true to confirm the file is the book's own"
+              + " Money file); optional part confirmOlder (true to import a snapshot saved earlier"
+              + " than the last import's). Header X-MoneyRedux-Request is required.",
       tags = {"Import"},
       requestBody =
           @OpenApiRequestBody(
@@ -83,8 +88,13 @@ final class ImportHandler {
                     mimeType = "multipart/form-data",
                     properties = {
                       @OpenApiContentProperty(name = "file", type = "string", format = "binary"),
+                      @OpenApiContentProperty(
+                          name = "lastModified",
+                          type = "integer",
+                          format = "int64"),
                       @OpenApiContentProperty(name = "password", type = "string"),
-                      @OpenApiContentProperty(name = "confirmOwnFile", type = "string")
+                      @OpenApiContentProperty(name = "confirmOwnFile", type = "string"),
+                      @OpenApiContentProperty(name = "confirmOlder", type = "string")
                     })
               }),
       responses = {
@@ -108,14 +118,34 @@ final class ImportHandler {
       throw RequestBody.badRequest(FILE_PART);
     }
     String password = ctx.formParam(PASSWORD_PART);
-    boolean ownFile = "true".equals(ctx.formParam(OWN_FILE_PART));
+    long savedAtMs = lastModified(ctx.formParam(LAST_MODIFIED_PART));
+    var confirmed =
+        new MnyImport.Confirmed(
+            "true".equals(ctx.formParam(OWN_FILE_PART)), "true".equals(ctx.formParam(OLDER_PART)));
     ImportService imports = ctx.appData(ServerApp.IMPORTS);
     ImportStatus status;
     try (InputStream in = upload.content()) {
-      status = imports.start(in, password == null || password.isEmpty() ? null : password, ownFile);
+      status =
+          imports.start(
+              in, savedAtMs, password == null || password.isEmpty() ? null : password, confirmed);
     } catch (IOException e) {
       throw new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
     }
     ctx.status(202).json(status);
+  }
+
+  /**
+   * The file's saved time from the {@code lastModified} part: decimal epoch milliseconds, above 0.
+   *
+   * @throws ApiException 400 when it is missing or not such a number
+   */
+  private static long lastModified(String value) {
+    if (value != null && value.matches("[0-9]{1,18}")) {
+      long ms = Long.parseLong(value);
+      if (ms > 0) {
+        return ms;
+      }
+    }
+    throw RequestBody.badRequest(LAST_MODIFIED_PART);
   }
 }

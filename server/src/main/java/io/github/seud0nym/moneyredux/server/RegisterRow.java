@@ -9,6 +9,7 @@ import java.util.List;
  *
  * @param postedOn {@code YYYY-MM-DD}
  * @param voided a void row is shown but leaves the running balance unchanged
+ * @param version the transaction's version, as in {@link TxnDetail}, for {@code DELETE}
  * @param runningBalanceCents the account's balance after this row
  * @param splitCount the number of split lines; the details below are given only when it is 1
  * @param categoryUid the single split's category, or null
@@ -27,6 +28,7 @@ public record RegisterRow(
     long amountCents,
     String clearedState,
     boolean voided,
+    long version,
     long runningBalanceCents,
     int splitCount,
     @OpenApiNullable String categoryUid,

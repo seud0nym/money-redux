@@ -112,6 +112,7 @@ final class Writer {
     if (s.sourceIdentity() == null) {
       throw new ImportException(Reason.SOURCE_IDENTITY_MISSING);
     }
+    s.checkSourceTimes();
     // Staging holds every amount in hundredths; the app stores the base currency's minor units.
     if (db.select(CURRENCY.MINOR_UNITS)
                 .from(CURRENCY)
@@ -127,6 +128,8 @@ final class Writer {
             .set(IMPORT_RUN.UID, Uid.next())
             .set(IMPORT_RUN.SOURCE, "mny")
             .set(IMPORT_RUN.SOURCE_VERSION, sourceVersion())
+            .set(IMPORT_RUN.SOURCE_SAVED_AT_MS, s.sourceSavedAtMs())
+            .set(IMPORT_RUN.SOURCE_EXTRACTED_AT_MS, s.extractedAtMs())
             .set(IMPORT_RUN.STARTED_AT_MS, startedAt)
             .set(IMPORT_RUN.STATUS, "running")
             .returning(IMPORT_RUN.ID)

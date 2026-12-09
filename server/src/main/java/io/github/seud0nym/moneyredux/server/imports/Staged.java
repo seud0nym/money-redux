@@ -2,6 +2,8 @@ package io.github.seud0nym.moneyredux.server.imports;
 
 import io.github.seud0nym.moneyredux.server.imports.ImportException.Reason;
 import java.sql.Connection;
+import java.time.DateTimeException;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +25,8 @@ import org.jooq.impl.SQLDataType;
 record Staged(
     String extractorVersion,
     String sourceIdentity,
+    Long sourceSavedAtMs,
+    Long extractedAtMs,
     List<Institution> institutions,
     List<Account> accounts,
     List<Payee> payees,
@@ -90,6 +94,36 @@ record Staged(
   }
 
   /**
+   * An ISO-8601 instant as epoch milliseconds; null when absent, not an instant, or before 1970
+   * (the column holds none).
+   */
+  private static Long epochMs(String value) {
+    if (value == null) {
+      return null;
+    }
+    try {
+      long ms = Instant.parse(value).toEpochMilli();
+      return ms >= 0 ? ms : null;
+    } catch (DateTimeException | ArithmeticException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Refuses a staging file whose source times are missing, or whose source was saved after it was
+   * extracted (design D15b): that time is ahead of the clock, and recording it would make every
+   * later save look older.
+   */
+  void checkSourceTimes() {
+    if (sourceSavedAtMs == null || extractedAtMs == null) {
+      throw new ImportException(Reason.SOURCE_TIME_MISSING);
+    }
+    if (sourceSavedAtMs > extractedAtMs) {
+      throw new ImportException(Reason.SOURCE_TIME_FUTURE);
+    }
+  }
+
+  /**
    * @throws ImportException {@code STAGING_VERSION} when the file is another schema version; any
    *     other exception means the file is not a readable staging file
    */
@@ -113,6 +147,8 @@ record Staged(
     return new Staged(
         meta.get("extractor_version"),
         identity(meta.get("source_identity")),
+        epochMs(meta.get("source_mtime")),
+        epochMs(meta.get("extracted_at")),
         rows(db, "LSSL", "select id, name, notes, is_hidden from institution order by id")
             .map(r -> new Institution(lng(r, 0), str(r, 1), str(r, 2), bool(r, 3))),
         rows(

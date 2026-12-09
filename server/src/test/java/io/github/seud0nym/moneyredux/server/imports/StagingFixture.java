@@ -34,6 +34,12 @@ final class StagingFixture implements AutoCloseable {
   /** The fixture's {@code meta.source_identity}: one synthetic Money file. */
   static final String IDENTITY = "0123456789abcdef".repeat(4);
 
+  /** The fixture's default {@code meta.source_mtime}: when the synthetic Money file was saved. */
+  static final String SAVED_AT = "2026-01-02T03:04:05Z";
+
+  /** The fixture's default {@code meta.extracted_at}: after {@link #SAVED_AT}. */
+  static final String EXTRACTED_AT = "2026-01-02T04:00:00Z";
+
   private final Path file;
   private Connection conn;
 
@@ -52,6 +58,8 @@ final class StagingFixture implements AutoCloseable {
       exec("insert into meta (key, value) values ('schema_version', '9')");
       exec("insert into meta (key, value) values ('source_identity', '" + IDENTITY + "')");
       exec("insert into meta (key, value) values ('extractor_version', 'test')");
+      exec("insert into meta (key, value) values ('source_mtime', '" + SAVED_AT + "')");
+      exec("insert into meta (key, value) values ('extracted_at', '" + EXTRACTED_AT + "')");
     } catch (SQLException | IOException e) {
       throw new IllegalStateException("staging fixture could not be built", e);
     }
@@ -123,6 +131,10 @@ final class StagingFixture implements AutoCloseable {
 
   StagingFixture setMeta(String key, String value) {
     return exec("update meta set value = ? where key = ?", value, key);
+  }
+
+  StagingFixture deleteMeta(String key) {
+    return exec("delete from meta where key = ?", key);
   }
 
   StagingFixture setUserVersion(int version) {

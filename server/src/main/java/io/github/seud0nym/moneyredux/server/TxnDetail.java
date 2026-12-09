@@ -10,6 +10,9 @@ import java.util.List;
  * @param kind {@code standard}, {@code opening}, {@code valuation} or {@code investment}
  * @param imported whether the transaction came from a Money file; it is editable all the same (a
  *     re-import replaces it with Money's values, schema design D15)
+ * @param version changes whenever the transaction changes, and when the other side of one of its
+ *     transfers is changed through this API; {@code PUT} and {@code DELETE} take the version read
+ *     and refuse a stale one. Only compare it for equality
  * @param splits the lines, in display order
  */
 public record TxnDetail(
@@ -24,4 +27,5 @@ public record TxnDetail(
     String clearedState,
     boolean voided,
     boolean imported,
+    long version,
     List<TxnSplitDetail> splits) {}

@@ -32,8 +32,24 @@ public final class MnyImport {
   private MnyImport() {}
 
   /**
+   * What the user confirms with an import.
+   *
+   * @param ownFile the staging file comes from the book's own Money file. Used only by a re-import
+   *     into a book with no recorded identity (one imported before it existed): the identity is
+   *     then recorded with the re-import ({@link ImportResult#identityAdopted()}). Without it such
+   *     a book is refused ({@code BOOK_IDENTITY_MISSING}); a book that has an identity never takes
+   *     another ({@code DIFFERENT_FILE}).
+   * @param older a re-import of a snapshot saved earlier than the last import's is to go ahead
+   *     (design D15b); without it, it is refused ({@code SOURCE_OLDER})
+   */
+  public record Confirmed(boolean ownFile, boolean older) {
+    /** Nothing confirmed. */
+    public static final Confirmed NONE = new Confirmed(false, false);
+  }
+
+  /**
    * An import without the user's confirmation that the staging file is the book's own: see {@link
-   * #run(Book, Path, Map, boolean, Log)}.
+   * #run(Book, Path, Map, Confirmed, Log)}.
    */
   public static ImportResult run(
       Book book, Path staging, Map<String, Long> accountGroups, Log log) {
@@ -43,23 +59,29 @@ public final class MnyImport {
   /**
    * @param accountGroups account kind to {@code account_group.id}, as {@code Seed.accountGroups}
    *     returned it; an account of a kind not in it gets no group
-   * @param ownFileConfirmed the user confirms that the staging file comes from the book's own Money
-   *     file. Used only by a re-import into a book with no recorded identity (one imported before
-   *     it existed): the identity is then recorded with the re-import ({@link
-   *     ImportResult#identityAdopted()}). Without it such a book is refused ({@code
-   *     BOOK_IDENTITY_MISSING}); a book that has an identity never takes another ({@code
-   *     DIFFERENT_FILE}).
+   * @param ownFileConfirmed see {@link Confirmed#ownFile()}; no older snapshot is confirmed
    * @throws ImportException with a reason; the book is unchanged
    */
   public static ImportResult run(
       Book book, Path staging, Map<String, Long> accountGroups, boolean ownFileConfirmed, Log log) {
+    return run(book, staging, accountGroups, new Confirmed(ownFileConfirmed, false), log);
+  }
+
+  /**
+   * @param accountGroups account kind to {@code account_group.id}, as {@code Seed.accountGroups}
+   *     returned it; an account of a kind not in it gets no group
+   * @param confirmed what the user confirms
+   * @throws ImportException with a reason; the book is unchanged
+   */
+  public static ImportResult run(
+      Book book, Path staging, Map<String, Long> accountGroups, Confirmed confirmed, Log log) {
     long started = System.nanoTime();
     log.event(Code.IMPORT_STARTED).emit();
     ImportResult result;
     try {
       Staged staged = read(staging);
       if (Reimport.applies(book.dsl())) {
-        result = Reimport.run(book, staged, accountGroups, ownFileConfirmed, log);
+        result = Reimport.run(book, staged, accountGroups, confirmed, log);
       } else {
         result =
             book.dsl()
