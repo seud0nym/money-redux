@@ -468,9 +468,9 @@ public final class Schedules {
         method = "card_spending";
       } else if (loanWorked) {
         method = "loan";
-      } else if (est > 0) {
+      } else if (nz(b.cEstInst()) > 0) { // the latest row holds the current setting
         method = "average";
-        estimateCount = (int) est;
+        estimateCount = (int) nz(b.cEstInst());
       } else if (cardPayment && templateCents == 0) {
         method = "card_spending";
       } else {
@@ -526,8 +526,18 @@ public final class Schedules {
         rows.add(r);
       }
     }
-    return fromSegment(null, rows, iinst, null);
+    try {
+      return fromSegment(null, rows, iinst, null, MAX_ADVANCE);
+    } catch (java.time.DateTimeException e) {
+      return null;
+    }
   }
+
+  /**
+   * Most occurrences {@link #occurrenceOn} advances from its segment row: beyond it (a corrupt
+   * TRN.iinst), the date is unknown rather than slow to work out or out of the calendar.
+   */
+  static final long MAX_ADVANCE = 100_000;
 
   /**
    * Segment rule from {@code seg} (null: none yet) or a later row; {@code fallback} stands in for
@@ -538,6 +548,16 @@ public final class Schedules {
       List<BillProfile.Row> rows,
       long iinst,
       ScheduleRules.Frequency fallback) {
+    return fromSegment(seg, rows, iinst, fallback, Long.MAX_VALUE);
+  }
+
+  /** As above; null when more than {@code maxAdvance} occurrences past the segment row. */
+  private static LocalDate fromSegment(
+      BillProfile.Row seg,
+      List<BillProfile.Row> rows,
+      long iinst,
+      ScheduleRules.Frequency fallback,
+      long maxAdvance) {
     for (BillProfile.Row r : rows) {
       if (nz(r.iinst()) <= iinst
           && (seg == null || nz(r.iinst()) >= nz(seg.iinst()))
@@ -552,7 +572,7 @@ public final class Schedules {
     if (f == null) {
       f = fallback;
     }
-    if (f == null) {
+    if (f == null || iinst - nz(seg.iinst()) > maxAdvance) {
       return null;
     }
     return ScheduleRules.advance(
@@ -579,7 +599,7 @@ public final class Schedules {
           before.add(o);
         }
       }
-      LocalDate onRule = fromSegment(null, before, r.iinst(), null);
+      LocalDate onRule = occurrenceOn(before, r.iinst());
       LocalDate own = MoneyValues.usableDate(r.dt());
       tally.add(
           own != null && own.equals(onRule)

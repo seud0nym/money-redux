@@ -209,7 +209,7 @@ head row):
 - A credit card payment bill (template `TRN.fCCPmt` 1) can hold an amount of its own: on the sample four such bills
   (2026-12-09) hold -22.00, -99.00, -55.00 and -2,000.00, and Money's list shows those amounts. Only one whose template
   holds 0.00 takes the planner's spending (975 above). Staged `amount_method`: `card_spending` for that case,
-  `average` for `cEstInst` above 0 (`estimate_count`), `loan` where the loan rules above work out the split, else
+  `average` for the latest row's `cEstInst` above 0 (`estimate_count`), `loan` where the loan rules above work out the split, else
   `fixed`. The sample has one `average`, eight `loan` and six `fixed` bills.
 - Later rows of a schedule on the sample are an estimated bill's: one per entered occurrence (`iinst` 1, 2 and 3),
   each on the date the series gives it, holding the new estimate in its template. So a later row is not always a

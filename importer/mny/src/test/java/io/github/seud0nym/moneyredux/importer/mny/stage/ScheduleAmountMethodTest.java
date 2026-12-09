@@ -203,4 +203,26 @@ class ScheduleAmountMethodTest {
     assertEquals("fixed", s.amountMethod());
     assertNull(s.srcCcPmt());
   }
+
+  @Test
+  void latestRowThatIsNoLongerEstimatedIsFixed() {
+    var s =
+        one(
+            run(
+                List.of(head(3L), row(2, 1, "2026-02-15", -1L, -1L)),
+                List.of(template("-12.00", 7L)),
+                List.of(),
+                Map.of(),
+                Set.of()));
+    assertEquals("fixed", s.amountMethod());
+    assertNull(s.estimateCount());
+    assertEquals(-1L, s.srcEstInst());
+  }
+
+  @Test
+  void occurrenceTooFarFromItsSegmentIsUnknown() {
+    var rows = List.of(head(-1L));
+    assertNull(Schedules.occurrenceOn(rows, Schedules.MAX_ADVANCE + 1));
+    assertNull(Schedules.occurrenceOn(rows, Long.MAX_VALUE));
+  }
 }
