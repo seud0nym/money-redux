@@ -1791,6 +1791,24 @@ class TransactionsApiTest {
   }
 
   @Test
+  void removingALineThatLeavesTheHeaderAsItWasStillStampsTheHeader() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    JsonNode created = create(a, body("2024-03-01", -100, line(-100), line(0)));
+    String t = created.get("uid").asText();
+    String l0 = created.get("splits").get(0).get("uid").asText();
+    ageAll();
+    long before = currentVersion(t);
+
+    JsonNode removed = update(t, body("2024-03-01", -100, line(-100).put("uid", l0)));
+
+    assertEquals(1, removed.get("splits").size());
+    assertNotEquals(before, removed.get("version").asLong());
+    // No row is left to carry the edit, so the header does: a re-import that drops the
+    // transaction counts it as a replaced app edit (issue #147).
+    assertTrue(num("select updated_at_ms from txn where uid = ?", t) > 1000);
+  }
+
+  @Test
   void anUpdateOfOnlyTheRevisionStampsNothingAndAnUpdateOfDataMovesBoth() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
     String t = txn(a, "2024-03-01", "standard", -100);

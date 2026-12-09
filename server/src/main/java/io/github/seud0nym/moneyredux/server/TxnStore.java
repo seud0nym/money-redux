@@ -305,7 +305,8 @@ final class TxnStore {
     }
 
     header(t, in, payeeId);
-    if (t.touched()) {
+    boolean headerChanged = t.touched();
+    if (headerChanged) {
       t.update();
     }
     List<Long> removed = new ArrayList<>();
@@ -316,6 +317,12 @@ final class TxnStore {
     }
     if (!removed.isEmpty()) {
       dsl.deleteFrom(TXN_SPLIT).where(TXN_SPLIT.ID.in(removed)).execute();
+      if (!headerChanged) {
+        // A removed line leaves no row to carry the edit, so the header carries it: a re-import
+        // that drops this transaction then counts the edit as replaced (issue #147). Setting a
+        // column to its own value stamps the row and moves its version (txn_updated).
+        dsl.update(TXN).set(TXN.ACCOUNT_ID, TXN.ACCOUNT_ID).where(TXN.ID.eq(t.getId())).execute();
+      }
     }
     if (!otherTxnsToDelete.isEmpty()) {
       // The pointers from kept lines are cleared below; the key is checked at commit.
