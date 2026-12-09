@@ -142,7 +142,7 @@
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>exec-maven-plugin</artifactId>
-        <version>3.5.0</version>
+        <version>3.8.0</version>
         <configuration>
           <skip>${web.skip}</skip>
           <workingDirectory>${web.dir}</workingDirectory>
@@ -266,7 +266,7 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-antrun-plugin</artifactId>
-        <version>3.1.0</version>
+        <version>3.2.0</version>
         <executions>
           <!-- Never serve a stale web UI: the copy from web/dist (process-classes) starts from an empty folder. -->
           <execution>
