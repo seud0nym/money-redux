@@ -101,7 +101,9 @@ class RawArchiveTest {
     Path db = out.resolve("raw.sqlite");
     assertTrue(Files.isRegularFile(db));
     assertFalse(Files.exists(out.resolve("raw.sqlite.tmp")));
-    assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(db)));
+    if (Posix.supported(db)) {
+      assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(db)));
+    }
 
     try (Connection c = open(db)) {
       assertEquals(SyntheticMoney.TABLES, count(c, "SELECT COUNT(*) FROM _raw_table"));

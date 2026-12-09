@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import java.io.ByteArrayOutputStream;
@@ -114,6 +115,10 @@ class BookTest {
 
   @Test
   void pathsWithAQuestionMarkAreRefused() {
+    // Windows cannot form such a path at all (a question mark is illegal in a file name there), so
+    // Book can never be handed one.
+    assumeFalse(
+        System.getProperty("os.name").startsWith("Windows"), "a ? cannot be in a Windows path");
     Path odd = file.resolveSibling("odd?mode=ro.db");
     assertEquals(
         BookException.Reason.INVALID_PATH,

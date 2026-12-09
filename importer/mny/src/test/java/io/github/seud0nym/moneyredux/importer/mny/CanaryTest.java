@@ -50,7 +50,19 @@ class CanaryTest {
     return new Path[] {Files.createDirectories(base.resolve("out")), base.resolve("logs")};
   }
 
-  static void assertNoCanary(String text) {
+  /**
+   * The log with its timestamps and durations blanked. A duration is not data, but its digits can
+   * coincide with a canary's (a slow run lasting {@code ms=1987} ms matched the canary digits
+   * "1987"), so leak checks must not search them.
+   */
+  static String withoutTimings(String log) {
+    // Only real log fields: ts= opens a log line, and ms= is a whole space-separated field, so
+    // path text such as ".../ts=work/..." (where a leak would show) is left alone.
+    return log.replaceAll("(?m)^ts=\\S+", "ts=").replaceAll("(?<=\\s)ms=\\d+(?=\\s|$)", "ms=");
+  }
+
+  static void assertNoCanary(String rawText) {
+    String text = withoutTimings(rawText);
     for (String c : SyntheticMoney.CANARIES) {
       assertFalse(text.contains(c), "leaked canary fragment " + c + ":\n" + text);
     }
@@ -606,12 +618,11 @@ class CanaryTest {
 
   /**
    * The importer refuses a private directory that anyone but the owner can access, so tests create
-   * it 0700.
+   * it owner-only (0700, or an owner-only ACL on Windows).
    */
   static Path ownerOnlyDir(Path dir) throws java.io.IOException {
     Path created = Files.createDirectories(dir);
-    Files.setPosixFilePermissions(
-        created, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+    io.github.seud0nym.moneyredux.common.fs.OwnerOnly.restrict(created);
     return created;
   }
 }

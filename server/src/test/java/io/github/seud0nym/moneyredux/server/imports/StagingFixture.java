@@ -51,6 +51,11 @@ final class StagingFixture implements AutoCloseable {
       // broken on purpose. Off explicitly: sqlite-jdbc-crypt turns foreign keys on by default.
       try (var st = conn.createStatement()) {
         st.execute("pragma foreign_keys = off");
+        // A throwaway file built one autocommit statement at a time. Without these, every
+        // statement is a durable commit, which dominated the Windows CI run (disk flushes).
+        // Neither setting is stored in the file, so the importer opens it as usual.
+        st.execute("pragma journal_mode = off");
+        st.execute("pragma synchronous = off");
       }
       for (String script : SCRIPTS) {
         apply(script);

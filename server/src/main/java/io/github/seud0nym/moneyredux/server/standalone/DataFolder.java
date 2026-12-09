@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server.standalone;
 
+import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.server.ConfigException;
 import io.github.seud0nym.moneyredux.server.ConfigKey;
 import java.io.IOException;

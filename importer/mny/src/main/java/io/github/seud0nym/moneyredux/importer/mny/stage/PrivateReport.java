@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.importer.mny.stage;
 
+import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.importer.mny.Reason;
 import io.github.seud0nym.moneyredux.importer.mny.Step;
 import io.github.seud0nym.moneyredux.importer.mny.StepFailure;
@@ -10,7 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
@@ -601,10 +601,11 @@ final class PrivateReport {
   }
 
   /**
-   * Creates the private directory (0700) or, if it exists, refuses one that is not a real
-   * directory, is writable by group or others, or is owned by another user: such a directory would
-   * let another local user swap the report's temporary file. A no-op check on file systems without
-   * POSIX permissions.
+   * Creates the private directory (owner-only) or, if it exists, refuses one that is not a real
+   * directory, is accessible to others, or is owned by another user: such a directory would let
+   * another local user swap the report's temporary file. On Windows, owner-only means an ACL with
+   * no allow entry for anyone but the owner, so an existing folder made with Explorer (which also
+   * lists SYSTEM and Administrators) is refused: let the importer create it.
    */
   public static void createPrivateDir(Path dir) throws IOException {
     if (Files.exists(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
@@ -612,57 +613,26 @@ final class PrivateReport {
       return;
     }
     try {
-      Files.createDirectories(
-          dir, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-    } catch (UnsupportedOperationException notPosix) {
-      Files.createDirectories(dir);
+      OwnerOnly.createDirectories(dir);
+    } catch (java.nio.file.FileAlreadyExistsException raced) {
+      // Made by someone else since the check: validate it, never change it.
+      checkPrivateDir(dir);
     }
   }
 
   static void checkPrivateDir(Path dir) throws IOException {
-    if (!Files.isDirectory(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-      throw StepFailure.of(Step.REPORT, Reason.PRIVATE_DIR_PERMISSIONS);
-    }
-    java.util.Set<java.nio.file.attribute.PosixFilePermission> perms;
-    try {
-      perms = Files.getPosixFilePermissions(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS);
-    } catch (UnsupportedOperationException notPosix) {
-      return;
-    }
-    // Owner-only (0700): any group or other access, read or traversal included, would let other
-    // local
-    // users read the private inputs (such as money-balances.csv) and the report.
-    boolean shared =
-        perms.stream()
-            .anyMatch(p -> p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_"));
-    java.nio.file.attribute.UserPrincipal owner =
-        Files.getOwner(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS);
-    java.nio.file.attribute.UserPrincipal me =
-        dir.getFileSystem()
-            .getUserPrincipalLookupService()
-            .lookupPrincipalByName(System.getProperty("user.name"));
-    if (shared || !owner.equals(me)) {
+    // Any group or other access, read or traversal included, would let other local users read the
+    // private inputs (such as money-balances.csv) and the report.
+    if (!OwnerOnly.isPrivateDirectory(dir)) {
       throw StepFailure.of(Step.REPORT, Reason.PRIVATE_DIR_PERMISSIONS);
     }
   }
 
   /**
-   * Creates {@code p} (0600) and opens it in one call; fails if anything, a symlink included, is
-   * already there.
+   * Creates {@code p} (owner-only) and opens it in one call; fails if anything, a symlink included,
+   * is already there.
    */
   private static java.nio.channels.WritableByteChannel openPrivateFile(Path p) throws IOException {
-    java.util.Set<java.nio.file.OpenOption> opts =
-        java.util.Set.of(
-            java.nio.file.StandardOpenOption.CREATE_NEW,
-            java.nio.file.StandardOpenOption.WRITE,
-            java.nio.file.LinkOption.NOFOLLOW_LINKS);
-    try {
-      return Files.newByteChannel(
-          p,
-          opts,
-          PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-    } catch (UnsupportedOperationException notPosix) {
-      return Files.newByteChannel(p, opts);
-    }
+    return OwnerOnly.createAndOpen(p);
   }
 }

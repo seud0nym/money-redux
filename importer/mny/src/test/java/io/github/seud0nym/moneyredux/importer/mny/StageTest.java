@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.importer.mny.fixtures.SyntheticMoney;
@@ -133,14 +134,17 @@ class StageTest {
     assertTrue(good.console().contains("event=report.written"));
     assertTrue(good.console().contains("published=true"));
     Path staging = goodOut.resolve("staging.sqlite");
-    assertEquals(
-        "rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(staging)));
     assertFalse(Files.exists(goodOut.resolve("staging.sqlite.tmp")));
-    Path report = goodOut.resolve("private").resolve("report.txt");
-    assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(report)));
-    assertEquals(
-        "rwx------",
-        PosixFilePermissions.toString(Files.getPosixFilePermissions(goodOut.resolve("private"))));
+    if (Posix.supported(staging)) {
+      assertEquals(
+          "rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(staging)));
+      Path report = goodOut.resolve("private").resolve("report.txt");
+      assertEquals(
+          "rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(report)));
+      assertEquals(
+          "rwx------",
+          PosixFilePermissions.toString(Files.getPosixFilePermissions(goodOut.resolve("private"))));
+    }
   }
 
   @Test
@@ -497,6 +501,7 @@ class StageTest {
   void sharedPrivateDirectoryStopsTheRunBeforeAnyWork() throws Exception {
     Path out = Files.createDirectories(tmp.resolve("shared-private"));
     Path priv = Files.createDirectories(out.resolve("private"));
+    assumeTrue(Posix.supported(priv), "needs POSIX permissions");
     Files.setPosixFilePermissions(priv, PosixFilePermissions.fromString("rwxrwxrwx"));
     TestRun.Result r = stage(out, goodOut.resolve("raw.sqlite"));
     assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
@@ -509,6 +514,7 @@ class StageTest {
   void readablePrivateDirectoryStopsTheRunBeforeAnyWork() throws Exception {
     Path out = Files.createDirectories(tmp.resolve("readable-private"));
     Path priv = Files.createDirectories(out.resolve("private"));
+    assumeTrue(Posix.supported(priv), "needs POSIX permissions");
     Files.setPosixFilePermissions(priv, PosixFilePermissions.fromString("rwxr-xr-x"));
     TestRun.Result r = stage(out, goodOut.resolve("raw.sqlite"));
     assertEquals(Main.EXIT_FAILURE, r.exit(), r.console());
@@ -520,6 +526,7 @@ class StageTest {
   @Test
   void reportIsOwnerOnlyInAnOwnerOnlyDirectory() throws Exception {
     Path report = goodOut.resolve("private").resolve("report.txt");
+    assumeTrue(Posix.supported(report), "needs POSIX permissions");
     assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(report)));
     assertEquals(
         "rwx------",

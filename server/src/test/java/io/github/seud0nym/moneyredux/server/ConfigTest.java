@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -185,6 +186,10 @@ class ConfigTest {
 
   @Test
   void directoryNamesKeepTheirSpaces() throws Exception {
+    // Windows rejects a name that ends in a space, so the path cannot be formed there.
+    assumeFalse(
+        System.getProperty("os.name").startsWith("Windows"),
+        "a trailing space is illegal on Windows");
     Config c = load(new String[] {"--data-dir=/srv/canary ", "--log-dir= /srv/logs"}, Map.of());
     assertEquals(Path.of("/srv/canary "), c.dataDir());
     assertEquals(Path.of(" /srv/logs"), c.logDir());

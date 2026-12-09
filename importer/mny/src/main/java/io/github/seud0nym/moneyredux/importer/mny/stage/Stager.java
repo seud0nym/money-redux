@@ -7,6 +7,7 @@ import static io.github.seud0nym.moneyredux.importer.mny.stage.RawReader.Want.IN
 import static io.github.seud0nym.moneyredux.importer.mny.stage.RawReader.Want.REAL;
 import static io.github.seud0nym.moneyredux.importer.mny.stage.RawReader.Want.TEXT;
 
+import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.importer.mny.Reason;
@@ -22,7 +23,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -2545,11 +2545,6 @@ public final class Stager {
   }
 
   private static void createPrivateFile(Path p) throws IOException {
-    try {
-      Files.createFile(
-          p, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-    } catch (UnsupportedOperationException notPosix) {
-      Files.createFile(p);
-    }
+    OwnerOnly.createFile(p);
   }
 }
