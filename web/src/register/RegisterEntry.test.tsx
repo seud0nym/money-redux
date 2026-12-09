@@ -1081,19 +1081,61 @@ describe('concurrency: the version of a transaction', () => {
 
   it('a stale delete from the open editor re-reads the transaction on Reload too', async () => {
     const user = userEvent.setup()
-    handler = (c) => (c.method === 'DELETE' ? staleError : undefined)
+    let version = 4242
+    let memo = 'Canary memo'
+    let deletes = 0
+    handler = (c) => {
+      if (c.method === 'GET' && c.path === '/api/transactions/{uid}')
+        return { data: detail({ version, memo }) }
+      if (c.method === 'DELETE' && deletes++ === 0) return staleError
+      return undefined
+    }
     renderPage()
     const { form } = await openEditor(user)
     await user.click(within(form).getByRole('button', { name: 'Delete' }))
     const dialog = await screen.findByRole('dialog', { name: 'Delete transaction' })
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
     await within(dialog).findByText(STALE_TEXT)
-    const reads = sent('GET', '/api/transactions/{uid}').length
+    version = 4300
+    memo = 'Canary memo changed elsewhere'
     await user.click(within(dialog).getByRole('button', { name: 'Reload' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The editor shows the transaction as read again, never the cached read.
+    const fresh = await entryForm('Edit transaction')
     await waitFor(() =>
-      expect(sent('GET', '/api/transactions/{uid}').length).toBeGreaterThan(reads),
+      expect(within(fresh).getByLabelText('Memo', { selector: 'input' })).toHaveValue(
+        'Canary memo changed elsewhere',
+      ),
     )
+    await user.click(within(fresh).getByRole('button', { name: 'Delete' }))
+    const again = await screen.findByRole('dialog', { name: 'Delete transaction' })
+    await user.click(within(again).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(sent('DELETE', '/api/transactions/{uid}')).toHaveLength(2))
+    expect(sent('DELETE', '/api/transactions/{uid}')[1].init.params).toEqual({
+      path: { uid: 't-1' },
+      query: { version: 4300 },
+    })
+  })
+
+  it('a stale delete from the grid leaves the open editor and its typing alone', async () => {
+    const user = userEvent.setup()
+    handler = (c) => (c.method === 'DELETE' ? staleError : undefined)
+    renderPage()
+    const { grid, form } = await openEditor(user)
+    const memo = within(form).getByLabelText('Memo', { selector: 'input' })
+    await user.type(memo, ' typed')
+    grid.focus()
+    await user.keyboard('{Delete}')
+    const dialog = await screen.findByRole('dialog', { name: 'Delete transaction' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await within(dialog).findByText(STALE_TEXT)
+    await user.click(within(dialog).getByRole('button', { name: 'Reload' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(
+      within(await entryForm('Edit transaction')).getByLabelText('Memo', { selector: 'input' }),
+    ).toHaveValue('Canary memo typed')
   })
 })

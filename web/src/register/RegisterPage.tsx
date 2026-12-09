@@ -43,7 +43,8 @@ function AccountRegister({ uid }: { uid: string }) {
 
   const accounts = useAccounts()
   const [editing, setEditing] = useState<RegisterRow>()
-  const [deleting, setDeleting] = useState<Deletion>()
+  // The transaction to delete, and whether the editor asked (else the grid did).
+  const [deleting, setDeleting] = useState<Deletion & { fromEditor: boolean }>()
   // Counts the editor's reloads after a stale delete, so it reads the transaction afresh.
   const [reloads, setReloads] = useState(0)
   // A new entry starts on the date of the last one saved, for runs of entries from one statement.
@@ -87,29 +88,38 @@ function AccountRegister({ uid }: { uid: string }) {
 
   function confirmDelete() {
     if (!deleting) return
-    remove.mutate(deleting, {
-      onSuccess: () => {
-        if (editing?.uid === deleting.uid) endEdit()
-        setDeleting(undefined)
-        gridRef.current?.focus()
+    remove.mutate(
+      { uid: deleting.uid, version: deleting.version },
+      {
+        onSuccess: () => {
+          if (editing?.uid === deleting.uid) endEdit()
+          setDeleting(undefined)
+          gridRef.current?.focus()
+        },
       },
-    })
+    )
   }
 
   /** Asks to delete a transaction at the version read: the register row's, or the editor's. */
-  function askDelete(uid: string | undefined, version: number) {
+  function askDelete(uid: string | undefined, version: number, fromEditor: boolean) {
     if (!uid) return
     remove.reset()
-    setDeleting({ uid, version })
+    setDeleting({ uid, version, fromEditor })
   }
 
   /**
    * After a delete refused because the transaction changed elsewhere: reads the register again,
-   * and the transaction too if it is open in the editor, so the change can be seen.
+   * and, when the editor asked, the transaction too, so the change can be seen. The editor then
+   * starts afresh from the new read. A delete asked from the grid leaves an open editor's typing
+   * alone: its own save is refused if it is stale, and offers its own reload.
    */
   function reloadStale() {
-    refresh()
-    if (editing?.uid && editing.uid === deleting?.uid) setReloads((n) => n + 1)
+    if (deleting?.fromEditor) {
+      refresh(deleting.uid)
+      setReloads((n) => n + 1)
+    } else {
+      refresh()
+    }
     setDeleting(undefined)
     gridRef.current?.focus()
   }
@@ -231,7 +241,7 @@ function AccountRegister({ uid }: { uid: string }) {
             loadPrevious={loadPrevious}
             loadNext={loadNext}
             onEdit={setEditing}
-            onDelete={(row) => askDelete(row.uid, row.version)}
+            onDelete={(row) => askDelete(row.uid, row.version, false)}
             gridRef={gridRef}
           />
           {empty && (
@@ -260,7 +270,7 @@ function AccountRegister({ uid }: { uid: string }) {
             autoFocus
             onSaved={endEdit}
             onCancel={endEdit}
-            onDelete={(version) => askDelete(editing.uid, version)}
+            onDelete={(version) => askDelete(editing.uid, version, true)}
           />
         ) : (
           <EntryForm

@@ -94,10 +94,16 @@ function refresh(client: QueryClient) {
   void client.invalidateQueries({ queryKey: ['account'] })
 }
 
-/** Reads every register and balance afresh, as after a write. */
-export function useRefresh(): () => void {
+/**
+ * Reads every register and balance afresh, as after a write. Given a transaction, also forgets its
+ * cached read, so an editor opened on it next waits for a fresh one.
+ */
+export function useRefresh(): (txnUid?: string) => void {
   const client = useQueryClient()
-  return () => refresh(client)
+  return (txnUid) => {
+    if (txnUid) client.removeQueries({ queryKey: ['transaction', txnUid] })
+    refresh(client)
+  }
 }
 
 /** Whether a write was refused because the transaction changed after it was read. */

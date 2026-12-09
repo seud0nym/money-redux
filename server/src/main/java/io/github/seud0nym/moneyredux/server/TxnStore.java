@@ -248,6 +248,7 @@ final class TxnStore {
    * the class comment for transfers and versions.
    */
   TxnDetail update(String uid, long version, TxnInput in) {
+    lockForWrite();
     TxnRecord t = txn(uid);
     requireVersion(t, version);
     TxnDetail before = detail(t.getId());
@@ -372,6 +373,7 @@ final class TxnStore {
    * version given.
    */
   void delete(String uid, long version) {
+    lockForWrite();
     TxnRecord t = txn(uid);
     requireVersion(t, version);
     List<TxnSplitRecord> lines = linesOf(t);
@@ -580,6 +582,17 @@ final class TxnStore {
     TxnRecord txn = dsl.fetchSingle(TXN, TXN.ID.eq(split.getTxnId()));
     return new OtherSide(
         split, txn, dsl.fetchCount(TXN_SPLIT, TXN_SPLIT.TXN_ID.eq(txn.getId())) == 1);
+  }
+
+  /**
+   * Takes the database's write lock before the version is read, as {@code InvestmentsHandler}
+   * does: of two writes that read the same version, the second then waits for the first and reads
+   * its version, so it is refused as stale. Without the lock, its snapshot would go stale and its
+   * write fail as an internal error. SQLite starts the write transaction with this statement,
+   * though it changes no row.
+   */
+  private void lockForWrite() {
+    dsl.update(TXN).set(TXN.ACCOUNT_ID, TXN.ACCOUNT_ID).where(DSL.falseCondition()).execute();
   }
 
   /** Refuses the request when the transaction is no longer at the version its editor read. */
