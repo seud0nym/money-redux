@@ -39,6 +39,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -1199,5 +1200,132 @@ class ReimportTest {
     assertStops(
         ImportException.Reason.CHECK_FAILED,
         money().exec("update txn_split set amount_cents = -1 where txn_id = 1001"));
+  }
+
+  // ---- snapshot order (issue #110, docs/schema-design.md D15b) ----
+
+  private static final Instant SAVED = Instant.parse(StagingFixture.SAVED_AT);
+  private static final Instant EXTRACTED = Instant.parse(StagingFixture.EXTRACTED_AT);
+
+  /** A Money file saved {@code seconds} after the fixture's default save, extracted well after. */
+  private StagingFixture savedAt(long seconds) {
+    return money()
+        .setMeta("source_mtime", SAVED.plusSeconds(seconds).toString())
+        .setMeta("extracted_at", EXTRACTED.plusSeconds(3600).toString());
+  }
+
+  private Long lastSavedMs() {
+    return bk.dsl()
+        .select(IMPORT_RUN.SOURCE_SAVED_AT_MS)
+        .from(IMPORT_RUN)
+        .orderBy(IMPORT_RUN.ID.desc())
+        .limit(1)
+        .fetchOne(IMPORT_RUN.SOURCE_SAVED_AT_MS);
+  }
+
+  private int doneRuns() {
+    return bk.dsl().fetchCount(IMPORT_RUN, IMPORT_RUN.STATUS.eq("done"));
+  }
+
+  private void assertOlderRefused(StagingFixture fx) {
+    Map<String, List<Map<String, Object>>> before = snapshot();
+    int runs = doneRuns();
+    Path staging = fx.path();
+    ImportException e =
+        assertThrows(
+            ImportException.class,
+            () -> MnyImport.run(bk.book, staging, bk.groups, MnyImport.Confirmed.NONE, bk.log));
+    assertEquals(ImportException.Reason.SOURCE_OLDER, e.reason());
+    assertEquals(before, snapshot(), "the book is unchanged");
+    assertEquals(runs, doneRuns(), "no new done run");
+  }
+
+  @Test
+  void theFirstImportRecordsTheSavedAndExtractedTimesOnTheRun() {
+    run(money());
+    var r = bk.dsl().selectFrom(IMPORT_RUN).orderBy(IMPORT_RUN.ID.desc()).limit(1).fetchOne();
+    assertEquals(SAVED.toEpochMilli(), r.getSourceSavedAtMs());
+    assertEquals(EXTRACTED.toEpochMilli(), r.getSourceExtractedAtMs());
+  }
+
+  @Test
+  void aReimportOfANewerSaveIsAcceptedAndRecordsItsTimes() {
+    run(money());
+    run(savedAt(60));
+    var r = bk.dsl().selectFrom(IMPORT_RUN).orderBy(IMPORT_RUN.ID.desc()).limit(1).fetchOne();
+    assertEquals(SAVED.plusSeconds(60).toEpochMilli(), r.getSourceSavedAtMs());
+    assertEquals(EXTRACTED.plusSeconds(3600).toEpochMilli(), r.getSourceExtractedAtMs());
+  }
+
+  @Test
+  void aReimportOfTheSameSaveTimeIsAccepted() {
+    run(money());
+    assertTrue(run(money()).reimport());
+    assertEquals(2, doneRuns());
+  }
+
+  @Test
+  void aReimportOfAnOlderSaveIsRefusedAndChangesNothing() {
+    run(money());
+    assertOlderRefused(savedAt(-1));
+  }
+
+  @Test
+  void aConfirmedOlderReimportIsAcceptedAndLaterReimportsAreComparedWithIt() {
+    run(money());
+    ImportResult r =
+        MnyImport.run(
+            bk.book,
+            savedAt(-3600).path(),
+            bk.groups,
+            new MnyImport.Confirmed(false, true),
+            bk.log);
+    assertTrue(r.reimport());
+    assertEquals(SAVED.minusSeconds(3600).toEpochMilli(), lastSavedMs(), "records its own time");
+
+    // Between the confirmed older save and the first one: newer than the last run, so accepted.
+    run(savedAt(-1800));
+    assertEquals(SAVED.minusSeconds(1800).toEpochMilli(), lastSavedMs());
+    // Older than the last run again: refused.
+    assertOlderRefused(savedAt(-3600));
+  }
+
+  @Test
+  void aLastRunWithNoSavedTimeIsNotCompared() {
+    run(money());
+    bk.dsl().update(IMPORT_RUN).setNull(IMPORT_RUN.SOURCE_SAVED_AT_MS).execute();
+    run(savedAt(-3600));
+    assertEquals(SAVED.minusSeconds(3600).toEpochMilli(), lastSavedMs());
+  }
+
+  @Test
+  void aSavedTimeLaterThanTheExtractionTimeIsRefusedOnTheFirstImport() {
+    assertStops(
+        ImportException.Reason.SOURCE_TIME_FUTURE,
+        money().setMeta("extracted_at", SAVED.minusSeconds(1).toString()));
+  }
+
+  @Test
+  void aSavedTimeLaterThanTheExtractionTimeIsRefusedOnAReimportEvenIfConfirmed() {
+    run(money());
+    Path staging = money().setMeta("source_mtime", EXTRACTED.plusSeconds(1).toString()).path();
+    ImportException e =
+        assertThrows(
+            ImportException.class,
+            () ->
+                MnyImport.run(
+                    bk.book, staging, bk.groups, new MnyImport.Confirmed(true, true), bk.log));
+    assertEquals(ImportException.Reason.SOURCE_TIME_FUTURE, e.reason());
+    assertEquals(1, doneRuns());
+  }
+
+  @Test
+  void aStagingFileWithoutASavedTimeIsRefusedOnTheFirstImport() {
+    assertStops(ImportException.Reason.SOURCE_TIME_MISSING, money().deleteMeta("source_mtime"));
+  }
+
+  @Test
+  void aStagingFileWithoutAnExtractionTimeIsRefusedOnTheFirstImport() {
+    assertStops(ImportException.Reason.SOURCE_TIME_MISSING, money().deleteMeta("extracted_at"));
   }
 }

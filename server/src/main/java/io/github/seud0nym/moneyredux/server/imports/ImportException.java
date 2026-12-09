@@ -30,6 +30,18 @@ public final class ImportException extends RuntimeException implements FailureWr
     /** A re-import from another Money file than the one the book was imported from. */
     DIFFERENT_FILE,
     /**
+     * The staging file does not say when its Money file was saved or when it was extracted ({@code
+     * meta.source_mtime}, {@code meta.extracted_at}), or not as a time that can be read.
+     */
+    SOURCE_TIME_MISSING,
+    /** The Money file was saved later than it was extracted: a clock was ahead (design D15b). */
+    SOURCE_TIME_FUTURE,
+    /**
+     * A re-import of a snapshot saved earlier than the last Money import's, which the user has not
+     * confirmed (design D15b).
+     */
+    SOURCE_OLDER,
+    /**
      * A re-import would delete a row gone from Money that rows made in the app still use, and the
      * row cannot be hidden instead (only payees, categories, securities and classification values
      * can).

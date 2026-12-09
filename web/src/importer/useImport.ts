@@ -35,16 +35,20 @@ export interface ImportRequest {
   file: File
   password: string
   confirmOwnFile: boolean
+  confirmOlder: boolean
 }
 
 /** Uploads the Money file. Resolves with the first status (running); later ones arrive as messages. */
 export function useStartImport() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async ({ file, password, confirmOwnFile }: ImportRequest) => {
+    mutationFn: async ({ file, password, confirmOwnFile, confirmOlder }: ImportRequest) => {
       const form = new FormData()
+      // When Money saved the file: the server's copy would otherwise carry the upload's time.
+      form.append('lastModified', String(file.lastModified))
       if (password) form.append('password', password)
       if (confirmOwnFile) form.append('confirmOwnFile', 'true')
+      if (confirmOlder) form.append('confirmOlder', 'true')
       // The file goes last: the server reads the other parts first.
       form.append('file', file)
       const response = await fetch('/api/import', {
