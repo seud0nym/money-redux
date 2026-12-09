@@ -92,15 +92,7 @@ jobs:
           tags: money-redux:ci
 
       - name: Smoke test the image
-        run: |
-          docker run -d --name smoke -p 8080:8080 money-redux:ci
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8080/api/health | grep -q '"status":"ok"'; then echo "healthy"; exit 0; fi
-            sleep 2
-          done
-          echo "image did not become healthy"
-          docker logs smoke | tail -n 20
-          exit 1
+        run: bash .github/scripts/smoke-image.sh money-redux:ci
 
   # Design question 18: the same server build and tests on the encryption-capable driver. Allowed to fail for
   # now (the job shows red in the checks list but does not block a merge); it is how we learn early if it breaks.
