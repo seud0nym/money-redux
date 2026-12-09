@@ -11,9 +11,11 @@ import java.util.Map;
  */
 public final class ApiException extends RuntimeException {
 
+  private static final long serialVersionUID = 1L;
+
   private final int status;
   private final ErrorCode code;
-  private final Map<String, String> params;
+  private final transient Map<String, String> params;
 
   public ApiException(int status, ErrorCode code, Map<String, String> params) {
     super(null, null, false, false);

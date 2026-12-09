@@ -8,6 +8,8 @@ import io.github.seud0nym.moneyredux.common.log.FailureWrapper;
  */
 public final class ImportException extends RuntimeException implements FailureWrapper {
 
+  private static final long serialVersionUID = 1L;
+
   public enum Reason {
     /** The staging file does not exist. */
     STAGING_NOT_FOUND,

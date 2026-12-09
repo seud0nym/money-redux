@@ -42,6 +42,8 @@
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
     <!-- Dependency versions, shared by every module. -->
+    <jakarta-xml-bind.version>4.0.2</jakarta-xml-bind.version>
+    <jackson.version>2.21.0</jackson.version>
     <jackcess.version>5.0.4</jackcess.version>
     <jackcess-encrypt.version>5.0.2</jackcess-encrypt.version>
     <javalin.version>7.3.0</javalin.version>
@@ -61,6 +63,16 @@
 
   <dependencyManagement>
     <dependencies>
+      <dependency>
+        <groupId>jakarta.xml.bind</groupId>
+        <artifactId>jakarta.xml.bind-api</artifactId>
+        <version>${jakarta-xml-bind.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.fasterxml.jackson.core</groupId>
+        <artifactId>jackson-databind</artifactId>
+        <version>${jackson.version}</version>
+      </dependency>
       <dependency>
         <groupId>com.healthmarketscience.jackcess</groupId>
         <artifactId>jackcess</artifactId>
@@ -138,9 +150,16 @@
           <artifactId>maven-surefire-plugin</artifactId>
           <version>3.5.2</version>
           <configuration>
+            <!-- sqlite-jdbc loads its native library; JDK 24+ warns about that unless it is allowed. -->
+            <argLine>--enable-native-access=ALL-UNNAMED</argLine>
             <!-- Keep test output quiet and free of anything a test might print. -->
             <redirectTestOutputToFile>true</redirectTestOutputToFile>
           </configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-resources-plugin</artifactId>
+          <version>3.3.1</version>
         </plugin>
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>

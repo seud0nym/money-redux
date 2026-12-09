@@ -8,6 +8,8 @@ import io.github.seud0nym.moneyredux.common.log.FailureWrapper;
  */
 public final class StandaloneException extends RuntimeException implements FailureWrapper {
 
+  private static final long serialVersionUID = 1L;
+
   public enum Reason {
     /** The lock file could not be created, locked or written. */
     LOCK_FAILED,

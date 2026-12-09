@@ -1,0 +1,46 @@
+# Keeps dependencies current. Updates arrive as small PRs that CI builds and tests; review them like any other.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      # Related artifacts move together or not at all.
+      jooq:
+        patterns: ['org.jooq*']
+      flyway:
+        patterns: ['org.flywaydb*']
+      javalin:
+        patterns: ['io.javalin*']
+      jackson:
+        patterns: ['com.fasterxml.jackson*', 'tools.jackson*']
+      junit:
+        patterns: ['org.junit*']
+      maven-plugins:
+        patterns: ['org.apache.maven.plugins*', 'org.codehaus.mojo*', 'com.diffplug.spotless*']
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      mantine:
+        patterns: ['@mantine/*']
+      react:
+        patterns: ['react', 'react-dom', '@types/react', '@types/react-dom']
+      dev-tooling:
+        dependency-type: development
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

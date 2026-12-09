@@ -6,6 +6,8 @@ package io.github.seud0nym.moneyredux.server.imports;
  */
 public final class ExtractFailed extends RuntimeException {
 
+  private static final long serialVersionUID = 1L;
+
   public enum Kind {
     /** The importer failed or was refused. */
     FAILED,

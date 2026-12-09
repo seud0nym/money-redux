@@ -24,7 +24,7 @@ jobs:
           if [ -n "$stray" ]; then echo "Money files outside the synthetic folder:"; echo "$stray"; exit 1; fi
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'

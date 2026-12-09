@@ -288,7 +288,7 @@ final class TxnStore {
     }
 
     header(t, in, payeeId);
-    if (t.changed()) {
+    if (t.touched()) {
       t.update();
     }
     List<Long> removed = new ArrayList<>();
@@ -331,7 +331,7 @@ final class TxnStore {
         if (o == null) {
           put(s, TXN_SPLIT.TRANSFER_SPLIT_ID, null);
         }
-        if (s.changed()) {
+        if (s.touched()) {
           s.update();
         }
       }
@@ -526,7 +526,7 @@ final class TxnStore {
   /** Brings a staying other side in line with this side. */
   private void follow(TxnRecord t, OtherSide o, Line line, String oldDate) {
     put(o.split(), TXN_SPLIT.AMOUNT_CENTS, line.transferAmount());
-    if (o.split().changed()) {
+    if (o.split().touched()) {
       o.split().update();
     }
     long total = 0;
@@ -545,7 +545,7 @@ final class TxnStore {
         put(ot, TXN.POSTED_ON, t.getPostedOn());
       }
     }
-    if (ot.changed()) {
+    if (ot.touched()) {
       ot.update();
     }
   }
