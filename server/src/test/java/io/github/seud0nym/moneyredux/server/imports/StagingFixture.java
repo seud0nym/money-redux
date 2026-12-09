@@ -28,7 +28,8 @@ final class StagingFixture implements AutoCloseable {
           "0005_budgets.sql",
           "0006_institutions.sql",
           "0007_payees_classifications.sql",
-          "0008_source_identity.sql");
+          "0008_source_identity.sql",
+          "0009_bill_links.sql");
 
   /** The fixture's {@code meta.source_identity}: one synthetic Money file. */
   static final String IDENTITY = "0123456789abcdef".repeat(4);
@@ -48,7 +49,7 @@ final class StagingFixture implements AutoCloseable {
       for (String script : SCRIPTS) {
         apply(script);
       }
-      exec("insert into meta (key, value) values ('schema_version', '8')");
+      exec("insert into meta (key, value) values ('schema_version', '9')");
       exec("insert into meta (key, value) values ('source_identity', '" + IDENTITY + "')");
       exec("insert into meta (key, value) values ('extractor_version', 'test')");
     } catch (SQLException | IOException e) {

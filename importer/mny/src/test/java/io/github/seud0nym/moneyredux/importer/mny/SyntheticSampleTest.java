@@ -229,6 +229,37 @@ class SyntheticSampleTest {
       assertEquals(wanted.size(), bills.size(), "number of scheduled bills");
       assertEquals(wanted, bills.stream().sorted().toList(), "scheduled bills");
 
+      // Bill links: every payment of a staged schedule carries its schedule, occurrence and iinst.
+      assertEquals(
+          Map.of("linked", 14L),
+          longs(c, "SELECT 'linked', COUNT(*) FROM txn WHERE schedule_id IS NOT NULL"),
+          "payments linked to a schedule (11 payslips of one, 3 of another, one void)");
+      assertEquals(
+          Map.of("bad", 0L),
+          longs(
+              c,
+              "SELECT 'bad', COUNT(*) FROM txn WHERE schedule_id IS NOT NULL AND"
+                  + " (schedule_occurrence_on IS NOT posted_on OR src_bill_iinst IS NULL)"),
+          "linked payments sit on their occurrence date with a source iinst");
+      assertEquals(
+          Map.of("fixed", 6L, "average", 1L, "loan", 8L),
+          longs(c, "SELECT amount_method, COUNT(*) FROM schedule GROUP BY amount_method"),
+          "schedule amount methods (no card_spending)");
+      assertEquals(
+          Map.of("3", 1L),
+          longs(
+              c,
+              "SELECT estimate_count, COUNT(*) FROM schedule WHERE amount_method = 'average'"
+                  + " GROUP BY estimate_count"),
+          "estimate count of the average schedule");
+      assertEquals(
+          Map.of("fixed", 4L),
+          longs(
+              c,
+              "SELECT amount_method, COUNT(*) FROM schedule WHERE src_cc_pmt = 1"
+                  + " GROUP BY amount_method"),
+          "card payment templates are fixed");
+
       // Institutions, favourites, limits and notes (sample-account_balances.csv).
       assertEquals(
           List.of("Big Bank", "Other Bank"),

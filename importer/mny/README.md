@@ -162,6 +162,13 @@ To find the rule behind wrong next dates or amounts, list schedules in `private/
 candidate rule (`ScheduleCheck.DateRule`, `AmountRule`) is logged as matching or not per id, with a summary per rule;
 the report's "SCHEDULE CHECK" section shows every candidate's date and amount.
 
+Schema `0009_bill_links.sql`: each schedule's `amount_method` (`fixed`, `average` with `estimate_count`, `card_spending`,
+`loan`) and each entered bill payment's `txn.schedule_id` and occurrence date (from `TRN.hbillHead` and `TRN.iinst`).
+Logged under `entity=TXN`: `BILL_PAYMENT_LINKED`, `BILL_PAYMENT_OFF_DATE` (posted on another date than its
+occurrence), `BILL_LINK_OCCURRENCE_UNKNOWN`, `BILL_LINK_SCHEDULE_NOT_STAGED`, `BILL_LINK_ON_INVESTMENT`; under
+`entity=SCHEDULE`: `SCHEDULE_EDIT_ON_RULE` and `SCHEDULE_EDIT_MOVED` (later BILL rows, not staged as exceptions) and
+`SCHEDULE_SKIP_RECORDED`.
+
 ### Classifications, split transfers, loyalty (step 3b, schema `0002_classifications_loyalty.sql`)
 
 | Staging | Rule |

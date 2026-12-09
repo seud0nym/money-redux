@@ -199,6 +199,24 @@ head row):
 - A bill whose template has no account (Money's list shows it with a "Write Cheque" payment method and no account,
   e.g. a card payment reminder) is staged with `account_id` NULL (`SCHEDULE_NO_ACCOUNT`). On the sample, Money lists all
   four such bills, with the dates and amounts staging gives them.
+- Bill payments (verified on the synthetic sample, 2026-12-09): an entered payment is an ordinary TRN row with
+  `hbillHead` naming the bill's head row and `iinst` the occurrence it paid (0 the first); other rows have a null
+  `hbillHead` and `iinst` -1 (429 rows). Money stores the occurrence's number, not its date. The
+  segment rule above, applied to that number, gives each payment's own date for all 14 payments on the sample (11
+  monthly from the 31st, landing on each month's last day, and 3 twice-monthly, one of them void and one entered from
+  another account). Staged as `txn.schedule_id` and `schedule_occurrence_on`. Not yet seen: a payment entered on
+  another date than its occurrence's (counted as `BILL_PAYMENT_OFF_DATE`).
+- A credit card payment bill (template `TRN.fCCPmt` 1) can hold an amount of its own: on the sample four such bills
+  (2026-12-09) hold -22.00, -99.00, -55.00 and -2,000.00, and Money's list shows those amounts. Only one whose template
+  holds 0.00 takes the planner's spending (975 above). Staged `amount_method`: `card_spending` for that case,
+  `average` for `cEstInst` above 0 (`estimate_count`), `loan` where the loan rules above work out the split, else
+  `fixed`. The sample has one `average`, eight `loan` and six `fixed` bills.
+- Later rows of a schedule on the sample are an estimated bill's: one per entered occurrence (`iinst` 1, 2 and 3),
+  each on the date the series gives it, holding the new estimate in its template. So a later row is not always a
+  user's edit. Whether Money records an edit of one occurrence alone (moved or skipped) differently from an edit of
+  the series is **(unverified)**: no sample has one. `BILL.iinstLastSkipped` is -1 on every sample row. Staging counts
+  later rows (`SCHEDULE_EDIT_ON_RULE`, `SCHEDULE_EDIT_MOVED`) and schedules with `iinstLastSkipped` set
+  (`SCHEDULE_SKIP_RECORDED`) instead of staging exceptions.
 
 ## Loans
 

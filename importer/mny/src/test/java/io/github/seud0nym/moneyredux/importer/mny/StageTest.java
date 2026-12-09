@@ -346,7 +346,7 @@ class StageTest {
             "source_mtime",
             "source_size_bytes"),
         meta.stream().map(r -> r.get(0)).toList());
-    assertTrue(meta.contains(row("schema_version", "8")));
+    assertTrue(meta.contains(row("schema_version", "9")));
     String identity =
         (String)
             meta.stream().filter(r -> r.get(0).equals("source_identity")).findFirst().get().get(1);

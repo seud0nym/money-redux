@@ -148,6 +148,28 @@ public enum Adjustment {
   SCHEDULE_TRANSFER,
   /** Schedule end date (dtMax) before its start; ignored. */
   SCHEDULE_END_BEFORE_START,
+  /**
+   * Later BILL row of a staged schedule (an edit from that occurrence on, or of that occurrence
+   * alone: not told apart) on the date the series gives it. Not staged as an exception.
+   */
+  SCHEDULE_EDIT_ON_RULE,
+  /**
+   * Later BILL row of a staged schedule on another date than the series gives it (a moved series or
+   * one moved occurrence: not told apart). Not staged as an exception; next due follows it.
+   */
+  SCHEDULE_EDIT_MOVED,
+  /** Staged schedule with a skipped occurrence recorded (BILL.iinstLastSkipped). Not staged. */
+  SCHEDULE_SKIP_RECORDED,
+  /** Bill payment (TRN.hbillHead) linked to its staged schedule. */
+  BILL_PAYMENT_LINKED,
+  /** Linked bill payment posted on another date than its occurrence's. */
+  BILL_PAYMENT_OFF_DATE,
+  /** Linked bill payment whose occurrence date could not be worked out (TRN.iinst); left empty. */
+  BILL_LINK_OCCURRENCE_UNKNOWN,
+  /** Bill payment whose schedule was not staged; left unlinked. */
+  BILL_LINK_SCHEDULE_NOT_STAGED,
+  /** Bill payment that is an investment transaction; the link is not carried. */
+  BILL_LINK_ON_INVESTMENT,
   /** Price row for a security not in SEC. Skipped. */
   PRICE_SECURITY_MISSING,
   /** Price row without a usable date or with no or a negative price. Skipped. */
