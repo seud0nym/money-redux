@@ -126,7 +126,7 @@ jobs:
     runs-on: windows-latest
     # The Linux build takes about 5 minutes; a Windows run that takes four times as long is
     # hung, so fail it instead of waiting for GitHub's 6-hour default.
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -144,7 +144,8 @@ jobs:
       #
       # The importer and server import tests run about 20 times slower here than on Linux. The
       # sampler takes the test JVM's main-thread stack every 3 seconds and prints the most frequent
-      # frames at the end, to show where the time goes. Remove it once that is fixed.
+      # innermost (TOP), library (LIB) and application (APP) frames at the end, to show where the
+      # time goes. Remove it once that is fixed.
       - name: Build and test the Java modules
         shell: bash
         run: |
@@ -155,9 +156,13 @@ jobs:
               sleep 3
               for pid in $(jps -l | grep -i surefire | cut -d' ' -f1); do
                 jstack "$pid" 2>/dev/null | awk '
-                  /^"main"/ { on = 1; next }
+                  /^"main"/ { on = 1; top = 1; lib = 1; app = 1; next }
                   /^$/ { on = 0 }
-                  on && /^\tat / { print }' >> "$samples" || true
+                  on && /^\tat / {
+                    if (top) { print "TOP" $0; top = 0 }
+                    if (lib && /org\.(sqlite|jooq|flywaydb)|com\.zaxxer/) { print "LIB" $0; lib = 0 }
+                    if (app && /io\.github\.seud0nym/) { print "APP" $0; app = 0 }
+                  }' >> "$samples" || true
                 echo "--- sample" >> "$samples"
               done
             done
@@ -165,7 +170,7 @@ jobs:
           sampler=$!
           (
             sleep 600
-            for pid in $(jps -q); do
+            for pid in $(jps -q | tr -d '\r'); do
               echo "::group::jstack $pid"
               jstack "$pid" || true
               echo "::endgroup::"
@@ -179,7 +184,7 @@ jobs:
           # nothing here may be allowed to replace the build's own exit status.
           {
             echo "::group::Most frequent main-thread frames ($(grep -c -- '--- sample' "$samples" || true) samples)"
-            grep -v -- '--- sample' "$samples" | sort | uniq -c | sort -rn | head -60
+            grep -v -- '--- sample' "$samples" | sort | uniq -c | sort -rn | head -45
             echo "::endgroup::"
           } || true
           exit "$status"
