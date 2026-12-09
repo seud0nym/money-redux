@@ -175,7 +175,11 @@ jobs:
           status=0
           mvn -B -ntp verify -Dweb.skip=true -Djunit.jupiter.execution.timeout.default=120s || status=$?
           kill "$sampler" "$watchdog" 2>/dev/null || true
-          echo "::group::Most frequent main-thread frames ($(grep -c -- '--- sample' "$samples") samples)"
-          grep -v -- '--- sample' "$samples" | sort | uniq -c | sort -rn | head -60
-          echo "::endgroup::"
+          # Diagnostics only: grep exits 1 on no match, and the step runs with -e and pipefail, so
+          # nothing here may be allowed to replace the build's own exit status.
+          {
+            echo "::group::Most frequent main-thread frames ($(grep -c -- '--- sample' "$samples" || true) samples)"
+            grep -v -- '--- sample' "$samples" | sort | uniq -c | sort -rn | head -60
+            echo "::endgroup::"
+          } || true
           exit "$status"
