@@ -124,6 +124,9 @@ jobs:
   # build and its tests do not depend on the operating system and run in the build job.
   windows:
     runs-on: windows-latest
+    # The Linux build takes about 5 minutes; a Windows run that takes four times as long is
+    # hung, so fail it instead of waiting for GitHub's 6-hour default.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -135,6 +138,22 @@ jobs:
           cache: maven
 
       # bash, not the runner's default PowerShell, which splits -Dweb.skip=true at the dot.
+      # A test that hangs fails by name after two minutes (JUnit's default timeout). If the build
+      # is still running after 10 minutes, the watchdog prints every JVM's thread dump, so a hang
+      # that the timeout cannot interrupt (blocked native I/O) still shows where it is stuck.
       - name: Build and test the Java modules
         shell: bash
-        run: mvn -B -ntp verify -Dweb.skip=true
+        run: |
+          (
+            sleep 600
+            for pid in $(jps -q); do
+              echo "::group::jstack $pid"
+              jstack "$pid" || true
+              echo "::endgroup::"
+            done
+          ) &
+          watchdog=$!
+          status=0
+          mvn -B -ntp verify -Dweb.skip=true -Djunit.jupiter.execution.timeout.default=120s || status=$?
+          kill "$watchdog" 2>/dev/null || true
+          exit "$status"
