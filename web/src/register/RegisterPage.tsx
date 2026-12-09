@@ -12,7 +12,8 @@ import type { EntryContext } from './draft'
 import { EditEntry, EntryForm } from './EntryForm'
 import { matchesText } from './filter'
 import { RegisterGrid } from './RegisterGrid'
-import { useDeleteTxn } from './useEntry'
+import { isStale, useDeleteTxn, useRefresh } from './useEntry'
+import type { Deletion } from './useEntry'
 import { useRegister } from './useRegister'
 import type { Jump, RegisterRow, Range } from './useRegister'
 
@@ -42,7 +43,9 @@ function AccountRegister({ uid }: { uid: string }) {
 
   const accounts = useAccounts()
   const [editing, setEditing] = useState<RegisterRow>()
-  const [deleting, setDeleting] = useState<RegisterRow>()
+  const [deleting, setDeleting] = useState<Deletion>()
+  // Counts the editor's reloads after a stale delete, so it reads the transaction afresh.
+  const [reloads, setReloads] = useState(0)
   // A new entry starts on the date of the last one saved, for runs of entries from one statement.
   const [entryDate, setEntryDate] = useState(today)
   // Counts the new entries started, so each starts afresh.
@@ -52,6 +55,7 @@ function AccountRegister({ uid }: { uid: string }) {
   const [focusEntry, setFocusEntry] = useState(false)
   const gridRef = useRef<HTMLDivElement>(null)
   const remove = useDeleteTxn()
+  const refresh = useRefresh()
 
   const accountList = useMemo(() => accounts.data?.accounts ?? [], [accounts.data])
   const currency = account.data?.currency
@@ -82,8 +86,8 @@ function AccountRegister({ uid }: { uid: string }) {
   }
 
   function confirmDelete() {
-    if (!deleting?.uid) return
-    remove.mutate(deleting.uid, {
+    if (!deleting) return
+    remove.mutate(deleting, {
       onSuccess: () => {
         if (editing?.uid === deleting.uid) endEdit()
         setDeleting(undefined)
@@ -92,9 +96,22 @@ function AccountRegister({ uid }: { uid: string }) {
     })
   }
 
-  function askDelete(row: RegisterRow) {
+  /** Asks to delete a transaction at the version read: the register row's, or the editor's. */
+  function askDelete(uid: string | undefined, version: number) {
+    if (!uid) return
     remove.reset()
-    setDeleting(row)
+    setDeleting({ uid, version })
+  }
+
+  /**
+   * After a delete refused because the transaction changed elsewhere: reads the register again,
+   * and the transaction too if it is open in the editor, so the change can be seen.
+   */
+  function reloadStale() {
+    refresh()
+    if (editing?.uid && editing.uid === deleting?.uid) setReloads((n) => n + 1)
+    setDeleting(undefined)
+    gridRef.current?.focus()
   }
 
   const register = useRegister(uid, range, jump)
@@ -214,7 +231,7 @@ function AccountRegister({ uid }: { uid: string }) {
             loadPrevious={loadPrevious}
             loadNext={loadNext}
             onEdit={setEditing}
-            onDelete={askDelete}
+            onDelete={(row) => askDelete(row.uid, row.version)}
             gridRef={gridRef}
           />
           {empty && (
@@ -235,7 +252,7 @@ function AccountRegister({ uid }: { uid: string }) {
       {ctx &&
         (editing?.uid ? (
           <EditEntry
-            key={`edit-${editing.uid}`}
+            key={`edit-${editing.uid}-${reloads}`}
             uid={editing.uid}
             row={editing}
             ctx={ctx}
@@ -243,7 +260,7 @@ function AccountRegister({ uid }: { uid: string }) {
             autoFocus
             onSaved={endEdit}
             onCancel={endEdit}
-            onDelete={() => askDelete(editing)}
+            onDelete={(version) => askDelete(editing.uid, version)}
           />
         ) : (
           <EntryForm
@@ -275,9 +292,15 @@ function AccountRegister({ uid }: { uid: string }) {
             <Button variant="default" onClick={() => setDeleting(undefined)}>
               {t('register.entry.cancel')}
             </Button>
-            <Button color="red" loading={remove.isPending} onClick={confirmDelete} data-autofocus>
-              {t('register.entry.delete')}
-            </Button>
+            {isStale(remove.error) ? (
+              <Button onClick={reloadStale} data-autofocus>
+                {t('register.entry.reload')}
+              </Button>
+            ) : (
+              <Button color="red" loading={remove.isPending} onClick={confirmDelete} data-autofocus>
+                {t('register.entry.delete')}
+              </Button>
+            )}
           </Group>
         </Stack>
       </Modal>

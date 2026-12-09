@@ -51,5 +51,10 @@ public enum ErrorCode {
   TRANSFER_IN_SPLIT,
   /** An investment activity, or a transaction holding one's cash, cannot be changed here. */
   INVESTMENT_TXN,
+  /**
+   * The transaction changed after the editor read it: the version sent is not its current version.
+   * Nothing was written; read it again.
+   */
+  STALE,
   INTERNAL_ERROR
 }

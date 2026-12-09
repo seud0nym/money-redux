@@ -82,6 +82,7 @@ const registerRow = {
   amountCents: -1234,
   clearedState: 'cleared',
   voided: false,
+  version: 111,
   runningBalanceCents: 10000,
   splitCount: 1,
   categoryUid: 'c-power',
@@ -102,6 +103,7 @@ function detail(overrides: Record<string, unknown> = {}) {
     clearedState: 'cleared',
     voided: false,
     imported: false,
+    version: 222,
     splits: [
       {
         uid: 's-1',
@@ -844,7 +846,7 @@ describe('editing and deleting rows', () => {
     await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-15{Enter}')
     await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(1))
     const put = sent('PUT', '/api/transactions/{uid}')[0]
-    expect(put.init.params).toEqual({ path: { uid: 't-1' } })
+    expect(put.init.params).toEqual({ path: { uid: 't-1' }, query: { version: 222 } })
     expect(bodyOf(put)).toMatchObject({
       payeeUid: 'p-shop',
       amountCents: -1500,
@@ -880,6 +882,7 @@ describe('editing and deleting rows', () => {
     await waitFor(() => expect(sent('DELETE', '/api/transactions/{uid}')).toHaveLength(1))
     expect(sent('DELETE', '/api/transactions/{uid}')[0].init.params).toEqual({
       path: { uid: 't-1' },
+      query: { version: 111 },
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
@@ -901,5 +904,196 @@ describe('editing and deleting rows', () => {
         'The other side of this transfer is one line of a split: edit it from that transaction.',
       ),
     ).toBeInTheDocument()
+  })
+})
+
+describe('concurrency: the version of a transaction', () => {
+  const STALE_TEXT =
+    'This transaction was changed elsewhere after it was opened. Reload it to see the change.'
+  const staleError = { error: { code: 'STALE', params: {} }, status: 409 }
+
+  async function openEditor(user: ReturnType<typeof userEvent.setup>) {
+    const grid = await screen.findByRole('grid', { name: 'Register' })
+    await within(grid).findByText('Canary Shop')
+    grid.focus()
+    await user.keyboard('{Enter}')
+    const form = await entryForm('Edit transaction')
+    await waitFor(() =>
+      expect(within(form).getByLabelText('Memo', { selector: 'input' })).toHaveValue('Canary memo'),
+    )
+    return { grid, form }
+  }
+
+  it('saving an edit sends the version of the transaction the editor read', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.method === 'GET' && c.path === '/api/transactions/{uid}'
+        ? { data: detail({ version: 4242 }) }
+        : undefined
+    renderPage()
+    const { form } = await openEditor(user)
+    await user.type(within(form).getByLabelText('Memo', { selector: 'input' }), ' more{Enter}')
+
+    await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(1))
+    expect(sent('PUT', '/api/transactions/{uid}')[0].init.params).toEqual({
+      path: { uid: 't-1' },
+      query: { version: 4242 },
+    })
+  })
+
+  it('a new transaction is posted without a version', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '5{Enter}')
+
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    const params = sent('POST', '/api/accounts/{uid}/transactions')[0].init.params as {
+      query?: Record<string, unknown>
+    }
+    expect(params.query?.version).toBeUndefined()
+  })
+
+  it('deleting from the grid sends the version of the register row', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.method === 'GET' && c.path === '/api/transactions/{uid}'
+        ? { data: detail({ version: 9999 }) }
+        : undefined
+    renderPage()
+    const grid = await screen.findByRole('grid', { name: 'Register' })
+    await within(grid).findByText('Canary Shop')
+    grid.focus()
+    await user.keyboard('{Delete}')
+    const dialog = await screen.findByRole('dialog', { name: 'Delete transaction' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(sent('DELETE', '/api/transactions/{uid}')).toHaveLength(1))
+    expect(sent('DELETE', '/api/transactions/{uid}')[0].init.params).toEqual({
+      path: { uid: 't-1' },
+      query: { version: 111 },
+    })
+  })
+
+  it('deleting from the open editor sends the version the editor read', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.method === 'GET' && c.path === '/api/transactions/{uid}'
+        ? { data: detail({ version: 4242 }) }
+        : undefined
+    renderPage()
+    const { form } = await openEditor(user)
+    await user.click(within(form).getByRole('button', { name: 'Delete' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete transaction' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(sent('DELETE', '/api/transactions/{uid}')).toHaveLength(1))
+    expect(sent('DELETE', '/api/transactions/{uid}')[0].init.params).toEqual({
+      path: { uid: 't-1' },
+      query: { version: 4242 },
+    })
+  })
+
+  it('a stale save shows the text and Reload, which re-reads the transaction and discards typed changes', async () => {
+    const user = userEvent.setup()
+    let version = 4242
+    let memo = 'Canary memo'
+    handler = (c) => {
+      if (c.method === 'GET' && c.path === '/api/transactions/{uid}')
+        return { data: detail({ version, memo }) }
+      if (c.method === 'PUT') return staleError
+      return undefined
+    }
+    renderPage()
+    const { form } = await openEditor(user)
+    await user.type(within(form).getByLabelText('Memo', { selector: 'input' }), ' typed{Enter}')
+
+    expect(await within(form).findByText(STALE_TEXT)).toBeInTheDocument()
+    const reload = within(form).getByRole('button', { name: 'Reload' })
+    const readsBefore = sent('GET', '/api/transactions/{uid}').length
+    version = 4300
+    memo = 'Canary memo changed elsewhere'
+    await user.click(reload)
+
+    await waitFor(() =>
+      expect(sent('GET', '/api/transactions/{uid}').length).toBeGreaterThan(readsBefore),
+    )
+    // The editor starts afresh from the transaction read again, so it is looked up again.
+    const fresh = await entryForm('Edit transaction')
+    await waitFor(() =>
+      expect(within(fresh).getByLabelText('Memo', { selector: 'input' })).toHaveValue(
+        'Canary memo changed elsewhere',
+      ),
+    )
+    expect(screen.queryByText(STALE_TEXT)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
+  })
+
+  it('a save after Reload sends the new version', async () => {
+    const user = userEvent.setup()
+    let version = 4242
+    let putCount = 0
+    handler = (c) => {
+      if (c.method === 'GET' && c.path === '/api/transactions/{uid}')
+        return { data: detail({ version }) }
+      if (c.method === 'PUT' && putCount++ === 0) return staleError
+      return undefined
+    }
+    renderPage()
+    const { form } = await openEditor(user)
+    await user.type(within(form).getByLabelText('Memo', { selector: 'input' }), ' x{Enter}')
+    await within(form).findByText(STALE_TEXT)
+    version = 4300
+    await user.click(within(form).getByRole('button', { name: 'Reload' }))
+    await waitFor(() => expect(screen.queryByText(STALE_TEXT)).toBeNull())
+    const fresh = await entryForm('Edit transaction')
+    await user.type(within(fresh).getByLabelText('Memo', { selector: 'input' }), ' y{Enter}')
+
+    await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(2))
+    const puts = sent('PUT', '/api/transactions/{uid}')
+    expect(puts[0].init.params).toEqual({ path: { uid: 't-1' }, query: { version: 4242 } })
+    expect(puts[1].init.params).toEqual({ path: { uid: 't-1' }, query: { version: 4300 } })
+  })
+
+  it('a stale delete shows the text and Reload, which closes the dialog and re-reads the register', async () => {
+    const user = userEvent.setup()
+    handler = (c) => (c.method === 'DELETE' ? staleError : undefined)
+    renderPage()
+    const grid = await screen.findByRole('grid', { name: 'Register' })
+    await within(grid).findByText('Canary Shop')
+    grid.focus()
+    await user.keyboard('{Delete}')
+    const dialog = await screen.findByRole('dialog', { name: 'Delete transaction' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+
+    expect(await within(dialog).findByText(STALE_TEXT)).toBeInTheDocument()
+    const registerReads = sent('GET', '/api/accounts/{uid}/register').length
+    await user.click(within(dialog).getByRole('button', { name: 'Reload' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() =>
+      expect(sent('GET', '/api/accounts/{uid}/register').length).toBeGreaterThan(registerReads),
+    )
+  })
+
+  it('a stale delete from the open editor re-reads the transaction on Reload too', async () => {
+    const user = userEvent.setup()
+    handler = (c) => (c.method === 'DELETE' ? staleError : undefined)
+    renderPage()
+    const { form } = await openEditor(user)
+    await user.click(within(form).getByRole('button', { name: 'Delete' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete transaction' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await within(dialog).findByText(STALE_TEXT)
+    const reads = sent('GET', '/api/transactions/{uid}').length
+    await user.click(within(dialog).getByRole('button', { name: 'Reload' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() =>
+      expect(sent('GET', '/api/transactions/{uid}').length).toBeGreaterThan(reads),
+    )
   })
 })

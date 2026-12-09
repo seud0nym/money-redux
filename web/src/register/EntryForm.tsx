@@ -9,7 +9,7 @@ import classes from './Entry.module.css'
 import { PayeePicker, TargetPicker } from './pickers'
 import type { AccountSummary } from './pickers'
 import { SplitEditor } from './SplitEditor'
-import { readLast, useSaveTxn, useTxn } from './useEntry'
+import { isStale, readLast, useRefresh, useSaveTxn, useTxn } from './useEntry'
 import type { PayeeItem, TxnDetail } from './useEntry'
 
 export interface EntryFormProps {
@@ -22,6 +22,11 @@ export interface EntryFormProps {
   onCancel: () => void
   /** Shown when editing: asks to delete the transaction. */
   onDelete?: () => void
+  /**
+   * When editing: reads the transaction again, discarding what was typed. Offered when a save is
+   * refused because the transaction changed elsewhere after it was read.
+   */
+  onReload?: () => void
   /** Focus the first field when shown. */
   autoFocus?: boolean
 }
@@ -38,6 +43,7 @@ export function EntryForm({
   onSaved,
   onCancel,
   onDelete,
+  onReload,
   autoFocus,
 }: EntryFormProps) {
   const { t } = useTranslation()
@@ -233,7 +239,18 @@ export function EntryForm({
               />
             </Group>
           )}
-          {error !== undefined && <Alert color="red">{errorText(t, error)}</Alert>}
+          {error !== undefined && (
+            <Alert color="red">
+              <Group justify="space-between">
+                <Text size="sm">{errorText(t, error)}</Text>
+                {onReload && isStale(error) && (
+                  <Button size="xs" variant="default" onClick={onReload}>
+                    {t('register.entry.reload')}
+                  </Button>
+                )}
+              </Group>
+            </Alert>
+          )}
           <Group justify="space-between">
             <Text size="xs" c="dimmed">
               {t('register.entry.hint')}
@@ -277,21 +294,48 @@ export function EntryForm({
   )
 }
 
-export interface EditEntryProps extends Omit<EntryFormProps, 'initial'> {
+export interface EditEntryProps extends Omit<EntryFormProps, 'initial' | 'onDelete' | 'onReload'> {
   uid: string
   /** The register row edited: its payee's name labels the payee field. */
   row: { payeeUid?: string | null; payeeName?: string | null }
+  /** Asks to delete the transaction, at the version the editor read. */
+  onDelete?: (version: number) => void
 }
 
 /** The entry row editing an existing transaction: reads it, then shows it in the form. */
-export function EditEntry({ uid, row, ctx, onCancel, ...rest }: EditEntryProps) {
+export function EditEntry({ uid, row, ctx, onCancel, onDelete, ...rest }: EditEntryProps) {
   const { t } = useTranslation()
   const txn = useTxn(uid)
+  const refresh = useRefresh()
   // The draft is made once, when the transaction arrives; later reads do not reset the typing.
+  // A reload, asked for after a stale save, drops it and reads again: the form starts afresh.
   const [initial, setInitial] = useState<Draft>()
-  if (txn.data && !initial) setInitial(draftFromTxn(txn.data, row, ctx))
+  const [reloading, setReloading] = useState(false)
+  if (txn.data && !txn.isError && !initial && !reloading) {
+    setInitial(draftFromTxn(txn.data, row, ctx))
+  }
 
-  if (initial) return <EntryForm initial={initial} ctx={ctx} onCancel={onCancel} {...rest} />
+  async function reload() {
+    setReloading(true)
+    setInitial(undefined)
+    refresh()
+    await txn.refetch()
+    setReloading(false)
+  }
+
+  if (initial) {
+    const version = initial.version
+    return (
+      <EntryForm
+        initial={initial}
+        ctx={ctx}
+        onCancel={onCancel}
+        onDelete={onDelete && version !== undefined ? () => onDelete(version) : undefined}
+        onReload={() => void reload()}
+        {...rest}
+      />
+    )
+  }
   if (txn.isError) {
     return (
       <Alert color="red">

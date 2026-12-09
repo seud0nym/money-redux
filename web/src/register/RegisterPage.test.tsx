@@ -41,6 +41,7 @@ function row(i: number, overrides: Record<string, unknown> = {}) {
     amountCents: 100,
     clearedState: 'uncleared' as 'uncleared' | 'cleared' | 'reconciled',
     voided: false,
+    version: 1700000000000 + i,
     runningBalanceCents: 100000 + i * 100,
     splitCount: 0,
     categoryUid: null as string | null,
