@@ -172,7 +172,7 @@ One row per side of a cash transaction (Money `TRN`). These rows are left out, a
 | `src_flags` | no | raw `grftt` (bit 8 void; others in `docs/money-notes.md`) |
 | `schedule_id` | yes | Version 9. The schedule a bill payment was entered from (`TRN.hbillHead`). Null for any other row, and for a payment whose schedule was not staged (counted). A void payment keeps its link. |
 | `schedule_occurrence_on` | yes | Version 9. The date the schedule's rule gives the occurrence paid. Money keeps the occurrence's number (`TRN.iinst`), not its date; staging works the date out with the rule `next_due_on` uses. It is usually, but need not be, `posted_on` (an early or late payment; counted). Null when it cannot be worked out (counted). |
-| `src_bill_iinst` | yes | Version 9. Raw `TRN.iinst` of a bill payment: the occurrence paid, 0 the first |
+| `src_bill_iinst` | yes | Version 9. Raw `TRN.iinst` of a bill payment: the occurrence paid, 0 the first (a negative value is kept, with no occurrence date) |
 
 A transfer between two accounts is two rows. A transfer whose other side is one line of a split transaction is an
 ordinary row here, linked through `split_transfer`.
@@ -307,7 +307,7 @@ current state). Account, payee, amount, memo and categories come from the bill's
 | `amount_method` | no | Version 9. How the amount is worked out: `fixed` (as Money holds it); `average` (Money's average of the last `estimate_count` payments; `amount_cents` is the current figure); `card_spending` (a credit card payment taking the card planner's estimated spending); `loan` (principal and interest worked out from the loan's terms for each payment; `schedule_split` holds the next one). A card payment with an amount of its own is `fixed`. |
 | `estimate_count` | yes | Version 9. Payments averaged, for `average` only |
 | `src_est_inst` | yes | Version 9. Raw `BILL.cEstInst` (-1: not estimated) |
-| `src_cc_pmt` | yes | Version 9. Raw `TRN.fCCPmt` of the template: 1 for a credit card payment |
+| `src_cc_pmt` | yes | Version 9. Raw `TRN.fCCPmt` of the template: 1 for a credit card payment; null when the file has no such column |
 
 Schedules whose frequency staging cannot represent are left out and counted.
 

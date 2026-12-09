@@ -103,4 +103,15 @@ class BillLinksTest {
     var r = BillLinks.transform(BILLS, Map.of(), Map.of(), Set.of(1L), Map.of(100L, FEB), Set.of());
     assertEquals(Map.of(), r.byTxn());
   }
+
+  @Test
+  void negativeIinstIsKeptRawWithNoOccurrence() {
+    var r =
+        BillLinks.transform(
+            BILLS, Map.of(100L, 1L), Map.of(100L, -1L), Set.of(1L), Map.of(100L, FEB), Set.of());
+    var l = r.byTxn().get(100L);
+    assertEquals(-1L, l.srcIinst());
+    assertNull(l.occurrenceOn());
+    assertEquals(1, r.tally().get(Adjustment.BILL_LINK_OCCURRENCE_UNKNOWN));
+  }
 }

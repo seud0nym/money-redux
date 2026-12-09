@@ -139,6 +139,6 @@ if __name__ == "__main__":
             t()
         except AssertionError as e:
             failed += 1
-            print("FAIL", t.__name__, e)
+            print("FAIL", t.__name__, type(e).__name__)
     print(f"{len(tests) - failed}/{len(tests)}")
     sys.exit(1 if failed else 0)

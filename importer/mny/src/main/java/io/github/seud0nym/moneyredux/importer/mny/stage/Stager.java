@@ -686,7 +686,7 @@ public final class Stager {
               while (rs.next()) {
                 billOfTxn.put(rs.getLong(1), rs.getLong(2));
                 Long inst = RawReader.getLong(rs, 3);
-                if (inst != null && inst >= 0) {
+                if (inst != null) {
                   instOfTxn.put(rs.getLong(1), inst);
                 }
               }
@@ -694,9 +694,9 @@ public final class Stager {
             return null;
           });
     }
-    // TRN.fCCPmt: a credit card payment's template (docs/money-notes.md).
-    Set<Long> cardPaymentTrn = new HashSet<>();
-    if (raw.hasColumn("TRN", "fCCPmt")) {
+    // TRN.fCCPmt: a credit card payment's template (docs/money-notes.md). Null: no such column.
+    Set<Long> cardPaymentTrn = raw.hasColumn("TRN", "fCCPmt") ? new HashSet<>() : null;
+    if (cardPaymentTrn != null) {
       StepFailure.guard(
           Step.READ_RAW,
           () -> {

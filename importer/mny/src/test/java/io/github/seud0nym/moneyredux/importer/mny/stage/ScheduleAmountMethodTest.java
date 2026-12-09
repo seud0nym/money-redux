@@ -195,4 +195,12 @@ class ScheduleAmountMethodTest {
             1, 3L, 2L, 2.0, "2026-01-31T00:00:00", 0L, null, -1L, -1L, 1L, 0L, 10L, -1L, -1L, -1L);
     assertNull(Schedules.occurrenceOn(List.of(twiceWeekly), 1), "unsupported frequency");
   }
+
+  @Test
+  void fileWithoutTheCardPaymentColumnHasNoRawFlag() {
+    var s =
+        one(run(List.of(head(-1L)), List.of(template("-12.00", 7L)), List.of(), Map.of(), null));
+    assertEquals("fixed", s.amountMethod());
+    assertNull(s.srcCcPmt());
+  }
 }

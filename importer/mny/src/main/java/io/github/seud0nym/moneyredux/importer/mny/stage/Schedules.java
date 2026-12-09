@@ -216,9 +216,10 @@ public final class Schedules {
   }
 
   /**
-   * As above; {@code cardPaymentTrn} (htrn of TRN rows with {@code fCCPmt} set) marks a credit card
-   * payment's template. One whose template holds 0.00 is worked out from the card planner ({@code
-   * card_spending}); one with an amount is {@code fixed} (Money lists the template amount).
+   * As above; {@code cardPaymentTrn} (htrn of TRN rows with {@code fCCPmt} set; null when the file
+   * has no such column) marks a credit card payment's template. One whose template holds 0.00 is
+   * worked out from the card planner ({@code card_spending}); one with an amount is {@code fixed}
+   * (Money lists the template amount).
    *
    * <p>Each schedule's {@code amountMethod}: {@code card_spending} when its amount came from the
    * planner, {@code loan} when its principal and interest were worked out from the loan, {@code
@@ -336,7 +337,7 @@ public final class Schedules {
 
       long amount = expectedCents(t.amt(), head.hbill(), tally);
       long templateCents = amount;
-      boolean cardPayment = cardPaymentTrn.contains(t.htrn());
+      boolean cardPayment = cardPaymentTrn != null && cardPaymentTrn.contains(t.htrn());
       boolean fromPlanner = false;
       boolean loanWorked = false;
       long est = nz(b.cEstInst()) > 0 ? nz(b.cEstInst()) : nz(head.cEstInst());
@@ -499,7 +500,7 @@ public final class Schedules {
               method,
               estimateCount,
               b.cEstInst(),
-              cardPayment ? 1L : 0L));
+              cardPaymentTrn == null ? null : cardPayment ? 1L : 0L));
       if (isActive) {
         active.merge(f.frequency() + "x" + f.intervalCount(), 1, Integer::sum);
       }
