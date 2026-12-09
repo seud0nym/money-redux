@@ -1168,11 +1168,18 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   flag, sort order, value-only flag, account number (`account_number_last4` and `account_number_secret`), minimum
   payment, due day, rate and loyalty program; `category` expense type, tax flag, hidden flag, role and sort order;
   `payee` default category and notes; `classification_value.is_hidden`; `security` exchange, tax-exempt flag,
-  maturity and notes; `txn` external id and schedule link (`schedule_id`, `schedule_occurrence_on`);
+  maturity and notes; `txn` external id and schedule link (`schedule_id`, `schedule_occurrence_on`; see below);
   `investment_txn.lot_method` (Money's lot type is not imported); `txn_split` tax flag and expense type;
   `savings_goal.notes`. Where Money changes a kind the schema ties them to (an account that is no longer a credit
   card, a category no longer an expense), the app's values it no longer allows are cleared. Everything else the
   import writes, schedule and loan settings included, is Money's and is reset to Money's value.
+- Schedule links (issue #106): a transaction's link to the schedule occurrence it paid is the app's, but Money's
+  link fills one the book's imported transaction lacks (`schedule_id` null), once the schedules are written: a book
+  imported before links were imported gets them, and a new Money payment arrives linked. A link the book has is
+  kept, whether the app set it or an earlier import did, even where Money's differs or Money has none. A fill on a
+  row not otherwise written counts as an update. A schedule gone from Money goes even while transactions link to
+  it: their `schedule_id` is cleared and `schedule_occurrence_on` kept (`ON DELETE SET NULL`). A schedule's
+  `amount_method` and `estimate_count` are Money's, like the rest of the schedule.
 - "Hidden instead of deleted" applies to payees, categories, securities and classification values (the tables with
   `is_hidden`). A row of any other table gone from Money that rows made in the app still use stops the re-import
   (`DELETED_ROW_IN_USE`, with its Money id), and nothing changes.
@@ -1256,7 +1263,7 @@ by 100 and prices by 10,000, so nothing is lost.
 
 ## 6. Staging to app mapping
 
-Staging version 8. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
+Staging version 9. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
 "Counted" means the import logs a count by reason, as the extractor does. The core ledger (institutions to
 classifications on transactions) is `server/.../imports/MnyImport`; its counts are the `ImportCount` constants and its
 stops the `ImportException.Reason` constants. Into a book that already has a Money import it re-imports instead (D15). A first import refuses a book that already has a ledger
@@ -1268,7 +1275,7 @@ book whose base currency has other than two decimal places.
 
 | Staging | App | Notes |
 |---|---|---|
-| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity` | refuse a `schema_version` or `user_version` other than 8, and a file without `source_identity` |
+| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity` | refuse a `schema_version` or `user_version` other than 9, and a file without `source_identity` |
 | `institution` | `institution` | `name`, `notes` as is; `is_hidden` not stored (counted when set) |
 | `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5); `account_group_id` from the kind's seeded group (counted when there is none); `include_in_forecast` 1 for bank, cash and credit card |
 | `account.opening_balance_cents` | `txn` `kind = 'opening'` + one split | skipped when 0; `posted_on` = `opened_on`, `reconciled`, one uncategorised line; inserted before the standard transactions |
@@ -1277,6 +1284,7 @@ book whose base currency has other than two decimal places.
 | `payee` | `payee` | top-level rows (`parent_id` null) only; `is_hidden` as is |
 | `payee` with `parent_id` (staging 7) | `payee_alias` on the parent's payee, `exact`, priority 0 | Money's hidden name variations (verified on the synthetic sample). A variation with its payee's own name (ignoring case) adds nothing, counted; one repeated under the same payee is added once, counted. Stop on: a variation that is not hidden, a variation of a variation, a transaction whose payee is a variation, or the same variation under two payees |
 | `txn` | `txn` `kind = 'standard'` | `cleared_state`, `is_void`, `number`, `memo`, `payee_id` as is; inserted in staging `id` order |
+| `txn.schedule_id`, `schedule_occurrence_on` (staging 9) | `txn.schedule_id` (the app schedule with that `mny_id`), `schedule_occurrence_on` as is | set once the schedules are written, a void payment included; each link counted. A link with no occurrence date (staging's `BILL_LINK_OCCURRENCE_UNKNOWN`), or to a schedule the import did not write, is dropped and counted: `posted_on` is not put in its place, as Money never said which occurrence was paid. The links, staged less dropped, are checked against the app's (`COUNT_MISMATCH`) |
 | `txn.transfer_txn_id` | a synthesised one-line uncategorised split on each side (staging gives transfers no splits), the two lines linked by `transfer_split_id` | each synthesised split is counted |
 | `txn_split` | `txn_split` | `split_no` → `line_no`; `memo` as is |
 | `split_transfer` | `txn_split.transfer_split_id` pair: the split line ↔ the one line of `transfer_txn_id` | staging stores that transaction as an ordinary one with one uncategorised line for its whole amount, so that line is linked (no line is synthesised). A categorised split line, or another shape on the other side: stop |
@@ -1291,7 +1299,7 @@ book whose base currency has other than two decimal places.
 | `security_price` | `security_price` | `price_micros` x 10,000 → `price_e10`; `source` `list` → `import`, `transaction` → `transaction` |
 | `holding` | not stored | used as an import check: each account and security's net quantity from the imported non-void activities (`Holdings.ADDS` less `REMOVES`) must equal `quantity_e6` x 100; staging leaves out holdings of 0 or less, so a holding it lacks must not be positive |
 | `investment_lot` | `investment_lot` (+ `lot_disposal` when `closed_on` or `src_close_htrn` is set) | `quantity_e6` x 100; `opened_on` as is, else the opening activity's date (neither: stop); `src_open_htrn` → `open_txn_id` (a lot without one counted); `cost_cents` null (from the opening transaction), except when the lot holds part of the opening activity's quantity: its share of the total, rounded half-up (counted). A lot of quantity 0 (Money keeps them for short sales, verified on the synthetic sample) is skipped and counted; a negative one stops. A closed lot gets one disposal of its whole quantity on `closed_on`, else the closing activity's date (neither: stop), with `src_close_htrn` as its closing transaction (counted when null). `src_open_lot_id` (Money's lot chains, unverified) dropped and counted |
-| `schedule` | `schedule` | `amount_method` `loan` for a loan's payment schedule (the `loan` row above) whose rule is not `manual`, else `fixed` (open question 6); dates, counts, `auto_enter`, `is_active` as is; a negative `occurrences_done`, or a payee that is a variation: stop and report counts |
+| `schedule` | `schedule` | `amount_method` (staging 9): `fixed` and `card_spending` as is, `average` with its `estimate_count`; `amount_cents` is the current figure for every method, and the next-bill check (6.2) uses it. `loan` for a loan's payment schedule (the `loan` row above) whose rule is not `manual`; staging's `loan` on any other schedule becomes `fixed` with staging's lines, counted (every Money loan is `manual` until staging carries the principal line's transfer, #101). This settles open question 6 for the schedule fields; per-occurrence exceptions are still not staged (6.3); dates, counts, `auto_enter`, `is_active` as is; a negative `occurrences_done`, or a payee that is a variation: stop and report counts |
 | `schedule.transfer_account_id` | `schedule_split.transfer_account_id` on the one uncategorised line; a schedule with no staged lines gets a synthesised one carrying the whole amount (counted); lines but not exactly one uncategorised: stop | for a loan payment, the transfer line gets `loan_part = 'principal'` and the line in the loan's interest category `interest` |
 | `schedule_split` | `schedule_split` | |
 | `budget` (live row) | `book.budget_start_month` from `starts_on` | `mode`, `frequency`, `ends_on` and `src_*` dropped and counted. Leftover (not live) budgets, with their groups and items, are counted and dropped: they hold nothing a user sees |
@@ -1335,8 +1343,7 @@ archive has the data) or stays empty:
 | `institution.website`, `phone`, `contact_name` | `FI.haddr` into `ADDR` (unverified: empty in the sample) | empty |
 | `account_number_last4`, `account_number_secret` | `ACCT.mNum`, scrambled with one key per file (D11a) | empty until the importer unlocks account numbers (D11a, #13); then last four always, the full number only on opt-in |
 | `category.is_tax_related`, `expense_type`, `is_hidden` | `CAT.fTax`, `lType`, `fHidden` | not tax-related, no expense type, hidden categories shown |
-| `txn.schedule_id`, `schedule_occurrence_on` | `TRN.hbillHead`, `TRN.iinst`: in staging 9 (#6) | entered bills not linked to their schedule |
-| `schedule.amount_method`, `estimate_count` | `BILL.cEstInst`, `TRN.fCCPmt`: in staging 9 (#6) | treated as fixed amounts |
+| `txn.schedule_id`, `schedule_occurrence_on` where staging has no occurrence date | `TRN.iinst` (negative, or no date the rule gives) | that payment not linked (counted); imported since staging 9 (#6, #106) otherwise |
 | loan payment `schedule_split.transfer_account_id` | `BILL` → `TRN_XFER` for the principal line | every loan imports with `interest_rule` `manual`; its payment schedule keeps Money's lines |
 | `schedule_exception` | per-occurrence `BILL` rows: not yet told apart from series edits; staging 9 counts them (#6) | none (Money's next date is still right) |
 | `investment_txn.category_id`, classifications on investment rows | `TRN` | default role categories |

@@ -49,7 +49,9 @@ record StagedPlanning(
       Long maxOccurrences,
       long occurrencesDone,
       boolean autoEnter,
-      boolean active) {}
+      boolean active,
+      String amountMethod,
+      Long estimateCount) {}
 
   record ScheduleSplit(
       long scheduleId, long splitNo, Long categoryId, long amountCents, String memo) {}
@@ -87,11 +89,11 @@ record StagedPlanning(
             .map(r -> new Loan(lng(r, 0), opt(r, 1), opt(r, 2), opt(r, 3), opt(r, 4), opt(r, 5))),
         rows(
                 db,
-                "LLLLSLSLLLSSSLLLL",
+                "LLLLSLSLLLSSSLLLLSL",
                 "select id, account_id, transfer_account_id, payee_id, memo, amount_cents,"
                     + " frequency, interval_count, month_day, month_day_2, start_on, next_due_on,"
-                    + " end_on, max_occurrences, occurrences_done, auto_enter, is_active"
-                    + " from schedule order by id")
+                    + " end_on, max_occurrences, occurrences_done, auto_enter, is_active,"
+                    + " amount_method, estimate_count from schedule order by id")
             .map(
                 r ->
                     new Schedule(
@@ -111,7 +113,9 @@ record StagedPlanning(
                         opt(r, 13),
                         lng(r, 14),
                         bool(r, 15),
-                        bool(r, 16))),
+                        bool(r, 16),
+                        str(r, 17),
+                        opt(r, 18))),
         rows(
                 db,
                 "LLLLS",

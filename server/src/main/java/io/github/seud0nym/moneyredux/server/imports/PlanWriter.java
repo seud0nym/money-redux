@@ -5,6 +5,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.LOAN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.LOAN_RATE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 
 import io.github.seud0nym.moneyredux.server.ScheduleStore;
 import io.github.seud0nym.moneyredux.server.book.Uid;
@@ -21,10 +22,11 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Loans and their rates, then schedules and their lines (docs/schema-design.md, 3.2, 3.6 and 6.1),
- * then the schedule checks of 6.2: the next bill of every active schedule, as the bills page works
- * it out ({@link ScheduleStore}, {@link Occurrences}), has staging's date, amount and lines; for a
- * loan payment that is the principal and interest staging computed.
+ * Loans and their rates, then schedules and their lines, then the links from entered bill payments
+ * to the schedule occurrence they paid (docs/schema-design.md, 3.2, 3.4, 3.6 and 6.1), then the
+ * schedule checks of 6.2: the next bill of every active schedule, as the bills page works it out
+ * ({@link ScheduleStore}, {@link Occurrences}), has staging's date, amount and lines; for a loan
+ * payment that is the principal and interest staging computed.
  */
 final class PlanWriter {
 
@@ -40,6 +42,7 @@ final class PlanWriter {
   private final Map<Long, Long> accounts;
   private final Map<Long, Long> payees;
   private final Map<Long, Long> categories;
+  private final Map<Long, Long> txns;
 
   private final Map<Long, LoanPlan> loanPlans = new HashMap<>();
   private final Map<Long, Long> schedules = new HashMap<>();
@@ -50,18 +53,21 @@ final class PlanWriter {
       Staged s,
       Map<Long, Long> accounts,
       Map<Long, Long> payees,
-      Map<Long, Long> categories) {
+      Map<Long, Long> categories,
+      Map<Long, Long> txns) {
     this.c = c;
     this.s = s;
     this.p = s.planning();
     this.accounts = accounts;
     this.payees = payees;
     this.categories = categories;
+    this.txns = txns;
   }
 
   void write() {
     loans();
     schedules();
+    links();
   }
 
   // Loans ----------------------------------------------------------------------------------------
@@ -169,6 +175,7 @@ final class PlanWriter {
       }
       LoanPlan loan = sc.transferAccountId() == null ? null : loanPlans.get(sc.transferAccountId());
       boolean loanPayment = loan != null && Objects.equals(loan.paymentScheduleId(), sc.id());
+      String method = amountMethod(sc, loanPayment);
       long id =
           c.db
               .insertInto(SCHEDULE)
@@ -178,7 +185,8 @@ final class PlanWriter {
               .set(SCHEDULE.PAYEE_ID, payee)
               .set(SCHEDULE.MEMO, sc.memo())
               .set(SCHEDULE.AMOUNT_CENTS, sc.amountCents())
-              .set(SCHEDULE.AMOUNT_METHOD, loanPayment ? "loan" : "fixed")
+              .set(SCHEDULE.AMOUNT_METHOD, method)
+              .set(SCHEDULE.ESTIMATE_COUNT, "average".equals(method) ? sc.estimateCount() : null)
               .set(SCHEDULE.FREQUENCY, sc.frequency())
               .set(SCHEDULE.INTERVAL_COUNT, sc.intervalCount())
               .set(SCHEDULE.MONTH_DAY, sc.monthDay())
@@ -199,6 +207,52 @@ final class PlanWriter {
         c.add(ImportCount.SCHEDULE_LOAN_PAYMENT);
       }
       scheduleLines(sc, id, lines.getOrDefault(sc.id(), List.of()), loanPayment);
+    }
+  }
+
+  /**
+   * Staging's amount method, except for loans: a payment the app works out (its loan's rule is not
+   * {@code manual}) is {@code loan}; one staging worked out but whose loan the app leaves {@code
+   * manual} is {@code fixed}, keeping staging's lines, counted. The app's current figure for {@code
+   * average} and {@code card_spending} is {@code amount_cents}, as staged.
+   */
+  private String amountMethod(Schedule sc, boolean loanPayment) {
+    if (loanPayment) {
+      return "loan";
+    }
+    if ("loan".equals(sc.amountMethod())) {
+      c.add(ImportCount.SCHEDULE_LOAN_METHOD_FIXED);
+      return "fixed";
+    }
+    return sc.amountMethod();
+  }
+
+  /**
+   * The schedule and occurrence each entered bill payment paid. A link without an occurrence date
+   * (Money's occurrence number gave none) or to a schedule not imported is dropped, counted: the
+   * app needs both, and the posted date is not necessarily the occurrence paid.
+   */
+  private void links() {
+    for (Staged.Txn t : s.txns()) {
+      if (t.scheduleId() == null) {
+        continue;
+      }
+      Long schedule = schedules.get(t.scheduleId());
+      if (schedule == null) {
+        c.add(ImportCount.SCHEDULE_LINK_SCHEDULE_SKIPPED);
+        continue;
+      }
+      if (t.scheduleOccurrenceOn() == null) {
+        c.add(ImportCount.SCHEDULE_LINK_NO_OCCURRENCE);
+        continue;
+      }
+      c.db
+          .update(TXN)
+          .set(TXN.SCHEDULE_OCCURRENCE_ON, t.scheduleOccurrenceOn())
+          .set(TXN.SCHEDULE_ID, schedule)
+          .where(TXN.ID.eq(txns.get(t.id())))
+          .execute();
+      c.add(ImportCount.SCHEDULE_LINK);
     }
   }
 
@@ -303,14 +357,21 @@ final class PlanWriter {
             p.scheduleSplits().size() + c.count(ImportCount.SCHEDULE_TRANSFER_SPLIT_SYNTHESISED),
             c.db.fetchCount(
                 SCHEDULE_SPLIT.join(SCHEDULE).on(SCHEDULE.ID.eq(SCHEDULE_SPLIT.SCHEDULE_ID)),
-                SCHEDULE.MNY_ID.isNotNull()));
+                SCHEDULE.MNY_ID.isNotNull()))
+        & c.same(
+            TXN,
+            s.txns().stream().filter(t -> t.scheduleId() != null).count()
+                - c.count(ImportCount.SCHEDULE_LINK_SCHEDULE_SKIPPED)
+                - c.count(ImportCount.SCHEDULE_LINK_NO_OCCURRENCE),
+            c.db.fetchCount(TXN, TXN.IMPORT_RUN_ID.eq(c.runId).and(TXN.SCHEDULE_ID.isNotNull())));
   }
 
   /**
    * The next bill of every active schedule, read back and worked out as the bills page does it, is
    * staging's: due on {@code next_due_on}, for {@code amount_cents}, with staging's line amounts
    * (one line of the whole amount when staging has none). For a loan payment the lines are worked
-   * out from the loan's booked balance before the due date, as staging computed them.
+   * out from the loan's booked balance before the due date, as staging computed them. For an {@code
+   * average} or {@code card_spending} schedule the app's figure is the stored {@code amount_cents}.
    */
   void checkNextBills() {
     Map<Long, Schedule> byAppId = new HashMap<>();

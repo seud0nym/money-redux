@@ -84,6 +84,17 @@ public enum ImportCount {
    * done: it has ended, so it has no next bill to check.
    */
   SCHEDULE_ENDED,
+  /**
+   * A schedule staged with the {@code loan} amount method whose loan has the {@code manual}
+   * interest rule: imported as {@code fixed}, keeping staging's lines.
+   */
+  SCHEDULE_LOAN_METHOD_FIXED,
+  /** An entered bill payment linked to the schedule and occurrence it paid. */
+  SCHEDULE_LINK,
+  /** A bill payment whose occurrence staging could not tell: imported without its link. */
+  SCHEDULE_LINK_NO_OCCURRENCE,
+  /** A bill payment of a schedule the import did not write: imported without its link. */
+  SCHEDULE_LINK_SCHEDULE_SKIPPED,
   /** The live budget's mode, frequency, end date and raw codes: not stored. */
   BUDGET_SETTINGS_DROPPED,
   /** A budget left over from switching between Essential and Advanced: dropped. */

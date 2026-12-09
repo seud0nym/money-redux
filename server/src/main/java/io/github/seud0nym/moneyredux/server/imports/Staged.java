@@ -72,7 +72,9 @@ record Staged(
       long amountCents,
       Long transferTxnId,
       String clearedState,
-      boolean isVoid) {}
+      boolean isVoid,
+      Long scheduleId,
+      String scheduleOccurrenceOn) {}
 
   record Split(long txnId, long splitNo, Long categoryId, long amountCents, String memo) {}
 
@@ -147,9 +149,10 @@ record Staged(
             .map(r -> new Value(lng(r, 0), opt(r, 1), str(r, 2), opt(r, 3))),
         rows(
                 db,
-                "LLSSLSLLSL",
+                "LLSSLSLLSLLS",
                 "select id, account_id, posted_on, number, payee_id, memo, amount_cents,"
-                    + " transfer_txn_id, cleared_state, is_void from txn order by id")
+                    + " transfer_txn_id, cleared_state, is_void, schedule_id,"
+                    + " schedule_occurrence_on from txn order by id")
             .map(
                 r ->
                     new Txn(
@@ -162,7 +165,9 @@ record Staged(
                         lng(r, 6),
                         opt(r, 7),
                         str(r, 8),
-                        bool(r, 9))),
+                        bool(r, 9),
+                        opt(r, 10),
+                        str(r, 11))),
         rows(
                 db,
                 "LLLLS",

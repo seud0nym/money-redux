@@ -945,6 +945,102 @@ class ReimportTest {
     assertTrue(bk.logged().contains("mny_id=305"));
   }
 
+  // ---- bill links (staging 9) ----
+
+  /** The Money file with txn 1001 entered from schedule 901 for its 2024-01-15 occurrence. */
+  private StagingFixture moneyWithBillLink() {
+    return money()
+        .set("txn", 1001, "schedule_id", 901L)
+        .set("txn", 1001, "schedule_occurrence_on", "2024-01-15");
+  }
+
+  @Test
+  void reimportFillsALinkTheBooksTxnLacks() {
+    run(moneyWithBillLink());
+    // A book imported before bill links existed.
+    bk.dsl()
+        .update(TXN)
+        .setNull(TXN.SCHEDULE_ID)
+        .setNull(TXN.SCHEDULE_OCCURRENCE_ON)
+        .where(TXN.MNY_ID.eq(1001L))
+        .execute();
+
+    ImportResult r = run(moneyWithBillLink());
+
+    var t = bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1001L)).fetchSingle();
+    assertEquals(id(SCHEDULE, 901), t.getScheduleId());
+    assertEquals("2024-01-15", t.getScheduleOccurrenceOn());
+    assertEquals(1L, r.synced("txn", SyncAction.UPDATED));
+  }
+
+  @Test
+  void reimportKeepsALinkTheBookAlreadyHas() {
+    run(moneyWithBillLink());
+    long scheduleId = id(SCHEDULE, 901);
+    bk.dsl()
+        .update(TXN)
+        .set(TXN.SCHEDULE_OCCURRENCE_ON, "2024-02-15")
+        .where(TXN.MNY_ID.eq(1001L))
+        .execute();
+
+    ImportResult r = run(moneyWithBillLink());
+
+    var t = bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1001L)).fetchSingle();
+    assertEquals(scheduleId, t.getScheduleId());
+    assertEquals("2024-02-15", t.getScheduleOccurrenceOn());
+    assertEquals(0L, r.synced("txn", SyncAction.UPDATED));
+  }
+
+  @Test
+  void reimportKeepsALinkTheAppMadeWhereMoneyHasNone() {
+    run(money());
+    bk.dsl()
+        .update(TXN)
+        .set(TXN.SCHEDULE_ID, id(SCHEDULE, 901))
+        .set(TXN.SCHEDULE_OCCURRENCE_ON, "2024-02-03")
+        .where(TXN.MNY_ID.eq(1006L))
+        .execute();
+
+    ImportResult r = run(money());
+
+    var t = bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1006L)).fetchSingle();
+    assertEquals(id(SCHEDULE, 901), t.getScheduleId());
+    assertEquals("2024-02-03", t.getScheduleOccurrenceOn());
+    assertEquals(0L, r.synced("txn", SyncAction.UPDATED));
+  }
+
+  @Test
+  void aNewLinkedPaymentInMoneyIsInsertedWithItsLink() {
+    run(money());
+
+    ImportResult r =
+        run(
+            money()
+                .txn(1011, 101, "2024-02-15", -20_000)
+                .set("txn", 1011, "schedule_id", 901L)
+                .set("txn", 1011, "schedule_occurrence_on", "2024-02-15"));
+
+    assertEquals(1L, r.synced("txn", SyncAction.INSERTED));
+    var t = bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1011L)).fetchSingle();
+    assertEquals(id(SCHEDULE, 901), t.getScheduleId());
+    assertEquals("2024-02-15", t.getScheduleOccurrenceOn());
+  }
+
+  @Test
+  void scheduleGoneFromMoneyIsDeletedAndLeavesTheTxnUnlinkedButDated() {
+    run(moneyWithBillLink());
+
+    run(
+        money()
+            .exec("delete from schedule_split where schedule_id = 901")
+            .exec("delete from schedule where id = 901"));
+
+    assertEquals(0, bk.dsl().fetchCount(SCHEDULE, SCHEDULE.MNY_ID.eq(901L)));
+    var t = bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1001L)).fetchSingle();
+    assertNull(t.getScheduleId());
+    assertEquals("2024-01-15", t.getScheduleOccurrenceOn());
+  }
+
   // ---- refusals and failures ----
 
   @Test

@@ -565,6 +565,124 @@ class MnyImportExtrasTest {
     assertEquals(2L, r.count(ImportCount.SCHEDULE));
   }
 
+  // ---- bill links and amount methods ----
+
+  /** Schedule 601 of {@link #withLoan} with a payment txn 1001 on 2024-01-15 linked to it. */
+  private StagingFixture withLinkedPayment() {
+    return withLoan()
+        .txn(1001, 101, "2024-01-15", -20_000)
+        .set("txn", 1001, "schedule_id", 601L)
+        .set("txn", 1001, "schedule_occurrence_on", "2024-01-15");
+  }
+
+  private TxnRecord appTxn(long mnyId) {
+    return bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(mnyId)).fetchSingle();
+  }
+
+  /** A plain monthly schedule 601 from bank 101, with no loan and no transfer account. */
+  private StagingFixture withPlainSchedule() {
+    return staging()
+        .account(101, "CANARY_BANK", "bank", "2024-01-01", 10_000_000)
+        .schedule(601, 101L, -20_000, "monthly", 1, "2024-02-15", "2024-02-15")
+        .set("schedule", 601, "month_day", 15L);
+  }
+
+  @Test
+  void enteredBillPaymentIsLinkedToItsScheduleAndOccurrence() {
+    ImportResult r = run(withLinkedPayment());
+    TxnRecord t = appTxn(1001);
+    assertEquals(id(SCHEDULE, 601), t.getScheduleId());
+    assertEquals("2024-01-15", t.getScheduleOccurrenceOn());
+    assertEquals(1L, r.count(ImportCount.SCHEDULE_LINK));
+  }
+
+  @Test
+  void voidBillPaymentKeepsItsLink() {
+    ImportResult r = run(withLinkedPayment().set("txn", 1001, "is_void", 1L));
+    TxnRecord t = appTxn(1001);
+    assertEquals(id(SCHEDULE, 601), t.getScheduleId());
+    assertEquals("2024-01-15", t.getScheduleOccurrenceOn());
+    assertEquals(1L, r.count(ImportCount.SCHEDULE_LINK));
+  }
+
+  @Test
+  void linkWithoutAnOccurrenceDateIsDroppedAndCounted() {
+    ImportResult r = run(withLinkedPayment().set("txn", 1001, "schedule_occurrence_on", null));
+    TxnRecord t = appTxn(1001);
+    assertNull(t.getScheduleId());
+    assertNull(t.getScheduleOccurrenceOn());
+    assertEquals(1L, r.count(ImportCount.SCHEDULE_LINK_NO_OCCURRENCE));
+    assertEquals(0L, r.count(ImportCount.SCHEDULE_LINK));
+  }
+
+  @Test
+  void linkToAScheduleTheImportDidNotWriteIsDroppedAndCounted() {
+    ImportResult r = run(withLinkedPayment().set("txn", 1001, "schedule_id", 699L));
+    TxnRecord t = appTxn(1001);
+    assertNull(t.getScheduleId());
+    assertNull(t.getScheduleOccurrenceOn());
+    assertEquals(1L, r.count(ImportCount.SCHEDULE_LINK_SCHEDULE_SKIPPED));
+    assertEquals(0L, r.count(ImportCount.SCHEDULE_LINK));
+  }
+
+  @Test
+  void fixedScheduleStaysFixedWithNoEstimateCount() {
+    run(withPlainSchedule().set("schedule", 601, "amount_method", "fixed"));
+    ScheduleRecord sc = schedule(601);
+    assertEquals("fixed", sc.getAmountMethod());
+    assertNull(sc.getEstimateCount());
+  }
+
+  @Test
+  void cardSpendingScheduleKeepsItsMethodAndPassesTheNextBillCheck() {
+    run(withPlainSchedule().set("schedule", 601, "amount_method", "card_spending"));
+    ScheduleRecord sc = schedule(601);
+    assertEquals("card_spending", sc.getAmountMethod());
+    assertNull(sc.getEstimateCount());
+    assertEquals(-20_000L, sc.getAmountCents());
+  }
+
+  @Test
+  void averageScheduleKeepsItsMethodAndEstimateCountAndPassesTheNextBillCheck() {
+    run(
+        withPlainSchedule()
+            .set("schedule", 601, "amount_method", "average")
+            .set("schedule", 601, "estimate_count", 3L));
+    ScheduleRecord sc = schedule(601);
+    assertEquals("average", sc.getAmountMethod());
+    assertEquals(3L, sc.getEstimateCount());
+    assertEquals(-20_000L, sc.getAmountCents());
+  }
+
+  @Test
+  void loanMethodOnAManualLoanIsImportedAsFixedAndCounted() {
+    ImportResult r =
+        run(
+            withLoan()
+                .set("schedule", 601, "amount_method", "loan")
+                .scheduleSplit(601, 0, null, -15_000)
+                .scheduleSplit(601, 1, 302L, -5_000));
+    assertEquals("manual", bk.dsl().selectFrom(LOAN).fetchSingle().getInterestRule());
+    ScheduleRecord sc = schedule(601);
+    assertEquals("fixed", sc.getAmountMethod());
+    assertNull(sc.getEstimateCount());
+    assertEquals(1L, r.count(ImportCount.SCHEDULE_LOAN_METHOD_FIXED));
+  }
+
+  @Test
+  void loanMethodOnAMonthlyRateLoanStaysLoan() {
+    ImportResult r =
+        run(
+            withLoan()
+                .set("schedule", 601, "amount_method", "loan")
+                .set("schedule", 601, "transfer_account_id", 103L)
+                .scheduleSplit(601, 0, null, -15_000)
+                .scheduleSplit(601, 1, 302L, -5_000));
+    assertEquals("monthly_rate", bk.dsl().selectFrom(LOAN).fetchSingle().getInterestRule());
+    assertEquals("loan", schedule(601).getAmountMethod());
+    assertEquals(0L, r.count(ImportCount.SCHEDULE_LOAN_METHOD_FIXED));
+  }
+
   @Test
   void scheduledTransferWithoutLinesGetsOneTransferLine() {
     ImportResult r =
