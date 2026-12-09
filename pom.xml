@@ -47,7 +47,7 @@
     <jackcess.version>5.0.4</jackcess.version>
     <jackcess-encrypt.version>5.0.2</jackcess-encrypt.version>
     <javalin.version>7.3.0</javalin.version>
-    <slf4j.version>2.0.17</slf4j.version>
+    <slf4j.version>2.0.20</slf4j.version>
     <sqlite-jdbc.version>3.54.1.0</sqlite-jdbc.version>
     <!-- The server's JDBC driver. The sqlite-crypt profile (server/pom.xml) swaps in sqlite-jdbc-crypt. -->
     <sqlite.driver.groupId>org.xerial</sqlite.driver.groupId>
