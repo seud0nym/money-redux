@@ -108,7 +108,7 @@ class OwnerOnlyTest {
     OwnerOnly.restrict(dir);
     AclFileAttributeView view = Files.getFileAttributeView(dir, AclFileAttributeView.class);
     List<AclEntry> widened = new ArrayList<>(view.getAcl());
-    for (String sid : List.of("S-1-5-18", "S-1-5-32-544")) {
+    for (String sid : OwnerOnly.WINDOWS_TRUSTED_ACCOUNTS) {
       widened.add(
           AclEntry.newBuilder()
               .setType(AclEntryType.ALLOW)

@@ -177,15 +177,20 @@ public final class OwnerOnly {
 
   /**
    * SYSTEM and Administrators can always take over a Windows file, so allowing them adds no
-   * exposure. They are looked up by well-known SID, never by name: the names are localized.
+   * exposure. Windows resolves the English well-known names to the real accounts whatever the
+   * display language, and principals are then compared by SID, not by the (localized) name an ACL
+   * entry shows. The JDK cannot look an account up from a SID string.
    */
+  public static final List<String> WINDOWS_TRUSTED_ACCOUNTS =
+      List.of("NT AUTHORITY\\SYSTEM", "BUILTIN\\Administrators");
+
   private static Set<UserPrincipal> trustedWindowsPrincipals(Path p) throws IOException {
     Set<UserPrincipal> out = new HashSet<>();
-    for (String sid : List.of("S-1-5-18", "S-1-5-32-544")) {
+    for (String name : WINDOWS_TRUSTED_ACCOUNTS) {
       try {
-        out.add(p.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(sid));
+        out.add(p.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(name));
       } catch (UserPrincipalNotFoundException absent) {
-        // Not resolvable here: nothing extra is trusted.
+        // Not resolvable here: nothing extra is trusted, so the folder is refused (fails safe).
       }
     }
     return out;
