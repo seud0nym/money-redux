@@ -585,11 +585,11 @@ final class TxnStore {
   }
 
   /**
-   * Takes the database's write lock before the version is read, as {@code InvestmentsHandler}
-   * does: of two writes that read the same version, the second then waits for the first and reads
-   * its version, so it is refused as stale. Without the lock, its snapshot would go stale and its
-   * write fail as an internal error. SQLite starts the write transaction with this statement,
-   * though it changes no row.
+   * Takes the database's write lock before the version is read, as {@code InvestmentsHandler} does:
+   * of two writes that read the same version, the second then waits for the first and reads its
+   * version, so it is refused as stale. Without the lock, its snapshot would go stale and its write
+   * fail as an internal error. SQLite starts the write transaction with this statement, though it
+   * changes no row.
    */
   private void lockForWrite() {
     dsl.update(TXN).set(TXN.ACCOUNT_ID, TXN.ACCOUNT_ID).where(DSL.falseCondition()).execute();
