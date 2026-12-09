@@ -43,7 +43,7 @@
 
     <!-- Dependency versions, shared by every module. -->
     <jakarta-xml-bind.version>4.0.2</jakarta-xml-bind.version>
-    <jackson.version>2.21.0</jackson.version>
+    <jackson.version>2.23.0</jackson.version>
     <jackcess.version>5.0.4</jackcess.version>
     <jackcess-encrypt.version>5.0.2</jackcess-encrypt.version>
     <javalin.version>7.3.0</javalin.version>
