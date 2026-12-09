@@ -189,8 +189,8 @@
       "passed": "All checks passed.",
       "failed": "Some checks failed."
     },
-    "replacedAppEdits_one": "{{count}} change made here was replaced by Money’s version.",
-    "replacedAppEdits_other": "{{count}} changes made here were replaced by Money’s version.",
+    "replacedAppEdits_one": "{{count, number}} change made here was replaced by Money’s version.",
+    "replacedAppEdits_other": "{{count, number}} changes made here were replaced by Money’s version.",
     "identityAdopted": "This book now recognises this Money file.",
     "counts": "What was imported",
     "synced": "What changed in the book",
@@ -257,11 +257,11 @@
       "SAVINGS_GOAL_TARGET_DROPPED": "Savings goal targets not kept"
     },
     "action": {
-      "INSERTED": "{{count}} added",
-      "UPDATED": "{{count}} updated",
-      "DELETED": "{{count}} deleted",
-      "HIDDEN": "{{count}} hidden",
-      "REPLACED_APP_EDITS": "{{count}} edits made here replaced"
+      "INSERTED": "{{count, number}} added",
+      "UPDATED": "{{count, number}} updated",
+      "DELETED": "{{count, number}} deleted",
+      "HIDDEN": "{{count, number}} hidden",
+      "REPLACED_APP_EDITS": "{{count, number}} edits made here replaced"
     },
     "table": {
       "institution": "Institutions",

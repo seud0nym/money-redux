@@ -132,7 +132,11 @@ export function ImportPage() {
             label={t('import.file')}
             accept=".mny,.mbf"
             value={file}
-            onChange={setFile}
+            onChange={(f) => {
+              setFile(f)
+              // The confirmation is for the file it was given for.
+              setConfirmOwnFile(false)
+            }}
             disabled={running}
           />
           <PasswordInput

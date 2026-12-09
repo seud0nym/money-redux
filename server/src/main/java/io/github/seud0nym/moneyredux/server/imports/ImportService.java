@@ -204,16 +204,28 @@ public final class ImportService implements AutoCloseable {
     }
   }
 
+  /**
+   * Deletes a folder and what is in it, going on past an entry that cannot be deleted. A failure is
+   * logged; what is left is swept when the service next starts. The run's result is not changed by
+   * it: by then the import has committed.
+   */
   private void deleteQuietly(Path dir) {
     if (dir == null) {
       return;
     }
+    List<Path> entries;
     try (Stream<Path> walk = Files.walk(dir)) {
-      for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
-        Files.deleteIfExists(p);
-      }
+      entries = walk.sorted(Comparator.reverseOrder()).toList();
     } catch (IOException | RuntimeException e) {
       log.event(Code.IMPORT_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+      return;
+    }
+    for (Path p : entries) {
+      try {
+        Files.deleteIfExists(p);
+      } catch (IOException | RuntimeException e) {
+        log.event(Code.IMPORT_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+      }
     }
   }
 

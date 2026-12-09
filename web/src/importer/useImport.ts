@@ -9,6 +9,9 @@ export type ImportStatus = components['schemas']['ImportStatus']
 
 const KEY = ['import']
 
+/** How long to wait before the app's WebSocket is opened again after it closes. */
+const RECONNECT_MS = 3000
+
 /** The header the upload must carry: a custom header keeps another site's page from posting here. */
 const REQUEST_HEADER = 'X-MoneyRedux-Request'
 
@@ -69,24 +72,43 @@ export function useImportEvents() {
   useEffect(() => {
     if (typeof WebSocket === 'undefined') return
     const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
-    let socket: WebSocket
-    try {
-      socket = new WebSocket(`${scheme}://${window.location.host}/api/ws`)
-    } catch {
-      return
-    }
-    socket.onmessage = (event) => {
-      let message: { type?: string; status?: ImportStatus }
+    let socket: WebSocket | undefined
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let stopped = false
+    let wasConnected = false
+
+    const connect = () => {
       try {
-        message = JSON.parse(String(event.data))
+        socket = new WebSocket(`${scheme}://${window.location.host}/api/ws`)
       } catch {
         return
       }
-      if (message.type !== 'import' || !message.status) return
-      const status = message.status
-      client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
-      if (status.state === 'DONE') void client.invalidateQueries()
+      socket.onopen = () => {
+        // Messages sent while the socket was down are not replayed: refetch instead.
+        if (wasConnected) void client.invalidateQueries()
+        wasConnected = true
+      }
+      socket.onmessage = (event) => {
+        let message: { type?: string; status?: ImportStatus }
+        try {
+          message = JSON.parse(String(event.data))
+        } catch {
+          return
+        }
+        if (message.type !== 'import' || !message.status) return
+        const status = message.status
+        client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
+        if (status.state === 'DONE') void client.invalidateQueries()
+      }
+      socket.onclose = () => {
+        if (!stopped) retry = setTimeout(connect, RECONNECT_MS)
+      }
     }
-    return () => socket.close()
+    connect()
+    return () => {
+      stopped = true
+      clearTimeout(retry)
+      socket?.close()
+    }
   }, [client])
 }
