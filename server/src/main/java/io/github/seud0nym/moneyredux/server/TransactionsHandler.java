@@ -114,8 +114,9 @@ final class TransactionsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void update(Context ctx) {
-    long version = version(ctx);
+    // The body's media type and shape are checked first, as on POST.
     TxnInput in = TxnInputParser.parse(ctx);
+    long version = version(ctx);
     String uid = ctx.pathParam("uid");
     ctx.json(
         ctx.appData(ServerApp.DSL)
