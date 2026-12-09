@@ -455,7 +455,8 @@ class TransactionStageTest {
         c);
     assertTrue(c.contains("event=stage.qty_rule_code rank=0 src_type=13 effect=REMOVE"), c);
     assertTrue(c.contains("event=stage.qty_rule_account id=6 rank=0"), c);
-    assertFalse(c.contains("28.00") || c.contains("2800"), "no amounts in the log");
+    String untimed = CanaryTest.withoutTimings(c);
+    assertFalse(untimed.contains("28.00") || untimed.contains("2800"), "no amounts in the log");
     assertTrue(Files.readString(priv.resolve("report.txt")).contains("ACCOUNT VALUES"));
   }
 
@@ -604,7 +605,7 @@ class TransactionStageTest {
     assertFalse(
         c.contains("event=stage.balance_component id=1 "), "matching accounts are not broken down");
     assertFalse(c.contains("123.45"));
-    assertFalse(c.contains("12345"));
+    assertFalse(CanaryTest.withoutTimings(c).contains("12345"));
     String report = Files.readString(priv.resolve("report.txt"));
     assertTrue(report.contains("-123.45   <-- differs"), report);
     assertTrue(report.contains("WHY BALANCES DIFFER"), report);

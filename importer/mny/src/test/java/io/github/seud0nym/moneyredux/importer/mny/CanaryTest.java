@@ -50,7 +50,17 @@ class CanaryTest {
     return new Path[] {Files.createDirectories(base.resolve("out")), base.resolve("logs")};
   }
 
-  static void assertNoCanary(String text) {
+  /**
+   * The log with its timestamps and durations blanked. A duration is not data, but its digits can
+   * coincide with a canary's (a slow run lasting {@code ms=1987} ms matched the canary digits
+   * "1987"), so leak checks must not search them.
+   */
+  static String withoutTimings(String log) {
+    return log.replaceAll("\\bts=\\S+", "ts=").replaceAll("\\bms=\\d+", "ms=");
+  }
+
+  static void assertNoCanary(String rawText) {
+    String text = withoutTimings(rawText);
     for (String c : SyntheticMoney.CANARIES) {
       assertFalse(text.contains(c), "leaked canary fragment " + c + ":\n" + text);
     }
