@@ -94,9 +94,23 @@
     <web.dir>${project.basedir}/../web</web.dir>
     <!-- -Dweb.skip=true skips the web build (and so its tests and lint), for a quick Java-only build. -->
     <web.skip>false</web.skip>
+    <!-- Set true by the "m2e" profile: the editor does not build the web UI, so it must not wipe an earlier Maven build's copy. -->
+    <clean.web.skip>false</clean.web.skip>
   </properties>
 
   <profiles>
+    <!-- Active only inside m2e (VS Code, Eclipse), which sets m2e.version. Maven itself never activates it. -->
+    <profile>
+      <id>m2e</id>
+      <activation>
+        <property>
+          <name>m2e.version</name>
+        </property>
+      </activation>
+      <properties>
+        <clean.web.skip>true</clean.web.skip>
+      </properties>
+    </profile>
     <!-- CI job "sqlite-crypt" (design question 18): the same build and tests on sqlite-jdbc-crypt. -->
     <profile>
       <id>sqlite-crypt</id>
@@ -335,6 +349,7 @@
               <goal>run</goal>
             </goals>
             <configuration>
+              <skip>${clean.web.skip}</skip>
               <target>
                 <delete dir="${project.build.outputDirectory}/web"/>
               </target>
