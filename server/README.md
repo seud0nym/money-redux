@@ -44,7 +44,9 @@ symbolic link is treated like a configured folder, and a missing folder named th
 
 In the container, `/data` is owner-only in the image, so a named volume passes. A bind-mounted host folder keeps its
 own mode: if startup stops with `DATA_DIR_NOT_PRIVATE`, make it owner-only on the host (`chmod 700 <folder>`, owned
-by uid 10001). Removing only the write bits (`chmod go-w`) passes the check, but other local users can then still
+by uid 10001). Under rootless Podman or Docker the container's uid 10001 is a different host uid: with Podman, set
+the owner with `podman unshare chown 10001:10001 <folder>`; with rootless Docker, the owner is the first subordinate
+uid in `/etc/subuid` for your user, plus 10000. Removing only the write bits (`chmod go-w`) passes the check, but other local users can then still
 read the book. The container's user must be able to write to the folder: on a root-owned volume startup stops when
 the log folder is made (`server.start_failed`). Where group write access is intended (a volume a platform makes
 group-writable for the app's group, such as Kubernetes `fsGroup`), set `MONEYREDUX_ALLOW_SHARED_DATA_DIR=true` (or
