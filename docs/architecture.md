@@ -112,7 +112,8 @@ Decided in issue #77; the standalone rule is from issue #64.
   on every start. A folder that is configured (`data-dir`), or a default path that is a symbolic link, is never
   changed: if group or others can write to it, startup stops with `config.invalid` (`DATA_DIR_NOT_PRIVATE`,
   `data-dir`), never the path. Only the permission bits are read, as the process sees them. Where the file system
-  has no POSIX permissions (Windows), an existing configured folder is not checked.
+  has no POSIX permissions (Windows), an existing configured folder, or a default path that is a symbolic link, is
+  neither checked nor changed (issue #76).
 - **The container.** The image creates `/data` owned by its own user (uid 10001) with mode `700`, and sets
   `data-dir` to it. A named volume starts as a copy of that folder, so it passes with no setting. A bind mount
   keeps the host folder's mode: one made with `mkdir` under the usual umask (`755`) passes; a group- or
