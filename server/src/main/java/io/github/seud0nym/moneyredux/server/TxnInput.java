@@ -9,6 +9,11 @@ import java.util.List;
  * /api/transactions/{uid}}. A {@code PUT} replaces every field listed here; the kind, the account
  * and import references are kept.
  *
+ * @param uid on {@code POST} only: the new transaction's uid, made by the client (a lowercase
+ *     UUIDv7, as {@code Uid} makes), so that a retry is safe. A retry with the same uid that would
+ *     write the same transaction writes nothing and returns that transaction; any other request
+ *     with a uid already used, or used by a transaction since deleted, is refused ({@code
+ *     UID_IN_USE}). The server makes one when none is given. Refused on {@code PUT}.
  * @param postedOn {@code YYYY-MM-DD}
  * @param amountCents minor units of the account's currency, signed from the account's point of
  *     view; the splits must sum to it
@@ -19,6 +24,7 @@ import java.util.List;
  * @param splits one or more lines, in display order
  */
 public record TxnInput(
+    @OpenApiNullable String uid,
     @OpenApiRequired String postedOn,
     @OpenApiNullable String number,
     @OpenApiNullable String payeeUid,

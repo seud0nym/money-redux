@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.DELETED_ROW;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
@@ -221,17 +222,46 @@ final class TxnStore {
 
   // ---- writes ----------------------------------------------------------------------------------
 
-  /** Creates a standard transaction in the account, with its lines and transfers' other sides. */
+  /**
+   * Creates a standard transaction in the account, with its lines and transfers' other sides.
+   *
+   * <p>A request that names the new transaction's uid can be retried safely, as when its answer was
+   * lost. If a transaction already has that uid and this request would write the same transaction
+   * (same account, header and lines, the payee it would create having the name the existing payee
+   * has), nothing is written and that transaction is returned: the same answer the first request
+   * got, as long as nothing has changed it since. Any other request is refused, once checked as any
+   * create is, with {@link ErrorCode#UID_IN_USE}, as is a uid whose transaction was deleted ({@code
+   * deleted_row} keeps it), so a deleted entry is not made again. The transaction row is the record
+   * of the key, so the key lasts as long as the transaction and its tombstone do, across restarts.
+   */
   TxnDetail create(String accountUid, TxnInput in) {
+    if (in.uid() != null) {
+      // Two copies of one request in flight: the second waits here and then finds the first's.
+      lockForWrite();
+    }
     Acct account = account(accountUid);
     if (account == null) {
       throw notFound();
     }
+    if (in.uid() != null) {
+      TxnRecord existing = dsl.fetchOne(TXN, TXN.UID.eq(in.uid()));
+      if (existing != null) {
+        return replay(existing, account, in);
+      }
+    }
     Long payeeId = payeeId(in);
     List<Line> lines = resolve(in, account, STANDARD, Map.of());
+    // After the checks, so an invalid request is refused as any create is; the caller's rollback
+    // removes a payee made above.
+    if (in.uid() != null
+        && dsl.fetchExists(
+            DELETED_ROW,
+            DELETED_ROW.TABLE_NAME.eq(TXN.getName()).and(DELETED_ROW.ROW_KEY.eq(in.uid())))) {
+      throw conflict(ErrorCode.UID_IN_USE);
+    }
 
     TxnRecord t = dsl.newRecord(TXN);
-    t.setUid(Uid.next());
+    t.setUid(in.uid() != null ? in.uid() : Uid.next());
     t.setAccountId(account.id());
     t.setKind(STANDARD);
     header(t, in, payeeId);
@@ -243,6 +273,75 @@ final class TxnStore {
       }
     }
     return detail(t.getId());
+  }
+
+  /**
+   * The answer to a create whose uid the transaction {@code t} already has: {@code t} itself when
+   * nothing has changed it since it was created (its version is still the 0 a create gives) and the
+   * request would write it as it is, else {@link ErrorCode#UID_IN_USE}. So a replay returns exactly
+   * the first answer, and an edit, even one that restores the original values with new lines or a
+   * new transfer side, ends replay. The request is checked against the book as a create would be
+   * first, so an invalid one is refused the same way. Writes nothing.
+   */
+  private TxnDetail replay(TxnRecord t, Acct account, TxnInput in) {
+    // In the order a create checks: the payee, then the lines.
+    boolean same = samePayee(in, t.getPayeeId());
+    List<Line> lines = resolve(in, account, STANDARD, Map.of());
+    List<TxnSplitRecord> old = linesOf(t);
+    same =
+        same
+            && t.getRevision() == 0
+            && t.getAccountId() == account.id()
+            && STANDARD.equals(t.getKind())
+            && Objects.equals(t.getPostedOn(), in.postedOn())
+            && Objects.equals(t.getNumber(), in.number())
+            && Objects.equals(t.getMemo(), in.memo())
+            && t.getAmountCents() == in.amountCents()
+            && Objects.equals(t.getClearedState(), in.clearedState())
+            && t.getIsVoid() == flag(in.voided())
+            && old.size() == lines.size();
+    for (int i = 0; same && i < lines.size(); i++) {
+      same = sameLine(old.get(i), lines.get(i));
+    }
+    if (!same) {
+      throw conflict(ErrorCode.UID_IN_USE);
+    }
+    return detail(t.getId());
+  }
+
+  /**
+   * Whether the request names the payee the existing transaction has, without creating one: a new
+   * payee's name matches the transaction's payee when that has the name (the first request made
+   * it). A payee uid is checked as a create checks it.
+   */
+  private boolean samePayee(TxnInput in, Long existing) {
+    if (in.newPayeeName() == null) {
+      return Objects.equals(existing, payeeId(in));
+    }
+    return existing != null
+        && in.newPayeeName()
+            .equals(
+                dsl.select(PAYEE.NAME)
+                    .from(PAYEE)
+                    .where(PAYEE.ID.eq(existing))
+                    .fetchSingle(PAYEE.NAME));
+  }
+
+  /** Whether an existing line is what a create would write for the request line. */
+  private boolean sameLine(TxnSplitRecord s, Line line) {
+    if (s.getAmountCents() != line.amount()
+        || !Objects.equals(s.getCategoryId(), line.categoryId())
+        || !Objects.equals(s.getMemo(), line.memo())
+        || s.getInvestmentTxnId() != null
+        || (s.getTransferSplitId() != null) != line.isTransfer()) {
+      return false;
+    }
+    if (!line.isTransfer()) {
+      return true;
+    }
+    OtherSide o = otherSide(s);
+    return o.split().getAmountCents() == line.transferAmount()
+        && o.txn().getAccountId() == line.transferTo().id();
   }
 
   /**

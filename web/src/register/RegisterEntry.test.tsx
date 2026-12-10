@@ -7,6 +7,7 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { createI18n } from '../i18n'
+import en from '../i18n/en.json'
 import { RegisterPage } from './RegisterPage'
 
 // Synthetic data only, with canary strings.
@@ -1134,5 +1135,137 @@ describe('concurrency: the version of a transaction', () => {
     expect(
       within(await entryForm('Edit transaction')).getByLabelText('Memo', { selector: 'input' }),
     ).toHaveValue('Canary memo typed')
+  })
+})
+
+describe('idempotent create: the entry carries a client uid', () => {
+  const UUID7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+  const POST = '/api/accounts/{uid}/transactions'
+
+  function uidOf(c: Call): unknown {
+    return (c.init.body as { uid?: unknown }).uid
+  }
+
+  async function fillAndSave(
+    user: ReturnType<typeof userEvent.setup>,
+    amount: string,
+    save = '{Enter}',
+  ) {
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    const field = within(form).getByLabelText('Amount', { selector: 'input' })
+    await user.clear(field)
+    await user.type(field, `${amount}${save}`)
+  }
+
+  it('every POST carries a uid of UUIDv7 shape', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await fillAndSave(user, '-5')
+    await waitFor(() => expect(sent('POST', POST)).toHaveLength(1))
+    expect(String(uidOf(sent('POST', POST)[0]))).toMatch(UUID7)
+  })
+
+  it('submitting again after a refused save sends the same uid', async () => {
+    const user = userEvent.setup()
+    let refuse = true
+    handler = (c) => {
+      if (c.method === 'POST' && refuse) {
+        refuse = false
+        return { error: { code: 'TRANSFER_AMOUNT', params: {} } }
+      }
+      return undefined
+    }
+    renderPage()
+    await fillAndSave(user, '-5')
+    await waitFor(() => expect(sent('POST', POST)).toHaveLength(1))
+    const form = await entryForm()
+    await within(form).findByText(/other account's currency/)
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('POST', POST)).toHaveLength(2))
+    const [first, second] = sent('POST', POST)
+    expect(String(uidOf(first))).toMatch(UUID7)
+    expect(uidOf(second)).toBe(uidOf(first))
+  })
+
+  it('submitting again after a network failure sends the same uid', async () => {
+    const user = userEvent.setup()
+    let fail = true
+    handler = (c) => {
+      if (c.method === 'POST' && fail) {
+        fail = false
+        throw new TypeError('network down')
+      }
+      return undefined
+    }
+    renderPage()
+    await fillAndSave(user, '-5')
+    await waitFor(() => expect(sent('POST', POST)).toHaveLength(1))
+    const form = await entryForm()
+    await waitFor(() => expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled())
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('POST', POST)).toHaveLength(2))
+    const [first, second] = sent('POST', POST)
+    expect(String(uidOf(first))).toMatch(UUID7)
+    expect(uidOf(second)).toBe(uidOf(first))
+  })
+
+  it('the next new entry after a successful save sends a different uid', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await fillAndSave(user, '-5')
+    await waitFor(() => expect(sent('POST', POST)).toHaveLength(1))
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('form', { name: 'New transaction' })).getByLabelText('Amount', {
+          selector: 'input',
+        }),
+      ).toHaveValue(''),
+    )
+    await fillAndSave(user, '-6')
+    await waitFor(() => expect(sent('POST', POST)).toHaveLength(2))
+    const [first, second] = sent('POST', POST)
+    expect(String(uidOf(second))).toMatch(UUID7)
+    expect(uidOf(second)).not.toBe(uidOf(first))
+  })
+
+  it('an edit (PUT) sends no uid', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const grid = await screen.findByRole('grid', { name: 'Register' })
+    await within(grid).findByText('Canary Shop')
+    grid.focus()
+    await user.keyboard('{Enter}')
+    const form = await entryForm('Edit transaction')
+    await waitFor(() =>
+      expect(within(form).getByLabelText('Memo', { selector: 'input' })).toHaveValue('Canary memo'),
+    )
+    const amount = within(form).getByLabelText('Amount', { selector: 'input' })
+    await user.clear(amount)
+    await user.type(amount, '-15{Enter}')
+    await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(1))
+    const uid = uidOf(sent('PUT', '/api/transactions/{uid}')[0])
+    expect(uid === null || uid === undefined).toBe(true)
+    expect(sent('POST', POST)).toHaveLength(0)
+  })
+
+  it('a UID_IN_USE refusal shows the catalogue text and reads the register again', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.method === 'POST' && c.path === POST
+        ? { error: { code: 'UID_IN_USE', params: {} }, status: 409 }
+        : undefined
+    renderPage()
+    await waitFor(() => expect(sent('GET', '/api/accounts/{uid}/register')).toHaveLength(1))
+    const reads = () => sent('GET', '/api/accounts/{uid}/register').length
+    const before = reads()
+    await fillAndSave(user, '-5')
+    const text = en.errors.UID_IN_USE
+    expect(text, 'errors.UID_IN_USE is in the catalogue').toBeTruthy()
+    const form = await entryForm()
+    expect(await within(form).findByText(text)).toBeInTheDocument()
+    await waitFor(() => expect(reads()).toBeGreaterThan(before))
   })
 })

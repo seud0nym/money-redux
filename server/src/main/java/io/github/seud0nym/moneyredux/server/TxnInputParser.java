@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.javalin.http.Context;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,6 +16,7 @@ final class TxnInputParser {
 
   private static final Set<String> TXN_FIELDS =
       Set.of(
+          "uid",
           "postedOn",
           "number",
           "payeeUid",
@@ -32,10 +34,15 @@ final class TxnInputParser {
 
   /**
    * The request's body as a {@link TxnInput}, with {@code clearedState} and {@code voided}
-   * defaulted. Checks shape only; references and sums are checked against the book when writing.
+   * defaulted. Checks shape only; references and sums are checked against the book when writing. A
+   * {@code uid} is allowed only when {@code create}, and must be a lowercase UUIDv7.
    */
-  static TxnInput parse(Context ctx) {
+  static TxnInput parse(Context ctx, boolean create) {
     RequestBody body = RequestBody.read(ctx, TXN_FIELDS);
+    String uid = body.optionalString("uid");
+    if (uid != null && (!create || !Uid.isValid(uid))) {
+      throw badRequest("uid");
+    }
     String postedOn = body.requiredDate("postedOn");
     String clearedState = body.optionalString("clearedState");
     if (clearedState == null) {
@@ -64,6 +71,7 @@ final class TxnInputParser {
               s.optionalLong("transferAmountCents")));
     }
     return new TxnInput(
+        uid,
         postedOn,
         body.optionalString("number"),
         payeeUid,

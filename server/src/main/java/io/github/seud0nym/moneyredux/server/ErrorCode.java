@@ -68,5 +68,12 @@ public enum ErrorCode {
    * Nothing was written; read it again.
    */
   STALE,
+  /**
+   * The uid a new transaction was sent with is already used, by a transaction this request would
+   * not write (another request's, or one changed since), or by one since deleted. Nothing was
+   * written. A retry of a create whose answer was lost gets this when the first request was saved
+   * and the entry has changed since.
+   */
+  UID_IN_USE,
   INTERNAL_ERROR
 }

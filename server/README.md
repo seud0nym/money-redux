@@ -167,12 +167,21 @@ HTTP by the integration tests (`TransactionsApiTest`).
   deletes both. A transfer whose other side is one line of a split transaction can change amount from either side,
   but is removed, voided or retargeted only from the split transaction, and its one-line side cannot itself be split
   (`TRANSFER_IN_SPLIT`, 409).
-- Concurrency is optimistic. A transaction read carries a `version` (its `updated_at_ms`; register rows carry it
-  too), and `PUT` and `DELETE` must send the version read as `?version=` (missing or not a whole number:
+- Concurrency is optimistic. A transaction read carries a `version` (its `revision`, migration V6; register rows
+  carry it too), and `PUT` and `DELETE` must send the version read as `?version=` (missing or not a whole number:
   `BAD_REQUEST`). A different version is refused with `STALE` (409) before anything is written, so an editor open in
   one window cannot save old values over a change saved from another. An update that changes anything, its lines
   included, moves on the version of the transaction and of the other side of each of its transfers, so an edit to
   either side makes an editor of the other side stale; an update that changes nothing keeps the version.
+- A create is made safe to retry by sending the new transaction's `uid` in the body: a lowercase UUIDv7 made by the
+  client (else `BAD_REQUEST` on `uid`; the server makes one when none is sent; a `PUT` refuses it). If a transaction
+  already has that uid, nothing has changed it since it was made (its version is still 0), and the request would write
+  that same transaction (same account, fields and lines, a `newPayeeName` matching the payee the first request made),
+  nothing is written and it is returned (201) as the first answer was, so a retry after a lost answer makes no second
+  transaction or payee. Any other request with that uid, or one whose transaction has been deleted (its tombstone in
+  `deleted_row`), is checked as any create is and then refused with `UID_IN_USE` (409). The transaction row is the
+  record of the key, so no table is needed and it survives a restart. The register makes one uid per new entry and
+  sends it with every save of that entry.
 - Imported rows are edited like any other and keep their Money id; a re-import replaces app edits (D15). Investment
   activities and their cash legs are refused (`INVESTMENT_TXN`, 409) until the investment work.
 - Each line of a transaction read gives its category's `categoryPath` (names from the top level down; empty for none),
@@ -206,11 +215,13 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
   find its keys, so `CHECK`s use only what its parser knows: no `GLOB` or `printf`, and `COLLATE` straight after the
   type. Its open-source parser cannot read `CREATE TRIGGER`; the `Cannot parse SQL` lines it logs for triggers at
   INFO are expected.
-- New rows get their `uid` from `Uid.next()` (UUIDv7). Ordinary inserts and updates leave `created_at_ms` and
-  `updated_at_ms` to the triggers. Sync and restore, which must keep a row's saved times, supply both on insert and
-  `updated_at_ms` on update; the triggers then keep them. `deleted_row` is written only by triggers. Never use
-  `INSERT OR REPLACE` (or `REPLACE`) on a user-data table: SQLite's implicit delete does not fire the delete trigger,
-  so the replaced row would leave no tombstone. Use an upsert (`ON CONFLICT ... DO UPDATE`), which keeps the `uid`.
+- New rows get their `uid` from `Uid.next()` (UUIDv7). The one exception is a new transaction whose `uid` the client
+  sent (idempotent create, above), which must pass `Uid.isValid` first. Ordinary inserts and updates leave
+  `created_at_ms` and `updated_at_ms` to the triggers. Sync and restore, which must keep a row's saved times, supply
+  both on insert and `updated_at_ms` on update; the triggers then keep them. `deleted_row` is written only by
+  triggers. Never use `INSERT OR REPLACE` (or `REPLACE`) on a user-data table: SQLite's implicit delete does not fire
+  the delete trigger, so the replaced row would leave no tombstone. Use an upsert (`ON CONFLICT ... DO UPDATE`), which
+  keeps the `uid`.
 - `Seed` loads the starter data a new book gets (`docs/schema-design.md` section 7) from `src/main/resources/seed/`:
   `currencies`, `accountGroups(locale)` and `categories(locale)`. Localised files are under `seed/<locale>/`, with
   fallback to the language and then `en`.

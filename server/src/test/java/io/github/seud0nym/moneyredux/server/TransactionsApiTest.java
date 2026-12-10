@@ -30,6 +30,11 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -2093,5 +2098,489 @@ class TransactionsApiTest {
         update(
             created.get("uid").asText(), body("2024-03-01", -100, line(-100).put("uid", lineUid)));
     assertEquals(List.of(), path(cleared.get("splits").get(0)));
+  }
+
+  // ---- 7. idempotent create: a client-chosen uid (issue 174) ------------------------------------
+
+  private static final String MISSING_UID = "01890000-0000-7000-8000-0000000000a1";
+
+  /** The rows a refused or repeated create must not change: {txn, txn_split, payee}. */
+  private long[] rowCounts() throws SQLException {
+    return new long[] {txnCount(), splitCount(), payeeCount()};
+  }
+
+  private void assertRowCounts(long[] expected) throws SQLException {
+    assertEquals(expected[0], txnCount(), "txn rows");
+    assertEquals(expected[1], splitCount(), "txn_split rows");
+    assertEquals(expected[2], payeeCount(), "payee rows");
+  }
+
+  /** A fully specified single-line body, so each field can be changed on its own. */
+  private ObjectNode fullBody(String payeeUid, String categoryUid) {
+    ObjectNode n =
+        body("2024-02-29", -1_500, line(-1_500, categoryUid).put("memo", "CANARY_MEMO_L"));
+    return n.put("payeeUid", payeeUid)
+        .put("number", "CANARY_NUMBER")
+        .put("memo", "CANARY_MEMO")
+        .put("clearedState", "uncleared")
+        .put("voided", false);
+  }
+
+  private static ObjectNode withUid(ObjectNode n, String uid) {
+    return n.put("uid", uid);
+  }
+
+  @Test
+  void aClientUidIsUsedForTheNewTransaction() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String uid = Uid.next();
+
+    Resp r = post(a, withUid(simple("2024-03-01", -100), uid));
+
+    assertEquals(201, r.status(), String.valueOf(r.body()));
+    assertEquals(uid, r.body().get("uid").asText());
+    assertTrue(txnExists(uid));
+    assertEquals(uid, detail(uid).get("uid").asText());
+    assertConsistent();
+  }
+
+  @Test
+  void aLiteralVersion7UidIsAccepted() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+
+    Resp r = post(a, withUid(simple("2024-03-01", -100), MISSING_UID));
+
+    assertEquals(201, r.status(), String.valueOf(r.body()));
+    assertEquals(MISSING_UID, r.body().get("uid").asText());
+  }
+
+  @Test
+  void anAbsentOrNullUidMakesTheServerChooseOne() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+
+    JsonNode absent = create(a, simple("2024-03-01", -100));
+    JsonNode explicitNull = create(a, simple("2024-03-01", -100).putNull("uid"));
+
+    assertTrue(absent.get("uid").asText().matches("[0-9a-f-]{36}"));
+    assertTrue(explicitNull.get("uid").asText().matches("[0-9a-f-]{36}"));
+    assertNotEquals(absent.get("uid").asText(), explicitNull.get("uid").asText());
+    assertEquals(2, txnCount());
+  }
+
+  @Test
+  void aMalformedUidIsABadRequestNamingUidAndWritesNothing() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    long[] before = rowCounts();
+    String good = Uid.next();
+    List<JsonNode> bad = new ArrayList<>();
+    bad.add(json.getNodeFactory().textNode(good.toUpperCase()));
+    bad.add(json.getNodeFactory().textNode("550e8400-e29b-41d4-a716-446655440000")); // version 4
+    bad.add(json.getNodeFactory().textNode("01890000-0000-7000-c000-0000000000a1")); // variant c
+    bad.add(json.getNodeFactory().textNode(good.substring(1))); // too short
+    bad.add(json.getNodeFactory().textNode(good + "0")); // too long
+    bad.add(json.getNodeFactory().textNode(good.replace("-", ""))); // no dashes
+    bad.add(json.getNodeFactory().textNode(""));
+    bad.add(json.getNodeFactory().textNode("CANARY_NOT_A_UID"));
+    bad.add(json.getNodeFactory().numberNode(42));
+    bad.add(json.getNodeFactory().booleanNode(true));
+    bad.add(json.createObjectNode());
+
+    for (JsonNode value : bad) {
+      ObjectNode in = simple("2024-03-01", -100);
+      in.set("uid", value);
+      assertError(post(a, in), 400, "BAD_REQUEST", "uid");
+    }
+
+    assertRowCounts(before);
+  }
+
+  @Test
+  void theSameUidAndBodyAgainReturnsTheFirstResponseAndWritesNothingNew() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String p = payee("CANARY_PAYEE");
+    String bills = category("CANARY_BILLS");
+    String uid = Uid.next();
+    ObjectNode in = withUid(fullBody(p, bills), uid);
+
+    Resp first = post(a, in);
+    assertEquals(201, first.status(), String.valueOf(first.body()));
+    long[] afterFirst = rowCounts();
+    Resp again = post(a, in);
+    Resp thirdTime = post(a, in);
+
+    assertEquals(201, again.status(), String.valueOf(again.body()));
+    assertEquals(first.body(), again.body(), "same response, version included");
+    assertEquals(first.body(), thirdTime.body());
+    assertRowCounts(afterFirst);
+    assertEquals(1, num("select count(*) from txn where uid = ?", uid));
+    assertConsistent();
+  }
+
+  @Test
+  void aRetryOfAPostWithANewPayeeNameCreatesNoSecondPayeeAndKeepsThePayeeUid() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String uid = Uid.next();
+    ObjectNode in = withUid(simple("2024-03-01", -100).put("newPayeeName", "CANARY_NEW"), uid);
+    long before = payeeCount();
+
+    Resp first = post(a, in);
+    Resp again = post(a, in);
+
+    assertEquals(201, first.status(), String.valueOf(first.body()));
+    assertEquals(201, again.status(), String.valueOf(again.body()));
+    assertEquals(before + 1, payeeCount());
+    assertEquals(1, num("select count(*) from payee where name = 'CANARY_NEW'"));
+    assertEquals(first.body().get("payeeUid").asText(), again.body().get("payeeUid").asText());
+    assertEquals(first.body(), again.body());
+  }
+
+  @Test
+  void copiesOfOneCreateSentAtOnceWriteItOnceAndAllGetTheSameAnswer() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    ObjectNode in =
+        withUid(
+            body("2024-03-01", -700, transfer(-700, b)).put("newPayeeName", "CANARY_AT_ONCE"),
+            Uid.next());
+    long[] before = rowCounts();
+    int copies = 6;
+    ExecutorService pool = Executors.newFixedThreadPool(copies);
+    try {
+      // Every copy waits at the gate, so they reach the server together.
+      CountDownLatch gate = new CountDownLatch(1);
+      List<Future<Resp>> sent = new ArrayList<>();
+      for (int i = 0; i < copies; i++) {
+        sent.add(
+            pool.submit(
+                () -> {
+                  gate.await();
+                  return post(a, in);
+                }));
+      }
+      gate.countDown();
+      List<Resp> answers = new ArrayList<>();
+      for (Future<Resp> f : sent) {
+        answers.add(f.get(30, TimeUnit.SECONDS));
+      }
+      for (Resp r : answers) {
+        assertEquals(201, r.status(), String.valueOf(r.body()));
+        assertEquals(answers.get(0).body(), r.body());
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+    // One transaction and its other side, their two lines, one new payee.
+    assertRowCounts(new long[] {before[0] + 2, before[1] + 2, before[2] + 1});
+    assertEquals(1, num("select count(*) from payee where name = 'CANARY_AT_ONCE'"));
+    assertConsistent();
+  }
+
+  @Test
+  void aRetryOfATransferWritesOneOtherSideOnly() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String uid = Uid.next();
+    ObjectNode in = withUid(body("2024-03-01", -700, transfer(-700, b)), uid);
+
+    Resp first = post(a, in);
+    assertEquals(201, first.status(), String.valueOf(first.body()));
+    assertEquals(2, txnCount(), "the transaction and its other side");
+    long[] afterFirst = rowCounts();
+    Resp again = post(a, in);
+
+    assertEquals(201, again.status(), String.valueOf(again.body()));
+    assertEquals(first.body(), again.body());
+    assertRowCounts(afterFirst);
+    assertEquals(
+        first.body().get("splits").get(0).get("transferTxnUid"),
+        again.body().get("splits").get(0).get("transferTxnUid"));
+    assertConsistent();
+  }
+
+  @Test
+  void aRetryOfASplitTransactionWritesItsLinesOnce() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String bills = category("CANARY_BILLS");
+    String uid = Uid.next();
+    ObjectNode in =
+        withUid(body("2024-03-01", -900, line(-400, bills), line(-200), transfer(-300, b)), uid);
+
+    Resp first = post(a, in);
+    assertEquals(201, first.status(), String.valueOf(first.body()));
+    long[] afterFirst = rowCounts();
+    Resp again = post(a, in);
+
+    assertEquals(201, again.status(), String.valueOf(again.body()));
+    assertEquals(first.body(), again.body());
+    assertEquals(3, again.body().get("splits").size());
+    assertRowCounts(afterFirst);
+    assertConsistent();
+  }
+
+  /** Each variant changes one thing about the request; the same uid then means a different one. */
+  @Test
+  void theSameUidWithADifferentRequestIsUidInUseAndWritesNothing() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String other = account("CANARY_SAVINGS", "bank");
+    String p = payee("CANARY_PAYEE");
+    String p2 = payee("CANARY_PAYEE2");
+    String bills = category("CANARY_BILLS");
+    String power = category("CANARY_POWER");
+    String uid = Uid.next();
+    assertEquals(201, post(a, withUid(fullBody(p, bills), uid)).status());
+    long[] before = rowCounts();
+
+    List<String> names = new ArrayList<>();
+    List<ObjectNode> variants = new ArrayList<>();
+    names.add("date");
+    variants.add(withUid(fullBody(p, bills), uid).put("postedOn", "2024-03-01"));
+    names.add("amount");
+    ObjectNode amount = withUid(fullBody(p, bills), uid).put("amountCents", -1_501);
+    ((ObjectNode) amount.get("splits").get(0)).put("amountCents", -1_501);
+    variants.add(amount);
+    names.add("number");
+    variants.add(withUid(fullBody(p, bills), uid).put("number", "CANARY_NUMBER2"));
+    names.add("memo");
+    variants.add(withUid(fullBody(p, bills), uid).put("memo", "CANARY_MEMO2"));
+    names.add("clearedState");
+    variants.add(withUid(fullBody(p, bills), uid).put("clearedState", "cleared"));
+    names.add("voided");
+    variants.add(withUid(fullBody(p, bills), uid).put("voided", true));
+    names.add("payeeUid");
+    variants.add(withUid(fullBody(p2, bills), uid));
+    names.add("newPayeeName instead of payeeUid");
+    variants.add(
+        withUid(fullBody(p, bills), uid).putNull("payeeUid").put("newPayeeName", "CANARY_N"));
+    names.add("split category");
+    variants.add(withUid(fullBody(p, power), uid));
+    names.add("split memo");
+    ObjectNode lineMemo = withUid(fullBody(p, bills), uid);
+    ((ObjectNode) lineMemo.get("splits").get(0)).put("memo", "CANARY_MEMO_L2");
+    variants.add(lineMemo);
+    names.add("split as transfer");
+    variants.add(withUid(body("2024-02-29", -1_500, transfer(-1_500, other)), uid));
+
+    for (int i = 0; i < variants.size(); i++) {
+      assertError(post(a, variants.get(i)), 409, "UID_IN_USE", null);
+      assertRowCounts(before);
+      assertEquals(1, num("select count(*) from txn where uid = ?", uid), names.get(i));
+    }
+    // Another account in the path.
+    assertError(post(other, withUid(fullBody(p, bills), uid)), 409, "UID_IN_USE", null);
+    assertRowCounts(before);
+    assertEquals(id("account", a), num("select account_id from txn where uid = ?", uid));
+  }
+
+  @Test
+  void theSameUidWithADifferentSplitAmountOrTransferAccountIsUidInUse() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String c = account("CANARY_CARD", "bank");
+    String uid = Uid.next();
+    assertEquals(
+        201,
+        post(a, withUid(body("2024-03-01", -900, line(-600), transfer(-300, b)), uid)).status());
+    long[] before = rowCounts();
+
+    assertError(
+        post(a, withUid(body("2024-03-01", -900, line(-500), transfer(-400, b)), uid)),
+        409,
+        "UID_IN_USE",
+        null);
+    assertError(
+        post(a, withUid(body("2024-03-01", -900, line(-600), transfer(-300, c)), uid)),
+        409,
+        "UID_IN_USE",
+        null);
+    assertRowCounts(before);
+  }
+
+  @Test
+  void retryingTheOriginalBodyAfterAPutChangedTheTransactionIsUidInUse() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String uid = Uid.next();
+    ObjectNode in = withUid(simple("2024-03-01", -100), uid);
+    JsonNode created = create(a, in);
+    String lineUid = created.get("splits").get(0).get("uid").asText();
+    ObjectNode edit = body("2024-03-01", -250, line(-250).put("uid", lineUid));
+    update(uid, edit);
+    long[] before = rowCounts();
+
+    assertError(post(a, in), 409, "UID_IN_USE", null);
+
+    assertRowCounts(before);
+    assertEquals(-250, num("select amount_cents from txn where uid = ?", uid));
+  }
+
+  @Test
+  void retryingAfterTheTransactionWasDeletedIsUidInUseAndItIsNotCreatedAgain() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String uid = Uid.next();
+    ObjectNode in = withUid(simple("2024-03-01", -100), uid);
+    create(a, in);
+    assertEquals(204, delete(uid).status());
+    long[] before = rowCounts();
+
+    assertError(post(a, in), 409, "UID_IN_USE", null);
+
+    assertFalse(txnExists(uid));
+    assertRowCounts(before);
+    assertEquals(0, txnCount());
+  }
+
+  @Test
+  void aUidOfATransactionMadeAnotherWayIsUidInUseUnlessTheBodyMatches() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String seeded = txn(a, "2024-03-01", "standard", -100);
+    split(seeded, 0, -100, null);
+    long[] before = rowCounts();
+
+    // Seeded row (as an import would leave it): a body that is not it is refused.
+    assertError(post(a, withUid(simple("2024-03-05", -999), seeded)), 409, "UID_IN_USE", null);
+    assertRowCounts(before);
+
+    // Created without a uid, then its uid used in a post.
+    JsonNode made = create(a, simple("2024-03-02", -200));
+    String madeUid = made.get("uid").asText();
+    long[] afterMade = rowCounts();
+    assertError(post(a, withUid(simple("2024-03-02", -201), madeUid)), 409, "UID_IN_USE", null);
+    assertRowCounts(afterMade);
+    Resp same = post(a, withUid(simple("2024-03-02", -200), madeUid));
+    assertEquals(201, same.status(), String.valueOf(same.body()));
+    assertEquals(made, same.body());
+    assertRowCounts(afterMade);
+  }
+
+  @Test
+  void aDeletedTransactionsUidIsCheckedLikeAnyCreateBeforeItIsUidInUse() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String uid = Uid.next();
+    create(a, withUid(simple("2024-03-01", -100), uid));
+    assertEquals(204, delete(uid).status());
+    long[] before = rowCounts();
+
+    assertError(
+        post(a, withUid(body("2024-03-01", -1_000, line(-999)), uid)),
+        400,
+        "SPLITS_DO_NOT_SUM",
+        null);
+    assertError(
+        post(a, withUid(simple("2024-03-01", -100).put("payeeUid", Uid.next()), uid)),
+        400,
+        "UNKNOWN_REFERENCE",
+        "payeeUid");
+    // A valid request is refused, and the payee it would have made is not left behind.
+    assertError(
+        post(a, withUid(simple("2024-03-01", -100).put("newPayeeName", "CANARY_GONE"), uid)),
+        409,
+        "UID_IN_USE",
+        null);
+
+    assertRowCounts(before);
+    assertFalse(txnExists(uid));
+  }
+
+  @Test
+  void anEditThatKeepsOrRestoresTheValuesStillEndsReplay() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String c = account("CANARY_CARD", "bank");
+
+    // Lines replaced with equal ones: the values match, but the lines are not the ones made.
+    String one = Uid.next();
+    ObjectNode simpleIn = withUid(simple("2024-03-01", -100), one);
+    create(a, simpleIn);
+    update(one, simple("2024-03-01", -100));
+    long[] before = rowCounts();
+    assertError(post(a, simpleIn), 409, "UID_IN_USE", null);
+    assertRowCounts(before);
+
+    // A transfer retargeted and then pointed back: a new other side with the original values.
+    String two = Uid.next();
+    ObjectNode transferIn = withUid(body("2024-03-02", -700, transfer(-700, b)), two);
+    create(a, transferIn);
+    update(two, body("2024-03-02", -700, transfer(-700, c)));
+    update(two, body("2024-03-02", -700, transfer(-700, b)));
+    before = rowCounts();
+    assertError(post(a, transferIn), 409, "UID_IN_USE", null);
+    assertRowCounts(before);
+    assertConsistent();
+  }
+
+  @Test
+  void aRetryWithAnInvalidBodyIsRefusedLikeAnyCreate() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String uid = Uid.next();
+    create(a, withUid(simple("2024-03-01", -100), uid));
+    long[] before = rowCounts();
+
+    assertError(
+        post(a, withUid(body("2024-03-01", -1_000, line(-999)), uid)),
+        400,
+        "SPLITS_DO_NOT_SUM",
+        null);
+
+    assertRowCounts(before);
+  }
+
+  @Test
+  void aNewUidWhoseBodyIsInvalidWritesNothingAndTheUidStaysFree() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String uid = Uid.next();
+
+    assertError(
+        post(a, withUid(body("2024-03-01", -1_000, line(-999)), uid)),
+        400,
+        "SPLITS_DO_NOT_SUM",
+        null);
+    assertFalse(txnExists(uid));
+
+    assertEquals(201, post(a, withUid(simple("2024-03-01", -100), uid)).status());
+  }
+
+  @Test
+  void aPutWithAUidInTheBodyIsABadRequestAndWritesNothing() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    JsonNode created = create(a, simple("2024-03-01", -100));
+    String uid = created.get("uid").asText();
+    long version = currentVersion(uid);
+    long[] before = rowCounts();
+
+    assertError(
+        put(uid, withUid(simple("2024-03-01", -300), Uid.next())), 400, "BAD_REQUEST", "uid");
+    assertError(put(uid, withUid(simple("2024-03-01", -300), uid)), 400, "BAD_REQUEST", "uid");
+
+    assertRowCounts(before);
+    assertEquals(version, currentVersion(uid));
+    assertEquals(-100, num("select amount_cents from txn where uid = ?", uid));
+  }
+
+  @Test
+  void aPutWithANullOrAbsentUidIsStillAccepted() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    JsonNode created = create(a, simple("2024-03-01", -100));
+    String uid = created.get("uid").asText();
+    String lineUid = created.get("splits").get(0).get("uid").asText();
+
+    update(uid, body("2024-03-01", -300, line(-300).put("uid", lineUid)).putNull("uid"));
+    update(uid, body("2024-03-01", -400, line(-400).put("uid", lineUid)));
+
+    assertEquals(-400, num("select amount_cents from txn where uid = ?", uid));
+  }
+
+  @Test
+  void theOpenApiDescriptionListsAnOptionalUidOnTxnInput() throws Exception {
+    JsonNode input = get("/api/openapi.json", 200).get("components").get("schemas").get("TxnInput");
+
+    JsonNode uid = input.get("properties").get("uid");
+    assertNotNull(uid, "TxnInput.uid");
+    // A nullable string, as the other optional text fields render: {"type": ["string", "null"]}.
+    List<String> types = new ArrayList<>();
+    uid.get("type").forEach(n -> types.add(n.asText()));
+    assertEquals(List.of("string", "null"), types);
+    List<String> required = new ArrayList<>();
+    input.get("required").forEach(n -> required.add(n.asText()));
+    assertFalse(required.contains("uid"), "uid stays optional: " + required);
   }
 }
