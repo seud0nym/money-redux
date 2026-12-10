@@ -7,6 +7,7 @@ import io
 import math
 import sys
 from pathlib import Path
+from typing import Any
 
 import cairosvg
 from fontTools.pens.svgPathPen import SVGPathPen
@@ -21,9 +22,10 @@ OUT.mkdir(parents=True, exist_ok=True)
 
 class Face:
     def __init__(self, path, weight):
-        self.font = TTFont(path)
+        # fontTools tables are dynamically typed, so type the font as Any for static checkers.
+        self.font: Any = TTFont(path)
         self.gs = self.font.getGlyphSet(location={"wght": weight})
-        self.cmap = self.font.getBestCmap()
+        self.cmap = self.font.getBestCmap() or {}
         self.upm = self.font["head"].unitsPerEm
         os2, hhea = self.font["OS/2"], self.font["hhea"]
         if os2.fsSelection & (1 << 7):
@@ -140,7 +142,10 @@ def png(svg, width, path):
 
 
 def png_image(svg, width):
-    return Image.open(io.BytesIO(cairosvg.svg2png(bytestring=svg.encode(), output_width=width)))
+    data = cairosvg.svg2png(bytestring=svg.encode(), output_width=width)
+    if data is None:
+        raise RuntimeError("cairosvg returned no PNG data")
+    return Image.open(io.BytesIO(data))
 
 
 svgs = {

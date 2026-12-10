@@ -33,7 +33,7 @@ class InstanceLockTest {
 
   @Test
   void tryAcquireOnAnEmptyFolderSucceedsAndCreatesTheLockFile() throws Exception {
-    try (InstanceLock ignored = InstanceLock.tryAcquire(dir).orElseThrow()) {
+    try (InstanceLock _ = InstanceLock.tryAcquire(dir).orElseThrow()) {
       assertTrue(Files.isRegularFile(lockFile()));
     }
   }
@@ -41,14 +41,14 @@ class InstanceLockTest {
   @Test
   void tryAcquireCreatesAMissingDataFolder() throws Exception {
     Path nested = dir.resolve("CANARY_LOCK_a1").resolve("book");
-    try (InstanceLock ignored = InstanceLock.tryAcquire(nested).orElseThrow()) {
+    try (InstanceLock _ = InstanceLock.tryAcquire(nested).orElseThrow()) {
       assertTrue(Files.isRegularFile(nested.resolve(InstanceLock.FILE_NAME)));
     }
   }
 
   @Test
   void aSecondTryAcquireOnTheSameFolderWhileHeldReturnsEmpty() throws Exception {
-    try (InstanceLock ignored = InstanceLock.tryAcquire(dir).orElseThrow()) {
+    try (InstanceLock _ = InstanceLock.tryAcquire(dir).orElseThrow()) {
       assertEquals(Optional.empty(), InstanceLock.tryAcquire(dir));
     }
   }
@@ -71,7 +71,7 @@ class InstanceLockTest {
     lock.close();
     assertTrue(absentOrEmpty(lockFile()));
     assertEquals(Optional.empty(), InstanceLock.read(dir));
-    try (InstanceLock ignored = InstanceLock.tryAcquire(dir).orElseThrow()) {
+    try (InstanceLock _ = InstanceLock.tryAcquire(dir).orElseThrow()) {
       assertTrue(Files.exists(lockFile()));
     }
   }
