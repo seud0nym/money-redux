@@ -346,6 +346,172 @@ class BookTest {
     assertFalse(all.contains("CANARY_MIGRATION_FAILURE"), "no exception message");
   }
 
+  private static final String LEFTOVER_ID = "0b8f6f7e-3c52-4c0a-9d5e-1a2b3c4d5e6f";
+  private static final String LEFTOVER = Book.TEMP_PREFIX + LEFTOVER_ID + Book.TEMP_SUFFIX;
+
+  private Path leftover(String name, String age) throws Exception {
+    Path p = Files.writeString(file.resolveSibling(name), "CANARY_LEFTOVER_8c1e");
+    Files.setLastModifiedTime(
+        p,
+        java.nio.file.attribute.FileTime.from(
+            java.time.Instant.now().minus(java.time.Duration.parse(age))));
+    return p;
+  }
+
+  @Test
+  void aStartRemovesOldLeftoversAndTheirSidecars() throws Exception {
+    List<String> names =
+        List.of(LEFTOVER, LEFTOVER + "-wal", LEFTOVER + "-shm", LEFTOVER + "-journal");
+    for (String name : names) {
+      leftover(name, "PT48H");
+    }
+    Book.create(file, log).close();
+    assertOnlyTheBookIsInTheFolder();
+    for (String name : names) {
+      assertFalse(Files.exists(file.resolveSibling(name)), "removed: " + name);
+    }
+  }
+
+  @Test
+  void aRecentLeftoverIsKeptBecauseAnotherCreateMayBeUsingIt() throws Exception {
+    Path recent = leftover(LEFTOVER, "PT1M");
+    Book.create(file, log).close();
+    assertTrue(Files.exists(recent));
+  }
+
+  @Test
+  void aNameThatDoesNotMatchExactlyIsNeverTouched() throws Exception {
+    String upper = LEFTOVER_ID.toUpperCase(java.util.Locale.ROOT);
+    List<String> names =
+        List.of(
+            LEFTOVER + ".bak",
+            Book.TEMP_PREFIX + LEFTOVER_ID,
+            Book.TEMP_PREFIX + "not-a-uuid" + Book.TEMP_SUFFIX,
+            Book.TEMP_PREFIX + upper + Book.TEMP_SUFFIX,
+            "x" + LEFTOVER,
+            LEFTOVER + "-wal2",
+            LEFTOVER.substring(1),
+            "CANARY_JUNK_31c9.db");
+    for (String name : names) {
+      leftover(name, "PT48H");
+    }
+    // A directory with a matching name is not a leftover file either.
+    Path dir = Files.createDirectory(file.resolveSibling(LEFTOVER + "-shm"));
+    Book.create(file, log).close();
+    for (String name : names) {
+      assertTrue(Files.exists(file.resolveSibling(name)), "untouched: " + name);
+      assertEquals("CANARY_LEFTOVER_8c1e", Files.readString(file.resolveSibling(name)));
+    }
+    assertTrue(Files.isDirectory(dir));
+  }
+
+  @Test
+  void aLeftoverThatIsASecondLinkToTheBookIsUnlinkedAtEveryStartWhateverItsAge() throws Exception {
+    Book.create(file, log).close();
+    long before = Files.size(file);
+    // What a kill between the hard link and the unlink of the temporary name leaves. It is brand
+    // new, so only being the same file as the book can make the sweep remove it. Removing it only
+    // unlinks one name: the book is another name for the same data and is unaffected.
+    Path second = file.resolveSibling(LEFTOVER);
+    Files.createLink(second, file);
+    assertTrue(Files.isSameFile(second, file));
+    try (Book book = Book.open(file, log)) {
+      assertFalse(Files.exists(second), "the second link is gone");
+      assertEquals(before, Files.size(file), "the book's data is untouched");
+      assertTrue(count(book, "select count(*) from flyway_schema_history where success = 1") >= 1);
+    }
+  }
+
+  @Test
+  void aBookNamedLikeALeftoverIsNeverSweptAway() throws Exception {
+    Path named = file.resolveSibling(LEFTOVER);
+    Book.create(named, log).close();
+    long size = Files.size(named);
+    // Old sidecar-named files beside it are the book's own, too.
+    Path wal = leftover(LEFTOVER + "-wal", "PT48H");
+    // Checked straight after the sweep: SQLite itself deletes a -wal when the last connection
+    // closes.
+    Book.sweepLeftovers(named, log, Book.LEFTOVER_MIN_AGE);
+    assertTrue(Files.exists(wal), "the book's own sidecar name is not a leftover");
+    try (Book book = Book.open(named, log)) {
+      assertTrue(Files.isRegularFile(named), "the book is still there");
+      assertEquals(size, Files.size(named));
+      assertTrue(count(book, "select count(*) from flyway_schema_history where success = 1") >= 1);
+    }
+    assertEquals(
+        BookException.Reason.ALREADY_EXISTS,
+        assertThrows(BookException.class, () -> Book.create(named, log)).reason());
+    assertTrue(Files.isRegularFile(named), "a refused create leaves the book");
+  }
+
+  @Test
+  void aBookReachedThroughASymbolicLinkToALeftoverNameIsNeverSweptAway() throws Exception {
+    Path target = file.resolveSibling(LEFTOVER);
+    Book.create(target, log).close();
+    long size = Files.size(target);
+    try {
+      Files.createSymbolicLink(file, target.getFileName());
+    } catch (UnsupportedOperationException | java.io.IOException e) {
+      org.junit.jupiter.api.Assumptions.abort("no symbolic links here");
+    }
+    try (Book _ = Book.open(file, log)) {
+      assertEquals(size, Files.size(target), "the target is not swept away");
+    }
+    assertTrue(Files.isRegularFile(target));
+  }
+
+  @Test
+  void aBookNamedLikeALeftoverInAFolderReachedThroughALinkIsNeverSweptAway() throws Exception {
+    Path real = file.getParent();
+    Path named = real.resolve(LEFTOVER);
+    Book.create(named, log).close();
+    long size = Files.size(named);
+    Path viaLink = tmp.resolve("CANARY_LINKED_DIR_6e2f");
+    try {
+      Files.createSymbolicLink(viaLink, real);
+    } catch (UnsupportedOperationException | java.io.IOException e) {
+      org.junit.jupiter.api.Assumptions.abort("no symbolic links here");
+    }
+    try (Book _ = Book.open(viaLink.resolve(LEFTOVER), log)) {
+      assertEquals(size, Files.size(named), "the real file is not swept away");
+    }
+    assertTrue(Files.isRegularFile(named));
+  }
+
+  @Test
+  void aSecondLinkIsStillUnlinkedWhenThePathHasDotDotAfterALink() throws Exception {
+    // Windows collapses ".." lexically before following a link, so the path means base/books
+    // there; only on POSIX does ".." after a link name the link target's parent.
+    assumeFalse(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("win"));
+    // base/link -> elsewhere/child; the book is elsewhere/books/book.db; base/books does not exist.
+    Path elsewhere = Files.createDirectory(tmp.resolve("CANARY_ELSEWHERE_3a7c"));
+    Path books = Files.createDirectory(elsewhere.resolve("books"));
+    Path child = Files.createDirectory(elsewhere.resolve("child"));
+    Path base = Files.createDirectory(tmp.resolve("CANARY_BASE_9d41"));
+    try {
+      Files.createSymbolicLink(base.resolve("link"), child);
+    } catch (UnsupportedOperationException | java.io.IOException e) {
+      org.junit.jupiter.api.Assumptions.abort("no symbolic links here");
+    }
+    Path real = books.resolve(CANARY_FILE);
+    Book.create(real, log).close();
+    Path second = books.resolve(LEFTOVER);
+    Files.createLink(second, real);
+    Path viaDots = base.resolve("link").resolve("..").resolve("books").resolve(CANARY_FILE);
+    try (Book _ = Book.open(viaDots, log)) {
+      assertFalse(Files.exists(second), "the second link is unlinked");
+    }
+    assertTrue(Files.isRegularFile(real));
+  }
+
+  @Test
+  void aSweepFailureIsLoggedWithoutAPathAndDoesNotThrow() {
+    Path missing = tmp.resolve("CANARY_MISSING_DIR_0a1b").resolve("book.db");
+    Book.sweepLeftovers(missing, log, Book.LEFTOVER_MIN_AGE);
+    assertTrue(logged().contains("book.cleanup_failed"));
+    assertFalse(logged().contains("CANARY_MISSING_DIR"), "no path in the log");
+  }
+
   @Test
   void closeIsIdempotent() {
     Book book = Book.create(file, log);
