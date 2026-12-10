@@ -125,7 +125,7 @@ class UsersTest {
     "en-NZ,en-NZ,4,1,1",
     "en-GB,en-GB,4,6,1",
     "en-US,en-US,1,1,7",
-    "en,en,1,1,1",
+    "en,en,1,1,7", // CLDR reads a bare "en" as en-US, whose week starts on Sunday
     "fr-FR,fr-FR,1,1,1",
     "zh-Hant-TW,zh-Hant-TW,1,1,7",
     "en-AU-u-ca-gregory,en-AU,7,1,1"
