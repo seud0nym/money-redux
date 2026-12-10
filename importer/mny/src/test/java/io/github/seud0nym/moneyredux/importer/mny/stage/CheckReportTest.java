@@ -95,6 +95,37 @@ class CheckReportTest {
     assertNull(o.byAccount().get(8L).moneyCents(), "the exact name only");
   }
 
+  static Accounts.Account account(long id, String name, List<Adjustment> notes) {
+    return new Accounts.Account(
+        id, name, AccountKind.BANK, 1, null, null, 0, null, notes, null, false, null, null, null);
+  }
+
+  @Test
+  void repeatedMoneyNamesStayRepeatedSoTheyAreReportedAmbiguous() throws IOException {
+    // Staging renames the second "CANARY_SAVINGS" to "CANARY_SAVINGS (2)"; the export has the
+    // original name on both rows, so matching must use the original.
+    List<Accounts.Account> accounts =
+        List.of(
+            account(1, "CANARY_SAVINGS", List.of()),
+            account(2, "CANARY_SAVINGS (2)", List.of(Adjustment.NAME_DUPLICATE_RENAMED)),
+            account(3, "CANARY_REAL (2)", List.of()));
+    Map<Long, String> names = new LinkedHashMap<>();
+    accounts.forEach(a -> names.put(a.id(), Stager.sourceName(a)));
+    assertEquals("CANARY_SAVINGS", names.get(2L));
+    assertEquals("CANARY_REAL (2)", names.get(3L), "a real name ending (2) is left alone");
+    write(
+        BalanceCheck.FILE_NAME,
+        ",,,Account,Opening,Current\nAccount,Bank,No,Limit,Balance,Balance\n"
+            + "CANARY_SAVINGS,,,,1.0000,5.0000\nCANARY_SAVINGS,,,,1.0000,6.0000\n"
+            + "CANARY_REAL (2),,,,0.0000,7.0000\n");
+    BalanceCheck.Outcome o =
+        BalanceCheck.run(dir, Map.of(1L, 500L, 2L, 600L, 3L, 700L), names, LOG);
+    assertEquals(List.of(3, 4), o.ambiguousLineNumbers());
+    assertNull(o.byAccount().get(1L).moneyCents());
+    assertNull(o.byAccount().get(2L).moneyCents());
+    assertEquals(700L, o.byAccount().get(3L).moneyCents());
+  }
+
   @Test
   void theSimpleLayoutStillWorks() throws IOException {
     write(

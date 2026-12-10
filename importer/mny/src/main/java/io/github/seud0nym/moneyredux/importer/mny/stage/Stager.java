@@ -1836,6 +1836,17 @@ public final class Stager {
     return rows > 0 ? 1 : 0;
   }
 
+  /**
+   * The account's name as Money has it: staging adds " (n)" to a repeated name, but a check input
+   * exported from Money carries the original, so repeated names must stay repeated to be reported
+   * as ambiguous.
+   */
+  static String sourceName(Accounts.Account a) {
+    return a.notes().contains(Adjustment.NAME_DUPLICATE_RENAMED)
+        ? a.name().replaceFirst(" \\(\\d+\\)$", "")
+        : a.name();
+  }
+
   /** Logs the input lines a balance or value check could not use, by line number only. */
   private void logInputLines(BalanceCheck.Outcome o) {
     for (Integer line : o.badLines()) {
@@ -1870,7 +1881,7 @@ public final class Stager {
         .accounts()
         .forEach(
             a -> {
-              names.put(a.id(), a.name());
+              names.put(a.id(), sourceName(a));
               kinds.put(a.id(), a.kind());
             });
     BalanceCheck.Outcome o = BalanceCheck.run(privateDir, staged, names, log);
@@ -2056,7 +2067,7 @@ public final class Stager {
         .accounts()
         .forEach(
             a -> {
-              names.put(a.id(), a.name());
+              names.put(a.id(), sourceName(a));
               kinds.put(a.id(), a.kind());
             });
     BalanceCheck.Outcome o =
