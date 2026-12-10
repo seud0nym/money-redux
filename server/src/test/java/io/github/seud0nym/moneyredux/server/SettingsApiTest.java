@@ -74,6 +74,7 @@ class SettingsApiTest {
   private JsonNode send(HttpRequest.Builder b, int expectedStatus) throws Exception {
     HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
     assertEquals(expectedStatus, r.statusCode(), r.body());
+    assertFalse(r.body().contains("CANARY"), "a response must not echo a submitted value");
     assertFalse(logBuffer.toString(StandardCharsets.UTF_8).contains("CANARY"));
     return json.readTree(r.body());
   }
