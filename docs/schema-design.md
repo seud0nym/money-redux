@@ -1317,8 +1317,8 @@ rule for references that are not history) would give two ways to say "no default
 that is a default impossible to delete without editing the defaults first. `Seed.accountGroups` writes the rows; the
 import reads them from the book (the re-import copies them into its scratch book with the groups), so it no longer
 takes the mapping as a parameter. An account-group editor and the new-account form read and write the same table.
-V7 adds no rows to a book made before it (no app release had been made, and matching seed names to groups is
-unsafe once a group can be renamed): such a book starts with no defaults until the user sets them.
+V7 adds no rows to a book made before it: there had been no release and there were no existing books (confirmed
+2026-12-10), and matching seed names to groups is unsafe once a group can be renamed.
 
 ## 5. MoneyRedux review
 
