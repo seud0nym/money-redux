@@ -7,7 +7,8 @@
     "home": "Home",
     "about": "About",
     "import": "Import",
-    "bills": "Bills"
+    "bills": "Bills",
+    "investments": "Investments"
   },
   "theme": {
     "toggle": "Switch between light and dark theme"
@@ -140,6 +141,7 @@
     "STALE": "This transaction was changed elsewhere after it was opened. Reload it to see the change.",
     "UID_IN_USE": "This entry may already have been saved, or was saved and then deleted: check the register before saving it again.",
     "UNAUTHORIZED": "This window is no longer connected to the app. Open the app again.",
+    "NOT_VALUE_ONLY": "Only a value-only account is kept by valuations.",
     "INTERNAL_ERROR": "The server could not complete the request.",
     "CLIENT_NOT_ALLOWED": "The server refused this request: this device is outside its allowed networks, or the server could not determine its address. Trying again will not help; see Server mode access in the server's README.",
     "HOST_NOT_ALLOWED": "The server refused this request: the address used to reach it is not allowed. Trying again will not help; see Server mode access in the server's README.",
@@ -169,6 +171,9 @@
       "uid": "Line",
       "name": "Name",
       "account": "Account",
+      "asOf": "Date",
+      "priceE10": "Price",
+      "valueCents": "Value",
       "body": "The request",
       "line": "Line {{line}}: {{field}}",
       "lineOnly": "Line {{line}}",
@@ -330,6 +335,34 @@
       "WRITE_FAILED": "The book could not be written.",
       "OTHER": "The import stopped (code {{code}})."
     }
+  },
+  "investments": {
+    "title": "Investments",
+    "loading": "Loading",
+    "failed": "The investments could not be loaded.",
+    "empty": "No investment accounts.",
+    "totals": "All accounts",
+    "value": "Value",
+    "accountValue": "Value: {{value}}",
+    "security": "Security",
+    "quantity": "Quantity",
+    "price": "Price",
+    "marketValue": "Market value",
+    "costBasis": "Cost",
+    "unrealised": "Unrealised gain",
+    "realised": "Realised gain",
+    "enterPrice": "Enter price",
+    "priceFor": "Price for {{name}}",
+    "priceDate": "Date",
+    "priceIn": "Price ({{currency}})",
+    "priceInvalid": "Enter a price.",
+    "savePrice": "Save price",
+    "valuedOn": "Last valued on {{date}}",
+    "neverValued": "Not valued yet",
+    "valuationDate": "Date",
+    "valuationIn": "Value ({{currency}})",
+    "valueInvalid": "Enter a value.",
+    "recordValuation": "Record valuation"
   },
   "bills": {
     "title": "Bills and forecast",

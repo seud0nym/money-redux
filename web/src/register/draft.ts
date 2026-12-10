@@ -146,16 +146,11 @@ function linesOf(t: TxnDetail, ctx: EntryContext, copy: boolean): LineDraft[] {
 }
 
 /**
- * A transaction read for editing, as a draft. The payee's name comes from the register row, used
- * only if the row names the payee the transaction read does: a row read before another window
- * changed the payee would otherwise show the old name over the new uid.
+ * A transaction read for editing, as a draft. The payee's name is the one the server read with the
+ * transaction, so after a reload it is never the name of a payee the transaction no longer has.
  */
-export function draftFromTxn(
-  t: TxnDetail,
-  row: { payeeUid?: string | null; payeeName?: string | null },
-  ctx: EntryContext,
-): Draft {
-  const payeeName = row.payeeUid === t.payeeUid ? (row.payeeName ?? undefined) : undefined
+export function draftFromTxn(t: TxnDetail, ctx: EntryContext): Draft {
+  const payeeName = t.payeeName ?? ''
   const digits = fractionDigits(ctx.currency, ctx.locale)
   return {
     uid: t.uid,
@@ -163,8 +158,8 @@ export function draftFromTxn(
     postedOn: t.postedOn ?? '',
     number: t.number ?? '',
     payeeUid: t.payeeUid ?? undefined,
-    payeeName: t.payeeUid ? (payeeName ?? '') : undefined,
-    payeeText: t.payeeUid ? (payeeName ?? '') : '',
+    payeeName: t.payeeUid ? payeeName : undefined,
+    payeeText: t.payeeUid ? payeeName : '',
     memo: t.memo ?? '',
     amount: formatAmountInput(t.amountCents, digits, ctx.locale),
     clearedState: t.clearedState as TxnInput['clearedState'],

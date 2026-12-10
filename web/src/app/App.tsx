@@ -5,6 +5,7 @@ import { Route, Routes } from 'react-router-dom'
 import { PageErrorBoundary } from './PageErrorBoundary'
 import { Shell } from './Shell'
 import { AccountsPage } from '../accounts/AccountsPage'
+import { InvestmentsPage } from '../investments/InvestmentsPage'
 import { ImportPage } from '../importer/ImportPage'
 import { RegisterPage } from '../register/RegisterPage'
 import { AboutPage, NotFoundPage } from './pages'
@@ -48,6 +49,7 @@ export function App() {
               </PageErrorBoundary>
             }
           />
+          <Route path="investments" element={<InvestmentsPage />} />
           <Route path="import" element={<ImportPage />} />
           <Route path="about" element={<AboutPage />} />
           <Route path="*" element={<NotFoundPage />} />

@@ -70,6 +70,7 @@ export function Shell() {
                 {t('nav.home')}
               </NavLink>
               <NavLink to="/bills">{t('nav.bills')}</NavLink>
+              <NavLink to="/investments">{t('nav.investments')}</NavLink>
               <NavLink to="/import">{t('nav.import')}</NavLink>
               <NavLink to="/about">{t('nav.about')}</NavLink>
             </Group>
