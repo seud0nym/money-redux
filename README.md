@@ -87,9 +87,16 @@ volumes:
   money-redux-data:
 ```
 
-Then open `http://<host>:8080`. Server mode has no login yet (`docs/architecture.md`): publish the port on a trusted
-LAN only, never to the internet, and put TLS in front with a reverse proxy. To limit which
-host address accepts connections, publish with `-p <lan-address>:8080:8080` (or `"<lan-address>:8080:8080"` in Compose). The image sets `MONEYREDUX_MODE=server` and the other settings in
+Then open `http://<host>:8080`.
+
+**What is exposed.** Server mode has no login yet: anyone it serves can read and change all your books. It listens on
+every address of the container (`0.0.0.0:8080`) and serves only clients on private and local networks (loopback,
+10/8, 172.16/12, 192.168/16, link-local, IPv6 unique-local), refusing everyone else with 403. Publish the port on a
+trusted LAN only, never to the internet (no port forward, no internet-facing proxy); use a VPN for remote access. A
+reverse proxy that adds TLS must be listed in `MONEYREDUX_TRUSTED_PROXIES` and send `X-Forwarded-For`, or every
+request through it is refused. A NAT or proxy that hides the client's address defeats the check. Details:
+[Server mode access](docs/architecture.md#server-mode-access) and [`server/README.md`](server/README.md). To limit
+which host address accepts connections, publish with `-p <lan-address>:8080:8080` (or `"<lan-address>:8080:8080"` in Compose). The image sets `MONEYREDUX_MODE=server` and the other settings in
 [`server/README.md`](server/README.md) can be passed as `MONEYREDUX_*` environment variables. The data volume must
 be on local disk, not a network share. To use a host folder instead of a named volume, make it owned by user and
 group 10001 and not writable by others (`chown 10001:10001 <folder> && chmod 700 <folder>`), then mount it at

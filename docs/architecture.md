@@ -5,7 +5,7 @@ One Java application and one web UI run in two modes, with the same code, UI and
 | Mode | Runs on | Binds | Data |
 |---|---|---|---|
 | Standalone | One PC (Windows, Linux or macOS) | `127.0.0.1` only | SQLite file in the user's folder |
-| Server | Container or LXC on a home server | The LAN, with login (local accounts or OIDC) | SQLite file on the server's local disk |
+| Server | Container or LXC on a home server | The household LAN only; no login in v0.1 (login with local accounts or OIDC later) | SQLite file on the server's local disk |
 
 Moving from standalone to server is a copy of the data file.
 
@@ -28,11 +28,40 @@ Moving from standalone to server is a copy of the data file.
 | Internationalisation | Foundations in v1, English only: react-i18next with a lint rule against hard-coded text; `Intl` formatting by locale and currency; locale-aware amount entry; error codes from the server; financial-year start and first day of week as settings; per-locale starter categories; a pseudo-locale for development | Cheap from the first component, costly to retrofit |
 | Configuration | Command-line flags, then `MONEYREDUX_*` environment variables, then an optional `money-redux.properties`, then defaults. Standalone by default; the container sets server mode. Data: the per-user app-data folder (`%LOCALAPPDATA%\money-redux`, `~/Library/Application Support/money-redux`, `$XDG_DATA_HOME/money-redux`), `/data` in the container; one file per set of books, logs in their own folder | One typed config class, no library |
 | Standalone security | Binds `127.0.0.1` on a random free port; a per-launch random token set as a cookie when the window opens; `Host` header checked | Stops other local users and web pages from calling the API |
-| Server mode (v0.1) | `0.0.0.0:8080`, TLS from a reverse proxy, optional trust of forwarded headers; no login yet, LAN only | Login comes after v0.1 |
+| Server mode (v0.1) | `0.0.0.0:8080`, TLS from a reverse proxy, forwarded headers trusted only from configured proxies; no login yet, so the app itself refuses clients outside the household network (Server mode access, below) | Login comes after v0.1 |
 | Tooling | Spotless with google-java-format; npm with `.nvmrc`; Prettier and ESLint; Vitest with Testing Library; shared privacy-safe logging in `common/` | One style and one logging API across modules |
 | Test data | Synthetic `.mny` samples may be committed, only under `importer/mny/src/test/resources/synthetic/`, each listed in its README; CI fails on a `.mny` anywhere else | Real end-to-end import tests in CI without any risk to real data |
 | Re-import | Re-importing the Money file applies only changes; Money wins for rows that came from it (schema design D15) | Lets a user keep using Money while trying money-redux |
 | Licence | MIT | Simple for users and contributors |
+
+## Server mode access
+
+Decided in issue #81, for v0.1.
+
+- **Audience.** One household on its own LAN, optionally behind a reverse proxy on that LAN that adds TLS. Never
+  the internet: not by a published port, a port forward or an internet-facing proxy. Remote use goes through the
+  household's VPN.
+- **No login in v0.1.** The app does not authenticate users yet: anyone the network rules below let in can read and
+  change every book. The schema's `app_user` is ready for login (local accounts or OIDC), which comes after v0.1
+  and adds to these rules rather than replacing them.
+- **The app enforces the network boundary itself**, on every request (the API, the WebSocket and the static UI),
+  before any route runs, with a 403 error code:
+  - The client is the connection's peer. A peer in `trusted-proxies` (none by default) must send
+    `X-Forwarded-For`, and the client is the rightmost address in it that is not itself a trusted proxy. A peer that
+    is not trusted but sends `X-Forwarded-For`, `Forwarded` or `X-Real-IP` is refused (`PROXY_NOT_TRUSTED`): it is
+    a proxy nobody configured, and every request through it would look local.
+  - A client outside `allowed-networks` is refused (`CLIENT_NOT_ALLOWED`). The default is loopback, the private
+    IPv4 ranges (10/8, 172.16/12, 192.168/16), IPv4 link-local, and IPv6 unique-local and link-local. A LAN that
+    uses global IPv6 addresses lists its prefix.
+  - The `Host` must be an IP literal, a single-label name (`nas`), a name under `.local`, `.home.arpa` or
+    `.internal`, or one listed in `allowed-hosts`, else `HOST_NOT_ALLOWED`. This stops DNS rebinding: a page on
+    another site whose name is made to point at the server sends its own name.
+- **Limits.** The app sees only the last hop's address. A NAT, port forward or proxy in front that is not listed as
+  trusted, and that hides the client's address without adding a forwarding header, makes outside requests look
+  local. The checks do not stop a page open in a household member's browser from sending a cross-site request to
+  an address it guesses; login and an origin check will.
+- **The default bind stays `0.0.0.0:8080`**, which a container needs: the network rules, not the bind, decide who is
+  served. The server logs the warning `server.no_login` at every start.
 
 ## v1 scope
 

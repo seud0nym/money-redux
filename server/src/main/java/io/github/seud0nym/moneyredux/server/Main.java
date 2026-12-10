@@ -65,7 +65,10 @@ public final class Main {
     }
   }
 
-  /** Server mode: no token, Host check, lock file or window; the WebSocket only counts windows. */
+  /**
+   * Server mode: no token, lock file or window, and no login; {@link ServerApp} refuses clients
+   * outside the configured networks. The WebSocket only counts windows.
+   */
   private static void runServer(Config config, Log log) {
     Book book;
     try {
@@ -100,6 +103,7 @@ public final class Main {
           .with(Field.MODE, config.mode())
           .with(Field.PORT, app.port())
           .emit();
+      log.event(Code.SERVER_NO_LOGIN).emit();
     } catch (RuntimeException e) {
       log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
       try {

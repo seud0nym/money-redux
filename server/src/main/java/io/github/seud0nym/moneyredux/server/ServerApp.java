@@ -60,7 +60,8 @@ public final class ServerApp {
 
   /**
    * @param windows counts the windows connected to {@link #WS_PATH}
-   * @param guard the standalone checks; required in standalone mode, null in server mode
+   * @param guard the standalone checks; required in standalone mode, null in server mode, which
+   *     installs its own from {@link Config#access()}
    * @param extra further configuration, mainly extra routes in tests; may be null
    */
   public static Javalin create(
@@ -137,6 +138,9 @@ public final class ServerApp {
 
           if (guard != null) {
             guard.install(cfg);
+          } else {
+            // Server mode has no login yet: only the household network is served.
+            new ServerGuard(config.access()).install(cfg);
           }
           cfg.routes.get(HealthHandler.PATH, HealthHandler::get);
           if (book != null) {

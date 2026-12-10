@@ -23,6 +23,7 @@ import java.util.Set;
  *     relative setting is taken from the data folder
  * @param shutdownGrace standalone: how long the server waits after the last window closes before it
  *     shuts down, {@value #MIN_GRACE_SECONDS} to {@value #MAX_GRACE_SECONDS} seconds
+ * @param access server mode: the networks, proxies and host names served
  */
 public record Config(
     Mode mode,
@@ -32,11 +33,34 @@ public record Config(
     boolean dataDirConfigured,
     Path logDir,
     Path bookFile,
-    Duration shutdownGrace) {
+    Duration shutdownGrace,
+    NetworkAccess access) {
 
   static final String DEFAULT_BOOK_FILE = "book.sqlite";
 
-  /** With the default book file in the data folder. */
+  /** With the default network access. */
+  public Config(
+      Mode mode,
+      String host,
+      int port,
+      Path dataDir,
+      boolean dataDirConfigured,
+      Path logDir,
+      Path bookFile,
+      Duration shutdownGrace) {
+    this(
+        mode,
+        host,
+        port,
+        dataDir,
+        dataDirConfigured,
+        logDir,
+        bookFile,
+        shutdownGrace,
+        NetworkAccess.DEFAULT);
+  }
+
+  /** With the default book file in the data folder and the default network access. */
   public Config(
       Mode mode,
       String host,
@@ -117,6 +141,11 @@ public record Config(
             : dataDir.resolve(path(bookText, ConfigKey.BOOK_FILE));
     String graceText = pick(ConfigKey.SHUTDOWN_GRACE, flags, fromEnv, props);
     int grace = graceText == null ? DEFAULT_GRACE_SECONDS : parseGrace(graceText);
+    NetworkAccess access =
+        NetworkAccess.parse(
+            pick(ConfigKey.ALLOWED_NETWORKS, flags, fromEnv, props),
+            pick(ConfigKey.TRUSTED_PROXIES, flags, fromEnv, props),
+            pick(ConfigKey.ALLOWED_HOSTS, flags, fromEnv, props));
     return new Config(
         mode,
         host.strip(),
@@ -125,7 +154,8 @@ public record Config(
         data != null,
         logDir,
         bookFile,
-        Duration.ofSeconds(grace));
+        Duration.ofSeconds(grace),
+        access);
   }
 
   private static Map<ConfigKey, String> parseFlags(String[] args) throws ConfigException {

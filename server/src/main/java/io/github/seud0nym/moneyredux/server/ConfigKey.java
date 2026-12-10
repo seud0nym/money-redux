@@ -9,7 +9,10 @@ public enum ConfigKey {
   LOG_DIR("log-dir", "--log-dir", "MONEYREDUX_LOG_DIR"),
   BOOK_FILE("book-file", "--book-file", "MONEYREDUX_BOOK_FILE"),
   CONFIG("config", "--config", "MONEYREDUX_CONFIG"),
-  SHUTDOWN_GRACE("shutdown-grace", "--shutdown-grace", "MONEYREDUX_SHUTDOWN_GRACE");
+  SHUTDOWN_GRACE("shutdown-grace", "--shutdown-grace", "MONEYREDUX_SHUTDOWN_GRACE"),
+  ALLOWED_NETWORKS("allowed-networks", "--allowed-networks", "MONEYREDUX_ALLOWED_NETWORKS"),
+  TRUSTED_PROXIES("trusted-proxies", "--trusted-proxies", "MONEYREDUX_TRUSTED_PROXIES"),
+  ALLOWED_HOSTS("allowed-hosts", "--allowed-hosts", "MONEYREDUX_ALLOWED_HOSTS");
 
   private final String property;
   private final String flag;

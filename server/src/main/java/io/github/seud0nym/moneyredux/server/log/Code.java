@@ -9,6 +9,8 @@ import java.util.Set;
 /** Every event the server can log, with the fields it requires and the fields it may also carry. */
 public enum Code implements LogCode {
   SERVER_STARTED("server.started", Level.INFO, EnumSet.of(MODE, PORT)),
+  /** Server mode has no login: whoever {@code Config.access} lets in can read and change books. */
+  SERVER_NO_LOGIN("server.no_login", Level.WARN, EnumSet.noneOf(Field.class)),
   SERVER_STOPPED("server.stopped", Level.INFO, EnumSet.noneOf(Field.class)),
   SERVER_START_FAILED("server.start_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
   CONFIG_INVALID("config.invalid", Level.ERROR, EnumSet.of(CONFIG_REASON), EnumSet.of(CONFIG_KEY)),

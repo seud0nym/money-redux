@@ -363,12 +363,14 @@ class GuardTest {
   // ---- server mode ----
 
   @Test
-  void serverModeNeedsNoTokenAndNoHostCheck() throws Exception {
+  void serverModeNeedsNoTokenAndHasItsOwnHostCheck() throws Exception {
     start(Mode.SERVER);
-    RawHttp.Response r = raw("GET", "/api/health", "evil.example", null);
+    RawHttp.Response r = raw("GET", "/api/health", "nas", null);
     assertEquals(200, r.status());
-    assertEquals(200, raw("GET", "/", "evil.example:1", null).status());
-    assertEquals(200, raw("GET", "/api/health", null, null).status());
+    assertEquals(200, raw("GET", "/", "nas:1", null).status());
+    // Server mode's own checks (ServerGuardTest): a public name is not one of its hosts.
+    assertEquals(403, raw("GET", "/api/health", "evil.example", null).status());
+    assertEquals(403, raw("GET", "/api/health", null, null).status());
   }
 
   @Test
