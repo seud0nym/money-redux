@@ -43,6 +43,8 @@ class ServerModeExitTest {
     }
     // The child's console output is console output too: no path, whatever else failed.
     assertFalse(output().contains(CANARY_DIR), "no path in the child's output");
+    assertFalse(
+        output().contains(ServerShutdownTest.CANARY_ROW), "no book data in the child's output");
   }
 
   private Path dataDir() {

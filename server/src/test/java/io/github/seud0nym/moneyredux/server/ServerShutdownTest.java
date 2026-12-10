@@ -25,7 +25,7 @@ import org.junit.jupiter.api.io.TempDir;
 class ServerShutdownTest {
 
   private static final String CANARY_DIR = "CANARY_SHUTDOWN_DIR_3c9a";
-  private static final String CANARY_ROW = "CANARY_SHUTDOWN_ROW_3c9a";
+  static final String CANARY_ROW = "CANARY_SHUTDOWN_ROW_3c9a";
   private static final String CANARY_FAILURE = "CANARY_SHUTDOWN_FAILURE_3c9a";
 
   @TempDir Path tmp;
