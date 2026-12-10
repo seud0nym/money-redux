@@ -2473,7 +2473,10 @@ class TransactionsApiTest {
 
     JsonNode uid = input.get("properties").get("uid");
     assertNotNull(uid, "TxnInput.uid");
-    assertEquals("string", uid.get("type").asText());
+    // A nullable string, as the other optional text fields render: {"type": ["string", "null"]}.
+    List<String> types = new ArrayList<>();
+    uid.get("type").forEach(n -> types.add(n.asText()));
+    assertEquals(List.of("string", "null"), types);
     List<String> required = new ArrayList<>();
     input.get("required").forEach(n -> required.add(n.asText()));
     assertFalse(required.contains("uid"), "uid stays optional: " + required);
