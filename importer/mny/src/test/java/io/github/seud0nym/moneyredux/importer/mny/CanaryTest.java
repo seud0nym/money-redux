@@ -517,6 +517,92 @@ class CanaryTest {
             }));
     s.add(
         new Scenario(
+            "balances file in Windows-1252 with canary input",
+            Main.EXIT_PASS,
+            "encoding=WINDOWS_1252",
+            () -> {
+              Path[] d = dirs();
+              Path priv = ownerOnlyDir(d[0].resolve("p"));
+              // 0xE9 is "é" in Windows-1252 and malformed UTF-8.
+              byte[] head = "1,98765.43\n".getBytes(StandardCharsets.ISO_8859_1);
+              byte[] tail =
+                  (SyntheticMoney.ACCOUNT + "é,-98765.43\n")
+                      .getBytes(java.nio.charset.Charset.forName("windows-1252"));
+              byte[] all = new byte[head.length + tail.length];
+              System.arraycopy(head, 0, all, 0, head.length);
+              System.arraycopy(tail, 0, all, head.length, tail.length);
+              Files.write(priv.resolve("money-balances.csv"), all);
+              return TestRun.run(
+                  ENV,
+                  Faults.NONE,
+                  d[1],
+                  "extract",
+                  "--money",
+                  money.toString(),
+                  "--out",
+                  d[0].toString(),
+                  "--logs",
+                  d[1].toString(),
+                  "--private",
+                  priv.toString());
+            }));
+    s.add(
+        new Scenario(
+            "values file with a byte-order mark and canary input",
+            Main.EXIT_PASS,
+            "encoding=UTF_8_BOM",
+            () -> {
+              Path[] d = dirs();
+              Path priv = ownerOnlyDir(d[0].resolve("p"));
+              Files.writeString(
+                  priv.resolve("money-values.csv"),
+                  "﻿6,98765.43\n\"" + SyntheticMoney.SECURITY + "\",1.00\n");
+              return TestRun.run(
+                  ENV,
+                  Faults.NONE,
+                  d[1],
+                  "extract",
+                  "--money",
+                  money.toString(),
+                  "--out",
+                  d[0].toString(),
+                  "--logs",
+                  d[1].toString(),
+                  "--private",
+                  priv.toString());
+            }));
+    s.add(
+        new Scenario(
+            "schedules report with canary payee",
+            Main.EXIT_PASS,
+            "event=stage.schedule_report ",
+            () -> {
+              Path[] d = dirs();
+              Path priv = ownerOnlyDir(d[0].resolve("p"));
+              Files.writeString(
+                  priv.resolve("money-schedules.csv"),
+                  "Scheduled Bills\n\nDate,Frequency,Payee,Account,Category,Amount\n"
+                      + "2099-01-15,Monthly,"
+                      + SyntheticMoney.PAYEE
+                      + ","
+                      + SyntheticMoney.ACCOUNT
+                      + ",Bills,-98765.4300\n");
+              return TestRun.run(
+                  ENV,
+                  Faults.NONE,
+                  d[1],
+                  "extract",
+                  "--money",
+                  money.toString(),
+                  "--out",
+                  d[0].toString(),
+                  "--logs",
+                  d[1].toString(),
+                  "--private",
+                  priv.toString());
+            }));
+    s.add(
+        new Scenario(
             "stage: broken transfer check",
             Main.EXIT_VERIFY_FAILED,
             "check=v_chk_transfers rows=2",

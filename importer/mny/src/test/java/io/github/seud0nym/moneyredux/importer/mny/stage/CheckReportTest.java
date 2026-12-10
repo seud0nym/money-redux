@@ -1,0 +1,220 @@
+package io.github.seud0nym.moneyredux.importer.mny.stage;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The check inputs accept Money's exported reports as well as the simple layouts (#231). Synthetic
+ * data with canary strings only; the real exported layouts are shown by the committed synthetic
+ * samples, which {@code SyntheticSampleTest} runs end to end.
+ */
+class CheckReportTest {
+
+  static final LocalDate TODAY = LocalDate.of(2026, 12, 1);
+  static final Log LOG = Log.consoleOnly(new PrintStream(PrintStream.nullOutputStream()));
+
+  @TempDir Path dir;
+
+  Path write(String name, String text) throws IOException {
+    Files.writeString(dir.resolve(name), text, StandardCharsets.UTF_8);
+    return dir;
+  }
+
+  static final String BALANCES_REPORT =
+      "Account Balances with Details\r\n\r\n\r\n"
+          + ",,,Account,Opening,Current\r\n"
+          + "Account,Bank Name,Account Number,Limit,Balance,Balance\r\n"
+          + "CANARY_A,CANARY_BANK,123,,10.0000,-240.0000\r\n"
+          + "\"CANARY_B, joint\",,,-1000.0000,-500.0000,114006.7800\r\n"
+          + "CANARY_C,,,,,25000.0000\r\n"
+          + "CANARY_UNKNOWN,,,,1.0000,2.0000\r\n"
+          + "\u0000\r\n";
+
+  @Test
+  void balancesReportUsesTheCurrentBalanceColumnAndMatchesByName() throws IOException {
+    write(BalanceCheck.FILE_NAME, BALANCES_REPORT);
+    Map<Long, Long> staged = new LinkedHashMap<>();
+    staged.put(1L, -24000L);
+    staged.put(2L, 11400678L);
+    staged.put(3L, 2500000L);
+    staged.put(4L, 0L);
+    Map<Long, String> names =
+        Map.of(1L, "CANARY_A", 2L, "CANARY_B, joint", 3L, "canary_c", 4L, "CANARY_NOT_LISTED");
+    BalanceCheck.Outcome o = BalanceCheck.run(dir, staged, names, LOG);
+    assertTrue(o.inputPresent());
+    assertEquals(List.of(), o.badLines(), "title, blank, header and NUL lines are skipped");
+    assertEquals(3, o.compared());
+    assertEquals(0, o.mismatches(), "Current Balance, not Opening; names match without case");
+    assertEquals(1, o.notInInput());
+    assertEquals(List.of(9), o.unmatchedLineNumbers(), "the unknown name, by line number");
+    assertEquals(1, o.unmatchedLines());
+  }
+
+  @Test
+  void aNameThatFitsTwoStagedAccountsIsReportedNotGuessed() throws IOException {
+    write(
+        BalanceCheck.FILE_NAME,
+        BALANCES_REPORT.replace("CANARY_UNKNOWN", "canary_dup")
+            + "CANARY_EXACT,,,,1.0000,5.0000\r\n");
+    Map<Long, Long> staged = new LinkedHashMap<>();
+    staged.put(1L, -24000L);
+    staged.put(5L, 1L);
+    staged.put(6L, 2L);
+    staged.put(7L, 500L);
+    staged.put(8L, 600L);
+    Map<Long, String> names =
+        Map.of(
+            1L, "CANARY_A",
+            5L, "CANARY_DUP",
+            6L, "Canary_Dup",
+            // Exact beats case-folded: two accounts differ only in case, and the line matches one
+            // of them exactly.
+            7L, "CANARY_EXACT",
+            8L, "canary_exact");
+    BalanceCheck.Outcome o = BalanceCheck.run(dir, staged, names, LOG);
+    assertEquals(List.of(9), o.ambiguousLineNumbers());
+    assertEquals(List.of(), o.unmatchedLineNumbers().stream().filter(n -> n == 9).toList());
+    assertNull(o.byAccount().get(5L).moneyCents());
+    assertNull(o.byAccount().get(6L).moneyCents());
+    assertEquals(500L, o.byAccount().get(7L).moneyCents());
+    assertNull(o.byAccount().get(8L).moneyCents(), "the exact name only");
+  }
+
+  @Test
+  void theSimpleLayoutStillWorks() throws IOException {
+    write(
+        BalanceCheck.FILE_NAME,
+        "# comment\n12,-1234.56\nCANARY_A,\"1,234.56\"\n\"CANARY_B, joint\",$7.00\nbad line\n");
+    Map<Long, Long> staged = Map.of(12L, -123456L, 1L, 123456L, 2L, 700L);
+    Map<Long, String> names = Map.of(12L, "x", 1L, "CANARY_A", 2L, "CANARY_B, joint");
+    BalanceCheck.Outcome o = BalanceCheck.run(dir, staged, names, LOG);
+    assertEquals(3, o.compared());
+    assertEquals(0, o.mismatches());
+    assertEquals(List.of(5), o.badLines());
+  }
+
+  static final String PORTFOLIO_REPORT =
+      "Portfolio Value by Investment Account\r\nAll Investment Accounts\r\n\r\nAs of 6/12/2026\r\n\r\n\r\n"
+          + ",,,,Avg Cost,Unrealised,\r\n"
+          + "Investment,Quantity,Latest Price,Cost Basis,Per Share,Gain / Loss,Value\r\n\r\n"
+          + "CANARY_FUND_ACCT\r\n"
+          + "CANARY_SEC,\"1,000.000\",AU$100.000,100050.0000,100.050,-50.0000,100000.0000\r\n"
+          + "CANARY_FUND_ACCT (Cash),,,,,,500.0000\r\n"
+          + "Total CANARY_FUND_ACCT,,,100050.0000,,-50.0000,100500.0000\r\n\r\n"
+          + "Total CANARY_OTHER,,,0.0000,,0.0000,0.0000\r\n\r\n"
+          + "Grand Total,,,100050.0000,,-50.0000,100500.0000\r\n";
+
+  @Test
+  void portfolioReportUsesTheTotalRowsOfEachAccount() throws IOException {
+    write(ValueCheck.FILE_NAME, PORTFOLIO_REPORT);
+    Map<Long, Long> staged = Map.of(1L, 10050000L, 2L, 0L);
+    Map<Long, String> names = Map.of(1L, "CANARY_FUND_ACCT", 2L, "CANARY_OTHER");
+    BalanceCheck.Outcome o =
+        BalanceCheck.run(dir, ValueCheck.FILE_NAME, CheckInput.Which.VALUES, staged, names, LOG);
+    assertEquals(List.of(), o.badLines(), "securities, headings and the grand total are skipped");
+    assertEquals(2, o.compared());
+    assertEquals(0, o.mismatches());
+    assertEquals(0, o.unmatchedLines());
+  }
+
+  static List<ScheduleCheck.Staged> staged() {
+    return List.of(
+        new ScheduleCheck.Staged(
+            10, LocalDate.of(2026, 12, 6), "monthly", 1, "CANARY_PAYEE", -200000),
+        new ScheduleCheck.Staged(
+            11, LocalDate.of(2026, 12, 7), "semi_monthly", 1, "CANARY_PAYEE", -10540),
+        new ScheduleCheck.Staged(
+            12, LocalDate.of(2026, 12, 10), "weekly", 2, "CANARY_PAYEE", -12850),
+        // Two schedules identical on all four fields.
+        new ScheduleCheck.Staged(13, LocalDate.of(2027, 1, 2), "monthly", 1, "CANARY_TWIN", -2200),
+        new ScheduleCheck.Staged(14, LocalDate.of(2027, 1, 2), "monthly", 1, "canary_twin", -2200));
+  }
+
+  static final String BILLS_REPORT =
+      "Scheduled Bills\r\n\r\n\r\n\r\n"
+          + "Date,Frequency,Payee,Account,Category,Amount\r\n"
+          + "2026-12-06,Monthly,CANARY_PAYEE,,CANARY_CAT : Sub,-2000.0000\r\n"
+          + "2026-12-07,Twice a month,canary_payee,CANARY_ACCT,CANARY_CAT,-105.4000\r\n"
+          + "2026-12-10,Every other week,CANARY_PAYEE,,CANARY_CAT,-128.5000\r\n"
+          + "2026-12-11,Monthly,CANARY_PAYEE,,CANARY_CAT,-1.0000\r\n"
+          + "2026-12-06,Weekly,CANARY_PAYEE,,CANARY_CAT,-2000.0000\r\n"
+          + "2026-12-06,Monthly,CANARY_NOBODY,,CANARY_CAT,-2000.0000\r\n"
+          + "2026-12-06,Monthly,CANARY_PAYEE,,CANARY_CAT,-2001.0000\r\n"
+          + "2027-01-02,Monthly,CANARY_TWIN,,CANARY_CAT,-22.0000\r\n";
+
+  @Test
+  void scheduledBillsReportIsMatchedByDateFrequencyPayeeAndAmount() throws IOException {
+    write(ScheduleCheck.FILE_NAME, BILLS_REPORT);
+    List<Integer> bad = new ArrayList<>();
+    ScheduleCheck.ReportMatch match = new ScheduleCheck.ReportMatch();
+    List<ScheduleCheck.Expected> expected =
+        ScheduleCheck.read(dir, TODAY, bad, LOG, staged(), match);
+    assertEquals(List.of(), bad);
+    assertTrue(match.report());
+    assertEquals(8, match.bills());
+    assertEquals(
+        List.of(10L, 11L, 12L), expected.stream().map(ScheduleCheck.Expected::id).toList());
+    assertEquals(
+        Map.of(
+            9, ScheduleCheck.Miss.DATE,
+            10, ScheduleCheck.Miss.FREQUENCY,
+            11, ScheduleCheck.Miss.PAYEE,
+            12, ScheduleCheck.Miss.AMOUNT,
+            13, ScheduleCheck.Miss.AMBIGUOUS),
+        match.misses());
+    assertEquals(3, match.matched());
+    assertEquals(-200000L, expected.get(0).cents());
+  }
+
+  @Test
+  void theSimpleScheduleLayoutStillWorks() throws IOException {
+    write(ScheduleCheck.FILE_NAME, "# c\n10,6/12/2026,-2000.00\n11,2026-12-07\n");
+    List<Integer> bad = new ArrayList<>();
+    ScheduleCheck.ReportMatch match = new ScheduleCheck.ReportMatch();
+    List<ScheduleCheck.Expected> expected =
+        ScheduleCheck.read(dir, TODAY, bad, LOG, staged(), match);
+    assertEquals(2, expected.size());
+    assertEquals(false, match.report());
+    assertEquals(List.of(), bad);
+    assertEquals(LocalDate.of(2026, 12, 6), expected.get(0).date());
+    assertNull(expected.get(1).cents());
+  }
+
+  @Test
+  void moneysFrequencyWordsMapToStagingFrequencies() {
+    Map<String, String> want =
+        Map.ofEntries(
+            Map.entry("Monthly", "monthly|1"),
+            Map.entry("Twice a month", "semi_monthly|1"),
+            Map.entry("Weekly", "weekly|1"),
+            Map.entry("Every other week", "weekly|2"),
+            Map.entry("Every three months", "monthly|3"),
+            Map.entry("Every four months", "monthly|4"),
+            Map.entry("Yearly", "yearly|1"),
+            Map.entry("Every other year", "yearly|2"),
+            Map.entry("Every 6 weeks", "weekly|6"),
+            Map.entry("Daily", "daily|1"),
+            Map.entry("Once", "once|1"));
+    want.forEach(
+        (text, expect) -> {
+          ScheduleRules.Frequency f = ScheduleCheck.reportFrequency(text);
+          assertEquals(expect, f.frequency() + "|" + f.intervalCount(), text);
+        });
+    assertNull(ScheduleCheck.reportFrequency("Whenever"));
+  }
+}
