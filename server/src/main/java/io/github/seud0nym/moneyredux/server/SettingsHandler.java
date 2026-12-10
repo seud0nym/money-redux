@@ -11,6 +11,8 @@ import io.javalin.openapi.OpenApiContent;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
 import java.time.Month;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.IllformedLocaleException;
 import java.util.Locale;
 import java.util.Map;
@@ -29,13 +31,28 @@ final class SettingsHandler {
 
   private static final Set<String> FIELDS =
       Set.of("locale", "fyStartMonth", "fyStartDay", "firstDayOfWeek");
-  private static final Set<String> LANGUAGES = Set.of(Locale.getISOLanguages());
-  private static final Set<String> REGIONS = Set.of(Locale.getISOCountries());
+
+  /** The languages and regions the JDK knows: ISO 639 and 3166 codes, and numeric regions. */
+  private static final Set<String> LANGUAGES = known(true);
+
+  private static final Set<String> REGIONS = known(false);
 
   /** The longest tag the {@code user_setting.locale} column accepts. */
   private static final int MAX_LOCALE = 35;
 
   private SettingsHandler() {}
+
+  private static Set<String> known(boolean languages) {
+    Set<String> out =
+        new HashSet<>(
+            Arrays.asList(languages ? Locale.getISOLanguages() : Locale.getISOCountries()));
+    for (Locale l : Locale.getAvailableLocales()) {
+      out.add(languages ? l.getLanguage() : l.getCountry());
+    }
+    out.remove("");
+    out.remove("und");
+    return Set.copyOf(out);
+  }
 
   @OpenApi(
       path = PATH,
@@ -61,7 +78,10 @@ final class SettingsHandler {
       operationId = "updateSettings",
       summary = "Change the current user's settings; every field is sent",
       tags = {"Settings"},
-      requestBody = @OpenApiRequestBody(content = {@OpenApiContent(from = UserSettings.class)}),
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = UserSettings.class)}),
       responses = {
         @OpenApiResponse(
             status = "200",
@@ -145,10 +165,8 @@ final class SettingsHandler {
     }
     String language = parsed.getLanguage();
     String region = parsed.getCountry();
-    boolean knownLanguage =
-        LANGUAGES.contains(language) || (language.length() == 3 && !language.equals("und"));
-    boolean knownRegion =
-        region.isEmpty() || REGIONS.contains(region) || region.chars().allMatch(Character::isDigit);
+    boolean knownLanguage = LANGUAGES.contains(language);
+    boolean knownRegion = region.isEmpty() || REGIONS.contains(region);
     String canonical = parsed.toLanguageTag();
     if (!knownLanguage || !knownRegion || canonical.length() > MAX_LOCALE) {
       throw RequestBody.badRequest("locale");

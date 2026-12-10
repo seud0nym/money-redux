@@ -162,6 +162,8 @@ class SettingsApiTest {
     refused(body("en_AU", 7, 1, 1), "locale");
     refused(body("und", 7, 1, 1), "locale");
     refused(body("xx", 7, 1, 1), "locale");
+    refused(body("zzz", 7, 1, 1), "locale");
+    refused(body("en-000", 7, 1, 1), "locale");
     refused(body("en-x-" + "a".repeat(40), 7, 1, 1), "locale");
   }
 
