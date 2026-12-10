@@ -6,6 +6,7 @@ import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
+import { seedCurrencies } from '../test/currencies'
 import { createI18n } from '../i18n'
 import { AccountsPage } from './AccountsPage'
 
@@ -52,6 +53,7 @@ vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...arg
 
 function renderPage() {
   const client = createQueryClient()
+  seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
     <MantineProvider>

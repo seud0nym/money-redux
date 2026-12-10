@@ -6,6 +6,7 @@ import { I18nextProvider } from 'react-i18next'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
+import { seedCurrencies } from '../test/currencies'
 import { createI18n } from '../i18n'
 import en from '../i18n/en.json'
 import { RegisterPage } from './RegisterPage'
@@ -194,6 +195,7 @@ function bodyOf(c: Call) {
 
 function renderPage(lng = 'en-US') {
   const client = createQueryClient()
+  seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
     <MantineProvider env="test">

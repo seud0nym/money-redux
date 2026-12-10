@@ -6,6 +6,7 @@ import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
+import { seedCurrencies } from '../test/currencies'
 import { createI18n } from '../i18n'
 import { dayBefore } from '../lib/date'
 import { RegisterPage } from './RegisterPage'
@@ -102,6 +103,7 @@ function registerQueries(): Query[] {
 
 function testClient() {
   const client = createQueryClient()
+  seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
   return client
 }

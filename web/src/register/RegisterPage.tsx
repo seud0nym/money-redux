@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router-dom'
 import { useAccount, useAccounts } from '../accounts/useAccounts'
 import { errorText } from '../api/errors'
+import { useMinorUnits } from '../api/useCurrencies'
 import { today } from '../lib/date'
 import { intlLocale } from '../lib/money'
 import { emptyDraft } from './draft'
@@ -32,6 +33,8 @@ function AccountRegister({ uid }: { uid: string }) {
   const { t, i18n } = useTranslation()
   const locale = intlLocale(i18n.language)
   const account = useAccount(uid)
+  const units = useMinorUnits()
+  const minorUnits = units.data
 
   const [range, setRange] = useState<Range>({})
   const [jump, setJump] = useState<Jump>()
@@ -70,18 +73,19 @@ function AccountRegister({ uid }: { uid: string }) {
   // Loaded once is enough: a later refresh that fails keeps the list, and the row being typed.
   const accountsLoaded = accounts.data !== undefined
   const ctx = useMemo<EntryContext | undefined>(() => {
-    if (!currency || !accountsLoaded) return undefined
+    if (!currency || !accountsLoaded || !minorUnits) return undefined
     const names = new Map(accountList.map((a) => [a.uid, a]))
     return {
       accountUid: uid,
       currency,
       locale,
+      minorUnits,
       currencyOf: (other) => names.get(other)?.currency,
       transferLabel: (other) =>
         t('register.entry.transferOption', { account: names.get(other)?.name ?? '' }),
       pathSeparator: t('register.pathSeparator'),
     }
-  }, [uid, currency, accountsLoaded, locale, accountList, t])
+  }, [uid, currency, accountsLoaded, minorUnits, locale, accountList, t])
 
   /** Back to a new entry, with focus back in the grid when an edit ends. */
   function endEdit() {
@@ -234,14 +238,16 @@ function AccountRegister({ uid }: { uid: string }) {
           </Group>
         </Alert>
       )}
-      {register.isPending && <Loader aria-label={t('register.loading')} />}
-      {pages && (
+      {(register.isPending || units.isPending) && <Loader aria-label={t('register.loading')} />}
+      {units.isError && <Alert color="red">{t('register.failed')}</Alert>}
+      {pages && minorUnits && (
         <>
           <RegisterGrid
             // A new read lands afresh.
             key={readKey}
             rows={rows}
             currency={pages?.[0]?.currency ?? ''}
+            digits={minorUnits(pages?.[0]?.currency ?? '')}
             locale={locale}
             landing={pages?.[0]?.landing ?? 'end'}
             hasPrevious={register.hasPreviousPage && !failedPrevious}

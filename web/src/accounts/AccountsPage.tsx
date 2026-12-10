@@ -3,6 +3,8 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import type { components } from '../api/schema'
+import { useMinorUnits } from '../api/useCurrencies'
+import type { MinorUnits } from '../lib/currency'
 import { formatMoney, intlLocale } from '../lib/money'
 import { useAccounts } from './useAccounts'
 
@@ -27,7 +29,17 @@ function totals(accounts: Account[]) {
   return [...sums.entries()]
 }
 
-function AccountSection({ section, locale }: { section: Section; locale?: string }) {
+function AccountSection({
+  section,
+  units,
+  locale,
+}: {
+  section: Section
+  units: MinorUnits
+  locale?: string
+}) {
+  const money = (cents: bigint | number, currency: string) =>
+    formatMoney(cents, currency, units(currency), locale)
   const { t } = useTranslation()
   return (
     <Stack gap="xs" component="section" aria-label={section.title}>
@@ -55,12 +67,8 @@ function AccountSection({ section, locale }: { section: Section; locale?: string
                   </Text>
                 )}
               </Table.Td>
-              <Table.Td ta="right">
-                {formatMoney(a.balanceCents, a.currency ?? '', locale)}
-              </Table.Td>
-              <Table.Td ta="right">
-                {formatMoney(a.clearedBalanceCents, a.currency ?? '', locale)}
-              </Table.Td>
+              <Table.Td ta="right">{money(a.balanceCents, a.currency ?? '')}</Table.Td>
+              <Table.Td ta="right">{money(a.clearedBalanceCents, a.currency ?? '')}</Table.Td>
             </Table.Tr>
           ))}
         </Table.Tbody>
@@ -68,8 +76,8 @@ function AccountSection({ section, locale }: { section: Section; locale?: string
           {totals(section.accounts).map(([currency, sum]) => (
             <Table.Tr key={currency} data-testid="group-total">
               <Table.Th>{t('accounts.total')}</Table.Th>
-              <Table.Th ta="right">{formatMoney(sum.balance, currency, locale)}</Table.Th>
-              <Table.Th ta="right">{formatMoney(sum.cleared, currency, locale)}</Table.Th>
+              <Table.Th ta="right">{money(sum.balance, currency)}</Table.Th>
+              <Table.Th ta="right">{money(sum.cleared, currency)}</Table.Th>
             </Table.Tr>
           ))}
         </Table.Tfoot>
@@ -81,11 +89,12 @@ function AccountSection({ section, locale }: { section: Section; locale?: string
 export function AccountsPage() {
   const { t, i18n } = useTranslation()
   const { data, isPending, isError } = useAccounts()
+  const units = useMinorUnits()
   const [showClosed, setShowClosed] = useState(false)
   const locale = intlLocale(i18n.language)
 
-  if (isPending) return <Loader aria-label={t('accounts.loading')} />
-  if (isError) return <Alert color="red">{t('accounts.failed')}</Alert>
+  if (isPending || units.isPending) return <Loader aria-label={t('accounts.loading')} />
+  if (isError || units.isError) return <Alert color="red">{t('accounts.failed')}</Alert>
 
   const groups = data.groups ?? []
   const visible = (data.accounts ?? []).filter((a) => showClosed || !a.closed)
@@ -118,7 +127,7 @@ export function AccountsPage() {
       </Group>
       {shown.length === 0 && <Text c="dimmed">{t('accounts.empty')}</Text>}
       {shown.map((s) => (
-        <AccountSection key={s.key} section={s} locale={locale} />
+        <AccountSection key={s.key} section={s} units={units.data} locale={locale} />
       ))}
     </Stack>
   )

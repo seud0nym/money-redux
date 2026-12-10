@@ -1,12 +1,4 @@
-import { formatAmountInput, fractionDigits, parseAmount } from './amount'
-
-describe('fractionDigits', () => {
-  it('reads the currency minor-unit digits from Intl', () => {
-    expect(fractionDigits('USD', 'en-US')).toBe(2)
-    expect(fractionDigits('JPY', 'en-US')).toBe(0)
-    expect(fractionDigits('BHD', 'en-US')).toBe(3)
-  })
-})
+import { formatAmountInput, parseAmount } from './amount'
 
 describe('parseAmount: blank and invalid', () => {
   it.each(['', '   ', '-', '.', '+', '()', 'abc', '12abc', '$12.50', '1.2.3', '12..5', '1e3'])(
