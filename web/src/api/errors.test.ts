@@ -37,6 +37,7 @@ describe('fieldName', () => {
   it('names a plain field from the catalogue', () => {
     expect(fieldName(t, 'postedOn')).toBe('Date')
     expect(fieldName(t, 'payeeUid')).toBe('Payee')
+    expect(fieldName(t, 'newPayeeName')).toBe('Payee')
   })
 
   it('names a field of a split line with a one-based line number', () => {
