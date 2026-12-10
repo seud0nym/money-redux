@@ -1,13 +1,19 @@
 package io.github.seud0nym.moneyredux.server.standalone;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class AppWindowTest {
 
@@ -50,12 +56,13 @@ class AppWindowTest {
             "PATH", "C:\\Windows");
     AppWindow.Command c =
         AppWindow.command(
-            "Windows 11",
-            env,
-            HOME,
-            exists("Microsoft/Edge/Application/msedge.exe"),
-            URL,
-            PROFILES);
+                "Windows 11",
+                env,
+                HOME,
+                exists("Microsoft/Edge/Application/msedge.exe"),
+                URL,
+                PROFILES)
+            .orElseThrow();
     assertEquals(AppWindow.Browser.EDGE, c.browser());
     assertTrue(norm(c.args().get(0)).endsWith("Microsoft/Edge/Application/msedge.exe"));
     assertAppModeWithProfile(c, "edge");
@@ -66,12 +73,13 @@ class AppWindowTest {
     Map<String, String> env = Map.of("ProgramFiles", "C:\\Program Files", "PATH", "C:\\Windows");
     AppWindow.Command c =
         AppWindow.command(
-            "Windows 10",
-            env,
-            HOME,
-            exists("Microsoft/Edge/Application/msedge.exe"),
-            URL,
-            PROFILES);
+                "Windows 10",
+                env,
+                HOME,
+                exists("Microsoft/Edge/Application/msedge.exe"),
+                URL,
+                PROFILES)
+            .orElseThrow();
     assertEquals(AppWindow.Browser.EDGE, c.browser());
     assertAppModeWithProfile(c, "edge");
   }
@@ -80,12 +88,13 @@ class AppWindowTest {
   void linuxWithChromiumOnPathUsesChromeProfileInAppMode() {
     AppWindow.Command c =
         AppWindow.command(
-            "Linux",
-            Map.of("PATH", "/canary/bin:/usr/bin"),
-            HOME,
-            exists("/usr/bin/chromium"),
-            URL,
-            PROFILES);
+                "Linux",
+                Map.of("PATH", "/canary/bin:/usr/bin"),
+                HOME,
+                exists("/usr/bin/chromium"),
+                URL,
+                PROFILES)
+            .orElseThrow();
     assertEquals(AppWindow.Browser.CHROME, c.browser());
     assertTrue(norm(c.args().get(0)).endsWith("/usr/bin/chromium"));
     assertAppModeWithProfile(c, "chrome");
@@ -95,12 +104,13 @@ class AppWindowTest {
   void linuxWithGoogleChromeOnPathUsesChrome() {
     AppWindow.Command c =
         AppWindow.command(
-            "Linux",
-            Map.of("PATH", "/usr/local/bin:/usr/bin"),
-            HOME,
-            exists("/usr/local/bin/google-chrome"),
-            URL,
-            PROFILES);
+                "Linux",
+                Map.of("PATH", "/usr/local/bin:/usr/bin"),
+                HOME,
+                exists("/usr/local/bin/google-chrome"),
+                URL,
+                PROFILES)
+            .orElseThrow();
     assertEquals(AppWindow.Browser.CHROME, c.browser());
     assertAppModeWithProfile(c, "chrome");
   }
@@ -109,53 +119,84 @@ class AppWindowTest {
   void macWithChromeInApplicationsUsesChrome() {
     AppWindow.Command c =
         AppWindow.command(
-            "Mac OS X",
-            Map.of("PATH", "/usr/bin"),
-            HOME,
-            exists("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-            URL,
-            PROFILES);
+                "Mac OS X",
+                Map.of("PATH", "/usr/bin"),
+                HOME,
+                exists("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+                URL,
+                PROFILES)
+            .orElseThrow();
     assertEquals(AppWindow.Browser.CHROME, c.browser());
     assertTrue(norm(c.args().get(0)).endsWith("Google Chrome.app/Contents/MacOS/Google Chrome"));
     assertAppModeWithProfile(c, "chrome");
   }
 
+  // No default-browser fallback (issue #60): the token cookie is scoped by host, not port, so it
+  // must never reach a browser profile that also visits other sites.
+
   @Test
-  void linuxWithNoBrowserFallsBackToXdgOpenWithTheUrl() {
-    AppWindow.Command c =
-        AppWindow.command("Linux", Map.of("PATH", "/usr/bin"), HOME, p -> false, URL, PROFILES);
-    assertEquals(AppWindow.Browser.DEFAULT, c.browser());
-    assertEquals("xdg-open", c.args().get(0));
-    assertTrue(c.args().contains(URL));
-    assertFalse(c.args().stream().anyMatch(a -> a.startsWith("--user-data-dir")));
+  void linuxWithNoBrowserGivesNoCommand() {
+    assertTrue(
+        AppWindow.command("Linux", Map.of("PATH", "/usr/bin"), HOME, p -> false, URL, PROFILES)
+            .isEmpty());
   }
 
   @Test
-  void macWithNoBrowserFallsBackToOpenWithTheUrl() {
-    AppWindow.Command c =
-        AppWindow.command("Mac OS X", Map.of("PATH", "/usr/bin"), HOME, p -> false, URL, PROFILES);
-    assertEquals(AppWindow.Browser.DEFAULT, c.browser());
-    assertEquals("open", c.args().get(0));
-    assertTrue(c.args().contains(URL));
+  void macWithNoBrowserGivesNoCommand() {
+    assertTrue(
+        AppWindow.command("Mac OS X", Map.of("PATH", "/usr/bin"), HOME, p -> false, URL, PROFILES)
+            .isEmpty());
   }
 
   @Test
-  void windowsWithNoBrowserFallsBackToTheDefaultOpenerWithTheUrl() {
-    AppWindow.Command c =
+  void windowsWithNoEdgeGivesNoCommand() {
+    assertTrue(
         AppWindow.command(
-            "Windows 11",
-            Map.of("ProgramFiles", "C:\\Program Files", "PATH", "C:\\Windows"),
-            HOME,
-            p -> false,
-            URL,
-            PROFILES);
-    assertEquals(AppWindow.Browser.DEFAULT, c.browser());
-    assertTrue(c.args().contains(URL));
+                "Windows 11",
+                Map.of("ProgramFiles", "C:\\Program Files", "PATH", "C:\\Windows"),
+                HOME,
+                p -> false,
+                URL,
+                PROFILES)
+            .isEmpty());
   }
 
   @Test
-  void anEmptyEnvironmentWithNoBrowserStillGivesTheDefault() {
-    AppWindow.Command c = AppWindow.command("Linux", Map.of(), HOME, p -> false, URL, PROFILES);
-    assertEquals(AppWindow.Browser.DEFAULT, c.browser());
+  void anEmptyEnvironmentWithNoBrowserGivesNoCommand() {
+    assertTrue(AppWindow.command("Linux", Map.of(), HOME, p -> false, URL, PROFILES).isEmpty());
+  }
+
+  @Test
+  void theDefaultBrowserOpenersAreNeverTried() {
+    // Even when xdg-open, open or rundll32 exist, they are not used.
+    Predicate<Path> openers = exists("/xdg-open", "/open", "rundll32", "rundll32.exe");
+    assertTrue(
+        AppWindow.command("Linux", Map.of("PATH", "/usr/bin"), HOME, openers, URL, PROFILES)
+            .isEmpty());
+    assertTrue(
+        AppWindow.command("Mac OS X", Map.of("PATH", "/usr/bin"), HOME, openers, URL, PROFILES)
+            .isEmpty());
+    assertTrue(
+        AppWindow.command(
+                "Windows 11", Map.of("PATH", "C:\\Windows\\System32"), HOME, openers, URL, PROFILES)
+            .isEmpty());
+  }
+
+  @Test
+  void openWithNoBrowserThrowsNoBrowserAndLeavesNoLaunchPage(@TempDir Path temp)
+      throws IOException {
+    Path profiles = temp.resolve("browser");
+    AppWindow window = new AppWindow(profiles);
+    assertThrows(
+        AppWindow.NoBrowserException.class,
+        () -> window.open(URL, "Linux", Map.of("PATH", "/usr/bin"), HOME, p -> false));
+    try (Stream<Path> files = Files.list(profiles)) {
+      assertEquals(List.of(), files.toList(), "no launch page is left behind");
+    }
+  }
+
+  @Test
+  void noBrowserExceptionCarriesNoMessage() {
+    assertNull(new AppWindow.NoBrowserException().getMessage());
   }
 }

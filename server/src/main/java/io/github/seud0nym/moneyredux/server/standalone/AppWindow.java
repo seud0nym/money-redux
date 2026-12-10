@@ -12,20 +12,33 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Predicate;
 
 /**
  * Opens the app window: Edge in app mode on Windows ({@code msedge --app=<url>}), Chrome or
- * Chromium in app mode on Linux and macOS, else the default browser. Edge and Chrome each get their
- * own profile ({@code --user-data-dir}) under the profiles folder (owner-only), so the window is a
- * separate browser process with its own cookies; the default browser opens an ordinary tab.
+ * Chromium in app mode on Linux and macOS. Edge and Chrome each get their own profile ({@code
+ * --user-data-dir}) under the profiles folder (owner-only), so the window is a separate browser
+ * process with its own cookies. There is no default-browser fallback (docs/architecture.md,
+ * Standalone security): the token cookie is scoped by host, not port, so a profile that also visits
+ * other sites would send it to any other service on loopback. With neither browser found, {@link
+ * #open} throws {@link NoBrowserException} and starts nothing.
  */
 public final class AppWindow implements Standalone.WindowOpener {
 
   public enum Browser {
     EDGE,
-    CHROME,
-    DEFAULT
+    CHROME
+  }
+
+  /** Neither Edge nor Chrome or Chromium was found. Carries no message. */
+  public static final class NoBrowserException extends IOException {
+
+    private static final long serialVersionUID = 1L;
+
+    public NoBrowserException() {
+      super((String) null);
+    }
   }
 
   /** The program and its arguments. */
@@ -51,7 +64,8 @@ public final class AppWindow implements Standalone.WindowOpener {
   }
 
   /**
-   * Chooses the command. Pure: it looks for browsers only through {@code isExecutable}.
+   * Chooses the command, or empty when no app-mode browser is found. Pure: it looks for browsers
+   * only through {@code isExecutable}.
    *
    * @param osName {@code os.name}
    * @param env the environment: {@code PATH}, and on Windows {@code ProgramFiles}, {@code
@@ -61,7 +75,7 @@ public final class AppWindow implements Standalone.WindowOpener {
    * @param profilesDir Edge uses {@code profilesDir/edge}, Chrome and Chromium {@code
    *     profilesDir/chrome}
    */
-  public static Command command(
+  public static Optional<Command> command(
       String osName,
       Map<String, String> env,
       Path home,
@@ -80,11 +94,10 @@ public final class AppWindow implements Standalone.WindowOpener {
       candidates.addAll(onPath(env, ";", List.of(EDGE_EXE)));
       for (Path edge : candidates) {
         if (isExecutable.test(edge)) {
-          return appMode(Browser.EDGE, edge, url, profilesDir.resolve("edge"));
+          return Optional.of(appMode(Browser.EDGE, edge, url, profilesDir.resolve("edge")));
         }
       }
-      // A file: URI is percent-encoded, so the handler needs no shell quoting.
-      return new Command(Browser.DEFAULT, List.of("rundll32", "url.dll,FileProtocolHandler", url));
+      return Optional.empty();
     }
     List<Path> candidates = new ArrayList<>();
     if (os.contains("mac")) {
@@ -98,10 +111,10 @@ public final class AppWindow implements Standalone.WindowOpener {
     candidates.addAll(onPath(env, ":", LINUX_CHROMES));
     for (Path chrome : candidates) {
       if (isExecutable.test(chrome)) {
-        return appMode(Browser.CHROME, chrome, url, profilesDir.resolve("chrome"));
+        return Optional.of(appMode(Browser.CHROME, chrome, url, profilesDir.resolve("chrome")));
       }
     }
-    return new Command(Browser.DEFAULT, List.of(os.contains("mac") ? "open" : "xdg-open", url));
+    return Optional.empty();
   }
 
   private static Command appMode(Browser browser, Path exe, String url, Path profile) {
@@ -148,20 +161,38 @@ public final class AppWindow implements Standalone.WindowOpener {
    * Starts the browser; its output is discarded and the server never waits for it. The browser is
    * given the {@code file:} URL of an owner-only launch page, never {@code url} itself: a command
    * line is visible to other local users, and {@code url} holds a launch code.
+   *
+   * @throws NoBrowserException when neither Edge nor Chrome or Chromium is found: nothing is
+   *     started and no launch page is left
    */
   @Override
   public Browser open(String url) throws IOException {
+    return open(
+        url,
+        System.getProperty("os.name"),
+        System.getenv(),
+        Path.of(System.getProperty("user.home")),
+        p -> Files.isRegularFile(p) && Files.isExecutable(p));
+  }
+
+  /** {@link #open(String)} with the browser search of {@link #command}. */
+  Browser open(
+      String url, String osName, Map<String, String> env, Path home, Predicate<Path> isExecutable)
+      throws IOException {
     OwnerOnly.directory(profilesDir);
     removeOldLaunchPages(profilesDir);
     Path page = writeLaunchPage(profilesDir, url);
-    Command command =
-        command(
-            System.getProperty("os.name"),
-            System.getenv(),
-            Path.of(System.getProperty("user.home")),
-            p -> Files.isRegularFile(p) && Files.isExecutable(p),
-            page.toUri().toString(),
-            profilesDir);
+    Optional<Command> found =
+        command(osName, env, home, isExecutable, page.toUri().toString(), profilesDir);
+    if (found.isEmpty()) {
+      try {
+        Files.deleteIfExists(page);
+      } catch (IOException e) {
+        // Left for the next open to remove; the missing browser is what to report.
+      }
+      throw new NoBrowserException();
+    }
+    Command command = found.get();
     new ProcessBuilder(command.args())
         .redirectInput(ProcessBuilder.Redirect.from(nullFile()))
         .redirectOutput(ProcessBuilder.Redirect.DISCARD)

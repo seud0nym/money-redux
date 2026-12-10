@@ -181,7 +181,9 @@ public final class Standalone {
         Optional<String> code = requestLaunchCode(config.host(), running.get());
         if (code.isPresent()) {
           int port = running.get().port();
-          openWindow(log, opener, launchUrl(config.host(), port, code.get()), true);
+          if (!openWindow(log, opener, launchUrl(config.host(), port, code.get()), true)) {
+            throw fail(log, StandaloneException.Reason.NO_BROWSER, null);
+          }
           log.event(Code.INSTANCE_REUSED).emit();
           return new Reused(port);
         }
@@ -248,25 +250,36 @@ public final class Standalone {
     }
     log.event(Code.SERVER_STARTED).with(Field.MODE, config.mode()).with(Field.PORT, port).emit();
     // A window that fails to open is logged; with no window the server stops after firstConnect.
+    // No app-mode browser at all will not change by waiting, so the launch stops at once.
     // With open-window=false none is opened and no launch code is made: a developer opens one with
     // a second launch.
     if (!config.openWindow()) {
       return started;
     }
-    openWindow(log, opener, launchUrl(config.host(), port, guard.newLaunchCode()), false);
+    if (!openWindow(log, opener, launchUrl(config.host(), port, guard.newLaunchCode()), false)) {
+      started.shutdown();
+      throw fail(log, StandaloneException.Reason.NO_BROWSER, null);
+    }
     return started;
   }
 
-  private static void openWindow(Log log, WindowOpener opener, String url, boolean required) {
+  /**
+   * Opens a window. Returns false, having opened nothing, when no app-mode browser is found. Any
+   * other failure throws {@code WINDOW_FAILED} when {@code required}, else is logged.
+   */
+  private static boolean openWindow(Log log, WindowOpener opener, String url, boolean required) {
     try {
       AppWindow.Browser browser = opener.open(url);
       log.event(Code.WINDOW_OPENED).with(Field.BROWSER, browser).emit();
+    } catch (AppWindow.NoBrowserException e) {
+      return false;
     } catch (IOException | RuntimeException e) {
       if (required) {
         throw fail(log, StandaloneException.Reason.WINDOW_FAILED, e);
       }
       log.event(Code.WINDOW_OPEN_FAILED).with(Field.EXCEPTION, e).emit();
     }
+    return true;
   }
 
   /** Asks the running instance for a launch code; empty if it does not answer with one. */

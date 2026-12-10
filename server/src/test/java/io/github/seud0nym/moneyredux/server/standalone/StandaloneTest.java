@@ -59,7 +59,7 @@ class StandaloneTest {
     final Standalone.WindowOpener opener =
         url -> {
           urls.add(url);
-          return AppWindow.Browser.DEFAULT;
+          return AppWindow.Browser.CHROME;
         };
   }
 
@@ -228,6 +228,65 @@ class StandaloneTest {
     assertTrue(logged.contains("OPEN_FAILED"));
     assertFalse(logged.contains(CANARY_DIR), "no path in the log");
     assertTrue(lockFileAbsentOrEmpty());
+  }
+
+  // ---- no app-mode browser (issue #60) ----
+
+  /** An opener that finds no Edge, Chrome or Chromium. */
+  private static Standalone.WindowOpener noBrowser(List<String> urls) {
+    return url -> {
+      urls.add(url);
+      throw new AppWindow.NoBrowserException();
+    };
+  }
+
+  @Test
+  void aFirstLaunchWithNoBrowserStopsTheServerAndReportsNoBrowser() throws Exception {
+    List<String> urls = new CopyOnWriteArrayList<>();
+    List<Integer> exits = new CopyOnWriteArrayList<>();
+    StandaloneException e =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            StandaloneException.class,
+            () -> Standalone.launch(config(), log(), noBrowser(urls), TIMING, exits::add, null));
+    assertEquals(StandaloneException.Reason.NO_BROWSER, e.reason());
+    assertEquals(1, urls.size());
+    assertTrue(refusesConnections(portOf(urls.get(0))), "the server is stopped");
+    assertTrue(lockFileAbsentOrEmpty(), "the lock is let go");
+    assertTrue(exits.isEmpty(), "the caller exits, not the idle hook");
+    String logged = buffer.toString(StandardCharsets.UTF_8);
+    assertTrue(logged.contains("standalone.failed"));
+    assertTrue(logged.contains("NO_BROWSER"));
+    assertFalse(logged.contains("window.opened"));
+    assertFalse(logged.contains(codeOf(urls.get(0))), "no launch code in the log");
+    // A later launch with a browser starts a fresh server on the same folder.
+    Probe p = new Probe();
+    launchStarted(p);
+    assertEquals(1, p.urls.size());
+  }
+
+  @Test
+  void aSecondLaunchWithNoBrowserReportsNoBrowserAndLeavesTheRunningServerUp() throws Exception {
+    Probe first = new Probe();
+    Standalone.Started s = launchStarted(first);
+    List<String> urls = new CopyOnWriteArrayList<>();
+    StandaloneException e =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            StandaloneException.class,
+            () -> Standalone.launch(config(), log(), noBrowser(urls), TIMING, c -> {}, null));
+    assertEquals(StandaloneException.Reason.NO_BROWSER, e.reason());
+    assertEquals(1, urls.size());
+    assertFalse(refusesConnections(s.port()), "the running server is untouched");
+    assertTrue(buffer.toString(StandardCharsets.UTF_8).contains("NO_BROWSER"));
+  }
+
+  @Test
+  void noBrowserHasItsOwnExitCodeSoALauncherCanShowIt() {
+    assertEquals(3, StandaloneException.Reason.NO_BROWSER.exitCode());
+    for (StandaloneException.Reason r : StandaloneException.Reason.values()) {
+      if (r != StandaloneException.Reason.NO_BROWSER) {
+        assertEquals(1, r.exitCode(), r.name());
+      }
+    }
   }
 
   // ---- second launch ----
