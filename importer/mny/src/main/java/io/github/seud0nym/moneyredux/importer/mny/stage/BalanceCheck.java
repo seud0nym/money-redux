@@ -196,7 +196,11 @@ final class BalanceCheck {
       }
       Long id = null;
       boolean ambiguous = false;
-      if (report == null && key.matches("-?\\d+") && staged.containsKey(Long.parseLong(key))) {
+      // An id names a staged account even when that account is left out of the comparison (an
+      // unpriced investment account): that line is not "no such account".
+      if (report == null
+          && key.matches("-?\\d{1,18}")
+          && (staged.containsKey(Long.parseLong(key)) || names.containsKey(Long.parseLong(key)))) {
         id = Long.parseLong(key);
       } else {
         // An exact name wins; otherwise a name that differs only in case. A name that fits two

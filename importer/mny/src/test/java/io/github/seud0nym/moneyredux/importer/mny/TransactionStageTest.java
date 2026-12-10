@@ -536,6 +536,36 @@ class TransactionStageTest {
     assertTrue(Files.readString(priv.resolve("report.txt")).contains("ACCOUNT VALUES"));
   }
 
+  /**
+   * Issue 234 review: an investment account's balance is cash plus holdings, so with an unpriced
+   * holding it is unknown. The account is left out by id and the balance check fails, rather than
+   * comparing the priced part as if it were the whole.
+   */
+  @Test
+  void investmentAccountWithAnUnpricedHoldingIsNotComparedAndFailsTheCheck() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("unpriced"));
+    Path priv = CanaryTest.ownerOnlyDir(o.resolve("private"));
+    Map<Long, Long> e = expectedBalances();
+    Files.writeString(
+        priv.resolve("money-balances.csv"),
+        "1," + BigDecimal.valueOf(e.get(1L), 2) + "\n6,98765.43\n");
+    // Account 6 holds security 7: make it an investment account and take away every price.
+    TestRun.Result r =
+        stageAltered(
+            o,
+            new String[] {
+              "UPDATE ACCT SET at = 5 WHERE hacct = 6",
+              "DELETE FROM SP",
+              "UPDATE TRN_INV SET dPrice = 0"
+            });
+    String c = r.console();
+    assertTrue(c.contains("event=stage.balance_unpriced id=6 count=1"), c);
+    assertFalse(c.contains("event=stage.balance id=6 "), c);
+    assertTrue(c.contains("event=stage.balance id=1 kind=BANK match=true"), c);
+    assertTrue(c.contains("event=stage.balance_summary compared=1 mismatches=0"), c);
+    assertTrue(c.contains("input_unmatched=0 result=FAIL"), c);
+  }
+
   /** Issue 234: a Portfolio Value export without per-account totals compares nothing: a failure. */
   @Test
   void valuesExportWithoutAccountTotalsFails() throws Exception {

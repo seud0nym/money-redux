@@ -237,7 +237,9 @@ quoting works, as a spreadsheet writes it: `"Savings, joint","1,234.56"`. The ne
 `stage` run logs, per account, only the id, kind, match, the sign of the difference and its number of digits, plus a
 summary. The exact differences appear in the private report only. An investment account is compared as Money's
 Account Balances report shows it: its own cash plus its holdings at the latest price. Its linked cash account (the
-"(Cash)" account) is listed and compared as an account of its own. The Portfolio Value report's total for the account
+"(Cash)" account) is listed and compared as an account of its own. An investment account with a holding that has no
+price has no known balance: it is left out, logged as `stage.balance_unpriced` (id, holdings without a price), and
+the check fails. The Portfolio Value report's total for the account
 includes that linked cash; the value check (`stage.value`) compares that.
 
 For each account that differs, `stage.balance_component` lists groups of that account's Money rows:

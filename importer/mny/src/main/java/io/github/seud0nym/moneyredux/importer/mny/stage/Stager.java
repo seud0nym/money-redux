@@ -1876,18 +1876,27 @@ public final class Stager {
   private BalanceCheck.Outcome balances(Connection conn, Transformed t, Path privateDir)
       throws Exception {
     Map<Long, Long> staged = new LinkedHashMap<>();
+    Map<Long, Long> unpricedAccounts = new TreeMap<>();
     try (Statement st = conn.createStatement();
         // Money's balance of an investment account is its own cash plus its holdings at the
         // latest price; its linked cash account is listed as an account of its own (issue 234).
         ResultSet rs =
             st.executeQuery(
                 "SELECT b.account_id, b.balance_cents,"
-                    + " CASE WHEN a.kind = 'investment' THEN COALESCE(v.holdings_cents, 0) ELSE 0 END"
+                    + " CASE WHEN a.kind = 'investment' THEN COALESCE(v.holdings_cents, 0) ELSE 0 END,"
+                    + " CASE WHEN a.kind = 'investment' THEN COALESCE(v.unpriced, 0) ELSE 0 END"
                     + " FROM v_account_balance b JOIN account a ON a.id = b.account_id"
                     + " LEFT JOIN v_account_value v ON v.account_id = b.account_id"
                     + " ORDER BY b.account_id")) {
       while (rs.next()) {
-        staged.put(rs.getLong(1), Math.addExact(rs.getLong(2), rs.getLong(3)));
+        long id = rs.getLong(1);
+        long unpriced = rs.getLong(4);
+        if (unpriced > 0) {
+          // A holding without a price: the account's balance is unknown, not the priced part.
+          unpricedAccounts.put(id, unpriced);
+          continue;
+        }
+        staged.put(id, Math.addExact(rs.getLong(2), rs.getLong(3)));
       }
     }
     Map<Long, String> names = new HashMap<>();
@@ -1907,6 +1916,9 @@ public final class Stager {
       return o;
     }
     logInputLines(o);
+    unpricedAccounts.forEach(
+        (id, n) ->
+            log.event(Code.STAGE_BALANCE_UNPRICED).with(Field.ID, id).with(Field.COUNT, n).emit());
     Map<Long, Map<BalanceComponents.Key, BalanceComponents.Sum>> comps =
         BalanceComponents.compute(t.trnRows(), t.splitLinks(), t.txns(), t.runDate(), openings(t));
     for (BalanceCheck.Line l : o.byAccount().values()) {
@@ -2004,6 +2016,7 @@ public final class Stager {
           .with(Field.SCHEDULE_ID, c.scheduleId())
           .emit();
     }
+    // An investment account with an unpriced holding was not compared: never a pass.
     log.event(Code.STAGE_BALANCE_SUMMARY)
         .with(Field.COMPARED, o.compared())
         .with(Field.MISMATCHES, o.mismatches())
@@ -2011,7 +2024,10 @@ public final class Stager {
         .with(Field.INPUT_UNMATCHED, o.unmatchedLines())
         .with(
             Field.RESULT,
-            o.mismatches() == 0 && o.badLines().isEmpty() && o.unmatchedLines() == 0
+            o.mismatches() == 0
+                    && o.badLines().isEmpty()
+                    && o.unmatchedLines() == 0
+                    && unpricedAccounts.isEmpty()
                 ? Result.PASS
                 : Result.FAIL)
         .emit();

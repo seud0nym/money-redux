@@ -114,6 +114,11 @@ public enum Code implements LogCode {
    * value.
    */
   STAGE_VALUE("stage.value", Level.INFO, req(ID, KIND, MATCH, DIFF_SIGN, DIFF_DIGITS)),
+  /**
+   * An investment account left out of the balance check: COUNT of its holdings have no price, so
+   * its balance (cash plus holdings) is unknown. The balance check then fails.
+   */
+  STAGE_BALANCE_UNPRICED("stage.balance_unpriced", Level.ERROR, req(ID, COUNT)),
   /** An account's value cannot be computed: a holding has no price. */
   STAGE_VALUE_UNPRICED("stage.value_unpriced", Level.ERROR, req(ID, COUNT)),
   STAGE_VALUE_SUMMARY(
