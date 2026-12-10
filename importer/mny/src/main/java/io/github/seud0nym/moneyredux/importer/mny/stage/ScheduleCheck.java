@@ -330,7 +330,9 @@ public final class ScheduleCheck {
           if (hits.isEmpty()) {
             miss = Miss.FREQUENCY;
           } else {
-            hits.removeIf(s -> s.payee() == null || !s.payee().equalsIgnoreCase(payee));
+            // A schedule with no payee matches a bill whose Payee is blank.
+            hits.removeIf(
+                s -> !(s.payee() == null ? "" : s.payee().strip()).equalsIgnoreCase(payee));
             if (hits.isEmpty()) {
               miss = Miss.PAYEE;
             } else {

@@ -157,6 +157,42 @@ class CheckReportTest {
   }
 
   @Test
+  void anAccountNamedTotalHasAHeadingThatIsNotATruncatedTotal() throws IOException {
+    write(
+        ValueCheck.FILE_NAME,
+        ",,,,Avg Cost,Unrealised,\nInvestment,Quantity,Latest Price,Cost Basis,Per Share,Gain / Loss,Value\n"
+            + "Total CANARY_FUND\nCANARY_SEC,1,2,3,4,5,6.0000\n"
+            + "Total Total CANARY_FUND,,,,,,1.0000\n");
+    BalanceCheck.Outcome o =
+        BalanceCheck.run(
+            dir,
+            ValueCheck.FILE_NAME,
+            CheckInput.Which.VALUES,
+            Map.of(1L, 100L),
+            Map.of(1L, "Total CANARY_FUND"),
+            LOG);
+    assertEquals(List.of(), o.badLines());
+    assertEquals(1, o.compared());
+  }
+
+  @Test
+  void aScheduleWithoutAPayeeMatchesABillWithABlankPayee() throws IOException {
+    write(
+        ScheduleCheck.FILE_NAME,
+        "Date,Frequency,Payee,Account,Category,Amount\n2026-12-06,Monthly,,,CANARY_CAT,-2.0000\n");
+    List<ScheduleCheck.Expected> expected =
+        ScheduleCheck.read(
+            dir,
+            TODAY,
+            new ArrayList<>(),
+            LOG,
+            List.of(
+                new ScheduleCheck.Staged(20, LocalDate.of(2026, 12, 6), "monthly", 1, null, -200)),
+            new ScheduleCheck.ReportMatch());
+    assertEquals(List.of(20L), expected.stream().map(ScheduleCheck.Expected::id).toList());
+  }
+
+  @Test
   void theSimpleLayoutStillWorks() throws IOException {
     write(
         BalanceCheck.FILE_NAME,

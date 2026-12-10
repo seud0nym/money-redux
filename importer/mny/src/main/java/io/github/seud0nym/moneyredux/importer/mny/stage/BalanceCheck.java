@@ -162,7 +162,8 @@ final class BalanceCheck {
         if (report.totalsOnly()) {
           // Portfolio report: only "Total <account>" rows carry an account's value; section
           // headings, securities and the grand total are not accounts.
-          if (!key.startsWith("Total ")) {
+          // A one-field line is a section heading, even if an account is named "Total ...".
+          if (!key.startsWith("Total ") || fields.size() == 1) {
             continue;
           }
           if (fields.size() <= report.amountColumn()) {
