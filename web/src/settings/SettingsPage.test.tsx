@@ -118,6 +118,23 @@ describe('SettingsPage', () => {
     expect(get).toHaveBeenCalledTimes(2)
   })
 
+  it('does not keep a save that finishes after the page was closed as the read', async () => {
+    let finish: (v: unknown) => void = () => {}
+    put.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    const client = newClient()
+    const view = renderPage(client)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Save' }))
+    view.unmount()
+    await waitFor(() => expect(client.getQueryCache().getAll()).toHaveLength(0))
+    finish({ data: { ...current, locale: 'en-AU' } })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(client.getQueryCache().getAll()).toHaveLength(0)
+    get.mockResolvedValue({ data: { ...current, locale: 'en-GB' } })
+    renderPage(client)
+    expect(await screen.findByLabelText('Locale')).toHaveValue('en-GB')
+  })
+
   it('shows a failed load with a retry', async () => {
     get.mockResolvedValueOnce({ error: { code: 'INTERNAL_ERROR', params: {} } })
     renderPage()

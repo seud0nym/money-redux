@@ -33,6 +33,10 @@ export function useSaveSettings() {
       if (error || !data) throw apiError(error)
       return data
     },
-    onSuccess: (data) => client.setQueryData(KEY, data),
+    onSuccess: (data) => {
+      // Only update a read that is still held: recreating a collected one would, with the read
+      // never repeated, hide a later change made elsewhere.
+      if (client.getQueryData(KEY)) client.setQueryData(KEY, data)
+    },
   })
 }
