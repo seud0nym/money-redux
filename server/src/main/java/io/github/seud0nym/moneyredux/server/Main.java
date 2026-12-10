@@ -86,6 +86,7 @@ public final class Main {
     }
     ImportService imports = null;
     ServerShutdown shutdown;
+    CountDownLatch stop;
     try {
       WindowTracker windows = WindowTracker.counting();
       imports = ImportStarter.open(config, book, log);
@@ -97,6 +98,8 @@ public final class Main {
       // In this order: no new requests, then no windows or imports, then the book's checkpoint.
       shutdown =
           new ServerShutdown(log, List.of(app::stop, windows::close, service::close, book::close));
+      // Before announcing the start: a stop from then on must run the shutdown.
+      stop = takeStopSignals(shutdown, log);
       log.event(Code.SERVER_STARTED)
           .with(Field.MODE, config.mode())
           .with(Field.PORT, app.port())
@@ -115,16 +118,16 @@ public final class Main {
       System.exit(1); // lint-allow-console
       return;
     }
-    awaitStopThenExit(shutdown, log);
+    awaitStopThenExit(stop, shutdown);
   }
 
   /**
-   * Server mode's lifetime (issue #166): SIGINT or SIGTERM wakes this thread, which runs the
-   * shutdown and exits with its status, 1 if a step such as the book's checkpoint failed. Any other
-   * way the JVM shuts down (SIGHUP, or a signal the JVM would not hand over) runs the same steps in
-   * a shutdown hook, where the exit status is the JVM's own.
+   * Server mode's lifetime (issue #166): SIGINT or SIGTERM counts down the returned latch, and the
+   * main thread then runs the shutdown ({@link #awaitStopThenExit}). Any other way the JVM shuts
+   * down (SIGHUP, or a signal the JVM would not hand over) runs the same steps in a shutdown hook,
+   * where the exit status is the JVM's own.
    */
-  private static void awaitStopThenExit(ServerShutdown shutdown, Log log) {
+  private static CountDownLatch takeStopSignals(ServerShutdown shutdown, Log log) {
     Runtime.getRuntime().addShutdownHook(new Thread(shutdown::run, "server-shutdown"));
     CountDownLatch stop = new CountDownLatch(1);
     try {
@@ -132,6 +135,14 @@ public final class Main {
     } catch (ReflectiveOperationException | RuntimeException e) {
       log.event(Code.SERVER_STOP_SIGNALS_UNHANDLED).with(Field.EXCEPTION, e).emit();
     }
+    return stop;
+  }
+
+  /**
+   * Waits for a stop signal, runs the shutdown and exits with its status: 0, or 1 if a step such as
+   * the book's checkpoint failed.
+   */
+  private static void awaitStopThenExit(CountDownLatch stop, ServerShutdown shutdown) {
     boolean interrupted = false;
     while (true) {
       try {
