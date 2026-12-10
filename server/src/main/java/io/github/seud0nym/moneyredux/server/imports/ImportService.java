@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -222,9 +223,25 @@ public final class ImportService implements AutoCloseable {
     }
   }
 
-  /** Stops accepting runs; one in progress finishes. */
+  /** How long {@link #close} waits for a run in progress before it interrupts it. */
+  static final long CLOSE_WAIT_SECONDS = 60;
+
+  /**
+   * Stops accepting runs and waits for the one in progress to finish and clean up, so the caller
+   * can close the book. After {@link #CLOSE_WAIT_SECONDS} the run is interrupted and waited for
+   * again.
+   */
   @Override
   public void close() {
     worker.shutdown();
+    try {
+      if (!worker.awaitTermination(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS)) {
+        worker.shutdownNow();
+        worker.awaitTermination(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS);
+      }
+    } catch (InterruptedException e) {
+      worker.shutdownNow();
+      Thread.currentThread().interrupt();
+    }
   }
 }

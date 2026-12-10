@@ -5,9 +5,11 @@ import io.github.seud0nym.moneyredux.server.ApiException;
 import io.github.seud0nym.moneyredux.server.BookStarter;
 import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
+import io.github.seud0nym.moneyredux.server.ImportStarter;
 import io.github.seud0nym.moneyredux.server.ServerApp;
 import io.github.seud0nym.moneyredux.server.WindowTracker;
 import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.javalin.Javalin;
@@ -17,6 +19,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -41,6 +44,11 @@ public final class Standalone {
   /** Opens a browser window on a URL. */
   public interface WindowOpener {
     AppWindow.Browser open(String url) throws IOException;
+
+    /** Whether a browser to open a window with is installed; checked before anything starts. */
+    default boolean canOpen() {
+      return true;
+    }
   }
 
   /**
@@ -178,10 +186,16 @@ public final class Standalone {
       // to answer or to let go.
       Optional<InstanceLock.Instance> running = InstanceLock.read(config.dataDir());
       if (running.isPresent()) {
+        // A second launch always opens a window: with no browser, ask for no launch code.
+        if (!opener.canOpen()) {
+          throw fail(log, StandaloneException.Reason.NO_BROWSER, null);
+        }
         Optional<String> code = requestLaunchCode(config.host(), running.get());
         if (code.isPresent()) {
           int port = running.get().port();
-          openWindow(log, opener, launchUrl(config.host(), port, code.get()), true);
+          if (!openWindow(log, opener, launchUrl(config.host(), port, code.get()), true)) {
+            throw fail(log, StandaloneException.Reason.NO_BROWSER, null);
+          }
           log.event(Code.INSTANCE_REUSED).emit();
           return new Reused(port);
         }
@@ -207,6 +221,12 @@ public final class Standalone {
       Consumer<JavalinConfig> extra,
       InstanceLock lock) {
     Started started = new Started(log, lock, exit);
+    // Before the lock file is published: once it is, a second launch can be given a launch code
+    // and open its window on this instance, which must then not stop for want of a browser.
+    if (config.openWindow() && !opener.canOpen()) {
+      started.shutdown();
+      throw fail(log, StandaloneException.Reason.NO_BROWSER, null);
+    }
     // The lock is held, so only this instance opens the book. Opened before the window timers
     // start: a slow open or migration must not count against the first-window allowance, or the
     // idle shutdown could release the lock while it is still running. It closes (checkpoints) on
@@ -232,7 +252,12 @@ public final class Standalone {
               }
             });
     try {
-      Javalin app = ServerApp.create(config, log, windows, guard, book, extra);
+      // Closed on shutdown after the HTTP server stops, and before the book (newest first).
+      ImportService imports = ImportStarter.open(config, book, log);
+      started.onShutdown(imports);
+      Javalin app =
+          ServerApp.create(
+              config, log, windows, guard, book, Clock.systemDefaultZone(), imports, extra);
       started.app = app;
       app.start(config.host(), config.port());
     } catch (RuntimeException e) {
@@ -248,6 +273,8 @@ public final class Standalone {
     }
     log.event(Code.SERVER_STARTED).with(Field.MODE, config.mode()).with(Field.PORT, port).emit();
     // A window that fails to open is logged; with no window the server stops after firstConnect.
+    // A browser removed since canOpen counts as such a failure: a second launch may already have
+    // been given a launch code, and its window keeps its allowance to connect.
     // With open-window=false none is opened and no launch code is made: a developer opens one with
     // a second launch.
     if (!config.openWindow()) {
@@ -257,16 +284,24 @@ public final class Standalone {
     return started;
   }
 
-  private static void openWindow(Log log, WindowOpener opener, String url, boolean required) {
+  /**
+   * Opens a window. A failure is logged unless {@code required}; then no app-mode browser returns
+   * false, having opened nothing, and any other failure throws {@code WINDOW_FAILED}.
+   */
+  private static boolean openWindow(Log log, WindowOpener opener, String url, boolean required) {
     try {
       AppWindow.Browser browser = opener.open(url);
       log.event(Code.WINDOW_OPENED).with(Field.BROWSER, browser).emit();
     } catch (IOException | RuntimeException e) {
       if (required) {
+        if (e instanceof AppWindow.NoBrowserException) {
+          return false;
+        }
         throw fail(log, StandaloneException.Reason.WINDOW_FAILED, e);
       }
       log.event(Code.WINDOW_OPEN_FAILED).with(Field.EXCEPTION, e).emit();
     }
+    return true;
   }
 
   /** Asks the running instance for a launch code; empty if it does not answer with one. */

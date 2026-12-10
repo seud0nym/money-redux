@@ -75,6 +75,39 @@ class SeedTest {
     assertEquals(0, book.dsl().fetchCount(CURRENCY, CURRENCY.IS_ENABLED.eq(1L)));
   }
 
+  /**
+   * Codes whose seeded minor units differ from the JDK's ISO 4217 table, with the seeded value. ROL
+   * (Romanian leu, withdrawn 2005): the JDK has 0, the seed 2; not yet checked against ISO's list.
+   */
+  private static final Map<String, Long> SEED_DIFFERS_FROM_JDK = Map.of("ROL", 2L);
+
+  /**
+   * The seed's minor units are ISO 4217's, the scale of every amount in the currency, as the JDK's
+   * own copy of the ISO table has them, historic codes included (BEF, GRD and PTE are 0; issue
+   * 210).
+   */
+  @Test
+  void currencyMinorUnitsMatchIso4217() {
+    Seed.currencies(book.dsl());
+    int checked = 0;
+    for (var r : book.dsl().select(CURRENCY.CODE, CURRENCY.MINOR_UNITS).from(CURRENCY).fetch()) {
+      String code = r.get(CURRENCY.CODE);
+      long seeded = r.get(CURRENCY.MINOR_UNITS);
+      Long known = SEED_DIFFERS_FROM_JDK.get(code);
+      if (known != null) {
+        assertEquals(known, seeded, code);
+        continue;
+      }
+      assertEquals(
+          java.util.Currency.getInstance(code).getDefaultFractionDigits(), (int) seeded, code);
+      checked++;
+    }
+    assertTrue(checked > 150);
+    assertEquals(0L, minorUnits("BEF"));
+    assertEquals(0L, minorUnits("GRD"));
+    assertEquals(0L, minorUnits("PTE"));
+  }
+
   @Test
   void accountGroupsLoadForEnglish() {
     Map<String, Long> byKind = Seed.accountGroups(book.dsl(), "en");

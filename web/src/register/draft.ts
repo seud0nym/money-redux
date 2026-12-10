@@ -1,5 +1,6 @@
 import { ApiError } from '../api/errors'
-import { formatAmountInput, fractionDigits, parseAmount } from '../lib/amount'
+import { formatAmountInput, parseAmount } from '../lib/amount'
+import type { MinorUnits } from '../lib/currency'
 import { newUid } from '../lib/uid'
 import type { Save, TxnDetail, TxnInput } from './useEntry'
 
@@ -55,6 +56,8 @@ export interface EntryContext {
   accountUid: string
   currency: string
   locale?: string
+  /** The book's minor units per currency: the scale of every amount typed or shown. */
+  minorUnits: MinorUnits
   /** The currency of another account, for a transfer line. */
   currencyOf: (accountUid: string) => string | undefined
   /** A transfer target's label. */
@@ -112,7 +115,7 @@ export function needsOtherAmount(line: LineDraft, ctx: EntryContext): string | u
 
 /** The lines of a transaction as typed text, without their uids when `copy` (a new transaction). */
 function linesOf(t: TxnDetail, ctx: EntryContext, copy: boolean): LineDraft[] {
-  const digits = fractionDigits(ctx.currency, ctx.locale)
+  const digits = ctx.minorUnits(ctx.currency)
   const lines = (t.splits ?? []).map((s): LineDraft => {
     let target: Target = NO_TARGET
     if (s.transferAccountUid) {
@@ -138,7 +141,7 @@ function linesOf(t: TxnDetail, ctx: EntryContext, copy: boolean): LineDraft[] {
       amount: formatAmountInput(s.amountCents, digits, ctx.locale),
       otherAmount:
         other && s.transferAmountCents != null
-          ? formatAmountInput(s.transferAmountCents, fractionDigits(other, ctx.locale), ctx.locale)
+          ? formatAmountInput(s.transferAmountCents, ctx.minorUnits(other), ctx.locale)
           : '',
     }
   })
@@ -151,7 +154,7 @@ function linesOf(t: TxnDetail, ctx: EntryContext, copy: boolean): LineDraft[] {
  */
 export function draftFromTxn(t: TxnDetail, ctx: EntryContext): Draft {
   const payeeName = t.payeeName ?? ''
-  const digits = fractionDigits(ctx.currency, ctx.locale)
+  const digits = ctx.minorUnits(ctx.currency)
   return {
     uid: t.uid,
     version: t.version,
@@ -175,7 +178,7 @@ export function canFill(d: Draft): boolean {
 
 /** The draft with the category (or split, or transfer) and amount of the payee's last transaction. */
 export function fillFrom(d: Draft, last: TxnDetail, ctx: EntryContext): Draft {
-  const digits = fractionDigits(ctx.currency, ctx.locale)
+  const digits = ctx.minorUnits(ctx.currency)
   return {
     ...d,
     amount: formatAmountInput(last.amountCents, digits, ctx.locale),
@@ -184,7 +187,7 @@ export function fillFrom(d: Draft, last: TxnDetail, ctx: EntryContext): Draft {
 }
 
 function amount(text: string, currency: string, ctx: EntryContext, field: string): number {
-  const cents = parseAmount(text, fractionDigits(currency, ctx.locale), ctx.locale)
+  const cents = parseAmount(text, ctx.minorUnits(currency), ctx.locale)
   if (cents === null) throw new ApiError('AMOUNT_INVALID', { field })
   return cents
 }

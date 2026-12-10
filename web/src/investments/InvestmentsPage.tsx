@@ -14,7 +14,9 @@ import {
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
-import { fractionDigits, parseAmount } from '../lib/amount'
+import { useMinorUnits } from '../api/useCurrencies'
+import { parseAmount } from '../lib/amount'
+import type { MinorUnits } from '../lib/currency'
 import { formatDate, today } from '../lib/date'
 import { formatMoney, intlLocale } from '../lib/money'
 import { formatScaled } from '../lib/scaled'
@@ -29,8 +31,13 @@ import {
 /** A cents figure, or a dash when the server could not work it out. */
 const UNKNOWN = '\u2014'
 
-function money(cents: number | null | undefined, currency: string, locale?: string): string {
-  return cents == null ? UNKNOWN : formatMoney(cents, currency, locale)
+function money(
+  cents: number | null | undefined,
+  currency: string,
+  units: MinorUnits,
+  locale?: string,
+): string {
+  return cents == null ? UNKNOWN : formatMoney(cents, currency, units(currency), locale)
 }
 
 /** Per-currency totals as exact integers; a currency's figure is unknown if any account's is. */
@@ -101,10 +108,12 @@ function PriceForm({ holding, onClose }: { holding: Holding; onClose: () => void
 function HoldingRow({
   holding: h,
   account,
+  units,
   locale,
 }: {
   holding: Holding
   account: InvestmentAccount
+  units: MinorUnits
   locale?: string
 }) {
   const { t } = useTranslation()
@@ -128,10 +137,12 @@ function HoldingRow({
           </Text>
         )}
       </Table.Td>
-      <Table.Td ta="right">{money(h.marketValueCents, h.currency, locale)}</Table.Td>
-      <Table.Td ta="right">{money(h.costBasisCents, account.currency, locale)}</Table.Td>
-      <Table.Td ta="right">{money(h.unrealisedGainCents, account.currency, locale)}</Table.Td>
-      <Table.Td ta="right">{money(h.realisedGainCents, account.currency, locale)}</Table.Td>
+      <Table.Td ta="right">{money(h.marketValueCents, h.currency, units, locale)}</Table.Td>
+      <Table.Td ta="right">{money(h.costBasisCents, account.currency, units, locale)}</Table.Td>
+      <Table.Td ta="right">
+        {money(h.unrealisedGainCents, account.currency, units, locale)}
+      </Table.Td>
+      <Table.Td ta="right">{money(h.realisedGainCents, account.currency, units, locale)}</Table.Td>
       <Table.Td>
         <Button variant="subtle" size="compact-sm" onClick={() => setOpen(true)}>
           {t('investments.enterPrice')}
@@ -142,7 +153,15 @@ function HoldingRow({
   )
 }
 
-function ValuationForm({ account, locale }: { account: InvestmentAccount; locale?: string }) {
+function ValuationForm({
+  account,
+  units,
+  locale,
+}: {
+  account: InvestmentAccount
+  units: MinorUnits
+  locale?: string
+}) {
   const { t } = useTranslation()
   const create = useCreateValuation()
   const [postedOn, setPostedOn] = useState(today())
@@ -150,7 +169,7 @@ function ValuationForm({ account, locale }: { account: InvestmentAccount; locale
   const [invalid, setInvalid] = useState(false)
 
   const submit = () => {
-    const valueCents = parseAmount(value, fractionDigits(account.currency, locale), locale)
+    const valueCents = parseAmount(value, units(account.currency), locale)
     if (valueCents === null || !postedOn) {
       setInvalid(true)
       return
@@ -197,7 +216,15 @@ function ValuationForm({ account, locale }: { account: InvestmentAccount; locale
   )
 }
 
-function AccountSection({ account: a, locale }: { account: InvestmentAccount; locale?: string }) {
+function AccountSection({
+  account: a,
+  units,
+  locale,
+}: {
+  account: InvestmentAccount
+  units: MinorUnits
+  locale?: string
+}) {
   const { t } = useTranslation()
   return (
     <Stack gap="xs" component="section" aria-label={a.name}>
@@ -211,7 +238,7 @@ function AccountSection({ account: a, locale }: { account: InvestmentAccount; lo
           )}
         </Title>
         <Text data-testid="account-value">
-          {t('investments.accountValue', { value: money(a.valueCents, a.currency, locale) })}
+          {t('investments.accountValue', { value: money(a.valueCents, a.currency, units, locale) })}
         </Text>
       </Group>
       {a.valueOnly ? (
@@ -221,7 +248,7 @@ function AccountSection({ account: a, locale }: { account: InvestmentAccount; lo
               ? t('investments.valuedOn', { date: formatDate(a.valuedOn, locale) })
               : t('investments.neverValued')}
           </Text>
-          {!a.closed && <ValuationForm account={a} locale={locale} />}
+          {!a.closed && <ValuationForm account={a} units={units} locale={locale} />}
         </Stack>
       ) : (
         <Table>
@@ -239,7 +266,13 @@ function AccountSection({ account: a, locale }: { account: InvestmentAccount; lo
           </Table.Thead>
           <Table.Tbody>
             {a.holdings.map((h) => (
-              <HoldingRow key={h.securityUid} holding={h} account={a} locale={locale} />
+              <HoldingRow
+                key={h.securityUid}
+                holding={h}
+                account={a}
+                units={units}
+                locale={locale}
+              />
             ))}
           </Table.Tbody>
           <Table.Tfoot>
@@ -247,10 +280,14 @@ function AccountSection({ account: a, locale }: { account: InvestmentAccount; lo
               <Table.Th>{t('accounts.total')}</Table.Th>
               <Table.Th />
               <Table.Th />
-              <Table.Th ta="right">{money(a.marketValueCents, a.currency, locale)}</Table.Th>
-              <Table.Th ta="right">{money(a.costBasisCents, a.currency, locale)}</Table.Th>
-              <Table.Th ta="right">{money(a.unrealisedGainCents, a.currency, locale)}</Table.Th>
-              <Table.Th ta="right">{money(a.realisedGainCents, a.currency, locale)}</Table.Th>
+              <Table.Th ta="right">{money(a.marketValueCents, a.currency, units, locale)}</Table.Th>
+              <Table.Th ta="right">{money(a.costBasisCents, a.currency, units, locale)}</Table.Th>
+              <Table.Th ta="right">
+                {money(a.unrealisedGainCents, a.currency, units, locale)}
+              </Table.Th>
+              <Table.Th ta="right">
+                {money(a.realisedGainCents, a.currency, units, locale)}
+              </Table.Th>
               <Table.Th />
             </Table.Tr>
           </Table.Tfoot>
@@ -260,7 +297,15 @@ function AccountSection({ account: a, locale }: { account: InvestmentAccount; lo
   )
 }
 
-function GrandTotals({ accounts, locale }: { accounts: InvestmentAccount[]; locale?: string }) {
+function GrandTotals({
+  accounts,
+  units,
+  locale,
+}: {
+  accounts: InvestmentAccount[]
+  units: MinorUnits
+  locale?: string
+}) {
   const { t } = useTranslation()
   const held = accounts.filter((a) => !a.valueOnly)
   const rows = [
@@ -294,7 +339,7 @@ function GrandTotals({ accounts, locale }: { accounts: InvestmentAccount[]; loca
                 <Table.Th>{r.label}</Table.Th>
                 <Table.Td>{currency}</Table.Td>
                 <Table.Td ta="right">
-                  {sum === null ? UNKNOWN : formatMoney(sum, currency, locale)}
+                  {sum === null ? UNKNOWN : formatMoney(sum, currency, units(currency), locale)}
                 </Table.Td>
               </Table.Tr>
             )),
@@ -308,11 +353,12 @@ function GrandTotals({ accounts, locale }: { accounts: InvestmentAccount[]; loca
 export function InvestmentsPage() {
   const { t, i18n } = useTranslation()
   const { data, isPending, isError } = useInvestments()
+  const units = useMinorUnits()
   const [showClosed, setShowClosed] = useState(false)
   const locale = intlLocale(i18n.language)
 
-  if (isPending) return <Loader aria-label={t('investments.loading')} />
-  if (isError) return <Alert color="red">{t('investments.failed')}</Alert>
+  if (isPending || units.isPending) return <Loader aria-label={t('investments.loading')} />
+  if (isError || units.isError) return <Alert color="red">{t('investments.failed')}</Alert>
 
   const shown = data.filter((a) => showClosed || !a.closed)
   return (
@@ -326,9 +372,9 @@ export function InvestmentsPage() {
         />
       </Group>
       {shown.length === 0 && <Text c="dimmed">{t('investments.empty')}</Text>}
-      {shown.length > 0 && <GrandTotals accounts={shown} locale={locale} />}
+      {shown.length > 0 && <GrandTotals accounts={shown} units={units.data} locale={locale} />}
       {shown.map((a) => (
-        <AccountSection key={a.uid} account={a} locale={locale} />
+        <AccountSection key={a.uid} account={a} units={units.data} locale={locale} />
       ))}
     </Stack>
   )

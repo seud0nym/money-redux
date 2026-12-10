@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
+import { isUnauthorized, markUnauthorized } from '../api/session'
 
 export type ImportInfo = components['schemas']['ImportInfo']
 export type ImportStatus = components['schemas']['ImportStatus']
@@ -12,8 +13,20 @@ const KEY = ['import']
 /** How many import messages the WebSocket has delivered; lets an upload see if one arrived during it. */
 let socketMessages = 0
 
-/** How long to wait before the app's WebSocket is opened again after it closes. */
-const RECONNECT_MS = 3000
+/**
+ * Waits before the app's WebSocket is opened again after it closes: doubling from the first to the
+ * last, then held there. The server's shutdown grace is 10 to 30 s (default 15 s) and a window that
+ * is not back by then loses the server, so the first tries are quick and the wait never grows past 5 s.
+ */
+export const RECONNECT_MS = [1000, 2000, 4000, 5000]
+
+/** How long the follow-up health request may take before the reconnect goes ahead without its answer. */
+const PROBE_MS = 3000
+
+/** The wait before try number `attempt` (0 for the first retry after a drop). */
+export function reconnectDelay(attempt: number) {
+  return RECONNECT_MS[Math.min(attempt, RECONNECT_MS.length - 1)]
+}
 
 /** The header the upload must carry: a custom header keeps another site's page from posting here. */
 const REQUEST_HEADER = 'X-MoneyRedux-Request'
@@ -77,7 +90,10 @@ export function useStartImport() {
 }
 
 /**
- * Listens on the server's WebSocket for the import's progress, for the whole app: the import screen
+ * Holds the server's WebSocket open for the whole window, as the standalone server needs: it shuts
+ * down when no window holds one. Reconnects with backoff after a drop, and stops for good on a 401
+ * (a browser does not show a socket's handshake status, so a socket that never opened is followed by
+ * a plain request to find out). It also listens for the import's progress: the import screen
  * shows it, and when a run finishes every query is refetched, so other open screens (accounts,
  * registers) show the new data.
  */
@@ -90,14 +106,20 @@ export function useImportEvents() {
     let retry: ReturnType<typeof setTimeout> | undefined
     let stopped = false
     let wasConnected = false
+    let attempt = 0
+    let probe: AbortController | undefined
 
     const connect = () => {
+      if (stopped || isUnauthorized()) return
+      let opened = false
       try {
         socket = new WebSocket(`${scheme}://${window.location.host}/api/ws`)
       } catch {
         return
       }
       socket.onopen = () => {
+        opened = true
+        attempt = 0
         // Messages sent while the socket was down are not replayed: refetch instead.
         if (wasConnected) void client.invalidateQueries()
         wasConnected = true
@@ -116,13 +138,34 @@ export function useImportEvents() {
         if (status.state === 'DONE') void client.invalidateQueries()
       }
       socket.onclose = () => {
-        if (!stopped) retry = setTimeout(connect, RECONNECT_MS)
+        if (stopped) return
+        const again = () => {
+          if (stopped || isUnauthorized()) return
+          retry = setTimeout(connect, reconnectDelay(attempt++))
+        }
+        if (opened) return again()
+        // Never opened: refused at the handshake or the server is away. Ask which.
+        // The probe has a deadline, so a stalled request cannot stop the retries.
+        probe = new AbortController()
+        const timer = setTimeout(() => probe?.abort(), PROBE_MS)
+        fetch('/api/health', { signal: probe.signal }).then(
+          (r) => {
+            clearTimeout(timer)
+            if (r.status === 401) markUnauthorized()
+            else again()
+          },
+          () => {
+            clearTimeout(timer)
+            again()
+          },
+        )
       }
     }
     connect()
     return () => {
       stopped = true
       clearTimeout(retry)
+      probe?.abort()
       socket?.close()
     }
   }, [client])

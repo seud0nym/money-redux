@@ -21,13 +21,14 @@ Moving from standalone to server is a copy of the data file.
 | Data access | jOOQ with code generated from the Flyway migrations, behind a data-access layer | Queries checked at compile time; a later Postgres option stays contained |
 | Portability | Versioned export/import format (zip of JSON) | Backup, no lock-in, the path to any future database |
 | Amounts | Integer cents; quantities and prices as scaled integers | No floating-point money |
+| Money scale | A currency's minor units are the book's `currency.minor_units` (ISO 4217), served by `GET /api/currencies`; the web shows and reads every amount at that scale, never at the digits `Intl` reports (Money scale, below) | `Intl`'s digits are a display custom that differs from ISO for some currencies and between browsers |
 | Money import | `importer/mny`: copy, open read-only, raw archive of every table, target-neutral staging database | Nothing is lost; the staging model is documented and verified |
-| Standalone window | Opening the app starts the local server and opens Edge in app mode (`msedge --app=...`); Chrome or Chromium in app mode on Linux and macOS, else the default browser. No tray icon | Looks like a desktop app, ships nothing extra |
+| Standalone window | Opening the app starts the local server and opens Edge in app mode (`msedge --app=...`); Chrome or Chromium in app mode on Linux and macOS, each with its own profile. No default-browser fallback (Standalone security). No tray icon | Looks like a desktop app, ships nothing extra |
 | Standalone lifetime | Each window holds a WebSocket to the server (also used to push changes in server mode). When the last one closes and none reconnects within a 10–30 second grace period, the server shuts down cleanly. A second launch finds the running instance through a lock file and opens another window | Works with any browser; handles reloads, several windows and sleep |
 | Distribution, in order | 1. Container image, used from a browser or PWA. 2. The jar, on any OS with Java 25. 3. Windows installer (`jpackage`), unsigned at first | Covers every OS with no signing cost; Windows signing through SignPath Foundation, and macOS packages, when there is demand |
 | Internationalisation | Foundations in v1, English only: react-i18next with a lint rule against hard-coded text; `Intl` formatting by locale and currency; locale-aware amount entry; error codes from the server; financial-year start and first day of week as settings; per-locale starter categories; a pseudo-locale for development | Cheap from the first component, costly to retrofit |
 | Configuration | Command-line flags, then `MONEYREDUX_*` environment variables, then an optional `money-redux.properties`, then defaults. Standalone by default; the container sets server mode. Data: the per-user app-data folder (`%LOCALAPPDATA%\money-redux`, `~/Library/Application Support/money-redux`, `$XDG_DATA_HOME/money-redux`), `/data` in the container; one file per set of books, logs in their own folder. In both modes the data folder must be private to its owner (Data folder, below) | One typed config class, no library |
-| Standalone security | Binds `127.0.0.1` on a random free port; a per-launch random token set as a cookie when the window opens; `Host` header checked | Stops other local users and web pages from calling the API |
+| Standalone security | Binds `127.0.0.1` on a random free port; a per-launch random token set as a cookie when the window opens; `Host` header checked. The window is always an app-mode Edge or Chrome/Chromium with its own profile, which loads only this app; with neither installed the launch stops with `standalone.failed` (`NO_BROWSER`, exit code 3) instead of opening the default browser (issue #60) | Stops other local users and web pages from calling the API. A cookie is scoped by host, not port, so a profile that also visits other sites would send the token to any other service on loopback, where another local user could read it |
 | Server mode (v0.1) | `0.0.0.0:8080`, TLS from a reverse proxy, forwarded headers trusted only from configured proxies; no login yet, so the app itself refuses clients outside the household network (Server mode access, below) | Login comes after v0.1 |
 | Tooling | Spotless with google-java-format; npm with `.nvmrc`; Prettier and ESLint; Vitest with Testing Library; shared privacy-safe logging in `common/` | One style and one logging API across modules |
 | Test data | Synthetic `.mny` samples may be committed, only under `importer/mny/src/test/resources/synthetic/`, each listed in its README; CI fails on a `.mny` anywhere else | Real end-to-end import tests in CI without any risk to real data |
@@ -130,8 +131,30 @@ Decided in issue #77; the standalone rule is from issue #64.
   still restricted, and a file, or a missing folder named through `..`, is still refused. It is taken only from the
   flag or the environment variable, never from `money-redux.properties`: that file can sit in the folder it would
   open up (in the container the working folder is the data folder), so whoever can write there could grant it.
-  While it is set, the server logs the warning `server.data_dir_shared` at every start, before the book is opened. Standalone has no opt-out: on a desktop, the
-  other local users are exactly whom the check keeps out, and there is no managed volume.
+  While it is set, the server logs the warning `server.data_dir_shared` at every start, before the book is opened.
+  Standalone has no opt-out: on a desktop, the other local users are exactly whom the check keeps out, and there is
+  no managed volume.
+
+## Money scale
+
+Decided in issue 210. Every `_cents` amount, in the database and the API, is an integer in the currency's minor
+units as the book's `currency` table holds them: ISO 4217's, seeded from `server/src/main/resources/seed/currency.csv`.
+The server publishes them at `GET /api/currencies` (code, `minorUnits`, historic, enabled), every currency in the
+book. The web reads the list once and passes a currency's minor units to every money helper (`formatMoney`,
+`parseAmount`, `formatAmountInput`); `Intl` supplies only the symbol, separators and order. A currency the book does
+not have is an error, never a guessed scale.
+
+- **Why not `Intl`'s digits.** They are CLDR's customary display precision, not the accounting minor unit: 23 of
+  the seed's 193 currencies differ, such as AFN, HUF, IDR, COP and PKR (ISO 2, `Intl` 0), IQD (ISO 3, `Intl` 0) and
+  BEF, GRD and PTE (ISO 0, `Intl` 2). They can also change between browsers and ICU versions, so two browsers in
+  one household could scale the same typed amount differently.
+- **Why not align the seed with `Intl`.** The Money importer takes amounts in hundredths and refuses a base
+  currency whose minor units are not 2, so a book in HUF, IDR or COP could no longer import; existing books would
+  need a rescale that loses fractions Money stored.
+- **Display.** Amounts show all their minor units (`Rp 15.000,00`), which keeps register columns aligned and
+  never hides a stored fraction. Hiding trailing zeros where `Intl` shows fewer digits could be a later setting.
+- **The seed** is checked against the JDK's copy of the ISO 4217 table, historic codes included
+  (`SeedTest.currencyMinorUnitsMatchIso4217`); any difference is listed there with its reason.
 
 ## v1 scope
 
