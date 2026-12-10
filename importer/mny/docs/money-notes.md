@@ -83,8 +83,14 @@ using structure only (see `privacy-and-logging.md`).
   too, so no staged transfer loses its partner. Bit 21 already excludes them, so their exact meaning (bill state of
   some kind) does not affect staging; all 44 balances match with them left out. Bit 19 occurs on no row.
 - Opening a file in Money enters the scheduled transactions due that day. A copy taken before Money last opened the
-  file lacks them, while balances read from Money include them (seen 2026-12-01 on three accounts). Copy the file after
-  closing Money, and read the balances in the same session.
+  file lacks them, while balances read from Money include them (seen 2026-12-01 on three accounts). Seen again on the
+  real file (2026-12-10, issue 233): the copy was taken first and the reports run afterwards, and opening the file
+  entered one occurrence each of two fortnightly bills (status 1, due the day before, `cDaysAutoEnter` 0). Two bank
+  accounts differed by exactly those amounts. Each bill's template is an excluded bit-21 row with the same amount, so
+  the balance search pointed at the template; the exclusion rule is right (the account's 7 other bit-21 templates
+  have the same structure and Money leaves them out). Order: open Money, run the reports, close Money, then copy
+  (README, "Check input files"). Staging now names a due schedule that explains a difference
+  (`stage.schedule_candidate`).
 - `cs` is the cleared state: `2` is reconciled (Money shows `R`), `1` is cleared (Money shows `C`) and `0` is not
   cleared. All three confirmed on the sample.
 - `sguid` is a per-row GUID. Not needed.

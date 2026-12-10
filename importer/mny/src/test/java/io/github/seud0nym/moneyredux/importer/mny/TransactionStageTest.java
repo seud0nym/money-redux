@@ -688,6 +688,47 @@ class TransactionStageTest {
     assertTrue(report.contains("matched no account [7]"), report);
   }
 
+  /**
+   * Issue 233: Money's reports were read after the file had been copied, and opening it in Money
+   * entered a bill due the day before. The copy lacks that payment; staging names the due schedule
+   * whose one occurrence explains each differing account (here a transfer: both sides).
+   */
+  @Test
+  void dueScheduleEnteredByMoneyAfterTheCopyIsNamedAsTheCause() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("due"));
+    Path priv = CanaryTest.ownerOnlyDir(o.resolve("private"));
+    Map<Long, Long> e = expectedBalances();
+    // Schedule 5: monthly transfer of -250.00 from account 1 to account 2. Money entered it.
+    Files.writeString(
+        priv.resolve("money-balances.csv"),
+        String.join(
+            "\n",
+            "1," + BigDecimal.valueOf(e.get(1L) - 25000, 2),
+            "2," + BigDecimal.valueOf(e.get(2L) + 25000, 2),
+            "4," + BigDecimal.valueOf(e.get(4L), 2),
+            ""));
+    String yesterday = java.time.LocalDate.now().minusDays(1) + "T00:00:00";
+    TestRun.Result r =
+        stageAltered(o, new String[] {"UPDATE BILL SET dt = '" + yesterday + "' WHERE hbill = 5"});
+    String c = r.console();
+    assertEquals(Main.EXIT_PASS, r.exit(), c);
+    for (String x :
+        List.of(
+            "event=stage.schedules_due count=1",
+            "event=stage.schedule_due id=5",
+            "event=stage.balance id=1 kind=BANK match=false diff_sign=POSITIVE diff_digits=5",
+            "event=stage.balance id=4 kind=CASH match=true",
+            "event=stage.schedule_candidate id=1 schedule_id=5",
+            "event=stage.schedule_candidate id=2 schedule_id=5")) {
+      assertTrue(c.contains(x), "missing: " + x + "\n" + c);
+    }
+    assertFalse(c.contains("event=stage.schedule_candidate id=4 "), c);
+    assertFalse(CanaryTest.withoutTimings(c).contains("25000"), c);
+    String report = Files.readString(priv.resolve("report.txt"));
+    assertTrue(report.contains("DUE SCHEDULED BILLS THAT WOULD EXPLAIN A DIFFERENCE"), report);
+    assertTrue(report.contains("schedule 5 "), report);
+  }
+
   @Test
   void columnsCommandListsStructureOnly() throws Exception {
     Path logs = tmp.resolve("logs-columns");

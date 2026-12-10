@@ -98,6 +98,18 @@ public enum Code implements LogCode {
    */
   STAGE_ROW_CANDIDATE("stage.row_candidate", Level.INFO, req(ID, TXN_ID, COMPONENT, EXPLAINS)),
   /**
+   * A due schedule (see {@link #STAGE_SCHEDULES_DUE}) whose next occurrence alone explains an
+   * account's difference: Money most likely entered it when the file was opened after the copy.
+   */
+  STAGE_SCHEDULE_CANDIDATE("stage.schedule_candidate", Level.WARN, req(ID, SCHEDULE_ID)),
+  /**
+   * Active schedules due on or before the run date. Opening the file in Money enters or offers
+   * them, so reports read from Money after the copy was taken can include payments the copy lacks.
+   */
+  STAGE_SCHEDULES_DUE("stage.schedules_due", Level.WARN, req(COUNT)),
+  /** One due schedule, by id (at most 20 are listed). */
+  STAGE_SCHEDULE_DUE("stage.schedule_due", Level.INFO, req(ID)),
+  /**
    * One account's staged value (cash plus holdings at the latest price) compared with Money's
    * value.
    */

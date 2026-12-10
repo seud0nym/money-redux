@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.importer.mny.stage;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -29,7 +30,50 @@ public final class BalanceSearch {
   public record RowCandidate(
       long accountId, BalanceComponents.RowView row, BalanceComponents.Explains explains) {}
 
+  /**
+   * A due schedule whose one occurrence, entered by Money when the file was opened after it was
+   * copied, would explain an account's difference on its own.
+   */
+  public record ScheduleCandidate(long accountId, long scheduleId) {}
+
   private BalanceSearch() {}
+
+  /**
+   * Active schedules due on or before {@code today}. Opening the file in Money enters (or offers to
+   * enter) these, so Money's reports read after opening it can include a payment the copy lacks.
+   */
+  public static List<Schedules.Schedule> due(List<Schedules.Schedule> schedules, LocalDate today) {
+    return schedules.stream()
+        .filter(s -> s.active() && s.nextDueOn() != null && !s.nextDueOn().isAfter(today))
+        .toList();
+  }
+
+  /**
+   * Due schedules whose next occurrence alone explains a differing account: Money counts it and the
+   * copy does not, so staged minus Money is minus the amount in the schedule's own account, and the
+   * amount in its transfer account.
+   */
+  public static List<ScheduleCandidate> dueSchedules(
+      Map<Long, Long> diffs, List<Schedules.Schedule> due) {
+    List<ScheduleCandidate> out = new ArrayList<>();
+    for (Schedules.Schedule s : due) {
+      if (s.accountId() != null && explainsDiff(diffs.get(s.accountId()), -s.amountCents())) {
+        out.add(new ScheduleCandidate(s.accountId(), s.id()));
+      }
+      if (s.transferAccountId() != null
+          && explainsDiff(diffs.get(s.transferAccountId()), s.amountCents())) {
+        out.add(new ScheduleCandidate(s.transferAccountId(), s.id()));
+      }
+    }
+    out.sort(
+        Comparator.comparingLong(ScheduleCandidate::accountId)
+            .thenComparingLong(ScheduleCandidate::scheduleId));
+    return out;
+  }
+
+  private static boolean explainsDiff(Long diff, long expected) {
+    return diff != null && diff != 0 && diff == expected;
+  }
 
   /** Sum of non-void investment rows per account and activity code (-1 for null). */
   public static Map<Long, Map<Long, Long>> actSums(List<BalanceComponents.RowView> views) {

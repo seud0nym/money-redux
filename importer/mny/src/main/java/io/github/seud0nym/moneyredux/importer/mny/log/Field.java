@@ -46,6 +46,7 @@ public enum Field implements LogField {
   ROW(FieldKind.NUM),
   ID(FieldKind.NUM),
   TXN_ID(FieldKind.NUM),
+  SCHEDULE_ID(FieldKind.NUM),
   SECURITY_ID(FieldKind.NUM),
   RANK(FieldKind.NUM),
   COMPONENT(BalanceComponents.Component.class),

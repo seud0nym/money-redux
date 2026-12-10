@@ -211,6 +211,7 @@ public final class Stager {
   private Map<Long, Map<BalanceComponents.Key, BalanceComponents.Sum>> lastComponents = Map.of();
   private List<BalanceSearch.ActRule> lastActRules = List.of();
   private List<BalanceSearch.RowCandidate> lastCandidates = List.of();
+  private List<BalanceSearch.ScheduleCandidate> lastScheduleCandidates = List.of();
   private BalanceCheck.Outcome lastValues;
   private List<ValueSearch.Rule> lastQtyRules = List.of();
   // private Map<Long, Long> lastValueCents = Map.of();
@@ -505,6 +506,13 @@ public final class Stager {
     }
     logAdjustments(Entity.CLASSIFICATION, t.classes().tally());
     logAdjustments(Entity.SCHEDULE, t.schedules().tally());
+    List<Schedules.Schedule> due = BalanceSearch.due(t.schedules().schedules(), t.runDate());
+    if (!due.isEmpty()) {
+      log.event(Code.STAGE_SCHEDULES_DUE).with(Field.COUNT, due.size()).emit();
+      due.stream()
+          .limit(MAX_CHECK_IDS)
+          .forEach(s -> log.event(Code.STAGE_SCHEDULE_DUE).with(Field.ID, s.id()).emit());
+    }
     logAdjustments(Entity.BUDGET, t.budgets().tally());
     for (Budgets.Budget b :
         t.budgets().budgets()) { // structure only: which flags each budget row carries
@@ -642,6 +650,7 @@ public final class Stager {
                       lastComponents,
                       lastActRules,
                       lastCandidates,
+                      lastScheduleCandidates,
                       t.invest(),
                       lastValues,
                       lastQtyRules,
@@ -1978,6 +1987,15 @@ public final class Stager {
           .with(Field.TXN_ID, c.row().htrn())
           .with(Field.COMPONENT, c.row().component())
           .with(Field.EXPLAINS, c.explains())
+          .emit();
+    }
+    lastScheduleCandidates =
+        BalanceSearch.dueSchedules(
+            allDiffs, BalanceSearch.due(t.schedules().schedules(), t.runDate()));
+    for (BalanceSearch.ScheduleCandidate c : lastScheduleCandidates) {
+      log.event(Code.STAGE_SCHEDULE_CANDIDATE)
+          .with(Field.ID, c.accountId())
+          .with(Field.SCHEDULE_ID, c.scheduleId())
           .emit();
     }
     log.event(Code.STAGE_BALANCE_SUMMARY)

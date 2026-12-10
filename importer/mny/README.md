@@ -192,6 +192,17 @@ is then added) and
 The stage checks compare staging with files you put in the `private/` directory. Each accepts Money's own exported
 report, saved as CSV, so you only drop the export in and rename it; a simple hand-made layout still works.
 
+The reports and the copy must show the same state of the file. Opening a file in Money enters the scheduled bills
+that are due, so reports run after the copy was taken can include payments the copy lacks (this has caught us
+twice). Always work in this order:
+
+1. Open the file in Money and let it enter whatever is due.
+2. Run and export the reports below (Account Balances, Portfolio Value by Investment Account, Scheduled Bills).
+3. Close Money.
+4. Copy the file, then run `extract` and `stage` on the copy, the same day.
+
+If a balance still differs by one bill, `stage.schedule_candidate` (see "Balance check") names it.
+
 | File in `private/` | Export from Money | Simple layout |
 |---|---|---|
 | `money-balances.csv` | **Account Balances** report (with details, as in `src/test/resources/synthetic/sample-account_balances.csv`). The *Current Balance* column is used (not *Opening*); accounts are matched by name. | `<id or account name>,<balance>` per line, e.g. `12,-1234.56`; `#` starts a comment |
@@ -235,6 +246,14 @@ Two searches follow; both log ids and codes only, and give details in the privat
   if every account that already matches still does. It also logs rows per code (`stage.act_count`).
 - `stage.row_candidate`: for each differing account, single Money rows (by Money id) whose inclusion (`ADD`) or
   exclusion (`REMOVE`) alone would make the balances equal.
+
+Every `stage` run logs `stage.schedules_due` (WARN, a count) and `stage.schedule_due` (each schedule id, at most 20)
+for active schedules due on or before the run date: Money enters or offers these when the file is opened. In the
+balance check, `stage.schedule_candidate` (WARN) names a differing account and a due schedule whose next occurrence
+alone explains the difference (in the schedule's account, or in its transfer account). That means Money's report was
+read after the file was opened and the bill entered: redo the run in the order under "Check input files". The bill
+template is an excluded row with the same amount, so `stage.row_candidate` lists it too; it is not the cause. The
+private report lists the schedule, its next date and amount.
 
 ## `columns`: describe raw tables
 

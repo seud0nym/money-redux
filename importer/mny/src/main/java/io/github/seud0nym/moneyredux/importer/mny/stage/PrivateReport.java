@@ -49,6 +49,7 @@ final class PrivateReport {
       Map<Long, Map<BalanceComponents.Key, BalanceComponents.Sum>> components,
       List<BalanceSearch.ActRule> actRules,
       List<BalanceSearch.RowCandidate> candidates,
+      List<BalanceSearch.ScheduleCandidate> scheduleCandidates,
       Investments.Result invest,
       BalanceCheck.Outcome values,
       List<ValueSearch.Rule> qtyRules,
@@ -107,6 +108,7 @@ final class PrivateReport {
       balances(lines, byName, balances);
       components(lines, byName, balances, components);
       searches(lines, accountNames, actRules, candidates);
+      dueSchedules(lines, accountNames, scheduleCandidates, schedules);
     }
 
     investments(lines, accountNames, invest, values, qtyRules);
@@ -346,6 +348,32 @@ final class PrivateReport {
     if (any) {
       lines.add("");
     }
+  }
+
+  private static void dueSchedules(
+      List<String> lines,
+      Map<Long, String> accountNames,
+      List<BalanceSearch.ScheduleCandidate> candidates,
+      Schedules.Result schedules) {
+    if (candidates.isEmpty()) {
+      return;
+    }
+    Map<Long, Schedules.Schedule> byId = new HashMap<>();
+    schedules.schedules().forEach(s -> byId.put(s.id(), s));
+    lines.add(
+        "DUE SCHEDULED BILLS THAT WOULD EXPLAIN A DIFFERENCE (Money enters a due bill when the file is opened: run"
+            + " Money's reports first, close Money, then copy the file)");
+    for (BalanceSearch.ScheduleCandidate c : candidates) {
+      Schedules.Schedule s = byId.get(c.scheduleId());
+      lines.add(
+          String.format(
+              "  %-30s schedule %-8d next due %s  %14s",
+              accountNames.getOrDefault(c.accountId(), "#" + c.accountId()),
+              c.scheduleId(),
+              s == null ? "?" : s.nextDueOn(),
+              s == null ? "?" : money(s.amountCents())));
+    }
+    lines.add("");
   }
 
   private static void searches(
