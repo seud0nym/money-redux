@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server.book;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -43,6 +44,7 @@ class BookSetupTest {
     assertEquals(0, book.dsl().fetchCount(BOOK));
     assertEquals(0, book.dsl().fetchCount(CURRENCY));
     assertEquals(0, book.dsl().fetchCount(ACCOUNT_GROUP));
+    assertEquals(0, book.dsl().fetchCount(BUDGET_GROUP));
   }
 
   @Test
@@ -63,6 +65,7 @@ class BookSetupTest {
     assertEquals(Seed.ACCOUNT_KINDS, groups.keySet());
     assertTrue(book.dsl().fetchCount(ACCOUNT_GROUP) > 0);
     assertTrue(book.dsl().fetchCount(CATEGORY) > 0);
+    assertEquals(5, book.dsl().fetchCount(BUDGET_GROUP));
   }
 
   @Test

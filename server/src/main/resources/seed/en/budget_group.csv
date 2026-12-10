@@ -1,0 +1,6 @@
+kind,name,sort_order
+income,Income,10
+expense,Expenses,20
+debt,Debt,30
+transfer_in,Transfers in,40
+transfer_out,Transfers out,50
