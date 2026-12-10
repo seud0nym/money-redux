@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.DELETED_ROW;
 import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_LOT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.LOT_DISPOSAL;
@@ -52,7 +53,8 @@ final class InvestmentsHandler {
   static final String VALUATIONS_PATH = "/api/accounts/{uid}/valuations";
 
   private static final Set<String> PRICE_FIELDS = Set.of("asOf", "priceE10");
-  private static final Set<String> VALUATION_FIELDS = Set.of("postedOn", "valueCents", "memo");
+  private static final Set<String> VALUATION_FIELDS =
+      Set.of("uid", "postedOn", "valueCents", "memo");
 
   private InvestmentsHandler() {}
 
@@ -478,6 +480,10 @@ final class InvestmentsHandler {
     String postedOn = body.requiredDate("postedOn");
     long valueCents = body.requiredLong("valueCents");
     String memo = body.optionalString("memo");
+    String clientUid = body.optionalString("uid");
+    if (clientUid != null && !Uid.isValid(clientUid)) {
+      throw new ApiException(400, ErrorCode.BAD_REQUEST, Map.of("field", "uid"));
+    }
     String uid = ctx.pathParam("uid");
     ValuationItem created =
         ctx.appData(ServerApp.DSL)
@@ -504,6 +510,13 @@ final class InvestmentsHandler {
                     throw new ApiException(409, ErrorCode.NOT_VALUE_ONLY, Map.of());
                   }
                   long accountId = account.get(ACCOUNT.ID);
+                  if (clientUid != null) {
+                    ValuationItem again =
+                        replay(dsl, clientUid, accountId, postedOn, valueCents, memo);
+                    if (again != null) {
+                      return again;
+                    }
+                  }
                   long balance =
                       dsl.select(DSL.coalesce(DSL.sum(TXN.AMOUNT_CENTS).coerce(Long.class), 0L))
                           .from(TXN)
@@ -513,7 +526,7 @@ final class InvestmentsHandler {
                           .fetchSingle()
                           .value1();
                   long amount = amountWithinRange(dsl, accountId, postedOn, valueCents, balance);
-                  String txnUid = Uid.next();
+                  String txnUid = clientUid != null ? clientUid : Uid.next();
                   long txnId =
                       dsl.insertInto(TXN)
                           .set(TXN.UID, txnUid)
@@ -534,6 +547,80 @@ final class InvestmentsHandler {
                   return new ValuationItem(txnUid, postedOn, amount, valueCents);
                 });
     ctx.status(201).json(created);
+  }
+
+  /**
+   * The answer to a request whose uid is already in use: the stored valuation when it is the one
+   * this request would make (same account, date, memo and value, and nothing has changed it since:
+   * its revision is still 0, no row has been put before it since, and the balance through it is
+   * still the value; an edit or delete of an earlier row is not detected), else {@link
+   * ErrorCode#UID_IN_USE}, as is the uid of a deleted transaction. Null when the uid is free.
+   * Writes nothing.
+   */
+  private static ValuationItem replay(
+      DSLContext dsl,
+      String clientUid,
+      long accountId,
+      String postedOn,
+      long valueCents,
+      String memo) {
+    Record t =
+        dsl.select(
+                TXN.ID,
+                TXN.ACCOUNT_ID,
+                TXN.KIND,
+                TXN.POSTED_ON,
+                TXN.MEMO,
+                TXN.AMOUNT_CENTS,
+                TXN.REVISION,
+                TXN.IS_VOID)
+            .from(TXN)
+            .where(TXN.UID.eq(clientUid))
+            .fetchOne();
+    if (t == null) {
+      if (dsl.fetchExists(
+          DELETED_ROW,
+          DELETED_ROW.TABLE_NAME.eq(TXN.getName()).and(DELETED_ROW.ROW_KEY.eq(clientUid)))) {
+        throw new ApiException(409, ErrorCode.UID_IN_USE, Map.of());
+      }
+      return null;
+    }
+    long id = t.get(TXN.ID);
+    // The balance through this row, as it was when made: it came last on its date.
+    long through =
+        dsl.select(DSL.coalesce(DSL.sum(TXN.AMOUNT_CENTS).coerce(Long.class), 0L))
+            .from(TXN)
+            .where(TXN.ACCOUNT_ID.eq(accountId))
+            .and(TXN.IS_VOID.eq(0L))
+            .and(TXN.POSTED_ON.lt(postedOn).or(TXN.POSTED_ON.eq(postedOn).and(TXN.ID.le(id))))
+            .fetchSingle()
+            .value1();
+    // A row put before this one in the account's order after it was made (a later id, an earlier
+    // place) (one that counts and is not zero) has moved the balance through it, so the value it
+    // was made for can no longer be told
+    // from the ledger: the request is not known to be the same.
+    boolean movedByLaterInsert =
+        dsl.fetchExists(
+            TXN,
+            TXN.ACCOUNT_ID
+                .eq(accountId)
+                .and(TXN.ID.gt(id))
+                .and(TXN.IS_VOID.eq(0L))
+                .and(TXN.AMOUNT_CENTS.ne(0L))
+                .and(TXN.POSTED_ON.lt(postedOn).or(TXN.POSTED_ON.eq(postedOn).and(TXN.ID.lt(id)))));
+    boolean same =
+        !movedByLaterInsert
+            && t.get(TXN.ACCOUNT_ID) == accountId
+            && "valuation".equals(t.get(TXN.KIND))
+            && t.get(TXN.REVISION) == 0
+            && t.get(TXN.IS_VOID) == 0
+            && postedOn.equals(t.get(TXN.POSTED_ON))
+            && Objects.equals(memo, t.get(TXN.MEMO))
+            && through == valueCents;
+    if (!same) {
+      throw new ApiException(409, ErrorCode.UID_IN_USE, Map.of());
+    }
+    return new ValuationItem(clientUid, postedOn, t.get(TXN.AMOUNT_CENTS), valueCents);
   }
 
   /**

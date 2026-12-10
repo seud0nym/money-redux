@@ -11,13 +11,14 @@ import {
   TextInput,
   Title,
 } from '@mantine/core'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { parseAmount } from '../lib/amount'
 import type { MinorUnits } from '../lib/currency'
 import { formatDate, today } from '../lib/date'
+import { newUid } from '../lib/uid'
 import { formatMoney, intlLocale } from '../lib/money'
 import { formatScaled } from '../lib/scaled'
 import {
@@ -167,6 +168,9 @@ function ValuationForm({
   const [postedOn, setPostedOn] = useState(today())
   const [value, setValue] = useState('')
   const [invalid, setInvalid] = useState(false)
+  // One uid per attempt: kept while the same request is sent again (after an error), new once it has
+  // been recorded or when the request changes, so a retry cannot make a second valuation.
+  const attempt = useRef<{ uid: string; postedOn: string; valueCents: number } | null>(null)
 
   const submit = () => {
     const valueCents = parseAmount(value, units(account.currency), locale)
@@ -175,9 +179,18 @@ function ValuationForm({
       return
     }
     setInvalid(false)
+    const prev = attempt.current
+    const uid =
+      prev && prev.postedOn === postedOn && prev.valueCents === valueCents ? prev.uid : newUid()
+    attempt.current = { uid, postedOn, valueCents }
     create.mutate(
-      { accountUid: account.uid, postedOn, valueCents },
-      { onSuccess: () => setValue('') },
+      { accountUid: account.uid, uid, postedOn, valueCents },
+      {
+        onSuccess: () => {
+          attempt.current = null
+          setValue('')
+        },
+      },
     )
   }
 
