@@ -21,8 +21,9 @@ import java.util.function.Predicate;
  * --user-data-dir}) under the profiles folder (owner-only), so the window is a separate browser
  * process with its own cookies. There is no default-browser fallback (docs/architecture.md,
  * Standalone security): the token cookie is scoped by host, not port, so a profile that also visits
- * other sites would send it to any other service on loopback. With neither browser found, {@link
- * #open} throws {@link NoBrowserException} and starts nothing.
+ * other sites would send it to any other service on loopback. {@link #canOpen} says whether one is
+ * installed; with neither found, {@link #open} throws {@link NoBrowserException} and starts
+ * nothing.
  */
 public final class AppWindow implements Standalone.WindowOpener {
 
@@ -155,6 +156,21 @@ public final class AppWindow implements Standalone.WindowOpener {
     } catch (InvalidPathException e) {
       // A malformed PATH entry: skip it.
     }
+  }
+
+  /** Whether Edge, Chrome or Chromium is installed, by the same search as {@link #open}. */
+  @Override
+  public boolean canOpen() {
+    return canOpen(
+        System.getProperty("os.name"),
+        System.getenv(),
+        Path.of(System.getProperty("user.home")),
+        p -> Files.isRegularFile(p) && Files.isExecutable(p));
+  }
+
+  /** {@link #canOpen()} with the browser search of {@link #command}. */
+  boolean canOpen(String osName, Map<String, String> env, Path home, Predicate<Path> isExecutable) {
+    return command(osName, env, home, isExecutable, "about:blank", profilesDir).isPresent();
   }
 
   /**

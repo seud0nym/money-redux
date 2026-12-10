@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server.standalone;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -193,6 +194,15 @@ class AppWindowTest {
     try (Stream<Path> files = Files.list(profiles)) {
       assertEquals(List.of(), files.toList(), "no launch page is left behind");
     }
+  }
+
+  @Test
+  void canOpenIsTrueOnlyWhenAnAppModeBrowserIsFound() {
+    AppWindow window = new AppWindow(PROFILES);
+    Map<String, String> env = Map.of("PATH", "/usr/bin");
+    assertTrue(window.canOpen("Linux", env, HOME, exists("/usr/bin/chromium")));
+    assertFalse(window.canOpen("Linux", env, HOME, p -> false));
+    assertFalse(window.canOpen("Linux", env, HOME, exists("/xdg-open")));
   }
 
   @Test

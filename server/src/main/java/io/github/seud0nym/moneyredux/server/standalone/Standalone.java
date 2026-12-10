@@ -41,6 +41,11 @@ public final class Standalone {
   /** Opens a browser window on a URL. */
   public interface WindowOpener {
     AppWindow.Browser open(String url) throws IOException;
+
+    /** Whether a browser to open a window with is installed; checked before anything starts. */
+    default boolean canOpen() {
+      return true;
+    }
   }
 
   /**
@@ -178,6 +183,10 @@ public final class Standalone {
       // to answer or to let go.
       Optional<InstanceLock.Instance> running = InstanceLock.read(config.dataDir());
       if (running.isPresent()) {
+        // A second launch always opens a window: with no browser, ask for no launch code.
+        if (!opener.canOpen()) {
+          throw fail(log, StandaloneException.Reason.NO_BROWSER, null);
+        }
         Optional<String> code = requestLaunchCode(config.host(), running.get());
         if (code.isPresent()) {
           int port = running.get().port();
@@ -209,6 +218,12 @@ public final class Standalone {
       Consumer<JavalinConfig> extra,
       InstanceLock lock) {
     Started started = new Started(log, lock, exit);
+    // Before the lock file is published: once it is, a second launch can be given a launch code
+    // and open its window on this instance, which must then not stop for want of a browser.
+    if (config.openWindow() && !opener.canOpen()) {
+      started.shutdown();
+      throw fail(log, StandaloneException.Reason.NO_BROWSER, null);
+    }
     // The lock is held, so only this instance opens the book. Opened before the window timers
     // start: a slow open or migration must not count against the first-window allowance, or the
     // idle shutdown could release the lock while it is still running. It closes (checkpoints) on
@@ -250,7 +265,7 @@ public final class Standalone {
     }
     log.event(Code.SERVER_STARTED).with(Field.MODE, config.mode()).with(Field.PORT, port).emit();
     // A window that fails to open is logged; with no window the server stops after firstConnect.
-    // No app-mode browser at all will not change by waiting, so the launch stops at once.
+    // A browser removed since canOpen will not come back by waiting, so the launch stops at once.
     // With open-window=false none is opened and no launch code is made: a developer opens one with
     // a second launch.
     if (!config.openWindow()) {

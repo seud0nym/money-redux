@@ -112,8 +112,9 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
 - **Window.** Edge in app mode on Windows, Chrome or Chromium in app mode on Linux and macOS, each with its own
   profile under `<data folder>/browser/` (owner-only). There is no default-browser fallback: the token cookie is
   scoped by host, not port, so a profile that visits other sites would send it to other services on loopback. With
-  neither browser installed the launch stops with `standalone.failed` (`NO_BROWSER`) and exit code 3; a launch that
-  had started the server stops it and lets go of the lock first. Other launch failures exit with 1.
+  neither browser installed the launch stops with `standalone.failed` (`NO_BROWSER`) and exit code 3. It checks right
+  after taking the lock, before the book opens or the lock file is published, so no second launch is ever sent to an
+  instance about to stop; a second launch checks before asking for a launch code. Other launch failures exit with 1.
 
 - **No window (development).** With `--open-window=false` (or `MONEYREDUX_OPEN_WINDOW=false`) a launch that starts the
   server opens no browser and makes no launch code, so no launch URL exists to print or log. Open a window with a
