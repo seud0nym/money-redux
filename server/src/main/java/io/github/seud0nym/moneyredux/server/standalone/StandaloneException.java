@@ -18,7 +18,19 @@ public final class StandaloneException extends RuntimeException implements Failu
     /** A second launch could not open its window on the running instance. */
     WINDOW_FAILED,
     /** The server could not start. */
-    START_FAILED
+    START_FAILED,
+    /**
+     * Neither Edge nor Chrome or Chromium was found, so no app window can open (there is no
+     * default-browser fallback). Checked before the server starts or a launch code is asked for.
+     */
+    NO_BROWSER;
+
+    /**
+     * The process exit code: 3 for {@link #NO_BROWSER}, so a launcher can tell it apart, else 1.
+     */
+    public int exitCode() {
+      return this == NO_BROWSER ? 3 : 1;
+    }
   }
 
   private final Reason reason;

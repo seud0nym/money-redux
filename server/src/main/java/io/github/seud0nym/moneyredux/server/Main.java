@@ -140,7 +140,7 @@ public final class Main {
               null);
     } catch (StandaloneException e) {
       // Already logged with its reason.
-      System.exit(1); // lint-allow-console
+      System.exit(e.reason().exitCode()); // lint-allow-console
       return;
     }
     if (launch instanceof Standalone.Started started) {
