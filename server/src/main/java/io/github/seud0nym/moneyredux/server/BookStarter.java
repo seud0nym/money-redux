@@ -110,7 +110,12 @@ public final class BookStarter {
           warnIfShared(file, log);
         } else {
           // Every folder made for the book is owner-only from the moment it exists.
-          OwnerOnly.createDirectories(parent);
+          if (posix(parent)) {
+            OwnerOnly.createDirectories(parent);
+          } else {
+            // Windows: the inherited ACL applies; no ACL is rewritten.
+            Files.createDirectories(parent);
+          }
         }
       }
     } catch (IOException | RuntimeException e) {

@@ -159,11 +159,16 @@ public final class Book implements AutoCloseable {
 
   /**
    * Creates the new book's temporary file owner-only from the first byte; the hard link made later
-   * is the same file, so it keeps this. Where that cannot be done (a drive without permissions or
-   * ACLs, such as FAT or exFAT), the file is made with the folder's inherited permissions instead,
-   * as documented in docs/architecture.md (Book files).
+   * is the same file, so it keeps this. Without POSIX permissions (Windows), or where setting them
+   * fails (a drive such as FAT or exFAT), the file is made with the folder's inherited permissions
+   * instead, as documented in docs/architecture.md (Book files).
    */
   private static void createPrivately(Path temp) throws IOException {
+    if (!temp.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+      // Windows: the folder's inherited ACL applies; no ACL is rewritten.
+      Files.createFile(temp);
+      return;
+    }
     try {
       OwnerOnly.createFile(temp);
     } catch (FileAlreadyExistsException e) {
