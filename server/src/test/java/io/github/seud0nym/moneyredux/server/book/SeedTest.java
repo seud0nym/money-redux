@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server.book;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_GROUP;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
@@ -23,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -85,6 +87,46 @@ class SeedTest {
   }
 
   @Test
+  void budgetGroupsLoadForEnglishAndObeyTheSchema() {
+    int n = Seed.budgetGroups(book.dsl(), "en-AU");
+    assertEquals(5, n);
+    assertEquals(n, book.dsl().fetchCount(BUDGET_GROUP));
+    assertEquals(
+        Seed.BUDGET_KINDS,
+        Set.copyOf(book.dsl().select(BUDGET_GROUP.KIND).from(BUDGET_GROUP).fetch(0, String.class)));
+    assertEquals(0, book.dsl().fetchCount(BUDGET_GROUP, BUDGET_GROUP.CREATED_AT_MS.le(0L)));
+    for (String uid :
+        book.dsl().select(BUDGET_GROUP.UID).from(BUDGET_GROUP).fetch(0, String.class)) {
+      assertTrue(UUID_V7.matcher(uid).matches());
+    }
+  }
+
+  @Test
+  void aBadBudgetGroupFileNamesFileAndLineAndInsertsNothing() {
+    // seed/zz/budget_group.csv: a good row, a blank line, then a bad sort_order on line 4.
+    IllegalStateException e =
+        assertThrows(IllegalStateException.class, () -> Seed.budgetGroups(book.dsl(), "zz"));
+    assertTrue(e.getMessage().contains("seed/zz/budget_group.csv line 4"), e.getMessage());
+    assertEquals(0, book.dsl().fetchCount(BUDGET_GROUP));
+    // seed/zy/budget_group.csv: a good row, then a kind the table refuses (checked up front).
+    e = assertThrows(IllegalStateException.class, () -> Seed.budgetGroups(book.dsl(), "zy"));
+    assertTrue(e.getMessage().contains("seed/zy/budget_group.csv line 3"), e.getMessage());
+    assertEquals(0, book.dsl().fetchCount(BUDGET_GROUP));
+  }
+
+  @Test
+  void aBudgetGroupTheDatabaseRefusesRollsBackTheRowsAlreadyInserted() {
+    // seed/zx/budget_group.csv has two valid rows; a trigger refuses the second at insert time,
+    // after the first is in.
+    book.dsl()
+        .execute(
+            "CREATE TRIGGER refuse_second BEFORE INSERT ON budget_group WHEN NEW.name = 'CANARY_BG_B'"
+                + " BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    assertThrows(RuntimeException.class, () -> Seed.budgetGroups(book.dsl(), "zx"));
+    assertEquals(0, book.dsl().fetchCount(BUDGET_GROUP));
+  }
+
+  @Test
   void categoriesLoadAsAConsistentTreeWithEveryRole() {
     int n = Seed.categories(book.dsl(), "en");
     assertEquals(n, book.dsl().fetchCount(CATEGORY));
@@ -101,6 +143,8 @@ class SeedTest {
   @Test
   void aLocaleFallsBackToItsLanguageAndThenToEnglish() {
     assertEquals("seed/en/category.csv", Seed.localised("en-AU", "category.csv"));
+    assertEquals("seed/en/budget_group.csv", Seed.localised("en-AU", "budget_group.csv"));
+    assertEquals("seed/en/budget_group.csv", Seed.localised("fr-CA", "budget_group.csv"));
     assertEquals("seed/en/category.csv", Seed.localised("fr-CA", "category.csv"));
     assertEquals("seed/en/category.csv", Seed.localised(null, "category.csv"));
     assertEquals("seed/en/category.csv", Seed.localised("../x", "category.csv"));

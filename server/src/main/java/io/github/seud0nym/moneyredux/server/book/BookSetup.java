@@ -9,9 +9,10 @@ import org.jooq.exception.DataAccessException;
 
 /**
  * Makes a freshly created book ready to use (docs/schema-design.md, sections 3.1 and 7): the single
- * {@code book} row, the currencies with the base currency enabled, and the starter account groups
- * and categories. Run it once, after {@link Book#create}. A Money import loads only the currencies
- * and account groups (the same {@link Seed} code), so it does not call this.
+ * {@code book} row, the currencies with the base currency enabled, and the starter account groups,
+ * budget groups and categories. Run it once, after {@link Book#create}. A Money import loads only
+ * the currencies, account groups and budget groups (the same {@link Seed} code), so it does not
+ * call this.
  */
 public final class BookSetup {
 
@@ -70,6 +71,7 @@ public final class BookSetup {
               .set(BOOK.BUDGET_START_MONTH, 1L)
               .execute();
           Map<String, Long> groups = Seed.accountGroups(tx, locale);
+          Seed.budgetGroups(tx, locale);
           Seed.categories(tx, locale);
           return groups;
         });

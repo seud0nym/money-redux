@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server.book;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_GROUP;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
 
@@ -17,10 +18,10 @@ import java.util.Set;
 import org.jooq.DSLContext;
 
 /**
- * The starter data a new book gets (docs/schema-design.md, section 7): currencies, account groups
- * and categories, read from CSV files under {@code seed/} on the classpath. Migrations hold no
- * data, so the app loads these when it creates a book. Localised files live under {@code
- * seed/<locale>/}; a locale falls back to its language and then to {@code en}.
+ * The starter data a new book gets (docs/schema-design.md, section 7): currencies, account groups,
+ * budget groups and categories, read from CSV files under {@code seed/} on the classpath.
+ * Migrations hold no data, so the app loads these when it creates a book. Localised files live
+ * under {@code seed/<locale>/}; a locale falls back to its language and then to {@code en}.
  *
  * <p>Each method checks the whole file first, then inserts in one transaction. The files are part
  * of the build, so a malformed one is a defect: it fails with {@link IllegalStateException} naming
@@ -34,6 +35,10 @@ public final class Seed {
   /** Account kinds, for checking the account-group file (the CHECK on {@code account.kind}). */
   static final Set<String> ACCOUNT_KINDS =
       Set.of("bank", "credit_card", "cash", "asset", "liability", "loan", "investment");
+
+  /** Budget group kinds, for checking the budget-group file (the CHECK on {@code kind}). */
+  static final Set<String> BUDGET_KINDS =
+      Set.of("income", "expense", "debt", "transfer_in", "transfer_out");
 
   private Seed() {}
 
@@ -104,6 +109,34 @@ public final class Seed {
             }
           }
           return Map.copyOf(byKind);
+        });
+  }
+
+  /** The starter budget groups for a locale (kind, name, sort order). */
+  public static int budgetGroups(DSLContext dsl, String locale) {
+    String file = localised(locale, "budget_group.csv");
+    record Group(String kind, String name, long sortOrder) {}
+    List<Group> rows = new ArrayList<>();
+    for (Row r : read(file, "kind,name,sort_order")) {
+      if (!BUDGET_KINDS.contains(r.field(0))) {
+        throw malformed(file, r.line(), "unknown budget group kind");
+      }
+      rows.add(new Group(r.field(0), r.field(1), number(file, r.line(), r.field(2))));
+    }
+    return dsl.transactionResult(
+        cfg -> {
+          int n = 0;
+          for (Group g : rows) {
+            n +=
+                cfg.dsl()
+                    .insertInto(BUDGET_GROUP)
+                    .set(BUDGET_GROUP.UID, Uid.next())
+                    .set(BUDGET_GROUP.KIND, g.kind())
+                    .set(BUDGET_GROUP.NAME, g.name())
+                    .set(BUDGET_GROUP.SORT_ORDER, g.sortOrder())
+                    .execute();
+          }
+          return n;
         });
   }
 
