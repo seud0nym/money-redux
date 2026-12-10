@@ -2,10 +2,12 @@ package io.github.seud0nym.moneyredux.server.standalone;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.ApiException;
+import io.github.seud0nym.moneyredux.server.BookStarter;
 import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
 import io.github.seud0nym.moneyredux.server.ServerApp;
 import io.github.seud0nym.moneyredux.server.WindowTracker;
+import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.javalin.Javalin;
@@ -218,7 +220,11 @@ public final class Standalone {
               }
             });
     try {
-      Javalin app = ServerApp.create(config, log, windows, guard, extra);
+      // After the lock is held: only one instance may open the book. It closes (checkpoints) on
+      // shutdown, after the HTTP server stops.
+      Book book = BookStarter.openConfigured(config, log);
+      started.onShutdown(book);
+      Javalin app = ServerApp.create(config, log, windows, guard, book, extra);
       started.app = app;
       app.start(config.host(), config.port());
     } catch (RuntimeException e) {

@@ -45,6 +45,30 @@ class ConfigTest {
   }
 
   @Test
+  void theBookFileDefaultsToTheDataFolder() throws Exception {
+    Config c = load(new String[] {"--data-dir=/srv/canary-data"}, Map.of());
+    assertEquals(Path.of("/srv/canary-data").resolve("book.sqlite"), c.bookFile());
+  }
+
+  @Test
+  void aRelativeBookFileIsTakenFromTheDataFolderAndAnAbsoluteOneIsKept() throws Exception {
+    Config rel =
+        load(new String[] {"--data-dir=/srv/canary-data", "--book-file=a.sqlite"}, Map.of());
+    assertEquals(Path.of("/srv/canary-data/a.sqlite"), rel.bookFile());
+    Config abs =
+        load(
+            new String[] {"--data-dir=/srv/canary-data"},
+            Map.of("MONEYREDUX_BOOK_FILE", "/elsewhere/b.sqlite"));
+    assertEquals(Path.of("/elsewhere/b.sqlite"), abs.bookFile());
+  }
+
+  @Test
+  void aBlankBookFileIsRejectedNamingTheSettingOnly() {
+    ConfigException e = loadFails(new String[] {"--book-file= "}, Map.of());
+    assertEquals(ConfigKey.BOOK_FILE, e.key());
+  }
+
+  @Test
   void serverModeDefaultsToAllInterfacesPort8080() throws Exception {
     Config c = load(new String[] {"--mode=server"}, Map.of());
     assertEquals(Mode.SERVER, c.mode());

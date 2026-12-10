@@ -196,6 +196,40 @@ class StandaloneTest {
     assertEquals(cookie.substring(cookie.indexOf('=') + 1), i.token());
   }
 
+  // ---- the book ----
+
+  @Test
+  void aLaunchCreatesTheBookAndServesTheAccountListFromIt() throws Exception {
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    String cookie = openLaunchUrl(p.urls.get(0));
+    assertTrue(Files.isRegularFile(config().bookFile()));
+    HttpResponse<String> r = get("http://127.0.0.1:" + s.port() + "/api/accounts", cookie);
+    assertEquals(200, r.statusCode());
+    assertTrue(r.body().contains("\"accounts\":[]"), "an empty new book lists no accounts");
+  }
+
+  @Test
+  void shutdownClosesTheBookSoItsLogIsCheckpointed() throws Exception {
+    Standalone.Started s = launchStarted(new Probe());
+    assertTrue(s.shutdown());
+    assertTrue(buffer.toString(StandardCharsets.UTF_8).contains("book.closed"));
+  }
+
+  @Test
+  void aBookThatCannotBeOpenedStopsTheLaunchWithoutLeavingTheLockHeld() throws Exception {
+    Files.writeString(config().bookFile(), "not a book");
+    StandaloneException e =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            StandaloneException.class,
+            () -> Standalone.launch(config(), log(), new Probe().opener, TIMING, c -> {}, null));
+    assertEquals(StandaloneException.Reason.START_FAILED, e.reason());
+    String logged = buffer.toString(StandardCharsets.UTF_8);
+    assertTrue(logged.contains("OPEN_FAILED"));
+    assertFalse(logged.contains(CANARY_DIR), "no path in the log");
+    assertTrue(lockFileAbsentOrEmpty());
+  }
+
   // ---- second launch ----
 
   @Test

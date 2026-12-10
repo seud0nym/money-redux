@@ -1,0 +1,133 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.javalin.Javalin;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Opening the configured book at startup, in server mode. Synthetic data, canary names. */
+class BookStarterTest {
+
+  private static final String CANARY_BOOK_DIR = "CANARY_BOOK_DIR_7c2e";
+
+  @TempDir Path tmp;
+
+  private final ByteArrayOutputStream logBuffer = new ByteArrayOutputStream();
+  private final Log log = Log.consoleOnly(new PrintStream(logBuffer, true, StandardCharsets.UTF_8));
+
+  private Config config(Path bookFile) {
+    return new Config(
+        Mode.SERVER,
+        "127.0.0.1",
+        0,
+        tmp,
+        true,
+        tmp.resolve("logs"),
+        bookFile,
+        Duration.ofSeconds(15));
+  }
+
+  private String logged() {
+    return logBuffer.toString(StandardCharsets.UTF_8);
+  }
+
+  @Test
+  void createsTheBookAndItsFolderWhenTheFileIsAbsent() {
+    Path file = tmp.resolve(CANARY_BOOK_DIR).resolve("books.sqlite");
+    BookStarter.openConfigured(config(file), log).close();
+    assertTrue(Files.isRegularFile(file));
+    assertTrue(logged().contains("book.created"));
+    assertFalse(logged().contains(CANARY_BOOK_DIR));
+  }
+
+  @Test
+  void opensAnExistingBook() {
+    Path file = tmp.resolve("existing.sqlite");
+    Book.create(file, log).close();
+    BookStarter.openConfigured(config(file), log).close();
+    assertTrue(logged().contains("book.opened"));
+  }
+
+  @Test
+  void aFileThatIsNotABookFailsWithATypedReasonAndNoPathInTheLog() throws Exception {
+    Path file = tmp.resolve(CANARY_BOOK_DIR + ".sqlite");
+    Files.writeString(file, "not a book");
+    BookException e =
+        assertThrows(BookException.class, () -> BookStarter.openConfigured(config(file), log));
+    assertEquals(BookException.Reason.OPEN_FAILED, e.reason());
+    assertTrue(logged().contains("OPEN_FAILED"));
+    assertFalse(logged().contains(CANARY_BOOK_DIR));
+    assertEquals("not a book", Files.readString(file), "a refused file is left untouched");
+  }
+
+  @Test
+  void aServerLaunchOverASyntheticBookReturnsTheAccountList() throws Exception {
+    Path file = tmp.resolve("synthetic.sqlite");
+    String uid = Uid.next();
+    try (Book seeded = Book.create(file, log);
+        Connection c = seeded.connection()) {
+      exec(
+          c,
+          "insert into currency(code, minor_units, is_historic, is_enabled)"
+              + " values ('AUD', 2, 0, 1)");
+      exec(
+          c,
+          "insert into account(uid, name, kind, currency_code, opened_on, is_value_only,"
+              + " is_favourite, include_in_forecast, sort_order)"
+              + " values ('"
+              + uid
+              + "', 'CANARY_STARTUP_ACCOUNT', 'bank', 'AUD', '2020-01-01', 0, 0, 1, 1)");
+    }
+    Config config = config(file);
+    WindowTracker tracker = WindowTracker.counting();
+    try (Book book = BookStarter.openConfigured(config, log)) {
+      Javalin app = ServerApp.create(config, log, tracker, null, book, null);
+      app.start(config.host(), 0);
+      try {
+        HttpResponse<String> r =
+            HttpClient.newHttpClient()
+                .send(
+                    HttpRequest.newBuilder(
+                            URI.create("http://127.0.0.1:" + app.port() + "/api/accounts"))
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, r.statusCode());
+        JsonNode accounts = new ObjectMapper().readTree(r.body()).get("accounts");
+        assertEquals(1, accounts.size());
+        assertEquals(uid, accounts.get(0).get("uid").asText());
+      } finally {
+        app.stop();
+        tracker.close();
+      }
+    }
+    assertFalse(logged().contains("CANARY_STARTUP_ACCOUNT"));
+  }
+
+  private static void exec(Connection c, String sql) throws Exception {
+    try (PreparedStatement ps = c.prepareStatement(sql)) {
+      ps.executeUpdate();
+    }
+  }
+}
