@@ -26,8 +26,8 @@ final class StopSignals {
    * throws, the signals already taken stay taken and the others still shut the JVM down, so the
    * caller must handle both.
    *
-   * @throws ReflectiveOperationException if the JVM has no {@code sun.misc.Signal}, or will not hand
-   *     a signal over (as with {@code -Xrs}: an {@code InvocationTargetException})
+   * @throws ReflectiveOperationException if the JVM has no {@code sun.misc.Signal}, or will not
+   *     hand a signal over (as with {@code -Xrs}: an {@code InvocationTargetException})
    */
   static void install(Runnable onStop) throws ReflectiveOperationException {
     Class<?> signalType = Class.forName("sun.misc.Signal");
