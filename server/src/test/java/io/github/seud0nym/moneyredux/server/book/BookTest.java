@@ -346,6 +346,90 @@ class BookTest {
     assertFalse(all.contains("CANARY_MIGRATION_FAILURE"), "no exception message");
   }
 
+  private static final String LEFTOVER_ID = "0b8f6f7e-3c52-4c0a-9d5e-1a2b3c4d5e6f";
+  private static final String LEFTOVER = Book.TEMP_PREFIX + LEFTOVER_ID + Book.TEMP_SUFFIX;
+
+  private Path leftover(String name, String age) throws Exception {
+    Path p = Files.writeString(file.resolveSibling(name), "CANARY_LEFTOVER_8c1e");
+    Files.setLastModifiedTime(
+        p,
+        java.nio.file.attribute.FileTime.from(
+            java.time.Instant.now().minus(java.time.Duration.parse(age))));
+    return p;
+  }
+
+  @Test
+  void aStartRemovesOldLeftoversAndTheirSidecars() throws Exception {
+    List<String> names =
+        List.of(LEFTOVER, LEFTOVER + "-wal", LEFTOVER + "-shm", LEFTOVER + "-journal");
+    for (String name : names) {
+      leftover(name, "PT48H");
+    }
+    Book.create(file, log).close();
+    assertOnlyTheBookIsInTheFolder();
+    for (String name : names) {
+      assertFalse(Files.exists(file.resolveSibling(name)), "removed: " + name);
+    }
+  }
+
+  @Test
+  void aRecentLeftoverIsKeptBecauseAnotherCreateMayBeUsingIt() throws Exception {
+    Path recent = leftover(LEFTOVER, "PT1M");
+    Book.create(file, log).close();
+    assertTrue(Files.exists(recent));
+  }
+
+  @Test
+  void aNameThatDoesNotMatchExactlyIsNeverTouched() throws Exception {
+    String upper = LEFTOVER_ID.toUpperCase(java.util.Locale.ROOT);
+    List<String> names =
+        List.of(
+            LEFTOVER + ".bak",
+            Book.TEMP_PREFIX + LEFTOVER_ID,
+            Book.TEMP_PREFIX + "not-a-uuid" + Book.TEMP_SUFFIX,
+            Book.TEMP_PREFIX + upper + Book.TEMP_SUFFIX,
+            "x" + LEFTOVER,
+            LEFTOVER + "-wal2",
+            LEFTOVER.substring(1),
+            "CANARY_JUNK_31c9.db");
+    for (String name : names) {
+      leftover(name, "PT48H");
+    }
+    // A directory with a matching name is not a leftover file either.
+    Path dir = Files.createDirectory(file.resolveSibling(LEFTOVER + "-shm"));
+    Book.create(file, log).close();
+    for (String name : names) {
+      assertTrue(Files.exists(file.resolveSibling(name)), "untouched: " + name);
+      assertEquals("CANARY_LEFTOVER_8c1e", Files.readString(file.resolveSibling(name)));
+    }
+    assertTrue(Files.isDirectory(dir));
+  }
+
+  @Test
+  void aLeftoverThatIsASecondLinkToTheBookIsUnlinkedAtEveryStartWhateverItsAge() throws Exception {
+    Book.create(file, log).close();
+    long before = Files.size(file);
+    // What a kill between the hard link and the unlink of the temporary name leaves. It is brand
+    // new, so only being the same file as the book can make the sweep remove it. Removing it only
+    // unlinks one name: the book is another name for the same data and is unaffected.
+    Path second = file.resolveSibling(LEFTOVER);
+    Files.createLink(second, file);
+    assertTrue(Files.isSameFile(second, file));
+    try (Book book = Book.open(file, log)) {
+      assertFalse(Files.exists(second), "the second link is gone");
+      assertEquals(before, Files.size(file), "the book's data is untouched");
+      assertTrue(count(book, "select count(*) from flyway_schema_history where success = 1") >= 1);
+    }
+  }
+
+  @Test
+  void aSweepFailureIsLoggedWithoutAPathAndDoesNotThrow() {
+    Path missing = tmp.resolve("CANARY_MISSING_DIR_0a1b").resolve("book.db");
+    Book.sweepLeftovers(missing, log, Book.LEFTOVER_MIN_AGE);
+    assertTrue(logged().contains("book.cleanup_failed"));
+    assertFalse(logged().contains("CANARY_MISSING_DIR"), "no path in the log");
+  }
+
   @Test
   void closeIsIdempotent() {
     Book book = Book.create(file, log);

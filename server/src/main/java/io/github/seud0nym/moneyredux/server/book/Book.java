@@ -4,18 +4,23 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.output.MigrateResult;
@@ -43,6 +48,23 @@ public final class Book implements AutoCloseable {
   static final String TEMP_PREFIX = ".money-redux-new-book-";
 
   static final String TEMP_SUFFIX = ".tmp";
+
+  /**
+   * Exactly a temporary name {@link #create} makes (a lower-case UUID), or one of its sidecars. The
+   * whole name must match, so no other file in the folder is ever a candidate.
+   */
+  private static final Pattern LEFTOVER =
+      Pattern.compile(
+          Pattern.quote(TEMP_PREFIX)
+              + "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+              + Pattern.quote(TEMP_SUFFIX)
+              + "(-wal|-shm|-journal)?");
+
+  /**
+   * How old a leftover must be before it is removed: a create in another process takes seconds and
+   * writes to its files throughout, so an hour-old file is not in use.
+   */
+  static final Duration LEFTOVER_MIN_AGE = Duration.ofHours(1);
 
   private final DataSource dataSource;
   private final DSLContext dsl;
@@ -106,6 +128,7 @@ public final class Book implements AutoCloseable {
   /** For tests: create with migrations from another classpath location. */
   static Book create(Path file, Log log, String migrations) {
     requireUsable(file, log);
+    sweepLeftovers(file, log, LEFTOVER_MIN_AGE);
     // An early answer only: the link below is what refuses an existing file, atomically.
     if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
       throw fail(log, new BookException(BookException.Reason.ALREADY_EXISTS, null));
@@ -200,6 +223,8 @@ public final class Book implements AutoCloseable {
    */
   public static Book open(Path file, Log log) {
     requireUsable(file, log);
+    // Before the book is opened: a leftover that is a second link to it is unlinked first.
+    sweepLeftovers(file, log, LEFTOVER_MIN_AGE);
     if (!Files.isRegularFile(file)) {
       throw fail(log, new BookException(BookException.Reason.NOT_FOUND, null));
     }
@@ -316,6 +341,50 @@ public final class Book implements AutoCloseable {
   private static void requireUsable(Path file, Log log) {
     if (!ConnectionFactory.isUsable(file)) {
       throw fail(log, new BookException(BookException.Reason.INVALID_PATH, null));
+    }
+  }
+
+  /**
+   * Removes what an interrupted create left in the book's folder: regular files whose whole name is
+   * a temporary name (see {@link #LEFTOVER}). A leftover that is the same file as the book (the
+   * process died, or the unlink failed, after the hard link) is unlinked whatever its age: that
+   * removes one name and leaves the book and its data. Any other is removed only once older than
+   * {@code minAge}, so a create running in another process is not disturbed. Failures are logged
+   * without a path and never thrown, so the sweep cannot stop a start.
+   */
+  static void sweepLeftovers(Path file, Log log, Duration minAge) {
+    Instant cutoff = Instant.now().minus(minAge);
+    try {
+      Path dir = file.toAbsolutePath().getParent();
+      if (dir == null) {
+        return;
+      }
+      try (DirectoryStream<Path> entries = Files.newDirectoryStream(dir)) {
+        for (Path entry : entries) {
+          if (LEFTOVER.matcher(entry.getFileName().toString()).matches()) {
+            sweepOne(entry, file, cutoff, log);
+          }
+        }
+      }
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+  }
+
+  private static void sweepOne(Path leftover, Path book, Instant cutoff, Log log) {
+    try {
+      BasicFileAttributes attrs =
+          Files.readAttributes(leftover, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      if (!attrs.isRegularFile()) {
+        return;
+      }
+      // If this cannot be decided the file is kept: it might be the book.
+      boolean isBook = Files.exists(book) && Files.isSameFile(leftover, book);
+      if (isBook || attrs.lastModifiedTime().toInstant().isBefore(cutoff)) {
+        deleteLogged(leftover, log);
+      }
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
     }
   }
 
