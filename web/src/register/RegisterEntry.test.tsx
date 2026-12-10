@@ -1117,6 +1117,69 @@ describe('concurrency: the version of a transaction', () => {
     })
   })
 
+  it('a delete that finishes late does not close a different editor or lose its typing', async () => {
+    const user = userEvent.setup()
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const other = { ...registerRow, uid: 't-2', payeeName: 'Canary Other', memo: 'Other memo' }
+    handler = async (c) => {
+      if (c.method === 'DELETE') {
+        await held
+        return { status: 204 }
+      }
+      if (c.method === 'GET' && c.path === '/api/accounts/{uid}/register') {
+        return {
+          data: {
+            accountUid: ACCOUNT,
+            currency: 'USD',
+            startBalanceCents: 0,
+            totalRows: 2,
+            firstIndex: 0,
+            rows: [registerRow, other],
+            prevCursor: null,
+            nextCursor: null,
+          },
+        }
+      }
+      if (c.method === 'GET' && c.path === '/api/transactions/{uid}') {
+        const uid = (c.init.params as { path: { uid: string } }).path.uid
+        return { data: detail(uid === 't-2' ? { uid, memo: 'Other memo' } : {}) }
+      }
+      return undefined
+    }
+    renderPage()
+    const grid = await screen.findByRole('grid', { name: 'Register' })
+    await within(grid).findByText('Canary Shop')
+    // Edit the first row, then ask from the grid to delete it, and dismiss the dialog while the
+    // delete is still running.
+    fireEvent.doubleClick(within(grid).getByText('Canary Shop'))
+    await entryForm('Edit transaction')
+    grid.focus()
+    await user.keyboard('{Delete}')
+    const dialog = await screen.findByRole('dialog', { name: 'Delete transaction' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(sent('DELETE', '/api/transactions/{uid}')).toHaveLength(1))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    // Open another row and type into it, then let the delete finish.
+    fireEvent.doubleClick(within(grid).getByText('Canary Other'))
+    const form = await entryForm('Edit transaction')
+    const memo = within(form).getByLabelText('Memo', { selector: 'input' })
+    await waitFor(() => expect(memo).toHaveValue('Other memo'))
+    await user.type(memo, ' typed')
+    const reads = sent('GET', '/api/accounts/{uid}/register').length
+    release()
+    // A finished delete re-reads the register.
+    await waitFor(() =>
+      expect(sent('GET', '/api/accounts/{uid}/register').length).toBeGreaterThan(reads),
+    )
+
+    expect(
+      within(await entryForm('Edit transaction')).getByLabelText('Memo', { selector: 'input' }),
+    ).toHaveValue('Other memo typed')
+  })
+
   it('a stale delete from the grid leaves the open editor and its typing alone', async () => {
     const user = userEvent.setup()
     handler = (c) => (c.method === 'DELETE' ? staleError : undefined)
