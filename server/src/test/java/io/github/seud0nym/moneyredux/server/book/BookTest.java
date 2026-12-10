@@ -423,6 +423,44 @@ class BookTest {
   }
 
   @Test
+  void aBookNamedLikeALeftoverIsNeverSweptAway() throws Exception {
+    Path named = file.resolveSibling(LEFTOVER);
+    Book.create(named, log).close();
+    long size = Files.size(named);
+    // Old sidecar-named files beside it are the book's own, too.
+    Path wal = leftover(LEFTOVER + "-wal", "PT48H");
+    // Checked straight after the sweep: SQLite itself deletes a -wal when the last connection
+    // closes.
+    Book.sweepLeftovers(named, log, Book.LEFTOVER_MIN_AGE);
+    assertTrue(Files.exists(wal), "the book's own sidecar name is not a leftover");
+    try (Book book = Book.open(named, log)) {
+      assertTrue(Files.isRegularFile(named), "the book is still there");
+      assertEquals(size, Files.size(named));
+      assertTrue(count(book, "select count(*) from flyway_schema_history where success = 1") >= 1);
+    }
+    assertEquals(
+        BookException.Reason.ALREADY_EXISTS,
+        assertThrows(BookException.class, () -> Book.create(named, log)).reason());
+    assertTrue(Files.isRegularFile(named), "a refused create leaves the book");
+  }
+
+  @Test
+  void aBookReachedThroughASymbolicLinkToALeftoverNameIsNeverSweptAway() throws Exception {
+    Path target = file.resolveSibling(LEFTOVER);
+    Book.create(target, log).close();
+    long size = Files.size(target);
+    try {
+      Files.createSymbolicLink(file, target.getFileName());
+    } catch (UnsupportedOperationException | java.io.IOException e) {
+      org.junit.jupiter.api.Assumptions.abort("no symbolic links here");
+    }
+    try (Book _ = Book.open(file, log)) {
+      assertEquals(size, Files.size(target), "the target is not swept away");
+    }
+    assertTrue(Files.isRegularFile(target));
+  }
+
+  @Test
   void aSweepFailureIsLoggedWithoutAPathAndDoesNotThrow() {
     Path missing = tmp.resolve("CANARY_MISSING_DIR_0a1b").resolve("book.db");
     Book.sweepLeftovers(missing, log, Book.LEFTOVER_MIN_AGE);

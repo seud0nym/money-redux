@@ -373,6 +373,11 @@ public final class Book implements AutoCloseable {
 
   private static void sweepOne(Path leftover, Path book, Instant cutoff, Log log) {
     try {
+      // A book may itself be named like a leftover (any valid name is allowed): its own name and
+      // its sidecars are never leftovers, whether reached directly or through a symbolic link.
+      if (isBookName(leftover, book)) {
+        return;
+      }
       BasicFileAttributes attrs =
           Files.readAttributes(leftover, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
       if (!attrs.isRegularFile()) {
@@ -386,6 +391,24 @@ public final class Book implements AutoCloseable {
     } catch (IOException | RuntimeException e) {
       log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
     }
+  }
+
+  /** True if the path is the book's own pathname or one of its sidecars, as given or resolved. */
+  private static boolean isBookName(Path candidate, Path book) throws IOException {
+    Path name = candidate.toAbsolutePath().normalize();
+    java.util.List<Path> own = new java.util.ArrayList<>();
+    own.add(book.toAbsolutePath().normalize());
+    if (Files.exists(book)) {
+      own.add(book.toRealPath());
+    }
+    for (Path p : own) {
+      for (String suffix : new String[] {"", "-wal", "-shm", "-journal"}) {
+        if (name.equals(p.resolveSibling(p.getFileName() + suffix))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** Removes an unfinished book: sidecars first, the main file last. */
