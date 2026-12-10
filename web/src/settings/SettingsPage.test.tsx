@@ -100,6 +100,16 @@ describe('SettingsPage', () => {
     expect(screen.getByLabelText('Locale')).not.toHaveAttribute('aria-invalid', 'true')
   })
 
+  it('reads the settings afresh when the page is opened again', async () => {
+    const view = renderPage()
+    expect(await screen.findByLabelText('Locale')).toHaveValue('en-US')
+    view.unmount()
+    get.mockResolvedValue({ data: { ...current, locale: 'en-AU' } })
+    renderPage()
+    expect(await screen.findByLabelText('Locale')).toHaveValue('en-AU')
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
   it('shows a failed load with a retry', async () => {
     get.mockResolvedValueOnce({ error: { code: 'INTERNAL_ERROR', params: {} } })
     renderPage()

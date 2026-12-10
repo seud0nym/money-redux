@@ -12,6 +12,10 @@ export function useSettings() {
   return useQuery({
     queryKey: KEY,
     retry: false,
+    // Read afresh on each visit, and not again while the form is open: the form starts from this
+    // read, and a late refresh would leave it showing (and saving) older values.
+    gcTime: 0,
+    staleTime: Infinity,
     queryFn: async () => {
       const { data, error } = await api.GET('/api/settings')
       if (error || !data) throw apiError(error)
