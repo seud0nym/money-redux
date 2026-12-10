@@ -8,8 +8,15 @@ public enum ErrorCode {
   BAD_REQUEST,
   /** Standalone: the request did not carry this launch's token cookie. */
   UNAUTHORIZED,
-  /** Standalone: the {@code Host} header is not this server's loopback address and port. */
+  /**
+   * The {@code Host} header is not one this server answers to: standalone, its loopback address and
+   * port; server mode, an IP literal, a local-only name or a listed one.
+   */
   HOST_NOT_ALLOWED,
+  /** Server mode: the client's address is outside the allowed networks, or cannot be known. */
+  CLIENT_NOT_ALLOWED,
+  /** Server mode: a forwarded request from a proxy that is not among the trusted proxies. */
+  PROXY_NOT_TRUSTED,
   /** Standalone: the launch code is unknown, already used or expired. */
   LAUNCH_CODE_INVALID,
   /** Standalone: the server is shutting down and cannot take another window; launch again. */

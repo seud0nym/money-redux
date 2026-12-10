@@ -25,8 +25,43 @@ Order: flags (`--key=value`), then `MONEYREDUX_*` environment variables, then `m
 | Log folder | `--log-dir` | `MONEYREDUX_LOG_DIR` | `log-dir` | `logs` inside the data folder |
 | Properties file | `--config` | `MONEYREDUX_CONFIG` | | `money-redux.properties` in the working folder, if present |
 | Shutdown grace | `--shutdown-grace` | `MONEYREDUX_SHUTDOWN_GRACE` | `shutdown-grace` | `15` seconds (10 to 30); standalone only |
+| Allowed networks | `--allowed-networks` | `MONEYREDUX_ALLOWED_NETWORKS` | `allowed-networks` | `127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10`; server only |
+| Trusted proxies | `--trusted-proxies` | `MONEYREDUX_TRUSTED_PROXIES` | `trusted-proxies` | none; server only |
+| Allowed host names | `--allowed-hosts` | `MONEYREDUX_ALLOWED_HOSTS` | `allowed-hosts` | none; server only |
 
 A bad setting stops the server with a reason code and the setting's name, never its value.
+
+## Server mode access
+
+Server mode has no login yet (decision: `docs/architecture.md`, Server mode access). It binds `0.0.0.0:8080` by
+default, and `ServerGuard` refuses, before any route runs (API, WebSocket and static UI alike), every request that
+does not come from the household network:
+
+- **Client address.** The connection's peer, or, when the peer is in `trusted-proxies`, the rightmost address in
+  its `X-Forwarded-For` that is not itself a trusted proxy. It must be in `allowed-networks`, else 403
+  `CLIENT_NOT_ALLOWED`; so must a trusted proxy's request that has no readable `X-Forwarded-For`. A request from a
+  peer that is not a trusted proxy but carries `X-Forwarded-For`, `Forwarded` or `X-Real-IP` gets 403
+  `PROXY_NOT_TRUSTED`: list the proxy's address in `trusted-proxies`.
+- **Proxy requirements.** A trusted proxy's word is taken, so the proxy must append the address it saw the
+  request come from to `X-Forwarded-For` (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`
+  Caddy and Traefik do it by default), not pass the client's header through unchanged. Earlier entries, which a
+  client can write, are skipped because the rightmost untrusted address wins. List only the proxies' own
+  addresses in `trusted-proxies`, never a range with clients in it: a client at a trusted address can claim any
+  address. In a chain of proxies, list every one you control between the client and the app, each appending what it
+  saw: an unlisted proxy inside an allowed network is taken for the client.
+- **Host.** An IP literal, a single-label name, a name under `.local`, `.home.arpa` or `.internal`, or one of
+  `allowed-hosts` (exact names, no port), else 403 `HOST_NOT_ALLOWED`. A reverse proxy that passes the browser's
+  own name through needs that name listed. A proxy that replaces `Host` (nginx's default sends the upstream
+  address) hides the browser's name from this check, so it must itself refuse names other than its own before
+  forwarding (in nginx, a default `server` that returns 444), or pass `Host` through (`proxy_set_header Host
+  $host;`).
+
+The two network settings are comma-separated IP addresses or CIDR ranges; setting `allowed-networks` replaces the
+default list. Names are never looked up. The default admits any private address, not only the household's: if a
+guest, IoT or other private network can reach the server, set `allowed-networks` to the household's own ranges
+(for example `192.168.1.0/24,127.0.0.1`), or keep the port reachable from the household network only. Widening `allowed-networks` beyond the household's own addresses (for
+example `0.0.0.0/0`) serves your books to whoever can reach the port. At every start the server logs the warning
+`server.no_login`.
 
 ## Standalone lifecycle
 
