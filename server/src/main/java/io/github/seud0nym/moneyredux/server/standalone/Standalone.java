@@ -207,6 +207,18 @@ public final class Standalone {
       Consumer<JavalinConfig> extra,
       InstanceLock lock) {
     Started started = new Started(log, lock, exit);
+    // The lock is held, so only this instance opens the book. Opened before the window timers
+    // start: a slow open or migration must not count against the first-window allowance, or the
+    // idle shutdown could release the lock while it is still running. It closes (checkpoints) on
+    // shutdown, after the HTTP server stops.
+    Book book;
+    try {
+      book = BookStarter.openConfigured(config, log);
+    } catch (RuntimeException e) {
+      started.shutdown();
+      throw fail(log, StandaloneException.Reason.START_FAILED, e);
+    }
+    started.onShutdown(book);
     WindowTracker windows =
         WindowTracker.withIdleShutdown(timing.grace(), timing.firstConnect(), started::idle);
     started.windows = windows;
@@ -220,10 +232,6 @@ public final class Standalone {
               }
             });
     try {
-      // After the lock is held: only one instance may open the book. It closes (checkpoints) on
-      // shutdown, after the HTTP server stops.
-      Book book = BookStarter.openConfigured(config, log);
-      started.onShutdown(book);
       Javalin app = ServerApp.create(config, log, windows, guard, book, extra);
       started.app = app;
       app.start(config.host(), config.port());

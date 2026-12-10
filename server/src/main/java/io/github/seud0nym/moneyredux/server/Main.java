@@ -84,14 +84,17 @@ public final class Main {
           .addShutdownHook(
               new Thread(
                   () -> {
-                    app.stop();
-                    windows.close();
                     try {
-                      book.close();
-                    } catch (BookException e) {
-                      // Logged by Book; the rest of the shutdown still runs.
+                      app.stop();
+                    } finally {
+                      windows.close();
+                      try {
+                        book.close();
+                      } catch (BookException e) {
+                        running.event(Code.SHUTDOWN_STEP_FAILED).with(Field.EXCEPTION, e).emit();
+                      }
+                      running.event(Code.SERVER_STOPPED).emit();
                     }
-                    running.event(Code.SERVER_STOPPED).emit();
                   }));
       log.event(Code.SERVER_STARTED)
           .with(Field.MODE, config.mode())
