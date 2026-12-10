@@ -552,7 +552,8 @@ final class InvestmentsHandler {
   /**
    * The answer to a request whose uid is already in use: the stored valuation when it is the one
    * this request would make (same account, date, memo and value, and nothing has changed it since:
-   * its revision is still 0 and the balance through it is still the value), else {@link
+   * its revision is still 0, no row has been put before it since, and the balance through it is
+   * still the value; an edit or delete of an earlier row is not detected), else {@link
    * ErrorCode#UID_IN_USE}, as is the uid of a deleted transaction. Null when the uid is free.
    * Writes nothing.
    */
@@ -594,8 +595,19 @@ final class InvestmentsHandler {
             .and(TXN.POSTED_ON.lt(postedOn).or(TXN.POSTED_ON.eq(postedOn).and(TXN.ID.le(id))))
             .fetchSingle()
             .value1();
+    // A row put before this one in the account's order after it was made (a later id, an earlier
+    // place) has moved the balance through it, so the value it was made for can no longer be told
+    // from the ledger: the request is not known to be the same.
+    boolean movedByLaterInsert =
+        dsl.fetchExists(
+            TXN,
+            TXN.ACCOUNT_ID
+                .eq(accountId)
+                .and(TXN.ID.gt(id))
+                .and(TXN.POSTED_ON.lt(postedOn).or(TXN.POSTED_ON.eq(postedOn).and(TXN.ID.lt(id)))));
     boolean same =
-        t.get(TXN.ACCOUNT_ID) == accountId
+        !movedByLaterInsert
+            && t.get(TXN.ACCOUNT_ID) == accountId
             && "valuation".equals(t.get(TXN.KIND))
             && t.get(TXN.REVISION) == 0
             && t.get(TXN.IS_VOID) == 0

@@ -1471,6 +1471,23 @@ class InvestmentsApiTest {
   }
 
   @Test
+  void aRepeatAfterABackdatedValuationIsUidInUseEvenWhenTheValueMatchesTheNewBalance()
+      throws Exception {
+    String v = valueOnly("CANARY_SHARES", "investment");
+    cash(v, "2024-01-01", 100_000);
+    String uid = Uid.next();
+    post(valuations(v), valuationBodyWithUid(uid, "2024-02-15", 120_000), 201);
+    post(valuations(v), valuationBody("2024-01-31", 110_000), 201); // moves the balance to 130,000
+
+    JsonNode changed = post(valuations(v), valuationBodyWithUid(uid, "2024-02-15", 130_000), 409);
+    JsonNode original = post(valuations(v), valuationBodyWithUid(uid, "2024-02-15", 120_000), 409);
+
+    assertEquals("UID_IN_USE", changed.get("code").asText());
+    assertEquals("UID_IN_USE", original.get("code").asText());
+    assertEquals(2, count("select count(*) from txn where kind = 'valuation'"));
+  }
+
+  @Test
   void aValuationUidOfAnotherKindOrADeletedTransactionIsUidInUse() throws Exception {
     String v = valueOnly("CANARY_SHARES", "investment");
     String cashUid = cash(v, "2024-01-01", 100);
