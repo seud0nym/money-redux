@@ -127,6 +127,36 @@ class CheckReportTest {
   }
 
   @Test
+  void simpleLinesStillUseTheUniqueStagedNames() throws IOException {
+    write(BalanceCheck.FILE_NAME, "CANARY_SAVINGS (2),6.00\nCANARY_SAVINGS,5.00\n");
+    Map<Long, String> money = Map.of(1L, "CANARY_SAVINGS", 2L, "CANARY_SAVINGS");
+    Map<Long, String> stagedNames = Map.of(1L, "CANARY_SAVINGS", 2L, "CANARY_SAVINGS (2)");
+    BalanceCheck.Outcome o =
+        BalanceCheck.run(dir, Map.of(1L, 500L, 2L, 600L), money, stagedNames, LOG);
+    assertEquals(List.of(), o.ambiguousLineNumbers());
+    assertEquals(500L, o.byAccount().get(1L).moneyCents());
+    assertEquals(600L, o.byAccount().get(2L).moneyCents());
+  }
+
+  @Test
+  void aTruncatedTotalRowIsRejectedNotSkipped() throws IOException {
+    write(
+        ValueCheck.FILE_NAME,
+        ",,,,Avg Cost,Unrealised,\nInvestment,Quantity,Latest Price,Cost Basis,Per Share,Gain / Loss,Value\n"
+            + "CANARY_SEC,1\nTotal CANARY_ACCT,,,\nTotal CANARY_OK,,,,,,1.0000\n");
+    BalanceCheck.Outcome o =
+        BalanceCheck.run(
+            dir,
+            ValueCheck.FILE_NAME,
+            CheckInput.Which.VALUES,
+            Map.of(1L, 100L, 2L, 100L),
+            Map.of(1L, "CANARY_ACCT", 2L, "CANARY_OK"),
+            LOG);
+    assertEquals(List.of(4), o.badLines(), "only the truncated Total row; securities are skipped");
+    assertEquals(1, o.compared());
+  }
+
+  @Test
   void theSimpleLayoutStillWorks() throws IOException {
     write(
         BalanceCheck.FILE_NAME,

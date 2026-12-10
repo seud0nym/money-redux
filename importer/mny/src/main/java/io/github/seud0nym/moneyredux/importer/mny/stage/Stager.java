@@ -1876,15 +1876,17 @@ public final class Stager {
       }
     }
     Map<Long, String> names = new HashMap<>();
+    Map<Long, String> stagedNames = new HashMap<>();
     Map<Long, AccountKind> kinds = new HashMap<>();
     t.accounts()
         .accounts()
         .forEach(
             a -> {
               names.put(a.id(), sourceName(a));
+              stagedNames.put(a.id(), a.name());
               kinds.put(a.id(), a.kind());
             });
-    BalanceCheck.Outcome o = BalanceCheck.run(privateDir, staged, names, log);
+    BalanceCheck.Outcome o = BalanceCheck.run(privateDir, staged, names, stagedNames, log);
     if (!o.inputPresent()) {
       log.event(Code.STAGE_BALANCE_NO_INPUT).with(Field.COUNT, staged.size()).emit();
       return o;
@@ -2062,17 +2064,25 @@ public final class Stager {
     }
     // lastValueCents = staged;
     Map<Long, String> names = new HashMap<>();
+    Map<Long, String> stagedNames = new HashMap<>();
     Map<Long, AccountKind> kinds = new HashMap<>();
     t.accounts()
         .accounts()
         .forEach(
             a -> {
               names.put(a.id(), sourceName(a));
+              stagedNames.put(a.id(), a.name());
               kinds.put(a.id(), a.kind());
             });
     BalanceCheck.Outcome o =
         BalanceCheck.run(
-            privateDir, ValueCheck.FILE_NAME, CheckInput.Which.VALUES, staged, names, log);
+            privateDir,
+            ValueCheck.FILE_NAME,
+            CheckInput.Which.VALUES,
+            staged,
+            names,
+            stagedNames,
+            log);
     lastValues = o;
     if (!o.inputPresent()) {
       log.event(Code.STAGE_VALUE_NO_INPUT).with(Field.COUNT, staged.size()).emit();

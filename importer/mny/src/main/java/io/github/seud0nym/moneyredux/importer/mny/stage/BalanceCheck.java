@@ -76,7 +76,17 @@ final class BalanceCheck {
    * @param names staged account name per id (for name-keyed lines)
    */
   static Outcome run(Path privateDir, Map<Long, Long> staged, Map<Long, String> names, Log log) {
-    return run(privateDir, FILE_NAME, CheckInput.Which.BALANCES, staged, names, log);
+    return run(privateDir, FILE_NAME, CheckInput.Which.BALANCES, staged, names, names, log);
+  }
+
+  /** As above, with Money's own names for exports and the unique staged names for simple lines. */
+  static Outcome run(
+      Path privateDir,
+      Map<Long, Long> staged,
+      Map<Long, String> names,
+      Map<Long, String> stagedNames,
+      Log log) {
+    return run(privateDir, FILE_NAME, CheckInput.Which.BALANCES, staged, names, stagedNames, log);
   }
 
   /** Same, for another input file of the same formats (the values file for account values). */
@@ -87,21 +97,44 @@ final class BalanceCheck {
       Map<Long, Long> staged,
       Map<Long, String> names,
       Log log) {
+    return run(privateDir, fileName, which, staged, names, names, log);
+  }
+
+  /** Account ids by exact name and by lower-cased name. */
+  private record NameIndex(Map<String, List<Long>> exact, Map<String, List<Long>> folded) {
+    static NameIndex of(Map<Long, String> names) {
+      Map<String, List<Long>> exact = new HashMap<>();
+      Map<String, List<Long>> folded = new HashMap<>();
+      names.forEach(
+          (id, name) -> {
+            exact.computeIfAbsent(name, k -> new ArrayList<>()).add(id);
+            folded.computeIfAbsent(name.toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(id);
+          });
+      return new NameIndex(exact, folded);
+    }
+  }
+
+  /**
+   * @param names account name per id as Money has it, for the report exports (repeated names stay
+   *     repeated, so they are reported as ambiguous)
+   * @param stagedNames the unique staged names, for the simple layout
+   */
+  static Outcome run(
+      Path privateDir,
+      String fileName,
+      CheckInput.Which which,
+      Map<Long, Long> staged,
+      Map<Long, String> names,
+      Map<Long, String> stagedNames,
+      Log log) {
     Map<Long, Line> out = new TreeMap<>();
     Path file = privateDir.resolve(fileName);
     if (!Files.isRegularFile(file)) {
       staged.forEach((id, cents) -> out.put(id, new Line(id, null, cents)));
       return new Outcome(false, out, List.of(), 0, List.of(), List.of());
     }
-    Map<String, List<Long>> idsByName = new HashMap<>();
-    Map<String, List<Long>> idsByFoldedName = new HashMap<>();
-    names.forEach(
-        (id, name) -> {
-          idsByName.computeIfAbsent(name, k -> new ArrayList<>()).add(id);
-          idsByFoldedName
-              .computeIfAbsent(name.toLowerCase(Locale.ROOT), k -> new ArrayList<>())
-              .add(id);
-        });
+    NameIndex exportNames = NameIndex.of(names);
+    NameIndex stagedNameIndex = NameIndex.of(stagedNames);
     Map<Long, Long> money = new HashMap<>();
     List<Integer> bad = new ArrayList<>();
     List<Integer> unmatchedNos = new ArrayList<>();
@@ -129,7 +162,12 @@ final class BalanceCheck {
         if (report.totalsOnly()) {
           // Portfolio report: only "Total <account>" rows carry an account's value; section
           // headings, securities and the grand total are not accounts.
-          if (!key.startsWith("Total ") || fields.size() <= report.amountColumn()) {
+          if (!key.startsWith("Total ")) {
+            continue;
+          }
+          if (fields.size() <= report.amountColumn()) {
+            // A truncated total row is rejected, not skipped: no value would be compared.
+            bad.add(i + 1);
             continue;
           }
           key = key.substring("Total ".length()).strip();
@@ -162,9 +200,12 @@ final class BalanceCheck {
       } else {
         // An exact name wins; otherwise a name that differs only in case. A name that fits two
         // staged accounts is reported, not guessed.
-        List<Long> hits = idsByName.getOrDefault(key, List.of());
+        // An export carries Money's original names; the simple layout uses the staged (unique)
+        // names that the private report shows.
+        NameIndex index = report != null ? exportNames : stagedNameIndex;
+        List<Long> hits = index.exact().getOrDefault(key, List.of());
         if (hits.isEmpty()) {
-          hits = idsByFoldedName.getOrDefault(key.toLowerCase(Locale.ROOT), List.of());
+          hits = index.folded().getOrDefault(key.toLowerCase(Locale.ROOT), List.of());
         }
         if (hits.size() == 1) {
           id = hits.get(0);
