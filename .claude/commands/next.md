@@ -8,9 +8,12 @@ Plan the next round of parallel sessions. Read-only: do not change issues, branc
 1. Gather, with the REST API (GraphQL, which `gh issue list` and `gh pr list` use, is unavailable in cloud
    sessions):
    - open issues: `gh api --paginate "repos/{owner}/{repo}/issues?state=open&per_page=100" --jq '.[] | select(.pull_request | not) | {number, title, labels: [.labels[].name], milestone: .milestone.title, body}'`
-   - open milestones: `gh api "repos/{owner}/{repo}/milestones?state=open&sort=due_on&direction=asc" --jq '.[] | {number, title, open_issues, closed_issues}'`.
-     The **current milestone** is the first one listed (earliest due date; milestones with no due date come last).
-     None open means there is no current milestone.
+   - open milestones: `gh api --paginate "repos/{owner}/{repo}/milestones?state=open&per_page=100" --jq '.[] | {number, title, due_on}'`.
+     The **current milestone** is the one with the earliest `due_on`; milestones with no due date come after every
+     dated one (sort them yourself: the API's own due-date order can list undated ones first). None open means there
+     is no current milestone.
+   - the current milestone's open and closed issue counts, issues only (the milestone's own `open_issues` and
+     `closed_issues` include PRs): `gh api --paginate "repos/{owner}/{repo}/issues?milestone=<number>&state=all&per_page=100" --jq '.[] | select(.pull_request | not) | .state' | sort | uniq -c`
    - open PRs: `gh api --paginate "repos/{owner}/{repo}/pulls?state=open&per_page=100" --jq '.[] | {number, title, head: .head.ref, body}'`
    - merged PRs: `gh api --paginate "search/issues?q=repo:{owner}/{repo}+is:pr+is:merged&per_page=100" --jq '.items[] | {number, title, closed_at, body}'`;
      use the 20 with the latest `closed_at` (a merged PR's merge time).
