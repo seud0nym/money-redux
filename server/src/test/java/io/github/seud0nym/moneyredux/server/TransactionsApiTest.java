@@ -30,6 +30,11 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -2227,6 +2232,47 @@ class TransactionsApiTest {
     assertEquals(1, num("select count(*) from payee where name = 'CANARY_NEW'"));
     assertEquals(first.body().get("payeeUid").asText(), again.body().get("payeeUid").asText());
     assertEquals(first.body(), again.body());
+  }
+
+  @Test
+  void copiesOfOneCreateSentAtOnceWriteItOnceAndAllGetTheSameAnswer() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    ObjectNode in =
+        withUid(
+            body("2024-03-01", -700, transfer(-700, b)).put("newPayeeName", "CANARY_AT_ONCE"),
+            Uid.next());
+    long[] before = rowCounts();
+    int copies = 6;
+    ExecutorService pool = Executors.newFixedThreadPool(copies);
+    try {
+      // Every copy waits at the gate, so they reach the server together.
+      CountDownLatch gate = new CountDownLatch(1);
+      List<Future<Resp>> sent = new ArrayList<>();
+      for (int i = 0; i < copies; i++) {
+        sent.add(
+            pool.submit(
+                () -> {
+                  gate.await();
+                  return post(a, in);
+                }));
+      }
+      gate.countDown();
+      List<Resp> answers = new ArrayList<>();
+      for (Future<Resp> f : sent) {
+        answers.add(f.get(30, TimeUnit.SECONDS));
+      }
+      for (Resp r : answers) {
+        assertEquals(201, r.status(), String.valueOf(r.body()));
+        assertEquals(answers.get(0).body(), r.body());
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+    // One transaction and its other side, their two lines, one new payee.
+    assertRowCounts(new long[] {before[0] + 2, before[1] + 2, before[2] + 1});
+    assertEquals(1, num("select count(*) from payee where name = 'CANARY_AT_ONCE'"));
+    assertConsistent();
   }
 
   @Test
