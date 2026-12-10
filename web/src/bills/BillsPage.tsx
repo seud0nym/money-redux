@@ -19,7 +19,8 @@ import { addDays, lowPoints, type Forecast } from './forecast'
 import { dateFormatter, today } from '../lib/date'
 import { useMinorUnits } from '../api/useCurrencies'
 import type { MinorUnits } from '../lib/currency'
-import { formatMoney, intlLocale } from '../lib/money'
+import { formatMoney } from '../lib/money'
+import { useFormatLocale } from '../settings/FormatSettings'
 import { ForecastChart } from './ForecastChart'
 import { useAdvanceBill, useBills, useForecast, type Bill } from './useBills'
 
@@ -239,8 +240,8 @@ function ForecastSection({ units, locale }: { units: MinorUnits; locale?: string
 }
 
 export function BillsPage() {
-  const { t, i18n } = useTranslation()
-  const locale = intlLocale(i18n.language)
+  const { t } = useTranslation()
+  const locale = useFormatLocale()
   const units = useMinorUnits()
   if (units.isPending) return <Loader aria-label={t('bills.loading')} />
   if (units.isError) return <Alert color="red">{t('bills.failed')}</Alert>

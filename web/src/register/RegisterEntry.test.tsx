@@ -8,6 +8,7 @@ import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { seedCurrencies } from '../test/currencies'
 import { createI18n } from '../i18n'
+import { FORMAT_SETTINGS_KEY, FormatSettingsProvider } from '../settings/FormatSettings'
 import en from '../i18n/en.json'
 import { RegisterPage } from './RegisterPage'
 
@@ -196,24 +197,33 @@ function bodyOf(c: Call) {
 function renderPage(lng = 'en-US') {
   const client = createQueryClient()
   seedCurrencies(client)
+  // The user's stored locale, which formats and parses amounts.
+  client.setQueryData(FORMAT_SETTINGS_KEY, {
+    locale: lng,
+    fyStartMonth: 1,
+    fyStartDay: 1,
+    firstDayOfWeek: 1,
+  })
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
     <MantineProvider env="test">
-      <I18nextProvider i18n={createI18n(lng)}>
+      <I18nextProvider i18n={createI18n('en-US')}>
         <QueryClientProvider client={client}>
-          <MemoryRouter initialEntries={[`/accounts/${ACCOUNT}`]}>
-            <Routes>
-              <Route
-                path="/accounts/:uid"
-                element={
-                  <>
-                    <RegisterPage />
-                    <Link to={`/accounts/${SAVINGS}`} aria-label={TO_SAVINGS} />
-                  </>
-                }
-              />
-            </Routes>
-          </MemoryRouter>
+          <FormatSettingsProvider>
+            <MemoryRouter initialEntries={[`/accounts/${ACCOUNT}`]}>
+              <Routes>
+                <Route
+                  path="/accounts/:uid"
+                  element={
+                    <>
+                      <RegisterPage />
+                      <Link to={`/accounts/${SAVINGS}`} aria-label={TO_SAVINGS} />
+                    </>
+                  }
+                />
+              </Routes>
+            </MemoryRouter>
+          </FormatSettingsProvider>
         </QueryClientProvider>
       </I18nextProvider>
     </MantineProvider>,

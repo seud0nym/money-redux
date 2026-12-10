@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
+import { FORMAT_SETTINGS_KEY } from './FormatSettings'
 
 export type UserSettings = components['schemas']['UserSettings']
 
@@ -37,6 +38,8 @@ export function useSaveSettings() {
       // Only update a read that is still held: recreating a collected one would, with the read
       // never repeated, hide a later change made elsewhere.
       if (client.getQueryData(KEY)) client.setQueryData(KEY, data)
+      // The whole page's formatting follows the saved settings.
+      if (client.getQueryData(FORMAT_SETTINGS_KEY)) client.setQueryData(FORMAT_SETTINGS_KEY, data)
     },
   })
 }

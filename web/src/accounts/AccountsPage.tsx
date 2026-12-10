@@ -5,7 +5,8 @@ import { Link } from 'react-router-dom'
 import type { components } from '../api/schema'
 import { useMinorUnits } from '../api/useCurrencies'
 import type { MinorUnits } from '../lib/currency'
-import { formatMoney, intlLocale } from '../lib/money'
+import { formatMoney } from '../lib/money'
+import { useFormatLocale } from '../settings/FormatSettings'
 import { useAccounts } from './useAccounts'
 
 type Account = components['schemas']['AccountSummary']
@@ -87,11 +88,11 @@ function AccountSection({
 }
 
 export function AccountsPage() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { data, isPending, isError } = useAccounts()
   const units = useMinorUnits()
   const [showClosed, setShowClosed] = useState(false)
-  const locale = intlLocale(i18n.language)
+  const locale = useFormatLocale()
 
   if (isPending || units.isPending) return <Loader aria-label={t('accounts.loading')} />
   if (isError || units.isError) return <Alert color="red">{t('accounts.failed')}</Alert>
