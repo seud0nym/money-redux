@@ -295,27 +295,26 @@ class StandaloneTest {
   }
 
   @Test
-  void aBrowserGoneByTheTimeTheWindowOpensStopsTheServerAndReportsNoBrowser() throws Exception {
+  void aBrowserGoneByTheTimeTheFirstWindowOpensKeepsTheServerUpForASecondLaunch() throws Exception {
     List<String> urls = new CopyOnWriteArrayList<>();
-    List<Integer> exits = new CopyOnWriteArrayList<>();
-    StandaloneException e =
-        org.junit.jupiter.api.Assertions.assertThrows(
-            StandaloneException.class,
-            () -> Standalone.launch(config(), log(), noBrowser(urls), TIMING, exits::add, null));
-    assertEquals(StandaloneException.Reason.NO_BROWSER, e.reason());
+    Standalone.Started s =
+        assertInstanceOf(
+            Standalone.Started.class,
+            Standalone.launch(config(), log(), noBrowser(urls), TIMING, c -> {}, null));
+    started.add(s);
     assertEquals(1, urls.size());
-    assertTrue(refusesConnections(portOf(urls.get(0))), "the server is stopped");
-    assertTrue(lockFileAbsentOrEmpty(), "the lock is let go");
-    assertTrue(exits.isEmpty(), "the caller exits, not the idle hook");
     String logged = buffer.toString(StandardCharsets.UTF_8);
-    assertTrue(logged.contains("standalone.failed"));
-    assertTrue(logged.contains("NO_BROWSER"));
-    assertFalse(logged.contains("window.opened"));
+    assertTrue(logged.contains("window.open_failed"));
+    assertFalse(logged.contains("standalone.failed"));
     assertFalse(logged.contains(codeOf(urls.get(0))), "no launch code in the log");
-    // A later launch with a browser starts a fresh server on the same folder.
-    Probe p = new Probe();
-    launchStarted(p);
-    assertEquals(1, p.urls.size());
+    // Like any other first-window failure: the server keeps its first-window allowance, so a
+    // second launch that was already given a launch code can still connect its window.
+    Probe second = new Probe();
+    assertInstanceOf(
+        Standalone.Reused.class,
+        Standalone.launch(config(), log(), second.opener, TIMING, second.exits::add, null));
+    assertEquals(s.port(), portOf(second.urls.get(0)));
+    assertFalse(refusesConnections(s.port()));
   }
 
   @Test

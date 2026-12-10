@@ -21,7 +21,7 @@ public final class StandaloneException extends RuntimeException implements Failu
     START_FAILED,
     /**
      * Neither Edge nor Chrome or Chromium was found, so no app window can open (there is no
-     * default-browser fallback). A launch that started the server stops it again.
+     * default-browser fallback). Checked before the server starts or a launch code is asked for.
      */
     NO_BROWSER;
 

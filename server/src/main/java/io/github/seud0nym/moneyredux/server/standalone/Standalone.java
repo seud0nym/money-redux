@@ -265,31 +265,30 @@ public final class Standalone {
     }
     log.event(Code.SERVER_STARTED).with(Field.MODE, config.mode()).with(Field.PORT, port).emit();
     // A window that fails to open is logged; with no window the server stops after firstConnect.
-    // A browser removed since canOpen will not come back by waiting, so the launch stops at once.
+    // A browser removed since canOpen counts as such a failure: a second launch may already have
+    // been given a launch code, and its window keeps its allowance to connect.
     // With open-window=false none is opened and no launch code is made: a developer opens one with
     // a second launch.
     if (!config.openWindow()) {
       return started;
     }
-    if (!openWindow(log, opener, launchUrl(config.host(), port, guard.newLaunchCode()), false)) {
-      started.shutdown();
-      throw fail(log, StandaloneException.Reason.NO_BROWSER, null);
-    }
+    openWindow(log, opener, launchUrl(config.host(), port, guard.newLaunchCode()), false);
     return started;
   }
 
   /**
-   * Opens a window. Returns false, having opened nothing, when no app-mode browser is found. Any
-   * other failure throws {@code WINDOW_FAILED} when {@code required}, else is logged.
+   * Opens a window. A failure is logged unless {@code required}; then no app-mode browser returns
+   * false, having opened nothing, and any other failure throws {@code WINDOW_FAILED}.
    */
   private static boolean openWindow(Log log, WindowOpener opener, String url, boolean required) {
     try {
       AppWindow.Browser browser = opener.open(url);
       log.event(Code.WINDOW_OPENED).with(Field.BROWSER, browser).emit();
-    } catch (AppWindow.NoBrowserException e) {
-      return false;
     } catch (IOException | RuntimeException e) {
       if (required) {
+        if (e instanceof AppWindow.NoBrowserException) {
+          return false;
+        }
         throw fail(log, StandaloneException.Reason.WINDOW_FAILED, e);
       }
       log.event(Code.WINDOW_OPEN_FAILED).with(Field.EXCEPTION, e).emit();
