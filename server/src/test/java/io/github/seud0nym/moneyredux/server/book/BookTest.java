@@ -264,6 +264,11 @@ class BookTest {
       // Killed, not stopped: no shutdown hook, finally block or cleanup runs in the child.
       child.destroyForcibly();
       assertTrue(child.waitFor(30, TimeUnit.SECONDS), "the child was killed");
+      // Checked whatever else failed: the child's output is console output too.
+      synchronized (childOutput) {
+        assertFalse(childOutput.toString().contains(CANARY_DIR), "no path in the child's output");
+        assertFalse(childOutput.toString().contains(CANARY_FILE));
+      }
     }
     assertFalse(folder().isEmpty(), "the killed create left its unfinished book behind");
     assertFalse(Files.exists(file, LinkOption.NOFOLLOW_LINKS), "but not at the book's path");
@@ -278,10 +283,46 @@ class BookTest {
     try (Book _ = Book.open(file, log)) {
       assertTrue(Files.isRegularFile(file));
     }
-    synchronized (childOutput) {
-      assertFalse(childOutput.toString().contains(CANARY_DIR), "no path in the child's output");
-      assertFalse(childOutput.toString().contains(CANARY_FILE));
+  }
+
+  @Test
+  void aCleanupFailureIsLoggedWithoutAPath() throws Exception {
+    // A non-empty directory where the unfinished book's journal would be cannot be deleted, and the
+    // exception for that names the path, so the cleanup's log line must not carry its message.
+    V1__Probe.during =
+        () -> {
+          try {
+            String temp = folder().getFirst();
+            Path journal = Files.createDirectory(file.resolveSibling(temp + "-journal"));
+            Files.writeString(journal.resolve("CANARY_KEEP_4f1a"), "x");
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+          throw new IllegalStateException("CANARY_MIGRATION_FAILURE_9b3d");
+        };
+    PrintStream realOut = System.out;
+    PrintStream realErr = System.err;
+    ByteArrayOutputStream console = new ByteArrayOutputStream();
+    PrintStream capture = new PrintStream(console, true, StandardCharsets.UTF_8);
+    System.setOut(capture);
+    System.setErr(capture);
+    try {
+      BookException e =
+          assertThrows(BookException.class, () -> Book.create(file, log, PROBE_MIGRATIONS));
+      assertEquals(BookException.Reason.MIGRATION_FAILED, e.reason());
+    } finally {
+      V1__Probe.during = () -> {};
+      System.setOut(realOut);
+      System.setErr(realErr);
     }
+    List<String> left = folder();
+    assertEquals(1, left.size(), "only the undeletable directory is left");
+    assertTrue(left.getFirst().endsWith("-journal"));
+    assertTrue(logged().contains("book.cleanup_failed"), "the cleanup failure is logged");
+    String all = logged() + console.toString(StandardCharsets.UTF_8);
+    assertFalse(all.contains(CANARY_DIR), "no path in logs or console");
+    assertFalse(all.contains("CANARY_KEEP"));
+    assertFalse(all.contains("CANARY_MIGRATION_FAILURE"), "no exception message");
   }
 
   @Test
