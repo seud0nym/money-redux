@@ -27,7 +27,8 @@ import java.util.Set;
  * @param openWindow standalone: whether a launch that starts the server also opens a window (for
  *     the web dev server and tests); a launch that finds a server running always opens one
  * @param allowSharedDataDir server mode: accept a configured data folder that group or others can
- *     write to (docs/architecture.md, Data folder); always false in standalone
+ *     write to (docs/architecture.md, Data folder); only from a flag or the environment, never the
+ *     properties file; always false in standalone
  */
 public record Config(
     Mode mode,
@@ -203,7 +204,9 @@ public record Config(
             pick(ConfigKey.TRUSTED_PROXIES, flags, fromEnv, props),
             pick(ConfigKey.ALLOWED_HOSTS, flags, fromEnv, props));
     String openText = pick(ConfigKey.OPEN_WINDOW, flags, fromEnv, props);
-    String sharedText = pick(ConfigKey.ALLOW_SHARED_DATA_DIR, flags, fromEnv, props);
+    // Never from the properties file: it can sit in the folder this opens up (in the container the
+    // working folder is the data folder), so whoever can write there could grant it.
+    String sharedText = pick(ConfigKey.ALLOW_SHARED_DATA_DIR, flags, fromEnv, new Properties());
     return new Config(
         mode,
         host.strip(),

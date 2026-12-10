@@ -29,7 +29,7 @@ Order: flags (`--key=value`), then `MONEYREDUX_*` environment variables, then `m
 | Allowed networks | `--allowed-networks` | `MONEYREDUX_ALLOWED_NETWORKS` | `allowed-networks` | `127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10`; server only |
 | Trusted proxies | `--trusted-proxies` | `MONEYREDUX_TRUSTED_PROXIES` | `trusted-proxies` | none; server only |
 | Allowed host names | `--allowed-hosts` | `MONEYREDUX_ALLOWED_HOSTS` | `allowed-hosts` | none; server only |
-| Allow a shared data folder | `--allow-shared-data-dir` | `MONEYREDUX_ALLOW_SHARED_DATA_DIR` | `allow-shared-data-dir` | `false`; `true` accepts a configured data folder that group or others can write to; server only |
+| Allow a shared data folder | `--allow-shared-data-dir` | `MONEYREDUX_ALLOW_SHARED_DATA_DIR` | | `false`; `true` accepts a configured data folder that group or others can write to; server only, and never read from the properties file |
 
 A bad setting stops the server with a reason code and the setting's name, never its value.
 
@@ -43,10 +43,14 @@ symbolic link is treated like a configured folder, and a missing folder named th
 (`INVALID_VALUE`). On Windows an existing configured folder is not checked.
 
 In the container, `/data` is owner-only in the image, so a named volume passes. A bind-mounted host folder keeps its
-own mode: if startup stops with `DATA_DIR_NOT_PRIVATE`, remove the group and others write bits on the host
-(`chmod go-w <folder>`). Where group write access is intended (a volume a platform makes group-writable for the app's
-group, such as Kubernetes `fsGroup`), set `MONEYREDUX_ALLOW_SHARED_DATA_DIR=true`: server mode then accepts the
-folder and logs the warning `server.data_dir_shared` at every start. Standalone has no such setting.
+own mode: if startup stops with `DATA_DIR_NOT_PRIVATE`, make it owner-only on the host (`chmod 700 <folder>`, owned
+by uid 10001). Removing only the write bits (`chmod go-w`) passes the check, but other local users can then still
+read the book. The container's user must be able to write to the folder: on a root-owned volume startup stops when
+the log folder is made (`server.start_failed`). Where group write access is intended (a volume a platform makes
+group-writable for the app's group, such as Kubernetes `fsGroup`), set `MONEYREDUX_ALLOW_SHARED_DATA_DIR=true` (or
+`--allow-shared-data-dir=true`; the properties file, which can sit in the data folder, cannot set it): server mode
+then accepts the folder and logs the warning `server.data_dir_shared` at every start. Standalone has no such
+setting.
 
 ## Server mode access
 

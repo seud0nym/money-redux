@@ -322,15 +322,24 @@ class ConfigTest {
   }
 
   @Test
-  void allowSharedDataDirTakesFlagVariableAndProperty() throws Exception {
+  void allowSharedDataDirTakesFlagAndVariable() throws Exception {
     assertTrue(load(serverWith("--allow-shared-data-dir=true"), Map.of()).allowSharedDataDir());
     assertTrue(
         load(SERVER, Map.of("MONEYREDUX_ALLOW_SHARED_DATA_DIR", "true")).allowSharedDataDir());
-    Path file = props("s.properties", "allow-shared-data-dir=true\n");
-    assertTrue(load(serverWith("--config=" + file), Map.of()).allowSharedDataDir());
     assertFalse(
-        load(serverWith("--config=" + file, "--allow-shared-data-dir=false"), Map.of())
+        load(
+                serverWith("--allow-shared-data-dir=false"),
+                Map.of("MONEYREDUX_ALLOW_SHARED_DATA_DIR", "true"))
             .allowSharedDataDir());
+  }
+
+  @Test
+  void allowSharedDataDirIsNeverTakenFromThePropertiesFile() throws Exception {
+    // The file can sit in the data folder it would open up (the container's working folder).
+    Path file = props("s.properties", "allow-shared-data-dir=true\n");
+    assertFalse(load(serverWith("--config=" + file), Map.of()).allowSharedDataDir());
+    Path bad = props("b.properties", "allow-shared-data-dir=canary-maybe\n");
+    assertFalse(load(serverWith("--config=" + bad), Map.of()).allowSharedDataDir());
   }
 
   @Test

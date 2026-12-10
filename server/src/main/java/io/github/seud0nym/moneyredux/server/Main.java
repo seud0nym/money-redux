@@ -68,6 +68,10 @@ public final class Main {
    * outside the configured networks. The WebSocket only counts windows.
    */
   private static void runServer(Config config, Log log) {
+    if (config.allowSharedDataDir()) {
+      // Before the book is opened from the folder.
+      log.event(Code.SERVER_DATA_DIR_SHARED).emit();
+    }
     Book book;
     try {
       book = BookStarter.openConfigured(config, log);
@@ -102,9 +106,6 @@ public final class Main {
           .with(Field.PORT, app.port())
           .emit();
       log.event(Code.SERVER_NO_LOGIN).emit();
-      if (config.allowSharedDataDir()) {
-        log.event(Code.SERVER_DATA_DIR_SHARED).emit();
-      }
     } catch (RuntimeException e) {
       log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
       try {

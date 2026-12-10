@@ -115,18 +115,22 @@ Decided in issue #77; the standalone rule is from issue #64.
 - **The container.** The image creates `/data` owned by its own user (uid 10001) with mode `700`, and sets
   `data-dir` to it. A named volume starts as a copy of that folder, so it passes with no setting. A bind mount
   keeps the host folder's mode: one made with `mkdir` under the usual umask (`755`) passes; a group- or
-  world-writable share (`775`, `777`, as some NAS defaults are) is refused, and the operator removes the write bits
-  (`chmod go-w`) or opts out. A root-owned or uid-mapped volume (rootless Docker or Podman) is checked on the bits
-  the container sees; if the container's user cannot write there, the book fails to open (`book.failed`), as
-  before. The app never changes the volume's permissions: the operator manages it, and other containers or backup
-  jobs may rely on them.
+  world-writable share (some NAS defaults are `775` or `777`) is refused, and the operator makes it owner-only
+  (`chmod 700`) or opts out. The check is about writing: in a folder that only passes (`755`), other local users
+  can still read the book, so the docs recommend `700`. A root-owned or uid-mapped volume (rootless Docker or
+  Podman) is checked on the bits the container sees; if the container's user cannot write there, startup stops
+  when the log folder is made (`server.start_failed`), or, with the log folder elsewhere, when the book is made
+  (`book.failed`), as before. The app never changes the volume's permissions: the operator manages it, and other
+  containers or backup jobs may rely on them.
 - **A server run from the jar.** The same as standalone: with no `data-dir`, the per-user folder is created and
   kept owner-only; a configured folder is checked and never changed.
 - **Opt-out, server mode only: `allow-shared-data-dir=true`.** For a volume whose group write access the operator
   means, such as one a container platform makes group-writable for the app's own group (Kubernetes `fsGroup`). It
   skips only the group-and-others write check: a missing folder is still created owner-only, the default folder is
-  still restricted, and a file, or a missing folder named through `..`, is still refused. While it is set, the
-  server logs the warning `server.data_dir_shared` at every start. Standalone has no opt-out: on a desktop, the
+  still restricted, and a file, or a missing folder named through `..`, is still refused. It is taken only from the
+  flag or the environment variable, never from `money-redux.properties`: that file can sit in the folder it would
+  open up (in the container the working folder is the data folder), so whoever can write there could grant it.
+  While it is set, the server logs the warning `server.data_dir_shared` at every start, before the book is opened. Standalone has no opt-out: on a desktop, the
   other local users are exactly whom the check keeps out, and there is no managed volume.
 
 ## v1 scope
