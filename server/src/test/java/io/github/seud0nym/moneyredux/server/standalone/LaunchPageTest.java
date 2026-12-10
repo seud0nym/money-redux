@@ -80,6 +80,16 @@ class LaunchPageTest {
   }
 
   @Test
+  @EnabledOnOs(OS.WINDOWS)
+  void theBrowserFolderHasASingleOwnerAclEntryOnWindows() throws Exception {
+    Path folder = OwnerOnly.directory(temp.resolve("browser"));
+    List<AclEntry> acl = Files.getFileAttributeView(folder, AclFileAttributeView.class).getAcl();
+    assertEquals(1, acl.size());
+    assertEquals(Files.getOwner(folder), acl.get(0).principal());
+    assertEquals(AclEntryType.ALLOW, acl.get(0).type());
+  }
+
+  @Test
   void oldLaunchPagesAreRemovedAndFreshOnesKept() throws Exception {
     Path old = AppWindow.writeLaunchPage(temp, URL);
     Files.setLastModifiedTime(

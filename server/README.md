@@ -25,6 +25,7 @@ Order: flags (`--key=value`), then `MONEYREDUX_*` environment variables, then `m
 | Log folder | `--log-dir` | `MONEYREDUX_LOG_DIR` | `log-dir` | `logs` inside the data folder |
 | Properties file | `--config` | `MONEYREDUX_CONFIG` | | `money-redux.properties` in the working folder, if present |
 | Shutdown grace | `--shutdown-grace` | `MONEYREDUX_SHUTDOWN_GRACE` | `shutdown-grace` | `15` seconds (10 to 30); standalone only |
+| Open window | `--open-window` | `MONEYREDUX_OPEN_WINDOW` | `open-window` | `true`; `false` starts the server without a window; standalone only |
 | Allowed networks | `--allowed-networks` | `MONEYREDUX_ALLOWED_NETWORKS` | `allowed-networks` | `127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10`; server only |
 | Trusted proxies | `--trusted-proxies` | `MONEYREDUX_TRUSTED_PROXIES` | `trusted-proxies` | none; server only |
 | Allowed host names | `--allowed-hosts` | `MONEYREDUX_ALLOWED_HOSTS` | `allowed-hosts` | none; server only |
@@ -110,6 +111,29 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   file and exits with 0. Ctrl+C runs the same shutdown.
 - **Window.** Edge in app mode on Windows, Chrome or Chromium in app mode on Linux and macOS, each with its own
   profile under `<data folder>/browser/` (owner-only); else the default browser.
+
+- **No window (development).** With `--open-window=false` (or `MONEYREDUX_OPEN_WINDOW=false`) a launch that starts the
+  server opens no browser and makes no launch code, so no launch URL exists to print or log. Open a window with a
+  second launch (without the flag, or with it: a launch that finds a server running always opens one). The first-window
+  allowance (60 s) still applies: with no window connected the server stops after it.
+
+### Manual check on Windows and macOS
+
+CI cannot start a real browser. Before a release, with the runnable jar (`java -jar server.jar`) on each machine:
+
+1. Launch. One window opens (Edge on Windows, Chrome on macOS) and `money-redux.lock` in the data folder holds a port.
+2. Launch again. A second window opens on the same server: one server process, two windows.
+3. Close both windows. After the grace period (15 s by default) the server process exits and `money-redux.lock` is empty.
+4. On Windows, check the owner-only ACL on the lock file, the `browser/` folder and a launch page (`icacls <path>`
+   lists one entry, the owner; under UAC the owner can be the Administrators group, which is accepted).
+
+| Date | OS and browser | Launch, then launch again | Close both | Lock file empty | ACL |
+|---|---|---|---|---|---|
+| not yet run | Windows 11, Edge | | | | |
+| not yet run | macOS, Chrome | | | | |
+
+The ACL checks also run in CI on `windows-latest` (`LaunchPageTest`, `InstanceLockTest`, `OwnerOnlyTest`); the owner
+there is whatever the runner's account owns files as.
 
 ## API errors
 

@@ -12,7 +12,8 @@ public enum ConfigKey {
   SHUTDOWN_GRACE("shutdown-grace", "--shutdown-grace", "MONEYREDUX_SHUTDOWN_GRACE"),
   ALLOWED_NETWORKS("allowed-networks", "--allowed-networks", "MONEYREDUX_ALLOWED_NETWORKS"),
   TRUSTED_PROXIES("trusted-proxies", "--trusted-proxies", "MONEYREDUX_TRUSTED_PROXIES"),
-  ALLOWED_HOSTS("allowed-hosts", "--allowed-hosts", "MONEYREDUX_ALLOWED_HOSTS");
+  ALLOWED_HOSTS("allowed-hosts", "--allowed-hosts", "MONEYREDUX_ALLOWED_HOSTS"),
+  OPEN_WINDOW("open-window", "--open-window", "MONEYREDUX_OPEN_WINDOW");
 
   private final String property;
   private final String flag;
