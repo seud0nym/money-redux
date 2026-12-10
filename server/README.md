@@ -173,6 +173,14 @@ HTTP by the integration tests (`TransactionsApiTest`).
   one window cannot save old values over a change saved from another. An update that changes anything, its lines
   included, moves on the version of the transaction and of the other side of each of its transfers, so an edit to
   either side makes an editor of the other side stale; an update that changes nothing keeps the version.
+- A create is made safe to retry by sending the new transaction's `uid` in the body: a lowercase UUIDv7 made by the
+  client (else `BAD_REQUEST` on `uid`; the server makes one when none is sent; a `PUT` refuses it). If a transaction
+  already has that uid and the request would write that same transaction (same account, fields and lines, a
+  `newPayeeName` matching the payee the first request made), nothing is written and it is returned (201), so a retry
+  after a lost answer makes no second transaction or payee. Any other request with that uid, or one whose transaction
+  has been deleted (its tombstone in `deleted_row`), is refused with `UID_IN_USE` (409). The transaction row is the
+  record of the key, so no table is needed and it survives a restart. The register makes one uid per new entry and
+  sends it with every save of that entry.
 - Imported rows are edited like any other and keep their Money id; a re-import replaces app edits (D15). Investment
   activities and their cash legs are refused (`INVESTMENT_TXN`, 409) until the investment work.
 - Each line of a transaction read gives its category's `categoryPath` (names from the top level down; empty for none),

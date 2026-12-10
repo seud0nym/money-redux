@@ -138,6 +138,7 @@
     "TRANSFER_IN_SPLIT": "The other side of this transfer is one line of a split: edit it from that transaction.",
     "INVESTMENT_TXN": "Investment activity cannot be changed here.",
     "STALE": "This transaction was changed elsewhere after it was opened. Reload it to see the change.",
+    "UID_IN_USE": "This entry may already have been saved, or was saved and then deleted: check the register before saving it again.",
     "INTERNAL_ERROR": "The server could not complete the request.",
     "AMOUNT_INVALID": "{{field}} is not a valid amount.",
     "DATE_REQUIRED": "Enter a date.",

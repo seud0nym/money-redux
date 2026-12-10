@@ -108,7 +108,20 @@ export function isStale(err: unknown): boolean {
   return err instanceof ApiError && err.code === 'STALE'
 }
 
-/** Creates or replaces a transaction in the account; a new payee is created by the same write. */
+/**
+ * Whether a new transaction was refused because its uid is taken: an earlier save of the same entry
+ * may have been made after all (its answer lost) and the entry changed since, or that transaction
+ * was deleted. The register is read again so the user can see it.
+ */
+export function isUidInUse(err: unknown): boolean {
+  return err instanceof ApiError && err.code === 'UID_IN_USE'
+}
+
+/**
+ * Creates or replaces a transaction in the account; a new payee is created by the same write. A new
+ * transaction carries the uid its draft was made with (`input.uid`), so sending it again after a
+ * lost answer makes nothing new.
+ */
 export function useSaveTxn(accountUid: string) {
   const client = useQueryClient()
   return useMutation({
@@ -128,6 +141,12 @@ export function useSaveTxn(accountUid: string) {
       return data
     },
     onSuccess: (_, { input }) => {
+      if (input.newPayeeName) void client.invalidateQueries({ queryKey: ['payees'] })
+      refresh(client)
+    },
+    onError: (err, { input }) => {
+      if (!isUidInUse(err)) return
+      // The earlier save may have made the transaction (and its new payee): show it.
       if (input.newPayeeName) void client.invalidateQueries({ queryKey: ['payees'] })
       refresh(client)
     },

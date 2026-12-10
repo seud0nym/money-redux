@@ -14,7 +14,8 @@ import io.javalin.openapi.OpenApiResponse;
  * transaction, so a refused or failed request writes nothing. The rules, transfers and versions
  * included, are in {@link TxnStore}. {@code PUT} and {@code DELETE} take the version the editor
  * read ({@link TxnDetail#version()}) in the {@code version} query parameter, and refuse a stale
- * one.
+ * one. {@code POST} may carry the new transaction's uid, made by the client, so that a retry after
+ * a lost response writes nothing new and gets the same answer ({@link TxnInput#uid()}).
  */
 final class TransactionsHandler {
 
@@ -46,11 +47,14 @@ final class TransactionsHandler {
             status = "404",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
             status = "415",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void create(Context ctx) {
-    TxnInput in = TxnInputParser.parse(ctx);
+    TxnInput in = TxnInputParser.parse(ctx, true);
     String accountUid = ctx.pathParam("uid");
     TxnDetail out =
         ctx.appData(ServerApp.DSL)
@@ -115,7 +119,7 @@ final class TransactionsHandler {
       })
   static void update(Context ctx) {
     // The body's media type and shape are checked first, as on POST.
-    TxnInput in = TxnInputParser.parse(ctx);
+    TxnInput in = TxnInputParser.parse(ctx, false);
     long version = version(ctx);
     String uid = ctx.pathParam("uid");
     ctx.json(

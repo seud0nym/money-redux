@@ -1,5 +1,6 @@
 import { ApiError } from '../api/errors'
 import { formatAmountInput, fractionDigits, parseAmount } from '../lib/amount'
+import { newUid } from '../lib/uid'
 import type { Save, TxnDetail, TxnInput } from './useEntry'
 
 /** What a line posts to: nothing yet (uncategorised), a category, or another account (a transfer). */
@@ -26,7 +27,14 @@ export interface LineDraft {
 
 /** A transaction as typed in the entry row. One line is the simple form; more is a split. */
 export interface Draft {
+  /** The transaction edited; absent for a new one. */
   uid?: string
+  /**
+   * For a new transaction: the uid it is created with, made once per entry. Every save of the entry
+   * sends it, so a save sent again after a lost answer finds the one already made instead of making
+   * a second (the server answers with that transaction, or `UID_IN_USE` if the entry has changed since).
+   */
+  newUid?: string
   /** The version of the transaction read for editing, sent back so a stale save is refused. */
   version?: number
   postedOn: string
@@ -74,6 +82,7 @@ export function emptyLine(): LineDraft {
 
 export function emptyDraft(postedOn: string): Draft {
   return {
+    newUid: newUid(),
     postedOn,
     number: '',
     payeeText: '',
@@ -227,6 +236,7 @@ export function toSave(d: Draft, ctx: EntryContext): Save {
     uid: d.uid,
     version: d.version,
     input: {
+      uid: d.uid ? null : (d.newUid ?? null),
       postedOn: d.postedOn,
       number: d.number.trim() || null,
       payeeUid: picked ? d.payeeUid : null,
