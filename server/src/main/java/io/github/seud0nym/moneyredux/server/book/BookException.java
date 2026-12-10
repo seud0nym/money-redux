@@ -30,7 +30,9 @@ public final class BookException extends RuntimeException implements FailureWrap
     /** The base currency is not a known, current currency. */
     INVALID_BASE_CURRENCY,
     /** The book already has its {@code book} row. */
-    ALREADY_SET_UP
+    ALREADY_SET_UP,
+    /** A database error while filling a new book; nothing was kept. */
+    SETUP_FAILED
   }
 
   private final Reason reason;

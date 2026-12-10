@@ -5,6 +5,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -15,7 +16,6 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Map;
-import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -121,7 +121,12 @@ class BookSetupTest {
         .set(CATEGORY.NAME, "CANARY_PRE")
         .set(CATEGORY.ROLE, "loan_interest")
         .execute();
-    assertThrows(DataAccessException.class, () -> BookSetup.create(book.dsl(), "B", "AUD", "en"));
+    BookException e =
+        assertThrows(
+            BookException.class,
+            () -> BookSetup.create(book.dsl(), "CANARY_BOOK_NAME", "AUD", "en"));
+    assertEquals(Reason.SETUP_FAILED, e.reason());
+    assertNull(e.getMessage());
     assertNothingLoaded();
     assertEquals(1, book.dsl().fetchCount(CATEGORY));
   }
