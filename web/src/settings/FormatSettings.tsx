@@ -30,10 +30,10 @@ const FormatSettingsContext = createContext<FormatSettings>(BROWSER)
 /**
  * The one place that supplies the user's stored locale to `Intl` formatting. It reads `/api/settings`
  * into a cache that saving the settings updates, so a change reformats the page without a reload.
- * A failed read leaves the browser's locale in use.
+ * Children render once the read has settled; a failed read leaves the browser's locale in use.
  */
 export function FormatSettingsProvider({ children }: { children: ReactNode }) {
-  const { data } = useQuery({
+  const { data, isPending } = useQuery({
     queryKey: FORMAT_SETTINGS_KEY,
     retry: false,
     staleTime: Infinity,
@@ -55,6 +55,9 @@ export function FormatSettingsProvider({ children }: { children: ReactNode }) {
         : BROWSER,
     [data],
   )
+  // Nothing is shown until the read settles: a form opened before then would format its amounts with
+  // the browser's locale and parse them with the stored one once it arrived, changing their meaning.
+  if (isPending) return null
   return <FormatSettingsContext.Provider value={value}>{children}</FormatSettingsContext.Provider>
 }
 

@@ -39,7 +39,8 @@ export function useSaveSettings() {
       // never repeated, hide a later change made elsewhere.
       if (client.getQueryData(KEY)) client.setQueryData(KEY, data)
       // The whole page's formatting follows the saved settings.
-      if (client.getQueryData(FORMAT_SETTINGS_KEY)) client.setQueryData(FORMAT_SETTINGS_KEY, data)
+      // (A failed first read holds an entry without data, which a save must still fill.)
+      if (client.getQueryState(FORMAT_SETTINGS_KEY)) client.setQueryData(FORMAT_SETTINGS_KEY, data)
     },
   })
 }

@@ -47,19 +47,18 @@ describe('FormatSettingsProvider', () => {
     )
   })
 
-  it('uses the browser locale only while settings are loading, and if the read fails', async () => {
+  it('shows nothing until the settings have been read', async () => {
     get.mockReturnValue(new Promise(() => {}))
     renderProbe()
-    const browser = `${formatMoney(123456789, 'EUR', 2)} | ${formatDate('2026-03-04')} | unset`
-    expect(screen.getByTestId('out').textContent).toBe(browser)
+    expect(screen.queryByTestId('out')).toBeNull()
   })
 
   it('falls back to the browser locale on a failed read', async () => {
     get.mockResolvedValue({ error: { code: 'INTERNAL' } })
     renderProbe()
-    await waitFor(() => expect(get).toHaveBeenCalled())
+    const out = await screen.findByTestId('out')
     const browser = `${formatMoney(123456789, 'EUR', 2)} | ${formatDate('2026-03-04')} | unset`
-    expect(screen.getByTestId('out').textContent).toBe(browser)
+    expect(out.textContent).toBe(browser)
   })
 
   it('reformats without a reload when the settings change', async () => {
