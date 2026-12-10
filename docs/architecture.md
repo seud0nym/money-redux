@@ -50,6 +50,11 @@ Decided in issue #81, for v0.1.
     `X-Forwarded-For`, and the client is the rightmost address in it that is not itself a trusted proxy. A peer that
     is not trusted but sends `X-Forwarded-For`, `Forwarded` or `X-Real-IP` is refused (`PROXY_NOT_TRUSTED`): it is
     a proxy nobody configured, and every request through it would look local.
+  - The app trusts what a trusted proxy says, so a trusted proxy must **append** the address it saw the request
+    come from to `X-Forwarded-For` (nginx `$proxy_add_x_forwarded_for`; Caddy and Traefik by default), never relay
+    the client's own header unchanged or replace it with a client-supplied value. `trusted-proxies` lists only the
+    proxies' own addresses, never a range that holds clients: a client at a trusted address can name any address
+    it likes.
   - A client outside `allowed-networks` is refused (`CLIENT_NOT_ALLOWED`). The default is loopback, the private
     IPv4 ranges (10/8, 172.16/12, 192.168/16), IPv4 link-local, and IPv6 unique-local and link-local. A LAN that
     uses global IPv6 addresses lists its prefix.
