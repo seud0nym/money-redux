@@ -5,9 +5,11 @@ import io.github.seud0nym.moneyredux.server.ApiException;
 import io.github.seud0nym.moneyredux.server.BookStarter;
 import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
+import io.github.seud0nym.moneyredux.server.ImportStarter;
 import io.github.seud0nym.moneyredux.server.ServerApp;
 import io.github.seud0nym.moneyredux.server.WindowTracker;
 import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.javalin.Javalin;
@@ -17,6 +19,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -232,7 +235,12 @@ public final class Standalone {
               }
             });
     try {
-      Javalin app = ServerApp.create(config, log, windows, guard, book, extra);
+      // Closed on shutdown after the HTTP server stops, and before the book (newest first).
+      ImportService imports = ImportStarter.open(config, book, log);
+      started.onShutdown(imports);
+      Javalin app =
+          ServerApp.create(
+              config, log, windows, guard, book, Clock.systemDefaultZone(), imports, extra);
       started.app = app;
       app.start(config.host(), config.port());
     } catch (RuntimeException e) {
