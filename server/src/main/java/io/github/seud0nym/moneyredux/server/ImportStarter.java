@@ -35,10 +35,11 @@ public final class ImportStarter {
       Path given = config.dataDir().resolve(TEMP_DIR);
       Path temp = Files.createDirectories(given).toRealPath();
       Path configured = config.bookFile().toAbsolutePath();
-      Path entry = configured.normalize();
       boolean inside =
-          entry.startsWith(given.toAbsolutePath().normalize())
-              || entry.startsWith(temp)
+          // Not normalized: removing ".." before following a link can name another folder. The
+          // resolved checks below cover the folders actually reached.
+          configured.startsWith(given.toAbsolutePath())
+              || configured.startsWith(temp)
               || configured.getParent().toRealPath().startsWith(temp)
               || configured.toRealPath().startsWith(temp);
       if (inside) {

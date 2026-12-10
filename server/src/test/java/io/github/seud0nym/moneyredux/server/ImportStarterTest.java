@@ -95,6 +95,44 @@ class ImportStarterTest {
   }
 
   @Test
+  void acceptsABookOutsideTheRealTempFolderWhenDotDotFollowsALink() throws Exception {
+    Log log =
+        Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+    Path base = Files.createDirectory(tmp.resolve("base"));
+    Path sub = Files.createDirectories(tmp.resolve("mnt").resolve("sub"));
+    Path link = base.resolve("link");
+    try {
+      Files.createSymbolicLink(link, sub);
+    } catch (UnsupportedOperationException | java.io.IOException e) {
+      org.junit.jupiter.api.Assumptions.assumeTrue(false, "no symbolic links here");
+    }
+    // "base/link/../data" is "mnt/data", while its normalized form is "base/data".
+    Path data = Files.createDirectories(tmp.resolve("mnt").resolve("data"));
+    Path viaLink = link.resolve("..").resolve("data");
+    Path otherBook =
+        Files.createDirectories(base.resolve("data").resolve(ImportStarter.TEMP_DIR))
+            .resolve("book.sqlite");
+    Files.writeString(otherBook, "CANARY_BOOK_CONTENT");
+    Config c =
+        new Config(
+            Mode.SERVER,
+            "127.0.0.1",
+            0,
+            viaLink,
+            true,
+            data.resolve("logs"),
+            otherBook,
+            Duration.ofSeconds(15));
+    Book b = Book.create(tmp.resolve("other.sqlite"), log);
+    try (ImportService imports = ImportStarter.open(c, b, log)) {
+      assertEquals(data.resolve(ImportStarter.TEMP_DIR).toRealPath(), imports.tempRoot());
+      assertTrue(Files.exists(otherBook), "the other folder is left alone");
+    } finally {
+      b.close();
+    }
+  }
+
+  @Test
   void refusesABookFileThatIsALinkIntoTheTempFolder() throws Exception {
     Log log =
         Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
