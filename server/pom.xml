@@ -133,6 +133,7 @@
                   <action>
                     <execute>
                       <runOnIncremental>false</runOnIncremental>
+                      <runOnConfiguration>true</runOnConfiguration>
                     </execute>
                   </action>
                 </pluginExecution>
@@ -146,6 +147,7 @@
                   <action>
                     <execute>
                       <runOnIncremental>false</runOnIncremental>
+                      <runOnConfiguration>true</runOnConfiguration>
                     </execute>
                   </action>
                 </pluginExecution>
