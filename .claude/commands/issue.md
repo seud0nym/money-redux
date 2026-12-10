@@ -57,8 +57,10 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
    - Search first (`gh api --paginate -X GET search/issues -f q='repo:<owner>/<repo> is:issue <keywords>'`, writing the
      real owner and repo into the query: `gh` fills `{owner}/{repo}` only in the endpoint, not inside a `-f` value)
      and skip duplicates; mention the existing open issue in the report instead. If the match is closed but the
-     problem is still there (a regression), reopen it with a comment, or create a new issue that links it, so the work
-     has an open tracker.
+     problem is still there (a regression), reopen it, or create a new issue that links it, so the work
+     has an open tracker. `/next` reads the issue body, not comments: when reopening, edit the body to add the
+     regression details and set `## Blocked by` to this PR's number if the regression exists only in this PR, so
+     the issue is not offered before the PR merges.
    - Body, like the existing issues: `## What`, `## Acceptance criteria` (checkboxes), `## Blocked by` (issue numbers,
      or "none"; use the PR's number if it must merge first), `## Notes` (where in the code, and "Found while
      working #$ARGUMENTS (PR <n>)"). End with the Claude Code footer.
