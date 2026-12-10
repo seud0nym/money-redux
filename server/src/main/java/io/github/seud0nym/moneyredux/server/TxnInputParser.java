@@ -34,8 +34,8 @@ final class TxnInputParser {
 
   /**
    * The request's body as a {@link TxnInput}, with {@code clearedState} and {@code voided}
-   * defaulted. Checks shape only; references and sums are checked against the book when writing.
-   * A {@code uid} is allowed only when {@code create}, and must be a lowercase UUIDv7.
+   * defaulted. Checks shape only; references and sums are checked against the book when writing. A
+   * {@code uid} is allowed only when {@code create}, and must be a lowercase UUIDv7.
    */
   static TxnInput parse(Context ctx, boolean create) {
     RequestBody body = RequestBody.read(ctx, TXN_FIELDS);

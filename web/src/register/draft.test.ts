@@ -31,20 +31,18 @@ describe('draft uid for an idempotent create', () => {
     const d = filled()
     const save = toSave(d, ctx)
     expect(save.uid).toBeUndefined()
-    expect((save.input as { uid?: unknown }).uid).toBe(d.newUid)
+    expect(save.input.uid).toBe(d.newUid)
   })
 
   it('toSave twice from the same draft sends the same uid', () => {
     const d = filled()
-    expect((toSave(d, ctx).input as { uid?: unknown }).uid).toBe(
-      (toSave(d, ctx).input as { uid?: unknown }).uid,
-    )
+    expect(toSave(d, ctx).input.uid).toBe(toSave(d, ctx).input.uid)
   })
 
   it('toSave sends uid null when editing', () => {
     const d = { ...filled(), uid: 't-canary', version: 7 }
     const save = toSave(d, ctx)
     expect(save.uid).toBe('t-canary')
-    expect((save.input as { uid?: unknown }).uid).toBeNull()
+    expect(save.input.uid).toBeNull()
   })
 })

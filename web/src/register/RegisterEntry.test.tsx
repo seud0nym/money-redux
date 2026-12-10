@@ -1262,7 +1262,7 @@ describe('idempotent create: the entry carries a client uid', () => {
     const reads = () => sent('GET', '/api/accounts/{uid}/register').length
     const before = reads()
     await fillAndSave(user, '-5')
-    const text = (en.errors as Record<string, string>).UID_IN_USE
+    const text = en.errors.UID_IN_USE
     expect(text, 'errors.UID_IN_USE is in the catalogue').toBeTruthy()
     const form = await entryForm()
     expect(await within(form).findByText(text)).toBeInTheDocument()
