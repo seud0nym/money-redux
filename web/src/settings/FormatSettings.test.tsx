@@ -103,10 +103,10 @@ describe('FormatSettingsProvider', () => {
   it('keeps a saved locale when an older read finishes after the save', async () => {
     let finish: (v: unknown) => void = () => {}
     get.mockReturnValue(new Promise((resolve) => (finish = resolve)))
-    put.mockResolvedValue({ data: settings('en-US', 7) })
+    put.mockResolvedValue({ data: settings('de-DE', 7) })
     function Saver() {
       const save = useSaveSettings()
-      return <button onClick={() => save.mutate(settings('en-US', 7))} />
+      return <button onClick={() => save.mutate(settings('de-DE', 7))} />
     }
     const client = new QueryClient()
     render(
@@ -118,8 +118,8 @@ describe('FormatSettingsProvider', () => {
       </QueryClientProvider>,
     )
     act(() => screen.getByRole('button').click())
-    await waitFor(() => expect(screen.getByTestId('out')).toHaveTextContent('€1,234,567.89'))
-    await act(async () => finish({ data: settings('de-DE') }))
-    expect(screen.getByTestId('out')).toHaveTextContent('€1,234,567.89 | 3/4/26 | 7')
+    await waitFor(() => expect(screen.getByTestId('out')).toHaveTextContent('1.234.567,89 €'))
+    await act(async () => finish({ data: settings('en-US') }))
+    expect(screen.getByTestId('out')).toHaveTextContent('1.234.567,89 € | 04.03.26 | 7')
   })
 })
