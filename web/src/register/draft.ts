@@ -230,12 +230,12 @@ export function toSave(d: Draft, ctx: EntryContext): Save {
       postedOn: d.postedOn,
       number: d.number.trim() || null,
       payeeUid: picked ? d.payeeUid : null,
+      newPayeeName: !picked && payeeText ? payeeText : null,
       memo: d.memo.trim() || null,
       amountCents: total,
       clearedState: d.clearedState,
       voided: d.voided,
       splits,
     },
-    newPayeeName: !picked && payeeText ? payeeText : undefined,
   }
 }

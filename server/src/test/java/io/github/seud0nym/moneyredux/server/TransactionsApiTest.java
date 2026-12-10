@@ -1512,6 +1512,78 @@ class TransactionsApiTest {
     assertError(delete(missing, 123_456), 404, "NOT_FOUND", null);
   }
 
+  private long payeeCount() throws SQLException {
+    return num("select count(*) from payee");
+  }
+
+  @Test
+  void aNewPayeeNameCreatesExactlyOnePayeeWithAnAcceptedPostAndPut() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    long before = payeeCount();
+
+    JsonNode created = create(a, simple("2024-03-01", -100).put("newPayeeName", "  CANARY_NEW  "));
+    assertEquals(before + 1, payeeCount());
+    assertEquals(1, num("select count(*) from payee where name = 'CANARY_NEW'"));
+    assertEquals(
+        created.get("payeeUid").asText(), str("select uid from payee where name = 'CANARY_NEW'"));
+
+    String t = txn(a, "2024-03-02", "standard", -100);
+    split(t, 0, -100, null);
+    JsonNode updated = update(t, simple("2024-03-02", -100).put("newPayeeName", "CANARY_NEW2"));
+    assertEquals(before + 2, payeeCount());
+    assertEquals(
+        updated.get("payeeUid").asText(), str("select uid from payee where name = 'CANARY_NEW2'"));
+  }
+
+  @Test
+  void aRefusedPostOrPutWithANewPayeeNameCreatesNoPayee() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String t = txn(a, "2024-03-01", "standard", -100);
+    split(t, 0, -100, null);
+    ageAll();
+    long version = currentVersion(t);
+    long before = payeeCount();
+
+    ObjectNode unbalanced =
+        body("2024-03-01", -1_000, line(-999)).put("newPayeeName", "CANARY_NEW");
+    assertError(post(a, unbalanced), 400, "SPLITS_DO_NOT_SUM", null);
+    ObjectNode badRef =
+        body("2024-03-01", -100, line(-100, Uid.next())).put("newPayeeName", "CANARY_NEW");
+    assertError(post(a, badRef), 400, "UNKNOWN_REFERENCE", "splits[0].categoryUid");
+    assertError(put(t, unbalanced), 400, "SPLITS_DO_NOT_SUM", null);
+    assertError(
+        put(t, version + 1, simple("2024-03-01", -100).put("newPayeeName", "CANARY_NEW")),
+        409,
+        "STALE",
+        null);
+    assertEquals(before, payeeCount());
+  }
+
+  @Test
+  void aNewPayeeNameIsCheckedAndRefusedWithAPayeeUid() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String p = payee("CANARY_PAYEE");
+    long before = payeeCount();
+
+    assertError(
+        post(a, simple("2024-03-01", -100).put("payeeUid", p).put("newPayeeName", "CANARY_NEW")),
+        400,
+        "BAD_REQUEST",
+        "newPayeeName");
+    assertError(
+        post(a, simple("2024-03-01", -100).put("newPayeeName", "   ")),
+        400,
+        "BAD_REQUEST",
+        "newPayeeName");
+    assertError(
+        post(a, simple("2024-03-01", -100).put("newPayeeName", "x".repeat(201))),
+        400,
+        "BAD_REQUEST",
+        "newPayeeName");
+    assertEquals(before, payeeCount());
+    assertEquals(0, txnCount());
+  }
+
   @Test
   void aPutWithAStaleVersionIsAConflictStaleAndWritesNothing() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");

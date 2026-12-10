@@ -18,6 +18,7 @@ final class TxnInputParser {
           "postedOn",
           "number",
           "payeeUid",
+          "newPayeeName",
           "memo",
           "amountCents",
           "clearedState",
@@ -42,6 +43,14 @@ final class TxnInputParser {
     } else if (!CLEARED_STATES.contains(clearedState)) {
       throw badRequest("clearedState");
     }
+    String payeeUid = body.optionalString("payeeUid");
+    String newPayeeName = body.optionalString("newPayeeName");
+    if (newPayeeName != null) {
+      if (payeeUid != null) {
+        throw badRequest("newPayeeName");
+      }
+      newPayeeName = Lists.name(newPayeeName, "newPayeeName");
+    }
     Boolean voided = body.optionalBoolean("voided");
     List<TxnSplitInput> splits = new ArrayList<>();
     for (RequestBody s : body.objectList("splits", SPLIT_FIELDS, MAX_SPLITS)) {
@@ -57,7 +66,8 @@ final class TxnInputParser {
     return new TxnInput(
         postedOn,
         body.optionalString("number"),
-        body.optionalString("payeeUid"),
+        payeeUid,
+        newPayeeName,
         body.optionalString("memo"),
         body.requiredLong("amountCents"),
         clearedState,

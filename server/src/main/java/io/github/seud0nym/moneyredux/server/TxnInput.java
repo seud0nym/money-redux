@@ -12,6 +12,8 @@ import java.util.List;
  * @param postedOn {@code YYYY-MM-DD}
  * @param amountCents minor units of the account's currency, signed from the account's point of
  *     view; the splits must sum to it
+ * @param newPayeeName a payee to create in the same write, named by a new transaction that picks
+ *     none; refused with {@code payeeUid}, and no payee is left behind if the write is refused
  * @param clearedState {@code uncleared} (the default), {@code cleared} or {@code reconciled}
  * @param voided a void transaction is kept and shown but counts nowhere; default false
  * @param splits one or more lines, in display order
@@ -20,6 +22,7 @@ public record TxnInput(
     @OpenApiRequired String postedOn,
     @OpenApiNullable String number,
     @OpenApiNullable String payeeUid,
+    @OpenApiNullable String newPayeeName,
     @OpenApiNullable String memo,
     long amountCents,
     @OpenApiNullable String clearedState,

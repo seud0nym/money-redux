@@ -101,17 +101,6 @@ export function EntryForm({
     }
   }
 
-  /**
-   * A payee created by a save is kept, so a save retried after an error does not make another; but
-   * only while the payee field still reads the name sent, so that a correction typed meanwhile wins.
-   */
-  function payeeCreated(p: PayeeItem) {
-    const d = latest.current
-    if (d.payeeUid || d.payeeText.trim() !== (p.name ?? '')) return
-    pickedName.current = p.name ?? ''
-    setDraft((x) => ({ ...x, payeeUid: p.uid, payeeName: p.name ?? '', payeeText: p.name ?? '' }))
-  }
-
   function submit(e: FormEvent) {
     e.preventDefault()
     if (save.isPending) return
@@ -123,13 +112,10 @@ export function EntryForm({
       return
     }
     setError(undefined)
-    save.mutate(
-      { ...request, onPayeeCreated: payeeCreated },
-      {
-        onSuccess: (saved) => onSaved(saved, draft),
-        onError: setError,
-      },
-    )
+    save.mutate(request, {
+      onSuccess: (saved) => onSaved(saved, draft),
+      onError: setError,
+    })
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLFormElement>) {

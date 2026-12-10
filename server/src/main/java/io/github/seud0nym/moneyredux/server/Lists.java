@@ -54,8 +54,13 @@ final class Lists {
 
   /** A required name: trimmed, not blank, not longer than {@link #MAX_NAME_LENGTH}. */
   static String name(String raw) {
+    return name(raw, "name");
+  }
+
+  /** As {@link #name(String)}, naming {@code field} in the error. */
+  static String name(String raw, String field) {
     if (raw == null || raw.isBlank() || raw.strip().length() > MAX_NAME_LENGTH) {
-      throw badRequest("name");
+      throw badRequest(field);
     }
     return raw.strip();
   }

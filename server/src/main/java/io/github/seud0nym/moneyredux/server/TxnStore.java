@@ -227,7 +227,7 @@ final class TxnStore {
     if (account == null) {
       throw notFound();
     }
-    Long payeeId = payeeId(in.payeeUid());
+    Long payeeId = payeeId(in);
     List<Line> lines = resolve(in, account, STANDARD, Map.of());
 
     TxnRecord t = dsl.newRecord(TXN);
@@ -261,7 +261,7 @@ final class TxnStore {
             .from(ACCOUNT)
             .where(ACCOUNT.ID.eq(t.getAccountId()))
             .fetchSingle(r -> new Acct(r.value1(), r.value2()));
-    Long payeeId = payeeId(in.payeeUid());
+    Long payeeId = payeeId(in);
     Map<String, TxnSplitRecord> oldByUid = new HashMap<>();
     old.forEach(s -> oldByUid.put(s.getUid(), s));
     List<Line> lines = resolve(in, account, t.getKind(), oldByUid);
@@ -663,7 +663,21 @@ final class TxnStore {
                 .fetchOne(r -> new Acct(r.value1(), r.value2())));
   }
 
-  private Long payeeId(String uid) {
+  /**
+   * The payee the request names: found by uid, or created now from {@code newPayeeName}. Every
+   * write runs in one database transaction, so a refusal after this leaves no payee behind.
+   */
+  private Long payeeId(TxnInput in) {
+    if (in.newPayeeName() != null) {
+      return dsl.insertInto(PAYEE)
+          .set(PAYEE.UID, Uid.next())
+          .set(PAYEE.NAME, in.newPayeeName())
+          .set(PAYEE.IS_HIDDEN, 0L)
+          .returning(PAYEE.ID)
+          .fetchSingle()
+          .getId();
+    }
+    String uid = in.payeeUid();
     if (uid == null) {
       return null;
     }
