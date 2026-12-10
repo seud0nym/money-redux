@@ -99,6 +99,18 @@ Decided in issue #81, for v0.1.
 - **The default bind stays `0.0.0.0:8080`**, which a container needs: the network rules, not the bind, decide who is
   served. The server logs the warning `server.no_login` at every start.
 
+## Book files
+
+Decided in issue #164.
+
+- **Created owner-only.** A new book file is made `rw-------` (it is built under a temporary name that the final
+  name is hard-linked to, so both are the same file), and a folder made for it is `rwx------`, from the moment each
+  exists. SQLite gives the WAL and SHM sidecars the main file's permissions. Where there are no POSIX permissions
+  (Windows) the inherited ACL of the data folder applies.
+- **A shared location is logged, not refused.** The book may be deliberately placed in a shared folder (#79), so
+  startup is not stopped and an existing folder or file is never changed. If group or others can write to the
+  book's folder, or read the book file, the app logs the typed event `book.location_shared` (warn), without a path.
+
 ## Data folder
 
 Decided in issue #77; the standalone rule is from issue #64.

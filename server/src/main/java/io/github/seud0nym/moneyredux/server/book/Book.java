@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server.book;
 
+import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
@@ -136,7 +137,8 @@ public final class Book implements AutoCloseable {
     // A fresh name per create, so no other create (or a user's file) can be using it.
     Path temp = file.resolveSibling(TEMP_PREFIX + UUID.randomUUID() + TEMP_SUFFIX);
     try {
-      Files.createFile(temp);
+      // Owner-only from the first byte; the hard link below is the same file, so it keeps this.
+      OwnerOnly.createFile(temp);
     } catch (IOException | RuntimeException e) {
       throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
     }
@@ -201,7 +203,7 @@ public final class Book implements AutoCloseable {
    * @throws FileAlreadyExistsException if a file is already at the path; it is left untouched
    */
   static void publishByClaim(Path temp, Path file) throws IOException {
-    Files.createFile(file);
+    OwnerOnly.createFile(file);
     try {
       Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     } catch (IOException | RuntimeException e) {
