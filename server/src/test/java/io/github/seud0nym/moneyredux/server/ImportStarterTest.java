@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
@@ -25,6 +26,34 @@ import org.junit.jupiter.api.io.TempDir;
 class ImportStarterTest {
 
   @TempDir Path tmp;
+
+  @Test
+  void refusesABookFileInsideTheTempFolderBeforeAnythingIsDeleted() throws Exception {
+    Log log =
+        Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+    Path data = Files.createDirectory(tmp.resolve("data"));
+    Path inside = Path.of(ImportStarter.TEMP_DIR, "book.sqlite");
+    Config c =
+        new Config(
+            Mode.SERVER,
+            "127.0.0.1",
+            0,
+            data,
+            true,
+            data.resolve("logs"),
+            data.resolve(inside),
+            Duration.ofSeconds(15));
+    Path book =
+        Files.createDirectories(data.resolve(ImportStarter.TEMP_DIR)).resolve("book.sqlite");
+    Files.writeString(book, "CANARY_BOOK_CONTENT");
+    Book b = Book.create(tmp.resolve("other.sqlite"), log);
+    try {
+      assertThrows(IllegalStateException.class, () -> ImportStarter.open(c, b, log));
+      assertTrue(Files.exists(book), "the book file is left alone");
+    } finally {
+      b.close();
+    }
+  }
 
   @Test
   void serverModeRegistersTheImportRoutesAndKeepsItsFolderUnderTheDataFolder() throws Exception {
