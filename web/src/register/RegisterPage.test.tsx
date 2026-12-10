@@ -626,6 +626,53 @@ describe('register states', () => {
     expect(await screen.findByText('The register could not be loaded.')).toBeInTheDocument()
   })
 
+  it('shows a failed refetch with the rows still loaded, and Retry recovers', async () => {
+    let fail = false
+    mockApi(() => (fail ? undefined : page(rows(1, 30))))
+    const client = testClient()
+    renderPage(client)
+    await screen.findByText('Canary Payee 030')
+    expect(screen.queryByText('The register could not be loaded.')).not.toBeInTheDocument()
+
+    fail = true
+    await client.refetchQueries({ queryKey: ['register'] })
+    expect(await screen.findByText('The register could not be loaded.')).toBeInTheDocument()
+    expect(screen.getByText('Canary Payee 030')).toBeInTheDocument()
+
+    fail = false
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() =>
+      expect(screen.queryByText('The register could not be loaded.')).not.toBeInTheDocument(),
+    )
+    expect(screen.getByText('Canary Payee 030')).toBeInTheDocument()
+  })
+
+  it('rereads the loaded pages when a refetch fails after a page read failed', async () => {
+    let fail = false
+    let failPrev = true
+    mockApi((q) => {
+      if (q.cursor === 'P') return failPrev ? undefined : page(rows(1, 30))
+      return fail ? undefined : page(rows(31, 60), { prevCursor: 'P' })
+    })
+    const client = testClient()
+    renderPage(client)
+    const grid = await findGrid()
+    await screen.findByText('Canary Payee 060')
+    scrollTo(grid, 0)
+    await screen.findByRole('button', { name: 'Try again' })
+
+    fail = true
+    await client.refetchQueries({ queryKey: ['register'] })
+    await screen.findByText('The register could not be loaded.')
+    const firstReads = () => registerQueries().filter((q) => !q.cursor).length
+    const before = firstReads()
+
+    fail = false
+    failPrev = false
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(firstReads()).toBe(before + 1))
+  })
+
   it('says so when the account has no transactions', async () => {
     mockApi(() => page([]))
     renderPage()

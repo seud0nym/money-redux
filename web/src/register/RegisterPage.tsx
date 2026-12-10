@@ -161,7 +161,11 @@ function AccountRegister({ uid }: { uid: string }) {
   /** Clears the failures, so the grid reads on at the edge it is near; or reads afresh. */
   function retry() {
     setFailed({ key: '', previous: false, next: false })
-    if (!pages) void register.refetch()
+    // A failed refetch leaves the old pages in place with the query in error: read them again.
+    // A failed page read is retried by the grid itself, without rereading the loaded pages. The
+    // query's own error says which kind failed last; the flags may be left from an earlier read.
+    const pageReadFailed = register.isFetchPreviousPageError || register.isFetchNextPageError
+    if (!pages || (register.isError && !pageReadFailed)) void register.refetch()
   }
 
   function setEnd(end: keyof Range, value: string) {
@@ -215,7 +219,7 @@ function AccountRegister({ uid }: { uid: string }) {
           <Loader size="sm" aria-label={t('register.loadingMore')} />
         )}
       </Group>
-      {((!pages && register.isError) || failedPrevious || failedNext) && (
+      {(register.isError || failedPrevious || failedNext) && (
         <Alert color="red">
           <Group justify="space-between">
             <Text size="sm">{t('register.failed')}</Text>
