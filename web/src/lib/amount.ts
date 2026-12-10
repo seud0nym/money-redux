@@ -1,9 +1,3 @@
-/** The currency's minor-unit digits, as `Intl` knows them (USD 2, JPY 0, BHD 3). */
-export function fractionDigits(currency: string, locale?: string): number {
-  const format = new Intl.NumberFormat(locale, { style: 'currency', currency })
-  return format.resolvedOptions().maximumFractionDigits ?? 2
-}
-
 /** The locale's decimal and group separators. */
 function separators(locale?: string): { decimal: string; group: string } {
   const parts = new Intl.NumberFormat(locale, { useGrouping: true }).formatToParts(12345.6)

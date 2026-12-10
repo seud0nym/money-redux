@@ -6,6 +6,7 @@ import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
+import { seedCurrencies } from '../test/currencies'
 import { createI18n } from '../i18n'
 import { InvestmentsPage } from './InvestmentsPage'
 
@@ -73,6 +74,7 @@ vi.mock('../api/client', () => ({
 
 function renderPage() {
   const client = createQueryClient()
+  seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
     <MantineProvider>
@@ -211,6 +213,32 @@ describe('investments page', () => {
     const uids = post.mock.calls.map((c) => c[1].body.uid)
     expect(uids[1]).toBe(uids[0])
     expect(uids[2]).not.toBe(uids[0])
+  })
+
+  // Issue 210: Intl reports 0 digits for AFN; the book (ISO 4217) has 2, the scale of valueCents.
+  it("shows and records an AFN valuation at the book's minor units, not Intl's", async () => {
+    get.mockResolvedValue({
+      data: {
+        accounts: [account({ ...valueOnly, uid: 'a-4', name: 'Canary Afghani', currency: 'AFN' })],
+      },
+      error: undefined,
+    })
+    post.mockResolvedValue({ data: { txnUid: 't-1' }, error: undefined })
+    renderPage()
+    const section = await screen.findByRole('region', { name: 'Canary Afghani' })
+    expect(within(section).getByTestId('account-value')).toHaveTextContent(/2,000\.00/)
+    await userEvent.type(within(section).getByLabelText('Value (AFN)'), '12.50')
+    await userEvent.click(within(section).getByRole('button', { name: 'Record valuation' }))
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/api/accounts/{uid}/valuations', {
+        params: { path: { uid: 'a-4' } },
+        body: {
+          uid: expect.stringMatching(/^[0-9a-f-]{36}$/),
+          postedOn: expect.any(String),
+          valueCents: 1250,
+        },
+      }),
+    )
   })
 
   it('shows the server’s error code as text, never its message', async () => {

@@ -6,6 +6,7 @@ import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
+import { seedCurrencies } from '../test/currencies'
 import { createI18n } from '../i18n'
 import { BillsPage } from './BillsPage'
 import { forecastOption } from './ForecastChart'
@@ -82,6 +83,7 @@ vi.mock('./ForecastChart', async (orig) => ({
 
 function renderPage() {
   const client = createQueryClient()
+  seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
     <MantineProvider env="test">
@@ -216,7 +218,7 @@ describe('low points', () => {
 })
 
 describe('forecast chart options', () => {
-  const option = forecastOption(forecast, 'Balance', 'Low point', 'en-US', false)
+  const option = forecastOption(forecast, 'Balance', 'Low point', 2, 'en-US', false)
 
   it('plots the balance by day and marks the low point', () => {
     const series = option.series[0]

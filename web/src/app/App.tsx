@@ -8,6 +8,7 @@ import { AccountsPage } from '../accounts/AccountsPage'
 import { InvestmentsPage } from '../investments/InvestmentsPage'
 import { ImportPage } from '../importer/ImportPage'
 import { RegisterPage } from '../register/RegisterPage'
+import { SettingsPage } from '../settings/SettingsPage'
 import { AboutPage, NotFoundPage } from './pages'
 
 // The forecast chart brings in ECharts, so the bills page loads when it is first opened.
@@ -51,6 +52,7 @@ export function App() {
           />
           <Route path="investments" element={<InvestmentsPage />} />
           <Route path="import" element={<ImportPage />} />
+          <Route path="settings" element={<SettingsPage />} />
           <Route path="about" element={<AboutPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>

@@ -6,6 +6,7 @@ import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
+import { TEST_CURRENCIES, seedCurrencies } from '../test/currencies'
 import { createI18n } from '../i18n'
 import { dayBefore } from '../lib/date'
 import { RegisterPage } from './RegisterPage'
@@ -102,6 +103,7 @@ function registerQueries(): Query[] {
 
 function testClient() {
   const client = createQueryClient()
+  seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
   return client
 }
@@ -198,6 +200,30 @@ afterAll(() => {
 
 beforeEach(() => {
   get.mockReset()
+})
+
+// Issue 210: the register needs the book's minor units before it can show or take an amount.
+describe('register currencies', () => {
+  it('hides the grid while the currencies fail, and Try again reads them afresh', async () => {
+    mockApi(() => page(rows(1, 3)))
+    const answer = get.getMockImplementation()!
+    let fail = true
+    get.mockImplementation(async (path: string, init: unknown) => {
+      if (path === '/api/currencies') {
+        return fail ? { data: undefined, error: {} } : { data: TEST_CURRENCIES, error: undefined }
+      }
+      return answer(path, init)
+    })
+    const client = createQueryClient()
+    client.setDefaultOptions({ queries: { retry: false } })
+    renderPage(client)
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    expect(screen.queryByRole('grid', { name: 'Register' })).not.toBeInTheDocument()
+    fail = false
+    await userEvent.click(retry)
+    expect(await findGrid()).toBeInTheDocument()
+    expect(get.mock.calls.filter((c) => c[0] === '/api/currencies')).toHaveLength(2)
+  })
 })
 
 describe('register columns', () => {
