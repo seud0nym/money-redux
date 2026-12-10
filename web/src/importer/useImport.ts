@@ -60,7 +60,12 @@ export function useStartImport() {
       if (!response.ok) throw apiError(body)
       return body as ImportStatus
     },
-    onSuccess: (status) => {
+    // The status carries no run id, so note how many times the page's import data has been written.
+    onMutate: () => ({ updates: client.getQueryState(KEY)?.dataUpdateCount ?? 0 }),
+    onSuccess: (status, _request, context) => {
+      // Anything written since the upload started (a WebSocket message or a refetch) is newer than
+      // this response, which may be a run that has already finished: keep it.
+      if ((client.getQueryState(KEY)?.dataUpdateCount ?? 0) !== context?.updates) return
       client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
     },
   })
