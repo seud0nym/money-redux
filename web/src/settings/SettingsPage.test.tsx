@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { vi } from 'vitest'
@@ -20,9 +20,13 @@ vi.mock('../api/client', () => ({
   },
 }))
 
-function renderPage() {
+function newClient() {
   const client = createQueryClient()
   client.setDefaultOptions({ queries: { retry: false } })
+  return client
+}
+
+function renderPage(client = newClient()) {
   return render(
     <MantineProvider>
       <I18nextProvider i18n={createI18n('en')}>
@@ -101,11 +105,15 @@ describe('SettingsPage', () => {
   })
 
   it('reads the settings afresh when the page is opened again', async () => {
-    const view = renderPage()
+    // One client across both visits, as in the app, so a cached read could be reused.
+    const client = newClient()
+    const view = renderPage(client)
     expect(await screen.findByLabelText('Locale')).toHaveValue('en-US')
     view.unmount()
+    // The read is dropped once the page is closed (a timer, so wait for it).
+    await waitFor(() => expect(client.getQueryCache().getAll()).toHaveLength(0))
     get.mockResolvedValue({ data: { ...current, locale: 'en-AU' } })
-    renderPage()
+    renderPage(client)
     expect(await screen.findByLabelText('Locale')).toHaveValue('en-AU')
     expect(get).toHaveBeenCalledTimes(2)
   })
