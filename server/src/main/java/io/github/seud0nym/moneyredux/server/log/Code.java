@@ -27,6 +27,9 @@ public enum Code implements LogCode {
   BOOK_MIGRATED("book.migrated", Level.INFO, EnumSet.of(MIGRATIONS)),
   BOOK_CLOSED("book.closed", Level.INFO, EnumSet.noneOf(Field.class)),
   BOOK_FAILED("book.failed", Level.ERROR, EnumSet.of(BOOK_REASON, EXCEPTION)),
+  /** A temporary file from creating a book could not be deleted. */
+  BOOK_CLEANUP_FAILED(
+      "book.cleanup_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
   IMPORT_STARTED("import.started", Level.INFO, EnumSet.noneOf(Field.class)),
   IMPORT_COUNTED("import.counted", Level.INFO, EnumSet.of(IMPORT_COUNT, COUNT)),
   IMPORT_CHECK_FAILED(

@@ -7,11 +7,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.probe.V1__Probe;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -139,14 +147,142 @@ class BookTest {
 
   @Test
   @SuppressWarnings("try") // the retried Book is opened only to prove it can be created
-  void aMigrationFailureAfterTheClaimRemovesTheFileAndAllowsARetry() {
+  void aMigrationFailureAfterTheClaimRemovesTheFileAndAllowsARetry() throws Exception {
     BookException e =
         assertThrows(BookException.class, () -> Book.create(file, log, "classpath:db-broken"));
     assertEquals(BookException.Reason.MIGRATION_FAILED, e.reason());
-    assertFalse(Files.exists(file), "the claimed file is removed");
-    assertFalse(Files.exists(file.resolveSibling(file.getFileName() + "-wal")));
+    assertFalse(Files.exists(file), "nothing is left at the path");
+    assertTrue(folder().isEmpty(), "the unfinished book and its sidecars are removed");
     try (Book _ = Book.create(file, log)) {
       assertTrue(Files.isRegularFile(file), "a retry succeeds");
+    }
+  }
+
+  // ---- an interrupted create (issue 165) ----
+
+  /** Test migrations whose {@link V1__Probe} lets a test act in the middle of a create. */
+  static final String PROBE_MIGRATIONS =
+      "classpath:io/github/seud0nym/moneyredux/server/book/probe";
+
+  private List<String> folder() throws Exception {
+    try (Stream<Path> files = Files.list(file.getParent())) {
+      return files.map(p -> p.getFileName().toString()).sorted().toList();
+    }
+  }
+
+  /** Only the book and its own sidecars: nothing from the create is left beside it. */
+  private void assertOnlyTheBookIsInTheFolder() throws Exception {
+    for (String name : folder()) {
+      assertTrue(name.startsWith(CANARY_FILE), "a leftover beside the book");
+    }
+  }
+
+  @Test
+  @SuppressWarnings("try") // the Book is opened only to prove it was created
+  void theBookAppearsAtItsPathOnlyOnceMigrated() throws Exception {
+    AtomicBoolean seenDuring = new AtomicBoolean();
+    AtomicBoolean somethingElseDuring = new AtomicBoolean();
+    V1__Probe.during =
+        () -> {
+          seenDuring.set(Files.exists(file, LinkOption.NOFOLLOW_LINKS));
+          try {
+            somethingElseDuring.set(!folder().isEmpty());
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+        };
+    try (Book _ = Book.create(file, log, PROBE_MIGRATIONS)) {
+      assertFalse(seenDuring.get(), "nothing is at the book's path while it is migrated");
+      assertTrue(somethingElseDuring.get(), "the book is built under another name");
+      assertTrue(Files.isRegularFile(file));
+    } finally {
+      V1__Probe.during = () -> {};
+    }
+    try (Book book = Book.open(file, log)) {
+      assertEquals(1, count(book, "select count(*) from probe"), "the migrated content moved too");
+    }
+    assertOnlyTheBookIsInTheFolder();
+  }
+
+  @Test
+  void aFileThatAppearsDuringTheCreateIsNeverReplaced() throws Exception {
+    V1__Probe.during =
+        () -> {
+          try {
+            Files.writeString(file, "x");
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+        };
+    try {
+      BookException e =
+          assertThrows(BookException.class, () -> Book.create(file, log, PROBE_MIGRATIONS));
+      assertEquals(BookException.Reason.ALREADY_EXISTS, e.reason());
+    } finally {
+      V1__Probe.during = () -> {};
+    }
+    assertEquals("x", Files.readString(file), "the other file is untouched");
+    assertEquals(List.of(CANARY_FILE), folder(), "the unfinished book is removed");
+  }
+
+  @Test
+  @SuppressWarnings("try") // the Book is opened only to prove it can be created
+  void aCreateKilledMidMigrationDoesNotBlockTheNextStart() throws Exception {
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    ProcessBuilder pb =
+        new ProcessBuilder(
+                java.toString(),
+                "--enable-native-access=ALL-UNNAMED",
+                CreateCrashChild.class.getName(),
+                file.toString())
+            .redirectErrorStream(true);
+    // In the environment, not on the command line, which is short on Windows.
+    pb.environment().put("CLASSPATH", System.getProperty("java.class.path"));
+    Process child = pb.start();
+    StringBuilder childOutput = new StringBuilder();
+    try {
+      CompletableFuture<Boolean> ready =
+          CompletableFuture.supplyAsync(
+              () -> {
+                try (BufferedReader r = child.inputReader(StandardCharsets.UTF_8)) {
+                  String line;
+                  while ((line = r.readLine()) != null) {
+                    synchronized (childOutput) {
+                      childOutput.append(line).append('\n');
+                    }
+                    if (line.equals(CreateCrashChild.READY)) {
+                      return true;
+                    }
+                  }
+                  return false;
+                } catch (Exception e) {
+                  return false;
+                }
+              });
+      assertTrue(
+          ready.get(90, TimeUnit.SECONDS),
+          () -> "the child never reached the migration:\n" + childOutput);
+    } finally {
+      // Killed, not stopped: no shutdown hook, finally block or cleanup runs in the child.
+      child.destroyForcibly();
+      assertTrue(child.waitFor(30, TimeUnit.SECONDS), "the child was killed");
+    }
+    assertFalse(folder().isEmpty(), "the killed create left its unfinished book behind");
+    assertFalse(Files.exists(file, LinkOption.NOFOLLOW_LINKS), "but not at the book's path");
+
+    // So the next start (BookStarter: open when the file exists, else create) creates the book.
+    assertEquals(
+        BookException.Reason.NOT_FOUND,
+        assertThrows(BookException.class, () -> Book.open(file, log)).reason());
+    try (Book book = Book.create(file, log)) {
+      assertTrue(count(book, "select count(*) from flyway_schema_history where success = 1") >= 1);
+    }
+    try (Book _ = Book.open(file, log)) {
+      assertTrue(Files.isRegularFile(file));
+    }
+    synchronized (childOutput) {
+      assertFalse(childOutput.toString().contains(CANARY_DIR), "no path in the child's output");
+      assertFalse(childOutput.toString().contains(CANARY_FILE));
     }
   }
 

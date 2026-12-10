@@ -5,12 +5,15 @@ import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
@@ -31,6 +34,14 @@ import org.jooq.tools.jdbc.SingleConnectionDataSource;
 public final class Book implements AutoCloseable {
 
   static final String MIGRATIONS = "classpath:db/migration";
+
+  /**
+   * The temporary name a new book is built under: hidden on Linux and macOS, and not derived from
+   * the book's name, which can hold a person's name.
+   */
+  static final String TEMP_PREFIX = ".money-redux-new-book-";
+
+  static final String TEMP_SUFFIX = ".tmp";
 
   private final DataSource dataSource;
   private final DSLContext dsl;
@@ -80,6 +91,11 @@ public final class Book implements AutoCloseable {
   /**
    * Creates a new book. The file must not exist.
    *
+   * <p>The book is built and migrated under a new temporary name in the same folder, then linked
+   * into place, so the path only ever holds a complete book: a process that dies mid-create leaves
+   * at most an unfinished book under a temporary name, which does not block the next start (issue
+   * 165). It holds only the schema, never the user's data, which is written after the create.
+   *
    * @throws BookException {@code ALREADY_EXISTS}, {@code OPEN_FAILED} or {@code MIGRATION_FAILED}
    */
   public static Book create(Path file, Log log) {
@@ -89,24 +105,66 @@ public final class Book implements AutoCloseable {
   /** For tests: create with migrations from another classpath location. */
   static Book create(Path file, Log log, String migrations) {
     requireUsable(file, log);
+    // An early answer only: the link below is what refuses an existing file, atomically.
+    if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+      throw fail(log, new BookException(BookException.Reason.ALREADY_EXISTS, null));
+    }
+    // A fresh name per create, so no other create (or a user's file) can be using it.
+    Path temp = file.resolveSibling(TEMP_PREFIX + UUID.randomUUID() + TEMP_SUFFIX);
     try {
-      // Atomic: only one caller can claim the path.
-      Files.createFile(file);
-    } catch (FileAlreadyExistsException e) {
-      throw fail(log, new BookException(BookException.Reason.ALREADY_EXISTS, e));
+      Files.createFile(temp);
     } catch (IOException | RuntimeException e) {
       throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
     }
     try {
-      Book book = connect(file, true, log);
-      book.migrate(migrations);
-      log.event(Code.BOOK_CREATED).emit();
-      return book;
+      Book building = connect(temp, true, log);
+      building.migrate(migrations);
+      // Everything into the main file, so the file alone is the whole book once linked.
+      building.checkpoint();
     } catch (BookException e) {
-      // The file is ours alone (we just claimed it), so a half-made book is removed, not left to
-      // confuse a retry.
-      removeQuietly(file);
+      // The temporary file is ours alone, so a half-made book is removed, not left to clutter.
+      remove(temp, log);
       throw e;
+    }
+    publish(temp, file, log);
+    Book book = connect(file, false, log);
+    log.event(Code.BOOK_CREATED).emit();
+    return book;
+  }
+
+  /**
+   * Puts the finished book at its path without ever replacing a file there, then drops the
+   * temporary name. Its connections are all closed and its write-ahead log is checkpointed, so its
+   * sidecar files hold nothing the main file lacks.
+   */
+  private static void publish(Path temp, Path file, Log log) {
+    removeSidecars(temp, log);
+    try {
+      link(temp, file);
+    } catch (FileAlreadyExistsException e) {
+      remove(temp, log);
+      throw fail(log, new BookException(BookException.Reason.ALREADY_EXISTS, e));
+    } catch (IOException | RuntimeException e) {
+      remove(temp, log);
+      throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
+    }
+    // The book is in place; the temporary name, if still there, is only a second link to it.
+    deleteLogged(temp, log);
+  }
+
+  /**
+   * A hard link is atomic and refuses an existing file, so only one create can claim the path. A
+   * file system without hard links (FAT, exFAT) gets a plain move, which refuses an existing file
+   * too, but on Linux and macOS checks before it renames, so two creates racing for one path at
+   * that instant could both pass.
+   */
+  private static void link(Path temp, Path file) throws IOException {
+    try {
+      Files.createLink(file, temp);
+    } catch (FileAlreadyExistsException e) {
+      throw e;
+    } catch (UnsupportedOperationException | FileSystemException e) {
+      Files.move(temp, file);
     }
   }
 
@@ -237,14 +295,24 @@ public final class Book implements AutoCloseable {
     }
   }
 
-  private static void removeQuietly(Path file) {
-    // Sidecars first, the main file last, so the path stays claimed until cleanup is done.
-    for (String suffix : new String[] {"-wal", "-shm", "-journal", ""}) {
-      try {
-        Files.deleteIfExists(file.resolveSibling(file.getFileName() + suffix));
-      } catch (IOException | RuntimeException e) {
-        // Best effort: the original failure is what the caller needs to see.
-      }
+  /** Removes an unfinished book: sidecars first, the main file last. */
+  private static void remove(Path file, Log log) {
+    removeSidecars(file, log);
+    deleteLogged(file, log);
+  }
+
+  private static void removeSidecars(Path file, Log log) {
+    for (String suffix : new String[] {"-wal", "-shm", "-journal"}) {
+      deleteLogged(file.resolveSibling(file.getFileName() + suffix), log);
+    }
+  }
+
+  /** A failure is logged, not thrown: the caller's own result or failure is what it reports. */
+  private static void deleteLogged(Path file, Log log) {
+    try {
+      Files.deleteIfExists(file);
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
     }
   }
 
