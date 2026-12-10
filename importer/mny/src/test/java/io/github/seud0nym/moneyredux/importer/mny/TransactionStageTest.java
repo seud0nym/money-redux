@@ -293,33 +293,53 @@ class TransactionStageTest {
     }
   }
 
-  @Test
-  void splitMismatchGetsARemainderLineAndIsDiagnosed() throws Exception {
-    Path o = Files.createDirectories(tmp.resolve("mismatch"));
+  /** Extracts into {@code o}, alters a copy of the raw archive with {@code sql} and stages it. */
+  static TestRun.Result stageAltered(Path o, String[] sql) throws Exception {
     assertEquals(Main.EXIT_PASS, extract(o, o.resolve("private")).exit());
-    Path raw = o.resolve("raw-mismatch.sqlite");
+    Path raw = o.resolve("raw-altered.sqlite");
     Files.copy(o.resolve("raw.sqlite"), raw);
     try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + raw);
         Statement st = c.createStatement()) {
-      for (String q : SPLIT_MISMATCH_SQL) {
+      for (String q : sql) {
         st.execute(q);
       }
     }
-    Path logs = o.resolve("logs-mismatch");
-    TestRun.Result r =
-        TestRun.run(
-            Map.of(),
-            Faults.NONE,
-            logs,
-            "stage",
-            "--raw",
-            raw.toString(),
-            "--out",
-            o.toString(),
-            "--logs",
-            logs.toString(),
-            "--private",
-            o.resolve("private").toString());
+    Path logs = o.resolve("logs-altered");
+    return TestRun.run(
+        Map.of(),
+        Faults.NONE,
+        logs,
+        "stage",
+        "--raw",
+        raw.toString(),
+        "--out",
+        o.toString(),
+        "--logs",
+        logs.toString(),
+        "--private",
+        o.resolve("private").toString());
+  }
+
+  static List<List<Object>> splitsOf(Path o, long txnId) throws Exception {
+    try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + o.resolve("staging.sqlite"));
+        Statement st = c.createStatement();
+        ResultSet rs =
+            st.executeQuery(
+                "SELECT split_no, category_id, amount_cents FROM txn_split WHERE txn_id = "
+                    + txnId
+                    + " ORDER BY split_no")) {
+      List<List<Object>> got = new ArrayList<>();
+      while (rs.next()) {
+        got.add(java.util.Arrays.asList(rs.getLong(1), rs.getObject(2), rs.getLong(3)));
+      }
+      return got;
+    }
+  }
+
+  @Test
+  void splitMismatchGetsARemainderLineAndIsDiagnosed() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("mismatch"));
+    TestRun.Result r = stageAltered(o, SPLIT_MISMATCH_SQL);
     assertEquals(Main.EXIT_PASS, r.exit(), r.console());
     assertTrue(
         r.console()
@@ -331,26 +351,82 @@ class TransactionStageTest {
         r.console().contains("entity=TXN adjustment=SPLIT_REMAINDER_ADDED count=1"), r.console());
     assertTrue(
         r.console().contains("event=stage.check check=v_chk_split_totals rows=0"), r.console());
+    assertEquals(
+        List.of(
+            java.util.Arrays.asList(0L, 3, -3000L),
+            java.util.Arrays.asList(1L, 3, -2000L),
+            java.util.Arrays.asList(2L, null, 2000L)),
+        splitsOf(o, 4001));
+    String report = Files.readString(o.resolve("private").resolve("report.txt"));
+    assertTrue(report.contains("SPLIT TRANSACTIONS WHOSE LINES DID NOT ADD UP (1"), report);
+    assertTrue(report.contains("remainder          20.00"), report);
+  }
+
+  /**
+   * Two loan payments whose split lines Money itself shows not adding up to the transaction, as
+   * found on a real file (issue 228). 4101: a payment in the loan account whose total is the
+   * principal repaid and whose lines are the payment less interest less two taxes, 0.47 more than
+   * the total. 4111: a final payment (regular payment, interest, final payment) whose lines are
+   * 3.12 more than the total. No line is void, a transfer or excluded.
+   */
+  static final String[] LOAN_PAYMENT_MISMATCH_SQL = {
+    "INSERT INTO TRN (htrn, hacct, amt, dt, grftt, cs, hcat, lHpay, lHcls1, lHcls2, mMemo) VALUES"
+        + " (4101, 6, '100.0000', '1987-09-13T00:00:00', 0, 1, -1, -1, -1, -1, NULL),"
+        + " (4102, 6, '150.0000', '1987-09-13T00:00:00', 64, 1, 3, -1, -1, -1, NULL),"
+        + " (4103, 6, '-40.0000', '1987-09-13T00:00:00', 64, 1, 6, -1, -1, -1, NULL),"
+        + " (4104, 6, '-5.0000', '1987-09-13T00:00:00', 64, 1, 6, -1, -1, -1, NULL),"
+        + " (4105, 6, '-4.5300', '1987-09-13T00:00:00', 64, 1, 6, -1, -1, -1, NULL),"
+        + " (4111, 1, '-500.0000', '1987-09-14T00:00:00', 0, 1, -1, -1, -1, -1, NULL),"
+        + " (4112, 1, '-300.0000', '1987-09-14T00:00:00', 64, 1, 3, -1, -1, -1, NULL),"
+        + " (4113, 1, '-20.0000', '1987-09-14T00:00:00', 64, 1, 6, -1, -1, -1, NULL),"
+        + " (4114, 1, '-183.1200', '1987-09-14T00:00:00', 64, 1, 3, -1, -1, -1, NULL)",
+    "INSERT INTO TRN_SPLIT (htrn, htrnParent, iSplit) VALUES (4102, 4101, 0), (4103, 4101, 1),"
+        + " (4104, 4101, 2), (4105, 4101, 3), (4112, 4111, 0), (4113, 4111, 1), (4114, 4111, 2)",
+  };
+
+  @Test
+  void loanPaymentWhoseLinesMoneyShowsNotAddingUpKeepsItsTotal() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("loan-mismatch"));
+    TestRun.Result r = stageAltered(o, LOAN_PAYMENT_MISMATCH_SQL);
+    assertEquals(Main.EXIT_PASS, r.exit(), r.console());
+    for (String e :
+        List.of(
+            "event=stage.split_mismatch id=4101 count=4 void_count=0 diff_sign=POSITIVE"
+                + " diff_digits=2 match_without_void=false",
+            "event=stage.split_mismatch id=4111 count=3 void_count=0 diff_sign=NEGATIVE"
+                + " diff_digits=3 match_without_void=false",
+            "entity=TXN adjustment=SPLIT_REMAINDER_ADDED count=2",
+            "event=stage.check check=v_chk_split_totals rows=0")) {
+      assertTrue(r.console().contains(e), "missing: " + e + "\n" + r.console());
+    }
+    // The total (and so the balance) stays Money's; the gap is one uncategorised line.
+    assertEquals(
+        List.of(
+            java.util.Arrays.asList(0L, 3, 15000L),
+            java.util.Arrays.asList(1L, 6, -4000L),
+            java.util.Arrays.asList(2L, 6, -500L),
+            java.util.Arrays.asList(3L, 6, -453L),
+            java.util.Arrays.asList(4L, null, -47L)),
+        splitsOf(o, 4101));
+    assertEquals(
+        List.of(
+            java.util.Arrays.asList(0L, 3, -30000L),
+            java.util.Arrays.asList(1L, 6, -2000L),
+            java.util.Arrays.asList(2L, 3, -18312L),
+            java.util.Arrays.asList(3L, null, 312L)),
+        splitsOf(o, 4111));
     try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + o.resolve("staging.sqlite"));
         Statement st = c.createStatement();
         ResultSet rs =
             st.executeQuery(
-                "SELECT split_no, category_id, amount_cents FROM txn_split"
-                    + " WHERE txn_id = 4001 ORDER BY split_no")) {
-      List<List<Object>> got = new ArrayList<>();
-      while (rs.next()) {
-        got.add(java.util.Arrays.asList(rs.getLong(1), rs.getObject(2), rs.getLong(3)));
-      }
-      assertEquals(
-          List.of(
-              java.util.Arrays.asList(0L, 3, -3000L),
-              java.util.Arrays.asList(1L, 3, -2000L),
-              java.util.Arrays.asList(2L, null, 2000L)),
-          got);
+                "SELECT id, amount_cents FROM txn WHERE id IN (4101, 4111) ORDER BY id")) {
+      assertTrue(rs.next());
+      assertEquals(10000L, rs.getLong(2));
+      assertTrue(rs.next());
+      assertEquals(-50000L, rs.getLong(2));
     }
     String report = Files.readString(o.resolve("private").resolve("report.txt"));
-    assertTrue(report.contains("SPLIT TRANSACTIONS WHOSE LINES DID NOT ADD UP (1"), report);
-    assertTrue(report.contains("remainder          20.00"), report);
+    assertTrue(report.contains("SPLIT TRANSACTIONS WHOSE LINES DID NOT ADD UP (2"), report);
   }
 
   @Test

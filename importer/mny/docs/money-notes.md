@@ -115,7 +115,17 @@ using structure only (see `privacy-and-logging.md`).
 ## Splits (`TRN_SPLIT`)
 
 - `TRN_SPLIT(htrn, htrnParent, iSplit)`: each child is itself a `TRN` row with its own category and amount; the parent
-  amount is their sum. In staging, children become `txn_split` rows of the parent and are **not** emitted as `txn` rows.
+  amount is normally their sum (not always: see below). In staging, children become `txn_split` rows of the parent and
+  are **not** emitted as `txn` rows.
+- Money does not enforce that the children add up. Verified on the real file (2026-12-10, issue 228): both split
+  transactions whose children do not add up are loan payments, and Money's own split view
+  shows the same gap, so it is in Money's data, not a misread. One is a regular payment whose total is the principal
+  repaid and whose four lines are the payment less interest less two taxes; the lines come to more than the total, by
+  a gap of 2 digits in cents. The other is the final payment that closes a loan: three lines (regular payment,
+  interest, final payment) that come to more than the total by a gap of 3 digits in cents. No child is voided. Why Money's loan handling left them apart is
+  **(unverified)**; a recalculated principal or a rounded final payment would both fit. Money keeps the total, and the
+  account balance follows it, so staging keeps the total and carries the gap as one uncategorised line
+  (`SPLIT_REMAINDER_ADDED`); the private report lists each one for fixing.
 - A split child can itself be one side of a transfer. The old importer detects this (`toHtrn` found in the children map).
   Staging has no per-split transfer link, so these need an explicit rule once the real data shows how common they are.
 - A transaction with no splits gets one split (`split_no = 0`) carrying its own category.
