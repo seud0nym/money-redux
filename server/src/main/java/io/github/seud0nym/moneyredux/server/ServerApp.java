@@ -151,6 +151,8 @@ public final class ServerApp {
             }
             cfg.routes.get(AccountsHandler.LIST_PATH, AccountsHandler::list);
             cfg.routes.get(AccountsHandler.ITEM_PATH, AccountsHandler::get);
+            cfg.routes.get(SettingsHandler.PATH, SettingsHandler::get);
+            cfg.routes.put(SettingsHandler.PATH, SettingsHandler::put);
             cfg.routes.get(RegisterHandler.PATH, RegisterHandler::get);
             cfg.routes.get(BillsHandler.LIST_PATH, BillsHandler::list);
             cfg.routes.post(BillsHandler.ENTER_PATH, BillsHandler::enter);
