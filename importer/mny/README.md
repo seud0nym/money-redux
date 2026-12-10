@@ -255,7 +255,9 @@ Two searches follow; both log ids and codes only, and give details in the privat
   exclusion (`REMOVE`) alone would make the balances equal.
 
 Every `stage` run logs `stage.schedules_due` (WARN, a count) and `stage.schedule_due` (each schedule id, at most 20)
-for active schedules due on or before the run date: Money enters or offers these when the file is opened. In the
+for active schedules due on or before the run date: Money enters or offers these when the file is opened. On its own
+the warning is expected (an overdue bill that Money lists but has not entered); it matters only with a differing
+balance. In the
 balance check, `stage.schedule_candidate` (WARN) names a differing account and a due schedule whose next occurrence
 alone explains the difference (in the schedule's account, or in its transfer account). That means Money's report was
 read after the file was opened and the bill entered: redo the run in the order under "Check input files". The bill

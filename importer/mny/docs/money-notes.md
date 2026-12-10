@@ -310,9 +310,12 @@ head row):
   investment accounts with holdings match) and on the real file (issue 234: the two accounts with holdings, one
   with five securities and one with one, show the holdings' value; the six others are closed, at zero or cash only).
   The balance check compares investment accounts that way.
-- The **Portfolio Value by Investment Account** report lists only accounts with holdings. The real file's export
-  (2026-12-10) had no `Total <account>` rows: a header, ten rows and a Grand Total. The value check therefore
-  compared nothing; it now fails when that happens instead of passing.
+- The **Portfolio Value by Investment Account** report lists only accounts with holdings. A first real-file export
+  (2026-12-10) was in another layout with no `Total <account>` rows (a header, ten rows and a Grand Total), so the
+  value check compared nothing; it now fails when that happens instead of passing. Exported in the layout of
+  `sample-investments.csv`, the real file's report gives 4 accounts, all matching.
+- Real-file checkpoint (2026-12-10, issue 29, reports exported before the copy): 44 of 44 balances, 4 of 4 investment
+  values and 33 of 33 scheduled bills match.
 - Seen in the real file: `act` codes in use on investment (bit 4) rows are 1, 2, 3, 6, 8, 9, 10, 13, 32 and 33. Leaving
   out rows with codes 1, 2, 3, 6, 9 and 10 makes Money's cash balance match for 4 of 6 investment accounts. Code 6
   is Other Income: it moves cash, not shares.
