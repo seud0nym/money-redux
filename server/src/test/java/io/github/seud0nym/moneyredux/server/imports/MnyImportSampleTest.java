@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server.imports;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_LINE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION_VALUE;
@@ -228,6 +229,9 @@ class MnyImportSampleTest {
       assertEquals(8L, r.count(ImportCount.SCHEDULE_LOAN_METHOD_FIXED));
 
       assertTrue(bk.dsl().fetchCount(BUDGET_LINE) > 0);
+      // The book started with no budget groups, so every one came from Money.
+      assertTrue(bk.dsl().fetchCount(BUDGET_GROUP) > 0);
+      assertEquals(0, bk.dsl().fetchCount(BUDGET_GROUP, BUDGET_GROUP.MNY_ID.isNull()));
       assertEquals(1, bk.dsl().fetchCount(SAVINGS_GOAL));
 
       // The book records the sample's identity, and a re-import of the same file changes nothing

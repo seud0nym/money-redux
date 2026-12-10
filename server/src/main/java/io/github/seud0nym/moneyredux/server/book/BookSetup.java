@@ -3,16 +3,16 @@ package io.github.seud0nym.moneyredux.server.book;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
 
+import java.util.Map;
 import org.jooq.DSLContext;
 import org.jooq.exception.DataAccessException;
 
 /**
  * Makes a freshly created book ready to use (docs/schema-design.md, sections 3.1 and 7): the single
  * {@code book} row, the currencies with the base currency enabled, and the starter account groups,
- * budget groups and categories. Run it once, after {@link Book#create}. A Money import loads only
- * the currencies and account groups (the same {@link Seed} code) and does not call this. Its budget
- * groups come from Money itself, written by the importer's {@code BudgetWriter}, so seeding them
- * too would duplicate them.
+ * budget groups and categories. Run it once, after {@link Book#create}. A book made for a Money
+ * import uses {@link #forMoneyImport} instead: its budget groups come from Money itself, written by
+ * the importer's {@code BudgetWriter}, so seeding them too would duplicate them.
  *
  * <p>It makes no user: the first {@code app_user} and its {@code user_setting} row are made on
  * first use by {@link Users#ensure} (decision D17), which also covers a book made by a Money
@@ -42,6 +42,30 @@ public final class BookSetup {
     }
     try {
       fill(dsl, name, baseCurrencyCode, locale);
+    } catch (DataAccessException e) {
+      // The message can echo SQL with bound values, so only the wrapper's reason is kept.
+      throw new BookException(BookException.Reason.SETUP_FAILED, e);
+    }
+  }
+
+  /**
+   * Sets up a book for a Money import (docs/schema-design.md, section 7): the currencies and the
+   * account groups with their {@code account_kind_default} rows, in one transaction, and never
+   * budget groups or categories, which come from Money. It does not write the {@code book} row or
+   * choose the base currency. Run it once, after {@link Book#create}.
+   *
+   * @param locale a BCP 47 tag choosing the account group file; falls back to its language, then
+   *     {@code en}
+   * @return each account kind mapped to the id of its default account group
+   * @throws BookException {@code SETUP_FAILED}, with nothing left in the book
+   */
+  public static Map<String, Long> forMoneyImport(DSLContext dsl, String locale) {
+    try {
+      return dsl.transactionResult(
+          cfg -> {
+            Seed.currencies(cfg.dsl());
+            return Seed.accountGroups(cfg.dsl(), locale);
+          });
     } catch (DataAccessException e) {
       // The message can echo SQL with bound values, so only the wrapper's reason is kept.
       throw new BookException(BookException.Reason.SETUP_FAILED, e);
