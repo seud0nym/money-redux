@@ -83,10 +83,13 @@ class SyntheticReportCheckTest {
     String summary = event("stage.balance_summary");
     assertEquals(0, field(summary, "input_unmatched"), summary);
     assertEquals(33, field(summary, "compared"), summary);
-    // The four investment accounts: the report shows their value, staging holds cash only until
-    // holdings are priced into balances; the values check covers them. One staged account has no
-    // row in the report.
-    assertEquals(4, field(summary, "mismatches"), summary);
+    // The four investment accounts match too: Money's balance of an investment account is its own
+    // cash plus its holdings at the latest price (its linked cash account is listed separately).
+    // One staged account has no row in the report.
+    assertEquals(0, field(summary, "mismatches"), summary);
+    assertTrue(
+        logs.lines().filter(l -> l.contains("kind=INVESTMENT match=true")).count() >= 4, logs);
+    assertFalse(logs.contains("kind=INVESTMENT match=false"), logs);
     assertEquals(1, field(summary, "not_in_input"), summary);
     assertFalse(logs.contains("event=stage.balance_input_bad"), "no line rejected");
     assertFalse(logs.contains("event=stage.balance_input_unmatched"));

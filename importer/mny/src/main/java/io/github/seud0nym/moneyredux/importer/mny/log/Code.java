@@ -194,6 +194,12 @@ public enum Code implements LogCode {
   STAGE_SCHEDULE_REPORT_LINE("stage.schedule_report_line", Level.ERROR, req(LINE, MISS)),
   /** Scheduled Bills report totals: bills read, matched to a staged schedule, and not matched. */
   STAGE_SCHEDULE_REPORT("stage.schedule_report", Level.INFO, req(COMPARED, EXPLAINED, DIFFERING)),
+  /**
+   * Report lines that were identical bills (same date, frequency, payee and amount), matched one to
+   * one with as many identical staged schedules. Counted in {@link #STAGE_SCHEDULE_REPORT}'s
+   * explained.
+   */
+  STAGE_SCHEDULE_REPORT_PAIRED("stage.schedule_report_paired", Level.INFO, req(COUNT)),
   /** Scheduled Bills report lines not matched, by reason. */
   STAGE_SCHEDULE_REPORT_MISS("stage.schedule_report_miss", Level.INFO, req(MISS, COUNT)),
   /**

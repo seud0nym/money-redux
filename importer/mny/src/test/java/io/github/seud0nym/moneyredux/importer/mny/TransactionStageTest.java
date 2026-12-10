@@ -536,6 +536,24 @@ class TransactionStageTest {
     assertTrue(Files.readString(priv.resolve("report.txt")).contains("ACCOUNT VALUES"));
   }
 
+  /** Issue 234: a Portfolio Value export without per-account totals compares nothing: a failure. */
+  @Test
+  void valuesExportWithoutAccountTotalsFails() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("values-no-totals"));
+    Path priv = CanaryTest.ownerOnlyDir(o.resolve("private"));
+    Files.writeString(
+        priv.resolve("money-values.csv"),
+        "Portfolio Value by Investment Account\r\n\r\n"
+            + ",,,,Avg Cost,Unrealised,\r\n"
+            + "Investment,Quantity,Latest Price,Cost Basis,Per Share,Gain / Loss,Value\r\n\r\n"
+            + "CANARY_SECURITY,1.000,AU$1.000,1.0000,1.000,0.0000,1.0000\r\n\r\n"
+            + "Grand Total,,,1.0000,,0.0000,1.0000\r\n");
+    TestRun.Result r = extract(o, priv);
+    String c = r.console();
+    assertTrue(c.contains("event=stage.value_summary compared=0 mismatches=0 not_in_input="), c);
+    assertTrue(c.contains("input_unmatched=0 result=FAIL"), c);
+  }
+
   @Test
   void schedulesFromBillHeadsAndTemplates() throws Exception {
     java.time.LocalDate start1 = SyntheticMoney.DATE.toLocalDate().plusDays(400);

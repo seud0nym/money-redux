@@ -278,6 +278,39 @@ class CheckReportTest {
     assertEquals(-200000L, expected.get(0).cents());
   }
 
+  /**
+   * Issue 235: Money lists two identical bills as two identical lines. With exactly as many
+   * identical schedules they are paired one to one; with more lines than schedules they stay
+   * ambiguous.
+   */
+  @Test
+  void identicalBillLinesArePairedWithAsManyIdenticalSchedules() throws IOException {
+    String twin = "2027-01-02,Monthly,CANARY_TWIN,CANARY_ACCT,CANARY_CAT,-22.0000\r\n";
+    String head = "Scheduled Bills\r\n\r\nDate,Frequency,Payee,Account,Category,Amount\r\n";
+    write(ScheduleCheck.FILE_NAME, head + twin + twin);
+    ScheduleCheck.ReportMatch match = new ScheduleCheck.ReportMatch();
+    List<ScheduleCheck.Expected> expected =
+        ScheduleCheck.read(dir, TODAY, new ArrayList<>(), LOG, staged(), match);
+    assertEquals(Map.of(), match.misses());
+    assertEquals(2, match.matched());
+    assertEquals(2, match.paired());
+    assertEquals(List.of(13L, 14L), expected.stream().map(ScheduleCheck.Expected::id).toList());
+    assertEquals(LocalDate.of(2027, 1, 2), expected.get(1).date());
+    assertEquals(-2200L, expected.get(1).cents());
+
+    write(ScheduleCheck.FILE_NAME, head + twin + twin + twin);
+    match = new ScheduleCheck.ReportMatch();
+    expected = ScheduleCheck.read(dir, TODAY, new ArrayList<>(), LOG, staged(), match);
+    assertEquals(List.of(), expected);
+    assertEquals(0, match.paired());
+    assertEquals(
+        Map.of(
+            4, ScheduleCheck.Miss.AMBIGUOUS,
+            5, ScheduleCheck.Miss.AMBIGUOUS,
+            6, ScheduleCheck.Miss.AMBIGUOUS),
+        match.misses());
+  }
+
   @Test
   void theSimpleScheduleLayoutStillWorks() throws IOException {
     write(ScheduleCheck.FILE_NAME, "# c\n10,6/12/2026,-2000.00\n11,2026-12-07\n");

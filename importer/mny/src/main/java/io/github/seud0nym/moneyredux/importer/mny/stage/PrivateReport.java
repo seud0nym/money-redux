@@ -309,7 +309,7 @@ final class PrivateReport {
               l.diff() != null && l.diff() != 0 ? "   <-- differs" : ""));
     }
     lines.add(
-        "  Investment accounts: cash only here; their value (cash + holdings + linked cash) is under ACCOUNT VALUES.");
+        "  Investment accounts: own cash + holdings at the latest price, as Money's Account Balances shows them; with the linked cash account too, under ACCOUNT VALUES.");
     lines.add("");
   }
 

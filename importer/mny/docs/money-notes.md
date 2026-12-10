@@ -210,6 +210,11 @@ head row):
   set). It is stored in `ACCT.amtSpending` on the card account (found by the raw column search). Staging: a transfer
   bill whose template holds 0.00 takes the planner spending of its partner account (negative: paying the card) or,
   failing that, of its own account (positive), counted as `SCHEDULE_AMOUNT_CARD_SPENDING`. Verified on 975 (the only such bill in the active list).
+- Money can hold two identical bills (same date, frequency, payee, account, category and amount; real file
+  2026-12-10, issue 235: two yearly bills on one account, listed as two identical report lines). Nothing in the report
+  tells them apart, so the schedule check pairs identical lines one to one with as many identical staged schedules
+  (`stage.schedule_report_paired`); with more or fewer of either, the lines stay `AMBIGUOUS`. The two date misses
+  (lines 8 and 9) seen the same day were the copy-before-reports trap under Transactions.
 - Twice-monthly (`frq` 3 with `cFrqInst` 2) does not occur in the real file. On the sample (an estimated bill on the
   1st and 16th) the segment rule gives Money's next date and the template gives its amount.
 - A bill whose template has no account (Money's list shows it with a "Write Cheque" payment method and no account,
@@ -299,6 +304,15 @@ head row):
 - Money shows an investment account's value including the cash of its linked cash account (`hacctRel`, either
   direction, to a non-investment account). Verified on the real file: with this, all 8 investment accounts match.
   The linked cash account still has its own balance in Money's account list.
+- Money's **Account Balances** report shows an investment account as its own cash plus its holdings at the latest
+  price, without the linked cash account, which has its own line. Verified on the synthetic sample (2026-12-10:
+  "Investment" plus "Investment (Cash)" in Account Balances equal "Total Investment" in Portfolio Value; all four
+  investment accounts with holdings match) and on the real file (issue 234: the two accounts with holdings, one
+  with five securities and one with one, show the holdings' value; the six others are closed, at zero or cash only).
+  The balance check compares investment accounts that way.
+- The **Portfolio Value by Investment Account** report lists only accounts with holdings. The real file's export
+  (2026-12-10) had no `Total <account>` rows: a header, ten rows and a Grand Total. The value check therefore
+  compared nothing; it now fails when that happens instead of passing.
 - Seen in the real file: `act` codes in use on investment (bit 4) rows are 1, 2, 3, 6, 8, 9, 10, 13, 32 and 33. Leaving
   out rows with codes 1, 2, 3, 6, 9 and 10 makes Money's cash balance match for 4 of 6 investment accounts. Code 6
   is Other Income: it moves cash, not shares.

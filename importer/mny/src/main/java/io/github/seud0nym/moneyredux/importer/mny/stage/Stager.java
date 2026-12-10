@@ -1877,11 +1877,17 @@ public final class Stager {
       throws Exception {
     Map<Long, Long> staged = new LinkedHashMap<>();
     try (Statement st = conn.createStatement();
+        // Money's balance of an investment account is its own cash plus its holdings at the
+        // latest price; its linked cash account is listed as an account of its own (issue 234).
         ResultSet rs =
             st.executeQuery(
-                "SELECT account_id, balance_cents FROM v_account_balance ORDER BY account_id")) {
+                "SELECT b.account_id, b.balance_cents,"
+                    + " CASE WHEN a.kind = 'investment' THEN COALESCE(v.holdings_cents, 0) ELSE 0 END"
+                    + " FROM v_account_balance b JOIN account a ON a.id = b.account_id"
+                    + " LEFT JOIN v_account_value v ON v.account_id = b.account_id"
+                    + " ORDER BY b.account_id")) {
       while (rs.next()) {
-        staged.put(rs.getLong(1), rs.getLong(2));
+        staged.put(rs.getLong(1), Math.addExact(rs.getLong(2), rs.getLong(3)));
       }
     }
     Map<Long, String> names = new HashMap<>();
@@ -2123,6 +2129,7 @@ public final class Stager {
               .with(Field.DIFF_DIGITS, BalanceCheck.digits(diff));
       ev.emit();
     }
+    // A file that yields no account at all has not been checked: never report that as a pass.
     log.event(Code.STAGE_VALUE_SUMMARY)
         .with(Field.COMPARED, o.compared())
         .with(Field.MISMATCHES, o.mismatches())
@@ -2130,7 +2137,10 @@ public final class Stager {
         .with(Field.INPUT_UNMATCHED, o.unmatchedLines())
         .with(
             Field.RESULT,
-            o.mismatches() == 0 && o.badLines().isEmpty() && o.unmatchedLines() == 0
+            o.compared() > 0
+                    && o.mismatches() == 0
+                    && o.badLines().isEmpty()
+                    && o.unmatchedLines() == 0
                 ? Result.PASS
                 : Result.FAIL)
         .emit();
@@ -2263,6 +2273,9 @@ public final class Stager {
               .with(Field.COUNT, n)
               .emit();
         }
+      }
+      if (reportMatch.paired() > 0) {
+        log.event(Code.STAGE_SCHEDULE_REPORT_PAIRED).with(Field.COUNT, reportMatch.paired()).emit();
       }
       log.event(Code.STAGE_SCHEDULE_REPORT)
           .with(Field.COMPARED, reportMatch.bills())

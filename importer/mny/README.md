@@ -144,6 +144,8 @@ Checks:
 - `stage.lot_check`: per account and security, the open lots' quantity against the computed holding.
 - `stage.value`: per account, against `private/money-values.csv`: Money's Portfolio Value by Investment Account export,
   or the simple `money-balances.csv` layout holding the value Money shows for each account (see "Check input files").
+  Only accounts with holdings appear in that report. A file from which no account could be compared fails
+  (`stage.value_summary compared=0 ... result=FAIL`), for instance an export without `Total <account>` rows.
 - `stage.qty_rule`: tries every add/remove/no-effect assignment of the activity codes, with prices from the price list
   alone or the price list plus transaction prices, and logs the default rule's match count followed by the best rules
   found. Codes, account ids and counts only.
@@ -222,7 +224,9 @@ Lines that could not be used are logged by line number only: `stage.balance_inpu
 `stage.balance_input_unmatched` (no staged account of that name), `stage.balance_input_ambiguous`. For the schedules
 report, `stage.schedule_report` gives the bills read, matched and not matched; `stage.schedule_report_miss` counts the
 unmatched by reason (`DATE`, `FREQUENCY`, `PAYEE`, `AMOUNT`, `AMBIGUOUS`: the first criterion that no staged schedule
-satisfied), and `stage.schedule_report_line` gives each unmatched line number with its reason.
+satisfied), and `stage.schedule_report_line` gives each unmatched line number with its reason. Identical bills
+(Money can list two identical lines) are paired one to one with as many identical staged schedules and counted by
+`stage.schedule_report_paired`; only when the counts differ are they `AMBIGUOUS`.
 
 ### Balance check
 
@@ -231,7 +235,10 @@ with its Money id. To compare automatically, put the Account Balances export (ab
 or create it with one line per account: `<id or account name>,<balance>`, for example `12,-1234.56`. Standard CSV
 quoting works, as a spreadsheet writes it: `"Savings, joint","1,234.56"`. The next
 `stage` run logs, per account, only the id, kind, match, the sign of the difference and its number of digits, plus a
-summary. The exact differences appear in the private report only. Investment accounts hold cash only until step 5.
+summary. The exact differences appear in the private report only. An investment account is compared as Money's
+Account Balances report shows it: its own cash plus its holdings at the latest price. Its linked cash account (the
+"(Cash)" account) is listed and compared as an account of its own. The Portfolio Value report's total for the account
+includes that linked cash; the value check (`stage.value`) compares that.
 
 For each account that differs, `stage.balance_component` lists groups of that account's Money rows:
 - included in the balance: staged rows by flag bit, future-dated rows, transfers to split lines;
