@@ -2453,6 +2453,62 @@ class TransactionsApiTest {
   }
 
   @Test
+  void aDeletedTransactionsUidIsCheckedLikeAnyCreateBeforeItIsUidInUse() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String uid = Uid.next();
+    create(a, withUid(simple("2024-03-01", -100), uid));
+    assertEquals(204, delete(uid).status());
+    long[] before = rowCounts();
+
+    assertError(
+        post(a, withUid(body("2024-03-01", -1_000, line(-999)), uid)),
+        400,
+        "SPLITS_DO_NOT_SUM",
+        null);
+    assertError(
+        post(a, withUid(simple("2024-03-01", -100).put("payeeUid", Uid.next()), uid)),
+        400,
+        "UNKNOWN_REFERENCE",
+        "payeeUid");
+    // A valid request is refused, and the payee it would have made is not left behind.
+    assertError(
+        post(a, withUid(simple("2024-03-01", -100).put("newPayeeName", "CANARY_GONE"), uid)),
+        409,
+        "UID_IN_USE",
+        null);
+
+    assertRowCounts(before);
+    assertFalse(txnExists(uid));
+  }
+
+  @Test
+  void anEditThatKeepsOrRestoresTheValuesStillEndsReplay() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String c = account("CANARY_CARD", "bank");
+
+    // Lines replaced with equal ones: the values match, but the lines are not the ones made.
+    String one = Uid.next();
+    ObjectNode simpleIn = withUid(simple("2024-03-01", -100), one);
+    create(a, simpleIn);
+    update(one, simple("2024-03-01", -100));
+    long[] before = rowCounts();
+    assertError(post(a, simpleIn), 409, "UID_IN_USE", null);
+    assertRowCounts(before);
+
+    // A transfer retargeted and then pointed back: a new other side with the original values.
+    String two = Uid.next();
+    ObjectNode transferIn = withUid(body("2024-03-02", -700, transfer(-700, b)), two);
+    create(a, transferIn);
+    update(two, body("2024-03-02", -700, transfer(-700, c)));
+    update(two, body("2024-03-02", -700, transfer(-700, b)));
+    before = rowCounts();
+    assertError(post(a, transferIn), 409, "UID_IN_USE", null);
+    assertRowCounts(before);
+    assertConsistent();
+  }
+
+  @Test
   void aRetryWithAnInvalidBodyIsRefusedLikeAnyCreate() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
     String uid = Uid.next();

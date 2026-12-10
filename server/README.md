@@ -175,10 +175,11 @@ HTTP by the integration tests (`TransactionsApiTest`).
   either side makes an editor of the other side stale; an update that changes nothing keeps the version.
 - A create is made safe to retry by sending the new transaction's `uid` in the body: a lowercase UUIDv7 made by the
   client (else `BAD_REQUEST` on `uid`; the server makes one when none is sent; a `PUT` refuses it). If a transaction
-  already has that uid and the request would write that same transaction (same account, fields and lines, a
-  `newPayeeName` matching the payee the first request made), nothing is written and it is returned (201), so a retry
-  after a lost answer makes no second transaction or payee. Any other request with that uid, or one whose transaction
-  has been deleted (its tombstone in `deleted_row`), is refused with `UID_IN_USE` (409). The transaction row is the
+  already has that uid, nothing has changed it since it was made (its version is still 0), and the request would write
+  that same transaction (same account, fields and lines, a `newPayeeName` matching the payee the first request made),
+  nothing is written and it is returned (201) as the first answer was, so a retry after a lost answer makes no second
+  transaction or payee. Any other request with that uid, or one whose transaction has been deleted (its tombstone in
+  `deleted_row`), is checked as any create is and then refused with `UID_IN_USE` (409). The transaction row is the
   record of the key, so no table is needed and it survives a restart. The register makes one uid per new entry and
   sends it with every save of that entry.
 - Imported rows are edited like any other and keep their Money id; a re-import replaces app edits (D15). Investment

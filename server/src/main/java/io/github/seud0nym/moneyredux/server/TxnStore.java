@@ -229,10 +229,10 @@ final class TxnStore {
    * lost. If a transaction already has that uid and this request would write the same transaction
    * (same account, header and lines, the payee it would create having the name the existing payee
    * has), nothing is written and that transaction is returned: the same answer the first request
-   * got, as long as nothing has changed it since. Any other request is refused with {@link
-   * ErrorCode#UID_IN_USE}, as is a uid whose transaction was deleted ({@code deleted_row} keeps
-   * it), so a deleted entry is not made again. The transaction row is the record of the key, so the
-   * key lasts as long as the transaction and its tombstone do, across restarts.
+   * got, as long as nothing has changed it since. Any other request is refused, once checked as any
+   * create is, with {@link ErrorCode#UID_IN_USE}, as is a uid whose transaction was deleted ({@code
+   * deleted_row} keeps it), so a deleted entry is not made again. The transaction row is the record
+   * of the key, so the key lasts as long as the transaction and its tombstone do, across restarts.
    */
   TxnDetail create(String accountUid, TxnInput in) {
     if (in.uid() != null) {
@@ -248,14 +248,17 @@ final class TxnStore {
       if (existing != null) {
         return replay(existing, account, in);
       }
-      if (dsl.fetchExists(
-          DELETED_ROW,
-          DELETED_ROW.TABLE_NAME.eq(TXN.getName()).and(DELETED_ROW.ROW_KEY.eq(in.uid())))) {
-        throw conflict(ErrorCode.UID_IN_USE);
-      }
     }
     Long payeeId = payeeId(in);
     List<Line> lines = resolve(in, account, STANDARD, Map.of());
+    // After the checks, so an invalid request is refused as any create is; the caller's rollback
+    // removes a payee made above.
+    if (in.uid() != null
+        && dsl.fetchExists(
+            DELETED_ROW,
+            DELETED_ROW.TABLE_NAME.eq(TXN.getName()).and(DELETED_ROW.ROW_KEY.eq(in.uid())))) {
+      throw conflict(ErrorCode.UID_IN_USE);
+    }
 
     TxnRecord t = dsl.newRecord(TXN);
     t.setUid(in.uid() != null ? in.uid() : Uid.next());
@@ -274,9 +277,11 @@ final class TxnStore {
 
   /**
    * The answer to a create whose uid the transaction {@code t} already has: {@code t} itself when
-   * the request would write it as it is now, else {@link ErrorCode#UID_IN_USE}. The request is
-   * checked against the book as a create would be first, so an invalid one is refused the same way.
-   * Writes nothing.
+   * nothing has changed it since it was created (its version is still the 0 a create gives) and the
+   * request would write it as it is, else {@link ErrorCode#UID_IN_USE}. So a replay returns exactly
+   * the first answer, and an edit, even one that restores the original values with new lines or a
+   * new transfer side, ends replay. The request is checked against the book as a create would be
+   * first, so an invalid one is refused the same way. Writes nothing.
    */
   private TxnDetail replay(TxnRecord t, Acct account, TxnInput in) {
     // In the order a create checks: the payee, then the lines.
@@ -285,6 +290,7 @@ final class TxnStore {
     List<TxnSplitRecord> old = linesOf(t);
     same =
         same
+            && t.getRevision() == 0
             && t.getAccountId() == account.id()
             && STANDARD.equals(t.getKind())
             && Objects.equals(t.getPostedOn(), in.postedOn())
