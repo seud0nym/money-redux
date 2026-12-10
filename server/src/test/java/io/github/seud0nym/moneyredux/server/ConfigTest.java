@@ -304,6 +304,79 @@ class ConfigTest {
     assertEquals(Mode.SERVER, c.mode());
   }
 
+  // ---- allow-shared-data-dir ----
+
+  private static final String[] SERVER = {"--mode=server"};
+
+  private static String[] serverWith(String... more) {
+    String[] all = new String[SERVER.length + more.length];
+    System.arraycopy(SERVER, 0, all, 0, SERVER.length);
+    System.arraycopy(more, 0, all, SERVER.length, more.length);
+    return all;
+  }
+
+  @Test
+  void allowSharedDataDirDefaultsToFalse() throws Exception {
+    assertFalse(load(SERVER, Map.of()).allowSharedDataDir());
+    assertFalse(load(NO_ARGS, Map.of()).allowSharedDataDir());
+  }
+
+  @Test
+  void allowSharedDataDirTakesFlagVariableAndProperty() throws Exception {
+    assertTrue(load(serverWith("--allow-shared-data-dir=true"), Map.of()).allowSharedDataDir());
+    assertTrue(
+        load(SERVER, Map.of("MONEYREDUX_ALLOW_SHARED_DATA_DIR", "true")).allowSharedDataDir());
+    Path file = props("s.properties", "allow-shared-data-dir=true\n");
+    assertTrue(load(serverWith("--config=" + file), Map.of()).allowSharedDataDir());
+    assertFalse(
+        load(serverWith("--config=" + file, "--allow-shared-data-dir=false"), Map.of())
+            .allowSharedDataDir());
+  }
+
+  @Test
+  void allowSharedDataDirIsCaseInsensitiveAndStripped() throws Exception {
+    assertTrue(load(serverWith("--allow-shared-data-dir= TRUE "), Map.of()).allowSharedDataDir());
+    assertFalse(load(serverWith("--allow-shared-data-dir=False"), Map.of()).allowSharedDataDir());
+  }
+
+  @Test
+  void anInvalidAllowSharedDataDirIsReportedWithItsKeyInServerMode() {
+    ConfigException e = loadFails(serverWith("--allow-shared-data-dir=canary-maybe"), Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.ALLOW_SHARED_DATA_DIR, e.key());
+  }
+
+  @Test
+  void allowSharedDataDirIsNotValidatedInStandaloneMode() throws Exception {
+    Config c = load(new String[] {"--allow-shared-data-dir=canary-maybe"}, Map.of());
+    assertEquals(Mode.STANDALONE, c.mode());
+    assertFalse(c.allowSharedDataDir());
+  }
+
+  @Test
+  void allowSharedDataDirIsAlwaysFalseInStandaloneModeEvenWhenTrue() throws Exception {
+    assertFalse(load(new String[] {"--allow-shared-data-dir=true"}, Map.of()).allowSharedDataDir());
+    assertFalse(
+        load(NO_ARGS, Map.of("MONEYREDUX_ALLOW_SHARED_DATA_DIR", "true")).allowSharedDataDir());
+  }
+
+  @Test
+  void theTenComponentConstructorDefaultsAllowSharedDataDirToFalse() {
+    Config c =
+        new Config(
+            Mode.SERVER,
+            "0.0.0.0",
+            8080,
+            HOME,
+            false,
+            HOME.resolve("logs"),
+            HOME.resolve("book.sqlite"),
+            java.time.Duration.ofSeconds(15),
+            NetworkAccess.DEFAULT,
+            true);
+    assertFalse(c.allowSharedDataDir());
+  }
+
   // ---- data and log dirs ----
 
   @Test

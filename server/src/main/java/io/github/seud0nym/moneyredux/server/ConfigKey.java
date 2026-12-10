@@ -13,7 +13,9 @@ public enum ConfigKey {
   ALLOWED_NETWORKS("allowed-networks", "--allowed-networks", "MONEYREDUX_ALLOWED_NETWORKS"),
   TRUSTED_PROXIES("trusted-proxies", "--trusted-proxies", "MONEYREDUX_TRUSTED_PROXIES"),
   ALLOWED_HOSTS("allowed-hosts", "--allowed-hosts", "MONEYREDUX_ALLOWED_HOSTS"),
-  OPEN_WINDOW("open-window", "--open-window", "MONEYREDUX_OPEN_WINDOW");
+  OPEN_WINDOW("open-window", "--open-window", "MONEYREDUX_OPEN_WINDOW"),
+  ALLOW_SHARED_DATA_DIR(
+      "allow-shared-data-dir", "--allow-shared-data-dir", "MONEYREDUX_ALLOW_SHARED_DATA_DIR");
 
   private final String property;
   private final String flag;

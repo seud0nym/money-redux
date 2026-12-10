@@ -1,8 +1,10 @@
 package io.github.seud0nym.moneyredux.server.standalone;
 
 import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
+import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.ConfigException;
 import io.github.seud0nym.moneyredux.server.ConfigKey;
+import io.github.seud0nym.moneyredux.server.Mode;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -13,12 +15,31 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.util.Set;
 
 /**
- * Makes sure the standalone data folder is private to its owner before anything is written to it:
- * other local users must not be able to replace the lock file or the books.
+ * Makes sure the data folder is private to its owner before anything is written to it, in both
+ * modes: other local users must not be able to replace the lock file or the books
+ * (docs/architecture.md, Data folder).
  */
 public final class DataFolder {
 
   private DataFolder() {}
+
+  /**
+   * Prepares the configured data folder at startup, in either mode. Only server mode honours {@link
+   * Config#allowSharedDataDir()}; standalone has no opt-out.
+   *
+   * @throws ConfigException with the reason and {@link ConfigKey#DATA_DIR}, never the path
+   */
+  public static void prepare(Config config) throws ConfigException {
+    prepare(
+        config.dataDir(),
+        config.dataDirConfigured(),
+        config.mode() == Mode.SERVER && config.allowSharedDataDir());
+  }
+
+  /** As {@link #prepare(Path, boolean, boolean)}, refusing a folder others can write to. */
+  public static void prepare(Path dir, boolean configured) throws ConfigException {
+    prepare(dir, configured, false);
+  }
 
   /**
    * Prepares the data folder. A missing folder is created owner-only, as is the default per-user
@@ -32,9 +53,12 @@ public final class DataFolder {
    *
    * @param configured whether the folder came from {@code --data-dir}, its environment variable or
    *     the properties file, rather than the per-user default
+   * @param allowShared accept a configured folder (or a default path that is a symbolic link) that
+   *     group or others can write to; nothing else is relaxed
    * @throws ConfigException with the reason and {@link ConfigKey#DATA_DIR}, never the path
    */
-  public static void prepare(Path dir, boolean configured) throws ConfigException {
+  public static void prepare(Path dir, boolean configured, boolean allowShared)
+      throws ConfigException {
     try {
       BasicFileAttributes attrs;
       try {
@@ -65,7 +89,7 @@ public final class DataFolder {
         OwnerOnly.restrict(dir);
         return;
       }
-      if (dir.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+      if (!allowShared && dir.getFileSystem().supportedFileAttributeViews().contains("posix")) {
         Set<PosixFilePermission> perms = Files.getPosixFilePermissions(dir);
         if (perms.contains(PosixFilePermission.GROUP_WRITE)
             || perms.contains(PosixFilePermission.OTHERS_WRITE)) {

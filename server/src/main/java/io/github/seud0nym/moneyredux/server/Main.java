@@ -33,10 +33,8 @@ public final class Main {
               Path.of("").toAbsolutePath(),
               System.getProperty("os.name"),
               Path.of(System.getProperty("user.home")));
-      if (config.mode() == Mode.STANDALONE) {
-        // Before the log folder, which defaults to inside it, is created.
-        DataFolder.prepare(config.dataDir(), config.dataDirConfigured());
-      }
+      // In both modes, before the log folder, which defaults to inside it, is created.
+      DataFolder.prepare(config);
     } catch (ConfigException e) {
       Log early = Log.consoleOnly(System.err); // lint-allow-console
       Log.Event event = early.event(Code.CONFIG_INVALID).with(Field.CONFIG_REASON, e.reason());
@@ -104,6 +102,9 @@ public final class Main {
           .with(Field.PORT, app.port())
           .emit();
       log.event(Code.SERVER_NO_LOGIN).emit();
+      if (config.allowSharedDataDir()) {
+        log.event(Code.SERVER_DATA_DIR_SHARED).emit();
+      }
     } catch (RuntimeException e) {
       log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
       try {

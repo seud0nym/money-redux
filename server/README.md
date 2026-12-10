@@ -29,8 +29,24 @@ Order: flags (`--key=value`), then `MONEYREDUX_*` environment variables, then `m
 | Allowed networks | `--allowed-networks` | `MONEYREDUX_ALLOWED_NETWORKS` | `allowed-networks` | `127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10`; server only |
 | Trusted proxies | `--trusted-proxies` | `MONEYREDUX_TRUSTED_PROXIES` | `trusted-proxies` | none; server only |
 | Allowed host names | `--allowed-hosts` | `MONEYREDUX_ALLOWED_HOSTS` | `allowed-hosts` | none; server only |
+| Allow a shared data folder | `--allow-shared-data-dir` | `MONEYREDUX_ALLOW_SHARED_DATA_DIR` | `allow-shared-data-dir` | `false`; `true` accepts a configured data folder that group or others can write to; server only |
 
 A bad setting stops the server with a reason code and the setting's name, never its value.
+
+## Data folder
+
+In both modes, before anything else is written (decision: `docs/architecture.md`, Data folder), the default per-user
+data folder is created owner-only (`rwx------`, or an owner-only ACL on Windows), and an existing one is restricted
+again. A configured data folder is never changed: a missing one is created owner-only, and one that group or others
+can write to stops startup with `config.invalid` (`DATA_DIR_NOT_PRIVATE`, `data-dir`). A default path that is a
+symbolic link is treated like a configured folder, and a missing folder named through `..` is refused
+(`INVALID_VALUE`). On Windows an existing configured folder is not checked.
+
+In the container, `/data` is owner-only in the image, so a named volume passes. A bind-mounted host folder keeps its
+own mode: if startup stops with `DATA_DIR_NOT_PRIVATE`, remove the group and others write bits on the host
+(`chmod go-w <folder>`). Where group write access is intended (a volume a platform makes group-writable for the app's
+group, such as Kubernetes `fsGroup`), set `MONEYREDUX_ALLOW_SHARED_DATA_DIR=true`: server mode then accepts the
+folder and logs the warning `server.data_dir_shared` at every start. Standalone has no such setting.
 
 ## Server mode access
 
@@ -83,12 +99,7 @@ example `0.0.0.0/0`) serves your books to whoever can reach the port. At every s
 
 Package `...server.standalone`; `Main` runs it in standalone mode. Server mode has none of it except the WebSocket.
 
-- **Data folder.** Before anything else is written, the default per-user data folder is created owner-only
-  (`rwx------`, or an owner-only ACL on Windows), and an existing one is restricted again. A configured data folder
-  is never changed: a missing one is created owner-only, and one that group or others can write to stops startup
-  with `config.invalid` (`DATA_DIR_NOT_PRIVATE`, `data-dir`). A default path that is a symbolic link is treated
-  like a configured folder, and a missing folder named through `..` is refused (`INVALID_VALUE`). On Windows an
-  existing configured folder is not checked.
+- **Data folder.** Checked as in server mode (Data folder, above), with no opt-out.
 
 - **Launch.** The server takes the lock file `money-redux.lock` in the data folder (an OS lock held for its whole
   life), binds the configured loopback host on a random free port, writes `port`, `pid` and the per-launch `token`

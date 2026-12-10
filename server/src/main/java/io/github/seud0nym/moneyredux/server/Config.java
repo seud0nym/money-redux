@@ -26,6 +26,8 @@ import java.util.Set;
  * @param access server mode: the networks, proxies and host names served
  * @param openWindow standalone: whether a launch that starts the server also opens a window (for
  *     the web dev server and tests); a launch that finds a server running always opens one
+ * @param allowSharedDataDir server mode: accept a configured data folder that group or others can
+ *     write to (docs/architecture.md, Data folder); always false in standalone
  */
 public record Config(
     Mode mode,
@@ -37,9 +39,36 @@ public record Config(
     Path bookFile,
     Duration shutdownGrace,
     NetworkAccess access,
-    boolean openWindow) {
+    boolean openWindow,
+    boolean allowSharedDataDir) {
 
   static final String DEFAULT_BOOK_FILE = "book.sqlite";
+
+  /** Without the shared data folder opt-out. */
+  public Config(
+      Mode mode,
+      String host,
+      int port,
+      Path dataDir,
+      boolean dataDirConfigured,
+      Path logDir,
+      Path bookFile,
+      Duration shutdownGrace,
+      NetworkAccess access,
+      boolean openWindow) {
+    this(
+        mode,
+        host,
+        port,
+        dataDir,
+        dataDirConfigured,
+        logDir,
+        bookFile,
+        shutdownGrace,
+        access,
+        openWindow,
+        false);
+  }
 
   /** With a window opened. */
   public Config(
@@ -174,6 +203,7 @@ public record Config(
             pick(ConfigKey.TRUSTED_PROXIES, flags, fromEnv, props),
             pick(ConfigKey.ALLOWED_HOSTS, flags, fromEnv, props));
     String openText = pick(ConfigKey.OPEN_WINDOW, flags, fromEnv, props);
+    String sharedText = pick(ConfigKey.ALLOW_SHARED_DATA_DIR, flags, fromEnv, props);
     return new Config(
         mode,
         host.strip(),
@@ -187,7 +217,11 @@ public record Config(
         // Standalone only: a stray value must not stop a server-mode start.
         mode != Mode.STANDALONE
             || openText == null
-            || parseBoolean(openText, ConfigKey.OPEN_WINDOW));
+            || parseBoolean(openText, ConfigKey.OPEN_WINDOW),
+        // Server mode only: standalone has no opt-out, so a value there is ignored.
+        mode == Mode.SERVER
+            && sharedText != null
+            && parseBoolean(sharedText, ConfigKey.ALLOW_SHARED_DATA_DIR));
   }
 
   private static Map<ConfigKey, String> parseFlags(String[] args) throws ConfigException {
