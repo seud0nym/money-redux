@@ -1,9 +1,15 @@
+import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { formatDate } from '../lib/date'
 import { formatMoney } from '../lib/money'
-import { FORMAT_SETTINGS_KEY, FormatSettingsProvider, useFormatSettings } from './FormatSettings'
+import {
+  AwaitFormatSettings,
+  FORMAT_SETTINGS_KEY,
+  FormatSettingsProvider,
+  useFormatSettings,
+} from './FormatSettings'
 
 const get = vi.hoisted(() => vi.fn())
 vi.mock('../api/client', () => ({ api: { GET: get } }))
@@ -47,10 +53,21 @@ describe('FormatSettingsProvider', () => {
     )
   })
 
-  it('shows nothing until the settings have been read', async () => {
-    get.mockReturnValue(new Promise(() => {}))
-    renderProbe()
+  it('holds the screens that take amounts until the settings are read', async () => {
+    get.mockResolvedValue({ data: settings('de-DE') })
+    render(
+      <MantineProvider env="test">
+        <QueryClientProvider client={new QueryClient()}>
+          <FormatSettingsProvider>
+            <AwaitFormatSettings>
+              <Probe />
+            </AwaitFormatSettings>
+          </FormatSettingsProvider>
+        </QueryClientProvider>
+      </MantineProvider>,
+    )
     expect(screen.queryByTestId('out')).toBeNull()
+    expect(await screen.findByTestId('out')).toHaveTextContent('1.234.567,89 €')
   })
 
   it('falls back to the browser locale on a failed read', async () => {
