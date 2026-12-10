@@ -54,7 +54,8 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
    out of its scope and worth doing (out-of-scope review comments you declined, bugs or gaps you noticed, decisions
    left open, work you deliberately left out), create one issue each with the REST API:
    `gh api repos/{owner}/{repo}/issues -f title=... -f body=... -f "labels[]=stream:<stream>" -f "labels[]=model:<opus|sonnet>"`.
-   - Search first (`gh api -X GET search/issues -f q='repo:{owner}/{repo} is:issue <keywords>'`) and skip duplicates;
+   - Search first (`gh api -X GET search/issues -f q='repo:<owner>/<repo> is:issue <keywords>'`, writing the real
+     owner and repo into the query: `gh` fills `{owner}/{repo}` only in the endpoint, not inside a `-f` value) and skip duplicates;
      mention the existing issue in the report instead.
    - Body, like the existing issues: `## What`, `## Acceptance criteria` (checkboxes), `## Blocked by` (issue numbers,
      or "none"; use the PR's number if it must merge first), `## Notes` (where in the code, and "Found while
