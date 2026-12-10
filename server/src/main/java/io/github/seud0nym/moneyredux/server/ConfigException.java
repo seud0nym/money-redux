@@ -14,9 +14,9 @@ public final class ConfigException extends Exception implements FailureWrapper {
     UNKNOWN_FLAG,
     INVALID_VALUE,
     CONFIG_FILE_UNREADABLE,
-    /** Standalone: group or others can write to the configured data folder. */
+    /** Group or others can write to the configured data folder. */
     DATA_DIR_NOT_PRIVATE,
-    /** Standalone: the data folder could not be created, restricted or checked. */
+    /** The data folder could not be created, restricted or checked. */
     DATA_DIR_UNUSABLE
   }
 

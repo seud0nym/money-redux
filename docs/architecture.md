@@ -27,7 +27,7 @@ Moving from standalone to server is a copy of the data file.
 | Standalone lifetime | Each window holds a WebSocket to the server (also used to push changes in server mode). When the last one closes and none reconnects within a 10–30 second grace period, the server shuts down cleanly. A second launch finds the running instance through a lock file and opens another window | Works with any browser; handles reloads, several windows and sleep |
 | Distribution, in order | 1. Container image, used from a browser or PWA. 2. The jar, on any OS with Java 25. 3. Windows installer (`jpackage`), unsigned at first | Covers every OS with no signing cost; Windows signing through SignPath Foundation, and macOS packages, when there is demand |
 | Internationalisation | Foundations in v1, English only: react-i18next with a lint rule against hard-coded text; `Intl` formatting by locale and currency; locale-aware amount entry; error codes from the server; financial-year start and first day of week as settings; per-locale starter categories; a pseudo-locale for development | Cheap from the first component, costly to retrofit |
-| Configuration | Command-line flags, then `MONEYREDUX_*` environment variables, then an optional `money-redux.properties`, then defaults. Standalone by default; the container sets server mode. Data: the per-user app-data folder (`%LOCALAPPDATA%\money-redux`, `~/Library/Application Support/money-redux`, `$XDG_DATA_HOME/money-redux`), `/data` in the container; one file per set of books, logs in their own folder | One typed config class, no library |
+| Configuration | Command-line flags, then `MONEYREDUX_*` environment variables, then an optional `money-redux.properties`, then defaults. Standalone by default; the container sets server mode. Data: the per-user app-data folder (`%LOCALAPPDATA%\money-redux`, `~/Library/Application Support/money-redux`, `$XDG_DATA_HOME/money-redux`), `/data` in the container; one file per set of books, logs in their own folder. In both modes the data folder must be private to its owner (Data folder, below) | One typed config class, no library |
 | Standalone security | Binds `127.0.0.1` on a random free port; a per-launch random token set as a cookie when the window opens; `Host` header checked. The window is always an app-mode Edge or Chrome/Chromium with its own profile, which loads only this app; with neither installed the launch stops with `standalone.failed` (`NO_BROWSER`, exit code 3) instead of opening the default browser (issue #60) | Stops other local users and web pages from calling the API. A cookie is scoped by host, not port, so a profile that also visits other sites would send the token to any other service on loopback, where another local user could read it |
 | Server mode (v0.1) | `0.0.0.0:8080`, TLS from a reverse proxy, forwarded headers trusted only from configured proxies; no login yet, so the app itself refuses clients outside the household network (Server mode access, below) | Login comes after v0.1 |
 | Tooling | Spotless with google-java-format; npm with `.nvmrc`; Prettier and ESLint; Vitest with Testing Library; shared privacy-safe logging in `common/` | One style and one logging API across modules |
@@ -98,6 +98,43 @@ Decided in issue #81, for v0.1.
   send any request the network rules admit; only login will.
 - **The default bind stays `0.0.0.0:8080`**, which a container needs: the network rules, not the bind, decide who is
   served. The server logs the warning `server.no_login` at every start.
+
+## Data folder
+
+Decided in issue #77; the standalone rule is from issue #64.
+
+- **Both modes refuse a data folder that group or others can write to.** Whoever can write to it can replace the
+  book, its WAL or the lock file, and the app trusts what it opens. In server mode the folder holds the whole
+  household's books and the app has no login yet, so the folder's permissions are their only local protection: the
+  same rule as standalone, by the same code (`DataFolder.prepare`).
+- **What is checked.** Before anything is written (the log folder defaults to inside the data folder), a missing
+  folder is created owner-only (`rwx------`), and the per-user default, which is the app's own, is restricted again
+  on every start. A folder that is configured (`data-dir`), or a default path that is a symbolic link, is never
+  changed: if group or others can write to it, startup stops with `config.invalid` (`DATA_DIR_NOT_PRIVATE`,
+  `data-dir`), never the path. Only the permission bits are read, as the process sees them. Where the file system
+  has no POSIX permissions (Windows), an existing configured folder, or a default path that is a symbolic link, is
+  neither checked nor changed (issue #76).
+- **The container.** The image creates `/data` owned by its own user (uid 10001) with mode `700`, and sets
+  `data-dir` to it. A named volume starts as a copy of that folder, so it passes with no setting. A bind mount
+  keeps the host folder's mode: one made with `mkdir` under the usual umask (`755`) passes; a group- or
+  world-writable share (some NAS defaults are `775` or `777`) is refused, and the operator makes it owner-only
+  (`chmod 700`) or opts out. The check is about writing: in a folder that only passes (`755`), other local users
+  can still read the book, so the docs recommend `700`. A root-owned or uid-mapped volume (rootless Docker or
+  Podman) is checked on the bits the container sees; if the container's user cannot write there, startup stops
+  when the log folder is made (`server.start_failed`), or, with the log folder elsewhere, when the book is made
+  (`book.failed`), as before. The app never changes the volume's permissions: the operator manages it, and other
+  containers or backup jobs may rely on them.
+- **A server run from the jar.** The same as standalone: with no `data-dir`, the per-user folder is created and
+  kept owner-only; a configured folder is checked and never changed.
+- **Opt-out, server mode only: `allow-shared-data-dir=true`.** For a volume whose group write access the operator
+  means, such as one a container platform makes group-writable for the app's own group (Kubernetes `fsGroup`). It
+  skips only the group-and-others write check: a missing folder is still created owner-only, the default folder is
+  still restricted, and a file, or a missing folder named through `..`, is still refused. It is taken only from the
+  flag or the environment variable, never from `money-redux.properties`: that file can sit in the folder it would
+  open up (in the container the working folder is the data folder), so whoever can write there could grant it.
+  While it is set, the server logs the warning `server.data_dir_shared` at every start, before the book is opened.
+  Standalone has no opt-out: on a desktop, the other local users are exactly whom the check keeps out, and there is
+  no managed volume.
 
 ## Money scale
 

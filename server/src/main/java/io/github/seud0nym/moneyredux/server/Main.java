@@ -35,10 +35,8 @@ public final class Main {
               Path.of("").toAbsolutePath(),
               System.getProperty("os.name"),
               Path.of(System.getProperty("user.home")));
-      if (config.mode() == Mode.STANDALONE) {
-        // Before the log folder, which defaults to inside it, is created.
-        DataFolder.prepare(config.dataDir(), config.dataDirConfigured());
-      }
+      // In both modes, before the log folder, which defaults to inside it, is created.
+      DataFolder.prepare(config);
     } catch (ConfigException e) {
       Log early = Log.consoleOnly(System.err); // lint-allow-console
       Log.Event event = early.event(Code.CONFIG_INVALID).with(Field.CONFIG_REASON, e.reason());
@@ -72,6 +70,10 @@ public final class Main {
    * outside the configured networks. The WebSocket only counts windows.
    */
   private static void runServer(Config config, Log log) {
+    if (config.allowSharedDataDir()) {
+      // Before the book is opened from the folder.
+      log.event(Code.SERVER_DATA_DIR_SHARED).emit();
+    }
     Book book;
     try {
       book = BookStarter.openConfigured(config, log);

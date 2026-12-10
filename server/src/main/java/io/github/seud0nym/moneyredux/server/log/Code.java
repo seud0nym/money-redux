@@ -11,6 +11,10 @@ public enum Code implements LogCode {
   SERVER_STARTED("server.started", Level.INFO, EnumSet.of(MODE, PORT)),
   /** Server mode has no login: whoever {@code Config.access} lets in can read and change books. */
   SERVER_NO_LOGIN("server.no_login", Level.WARN, EnumSet.noneOf(Field.class)),
+  /**
+   * Server mode with {@code allow-shared-data-dir}: group or others may write to the data folder.
+   */
+  SERVER_DATA_DIR_SHARED("server.data_dir_shared", Level.WARN, EnumSet.noneOf(Field.class)),
   SERVER_STOPPED("server.stopped", Level.INFO, EnumSet.noneOf(Field.class)),
   SERVER_START_FAILED("server.start_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
   CONFIG_INVALID("config.invalid", Level.ERROR, EnumSet.of(CONFIG_REASON), EnumSet.of(CONFIG_KEY)),
