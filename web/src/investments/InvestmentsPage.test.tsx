@@ -183,7 +183,11 @@ describe('investments page', () => {
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith('/api/accounts/{uid}/valuations', {
         params: { path: { uid: 'a-2' } },
-        body: { uid: expect.stringMatching(/^[0-9a-f-]{36}$/), postedOn: '2026-03-04', valueCents: 250050 },
+        body: {
+          uid: expect.stringMatching(/^[0-9a-f-]{36}$/),
+          postedOn: '2026-03-04',
+          valueCents: 250050,
+        },
       }),
     )
   })

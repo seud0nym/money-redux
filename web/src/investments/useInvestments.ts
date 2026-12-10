@@ -79,7 +79,12 @@ export function usePutPrice() {
 export function useCreateValuation() {
   const refresh = useRefresh()
   return useMutation({
-    mutationFn: async (input: { accountUid: string; uid: string; postedOn: string; valueCents: number }) => {
+    mutationFn: async (input: {
+      accountUid: string
+      uid: string
+      postedOn: string
+      valueCents: number
+    }) => {
       const { data, error } = await api.POST('/api/accounts/{uid}/valuations', {
         params: { path: { uid: input.accountUid } },
         body: { uid: input.uid, postedOn: input.postedOn, valueCents: input.valueCents },

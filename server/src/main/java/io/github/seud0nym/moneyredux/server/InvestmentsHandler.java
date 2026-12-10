@@ -53,7 +53,8 @@ final class InvestmentsHandler {
   static final String VALUATIONS_PATH = "/api/accounts/{uid}/valuations";
 
   private static final Set<String> PRICE_FIELDS = Set.of("asOf", "priceE10");
-  private static final Set<String> VALUATION_FIELDS = Set.of("uid", "postedOn", "valueCents", "memo");
+  private static final Set<String> VALUATION_FIELDS =
+      Set.of("uid", "postedOn", "valueCents", "memo");
 
   private InvestmentsHandler() {}
 

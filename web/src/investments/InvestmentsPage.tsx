@@ -56,9 +56,6 @@ function PriceForm({ holding, onClose }: { holding: Holding; onClose: () => void
   const [asOf, setAsOf] = useState(today())
   const [price, setPrice] = useState('')
   const [invalid, setInvalid] = useState(false)
-  // One uid per attempt: kept while the same request is sent again (after an error), new once it has
-  // been recorded or when the request changes, so a retry cannot make a second valuation.
-  const attempt = useRef<{ uid: string; postedOn: string; valueCents: number } | null>(null)
 
   const submit = () => {
     const priceE10 = parseAmount(price, 10, locale)
@@ -152,6 +149,9 @@ function ValuationForm({ account, locale }: { account: InvestmentAccount; locale
   const [postedOn, setPostedOn] = useState(today())
   const [value, setValue] = useState('')
   const [invalid, setInvalid] = useState(false)
+  // One uid per attempt: kept while the same request is sent again (after an error), new once it has
+  // been recorded or when the request changes, so a retry cannot make a second valuation.
+  const attempt = useRef<{ uid: string; postedOn: string; valueCents: number } | null>(null)
 
   const submit = () => {
     const valueCents = parseAmount(value, fractionDigits(account.currency, locale), locale)

@@ -1425,7 +1425,13 @@ class InvestmentsApiTest {
   }
 
   private String valuationBodyWithUid(String uid, String postedOn, long valueCents) {
-    return "{\"uid\":\"" + uid + "\",\"postedOn\":\"" + postedOn + "\",\"valueCents\":" + valueCents + "}";
+    return "{\"uid\":\""
+        + uid
+        + "\",\"postedOn\":\""
+        + postedOn
+        + "\",\"valueCents\":"
+        + valueCents
+        + "}";
   }
 
   @Test
