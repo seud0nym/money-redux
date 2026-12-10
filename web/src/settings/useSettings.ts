@@ -1,0 +1,34 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api } from '../api/client'
+import { apiError } from '../api/errors'
+import type { components } from '../api/schema'
+
+export type UserSettings = components['schemas']['UserSettings']
+
+const KEY = ['settings']
+
+/** The current user's locale, financial-year start and first day of the week. */
+export function useSettings() {
+  return useQuery({
+    queryKey: KEY,
+    retry: false,
+    queryFn: async () => {
+      const { data, error } = await api.GET('/api/settings')
+      if (error || !data) throw apiError(error)
+      return data
+    },
+  })
+}
+
+/** Saves all four settings; the server's answer replaces the cached ones. */
+export function useSaveSettings() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (body: UserSettings) => {
+      const { data, error } = await api.PUT('/api/settings', { body })
+      if (error || !data) throw apiError(error)
+      return data
+    },
+    onSuccess: (data) => client.setQueryData(KEY, data),
+  })
+}

@@ -8,7 +8,8 @@
     "about": "About",
     "import": "Import",
     "bills": "Bills",
-    "investments": "Investments"
+    "investments": "Investments",
+    "settings": "Settings"
   },
   "theme": {
     "toggle": "Switch between light and dark theme"
@@ -155,6 +156,10 @@
     "BILL_SPLITS_MISMATCH": "The lines do not add up to the amount: correct the schedule first.",
     "BILL_TRANSFER_CURRENCY": "A transfer line is in another currency, so this bill cannot be entered.",
     "field": {
+      "locale": "Locale",
+      "fyStartMonth": "Financial year start month",
+      "fyStartDay": "Financial year start day",
+      "firstDayOfWeek": "First day of the week",
       "postedOn": "Date",
       "number": "Number",
       "payeeUid": "Payee",
@@ -178,6 +183,19 @@
       "lineOnly": "Line {{line}}",
       "other": "A field"
     }
+  },
+  "settings": {
+    "title": "Settings",
+    "loading": "Loading settings",
+    "failed": "The settings could not be loaded.",
+    "retry": "Try again",
+    "saved": "Settings saved.",
+    "save": "Save",
+    "locale": "Locale",
+    "localeHint": "A language tag such as en-AU. It sets the defaults for dates, numbers and money.",
+    "fyStartMonth": "Financial year starts in",
+    "fyStartDay": "Financial year starts on day",
+    "firstDayOfWeek": "First day of the week"
   },
   "import": {
     "title": "Import from Money",
