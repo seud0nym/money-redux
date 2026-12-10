@@ -6,6 +6,7 @@ import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.importer.mny.log.Code;
 import io.github.seud0nym.moneyredux.importer.mny.log.Field;
+import io.github.seud0nym.moneyredux.importer.mny.stage.CheckInput;
 import java.util.concurrent.Callable;
 
 /**
@@ -28,6 +29,7 @@ public final class StepFailure extends RuntimeException implements FailureWrappe
   private long row = -1;
   private long id = Long.MIN_VALUE;
   private DataType accessType;
+  private CheckInput.Which checkInput;
 
   private StepFailure(Step step, Reason reason, Throwable original) {
     super(null, null, false, true);
@@ -80,6 +82,12 @@ public final class StepFailure extends RuntimeException implements FailureWrappe
     return this;
   }
 
+  /** Which check input file failed (never its name or path). */
+  public StepFailure checkInput(CheckInput.Which which) {
+    this.checkInput = which;
+    return this;
+  }
+
   public Step step() {
     return step;
   }
@@ -123,6 +131,9 @@ public final class StepFailure extends RuntimeException implements FailureWrappe
     }
     if (id != Long.MIN_VALUE) {
       e.with(Field.ID, id);
+    }
+    if (checkInput != null) {
+      e.with(Field.CHECK_INPUT, checkInput);
     }
     e.emit();
   }

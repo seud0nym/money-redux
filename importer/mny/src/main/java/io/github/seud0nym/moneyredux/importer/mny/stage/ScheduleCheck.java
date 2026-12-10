@@ -1,9 +1,7 @@
 package io.github.seud0nym.moneyredux.importer.mny.stage;
 
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -130,14 +128,231 @@ public final class ScheduleCheck {
 
   private ScheduleCheck() {}
 
-  public static List<Expected> read(Path privateDir, LocalDate today, List<Integer> bad)
-      throws IOException {
+  /** Why a Scheduled Bills report line was not matched to a staged schedule. */
+  public enum Miss {
+    /** No staged schedule is next due on that date. */
+    DATE,
+    /** Some are due that day, but none has that frequency. */
+    FREQUENCY,
+    /** Date and frequency fit, but not the payee. */
+    PAYEE,
+    /** Date, frequency and payee fit, but not the amount. */
+    AMOUNT,
+    /** More than one staged schedule fits on all four; never guessed. */
+    AMBIGUOUS
+  }
+
+  /** A staged schedule as the report is matched against: payee by name, amount in cents. */
+  public record Staged(
+      long id,
+      LocalDate nextDueOn,
+      String frequency,
+      int intervalCount,
+      String payee,
+      long amountCents) {}
+
+  /**
+   * What reading a Scheduled Bills report found: how many bill lines it held and which did not
+   * match (by line number). {@code report} is false for the simple layout.
+   */
+  public static final class ReportMatch {
+    boolean report;
+    int bills;
+    final Map<Integer, Miss> misses = new java.util.TreeMap<>();
+
+    public boolean report() {
+      return report;
+    }
+
+    public int bills() {
+      return bills;
+    }
+
+    public Map<Integer, Miss> misses() {
+      return misses;
+    }
+
+    public int matched() {
+      return bills - misses.size();
+    }
+  }
+
+  /** Money's frequency wording as a staging frequency, or null if not recognised. */
+  static ScheduleRules.Frequency reportFrequency(String text) {
+    String t = text.strip().toLowerCase(java.util.Locale.ROOT);
+    switch (t) {
+      case "once", "one time":
+        return new ScheduleRules.Frequency("once", 1);
+      case "daily":
+        return new ScheduleRules.Frequency("daily", 1);
+      case "weekly":
+        return new ScheduleRules.Frequency("weekly", 1);
+      case "monthly":
+        return new ScheduleRules.Frequency("monthly", 1);
+      case "twice a month":
+        return new ScheduleRules.Frequency("semi_monthly", 1);
+      case "twice a year":
+        return new ScheduleRules.Frequency("monthly", 6);
+      case "quarterly":
+        return new ScheduleRules.Frequency("monthly", 3);
+      case "yearly", "annually":
+        return new ScheduleRules.Frequency("yearly", 1);
+      default:
+        break;
+    }
+    java.util.regex.Matcher m =
+        java.util.regex.Pattern.compile("every (\\S+) (day|week|month|year)s?").matcher(t);
+    if (!m.matches()) {
+      return null;
+    }
+    int n =
+        switch (m.group(1)) {
+          case "other" -> 2;
+          case "two" -> 2;
+          case "three" -> 3;
+          case "four" -> 4;
+          case "five" -> 5;
+          case "six" -> 6;
+          case "seven" -> 7;
+          case "eight" -> 8;
+          case "nine" -> 9;
+          case "ten" -> 10;
+          case "eleven" -> 11;
+          case "twelve" -> 12;
+          default -> m.group(1).matches("\\d{1,3}") ? Integer.parseInt(m.group(1)) : -1;
+        };
+    if (n < 1) {
+      return null;
+    }
+    return new ScheduleRules.Frequency(
+        switch (m.group(2)) {
+          case "day" -> "daily";
+          case "week" -> "weekly";
+          case "month" -> "monthly";
+          default -> "yearly";
+        },
+        n);
+  }
+
+  /** Reads the schedules input in the simple layout only (no staged schedules to match). */
+  public static List<Expected> read(
+      Path privateDir,
+      LocalDate today,
+      List<Integer> bad,
+      io.github.seud0nym.moneyredux.common.log.Log log) {
+    return read(privateDir, today, bad, log, List.of(), new ReportMatch());
+  }
+
+  /**
+   * Reads the schedules input. Two layouts are accepted: one simple line per schedule ({@code
+   * <schedule id>,<next date>[,<amount>]}), or Money's <i>Scheduled Bills</i> report (Date,
+   * Frequency, Payee, Account, Category, Amount), in which each bill is matched to a staged
+   * schedule by next date, frequency, payee and amount. Report lines that match none (or more than
+   * one) are recorded in {@code match} by line number and reason. Returns null if there is no input
+   * file.
+   */
+  public static List<Expected> read(
+      Path privateDir,
+      LocalDate today,
+      List<Integer> bad,
+      io.github.seud0nym.moneyredux.common.log.Log log,
+      List<Staged> staged,
+      ReportMatch match) {
     Path file = privateDir.resolve(FILE_NAME);
     List<Expected> out = new ArrayList<>();
     if (!Files.isRegularFile(file)) {
       return null;
     }
-    List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+    List<String> lines = CheckInput.readLines(file, CheckInput.Which.SCHEDULES, log);
+    int header = -1;
+    int dateCol = -1;
+    int frqCol = -1;
+    int payeeCol = -1;
+    int amountCol = -1;
+    for (int i = 0; i < lines.size() && header < 0; i++) {
+      List<String> f = BalanceCheck.csvFields(lines.get(i).strip());
+      if (f == null) {
+        continue;
+      }
+      List<String> labels =
+          f.stream().map(x -> x.strip().toLowerCase(java.util.Locale.ROOT)).toList();
+      if (labels.contains("date")
+          && labels.contains("frequency")
+          && labels.contains("payee")
+          && labels.contains("amount")) {
+        header = i;
+        dateCol = labels.indexOf("date");
+        frqCol = labels.indexOf("frequency");
+        payeeCol = labels.indexOf("payee");
+        amountCol = labels.indexOf("amount");
+      }
+    }
+    if (header >= 0) {
+      match.report = true;
+      int width = Math.max(Math.max(dateCol, frqCol), Math.max(payeeCol, amountCol)) + 1;
+      for (int i = header + 1; i < lines.size(); i++) {
+        String line = lines.get(i).strip();
+        if (line.isEmpty()) {
+          continue;
+        }
+        List<String> f = BalanceCheck.csvFields(line);
+        if (f == null || f.size() < width) {
+          bad.add(i + 1);
+          continue;
+        }
+        LocalDate d;
+        long cents;
+        try {
+          d = date(f.get(dateCol).strip(), today);
+          cents =
+              new BigDecimal(f.get(amountCol).strip().replace("$", "").replace(",", ""))
+                  .movePointRight(2)
+                  .setScale(0, RoundingMode.HALF_EVEN)
+                  .longValueExact();
+        } catch (RuntimeException e) {
+          bad.add(i + 1);
+          continue;
+        }
+        match.bills++;
+        ScheduleRules.Frequency frq = reportFrequency(f.get(frqCol));
+        String payee = f.get(payeeCol).strip();
+        List<Staged> hits = new ArrayList<>(staged);
+        Miss miss = null;
+        hits.removeIf(s -> !d.equals(s.nextDueOn()));
+        if (hits.isEmpty()) {
+          miss = Miss.DATE;
+        } else {
+          hits.removeIf(
+              s ->
+                  frq == null
+                      || !frq.frequency().equals(s.frequency())
+                      || frq.intervalCount() != s.intervalCount());
+          if (hits.isEmpty()) {
+            miss = Miss.FREQUENCY;
+          } else {
+            // A schedule with no payee matches a bill whose Payee is blank.
+            hits.removeIf(
+                s -> !(s.payee() == null ? "" : s.payee().strip()).equalsIgnoreCase(payee));
+            if (hits.isEmpty()) {
+              miss = Miss.PAYEE;
+            } else {
+              hits.removeIf(s -> s.amountCents() != cents);
+              if (hits.isEmpty()) {
+                miss = Miss.AMOUNT;
+              } else if (hits.size() > 1) {
+                miss = Miss.AMBIGUOUS;
+              }
+            }
+          }
+        }
+        if (miss != null) {
+          match.misses.put(i + 1, miss);
+        } else {
+          out.add(new Expected(hits.get(0).id(), d, cents));
+        }
+      }
+      return out;
+    }
     for (int i = 0; i < lines.size(); i++) {
       String line = lines.get(i).strip();
       if (line.isEmpty() || line.startsWith("#")) {

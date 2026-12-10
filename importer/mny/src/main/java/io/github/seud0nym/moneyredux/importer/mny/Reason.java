@@ -44,5 +44,7 @@ public enum Reason {
    * The private directory is not a directory, is writable by group or others, or is owned by
    * another user.
    */
-  PRIVATE_DIR_PERMISSIONS
+  PRIVATE_DIR_PERMISSIONS,
+  /** A check input file (balances, values or schedules) exists but could not be read. */
+  CHECK_INPUT_UNREADABLE
 }

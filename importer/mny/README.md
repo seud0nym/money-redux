@@ -142,8 +142,8 @@ an investment account stays in `txn`, so an investment account's own cash is sti
 
 Checks:
 - `stage.lot_check`: per account and security, the open lots' quantity against the computed holding.
-- `stage.value`: per account, against `private/money-values.csv`, which has the same format as `money-balances.csv`
-  and holds the value Money shows for each account.
+- `stage.value`: per account, against `private/money-values.csv`: Money's Portfolio Value by Investment Account export,
+  or the simple `money-balances.csv` layout holding the value Money shows for each account (see "Check input files").
 - `stage.qty_rule`: tries every add/remove/no-effect assignment of the activity codes, with prices from the price list
   alone or the price list plus transaction prices, and logs the default rule's match count followed by the best rules
   found. Codes, account ids and counts only.
@@ -157,7 +157,8 @@ next due date, end date, maximum count, auto-enter and `is_active` follow the ru
 column=active.<frequency>x<interval>`). The private report lists each active schedule's due dates for the next three
 months, to compare with Money's bill list.
 
-To find the rule behind wrong next dates or amounts, list schedules in `private/money-schedules.csv`, one per line:
+To find the rule behind wrong next dates or amounts, put Money's Scheduled Bills export in `private/money-schedules.csv`
+(see "Check input files"), or list schedules one per line:
 `<schedule id>,<next date from Money>[,<amount from Money>]`, with dates as `13/1/2027`, `13/1` or `2027-01-13`. Each
 candidate rule (`ScheduleCheck.DateRule`, `AmountRule`) is logged as matching or not per id, with a summary per rule;
 the report's "SCHEDULE CHECK" section shows every candidate's date and amount.
@@ -186,12 +187,38 @@ children, sign and digit count of the difference, and whether it adds up without
 is then added) and
 `stage.orphan_parent` (why the parents of orphaned split children were not staged).
 
+### Check input files
+
+The stage checks compare staging with files you put in the `private/` directory. Each accepts Money's own exported
+report, saved as CSV, so you only drop the export in and rename it; a simple hand-made layout still works.
+
+| File in `private/` | Export from Money | Simple layout |
+|---|---|---|
+| `money-balances.csv` | **Account Balances** report (with details, as in `src/test/resources/synthetic/sample-account_balances.csv`). The *Current Balance* column is used (not *Opening*); accounts are matched by name. | `<id or account name>,<balance>` per line, e.g. `12,-1234.56`; `#` starts a comment |
+| `money-values.csv` | **Portfolio Value by Investment Account** report. Each `Total <account>` row's *Value* is used, matched by account name. (The by-investment-type report has no account totals and will not match.) | same as `money-balances.csv` |
+| `money-schedules.csv` | **Scheduled Bills** report (Date, Frequency, Payee, Account, Category, Amount). Each bill is matched to a staged schedule by next date, frequency, payee and amount. | `<schedule id>,<next date>[,<amount>]`, dates as `13/1/2027`, `13/1` or `2027-01-13` |
+
+Title lines, blank lines, header rows and trailing NUL characters in an export are skipped. A name that fits more than
+one staged account (names can repeat or differ only in case; an exact match wins over a case-insensitive one) is
+reported as ambiguous, never guessed.
+
+Accepted encodings: UTF-8, UTF-8 with a byte-order mark (the mark is ignored), or Windows-1252 (used when the file is
+not valid UTF-8, as files saved on Windows often are). The encoding used is logged as `stage.check_input_encoding`
+(`check_input=BALANCES|VALUES|SCHEDULES`, `encoding=UTF_8|UTF_8_BOM|WINDOWS_1252`), never the file name or content.
+A file that exists but cannot be read stops the run with `reason=CHECK_INPUT_UNREADABLE` and `check_input=<which>`.
+
+Lines that could not be used are logged by line number only: `stage.balance_input_bad` (not a valid line),
+`stage.balance_input_unmatched` (no staged account of that name), `stage.balance_input_ambiguous`. For the schedules
+report, `stage.schedule_report` gives the bills read, matched and not matched; `stage.schedule_report_miss` counts the
+unmatched by reason (`DATE`, `FREQUENCY`, `PAYEE`, `AMOUNT`, `AMBIGUOUS`: the first criterion that no staged schedule
+satisfied), and `stage.schedule_report_line` gives each unmatched line number with its reason.
+
 ### Balance check
 
 `private/report.txt` lists every account's staged balance (opening balance plus all non-void transactions, any date),
-with its Money id. To compare automatically, create `private/money-balances.csv` with one line per account, copied from
-Money's account list: `<id or account name>,<balance>`, for example `12,-1234.56`. Standard CSV quoting works, as a
-spreadsheet writes it: `"Savings, joint","1,234.56"`. The next
+with its Money id. To compare automatically, put the Account Balances export (above) in `private/money-balances.csv`,
+or create it with one line per account: `<id or account name>,<balance>`, for example `12,-1234.56`. Standard CSV
+quoting works, as a spreadsheet writes it: `"Savings, joint","1,234.56"`. The next
 `stage` run logs, per account, only the id, kind, match, the sign of the difference and its number of digits, plus a
 summary. The exact differences appear in the private report only. Investment accounts hold cash only until step 5.
 

@@ -1837,6 +1837,30 @@ public final class Stager {
   }
 
   /**
+   * The account's name as Money has it: staging adds " (n)" to a repeated name, but a check input
+   * exported from Money carries the original, so repeated names must stay repeated to be reported
+   * as ambiguous.
+   */
+  static String sourceName(Accounts.Account a) {
+    return a.notes().contains(Adjustment.NAME_DUPLICATE_RENAMED)
+        ? a.name().replaceFirst(" \\(\\d+\\)$", "")
+        : a.name();
+  }
+
+  /** Logs the input lines a balance or value check could not use, by line number only. */
+  private void logInputLines(BalanceCheck.Outcome o) {
+    for (Integer line : o.badLines()) {
+      log.event(Code.STAGE_BALANCE_INPUT_BAD).with(Field.LINE, line).emit();
+    }
+    for (Integer line : o.unmatchedLineNumbers()) {
+      log.event(Code.STAGE_BALANCE_INPUT_UNMATCHED).with(Field.LINE, line).emit();
+    }
+    for (Integer line : o.ambiguousLineNumbers()) {
+      log.event(Code.STAGE_BALANCE_INPUT_AMBIGUOUS).with(Field.LINE, line).emit();
+    }
+  }
+
+  /**
    * Staged balances, compared with the user's input file if present. Logs ids, pass/fail and digit
    * counts only.
    */
@@ -1852,22 +1876,22 @@ public final class Stager {
       }
     }
     Map<Long, String> names = new HashMap<>();
+    Map<Long, String> stagedNames = new HashMap<>();
     Map<Long, AccountKind> kinds = new HashMap<>();
     t.accounts()
         .accounts()
         .forEach(
             a -> {
-              names.put(a.id(), a.name());
+              names.put(a.id(), sourceName(a));
+              stagedNames.put(a.id(), a.name());
               kinds.put(a.id(), a.kind());
             });
-    BalanceCheck.Outcome o = BalanceCheck.run(privateDir, staged, names);
+    BalanceCheck.Outcome o = BalanceCheck.run(privateDir, staged, names, stagedNames, log);
     if (!o.inputPresent()) {
       log.event(Code.STAGE_BALANCE_NO_INPUT).with(Field.COUNT, staged.size()).emit();
       return o;
     }
-    for (Integer line : o.badLines()) {
-      log.event(Code.STAGE_BALANCE_INPUT_BAD).with(Field.LINE, line).emit();
-    }
+    logInputLines(o);
     Map<Long, Map<BalanceComponents.Key, BalanceComponents.Sum>> comps =
         BalanceComponents.compute(t.trnRows(), t.splitLinks(), t.txns(), t.runDate(), openings(t));
     for (BalanceCheck.Line l : o.byAccount().values()) {
@@ -2040,23 +2064,31 @@ public final class Stager {
     }
     // lastValueCents = staged;
     Map<Long, String> names = new HashMap<>();
+    Map<Long, String> stagedNames = new HashMap<>();
     Map<Long, AccountKind> kinds = new HashMap<>();
     t.accounts()
         .accounts()
         .forEach(
             a -> {
-              names.put(a.id(), a.name());
+              names.put(a.id(), sourceName(a));
+              stagedNames.put(a.id(), a.name());
               kinds.put(a.id(), a.kind());
             });
-    BalanceCheck.Outcome o = BalanceCheck.run(privateDir, ValueCheck.FILE_NAME, staged, names);
+    BalanceCheck.Outcome o =
+        BalanceCheck.run(
+            privateDir,
+            ValueCheck.FILE_NAME,
+            CheckInput.Which.VALUES,
+            staged,
+            names,
+            stagedNames,
+            log);
     lastValues = o;
     if (!o.inputPresent()) {
       log.event(Code.STAGE_VALUE_NO_INPUT).with(Field.COUNT, staged.size()).emit();
       return;
     }
-    for (Integer line : o.badLines()) {
-      log.event(Code.STAGE_BALANCE_INPUT_BAD).with(Field.LINE, line).emit();
-    }
+    logInputLines(o);
     Map<Long, Long> money = new TreeMap<>();
     for (BalanceCheck.Line l : o.byAccount().values()) {
       if (l.moneyCents() == null) {
@@ -2170,7 +2202,23 @@ public final class Stager {
    */
   private void scheduleCheck(Transformed t, Path privateDir, Path rawFile) throws Exception {
     List<Integer> bad = new ArrayList<>();
-    List<ScheduleCheck.Expected> expected = ScheduleCheck.read(privateDir, t.runDate(), bad);
+    Map<Long, String> payeeNames = new HashMap<>();
+    t.payees().payees().forEach(p -> payeeNames.put(p.id(), p.name()));
+    List<ScheduleCheck.Staged> reportSchedules =
+        t.schedules().schedules().stream()
+            .map(
+                s ->
+                    new ScheduleCheck.Staged(
+                        s.id(),
+                        s.nextDueOn(),
+                        s.frequency(),
+                        s.intervalCount(),
+                        s.payeeId() == null ? null : payeeNames.get(s.payeeId()),
+                        s.amountCents()))
+            .toList();
+    ScheduleCheck.ReportMatch reportMatch = new ScheduleCheck.ReportMatch();
+    List<ScheduleCheck.Expected> expected =
+        ScheduleCheck.read(privateDir, t.runDate(), bad, log, reportSchedules, reportMatch);
     if (expected == null) {
       log.event(Code.STAGE_SCHEDULE_CHECK_NO_INPUT)
           .with(Field.COUNT, t.schedules().schedules().size())
@@ -2179,6 +2227,30 @@ public final class Stager {
     }
     for (Integer line : bad) {
       log.event(Code.STAGE_BALANCE_INPUT_BAD).with(Field.LINE, line).emit();
+    }
+    if (reportMatch.report()) {
+      reportMatch
+          .misses()
+          .forEach(
+              (line, miss) ->
+                  log.event(Code.STAGE_SCHEDULE_REPORT_LINE)
+                      .with(Field.LINE, line)
+                      .with(Field.MISS, miss)
+                      .emit());
+      for (ScheduleCheck.Miss miss : ScheduleCheck.Miss.values()) {
+        long n = reportMatch.misses().values().stream().filter(m -> m == miss).count();
+        if (n > 0) {
+          log.event(Code.STAGE_SCHEDULE_REPORT_MISS)
+              .with(Field.MISS, miss)
+              .with(Field.COUNT, n)
+              .emit();
+        }
+      }
+      log.event(Code.STAGE_SCHEDULE_REPORT)
+          .with(Field.COMPARED, reportMatch.bills())
+          .with(Field.EXPLAINED, reportMatch.matched())
+          .with(Field.DIFFERING, reportMatch.misses().size())
+          .emit();
     }
     Map<Long, Transactions.Row> trnById = new HashMap<>();
     t.trnRows().forEach(r -> trnById.put(r.htrn(), r));

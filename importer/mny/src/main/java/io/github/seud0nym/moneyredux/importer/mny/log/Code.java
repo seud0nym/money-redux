@@ -24,7 +24,8 @@ public enum Code implements LogCode {
       ACCESS_TYPE,
       ID,
       FORMAT_VERSION,
-      EXPECTED),
+      EXPECTED,
+      CHECK_INPUT),
   CLI_USAGE("cli.usage", Level.ERROR, req(REASON)),
   CLEANUP_FAILED("cleanup.failed", Level.WARN, req(STEP, EXCEPTION)),
 
@@ -169,6 +170,20 @@ public enum Code implements LogCode {
   /** No balance input file; balances are listed in the private report only. */
   STAGE_BALANCE_NO_INPUT("stage.balance_no_input", Level.INFO, req(COUNT)),
   STAGE_BALANCE_INPUT_BAD("stage.balance_input_bad", Level.ERROR, req(LINE)),
+  /**
+   * A balance or value input line whose account name is not a staged account (line number only).
+   */
+  STAGE_BALANCE_INPUT_UNMATCHED("stage.balance_input_unmatched", Level.ERROR, req(LINE)),
+  /** A balance or value input line whose account name fits more than one staged account. */
+  STAGE_BALANCE_INPUT_AMBIGUOUS("stage.balance_input_ambiguous", Level.ERROR, req(LINE)),
+  /** How a check input file was decoded: the encoding name only. */
+  STAGE_CHECK_INPUT_ENCODING("stage.check_input_encoding", Level.INFO, req(CHECK_INPUT, ENCODING)),
+  /** A Scheduled Bills report line that matched no staged schedule, and why (line number only). */
+  STAGE_SCHEDULE_REPORT_LINE("stage.schedule_report_line", Level.ERROR, req(LINE, MISS)),
+  /** Scheduled Bills report totals: bills read, matched to a staged schedule, and not matched. */
+  STAGE_SCHEDULE_REPORT("stage.schedule_report", Level.INFO, req(COMPARED, EXPLAINED, DIFFERING)),
+  /** Scheduled Bills report lines not matched, by reason. */
+  STAGE_SCHEDULE_REPORT_MISS("stage.schedule_report_miss", Level.INFO, req(MISS, COUNT)),
   /**
    * A split transaction whose children do not sum to it: ids, counts, sign and digit count only.
    */
