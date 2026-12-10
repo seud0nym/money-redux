@@ -71,17 +71,14 @@ export function useTxn(uid: string) {
   })
 }
 
-/** What a save sends: a new transaction or a replacement, and a payee to create first, if any. */
+/** What a save sends: a new transaction or a replacement. */
 export interface Save {
   /** The transaction replaced; a new one when absent. */
   uid?: string
   /** The version of the transaction replaced, as read: the server refuses a stale one (`STALE`). */
   version?: number
+  /** A name typed that matches no payee goes in `input.newPayeeName`: the server creates the payee in the same write. */
   input: TxnInput
-  /** A name typed that matches no payee: created first, and the transaction refers to it. */
-  newPayeeName?: string
-  /** Told of the payee created, so that a retry after a refused save refers to it. */
-  onPayeeCreated?: (payee: PayeeItem) => void
 }
 
 /**
@@ -111,26 +108,12 @@ export function isStale(err: unknown): boolean {
   return err instanceof ApiError && err.code === 'STALE'
 }
 
-/** Creates or replaces a transaction in the account, creating a new payee first when asked. */
+/** Creates or replaces a transaction in the account; a new payee is created by the same write. */
 export function useSaveTxn(accountUid: string) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async ({
-      uid,
-      version,
-      input,
-      newPayeeName,
-      onPayeeCreated,
-    }: Save): Promise<TxnDetail> => {
-      let payeeUid = input.payeeUid
-      if (newPayeeName) {
-        const { data, error } = await api.POST('/api/payees', { body: { name: newPayeeName } })
-        if (error || !data?.uid) throw apiError(error)
-        payeeUid = data.uid
-        onPayeeCreated?.(data)
-        void client.invalidateQueries({ queryKey: ['payees'] })
-      }
-      const body = { ...input, payeeUid }
+    mutationFn: async ({ uid, version, input }: Save): Promise<TxnDetail> => {
+      const body = input
       if (uid && version === undefined) throw new ApiError('UNKNOWN')
       const { data, error } = uid
         ? await api.PUT('/api/transactions/{uid}', {
@@ -144,7 +127,10 @@ export function useSaveTxn(accountUid: string) {
       if (error || !data) throw apiError(error)
       return data
     },
-    onSuccess: () => refresh(client),
+    onSuccess: (_, { input }) => {
+      if (input.newPayeeName) void client.invalidateQueries({ queryKey: ['payees'] })
+      refresh(client)
+    },
   })
 }
 

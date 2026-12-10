@@ -182,6 +182,7 @@ function bodyOf(c: Call) {
   return c.init.body as {
     postedOn: string
     payeeUid: string | null
+    newPayeeName: string | null
     memo: string | null
     amountCents: number
     clearedState: string
@@ -293,12 +294,13 @@ describe('new entry', () => {
     await user.keyboard('-12.50{Enter}')
 
     await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
-    expect(sent('POST', '/api/payees')[0].init.body).toEqual({ name: 'Canary Newcomer' })
+    expect(sent('POST', '/api/payees')).toHaveLength(0)
     const body = bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0])
     expect(body).toMatchObject({
       postedOn: '2024-05-06',
       number: '101',
-      payeeUid: 'p-new',
+      payeeUid: null,
+      newPayeeName: 'Canary Newcomer',
       memo: 'Canary note',
       amountCents: -1250,
       clearedState: 'uncleared',
@@ -481,7 +483,7 @@ describe('review fixes', () => {
     expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue('')
   })
 
-  it('a save retried after a refusal reuses the payee the first try created', async () => {
+  it('a save retried after a refusal names the new payee again and creates none itself', async () => {
     const user = userEvent.setup()
     let refuse = true
     handler = (c) => {
@@ -503,20 +505,16 @@ describe('review fixes', () => {
     expect(await within(form).findByText(/Other amount/)).toBeInTheDocument()
     await user.click(within(form).getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(2))
-    expect(sent('POST', '/api/payees')).toHaveLength(1)
-    expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[1]).payeeUid).toBe('p-new')
+    expect(sent('POST', '/api/payees')).toHaveLength(0)
+    for (const c of sent('POST', '/api/accounts/{uid}/transactions')) {
+      expect(bodyOf(c)).toMatchObject({ payeeUid: null, newPayeeName: 'Canary Newcomer' })
+    }
   })
 
-  it('a payee typed while a new one is being created is kept, not replaced', async () => {
+  it('a payee corrected after a refusal is sent as typed', async () => {
     const user = userEvent.setup()
-    let created: (a: Answer) => void = () => {}
     let refuse = true
     handler = (c) => {
-      if (c.method === 'POST' && c.path === '/api/payees') {
-        return new Promise<Answer>((resolve) => {
-          created = resolve
-        })
-      }
       if (c.method === 'POST' && c.path === '/api/accounts/{uid}/transactions' && refuse) {
         refuse = false
         return { error: { code: 'TRANSFER_AMOUNT', params: {} } }
@@ -531,16 +529,15 @@ describe('review fixes', () => {
     const payee = within(form).getByLabelText('Payee', { selector: 'input' })
     await user.type(payee, 'Canary Typo')
     await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '5{Enter}')
-    await waitFor(() => expect(sent('POST', '/api/payees')).toHaveLength(1))
+    expect(await within(form).findByText(/other account's currency/)).toBeInTheDocument()
     await user.clear(payee)
     await user.type(payee, 'Canary Fixed')
-    created({ data: { uid: 'p-typo', name: 'Canary Typo', hidden: false } })
-    expect(await within(form).findByText(/other account's currency/)).toBeInTheDocument()
-    expect(payee).toHaveValue('Canary Fixed')
-
     await user.click(within(form).getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(sent('POST', '/api/payees')).toHaveLength(2))
-    expect(sent('POST', '/api/payees')[1].init.body).toEqual({ name: 'Canary Fixed' })
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(2))
+    expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[1]).newPayeeName).toBe(
+      'Canary Fixed',
+    )
+    expect(sent('POST', '/api/payees')).toHaveLength(0)
   })
 
   it('an edit waits for the account list, so a transfer keeps its other amount', async () => {
