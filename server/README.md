@@ -47,13 +47,16 @@ does not come from the household network:
   Caddy and Traefik do it by default), not pass the client's header through unchanged. Earlier entries, which a
   client can write, are skipped because the rightmost untrusted address wins. List only the proxies' own
   addresses in `trusted-proxies`, never a range with clients in it: a client at a trusted address can claim any
-  address.
+  address. In a chain of proxies, list every one you control between the client and the app, each appending what it
+  saw: an unlisted proxy inside an allowed network is taken for the client.
 - **Host.** An IP literal, a single-label name, a name under `.local`, `.home.arpa` or `.internal`, or one of
   `allowed-hosts` (exact names, no port), else 403 `HOST_NOT_ALLOWED`. A reverse proxy that passes the browser's
   own name through needs that name listed.
 
 The two network settings are comma-separated IP addresses or CIDR ranges; setting `allowed-networks` replaces the
-default list. Names are never looked up. Widening `allowed-networks` beyond the household's own addresses (for
+default list. Names are never looked up. The default admits any private address, not only the household's: if a
+guest, IoT or other private network can reach the server, set `allowed-networks` to the household's own ranges
+(for example `192.168.1.0/24,127.0.0.1`), or keep the port reachable from the household network only. Widening `allowed-networks` beyond the household's own addresses (for
 example `0.0.0.0/0`) serves your books to whoever can reach the port. At every start the server logs the warning
 `server.no_login`.
 

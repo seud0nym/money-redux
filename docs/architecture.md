@@ -54,10 +54,14 @@ Decided in issue #81, for v0.1.
     come from to `X-Forwarded-For` (nginx `$proxy_add_x_forwarded_for`; Caddy and Traefik by default), never relay
     the client's own header unchanged or replace it with a client-supplied value. `trusted-proxies` lists only the
     proxies' own addresses, never a range that holds clients: a client at a trusted address can name any address
-    it likes.
+    it likes. Every proxy between the client and the app is listed: an unlisted one inside an allowed network is
+    taken for the client.
   - A client outside `allowed-networks` is refused (`CLIENT_NOT_ALLOWED`). The default is loopback, the private
     IPv4 ranges (10/8, 172.16/12, 192.168/16), IPv4 link-local, and IPv6 unique-local and link-local. A LAN that
-    uses global IPv6 addresses lists its prefix.
+    uses global IPv6 addresses lists its prefix. The default checks the kind of address, not the household: it
+    works with no setting, but serves any guest, IoT or other private network routed to the server. So either the
+    household network is the only one that can reach the port, or `allowed-networks` names the household's own
+    ranges. The docs say so where the default is described.
   - The `Host` must be an IP literal, a single-label name (`nas`), a name under `.local`, `.home.arpa` or
     `.internal`, or one listed in `allowed-hosts`, else `HOST_NOT_ALLOWED`. This stops DNS rebinding: a page on
     another site whose name is made to point at the server sends its own name.
