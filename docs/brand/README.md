@@ -34,7 +34,7 @@ renderers without SVG filters show the SVGs with a clean stamp.
 
 ```
 git clone --depth 1 --filter=blob:none --sparse https://github.com/google/fonts && (cd fonts && git sparse-checkout set ofl/spacegrotesk ofl/oswald)
-pip install fonttools cairosvg pillow
+pip install -r docs/brand/requirements.txt
 python3 docs/brand/make_brand.py fonts docs/brand
 ```
 
