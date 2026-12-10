@@ -127,6 +127,9 @@ CI cannot start a real browser. Before a release, with the runnable jar (`java -
 4. On Windows, check the owner-only ACL on the lock file, the `browser/` folder and a launch page (`icacls <path>`
    lists one entry, the owner; under UAC the owner can be the Administrators group, which is accepted).
 
+Record only pass or fail and the OS in the table below. Do not paste `icacls` output or paths there, in an issue or in
+chat: they show account names.
+
 | Date | OS and browser | Launch, then launch again | Close both | Lock file empty | ACL |
 |---|---|---|---|---|---|
 | not yet run | Windows 11, Edge | | | | |

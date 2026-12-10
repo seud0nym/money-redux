@@ -129,7 +129,8 @@ class InstanceLockTest {
       List<AclEntry> acl =
           Files.getFileAttributeView(lockFile(), AclFileAttributeView.class).getAcl();
       assertEquals(1, acl.size());
-      assertEquals(Files.getOwner(lockFile()), acl.get(0).principal());
+      assertTrue(
+          Files.getOwner(lockFile()).equals(acl.get(0).principal()), "ACL entry is not the owner");
       assertEquals(AclEntryType.ALLOW, acl.get(0).type());
     }
   }
