@@ -768,6 +768,36 @@ class MnyImportExtrasTest {
         .goal(731, "CANARY_GOAL", "2025-06-30", 500_000L);
   }
 
+  /**
+   * A Money import never loads the budget group seed (docs/schema-design.md, section 7): the book's
+   * groups are the live budget's own, each with its Money id, even when one has a starter group's
+   * kind and name, and none at all when the live budget has none. "Expenses" and "Income" are the
+   * starter seed's names on purpose, not canaries: they must not be mapped onto seeded groups.
+   */
+  @Test
+  void budgetGroupsAreMoneysOwnAndNeverSeeded() {
+    run(
+        withBudget()
+            .budgetGroup(713, 701, "expense", "Expenses")
+            .budgetGroup(714, 701, "income", "Income"));
+    assertEquals(3, bk.dsl().fetchCount(BUDGET_GROUP));
+    assertEquals(0, bk.dsl().fetchCount(BUDGET_GROUP, BUDGET_GROUP.MNY_ID.isNull()));
+    assertEquals(
+        List.of(0L, 1L, 2L),
+        bk.dsl()
+            .select(BUDGET_GROUP.SORT_ORDER)
+            .from(BUDGET_GROUP)
+            .orderBy(BUDGET_GROUP.MNY_ID)
+            .fetch(BUDGET_GROUP.SORT_ORDER));
+  }
+
+  @Test
+  void liveBudgetWithNoGroupsLeavesTheBookWithNone() {
+    ImportResult r = run(staging().budget(701, true, null));
+    assertEquals(0, bk.dsl().fetchCount(BUDGET_GROUP));
+    assertEquals(0L, r.count(ImportCount.BUDGET_GROUP));
+  }
+
   @Test
   void liveBudgetIsImportedAndTheLeftoverIsDropped() {
     ImportResult r = run(withBudget());
