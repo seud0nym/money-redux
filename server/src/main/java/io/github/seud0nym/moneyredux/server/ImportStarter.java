@@ -29,12 +29,19 @@ public final class ImportStarter {
    */
   public static ImportService open(Config config, Book book, Log log) {
     try {
-      // Both resolved through symbolic links, and the resolved temp folder is the one the service
-      // empties, so the check covers exactly what is deleted. The book is open, so its file
-      // exists.
-      Path temp = Files.createDirectories(config.dataDir().resolve(TEMP_DIR)).toRealPath();
-      Path realBook = config.bookFile().toAbsolutePath().toRealPath();
-      if (realBook.startsWith(temp)) {
+      // The service empties the resolved temp folder, deleting a link in it without following it.
+      // So the book is refused if the cleanup could delete the configured path (it is written
+      // inside the folder, or its own folder is) or the file it names (the target is inside).
+      Path given = config.dataDir().resolve(TEMP_DIR);
+      Path temp = Files.createDirectories(given).toRealPath();
+      Path configured = config.bookFile().toAbsolutePath();
+      Path entry = configured.normalize();
+      boolean inside =
+          entry.startsWith(given.toAbsolutePath().normalize())
+              || entry.startsWith(temp)
+              || configured.getParent().toRealPath().startsWith(temp)
+              || configured.toRealPath().startsWith(temp);
+      if (inside) {
         throw new IllegalStateException("book file inside the import temp folder");
       }
       return new ImportService(book, new MnyExtractor(config.logDir()), temp, log);

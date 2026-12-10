@@ -56,6 +56,45 @@ class ImportStarterTest {
   }
 
   @Test
+  void refusesABookPathThatCleanupWouldDeleteEvenWhenItsTargetIsOutside() throws Exception {
+    Log log =
+        Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+    Path data = Files.createDirectory(tmp.resolve("data"));
+    Path outside = Files.createDirectory(tmp.resolve("outside"));
+    Path target = outside.resolve("actual.sqlite");
+    Files.writeString(target, "CANARY_BOOK_CONTENT");
+    Path temp = Files.createDirectories(data.resolve(ImportStarter.TEMP_DIR));
+    Path linkedFile = temp.resolve("book.sqlite");
+    Path linkedDir = temp.resolve("sub");
+    try {
+      Files.createSymbolicLink(linkedFile, target);
+      Files.createSymbolicLink(linkedDir, outside);
+    } catch (UnsupportedOperationException | java.io.IOException e) {
+      org.junit.jupiter.api.Assumptions.assumeTrue(false, "no symbolic links here");
+    }
+    Book b = Book.create(tmp.resolve("other.sqlite"), log);
+    try {
+      for (Path configured : new Path[] {linkedFile, linkedDir.resolve("actual.sqlite")}) {
+        Config c =
+            new Config(
+                Mode.SERVER,
+                "127.0.0.1",
+                0,
+                data,
+                true,
+                data.resolve("logs"),
+                configured,
+                Duration.ofSeconds(15));
+        assertThrows(IllegalStateException.class, () -> ImportStarter.open(c, b, log));
+      }
+      assertTrue(Files.isSymbolicLink(linkedFile), "the link is left alone");
+      assertTrue(Files.exists(target));
+    } finally {
+      b.close();
+    }
+  }
+
+  @Test
   void refusesABookFileThatIsALinkIntoTheTempFolder() throws Exception {
     Log log =
         Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
