@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
@@ -8,6 +8,12 @@ import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { createI18n } from '../i18n'
 import { ImportPage } from './ImportPage'
+import { useImportEvents } from './useImport'
+
+function WithEvents() {
+  useImportEvents()
+  return <ImportPage />
+}
 
 // Synthetic data only.
 const marker = { accountName: '_MoneyRedux', accountNumber: '0123456789' }
@@ -16,16 +22,14 @@ const idle = { state: 'IDLE', step: null, reason: null, mnyId: null, result: nul
 const get = vi.fn()
 vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...args) } }))
 
-function renderPage() {
+function renderPage(withEvents = false) {
   const client = createQueryClient()
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
     <MantineProvider>
       <I18nextProvider i18n={createI18n('en-US')}>
         <QueryClientProvider client={client}>
-          <MemoryRouter>
-            <ImportPage />
-          </MemoryRouter>
+          <MemoryRouter>{withEvents ? <WithEvents /> : <ImportPage />}</MemoryRouter>
         </QueryClientProvider>
       </I18nextProvider>
     </MantineProvider>,
@@ -168,5 +172,61 @@ describe('ImportPage', () => {
       await screen.findByText(/not the Money file this book was imported from/),
     ).toBeInTheDocument()
     expect(screen.getByText('Your book was not changed.')).toBeInTheDocument()
+  })
+
+  describe('when the upload response and the WebSocket race', () => {
+    class FakeSocket {
+      static last: FakeSocket
+      onopen: (() => void) | null = null
+      onmessage: ((e: { data: string }) => void) | null = null
+      onclose: (() => void) | null = null
+      constructor() {
+        FakeSocket.last = this
+      }
+      close() {}
+    }
+
+    async function startUpload() {
+      vi.stubGlobal('WebSocket', FakeSocket)
+      let resolveFetch!: (v: unknown) => void
+      const fetchMock = vi.fn().mockReturnValue(new Promise((r) => (resolveFetch = r)))
+      vi.stubGlobal('fetch', fetchMock)
+      renderPage(true)
+      const user = userEvent.setup()
+      await screen.findByText('Money file')
+      await user.upload(
+        document.querySelector('input[type="file"]') as HTMLInputElement,
+        new File(['x'], 'canary.mny', { type: 'application/octet-stream' }),
+      )
+      await user.click(screen.getByRole('button', { name: 'Import' }))
+      const send = (status: unknown) =>
+        act(() => FakeSocket.last.onmessage?.({ data: JSON.stringify({ type: 'import', status }) }))
+      const respond = (status: unknown) =>
+        act(async () => resolveFetch({ ok: true, json: async () => status }))
+      return { send, respond }
+    }
+
+    const running = { ...idle, state: 'RUNNING', step: 'EXTRACTING' }
+
+    it('keeps a FAILED that arrives before the upload resolves, with the form enabled', async () => {
+      info(idle)
+      const { send, respond } = await startUpload()
+      await send({ ...idle, state: 'FAILED', reason: 'DIFFERENT_FILE' })
+      await respond(running)
+      await waitFor(() => expect(screen.getByLabelText(/Password/)).toBeEnabled())
+      expect(screen.getByText(/not the Money file this book was imported from/)).toBeInTheDocument()
+      expect(screen.queryByText('Reading the Money file…')).not.toBeInTheDocument()
+    })
+
+    it('still works in the normal order: 202, then progress, then DONE', async () => {
+      info({ ...idle, state: 'FAILED', reason: 'DIFFERENT_FILE' })
+      const { send, respond } = await startUpload()
+      await respond(running)
+      expect(await screen.findByText('Reading the Money file…')).toBeInTheDocument()
+      await send({ ...idle, state: 'DONE', result: null })
+      await waitFor(() =>
+        expect(screen.queryByText('Reading the Money file…')).not.toBeInTheDocument(),
+      )
+    })
   })
 })
