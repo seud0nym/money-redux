@@ -56,6 +56,39 @@ class ImportStarterTest {
   }
 
   @Test
+  void refusesABookFileThatIsALinkIntoTheTempFolder() throws Exception {
+    Log log =
+        Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+    Path data = Files.createDirectory(tmp.resolve("data"));
+    Path actual =
+        Files.createDirectories(data.resolve(ImportStarter.TEMP_DIR)).resolve("actual.sqlite");
+    Files.writeString(actual, "CANARY_BOOK_CONTENT");
+    Path link = data.resolve("book-link.sqlite");
+    try {
+      Files.createSymbolicLink(link, actual);
+    } catch (UnsupportedOperationException | java.io.IOException e) {
+      org.junit.jupiter.api.Assumptions.assumeTrue(false, "no symbolic links here");
+    }
+    Config c =
+        new Config(
+            Mode.SERVER,
+            "127.0.0.1",
+            0,
+            data,
+            true,
+            data.resolve("logs"),
+            link,
+            Duration.ofSeconds(15));
+    Book b = Book.create(tmp.resolve("other.sqlite"), log);
+    try {
+      assertThrows(IllegalStateException.class, () -> ImportStarter.open(c, b, log));
+      assertTrue(Files.exists(actual), "the book file is left alone");
+    } finally {
+      b.close();
+    }
+  }
+
+  @Test
   void refusesATempFolderThatIsALinkToTheBooksFolder() throws Exception {
     Log log =
         Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));

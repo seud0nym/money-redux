@@ -30,11 +30,10 @@ public final class ImportStarter {
   public static ImportService open(Config config, Book book, Log log) {
     try {
       // Both resolved through symbolic links, and the resolved temp folder is the one the service
-      // empties, so the check covers exactly what is deleted. The book is open, so its folder
+      // empties, so the check covers exactly what is deleted. The book is open, so its file
       // exists.
       Path temp = Files.createDirectories(config.dataDir().resolve(TEMP_DIR)).toRealPath();
-      Path bookFile = config.bookFile().toAbsolutePath();
-      Path realBook = bookFile.getParent().toRealPath().resolve(bookFile.getFileName());
+      Path realBook = config.bookFile().toAbsolutePath().toRealPath();
       if (realBook.startsWith(temp)) {
         throw new IllegalStateException("book file inside the import temp folder");
       }
