@@ -364,7 +364,8 @@ One row: settings of this set of books.
 #### `app_user`
 
 People who use this book. Credentials and OIDC configuration are not stored here (open question 4).
-Standalone mode has one row.
+Standalone mode has one row. Made on first use, not with the book (D17): in v0.1, which has no login, the server
+ensures the `local` user whenever it opens the book.
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
@@ -373,6 +374,8 @@ Standalone mode has one row.
 | `display_name` | TEXT | no | |
 
 #### `user_setting`
+
+Made with its user, from the locale's defaults (D17); existing settings are never overwritten.
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
@@ -1319,6 +1322,37 @@ import reads them from the book (the re-import copies them into its scratch book
 takes the mapping as a parameter. An account-group editor and the new-account form read and write the same table.
 V7 adds no rows to a book made before it: there had been no release and there were no existing books (confirmed
 2026-12-10), and matching seed names to groups is unsafe once a group can be renamed.
+
+Since #172, `BookSetup.create` no longer returns the kind-to-group map: new accounts, imported or made in the app,
+take their group from `account_kind_default`, so a second copy of the mapping in memory would have no reader.
+
+### D17. The first user and their settings (confirmed 2026-12-10, issue #172)
+
+A book needs an `app_user` and a `user_setting` row (locale, financial-year start, first day of week) before
+per-user settings can be read. The question was whether making the book (`BookSetup.create`) owns the first user, or
+whether the user is made when they first use the book.
+
+| Option | For | Against |
+|---|---|---|
+| A. `BookSetup.create` inserts a `local` user and settings in its transaction | One place; a book set up empty always has a user | A Money import makes its book without `BookSetup`, so it would need the same step; with login, users come from sign-in subjects that book creation does not know, so `local` would later have to be reconciled |
+| **B. On first use: an idempotent ensure step** | Covers every way a book is made (empty, Money import, an existing file); the same step serves login later, at a user's first sign-in | The step must run before anything reads settings |
+
+**Decided: B.** `Users.ensure(subject, display name, locale)` inserts the `app_user` row and its `user_setting` row
+if either is missing, in one transaction, and never changes existing rows. In v0.1 there is no login in either mode,
+so the server ensures the user with subject `local` (display name `local`) every time it opens a book, standalone or
+server, with the machine's default locale; the household shares that user until login exists. With login, a user
+is ensured at their first sign-in with their subject. `BookSetup.create` makes no user.
+
+Settings defaults for a new user come from the locale, reduced to language, script and region (`en` when it names
+no language):
+
+| Setting | Default |
+|---|---|
+| `locale` | the reduced tag, e.g. `en-AU` |
+| `first_day_of_week` | the locale's CLDR week data (`WeekFields`), e.g. 1 for `en-AU`, 7 for `en-US` |
+| `fy_start_month`, `fy_start_day` | by region: AU 1 July, NZ 1 April, GB 6 April; any other region, or none, 1 January |
+
+The user changes any of them in the app; later starts with another machine locale do not overwrite them.
 
 ## 5. MoneyRedux review
 

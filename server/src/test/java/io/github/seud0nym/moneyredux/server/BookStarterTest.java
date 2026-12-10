@@ -11,6 +11,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.db.Tables;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -24,6 +25,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.time.Duration;
+import java.util.Locale;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -60,6 +62,39 @@ class BookStarterTest {
     assertTrue(Files.isRegularFile(file));
     assertTrue(logged().contains("book.created"));
     assertFalse(logged().contains(CANARY_BOOK_DIR));
+  }
+
+  @Test
+  void aCreatedBookHasTheSingleLocalUserWithSettingsForTheGivenLocale() {
+    Path file = tmp.resolve("user.sqlite");
+    try (Book book =
+        BookStarter.openConfigured(config(file), log, Locale.forLanguageTag("en-AU"))) {
+      assertEquals(1, book.dsl().fetchCount(Tables.APP_USER));
+      assertEquals("local", book.dsl().fetchValue(Tables.APP_USER.SUBJECT));
+      assertEquals("local", book.dsl().fetchValue(Tables.APP_USER.DISPLAY_NAME));
+      assertEquals(1, book.dsl().fetchCount(Tables.USER_SETTING));
+      var s = book.dsl().selectFrom(Tables.USER_SETTING).fetchOne();
+      assertEquals(book.dsl().fetchValue(Tables.APP_USER.ID), s.getUserId());
+      assertEquals("en-AU", s.getLocale());
+      assertEquals(7L, s.getFyStartMonth());
+      assertEquals(1L, s.getFyStartDay());
+      assertEquals(1L, s.getFirstDayOfWeek());
+    }
+  }
+
+  @Test
+  void openingTheBookAgainWithAnotherLocaleKeepsOneUserAndUnchangedSettings() {
+    Path file = tmp.resolve("again.sqlite");
+    BookStarter.openConfigured(config(file), log, Locale.forLanguageTag("en-AU")).close();
+    try (Book book =
+        BookStarter.openConfigured(config(file), log, Locale.forLanguageTag("en-US"))) {
+      assertEquals(1, book.dsl().fetchCount(Tables.APP_USER));
+      assertEquals(1, book.dsl().fetchCount(Tables.USER_SETTING));
+      var s = book.dsl().selectFrom(Tables.USER_SETTING).fetchOne();
+      assertEquals("en-AU", s.getLocale());
+      assertEquals(7L, s.getFyStartMonth());
+      assertEquals(1L, s.getFirstDayOfWeek());
+    }
   }
 
   @Test
