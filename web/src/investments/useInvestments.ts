@@ -72,14 +72,17 @@ export function usePutPrice() {
   })
 }
 
-/** Records a value-only account's value on a day, then reads the page afresh. */
+/**
+ * Records a value-only account's value on a day, then reads the page afresh. The `uid` is made by the caller,
+ * one per attempt, so that sending the same request again after a lost answer makes no second valuation.
+ */
 export function useCreateValuation() {
   const refresh = useRefresh()
   return useMutation({
-    mutationFn: async (input: { accountUid: string; postedOn: string; valueCents: number }) => {
+    mutationFn: async (input: { accountUid: string; uid: string; postedOn: string; valueCents: number }) => {
       const { data, error } = await api.POST('/api/accounts/{uid}/valuations', {
         params: { path: { uid: input.accountUid } },
-        body: { postedOn: input.postedOn, valueCents: input.valueCents },
+        body: { uid: input.uid, postedOn: input.postedOn, valueCents: input.valueCents },
       })
       if (error || !data) throw apiError(error)
       return data

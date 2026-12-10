@@ -183,9 +183,30 @@ describe('investments page', () => {
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith('/api/accounts/{uid}/valuations', {
         params: { path: { uid: 'a-2' } },
-        body: { postedOn: '2026-03-04', valueCents: 250050 },
+        body: { uid: expect.stringMatching(/^[0-9a-f-]{36}$/), postedOn: '2026-03-04', valueCents: 250050 },
       }),
     )
+  })
+
+  it('sends the same uid when a failed valuation is submitted again, and a new one after it is recorded', async () => {
+    post.mockResolvedValueOnce({ data: undefined, error: { code: 'INTERNAL_ERROR', params: {} } })
+    post.mockResolvedValue({ data: { txnUid: 't-1' }, error: undefined })
+    renderPage()
+    const section = await screen.findByRole('region', { name: 'Canary Pension' })
+    const button = within(section).getByRole('button', { name: 'Record valuation' })
+    const value = within(section).getByLabelText('Value (USD)')
+    await userEvent.type(value, '10')
+    await userEvent.click(button)
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    await userEvent.click(button)
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(value).toHaveValue(''))
+    await userEvent.type(value, '10')
+    await userEvent.click(button)
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3))
+    const uids = post.mock.calls.map((c) => c[1].body.uid)
+    expect(uids[1]).toBe(uids[0])
+    expect(uids[2]).not.toBe(uids[0])
   })
 
   it('shows the server’s error code as text, never its message', async () => {

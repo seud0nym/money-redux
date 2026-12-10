@@ -1424,6 +1424,69 @@ class InvestmentsApiTest {
     assertEquals(118_000, registerRow(v, after).get("runningBalanceCents").asLong());
   }
 
+  private String valuationBodyWithUid(String uid, String postedOn, long valueCents) {
+    return "{\"uid\":\"" + uid + "\",\"postedOn\":\"" + postedOn + "\",\"valueCents\":" + valueCents + "}";
+  }
+
+  @Test
+  void aValuationWithAClientUidIsStoredUnderItAndARepeatReturnsTheSameAnswerAndWritesNothing()
+      throws Exception {
+    String v = valueOnly("CANARY_SHARES", "investment");
+    cash(v, "2024-01-01", 100_000);
+    String uid = Uid.next();
+
+    JsonNode first = post(valuations(v), valuationBodyWithUid(uid, "2024-02-15", 120_000), 201);
+    // The balance moves before the retry: a second adjustment would take it back to 120,000.
+    cash(v, "2024-03-01", 7_000);
+    JsonNode again = post(valuations(v), valuationBodyWithUid(uid, "2024-02-15", 120_000), 201);
+
+    assertEquals(uid, first.get("txnUid").asText());
+    assertEquals(first, again);
+    assertEquals(20_000, again.get("amountCents").asLong());
+    assertEquals(1, count("select count(*) from txn where kind = 'valuation'"));
+  }
+
+  @Test
+  void aRepeatedUidWithADifferentValueDateOrAccountIsUidInUse() throws Exception {
+    String v = valueOnly("CANARY_SHARES", "investment");
+    String other = valueOnly("CANARY_OTHER", "investment");
+    String uid = Uid.next();
+    post(valuations(v), valuationBodyWithUid(uid, "2024-02-15", 120_000), 201);
+
+    for (JsonNode e :
+        new JsonNode[] {
+          post(valuations(v), valuationBodyWithUid(uid, "2024-02-15", 120_001), 409),
+          post(valuations(v), valuationBodyWithUid(uid, "2024-02-16", 120_000), 409),
+          post(valuations(other), valuationBodyWithUid(uid, "2024-02-15", 120_000), 409)
+        }) {
+      assertEquals("UID_IN_USE", e.get("code").asText());
+    }
+    assertEquals(1, count("select count(*) from txn where kind = 'valuation'"));
+  }
+
+  @Test
+  void aValuationUidOfAnotherKindOrADeletedTransactionIsUidInUse() throws Exception {
+    String v = valueOnly("CANARY_SHARES", "investment");
+    String cashUid = cash(v, "2024-01-01", 100);
+    JsonNode e = post(valuations(v), valuationBodyWithUid(cashUid, "2024-01-01", 100), 409);
+    assertEquals("UID_IN_USE", e.get("code").asText());
+
+    String uid = Uid.next();
+    post(valuations(v), valuationBodyWithUid(uid, "2024-02-15", 500), 201);
+    // The txn_deleted trigger records the uid in deleted_row.
+    exec("delete from txn_split where txn_id = (select id from txn where uid = ?)", uid);
+    exec("delete from txn where uid = ?", uid);
+    JsonNode gone = post(valuations(v), valuationBodyWithUid(uid, "2024-02-15", 500), 409);
+    assertEquals("UID_IN_USE", gone.get("code").asText());
+  }
+
+  @Test
+  void aBadValuationUidIsABadRequestNamingTheField() throws Exception {
+    String v = valueOnly("CANARY_SHARES", "investment");
+    assertBadRequest(
+        post(valuations(v), valuationBodyWithUid("not-a-uid", "2024-02-15", 1), 400), "uid", "uid");
+  }
+
   @Test
   void valuationStoresATxnWithOneUncategorisedSplitEqualToTheAmountAndTheMemo() throws Exception {
     String v = valueOnly("CANARY_SHARES", "investment");
