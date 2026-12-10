@@ -5,7 +5,7 @@ argument-hint: <issue number>
 
 Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
 
-1. **Read.** `gh api repos/{owner}/{repo}/issues/$ARGUMENTS --jq '{number, title, state, labels: [.labels[].name], body}'`
+1. **Read.** `gh api repos/{owner}/{repo}/issues/$ARGUMENTS --jq '{number, title, state, labels: [.labels[].name], milestone: .milestone.title, body}'`
    (REST; `gh issue view` uses GraphQL, which is unavailable in cloud sessions). Read `CLAUDE.md` and the files
    the issue names. If an issue in "Blocked by" is still open, stop and say so. If the acceptance criteria are unclear, ask before writing code.
 2. **Branch.** `git fetch origin && git switch -c issue-$ARGUMENTS-<short-slug> origin/main`.
@@ -64,8 +64,11 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
      working #$ARGUMENTS (PR <n>)"). End with the Claude Code footer.
    - Labels: the stream and model that fit (see `CLAUDE.md`); add `question` for a decision the user must make.
      Never add `ready` or `deferred`; the user decides those.
+   - Milestone: never set one; the user decides. If this issue has a milestone and a follow-up looks needed before
+     that milestone can ship (a bug or gap in what this issue delivers), say so in the report (step 10).
    - Not for trivia you can fix inside the issue's scope, and not for vague hunches: only things you can state with
      acceptance criteria. Never put real data or file names in an issue.
 10. **Report** in a few lines: the PR link, what changed, the check results, the review comments (by reviewer) and
     what was done about each, whether the fix commit is still awaiting review, and the follow-up issues created
-    (number and title). Then stop; the user reviews and merges.
+    (number and title), marking any that look needed for this issue's milestone. Then stop; the user reviews and
+    merges.
