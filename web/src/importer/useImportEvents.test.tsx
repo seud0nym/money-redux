@@ -116,6 +116,24 @@ describe('the window WebSocket', () => {
     expect(FakeSocket.all).toHaveLength(2)
   })
 
+  it('keeps reconnecting when the health request never answers', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise((_, reject) =>
+            init.signal?.addEventListener('abort', () =>
+              reject(new DOMException('', 'AbortError')),
+            ),
+          ),
+      ),
+    )
+    mount()
+    act(() => FakeSocket.all[0].onclose?.())
+    await act(() => vi.advanceTimersByTimeAsync(3000 + reconnectDelay(0)))
+    expect(FakeSocket.all).toHaveLength(2)
+  })
+
   it('stops reconnecting when the window goes away', async () => {
     const view = mount()
     view.unmount()

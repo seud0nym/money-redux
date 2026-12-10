@@ -20,6 +20,9 @@ let socketMessages = 0
  */
 export const RECONNECT_MS = [1000, 2000, 4000, 5000]
 
+/** How long the follow-up health request may take before the reconnect goes ahead without its answer. */
+const PROBE_MS = 3000
+
 /** The wait before try number `attempt` (0 for the first retry after a drop). */
 export function reconnectDelay(attempt: number) {
   return RECONNECT_MS[Math.min(attempt, RECONNECT_MS.length - 1)]
@@ -104,6 +107,7 @@ export function useImportEvents() {
     let stopped = false
     let wasConnected = false
     let attempt = 0
+    let probe: AbortController | undefined
 
     const connect = () => {
       if (stopped || isUnauthorized()) return
@@ -141,12 +145,19 @@ export function useImportEvents() {
         }
         if (opened) return again()
         // Never opened: refused at the handshake or the server is away. Ask which.
-        fetch('/api/health').then(
+        // The probe has a deadline, so a stalled request cannot stop the retries.
+        probe = new AbortController()
+        const timer = setTimeout(() => probe?.abort(), PROBE_MS)
+        fetch('/api/health', { signal: probe.signal }).then(
           (r) => {
+            clearTimeout(timer)
             if (r.status === 401) markUnauthorized()
             else again()
           },
-          () => again(),
+          () => {
+            clearTimeout(timer)
+            again()
+          },
         )
       }
     }
@@ -154,6 +165,7 @@ export function useImportEvents() {
     return () => {
       stopped = true
       clearTimeout(retry)
+      probe?.abort()
       socket?.close()
     }
   }, [client])
