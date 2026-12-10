@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server.book;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_KIND_DEFAULT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.APP_USER;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
@@ -18,6 +19,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,12 +47,25 @@ class BookSetupTest {
     assertEquals(0, book.dsl().fetchCount(BOOK));
     assertEquals(0, book.dsl().fetchCount(CURRENCY));
     assertEquals(0, book.dsl().fetchCount(ACCOUNT_GROUP));
+    assertEquals(0, book.dsl().fetchCount(ACCOUNT_KIND_DEFAULT));
     assertEquals(0, book.dsl().fetchCount(BUDGET_GROUP));
+  }
+
+  /** The kinds with a stored default group; each names a group that exists. */
+  private Set<String> storedDefaultKinds() {
+    assertEquals(
+        0,
+        book.dsl()
+            .fetchCount(
+                ACCOUNT_KIND_DEFAULT,
+                ACCOUNT_KIND_DEFAULT.ACCOUNT_GROUP_ID.notIn(
+                    book.dsl().select(ACCOUNT_GROUP.ID).from(ACCOUNT_GROUP))));
+    return Set.copyOf(book.dsl().fetchValues(ACCOUNT_KIND_DEFAULT.KIND));
   }
 
   @Test
   void happyPathMakesTheRowEnablesTheBaseCurrencyAndLoadsSeeds() {
-    Map<String, Long> groups = BookSetup.create(book.dsl(), "CANARY_BOOK_NAME", "AUD", "en-AU");
+    BookSetup.create(book.dsl(), "CANARY_BOOK_NAME", "AUD", "en-AU");
     assertEquals(1, book.dsl().fetchCount(BOOK));
     var row = book.dsl().selectFrom(BOOK).fetchOne();
     assertEquals(1L, row.getId());
@@ -63,10 +78,17 @@ class BookSetupTest {
     assertEquals(1, book.dsl().fetchCount(CURRENCY, CURRENCY.IS_ENABLED.eq(1L)));
     assertEquals(1L, book.dsl().fetchValue(CURRENCY.IS_ENABLED, CURRENCY.CODE.eq("AUD")));
     assertTrue(book.dsl().fetchCount(CURRENCY) > 150);
-    assertEquals(Seed.ACCOUNT_KINDS, groups.keySet());
+    assertEquals(Seed.ACCOUNT_KINDS, storedDefaultKinds());
     assertTrue(book.dsl().fetchCount(ACCOUNT_GROUP) > 0);
     assertTrue(book.dsl().fetchCount(CATEGORY) > 0);
     assertEquals(5, book.dsl().fetchCount(BUDGET_GROUP));
+  }
+
+  @Test
+  void makesNoUser() {
+    // Decision D17: the first user and its settings are made on first use (Users.ensure).
+    BookSetup.create(book.dsl(), "B", "AUD", "en-AU");
+    assertEquals(0, book.dsl().fetchCount(APP_USER));
   }
 
   @Test
@@ -95,8 +117,8 @@ class BookSetupTest {
 
   @Test
   void unknownLocaleFallsBackToEnglish() {
-    Map<String, Long> groups = BookSetup.create(book.dsl(), "B", "USD", "xx-YY");
-    assertEquals(Seed.ACCOUNT_KINDS, groups.keySet());
+    BookSetup.create(book.dsl(), "B", "USD", "xx-YY");
+    assertEquals(Seed.ACCOUNT_KINDS, storedDefaultKinds());
     assertTrue(book.dsl().fetchCount(CATEGORY) > 0);
   }
 

@@ -13,6 +13,11 @@ import org.jooq.exception.DataAccessException;
  * budget groups and categories. Run it once, after {@link Book#create}. A book made for a Money
  * import uses {@link #forMoneyImport} instead: its budget groups come from Money itself, written by
  * the importer's {@code BudgetWriter}, so seeding them too would duplicate them.
+ *
+ * <p>It makes no user: the first {@code app_user} and its {@code user_setting} row are made on
+ * first use by {@link Users#ensure} (decision D17), which also covers a book made by a Money
+ * import. Each account kind's default group is stored in {@code account_kind_default} (decision
+ * D16), and every new account, imported or made in the app, takes its group from there.
  */
 public final class BookSetup {
 
@@ -25,13 +30,10 @@ public final class BookSetup {
    * @param name the book's name
    * @param baseCurrencyCode an ISO 4217 code that is not historic
    * @param locale a BCP 47 tag choosing the seed files; falls back to its language, then {@code en}
-   * @return each account kind mapped to the id of its default account group, as {@link
-   *     Seed#accountGroups} returns it (the book stores the same in {@code account_kind_default})
    * @throws BookException {@code INVALID_NAME}, {@code INVALID_BASE_CURRENCY}, {@code
    *     ALREADY_SET_UP} or {@code SETUP_FAILED}
    */
-  public static Map<String, Long> create(
-      DSLContext dsl, String name, String baseCurrencyCode, String locale) {
+  public static void create(DSLContext dsl, String name, String baseCurrencyCode, String locale) {
     if (name == null || name.isBlank()) {
       throw new BookException(BookException.Reason.INVALID_NAME, null);
     }
@@ -39,7 +41,7 @@ public final class BookSetup {
       throw new BookException(BookException.Reason.INVALID_BASE_CURRENCY, null);
     }
     try {
-      return fill(dsl, name, baseCurrencyCode, locale);
+      fill(dsl, name, baseCurrencyCode, locale);
     } catch (DataAccessException e) {
       // The message can echo SQL with bound values, so only the wrapper's reason is kept.
       throw new BookException(BookException.Reason.SETUP_FAILED, e);
@@ -70,9 +72,8 @@ public final class BookSetup {
     }
   }
 
-  private static Map<String, Long> fill(
-      DSLContext dsl, String name, String baseCurrencyCode, String locale) {
-    return dsl.transactionResult(
+  private static void fill(DSLContext dsl, String name, String baseCurrencyCode, String locale) {
+    dsl.transaction(
         cfg -> {
           DSLContext tx = cfg.dsl();
           if (tx.fetchExists(BOOK)) {
@@ -94,10 +95,9 @@ public final class BookSetup {
               .set(BOOK.BASE_CURRENCY_CODE, baseCurrencyCode)
               .set(BOOK.BUDGET_START_MONTH, 1L)
               .execute();
-          Map<String, Long> groups = Seed.accountGroups(tx, locale);
+          Seed.accountGroups(tx, locale);
           Seed.budgetGroups(tx, locale);
           Seed.categories(tx, locale);
-          return groups;
         });
   }
 }

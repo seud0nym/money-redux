@@ -43,6 +43,11 @@ function AccountRegister({ uid }: { uid: string }) {
 
   const accounts = useAccounts()
   const [editing, setEditing] = useState<RegisterRow>()
+  // The uid being edited now: a delete that finishes late must not close another row's editor.
+  const editingUid = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    editingUid.current = editing?.uid
+  }, [editing])
   // The transaction to delete, and whether the editor asked (else the grid did).
   const [deleting, setDeleting] = useState<Deletion & { fromEditor: boolean }>()
   // Counts the editor's reloads after a stale delete, so it reads the transaction afresh.
@@ -92,7 +97,7 @@ function AccountRegister({ uid }: { uid: string }) {
       { uid: deleting.uid, version: deleting.version },
       {
         onSuccess: () => {
-          if (editing?.uid === deleting.uid) endEdit()
+          if (editingUid.current === deleting.uid) endEdit()
           setDeleting(undefined)
           gridRef.current?.focus()
         },
