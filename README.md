@@ -68,7 +68,7 @@ non-root user, listens on port 8080 and keeps all its files in the `/data` volum
 your books.
 
 ```
-docker run -d --name money-redux -p 8080:8080 -v money-redux-data:/data ghcr.io/seud0nym/money-redux:latest
+docker run -d --name money-redux -p 127.0.0.1:8080:8080 -v money-redux-data:/data ghcr.io/seud0nym/money-redux:latest
 ```
 
 Or with Compose (`compose.yaml`):
@@ -78,7 +78,7 @@ services:
   money-redux:
     image: ghcr.io/seud0nym/money-redux:latest
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - money-redux-data:/data
     restart: unless-stopped
@@ -87,9 +87,14 @@ volumes:
   money-redux-data:
 ```
 
-Then open `http://<host>:8080`.
+These publish the port on the host's loopback address only, so only that machine can reach it. To serve your
+household, publish on a LAN address instead (`-p <lan-address>:8080:8080`, or `"<lan-address>:8080:8080"` in Compose).
+Publishing on all host addresses (`-p 8080:8080`, or `"8080:8080"`) is an explicit opt-in: do it only on a host no
+untrusted network can reach.
 
-**What is exposed.** Server mode has no login yet: anyone it serves can read and change all your books. It listens on
+Then open `http://127.0.0.1:8080` (or `http://<lan-address>:8080`).
+
+**What is exposed.** Server mode has no authentication yet and must sit behind a trusted network or reverse proxy: anyone it serves can read and change all your books. It listens on
 every address of the container (`0.0.0.0:8080`) and serves only clients on private and local networks (loopback,
 10/8, 172.16/12, 192.168/16, link-local, IPv6 unique-local), refusing everyone else with 403. That default checks
 the kind of address, not whose it is: a guest, IoT or neighbouring private network that can reach the server is
@@ -102,8 +107,7 @@ pick their address. A request that changes data, or opens the live connection, f
 refused too, so a web page open in a household member's browser cannot write to your books; a proxy that
 rewrites `Host` (nginx's default) must then send `X-Forwarded-Host` or pass `Host` through, and one that adds TLS
 must send `X-Forwarded-Proto`, or the app's own changes are refused. A NAT or proxy that hides the client's address defeats the check. Details:
-[Server mode access](docs/architecture.md#server-mode-access) and [`server/README.md`](server/README.md). To limit
-which host address accepts connections, publish with `-p <lan-address>:8080:8080` (or `"<lan-address>:8080:8080"` in Compose). The image sets `MONEYREDUX_MODE=server` and the other settings in
+[Server mode access](docs/architecture.md#server-mode-access) and [`server/README.md`](server/README.md). The image sets `MONEYREDUX_MODE=server` and the other settings in
 [`server/README.md`](server/README.md) can be passed as `MONEYREDUX_*` environment variables. The data volume must
 be on local disk, not a network share. To use a host folder instead of a named volume, make it owned by user and
 group 10001 and not writable by others (`chown 10001:10001 <folder> && chmod 700 <folder>`), then mount it at
