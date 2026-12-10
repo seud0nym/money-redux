@@ -1389,7 +1389,7 @@ book whose base currency has other than two decimal places.
 | `schedule.transfer_account_id` | `schedule_split.transfer_account_id` on the one uncategorised line; a schedule with no staged lines gets a synthesised one carrying the whole amount (counted); lines but not exactly one uncategorised: stop | for a loan payment, the transfer line gets `loan_part = 'principal'` and the line in the loan's interest category `interest` |
 | `schedule_split` | `schedule_split` | |
 | `budget` (live row) | `book.budget_start_month` from `starts_on` | `mode`, `frequency`, `ends_on` and `src_*` dropped and counted. Leftover (not live) budgets, with their groups and items, are counted and dropped: they hold nothing a user sees |
-| `budget_group` | `budget_group` | live budget's groups only; `other` kind: stop and report |
+| `budget_group` | `budget_group` | live budget's groups only; `other` kind: stop and report. The book has no seeded budget groups beside them (section 7) |
 | `budget_item` | `budget_line` | live budget's items only; a group that is not one of the live budget's: stop; `monthly_cents` not stored: used as a check against the computed figure; `linked_item_id`, `src_*` dropped and counted. No category and no name: the stand-in name `#` and the Money id, counted. Not custom with a null `amount_cents`, `frequency` or `interval_count`: stop and report counts. A `starts_on` that is not a real date (staging checks only its shape): stop and report counts |
 | `budget_item_month` | `budget_line_month` | |
 | `savings_goal` | `savings_goal` | null `name` gets the stand-in `#` and the Money id, counted; null `amount_cents` maps to null `target_cents` (Money allows a goal with no amount), and so does an amount of 0 or less, counted. A `target_on` that is not a real date: stop and report counts |
@@ -1441,8 +1441,18 @@ archive has the data) or stays empty:
 ## 7. Seed data
 
 Loaded by the app when it creates a new book, not by Flyway, so migrations stay data-free and seed files can be
-localised. A Money import creates the book with currencies, account groups and budget groups only; categories come
-from Money, plus any `role` categories it lacks.
+localised. A Money import creates the book with currencies and account groups only; categories come from Money, plus
+any `role` categories it lacks.
+
+Budget groups in a Money import (confirmed 2026-12-10, issue #180): the import never loads `budget_group.csv`. The
+book's budget groups are the live Money budget's own, written by the importer with their Money ids, names and order,
+and nothing more. There is nothing to fill in, unlike the `role` categories: nothing in the app needs a group of any
+kind to exist (a line with no group shows under "Other"), and the user adds groups in the app. Seeding as well would put
+empty starter groups beside Money's own. Mapping Money's groups onto the seeded ones by kind and name was rejected:
+the names rarely match (Money's are its own and in Money's language, and a budget has many spending groups), a matched
+row must take Money's name, order and id anyway, and unmatched starter groups would stay as empty extras. It would also
+break D15: a re-import builds a fresh copy that carries over only the currencies, account groups and their kind
+defaults, and matches budget groups by Money id alone.
 
 | File | Localised | Contents |
 |---|---|---|
