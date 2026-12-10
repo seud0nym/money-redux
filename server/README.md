@@ -53,8 +53,23 @@ does not come from the household network:
   `allowed-hosts` (exact names, no port), else 403 `HOST_NOT_ALLOWED`. A reverse proxy that passes the browser's
   own name through needs that name listed. A proxy that replaces `Host` (nginx's default sends the upstream
   address) hides the browser's name from this check, so it must itself refuse names other than its own before
-  forwarding (in nginx, a default `server` that returns 444), or pass `Host` through (`proxy_set_header Host
-  $host;`).
+  forwarding (in nginx, a default `server` that returns 444), pass `Host` through (`proxy_set_header Host
+  $http_host;`), or send the browser's name in `X-Forwarded-Host` (`proxy_set_header X-Forwarded-Host
+  $http_host;`). Use `$http_host`, not `$host`: `$host` drops the port, so on a non-default port (`https://nas:8443`)
+  the Origin check below would refuse the app's own writes. A
+  trusted proxy's `X-Forwarded-Host` must pass the same check and hold one name, else 403 `HOST_NOT_ALLOWED`; from
+  any other peer it is ignored.
+- **Origin.** A request that can change data (any method but `GET`, `HEAD` and `OPTIONS`, so the multipart import
+  upload too) and every WebSocket upgrade must come from the server's own origin, else 403 `ORIGIN_NOT_ALLOWED`:
+  this stops a page on another site, open in a household member's browser, from sending one to an address it
+  guesses. `Origin` must equal the server's own origin, ignoring case: the scheme of the connection (`http`) or a
+  trusted proxy's `X-Forwarded-Proto`, and the host and port of `Host` or a trusted proxy's `X-Forwarded-Host`.
+  So a proxy that replaces `Host` must send `X-Forwarded-Host` (with the port: `$http_host`) or pass `Host`
+  through, and a proxy that adds TLS must send `X-Forwarded-Proto` (nginx: `proxy_set_header X-Forwarded-Proto
+  $scheme;` Caddy and Traefik do it by default), or the app's own writes are refused. A trusted proxy's
+  `X-Forwarded-Proto` must hold one value; from any other peer it is ignored. `Origin: null` needs `Sec-Fetch-Site: same-origin`. A request
+  with no `Origin` (curl, a script: browsers always send one here) is accepted unless `Sec-Fetch-Site` says it
+  crosses origins.
 
 The two network settings are comma-separated IP addresses or CIDR ranges; setting `allowed-networks` replaces the
 default list. Names are never looked up. The default admits any private address, not only the household's: if a

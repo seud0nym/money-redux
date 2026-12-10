@@ -17,6 +17,11 @@ public enum ErrorCode {
   CLIENT_NOT_ALLOWED,
   /** Server mode: a forwarded request from a proxy that is not among the trusted proxies. */
   PROXY_NOT_TRUSTED,
+  /**
+   * Server mode: a request that changes data, or a WebSocket upgrade, sent from a page on another
+   * origin.
+   */
+  ORIGIN_NOT_ALLOWED,
   /** Standalone: the launch code is unknown, already used or expired. */
   LAUNCH_CODE_INVALID,
   /** Standalone: the server is shutting down and cannot take another window; launch again. */

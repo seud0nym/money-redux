@@ -65,11 +65,36 @@ Decided in issue #81, for v0.1.
   - The `Host` must be an IP literal, a single-label name (`nas`), a name under `.local`, `.home.arpa` or
     `.internal`, or one listed in `allowed-hosts`, else `HOST_NOT_ALLOWED`. This stops DNS rebinding: a page on
     another site whose name is made to point at the server sends its own name. A proxy that replaces `Host` must
-    then refuse unexpected names itself, or pass `Host` through for this check.
+    then refuse unexpected names itself, pass `Host` through, or send the browser's name in `X-Forwarded-Host`.
+    A trusted proxy's `X-Forwarded-Host` gets the same check and must hold one name; from any other peer it is
+    ignored.
+  - **Origin** (issue #173). A request that can change data (any method but `GET`, `HEAD` and `OPTIONS`) and every
+    WebSocket upgrade must come from the app's own origin, else `ORIGIN_NOT_ALLOWED`. A page on another site, open
+    in a household member's browser, can otherwise send a *simple* request (a form post, the multipart import
+    upload) to an address it guesses: it needs no CORS preflight, so it reaches the server and runs. Browsers
+    always send `Origin` on such requests and on WebSocket upgrades, and a page cannot change it.
+    - `Origin` must equal the app's own origin, scheme, host and port, ignoring case. The host and port are the
+      `Host` the browser sent, or a trusted proxy's `X-Forwarded-Host`: a proxy that rewrites `Host` (nginx's
+      default) must send `X-Forwarded-Host` or pass `Host` through, with the port the browser used (nginx
+      `$http_host`, not `$host`). The scheme is the connection's (plain HTTP), or a trusted proxy's
+      `X-Forwarded-Proto`: a proxy that adds TLS must send it (nginx `$scheme`; Caddy and Traefik by default).
+      Otherwise the app's own writes are refused. The scheme matters because a browser omits a default port:
+      a page at `http://nas` (port 80) and the app at `https://nas` (port 443) both send `Host: nas`. A trusted
+      proxy's `X-Forwarded-Proto` must hold one value; from any other peer it is ignored. No `allowed-origins`
+      setting: the origin follows from the name the browser used, which the `Host` check already limits.
+    - `Origin: null` (a sandboxed frame, a `data:` URL, a `no-referrer` policy) is accepted only with
+      `Sec-Fetch-Site: same-origin`.
+    - **No `Origin` is accepted**, unless `Sec-Fetch-Site` says the request crosses origins. Browsers send
+      `Origin` on every request this check covers, so a request without one comes from a client that is not a
+      browser (curl, a script); such a client could send any `Origin` it liked, so refusing it would protect
+      nothing, and the network checks above already apply to it.
+    - Reads (`GET`) are not checked: a page on another site cannot read the response, as the server sends no CORS
+      headers, and JSON writes already need a preflight (`application/json`). Login (after v0.1) needs this check
+      for its session cookie too.
 - **Limits.** The app sees only the last hop's address. A NAT, port forward or proxy in front that is not listed as
   trusted, and that hides the client's address without adding a forwarding header, makes outside requests look
-  local. The checks do not stop a page open in a household member's browser from sending a cross-site request to
-  an address it guesses; login and an origin check will.
+  local. The Origin check stops cross-site writes from a browser, not a program on a household device, which can
+  send any request the network rules admit; only login will.
 - **The default bind stays `0.0.0.0:8080`**, which a container needs: the network rules, not the bind, decide who is
   served. The server logs the warning `server.no_login` at every start.
 

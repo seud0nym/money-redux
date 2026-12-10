@@ -33,7 +33,7 @@ final class RawRequest {
     }
     appendHeaders(req, headers);
     req.append("Connection: close\r\n\r\n");
-    return exchange(port, req.toString());
+    return exchange(port, req.toString().getBytes(StandardCharsets.ISO_8859_1));
   }
 
   /** A WebSocket upgrade request; the response status shows whether it was refused. */
@@ -47,7 +47,57 @@ final class RawRequest {
     appendHeaders(req, headers);
     req.append("Upgrade: websocket\r\nConnection: Upgrade\r\n");
     req.append("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
-    return exchange(port, req.toString());
+    return exchange(port, req.toString().getBytes(StandardCharsets.ISO_8859_1));
+  }
+
+  /**
+   * A request with any method and an optional body.
+   *
+   * @param host the Host header, or null to send none (then HTTP/1.0 is used)
+   * @param contentType the Content-Type header, or null to send none
+   * @param body the body, or null for none; Content-Length is set from it (0 for none, except on
+   *     GET, HEAD and OPTIONS, which send none)
+   * @param headers extra headers as name, value pairs; a name may repeat
+   */
+  static Response send(
+      int port,
+      String method,
+      String path,
+      String host,
+      String contentType,
+      byte[] body,
+      String... headers)
+      throws IOException {
+    StringBuilder req = new StringBuilder();
+    req.append(method).append(' ').append(path).append(host == null ? " HTTP/1.0" : " HTTP/1.1");
+    req.append("\r\n");
+    if (host != null) {
+      req.append("Host: ").append(host).append("\r\n");
+    }
+    if (contentType != null) {
+      req.append("Content-Type: ").append(contentType).append("\r\n");
+    }
+    boolean bodyless = method.equals("GET") || method.equals("HEAD") || method.equals("OPTIONS");
+    if (body != null || !bodyless) {
+      req.append("Content-Length: ").append(body == null ? 0 : body.length).append("\r\n");
+    }
+    appendHeaders(req, headers);
+    req.append("Connection: close\r\n\r\n");
+    byte[] head = req.toString().getBytes(StandardCharsets.ISO_8859_1);
+    byte[] all = head;
+    if (body != null) {
+      all = new byte[head.length + body.length];
+      System.arraycopy(head, 0, all, 0, head.length);
+      System.arraycopy(body, 0, all, head.length, body.length);
+    }
+    return exchange(port, all);
+  }
+
+  /** A POST request; see {@link #send}. */
+  static Response post(
+      int port, String path, String host, String contentType, byte[] body, String... headers)
+      throws IOException {
+    return send(port, "POST", path, host, contentType, body, headers);
   }
 
   private static void appendHeaders(StringBuilder req, String[] headers) {
@@ -56,11 +106,11 @@ final class RawRequest {
     }
   }
 
-  private static Response exchange(int port, String request) throws IOException {
+  private static Response exchange(int port, byte[] request) throws IOException {
     try (Socket s = new Socket()) {
       s.connect(new InetSocketAddress("127.0.0.1", port), 3000);
       s.setSoTimeout(2000);
-      s.getOutputStream().write(request.getBytes(StandardCharsets.ISO_8859_1));
+      s.getOutputStream().write(request);
       s.getOutputStream().flush();
       ByteArrayOutputStream all = new ByteArrayOutputStream();
       byte[] buf = new byte[4096];
