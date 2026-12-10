@@ -76,7 +76,7 @@ class MnyImportSampleTest {
     try (BookFixture bk = BookFixture.create(bookDir, true)) {
       ImportResult r;
       try {
-        r = MnyImport.run(bk.book, staging, bk.groups, bk.log);
+        r = MnyImport.run(bk.book, staging, bk.log);
       } catch (ImportException e) {
         // Reason codes, Money ids and the book's typed log only: no sample text.
         throw new AssertionError(
@@ -242,7 +242,7 @@ class MnyImportSampleTest {
               bk.dsl().selectFrom(t).orderBy(t.getPrimaryKey().getFields()).fetch().intoMaps());
         }
       }
-      ImportResult again = MnyImport.run(bk.book, staging, bk.groups, bk.log);
+      ImportResult again = MnyImport.run(bk.book, staging, bk.log);
       assertTrue(again.reimport());
       for (SyncAction a : SyncAction.values()) {
         assertEquals(0L, again.synced(a), a.key());

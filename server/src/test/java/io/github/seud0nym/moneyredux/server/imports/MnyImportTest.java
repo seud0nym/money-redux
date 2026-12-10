@@ -119,7 +119,7 @@ class MnyImportTest {
   }
 
   private ImportResult run(StagingFixture fx) {
-    return MnyImport.run(bk.book, fx.path(), bk.groups, bk.log);
+    return MnyImport.run(bk.book, fx.path(), bk.log);
   }
 
   private String logged() {
@@ -153,8 +153,7 @@ class MnyImportTest {
 
   private void assertStops(ImportException.Reason reason, Path staging) {
     ImportException e =
-        assertThrows(
-            ImportException.class, () -> MnyImport.run(bk.book, staging, bk.groups, bk.log));
+        assertThrows(ImportException.class, () -> MnyImport.run(bk.book, staging, bk.log));
     assertEquals(reason, e.reason());
     assertFalse(String.valueOf(e.getMessage()).contains("CANARY"));
     assertBookUnchanged();
@@ -358,7 +357,7 @@ class MnyImportTest {
 
   /** Runs the happy import in a book whose "asset" kind has no group. */
   private ImportResult importHappy() {
-    bk.groups.remove("asset");
+    bk.removeDefault("asset");
     return run(happy());
   }
 
@@ -1112,8 +1111,8 @@ class MnyImportTest {
   @Test
   void appBalancesEqualStagingBalancesForEveryAccount() throws Exception {
     Path staging = happy().path();
-    bk.groups.remove("asset");
-    MnyImport.run(bk.book, staging, bk.groups, bk.log);
+    bk.removeDefault("asset");
+    MnyImport.run(bk.book, staging, bk.log);
     int compared = 0;
     try (var c = io.github.seud0nym.moneyredux.server.book.ReadOnlyFile.connect(staging);
         var st = c.createStatement();
@@ -1243,11 +1242,11 @@ class MnyImportTest {
   @Test
   void stagingFileIsNotWrittenByTheImport() throws Exception {
     Path staging = happy().path();
-    bk.groups.remove("asset");
+    bk.removeDefault("asset");
     byte[] before = Files.readAllBytes(staging);
     long mtime = Files.getLastModifiedTime(staging).toMillis();
     Set<String> names = names(tmp);
-    MnyImport.run(bk.book, staging, bk.groups, bk.log);
+    MnyImport.run(bk.book, staging, bk.log);
     assertArrayEquals(before, Files.readAllBytes(staging));
     assertEquals(mtime, Files.getLastModifiedTime(staging).toMillis());
     Set<String> after = names(tmp);
@@ -1267,7 +1266,7 @@ class MnyImportTest {
     // Everything valid up to the final check: all tables are written, then the check rolls back.
     StagingFixture fx = happy();
     fx.txn(1099, 101, "2024-06-01", -3000).split(1099, 0, null, -2000, null);
-    bk.groups.remove("asset");
+    bk.removeDefault("asset");
     assertStops(ImportException.Reason.CHECK_FAILED, fx);
   }
 }

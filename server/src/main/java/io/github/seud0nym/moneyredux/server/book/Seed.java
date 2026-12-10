@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server.book;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_GROUP;
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_KIND_DEFAULT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
@@ -71,9 +72,9 @@ public final class Seed {
 
   /**
    * The account groups for a locale. The file's {@code kinds} column names the account kinds each
-   * group is the default for. The book does not store that mapping (an account with no group is
-   * shown under a heading for its kind), so it is returned for the caller that is making the book
-   * to file its new accounts with.
+   * group is the default for; each becomes an {@code account_kind_default} row, which is where an
+   * import and new accounts find a kind's default group from then on. A kind the file does not name
+   * gets no row (an account with no group is shown under a heading for its kind).
    *
    * @return each account kind the file names, mapped to the id of its default group
    */
@@ -105,6 +106,11 @@ public final class Seed {
                     .fetchOne()
                     .value1();
             for (String kind : g.kinds()) {
+              cfg.dsl()
+                  .insertInto(ACCOUNT_KIND_DEFAULT)
+                  .set(ACCOUNT_KIND_DEFAULT.KIND, kind)
+                  .set(ACCOUNT_KIND_DEFAULT.ACCOUNT_GROUP_ID, id)
+                  .execute();
               byKind.put(kind, id);
             }
           }

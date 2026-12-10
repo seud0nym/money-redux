@@ -224,7 +224,7 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
 
 ## Money import
 
-`MnyImport.run(book, stagingFile, accountGroups, log)` imports the Money importer's staging file
+`MnyImport.run(book, stagingFile, log)` imports the Money importer's staging file
 (`importer/mny/docs/staging-schema.md`, version 8) into a book that has its `book` row and no ledger yet (no accounts, categories, payees, institutions,
 classifications or transactions, so before any starter categories are seeded):
 the core ledger of `docs/schema-design.md` 6.1, then the 6.2 checks, all in one transaction. It returns the
@@ -245,7 +245,9 @@ stops the re-import (`APP_ROW_CONFLICT`). The copy is held in memory only (SQLit
 
 - The staging file is opened read-only (`ReadOnlyFile`) and never written. Its rows are read with a few fixed
   plain-SQL queries: the staging schema has no generated jOOQ classes.
-- `accountGroups` is the kind-to-group map `Seed.accountGroups` returned when the book was made.
+- Each new account is filed under its kind's `account_kind_default` group (design D16); a kind with none leaves the
+  account with no group, counted (`ACCOUNT_WITHOUT_GROUP`). A re-import copies the defaults into its book in memory
+  with the groups.
 - Logs: `import.started`, one `import.counted` per count, on a re-import one `import.synced` per table and action
   that is not zero and `import.identity_adopted` when the identity was adopted (never the identity itself),
   `import.done`; on failure `import.failed` with the reason

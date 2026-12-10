@@ -49,43 +49,37 @@ public final class MnyImport {
 
   /**
    * An import without the user's confirmation that the staging file is the book's own: see {@link
-   * #run(Book, Path, Map, Confirmed, Log)}.
+   * #run(Book, Path, Confirmed, Log)}.
    */
-  public static ImportResult run(
-      Book book, Path staging, Map<String, Long> accountGroups, Log log) {
-    return run(book, staging, accountGroups, false, log);
+  public static ImportResult run(Book book, Path staging, Log log) {
+    return run(book, staging, false, log);
   }
 
   /**
-   * @param accountGroups account kind to {@code account_group.id}, as {@code Seed.accountGroups}
-   *     returned it; an account of a kind not in it gets no group
    * @param ownFileConfirmed see {@link Confirmed#ownFile()}; no older snapshot is confirmed
    * @throws ImportException with a reason; the book is unchanged
    */
-  public static ImportResult run(
-      Book book, Path staging, Map<String, Long> accountGroups, boolean ownFileConfirmed, Log log) {
-    return run(book, staging, accountGroups, new Confirmed(ownFileConfirmed, false), log);
+  public static ImportResult run(Book book, Path staging, boolean ownFileConfirmed, Log log) {
+    return run(book, staging, new Confirmed(ownFileConfirmed, false), log);
   }
 
   /**
-   * @param accountGroups account kind to {@code account_group.id}, as {@code Seed.accountGroups}
-   *     returned it; an account of a kind not in it gets no group
+   * Each new account is filed under its kind's default group ({@code account_kind_default}); a kind
+   * with no default leaves the account with no group, counted.
+   *
    * @param confirmed what the user confirms
    * @throws ImportException with a reason; the book is unchanged
    */
-  public static ImportResult run(
-      Book book, Path staging, Map<String, Long> accountGroups, Confirmed confirmed, Log log) {
+  public static ImportResult run(Book book, Path staging, Confirmed confirmed, Log log) {
     long started = System.nanoTime();
     log.event(Code.IMPORT_STARTED).emit();
     ImportResult result;
     try {
       Staged staged = read(staging);
       if (Reimport.applies(book.dsl())) {
-        result = Reimport.run(book, staged, accountGroups, confirmed, log);
+        result = Reimport.run(book, staged, confirmed, log);
       } else {
-        result =
-            book.dsl()
-                .transactionResult(cfg -> new Writer(cfg.dsl(), staged, accountGroups, log).run());
+        result = book.dsl().transactionResult(cfg -> new Writer(cfg.dsl(), staged, log).run());
       }
     } catch (ImportException e) {
       throw fail(log, e);

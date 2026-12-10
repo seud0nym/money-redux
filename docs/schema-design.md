@@ -113,6 +113,12 @@ How V3 (`V3__schedules_budgets_loyalty.sql`, issue #24) implements sections 3.6 
 - The `budget_group.csv` seed (section 7) is not in V3: migrations hold no data, and the seed loader comes with book
   creation (issue #56).
 
+How V7 (`V7__account_kind_default.sql`, issue #55) implements `account_kind_default` (section 3.2, D16):
+
+- The kind is the key and the sync key: `deleted_row.row_key` `["<kind>"]`, and a trigger refuses to update it. A row
+  deleted by `CASCADE` with its group leaves no tombstone (the delete trigger checks the group still exists).
+- Index `account_kind_default (account_group_id)`, for the cascade.
+
 Enums used in several tables:
 
 | Enum | Values |
@@ -132,6 +138,7 @@ erDiagram
   app_user ||--|| user_setting : has
   currency ||--o{ exchange_rate : "from / to"
   account_group ||--o{ account : groups
+  account_group ||--o{ account_kind_default : "default for"
   institution ||--o{ account : "held at"
   currency ||--o{ account : "denominated in"
   account ||--o| account : "related cash account"
@@ -442,6 +449,21 @@ User-editable grouping for the account list, seeded per locale (Bank accounts, C
 | `name` | TEXT UNIQUE NOCASE | no | |
 | `sort_order` | INTEGER | no | |
 
+#### `account_kind_default`
+
+The account group each account kind defaults to (D16, issue #55; V7). Seeded from the `kinds` column of
+`seed/<locale>/account_group.csv` when the book is made. A Money import, a re-import and new accounts made in the app
+file an account under its kind's default; a kind with no row has no default.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `kind` | TEXT enum, PK | no | the `account.kind` values. One default per kind. Cannot be updated: it is the sync key (`deleted_row.row_key` `["<kind>"]`); a change is a delete and an insert |
+| `account_group_id` | FK `account_group` CASCADE | no | deleting a group deletes its defaults (a row with no group would be a second way to say "no default"); renaming one keeps them |
+| `updated_at_ms` | INTEGER | no | set by triggers, as for a link table (section 1) |
+
+Index `(account_group_id)`. A row deleted by `CASCADE` with its group leaves no tombstone of its own: the group's
+covers it.
+
 #### `institution`
 
 Financial institutions ("held at").
@@ -462,7 +484,7 @@ Download settings (OFX URL, FID) are added with that feature.
 | std | | | |
 | `name` | TEXT UNIQUE NOCASE | no | |
 | `kind` | TEXT enum | no | `bank`, `credit_card`, `cash`, `asset`, `liability`, `loan`, `investment`. Fixed: behaviour depends on it |
-| `account_group_id` | FK `account_group` SET NULL | yes | null: shown under a heading for its kind (an i18n key). The seed file's kind-to-group mapping is used when accounts are created with a new book (`Seed.accountGroups` returns it); the book does not store it |
+| `account_group_id` | FK `account_group` SET NULL | yes | null: shown under a heading for its kind (an i18n key). A new account, imported or made in the app, takes its kind's `account_kind_default` group, or null when the kind has none |
 | `institution_id` | FK `institution` SET NULL | yes | |
 | `currency_code` | FK `currency` RESTRICT | no | |
 | `opened_on` | TEXT date | no | |
@@ -1273,6 +1295,31 @@ re-import refuses an older one.
 (ETH has 18) are rounded to 8; the dust is below any exchange's minimum. The import multiplies staging quantities
 by 100 and prices by 10,000, so nothing is lost.
 
+### D16. Default account group per kind (confirmed 2026-12-10, issue #55)
+
+V1 did not store which group each account kind defaults to: `Seed.accountGroups` returned the seed file's mapping to
+the code making the book. But every Money import needs it, not only the first: a re-import files the accounts new in
+Money under their kind's group. Once the book was made there was nowhere to get the mapping (the seed method inserts
+the groups, so it cannot run again), matching seed names to groups fails once a user renames one, and a mapping kept
+from book creation names a deleted group's id, which fails the re-import's insert.
+
+| Option | For | Against |
+|---|---|---|
+| A. Code-side only (V1) | No schema | The problems above; a re-import files new accounts differently from the first import |
+| B. A kinds list column on `account_group` | One table | A list in a column; a trigger is needed so two groups cannot claim one kind |
+| **C. Table `account_kind_default (kind PK, account_group_id)`** | One default per kind by the key alone; the link is by id, so a rename keeps it | One more small table |
+| D. Derive it (the group most accounts of the kind are in) | No schema | A new book has groups but no accounts; a guess the user cannot see or change |
+| E. A JSON setting on `book` | No table | As B, and no foreign key |
+
+**Decided: C, `ON DELETE CASCADE`.** Deleting a group deletes its defaults, and new accounts of those kinds then
+have no group (shown under the kind's heading), the meaning a null group already has. `SET NULL` (the section 1
+rule for references that are not history) would give two ways to say "no default"; `RESTRICT` would make a group
+that is a default impossible to delete without editing the defaults first. `Seed.accountGroups` writes the rows; the
+import reads them from the book (the re-import copies them into its scratch book with the groups), so it no longer
+takes the mapping as a parameter. An account-group editor and the new-account form read and write the same table.
+V7 adds no rows to a book made before it (no app release had been made, and matching seed names to groups is
+unsafe once a group can be renamed): such a book starts with no defaults until the user sets them.
+
 ## 5. MoneyRedux review
 
 | Feature | Verdict | Why |
@@ -1316,7 +1363,7 @@ book whose base currency has other than two decimal places.
 |---|---|---|
 | `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity`; `source_mtime` to `import_run.source_saved_at_ms`, `extracted_at` to `import_run.source_extracted_at_ms` | refuse a `schema_version` or `user_version` other than 9; a file without `source_identity`, `source_mtime` or `extracted_at`; and a `source_mtime` later than `extracted_at` (D15b) |
 | `institution` | `institution` | `name`, `notes` as is; `is_hidden` not stored (counted when set) |
-| `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5); `account_group_id` from the kind's seeded group (counted when there is none); `include_in_forecast` 1 for bank, cash and credit card |
+| `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5); `account_group_id` from the kind's `account_kind_default` (counted when there is none); `include_in_forecast` 1 for bank, cash and credit card |
 | `account.opening_balance_cents` | `txn` `kind = 'opening'` + one split | skipped when 0; `posted_on` = `opened_on`, `reconciled`, one uncategorised line; inserted before the standard transactions |
 | `loan` | `loan` + `loan_rate` | one `loan_rate` effective `opened_on` (none when the rate is null); `interest_rule` from the payment schedule, the one active schedule that transfers to the loan and has a line in the loan's interest category: monthly x 1 → `monthly_rate`, weekly x n → `daily_365`, else `manual`. No rate, or not exactly one such schedule: `manual`, counted. Staging 7's schedule lines carry no transfer account, so on Money files every loan is `manual` today and its payment schedule keeps its staged lines. An interest category the import skipped: stop |
 | `category` | `category` | `depth` = the staging row's level (0 for no parent; deeper than 2: stop); `kind` as staged, except a sub-category whose staged kind differs from its parent's takes the parent's (the app's triggers require it; counted). A staging category row whose id is also a `classification_value` id is skipped and counted (money-notes says staging may still carry Money's classification headers as childless top-level categories) |
@@ -1400,7 +1447,7 @@ from Money, plus any `role` categories it lacks.
 | File | Localised | Contents |
 |---|---|---|
 | `seed/currency.csv` | no | ISO 4217 code, minor units, historic flag (names from `Intl`) |
-| `seed/<locale>/account_group.csv` | yes | name, sort order, default for which kinds |
+| `seed/<locale>/account_group.csv` | yes | name, sort order, default for which kinds (stored as `account_kind_default` rows, D16) |
 | `seed/<locale>/category.csv` | yes | key path (`expense/food/groceries`), name, kind, expense type, tax flag, role |
 | `seed/<locale>/budget_group.csv` | yes | kind, name, sort order |
 

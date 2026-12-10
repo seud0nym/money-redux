@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server.imports;
 
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_KIND_DEFAULT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
@@ -23,7 +24,10 @@ final class BookFixture implements AutoCloseable {
   final Book book;
   final Log log;
 
-  /** Account kind to account_group.id, as {@code Seed.accountGroups} returned it (mutable copy). */
+  /**
+   * Account kind to account_group.id, as {@code Seed.accountGroups} returned it (and the book's
+   * {@code account_kind_default} holds). Change it with {@link #removeDefault}, not directly.
+   */
   final Map<String, Long> groups;
 
   private final ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -50,6 +54,18 @@ final class BookFixture implements AutoCloseable {
 
   DSLContext dsl() {
     return book.dsl();
+  }
+
+  /** Takes away a kind's default group, in the book and in {@link #groups}. */
+  void removeDefault(String kind) {
+    if (book.dsl()
+            .deleteFrom(ACCOUNT_KIND_DEFAULT)
+            .where(ACCOUNT_KIND_DEFAULT.KIND.eq(kind))
+            .execute()
+        != 1) {
+      throw new IllegalStateException("no default for that kind");
+    }
+    groups.remove(kind);
   }
 
   /** Everything logged so far. */
