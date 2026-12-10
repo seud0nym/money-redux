@@ -244,4 +244,19 @@ class BookStarterTest {
     BookStarter.openConfigured(config(file), log).close();
     assertTrue(logged().contains("book.location_shared"));
   }
+
+  @Test
+  void aBookLinkedIntoASharedFolderIsLogged() throws Exception {
+    assumeTrue(posix(tmp));
+    Path shared = Files.createDirectory(tmp.resolve("realdir"));
+    Path real = shared.resolve("real.sqlite");
+    BookStarter.openConfigured(config(real), log).close();
+    Files.setPosixFilePermissions(shared, PosixFilePermissions.fromString("rwxrwx---"));
+    Path privateDir = Files.createDirectory(tmp.resolve("privdir"));
+    Files.setPosixFilePermissions(privateDir, PosixFilePermissions.fromString("rwx------"));
+    Path link = Files.createSymbolicLink(privateDir.resolve("link.sqlite"), real);
+    assertFalse(logged().contains("book.location_shared"));
+    BookStarter.openConfigured(config(link), log).close();
+    assertTrue(logged().contains("book.location_shared"));
+  }
 }

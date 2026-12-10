@@ -70,6 +70,15 @@ public final class BookStarter {
         shared |= dir.contains(PosixFilePermission.GROUP_WRITE);
         shared |= dir.contains(PosixFilePermission.OTHERS_WRITE);
       }
+      if (Files.exists(abs)) {
+        // The book may be a link: whoever can write to the real folder can replace the real file.
+        Path real = abs.toRealPath().getParent();
+        if (real != null && !real.equals(parent) && posix(real)) {
+          Set<PosixFilePermission> dir = Files.getPosixFilePermissions(real);
+          shared |= dir.contains(PosixFilePermission.GROUP_WRITE);
+          shared |= dir.contains(PosixFilePermission.OTHERS_WRITE);
+        }
+      }
       if (Files.exists(abs) && posix(abs)) {
         for (PosixFilePermission p : Files.getPosixFilePermissions(abs)) {
           shared |= p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_");
