@@ -164,6 +164,11 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
 - `Seed` loads the starter data a new book gets (`docs/schema-design.md` section 7) from `src/main/resources/seed/`:
   `currencies`, `accountGroups(locale)` and `categories(locale)`. Localised files are under `seed/<locale>/`, with
   fallback to the language and then `en`.
+- `BookSetup.create(dsl, name, baseCurrencyCode, locale)` fills a book just made by `Book.create`, in one transaction:
+  the `book` row (`id = 1`, new `uid`, `budget_start_month` 1), all currencies with the base one enabled (it must
+  exist and not be historic), then the account groups and categories. It returns the kind-to-group map. Refusals are
+  `BookException` reasons `INVALID_NAME`, `INVALID_BASE_CURRENCY`, `ALREADY_SET_UP` and `SETUP_FAILED` (a wrapped database error); any failure leaves the book
+  empty. The Money import loads currencies and account groups through `Seed` itself and does not call it.
 - `mvn verify -pl server -am -Psqlite-crypt` builds and tests on `sqlite-jdbc-crypt`. CI runs it as a separate job
   that may fail without blocking (design question 18).
 

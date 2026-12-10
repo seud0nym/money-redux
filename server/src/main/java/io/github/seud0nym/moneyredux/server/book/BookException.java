@@ -24,7 +24,15 @@ public final class BookException extends RuntimeException implements FailureWrap
     /** The write-ahead log could not be copied into the main file. */
     CHECKPOINT_FAILED,
     /** A book in memory could not be closed. */
-    CLOSE_FAILED
+    CLOSE_FAILED,
+    /** The new book's name is blank. */
+    INVALID_NAME,
+    /** The base currency is not a known, current currency. */
+    INVALID_BASE_CURRENCY,
+    /** The book already has its {@code book} row. */
+    ALREADY_SET_UP,
+    /** A database error while filling a new book; nothing was kept. */
+    SETUP_FAILED
   }
 
   private final Reason reason;
