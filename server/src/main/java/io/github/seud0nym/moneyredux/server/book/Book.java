@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server.book;
 
+import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
@@ -136,7 +137,7 @@ public final class Book implements AutoCloseable {
     // A fresh name per create, so no other create (or a user's file) can be using it.
     Path temp = file.resolveSibling(TEMP_PREFIX + UUID.randomUUID() + TEMP_SUFFIX);
     try {
-      Files.createFile(temp);
+      createPrivately(temp);
     } catch (IOException | RuntimeException e) {
       throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
     }
@@ -154,6 +155,29 @@ public final class Book implements AutoCloseable {
     Book book = connect(file, false, log);
     log.event(Code.BOOK_CREATED).emit();
     return book;
+  }
+
+  /**
+   * Creates the new book's temporary file owner-only from the first byte; the hard link made later
+   * is the same file, so it keeps this. Without POSIX permissions (Windows), or where setting them
+   * fails (a drive such as FAT or exFAT), the file is made with the folder's inherited permissions
+   * instead, as documented in docs/architecture.md (Book files).
+   */
+  private static void createPrivately(Path temp) throws IOException {
+    if (!temp.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+      // Windows: the folder's inherited ACL applies; no ACL is rewritten.
+      Files.createFile(temp);
+      return;
+    }
+    try {
+      OwnerOnly.createFile(temp);
+    } catch (FileAlreadyExistsException e) {
+      throw e;
+    } catch (IOException | RuntimeException e) {
+      // The name is fresh and ours alone, so a file left by the failed restrict is ours to redo.
+      Files.deleteIfExists(temp);
+      Files.createFile(temp);
+    }
   }
 
   /**
@@ -201,6 +225,7 @@ public final class Book implements AutoCloseable {
    * @throws FileAlreadyExistsException if a file is already at the path; it is left untouched
    */
   static void publishByClaim(Path temp, Path file) throws IOException {
+    // Only a claim, replaced by the finished book, so its own mode does not matter.
     Files.createFile(file);
     try {
       Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

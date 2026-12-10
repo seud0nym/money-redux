@@ -40,6 +40,11 @@ public enum Code implements LogCode {
   BOOK_MIGRATED("book.migrated", Level.INFO, EnumSet.of(MIGRATIONS)),
   BOOK_CLOSED("book.closed", Level.INFO, EnumSet.noneOf(Field.class)),
   BOOK_FAILED("book.failed", Level.ERROR, EnumSet.of(BOOK_REASON, EXCEPTION)),
+  /**
+   * The configured book's folder can be written to by group or others, or its file can be read by
+   * them. Logged, not refused (docs/architecture.md, Book files).
+   */
+  BOOK_LOCATION_SHARED("book.location_shared", Level.WARN, EnumSet.noneOf(Field.class)),
   /** A temporary file from creating a book could not be deleted. */
   BOOK_CLEANUP_FAILED(
       "book.cleanup_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),

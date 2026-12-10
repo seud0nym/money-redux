@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,6 +23,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.time.Duration;
@@ -187,5 +189,74 @@ class BookStarterTest {
     try (PreparedStatement ps = c.prepareStatement(sql)) {
       ps.executeUpdate();
     }
+  }
+
+  private static boolean posix(Path p) {
+    return p.getFileSystem().supportedFileAttributeViews().contains("posix");
+  }
+
+  private static String mode(Path p) throws java.io.IOException {
+    return PosixFilePermissions.toString(Files.getPosixFilePermissions(p));
+  }
+
+  @Test
+  void aNewBookItsFoldersAndItsSidecarsAreOwnerOnly() throws Exception {
+    assumeTrue(posix(tmp));
+    Path dir = tmp.resolve("a").resolve("b");
+    Path file = dir.resolve("books.sqlite");
+    try (Book book = BookStarter.openConfigured(config(file), log)) {
+      assertEquals("rw-------", mode(file));
+      assertEquals("rwx------", mode(dir));
+      assertEquals("rwx------", mode(dir.getParent()));
+      // The sidecars exist only while a connection is open, and the book keeps none.
+      try (var c = book.connection();
+          var st = c.createStatement()) {
+        st.execute("select count(*) from app_user");
+        for (String suffix : new String[] {"-wal", "-shm"}) {
+          Path side = dir.resolve("books.sqlite" + suffix);
+          assertTrue(
+              Files.exists(side), "sidecar " + suffix + " exists while a connection is open");
+          assertEquals("rw-------", mode(side));
+        }
+      }
+    }
+    assertFalse(logged().contains("book.location_shared"));
+  }
+
+  @Test
+  void aSharedBookFolderIsLoggedButNeitherRefusedNorChanged() throws Exception {
+    assumeTrue(posix(tmp));
+    Path dir = Files.createDirectory(tmp.resolve("shared"));
+    var open = PosixFilePermissions.fromString("rwxrwxr-x");
+    Files.setPosixFilePermissions(dir, open);
+    BookStarter.openConfigured(config(dir.resolve("books.sqlite")), log).close();
+    assertTrue(logged().contains("book.location_shared"));
+    assertEquals(open, Files.getPosixFilePermissions(dir));
+  }
+
+  @Test
+  void anExistingBookThatOthersCanReadIsLogged() throws Exception {
+    assumeTrue(posix(tmp));
+    Path file = tmp.resolve("readable.sqlite");
+    BookStarter.openConfigured(config(file), log).close();
+    Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+    assertFalse(logged().contains("book.location_shared"));
+    BookStarter.openConfigured(config(file), log).close();
+    assertTrue(logged().contains("book.location_shared"));
+  }
+
+  @Test
+  void aBookLinkedIntoASharedFolderIsLogged() throws Exception {
+    assumeTrue(posix(tmp));
+    Path shared = Files.createDirectory(tmp.resolve("realdir"));
+    Path real = shared.resolve("real.sqlite");
+    BookStarter.openConfigured(config(real), log).close();
+    Files.setPosixFilePermissions(shared, PosixFilePermissions.fromString("rwxrwx---"));
+    Path privateDir = Files.createDirectory(tmp.resolve("privdir"));
+    Files.setPosixFilePermissions(privateDir, PosixFilePermissions.fromString("rwx------"));
+    Path link = Files.createSymbolicLink(privateDir.resolve("link.sqlite"), real);
+    assertFalse(logged().contains("book.location_shared"));
+    BookStarter.openConfigured(config(link), log).close();
+    assertTrue(logged().contains("book.location_shared"));
   }
 }
