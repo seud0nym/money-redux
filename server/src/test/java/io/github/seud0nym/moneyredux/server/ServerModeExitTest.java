@@ -102,7 +102,9 @@ class ServerModeExitTest {
 
   /** Sends SIGTERM and returns the exit status, once all the child wrote has been read. */
   private int stop() throws InterruptedException {
-    child.destroy();
+    // Through the handle: Process.destroy() also closes our end of the child's output, which would
+    // lose what it logs while shutting down.
+    assertTrue(child.toHandle().destroy(), "SIGTERM sent");
     assertTrue(child.waitFor(WAIT_SECONDS, TimeUnit.SECONDS), () -> "never exited:\n" + output());
     reader.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
     return child.exitValue();
