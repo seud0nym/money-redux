@@ -21,6 +21,15 @@ public enum Code implements LogCode {
   WEB_UI_MISSING("web_ui.missing", Level.WARN, EnumSet.noneOf(Field.class)),
   SERVER_IDLE("server.idle", Level.INFO, EnumSet.noneOf(Field.class)),
   SHUTDOWN_STEP_FAILED("server.shutdown_step_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
+  /**
+   * Server mode could not take SIGINT or SIGTERM from the JVM (issue #166): a stop then runs the
+   * shutdown in a shutdown hook, whose exit status cannot report a failed step.
+   */
+  SERVER_STOP_SIGNALS_UNHANDLED(
+      "server.stop_signals_unhandled",
+      Level.WARN,
+      EnumSet.noneOf(Field.class),
+      EnumSet.of(EXCEPTION)),
   STANDALONE_FAILED(
       "standalone.failed", Level.ERROR, EnumSet.of(STANDALONE_REASON), EnumSet.of(EXCEPTION)),
   INSTANCE_REUSED("standalone.instance_reused", Level.INFO, EnumSet.noneOf(Field.class)),

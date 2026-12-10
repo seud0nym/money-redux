@@ -14,6 +14,8 @@ import io.javalin.Javalin;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
 
 /**
  * Starts the server in standalone or server mode. Flags, environment and defaults:
@@ -83,6 +85,8 @@ public final class Main {
       return;
     }
     ImportService imports = null;
+    ServerShutdown shutdown;
+    CountDownLatch stop;
     try {
       WindowTracker windows = WindowTracker.counting();
       imports = ImportStarter.open(config, book, log);
@@ -90,25 +94,12 @@ public final class Main {
           ServerApp.create(
               config, log, windows, null, book, Clock.systemDefaultZone(), imports, null);
       app.start(config.host(), config.port());
-      Log running = log;
       ImportService service = imports;
-      Runtime.getRuntime()
-          .addShutdownHook(
-              new Thread(
-                  () -> {
-                    try {
-                      app.stop();
-                    } finally {
-                      windows.close();
-                      service.close();
-                      try {
-                        book.close();
-                      } catch (BookException e) {
-                        running.event(Code.SHUTDOWN_STEP_FAILED).with(Field.EXCEPTION, e).emit();
-                      }
-                      running.event(Code.SERVER_STOPPED).emit();
-                    }
-                  }));
+      // In this order: no new requests, then no windows or imports, then the book's checkpoint.
+      shutdown =
+          new ServerShutdown(log, List.of(app::stop, windows::close, service::close, book::close));
+      // Before announcing the start: a stop from then on must run the shutdown.
+      stop = takeStopSignals(shutdown, log);
       log.event(Code.SERVER_STARTED)
           .with(Field.MODE, config.mode())
           .with(Field.PORT, app.port())
@@ -125,6 +116,50 @@ public final class Main {
         // Logged by Book.
       }
       System.exit(1); // lint-allow-console
+      return;
+    }
+    awaitStopThenExit(stop, shutdown);
+  }
+
+  /**
+   * Server mode's lifetime (issue #166): SIGINT or SIGTERM counts down the returned latch, and the
+   * main thread then runs the shutdown ({@link #awaitStopThenExit}). Any other way the JVM shuts
+   * down (SIGHUP, or a signal the JVM would not hand over) runs the same steps in a shutdown hook,
+   * where the exit status is the JVM's own.
+   */
+  private static CountDownLatch takeStopSignals(ServerShutdown shutdown, Log log) {
+    Runtime.getRuntime().addShutdownHook(new Thread(shutdown::run, "server-shutdown"));
+    CountDownLatch stop = new CountDownLatch(1);
+    try {
+      StopSignals.install(stop::countDown);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      log.event(Code.SERVER_STOP_SIGNALS_UNHANDLED).with(Field.EXCEPTION, e).emit();
+    }
+    return stop;
+  }
+
+  /**
+   * Waits for a stop signal, runs the shutdown and exits with its status: 0, or 1 if a step such as
+   * the book's checkpoint failed.
+   */
+  private static void awaitStopThenExit(CountDownLatch stop, ServerShutdown shutdown) {
+    boolean interrupted = false;
+    while (true) {
+      try {
+        stop.await();
+        break;
+      } catch (InterruptedException e) {
+        interrupted = true;
+      }
+    }
+    int status = ServerShutdown.FAILED;
+    try {
+      status = shutdown.run();
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
+      }
+      System.exit(status); // lint-allow-console
     }
   }
 

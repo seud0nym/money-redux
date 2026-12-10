@@ -1,0 +1,153 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.BufferedReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The server-mode process's exit status after SIGTERM (issue #166): 0 after a clean shutdown, 1
+ * when a step such as the book's checkpoint failed. Runs {@link Main} in a child JVM, as a service
+ * manager or container runtime does. Not on Windows, where a process cannot be sent SIGTERM.
+ */
+@DisabledOnOs(OS.WINDOWS)
+class ServerModeExitTest {
+
+  private static final String CANARY_DIR = "CANARY_SERVER_EXIT_DIR_8f21";
+  private static final long WAIT_SECONDS = 90;
+
+  @TempDir Path tmp;
+
+  private Process child;
+  private Thread reader;
+  private final StringBuilder output = new StringBuilder();
+
+  @AfterEach
+  void tearDown() throws Exception {
+    if (child != null && child.isAlive()) {
+      child.destroyForcibly();
+      child.waitFor(30, TimeUnit.SECONDS);
+    }
+    // The child's console output is console output too: no path, whatever else failed.
+    assertFalse(output().contains(CANARY_DIR), "no path in the child's output");
+    assertFalse(
+        output().contains(ServerShutdownTest.CANARY_ROW), "no book data in the child's output");
+  }
+
+  private Path dataDir() {
+    return tmp.resolve(CANARY_DIR);
+  }
+
+  /** Starts server mode on a free loopback port and waits until it has started. */
+  private void startServer(String... jvmOptions) throws Exception {
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    List<String> command = new ArrayList<>();
+    command.add(java.toString());
+    command.add("--enable-native-access=ALL-UNNAMED");
+    command.addAll(List.of(jvmOptions));
+    command.add(Main.class.getName());
+    command.add("--mode=server");
+    command.add("--host=127.0.0.1");
+    command.add("--port=0");
+    command.add("--data-dir=" + dataDir());
+    ProcessBuilder pb = new ProcessBuilder(command).redirectErrorStream(true);
+    // In the environment, not on the command line, which is short on Windows.
+    pb.environment().put("CLASSPATH", System.getProperty("java.class.path"));
+    pb.environment().keySet().removeIf(k -> k.startsWith("MONEYREDUX_"));
+    child = pb.start();
+    reader =
+        new Thread(
+            () -> {
+              try (BufferedReader r = child.inputReader(StandardCharsets.UTF_8)) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                  synchronized (output) {
+                    output.append(line).append('\n');
+                  }
+                }
+              } catch (Exception e) {
+                // The child has gone; what it wrote is already kept.
+              }
+            });
+    reader.setDaemon(true);
+    reader.start();
+    awaitOutput("event=server.started");
+  }
+
+  private String output() {
+    synchronized (output) {
+      return output.toString();
+    }
+  }
+
+  private void awaitOutput(String part) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+    while (!output().contains(part)) {
+      assertTrue(child.isAlive() || output().contains(part), () -> "the child ended:\n" + output());
+      assertTrue(System.nanoTime() < deadline, () -> "never logged " + part + ":\n" + output());
+      Thread.sleep(50);
+    }
+  }
+
+  /** Sends SIGTERM and returns the exit status, once all the child wrote has been read. */
+  private int stop() throws InterruptedException {
+    // Through the handle: Process.destroy() also closes our end of the child's output, which would
+    // lose what it logs while shutting down.
+    assertTrue(child.toHandle().destroy(), "SIGTERM sent");
+    assertTrue(child.waitFor(WAIT_SECONDS, TimeUnit.SECONDS), () -> "never exited:\n" + output());
+    reader.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+    return child.exitValue();
+  }
+
+  @Test
+  void aCleanShutdownExitsZero() throws Exception {
+    startServer();
+
+    assertEquals(0, stop(), this::output);
+
+    String out = output();
+    assertTrue(out.contains("event=book.closed"), out);
+    assertTrue(out.contains("event=server.stopped"), out);
+    assertFalse(out.contains("shutdown_step_failed"), out);
+    assertFalse(out.contains("stop_signals_unhandled"), out);
+  }
+
+  @Test
+  void aBookWhoseCheckpointFailsExitsOneAfterEveryStepRan() throws Exception {
+    startServer();
+    Path book = dataDir().resolve("book.sqlite");
+    try (Connection holder =
+        ServerShutdownTest.holdReader(DriverManager.getConnection("jdbc:sqlite:" + book))) {
+
+      assertEquals(1, stop(), this::output);
+
+      holder.rollback();
+    }
+    String out = output();
+    assertTrue(out.contains("CHECKPOINT_FAILED"), out);
+    assertTrue(out.contains("event=server.shutdown_step_failed"), out);
+    assertTrue(out.contains("event=server.stopped"), out);
+    assertFalse(out.contains("event=book.closed"), out);
+  }
+
+  @Test
+  void aJvmThatWillNotHandOverStopSignalsIsReported() throws Exception {
+    // -Xrs: the JVM keeps no handler for SIGINT or SIGTERM, and lets the app install none.
+    startServer("-Xrs");
+
+    awaitOutput("event=server.stop_signals_unhandled");
+  }
+}
