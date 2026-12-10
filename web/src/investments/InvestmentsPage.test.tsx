@@ -115,6 +115,8 @@ describe('investments page', () => {
     renderPage()
     const totals = await screen.findByRole('region', { name: 'All accounts' })
     expect(within(totals).getByTestId('grand-value')).toHaveTextContent('$2,105.00')
+    // Market value excludes cash and the value-only account.
+    expect(within(totals).getByTestId('grand-market')).toHaveTextContent('$100.00')
     expect(screen.queryByRole('region', { name: 'Canary Old' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('switch', { name: 'Show closed accounts' }))
     expect(screen.getByRole('region', { name: 'Canary Old' })).toBeInTheDocument()
@@ -136,6 +138,7 @@ describe('investments page', () => {
     const section = await screen.findByRole('region', { name: 'Canary Brokerage' })
     expect(within(section).getByTestId('account-total')).toHaveTextContent('—')
     expect(screen.getByTestId('grand-unrealised')).toHaveTextContent('—')
+    expect(screen.getByTestId('grand-unrealised')).toHaveTextContent('USD')
   })
 
   it('enters a price as exact scaled units for the holding’s security', async () => {

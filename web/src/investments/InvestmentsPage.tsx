@@ -266,6 +266,11 @@ function GrandTotals({ accounts, locale }: { accounts: InvestmentAccount[]; loca
   const rows = [
     { key: 'value', label: t('investments.value'), sums: totalsBy(accounts, (a) => a.valueCents) },
     {
+      key: 'market',
+      label: t('investments.marketValue'),
+      sums: totalsBy(held, (a) => a.marketValueCents),
+    },
+    {
       key: 'unrealised',
       label: t('investments.unrealised'),
       sums: totalsBy(held, (a) => a.unrealisedGainCents),
@@ -287,6 +292,7 @@ function GrandTotals({ accounts, locale }: { accounts: InvestmentAccount[]; loca
             r.sums.map(([currency, sum]) => (
               <Table.Tr key={`${r.key}:${currency}`} data-testid={`grand-${r.key}`}>
                 <Table.Th>{r.label}</Table.Th>
+                <Table.Td>{currency}</Table.Td>
                 <Table.Td ta="right">
                   {sum === null ? UNKNOWN : formatMoney(sum, currency, locale)}
                 </Table.Td>
