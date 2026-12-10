@@ -396,6 +396,8 @@ public final class Book implements AutoCloseable {
   /** True if the path is the book's own pathname or one of its sidecars, as given or resolved. */
   private static boolean isBookName(Path candidate, Path book) throws IOException {
     Path name = candidate.toAbsolutePath().normalize();
+    // The folder can itself be reached through a symbolic link to where the real file is.
+    Path resolved = name.getParent().toRealPath().resolve(name.getFileName());
     java.util.List<Path> own = new java.util.ArrayList<>();
     own.add(book.toAbsolutePath().normalize());
     if (Files.exists(book)) {
@@ -403,7 +405,8 @@ public final class Book implements AutoCloseable {
     }
     for (Path p : own) {
       for (String suffix : new String[] {"", "-wal", "-shm", "-journal"}) {
-        if (name.equals(p.resolveSibling(p.getFileName() + suffix))) {
+        Path sibling = p.resolveSibling(p.getFileName() + suffix);
+        if (name.equals(sibling) || resolved.equals(sibling)) {
           return true;
         }
       }

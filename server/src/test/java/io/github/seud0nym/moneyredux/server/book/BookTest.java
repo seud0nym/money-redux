@@ -461,6 +461,24 @@ class BookTest {
   }
 
   @Test
+  void aBookNamedLikeALeftoverInAFolderReachedThroughALinkIsNeverSweptAway() throws Exception {
+    Path real = file.getParent();
+    Path named = real.resolve(LEFTOVER);
+    Book.create(named, log).close();
+    long size = Files.size(named);
+    Path viaLink = tmp.resolve("CANARY_LINKED_DIR_6e2f");
+    try {
+      Files.createSymbolicLink(viaLink, real);
+    } catch (UnsupportedOperationException | java.io.IOException e) {
+      org.junit.jupiter.api.Assumptions.abort("no symbolic links here");
+    }
+    try (Book _ = Book.open(viaLink.resolve(LEFTOVER), log)) {
+      assertEquals(size, Files.size(named), "the real file is not swept away");
+    }
+    assertTrue(Files.isRegularFile(named));
+  }
+
+  @Test
   void aSweepFailureIsLoggedWithoutAPathAndDoesNotThrow() {
     Path missing = tmp.resolve("CANARY_MISSING_DIR_0a1b").resolve("book.db");
     Book.sweepLeftovers(missing, log, Book.LEFTOVER_MIN_AGE);
