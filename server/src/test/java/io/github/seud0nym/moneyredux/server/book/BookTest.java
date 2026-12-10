@@ -480,6 +480,9 @@ class BookTest {
 
   @Test
   void aSecondLinkIsStillUnlinkedWhenThePathHasDotDotAfterALink() throws Exception {
+    // Windows collapses ".." lexically before following a link, so the path means base/books
+    // there; only on POSIX does ".." after a link name the link target's parent.
+    assumeFalse(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("win"));
     // base/link -> elsewhere/child; the book is elsewhere/books/book.db; base/books does not exist.
     Path elsewhere = Files.createDirectory(tmp.resolve("CANARY_ELSEWHERE_3a7c"));
     Path books = Files.createDirectory(elsewhere.resolve("books"));
