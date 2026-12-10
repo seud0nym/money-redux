@@ -13,6 +13,8 @@ import java.util.List;
  * @param version changes whenever the transaction changes, and when the other side of one of its
  *     transfers is changed through this API; {@code PUT} and {@code DELETE} take the version read
  *     and refuse a stale one. Only compare it for equality
+ * @param payeeName the name of the payee {@code payeeUid} names, read in the same call, so a client
+ *     never pairs an old name with a new uid
  * @param splits the lines, in display order
  */
 public record TxnDetail(
@@ -22,6 +24,7 @@ public record TxnDetail(
     String kind,
     @OpenApiNullable String number,
     @OpenApiNullable String payeeUid,
+    @OpenApiNullable String payeeName,
     @OpenApiNullable String memo,
     long amountCents,
     String clearedState,

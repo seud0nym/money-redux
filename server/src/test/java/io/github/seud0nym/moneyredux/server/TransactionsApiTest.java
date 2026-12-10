@@ -402,6 +402,7 @@ class TransactionsApiTest {
     assertEquals("standard", t.get("kind").asText());
     assertEquals("CANARY_NUMBER", t.get("number").asText());
     assertEquals(p, t.get("payeeUid").asText());
+    assertEquals("CANARY_PAYEE", t.get("payeeName").asText());
     assertEquals("CANARY_MEMO", t.get("memo").asText());
     assertEquals(-1_500, t.get("amountCents").asLong());
     assertEquals("uncleared", t.get("clearedState").asText());

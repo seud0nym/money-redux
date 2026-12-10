@@ -99,6 +99,7 @@ function detail(overrides: Record<string, unknown> = {}) {
     kind: 'standard',
     number: null,
     payeeUid: 'p-shop',
+    payeeName: 'Canary Shop',
     memo: 'Canary memo',
     amountCents: -1234,
     clearedState: 'cleared',
@@ -680,13 +681,15 @@ describe('second review fixes', () => {
     expect(grid).toHaveFocus()
   })
 
-  it('an edit does not show a stale row payee name over a changed payee', async () => {
+  it('an edit shows the payee name the transaction read has, not the register row\'s', async () => {
     const user = userEvent.setup()
     handler = (c) =>
-      c.path === '/api/transactions/{uid}' ? { data: detail({ payeeUid: 'p-other' }) } : undefined
+      c.path === '/api/transactions/{uid}'
+        ? { data: detail({ payeeUid: 'p-other', payeeName: 'Canary Other' }) }
+        : undefined
     renderPage()
     const { form } = await editFirstRow(user)
-    expect(within(form).getByLabelText('Payee', { selector: 'input' })).toHaveValue('')
+    expect(within(form).getByLabelText('Payee', { selector: 'input' })).toHaveValue('Canary Other')
     await user.click(within(form).getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(1))
     expect(bodyOf(sent('PUT', '/api/transactions/{uid}')[0]).payeeUid).toBe('p-other')
@@ -1054,6 +1057,37 @@ describe('concurrency: the version of a transaction', () => {
     const puts = sent('PUT', '/api/transactions/{uid}')
     expect(puts[0].init.params).toEqual({ path: { uid: 't-1' }, query: { version: 4242 } })
     expect(puts[1].init.params).toEqual({ path: { uid: 't-1' }, query: { version: 4300 } })
+  })
+
+  it('Reload shows the name of a payee changed elsewhere, and the next save sends its uid', async () => {
+    const user = userEvent.setup()
+    let changed = false
+    let putCount = 0
+    handler = (c) => {
+      if (c.method === 'GET' && c.path === '/api/transactions/{uid}')
+        return {
+          data: changed
+            ? detail({ payeeUid: 'p-other', payeeName: 'Canary Other', version: 4300 })
+            : detail({ version: 4242 }),
+        }
+      if (c.method === 'PUT' && putCount++ === 0) return staleError
+      return undefined
+    }
+    renderPage()
+    const { form } = await openEditor(user)
+    expect(within(form).getByLabelText('Payee', { selector: 'input' })).toHaveValue('Canary Shop')
+    await user.type(within(form).getByLabelText('Memo', { selector: 'input' }), ' x{Enter}')
+    await within(form).findByText(STALE_TEXT)
+    changed = true
+    await user.click(within(form).getByRole('button', { name: 'Reload' }))
+    await waitFor(() => expect(screen.queryByText(STALE_TEXT)).toBeNull())
+    const fresh = await entryForm('Edit transaction')
+    expect(within(fresh).getByLabelText('Payee', { selector: 'input' })).toHaveValue('Canary Other')
+    await user.type(within(fresh).getByLabelText('Memo', { selector: 'input' }), ' y{Enter}')
+    await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(2))
+    const puts = sent('PUT', '/api/transactions/{uid}')
+    expect(bodyOf(puts[1]).payeeUid).toBe('p-other')
+    expect(bodyOf(puts[1]).newPayeeName).toBeNull()
   })
 
   it('a stale delete shows the text and Reload, which closes the dialog and re-reads the register', async () => {

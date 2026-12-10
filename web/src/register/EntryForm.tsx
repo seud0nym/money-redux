@@ -282,14 +282,12 @@ export function EntryForm({
 
 export interface EditEntryProps extends Omit<EntryFormProps, 'initial' | 'onDelete' | 'onReload'> {
   uid: string
-  /** The register row edited: its payee's name labels the payee field. */
-  row: { payeeUid?: string | null; payeeName?: string | null }
   /** Asks to delete the transaction, at the version the editor read. */
   onDelete?: (version: number) => void
 }
 
 /** The entry row editing an existing transaction: reads it, then shows it in the form. */
-export function EditEntry({ uid, row, ctx, onCancel, onDelete, ...rest }: EditEntryProps) {
+export function EditEntry({ uid, ctx, onCancel, onDelete, ...rest }: EditEntryProps) {
   const { t } = useTranslation()
   const txn = useTxn(uid)
   const refresh = useRefresh()
@@ -298,7 +296,7 @@ export function EditEntry({ uid, row, ctx, onCancel, onDelete, ...rest }: EditEn
   const [initial, setInitial] = useState<Draft>()
   const [reloading, setReloading] = useState(false)
   if (txn.data && !txn.isError && !initial && !reloading) {
-    setInitial(draftFromTxn(txn.data, row, ctx))
+    setInitial(draftFromTxn(txn.data, ctx))
   }
 
   async function reload() {

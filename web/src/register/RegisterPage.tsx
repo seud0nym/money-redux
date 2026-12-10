@@ -273,7 +273,6 @@ function AccountRegister({ uid }: { uid: string }) {
           <EditEntry
             key={`edit-${editing.uid}-${reloads}`}
             uid={editing.uid}
-            row={editing}
             ctx={ctx}
             accounts={accountList}
             autoFocus
