@@ -73,10 +73,14 @@ Decided in issue #81, for v0.1.
     in a household member's browser, can otherwise send a *simple* request (a form post, the multipart import
     upload) to an address it guesses: it needs no CORS preflight, so it reaches the server and runs. Browsers
     always send `Origin` on such requests and on WebSocket upgrades, and a page cannot change it.
-    - The own origin is the `Host` the browser sent, or a trusted proxy's `X-Forwarded-Host`: a proxy that
-      rewrites `Host` (nginx's default) must send `X-Forwarded-Host` or pass `Host` through, with the port the
-      browser used (nginx `$http_host`, not `$host`), else the app's own writes are refused. `Origin`'s host and port must equal it, ignoring case. The scheme is not compared: behind
-      a proxy that adds TLS the app cannot see it, and one host and port serve one scheme. No `allowed-origins`
+    - `Origin` must equal the app's own origin, scheme, host and port, ignoring case. The host and port are the
+      `Host` the browser sent, or a trusted proxy's `X-Forwarded-Host`: a proxy that rewrites `Host` (nginx's
+      default) must send `X-Forwarded-Host` or pass `Host` through, with the port the browser used (nginx
+      `$http_host`, not `$host`). The scheme is the connection's (plain HTTP), or a trusted proxy's
+      `X-Forwarded-Proto`: a proxy that adds TLS must send it (nginx `$scheme`; Caddy and Traefik by default).
+      Otherwise the app's own writes are refused. The scheme matters because a browser omits a default port:
+      a page at `http://nas` (port 80) and the app at `https://nas` (port 443) both send `Host: nas`. A trusted
+      proxy's `X-Forwarded-Proto` must hold one value; from any other peer it is ignored. No `allowed-origins`
       setting: the origin follows from the name the browser used, which the `Host` check already limits.
     - `Origin: null` (a sandboxed frame, a `data:` URL, a `no-referrer` policy) is accepted only with
       `Sec-Fetch-Site: same-origin`.

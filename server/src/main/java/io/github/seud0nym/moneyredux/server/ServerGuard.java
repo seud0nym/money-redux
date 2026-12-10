@@ -39,6 +39,7 @@ final class ServerGuard {
   private static final List<String> LOCAL_SUFFIXES = List.of(".local", ".home.arpa", ".internal");
   private static final String XFF = "X-Forwarded-For";
   private static final String XFH = "X-Forwarded-Host";
+  private static final String XFP = "X-Forwarded-Proto";
   private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
 
   private final NetworkAccess access;
@@ -78,10 +79,19 @@ final class ServerGuard {
         authority = name;
       }
     }
+    String scheme = ctx.req().getScheme();
+    if (viaProxy) {
+      // A proxy that adds TLS says so here; the app sees only the plain connection.
+      List<String> protos = Collections.list(ctx.req().getHeaders(XFP));
+      if (!protos.isEmpty()) {
+        scheme = protos.size() == 1 ? protos.getFirst() : null;
+      }
+    }
     if ((upgrade || !SAFE_METHODS.contains(ctx.req().getMethod()))
         && !sameOrigin(
             Collections.list(ctx.req().getHeaders("Origin")),
             Collections.list(ctx.req().getHeaders("Sec-Fetch-Site")),
+            scheme,
             authority)) {
       throw refused(ErrorCode.ORIGIN_NOT_ALLOWED);
     }
@@ -93,10 +103,12 @@ final class ServerGuard {
    * WebSocket upgrade, so a page on another site cannot hide where it is.
    *
    * <ul>
-   *   <li>{@code Origin} is {@code http://} or {@code https://} and an authority that must equal
-   *       {@code authority} (the {@code Host} the browser sent, or a trusted proxy's {@code
-   *       X-Forwarded-Host}), ignoring case. The scheme is not compared: behind a proxy that adds
-   *       TLS the app cannot see it, and one host and port serve one scheme.
+   *   <li>{@code Origin} must equal {@code scheme://authority}, ignoring case: {@code scheme} is
+   *       the connection's, or a trusted proxy's {@code X-Forwarded-Proto}, and must be {@code
+   *       http} or {@code https}; {@code authority} is the {@code Host} the browser sent, or a
+   *       trusted proxy's {@code X-Forwarded-Host}. The scheme matters because a browser omits a
+   *       default port: {@code http://nas} (port 80) and {@code https://nas} (port 443) both send
+   *       {@code Host: nas}.
    *   <li>{@code Origin: null} (a sandboxed frame, a {@code data:} URL, or a {@code no-referrer}
    *       policy) is accepted only with {@code Sec-Fetch-Site: same-origin}.
    *   <li>No {@code Origin} is a client that is not a browser (curl, a script), which could send
@@ -106,7 +118,8 @@ final class ServerGuard {
    *
    * Each header must appear at most once.
    */
-  static boolean sameOrigin(List<String> origins, List<String> fetchSites, String authority) {
+  static boolean sameOrigin(
+      List<String> origins, List<String> fetchSites, String scheme, String authority) {
     if (origins.size() > 1 || fetchSites.size() > 1) {
       return false;
     }
@@ -119,18 +132,16 @@ final class ServerGuard {
     if (origin.equals("null")) {
       return "same-origin".equals(fetchSite);
     }
-    String lower = origin.toLowerCase(Locale.ROOT);
-    String rest;
-    if (lower.startsWith("http://")) {
-      rest = lower.substring("http://".length());
-    } else if (lower.startsWith("https://")) {
-      rest = lower.substring("https://".length());
-    } else {
+    if (scheme == null || authority == null || authority.isBlank()) {
       return false;
     }
-    return authority != null
-        && !rest.isEmpty()
-        && rest.equals(authority.strip().toLowerCase(Locale.ROOT));
+    String own = scheme.strip().toLowerCase(Locale.ROOT);
+    if (!own.equals("http") && !own.equals("https")) {
+      return false;
+    }
+    return origin
+        .toLowerCase(Locale.ROOT)
+        .equals(own + "://" + authority.strip().toLowerCase(Locale.ROOT));
   }
 
   /** The client's address, or null if it cannot be known. */

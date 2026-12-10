@@ -40,7 +40,12 @@ class ServerGuardOriginTest {
   private static final String JSON = "application/json";
   private static final String BOUNDARY = "----CanaryBoundaryOrigin1";
   private static final String[] VIA_PROXY = {
-    "X-Forwarded-For", "192.168.1.20", "X-Forwarded-Host", "money.local"
+    "X-Forwarded-For",
+    "192.168.1.20",
+    "X-Forwarded-Host",
+    "money.local",
+    "X-Forwarded-Proto",
+    "https"
   };
 
   @TempDir Path tmp;
@@ -256,9 +261,84 @@ class ServerGuardOriginTest {
   }
 
   @Test
-  void originSchemeIsNotComparedSoHttpsMatchesAPlainHttpHost() throws Exception {
+  void originWithAnotherSchemeIsRefused() throws Exception {
     int port = start();
-    assertCreated(postPayee(port, "nas:8080", "Origin", "https://nas:8080"));
+    // The connection is plain HTTP, so an https page is another origin.
+    assertOriginRefused(postPayee(port, "nas:8080", "Origin", "https://nas:8080"));
+  }
+
+  @Test
+  void defaultPortsOfDifferentSchemesAreDifferentOrigins() throws Exception {
+    int port = start();
+    // Both omit the default port: https://nas is port 443, the request came over http (port 80).
+    assertOriginRefused(postPayee(port, "nas", "Origin", "https://nas"));
+    assertEquals(
+        403, RawRequest.upgrade(port, ServerApp.WS_PATH, "nas", "Origin", "https://nas").status());
+    assertCreated(postPayee(port, "nas", "Origin", "http://nas"));
+  }
+
+  @Test
+  void viaATrustedProxyAPageOnTheOtherSchemeIsRefused() throws Exception {
+    int port = start(null, "127.0.0.1", null);
+    String[] via = {
+      "X-Forwarded-For", "192.168.1.20", "X-Forwarded-Host", "nas", "X-Forwarded-Proto", "https"
+    };
+    assertOriginRefused(postPayee(port, "127.0.0.1:8080", concat(via, "Origin", "http://nas")));
+    assertEquals(
+        403,
+        RawRequest.upgrade(
+                port, ServerApp.WS_PATH, "127.0.0.1:8080", concat(via, "Origin", "http://nas"))
+            .status());
+    assertCreated(postPayee(port, "127.0.0.1:8080", concat(via, "Origin", "https://nas")));
+  }
+
+  @Test
+  void trustedProxyWithoutForwardedProtoIsTakenAsPlainHttp() throws Exception {
+    int port = start(null, "127.0.0.1", null);
+    String[] via = {"X-Forwarded-For", "192.168.1.20", "X-Forwarded-Host", "money.local"};
+    assertOriginRefused(
+        postPayee(port, "127.0.0.1:8080", concat(via, "Origin", "https://money.local")));
+    assertCreated(postPayee(port, "127.0.0.1:8080", concat(via, "Origin", "http://money.local")));
+  }
+
+  @Test
+  void forwardedProtoThatIsNotOneHttpSchemeIsRefused() throws Exception {
+    int port = start(null, "127.0.0.1", null);
+    String[] via = {"X-Forwarded-For", "192.168.1.20", "X-Forwarded-Host", "money.local"};
+    String origin = "https://money.local";
+    assertOriginRefused(
+        postPayee(
+            port,
+            "127.0.0.1:8080",
+            concat(
+                via,
+                "X-Forwarded-Proto",
+                "https",
+                "X-Forwarded-Proto",
+                "https",
+                "Origin",
+                origin)));
+    assertOriginRefused(
+        postPayee(
+            port,
+            "127.0.0.1:8080",
+            concat(via, "X-Forwarded-Proto", "https, http", "Origin", origin)));
+    assertOriginRefused(
+        postPayee(
+            port,
+            "127.0.0.1:8080",
+            concat(via, "X-Forwarded-Proto", "ftp", "Origin", "ftp://money.local")));
+  }
+
+  @Test
+  void forwardedProtoFromAnUntrustedPeerIsIgnored() throws Exception {
+    int port = start();
+    assertOriginRefused(
+        postPayee(
+            port, self(port), "X-Forwarded-Proto", "https", "Origin", "https://" + self(port)));
+    assertCreated(
+        postPayee(
+            port, self(port), "X-Forwarded-Proto", "https", "Origin", "http://" + self(port)));
   }
 
   @Test
@@ -464,10 +544,19 @@ class ServerGuardOriginTest {
   @Test
   void forwardedHostKeepsANonDefaultPortThatTheOriginMustMatch() throws Exception {
     int port = start(null, "127.0.0.1", null);
-    String[] via = {"X-Forwarded-For", "192.168.1.20", "X-Forwarded-Host", "nas:8443"};
+    String[] via = {
+      "X-Forwarded-For",
+      "192.168.1.20",
+      "X-Forwarded-Host",
+      "nas:8443",
+      "X-Forwarded-Proto",
+      "https"
+    };
     assertCreated(postPayee(port, "127.0.0.1:8080", concat(via, "Origin", "https://nas:8443")));
     // A proxy that forwards the name without its port (nginx's $host) cannot match the origin.
-    String[] noPort = {"X-Forwarded-For", "192.168.1.20", "X-Forwarded-Host", "nas"};
+    String[] noPort = {
+      "X-Forwarded-For", "192.168.1.20", "X-Forwarded-Host", "nas", "X-Forwarded-Proto", "https"
+    };
     assertOriginRefused(
         postPayee(port, "127.0.0.1:8080", concat(noPort, "Origin", "https://nas:8443")));
   }
@@ -630,19 +719,22 @@ class ServerGuardOriginTest {
 
   @Test
   void sameOriginRefusesDuplicateOriginOrFetchMetadataHeaders() {
-    assertFalse(ServerGuard.sameOrigin(List.of("http://nas", "http://nas"), List.of(), "nas"));
-    assertFalse(ServerGuard.sameOrigin(List.of(), List.of("same-origin", "cross-site"), "nas"));
+    assertFalse(
+        ServerGuard.sameOrigin(List.of("http://nas", "http://nas"), List.of(), "http", "nas"));
+    assertFalse(
+        ServerGuard.sameOrigin(List.of(), List.of("same-origin", "cross-site"), "http", "nas"));
   }
 
   @Test
   void sameOriginRefusesAnEmptyOriginAndATrailingSlash() {
-    assertFalse(ServerGuard.sameOrigin(List.of(""), List.of(), "nas"));
-    assertFalse(ServerGuard.sameOrigin(List.of("http://"), List.of(), "nas"));
-    assertFalse(ServerGuard.sameOrigin(List.of("http://nas/"), List.of(), "nas"));
+    assertFalse(ServerGuard.sameOrigin(List.of(""), List.of(), "http", "nas"));
+    assertFalse(ServerGuard.sameOrigin(List.of("http://"), List.of(), "http", "nas"));
+    assertFalse(ServerGuard.sameOrigin(List.of("http://nas/"), List.of(), "http", "nas"));
   }
 
   @Test
   void sameOriginAcceptsAMatchingOriginWithSurroundingSpace() {
-    assertTrue(ServerGuard.sameOrigin(List.of(" https://Nas:8443 "), List.of(), "nas:8443"));
+    assertTrue(
+        ServerGuard.sameOrigin(List.of(" https://Nas:8443 "), List.of(), "HTTPS", "nas:8443"));
   }
 }

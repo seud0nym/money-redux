@@ -62,9 +62,12 @@ does not come from the household network:
 - **Origin.** A request that can change data (any method but `GET`, `HEAD` and `OPTIONS`, so the multipart import
   upload too) and every WebSocket upgrade must come from the server's own origin, else 403 `ORIGIN_NOT_ALLOWED`:
   this stops a page on another site, open in a household member's browser, from sending one to an address it
-  guesses. `Origin`'s host and port must equal `Host`, or a trusted proxy's `X-Forwarded-Host` (ignoring case;
-  the scheme is not compared). So a proxy that replaces `Host` must send `X-Forwarded-Host` or pass `Host`
-  through, or the app's own writes are refused. `Origin: null` needs `Sec-Fetch-Site: same-origin`. A request
+  guesses. `Origin` must equal the server's own origin, ignoring case: the scheme of the connection (`http`) or a
+  trusted proxy's `X-Forwarded-Proto`, and the host and port of `Host` or a trusted proxy's `X-Forwarded-Host`.
+  So a proxy that replaces `Host` must send `X-Forwarded-Host` (with the port: `$http_host`) or pass `Host`
+  through, and a proxy that adds TLS must send `X-Forwarded-Proto` (nginx: `proxy_set_header X-Forwarded-Proto
+  $scheme;` Caddy and Traefik do it by default), or the app's own writes are refused. A trusted proxy's
+  `X-Forwarded-Proto` must hold one value; from any other peer it is ignored. `Origin: null` needs `Sec-Fetch-Site: same-origin`. A request
   with no `Origin` (curl, a script: browsers always send one here) is accepted unless `Sec-Fetch-Site` says it
   crosses origins.
 
