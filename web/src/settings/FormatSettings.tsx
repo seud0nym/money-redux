@@ -45,9 +45,9 @@ export function FormatSettingsProvider({ children }: { children: ReactNode }) {
     queryKey: FORMAT_SETTINGS_KEY,
     retry: false,
     staleTime: Infinity,
-    queryFn: async (): Promise<UserSettings> => {
+    queryFn: async ({ signal }): Promise<UserSettings> => {
       const { data, error } = await api.GET('/api/settings', {
-        signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]),
       })
       if (error || !data) throw apiError(error)
       return data

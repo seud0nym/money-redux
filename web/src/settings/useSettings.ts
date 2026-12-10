@@ -34,10 +34,12 @@ export function useSaveSettings() {
       if (error || !data) throw apiError(error)
       return data
     },
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       // Only update a read that is still held: recreating a collected one would, with the read
       // never repeated, hide a later change made elsewhere.
       if (client.getQueryData(KEY)) client.setQueryData(KEY, data)
+      // An older formatting read still under way must not land after, and undo, this save.
+      await client.cancelQueries({ queryKey: FORMAT_SETTINGS_KEY })
       // The whole page's formatting follows the saved settings.
       // (A failed first read holds an entry without data, which a save must still fill.)
       if (client.getQueryState(FORMAT_SETTINGS_KEY)) client.setQueryData(FORMAT_SETTINGS_KEY, data)
