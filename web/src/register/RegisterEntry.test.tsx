@@ -681,7 +681,7 @@ describe('second review fixes', () => {
     expect(grid).toHaveFocus()
   })
 
-  it('an edit shows the payee name the transaction read has, not the register row\'s', async () => {
+  it("an edit shows the payee name the transaction read has, not the register row's", async () => {
     const user = userEvent.setup()
     handler = (c) =>
       c.path === '/api/transactions/{uid}'
