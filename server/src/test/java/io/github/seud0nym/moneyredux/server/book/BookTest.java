@@ -12,6 +12,7 @@ import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -283,6 +284,26 @@ class BookTest {
     try (Book _ = Book.open(file, log)) {
       assertTrue(Files.isRegularFile(file));
     }
+  }
+
+  // The fallback for file systems without hard links, called directly: no test file system lacks
+  // them.
+
+  @Test
+  void publishByClaimPutsTheFileAtAFreePathUnderOneName() throws Exception {
+    Path temp = Files.writeString(file.resolveSibling("temp.tmp"), "CANARY_CONTENT_e1");
+    Book.publishByClaim(temp, file);
+    assertEquals("CANARY_CONTENT_e1", Files.readString(file));
+    assertEquals(List.of(CANARY_FILE), folder(), "moved, not copied or linked");
+  }
+
+  @Test
+  void publishByClaimNeverReplacesAnExistingFile() throws Exception {
+    Path temp = Files.writeString(file.resolveSibling("temp.tmp"), "CANARY_CONTENT_e2");
+    Files.writeString(file, "x");
+    assertThrows(FileAlreadyExistsException.class, () -> Book.publishByClaim(temp, file));
+    assertEquals("x", Files.readString(file), "the existing file is untouched");
+    assertTrue(Files.exists(temp), "the caller removes its own file");
   }
 
   @Test

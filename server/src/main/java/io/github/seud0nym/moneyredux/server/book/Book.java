@@ -9,6 +9,7 @@ import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -154,9 +155,8 @@ public final class Book implements AutoCloseable {
 
   /**
    * A hard link is atomic and refuses an existing file, so only one create can claim the path. A
-   * file system without hard links (FAT, exFAT) gets a plain move, which refuses an existing file
-   * too, but on Linux and macOS checks before it renames, so two creates racing for one path at
-   * that instant could both pass.
+   * file system without hard links (FAT, exFAT), or any other link failure, gets {@link
+   * #publishByClaim}, which is just as safe against another file but has a tiny window of its own.
    */
   private static void link(Path temp, Path file) throws IOException {
     try {
@@ -164,7 +164,31 @@ public final class Book implements AutoCloseable {
     } catch (FileAlreadyExistsException e) {
       throw e;
     } catch (UnsupportedOperationException | FileSystemException e) {
-      Files.move(temp, file);
+      publishByClaim(temp, file);
+    }
+  }
+
+  /**
+   * Claims the path with an empty file (atomic: only one caller can), then renames the finished
+   * book over that claim in one step. The rename replaces only the claim this call just made, never
+   * another file. A process killed between the two steps leaves the empty claim at the path, so
+   * this is the fallback, not the way: the hard link leaves nothing at the path that blocks a
+   * start.
+   *
+   * @throws FileAlreadyExistsException if a file is already at the path; it is left untouched
+   */
+  static void publishByClaim(Path temp, Path file) throws IOException {
+    Files.createFile(file);
+    try {
+      Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } catch (IOException | RuntimeException e) {
+      // The claim is ours and empty, so it is removed, not left to block a retry.
+      try {
+        Files.deleteIfExists(file);
+      } catch (IOException | RuntimeException suppressed) {
+        e.addSuppressed(suppressed);
+      }
+      throw e;
     }
   }
 
