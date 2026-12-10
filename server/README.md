@@ -221,7 +221,8 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
   `BookException` reasons `INVALID_NAME`, `INVALID_BASE_CURRENCY`, `ALREADY_SET_UP` and `SETUP_FAILED` (a wrapped database error); any failure leaves the book
   empty. The Money import loads currencies and account groups through `Seed` itself and does not call it.
 - `Users.ensure(dsl, subject, displayName, locale)` makes a user and its `user_setting` row if either is missing, in
-  one transaction, and returns the user's id; it never changes existing rows (D17). Settings defaults come from the
+  one transaction, and returns the user's id; it never changes existing rows (D17), and a user that already has its
+  settings is only read, so opening a ready book takes no write lock. Settings defaults come from the
   locale: first day of week from CLDR, financial year 1 July for AU, 1 April for NZ, 6 April for GB, else 1 January.
   `BookStarter` calls it for `Users.LOCAL` with the machine's locale every time it opens the book, since v0.1 has no
   login. A database error is `BookException` reason `USER_SETUP_FAILED`, and nothing is kept.

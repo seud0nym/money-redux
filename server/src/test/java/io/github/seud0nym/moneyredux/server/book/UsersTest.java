@@ -72,6 +72,21 @@ class UsersTest {
   }
 
   @Test
+  void aUserThatHasItsSettingsNeedsNoWrite() {
+    long first = Users.ensure(book.dsl(), "CANARY_SUBJECT", "CANARY_DISPLAY", "en-AU");
+    // Any insert now fails, so a second call succeeds only if it writes nothing.
+    book.dsl()
+        .execute(
+            "create trigger t_no_user before insert on app_user"
+                + " begin select raise(abort, 'CANARY_FAIL'); end");
+    book.dsl()
+        .execute(
+            "create trigger t_no_setting before insert on user_setting"
+                + " begin select raise(abort, 'CANARY_FAIL'); end");
+    assertEquals(first, Users.ensure(book.dsl(), "CANARY_SUBJECT", "CANARY_DISPLAY", "en-AU"));
+  }
+
+  @Test
   void secondCallReturnsTheSameIdAndChangesNothing() {
     long first = Users.ensure(book.dsl(), "CANARY_SUBJECT", "CANARY_FIRST", "en-AU");
     var userBefore = book.dsl().selectFrom(APP_USER).fetchOne();

@@ -49,6 +49,18 @@ public final class Users {
     }
     Locale settingsLocale = settingsLocale(locale);
     try {
+      // A user that already has its settings needs no write, so a book that is ready opens
+      // without waiting for SQLite's write lock.
+      Long ready =
+          dsl.select(APP_USER.ID)
+              .from(APP_USER)
+              .join(USER_SETTING)
+              .on(USER_SETTING.USER_ID.eq(APP_USER.ID))
+              .where(APP_USER.SUBJECT.eq(subject))
+              .fetchOne(APP_USER.ID);
+      if (ready != null) {
+        return ready;
+      }
       return dsl.transactionResult(
           cfg -> {
             DSLContext tx = cfg.dsl();
