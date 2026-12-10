@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.Config;
+import io.github.seud0nym.moneyredux.server.ImportStarter;
 import io.github.seud0nym.moneyredux.server.Mode;
 import io.github.seud0nym.moneyredux.server.ServerApp;
 import java.io.ByteArrayOutputStream;
@@ -207,6 +208,16 @@ class StandaloneTest {
     HttpResponse<String> r = get("http://127.0.0.1:" + s.port() + "/api/accounts", cookie);
     assertEquals(200, r.statusCode());
     assertTrue(r.body().contains("\"accounts\":[]"), "an empty new book lists no accounts");
+  }
+
+  @Test
+  void aLaunchRegistersTheImportRoutesAndMakesItsTempFolderUnderTheDataFolder() throws Exception {
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    String cookie = openLaunchUrl(p.urls.get(0));
+    HttpResponse<String> r = get("http://127.0.0.1:" + s.port() + "/api/import", cookie);
+    assertEquals(200, r.statusCode());
+    assertTrue(Files.isDirectory(dataDir.resolve(ImportStarter.TEMP_DIR)));
   }
 
   @Test

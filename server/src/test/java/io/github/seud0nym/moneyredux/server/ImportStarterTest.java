@@ -1,0 +1,60 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.imports.ImportService;
+import io.javalin.Javalin;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** The service the running app is given: server mode builds it as {@code Main} does. */
+class ImportStarterTest {
+
+  @TempDir Path tmp;
+
+  @Test
+  void serverModeRegistersTheImportRoutesAndKeepsItsFolderUnderTheDataFolder() throws Exception {
+    Log log =
+        Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+    Path data = Files.createDirectory(tmp.resolve("data"));
+    Config c =
+        new Config(
+            Mode.SERVER, "127.0.0.1", 0, data, true, data.resolve("logs"), Duration.ofSeconds(15));
+    Book book = Book.create(data.resolve("book.sqlite"), log);
+    WindowTracker tracker = WindowTracker.counting();
+    try (ImportService imports = ImportStarter.open(c, book, log)) {
+      Javalin app = ServerApp.create(c, log, tracker, null, book, Clock.systemUTC(), imports, null);
+      app.start(c.host(), c.port());
+      try {
+        assertEquals(data.resolve(ImportStarter.TEMP_DIR), imports.tempRoot());
+        assertTrue(Files.isDirectory(imports.spoolDir()));
+        URI uri = URI.create("http://127.0.0.1:" + app.port() + "/api/import");
+        HttpResponse<String> r =
+            HttpClient.newHttpClient()
+                .send(
+                    HttpRequest.newBuilder(uri).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, r.statusCode());
+      } finally {
+        app.stop();
+        tracker.close();
+      }
+    } finally {
+      book.close();
+    }
+  }
+}

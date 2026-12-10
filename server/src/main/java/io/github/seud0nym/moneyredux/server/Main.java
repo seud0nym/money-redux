@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.github.seud0nym.moneyredux.server.standalone.AppWindow;
@@ -12,6 +13,7 @@ import io.github.seud0nym.moneyredux.server.standalone.StandaloneException;
 import io.javalin.Javalin;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Clock;
 
 /**
  * Starts the server in standalone or server mode. Flags, environment and defaults:
@@ -78,11 +80,16 @@ public final class Main {
       System.exit(1); // lint-allow-console
       return;
     }
+    ImportService imports = null;
     try {
       WindowTracker windows = WindowTracker.counting();
-      Javalin app = ServerApp.create(config, log, windows, null, book, null);
+      imports = ImportStarter.open(config, book, log);
+      Javalin app =
+          ServerApp.create(
+              config, log, windows, null, book, Clock.systemDefaultZone(), imports, null);
       app.start(config.host(), config.port());
       Log running = log;
+      ImportService service = imports;
       Runtime.getRuntime()
           .addShutdownHook(
               new Thread(
@@ -91,6 +98,7 @@ public final class Main {
                       app.stop();
                     } finally {
                       windows.close();
+                      service.close();
                       try {
                         book.close();
                       } catch (BookException e) {
@@ -106,6 +114,9 @@ public final class Main {
       log.event(Code.SERVER_NO_LOGIN).emit();
     } catch (RuntimeException e) {
       log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      if (imports != null) {
+        imports.close();
+      }
       try {
         book.close();
       } catch (BookException ignored) {
