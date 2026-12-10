@@ -479,6 +479,29 @@ class BookTest {
   }
 
   @Test
+  void aSecondLinkIsStillUnlinkedWhenThePathHasDotDotAfterALink() throws Exception {
+    // base/link -> elsewhere/child; the book is elsewhere/books/book.db; base/books does not exist.
+    Path elsewhere = Files.createDirectory(tmp.resolve("CANARY_ELSEWHERE_3a7c"));
+    Path books = Files.createDirectory(elsewhere.resolve("books"));
+    Path child = Files.createDirectory(elsewhere.resolve("child"));
+    Path base = Files.createDirectory(tmp.resolve("CANARY_BASE_9d41"));
+    try {
+      Files.createSymbolicLink(base.resolve("link"), child);
+    } catch (UnsupportedOperationException | java.io.IOException e) {
+      org.junit.jupiter.api.Assumptions.abort("no symbolic links here");
+    }
+    Path real = books.resolve(CANARY_FILE);
+    Book.create(real, log).close();
+    Path second = books.resolve(LEFTOVER);
+    Files.createLink(second, real);
+    Path viaDots = base.resolve("link").resolve("..").resolve("books").resolve(CANARY_FILE);
+    try (Book _ = Book.open(viaDots, log)) {
+      assertFalse(Files.exists(second), "the second link is unlinked");
+    }
+    assertTrue(Files.isRegularFile(real));
+  }
+
+  @Test
   void aSweepFailureIsLoggedWithoutAPathAndDoesNotThrow() {
     Path missing = tmp.resolve("CANARY_MISSING_DIR_0a1b").resolve("book.db");
     Book.sweepLeftovers(missing, log, Book.LEFTOVER_MIN_AGE);

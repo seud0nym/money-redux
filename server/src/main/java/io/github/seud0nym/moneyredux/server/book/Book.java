@@ -397,7 +397,9 @@ public final class Book implements AutoCloseable {
   private static boolean isBookName(Path candidate, Path book) throws IOException {
     Path name = candidate.toAbsolutePath().normalize();
     // The folder can itself be reached through a symbolic link to where the real file is.
-    Path resolved = name.getParent().toRealPath().resolve(name.getFileName());
+    // Resolved before any normalising: a ".." after a link means the link's target's parent.
+    Path resolved =
+        candidate.toAbsolutePath().getParent().toRealPath().resolve(candidate.getFileName());
     java.util.List<Path> own = new java.util.ArrayList<>();
     own.add(book.toAbsolutePath().normalize());
     if (Files.exists(book)) {
