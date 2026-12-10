@@ -178,7 +178,6 @@ class BookTest {
   }
 
   @Test
-  @SuppressWarnings("try") // the Book is opened only to prove it was created
   void theBookAppearsAtItsPathOnlyOnceMigrated() throws Exception {
     AtomicBoolean seenDuring = new AtomicBoolean();
     AtomicBoolean somethingElseDuring = new AtomicBoolean();
@@ -191,15 +190,14 @@ class BookTest {
             throw new IllegalStateException(e);
           }
         };
-    try (Book _ = Book.create(file, log, PROBE_MIGRATIONS)) {
+    // Not reopened with Book.open: that would validate the probe book against the app's migrations.
+    try (Book book = Book.create(file, log, PROBE_MIGRATIONS)) {
       assertFalse(seenDuring.get(), "nothing is at the book's path while it is migrated");
       assertTrue(somethingElseDuring.get(), "the book is built under another name");
       assertTrue(Files.isRegularFile(file));
+      assertEquals(1, count(book, "select count(*) from probe"), "the migrated content moved too");
     } finally {
       V1__Probe.during = () -> {};
-    }
-    try (Book book = Book.open(file, log)) {
-      assertEquals(1, count(book, "select count(*) from probe"), "the migrated content moved too");
     }
     assertOnlyTheBookIsInTheFolder();
   }
