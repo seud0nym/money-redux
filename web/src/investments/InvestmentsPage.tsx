@@ -1,0 +1,335 @@
+import {
+  Alert,
+  Button,
+  Group,
+  Loader,
+  Modal,
+  Stack,
+  Switch,
+  Table,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core'
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { errorText } from '../api/errors'
+import { fractionDigits, parseAmount } from '../lib/amount'
+import { formatDate, today } from '../lib/date'
+import { formatMoney, intlLocale } from '../lib/money'
+import { formatScaled } from '../lib/scaled'
+import {
+  useCreateValuation,
+  useInvestments,
+  usePutPrice,
+  type Holding,
+  type InvestmentAccount,
+} from './useInvestments'
+
+/** A cents figure, or a dash when the server could not work it out. */
+const UNKNOWN = '\u2014'
+
+function money(cents: number | null | undefined, currency: string, locale?: string): string {
+  return cents == null ? UNKNOWN : formatMoney(cents, currency, locale)
+}
+
+/** Per-currency totals as exact integers; a currency's figure is unknown if any account's is. */
+function totalsBy(
+  accounts: InvestmentAccount[],
+  pick: (a: InvestmentAccount) => number | null | undefined,
+): [string, bigint | null][] {
+  const sums = new Map<string, bigint | null>()
+  for (const a of accounts) {
+    const v = pick(a)
+    const prev = sums.get(a.currency)
+    if (prev === null || v == null) sums.set(a.currency, null)
+    else sums.set(a.currency, (prev ?? 0n) + BigInt(v))
+  }
+  return [...sums.entries()]
+}
+
+function PriceForm({ holding, onClose }: { holding: Holding; onClose: () => void }) {
+  const { t, i18n } = useTranslation()
+  const locale = intlLocale(i18n.language)
+  const put = usePutPrice()
+  const [asOf, setAsOf] = useState(today())
+  const [price, setPrice] = useState('')
+  const [invalid, setInvalid] = useState(false)
+
+  const submit = () => {
+    const priceE10 = parseAmount(price, 10, locale)
+    if (priceE10 === null || !asOf) {
+      setInvalid(true)
+      return
+    }
+    setInvalid(false)
+    put.mutate({ securityUid: holding.securityUid, asOf, priceE10 }, { onSuccess: onClose })
+  }
+
+  return (
+    <Modal
+      opened
+      onClose={onClose}
+      title={t('investments.priceFor', { name: holding.securityName })}
+    >
+      <Stack>
+        <TextInput
+          type="date"
+          label={t('investments.priceDate')}
+          value={asOf}
+          onChange={(e) => setAsOf(e.currentTarget.value)}
+        />
+        <TextInput
+          label={t('investments.priceIn', { currency: holding.currency })}
+          value={price}
+          onChange={(e) => setPrice(e.currentTarget.value)}
+          error={invalid ? t('investments.priceInvalid') : undefined}
+        />
+        {put.isError && (
+          <Alert color="red" role="alert">
+            {errorText(t, put.error)}
+          </Alert>
+        )}
+        <Button onClick={submit} loading={put.isPending}>
+          {t('investments.savePrice')}
+        </Button>
+      </Stack>
+    </Modal>
+  )
+}
+
+function HoldingRow({
+  holding: h,
+  account,
+  locale,
+}: {
+  holding: Holding
+  account: InvestmentAccount
+  locale?: string
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  return (
+    <Table.Tr>
+      <Table.Td>
+        {h.securityName}
+        {h.symbol && (
+          <Text span c="dimmed" ml="xs">
+            {h.symbol}
+          </Text>
+        )}
+      </Table.Td>
+      <Table.Td ta="right">{formatScaled(h.quantityE8, 8, locale)}</Table.Td>
+      <Table.Td ta="right">
+        {h.priceE10 == null ? UNKNOWN : formatScaled(h.priceE10, 10, locale, 2, 10)}
+        {h.priceOn && (
+          <Text span c="dimmed" size="xs" ml="xs">
+            {formatDate(h.priceOn, locale)}
+          </Text>
+        )}
+      </Table.Td>
+      <Table.Td ta="right">{money(h.marketValueCents, h.currency, locale)}</Table.Td>
+      <Table.Td ta="right">{money(h.costBasisCents, account.currency, locale)}</Table.Td>
+      <Table.Td ta="right">{money(h.unrealisedGainCents, account.currency, locale)}</Table.Td>
+      <Table.Td ta="right">{money(h.realisedGainCents, account.currency, locale)}</Table.Td>
+      <Table.Td>
+        <Button variant="subtle" size="compact-sm" onClick={() => setOpen(true)}>
+          {t('investments.enterPrice')}
+        </Button>
+        {open && <PriceForm holding={h} onClose={() => setOpen(false)} />}
+      </Table.Td>
+    </Table.Tr>
+  )
+}
+
+function ValuationForm({ account, locale }: { account: InvestmentAccount; locale?: string }) {
+  const { t } = useTranslation()
+  const create = useCreateValuation()
+  const [postedOn, setPostedOn] = useState(today())
+  const [value, setValue] = useState('')
+  const [invalid, setInvalid] = useState(false)
+
+  const submit = () => {
+    const valueCents = parseAmount(value, fractionDigits(account.currency, locale), locale)
+    if (valueCents === null || !postedOn) {
+      setInvalid(true)
+      return
+    }
+    setInvalid(false)
+    create.mutate(
+      { accountUid: account.uid, postedOn, valueCents },
+      { onSuccess: () => setValue('') },
+    )
+  }
+
+  return (
+    <Stack gap="xs">
+      <Group
+        align="flex-end"
+        component="form"
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        <TextInput
+          type="date"
+          label={t('investments.valuationDate')}
+          value={postedOn}
+          onChange={(e) => setPostedOn(e.currentTarget.value)}
+        />
+        <TextInput
+          label={t('investments.valuationIn', { currency: account.currency })}
+          value={value}
+          onChange={(e) => setValue(e.currentTarget.value)}
+          error={invalid ? t('investments.valueInvalid') : undefined}
+        />
+        <Button type="submit" loading={create.isPending}>
+          {t('investments.recordValuation')}
+        </Button>
+      </Group>
+      {create.isError && (
+        <Alert color="red" role="alert">
+          {errorText(t, create.error)}
+        </Alert>
+      )}
+    </Stack>
+  )
+}
+
+function AccountSection({ account: a, locale }: { account: InvestmentAccount; locale?: string }) {
+  const { t } = useTranslation()
+  return (
+    <Stack gap="xs" component="section" aria-label={a.name}>
+      <Group justify="space-between">
+        <Title order={2} size="h4">
+          {a.name}
+          {a.closed && (
+            <Text span c="dimmed" ml="xs">
+              {t('accounts.closedTag')}
+            </Text>
+          )}
+        </Title>
+        <Text data-testid="account-value">
+          {t('investments.accountValue', { value: money(a.valueCents, a.currency, locale) })}
+        </Text>
+      </Group>
+      {a.valueOnly ? (
+        <Stack gap="xs">
+          <Text c="dimmed">
+            {a.valuedOn
+              ? t('investments.valuedOn', { date: formatDate(a.valuedOn, locale) })
+              : t('investments.neverValued')}
+          </Text>
+          {!a.closed && <ValuationForm account={a} locale={locale} />}
+        </Stack>
+      ) : (
+        <Table>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>{t('investments.security')}</Table.Th>
+              <Table.Th ta="right">{t('investments.quantity')}</Table.Th>
+              <Table.Th ta="right">{t('investments.price')}</Table.Th>
+              <Table.Th ta="right">{t('investments.marketValue')}</Table.Th>
+              <Table.Th ta="right">{t('investments.costBasis')}</Table.Th>
+              <Table.Th ta="right">{t('investments.unrealised')}</Table.Th>
+              <Table.Th ta="right">{t('investments.realised')}</Table.Th>
+              <Table.Th />
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {a.holdings.map((h) => (
+              <HoldingRow key={h.securityUid} holding={h} account={a} locale={locale} />
+            ))}
+          </Table.Tbody>
+          <Table.Tfoot>
+            <Table.Tr data-testid="account-total">
+              <Table.Th>{t('accounts.total')}</Table.Th>
+              <Table.Th />
+              <Table.Th />
+              <Table.Th ta="right">{money(a.marketValueCents, a.currency, locale)}</Table.Th>
+              <Table.Th ta="right">{money(a.costBasisCents, a.currency, locale)}</Table.Th>
+              <Table.Th ta="right">{money(a.unrealisedGainCents, a.currency, locale)}</Table.Th>
+              <Table.Th ta="right">{money(a.realisedGainCents, a.currency, locale)}</Table.Th>
+              <Table.Th />
+            </Table.Tr>
+          </Table.Tfoot>
+        </Table>
+      )}
+    </Stack>
+  )
+}
+
+function GrandTotals({ accounts, locale }: { accounts: InvestmentAccount[]; locale?: string }) {
+  const { t } = useTranslation()
+  const held = accounts.filter((a) => !a.valueOnly)
+  const rows = [
+    { key: 'value', label: t('investments.value'), sums: totalsBy(accounts, (a) => a.valueCents) },
+    {
+      key: 'market',
+      label: t('investments.marketValue'),
+      sums: totalsBy(held, (a) => a.marketValueCents),
+    },
+    {
+      key: 'unrealised',
+      label: t('investments.unrealised'),
+      sums: totalsBy(held, (a) => a.unrealisedGainCents),
+    },
+    {
+      key: 'realised',
+      label: t('investments.realised'),
+      sums: totalsBy(held, (a) => a.realisedGainCents),
+    },
+  ]
+  return (
+    <Stack gap="xs" component="section" aria-label={t('investments.totals')}>
+      <Title order={2} size="h4">
+        {t('investments.totals')}
+      </Title>
+      <Table>
+        <Table.Tbody>
+          {rows.flatMap((r) =>
+            r.sums.map(([currency, sum]) => (
+              <Table.Tr key={`${r.key}:${currency}`} data-testid={`grand-${r.key}`}>
+                <Table.Th>{r.label}</Table.Th>
+                <Table.Td>{currency}</Table.Td>
+                <Table.Td ta="right">
+                  {sum === null ? UNKNOWN : formatMoney(sum, currency, locale)}
+                </Table.Td>
+              </Table.Tr>
+            )),
+          )}
+        </Table.Tbody>
+      </Table>
+    </Stack>
+  )
+}
+
+export function InvestmentsPage() {
+  const { t, i18n } = useTranslation()
+  const { data, isPending, isError } = useInvestments()
+  const [showClosed, setShowClosed] = useState(false)
+  const locale = intlLocale(i18n.language)
+
+  if (isPending) return <Loader aria-label={t('investments.loading')} />
+  if (isError) return <Alert color="red">{t('investments.failed')}</Alert>
+
+  const shown = data.filter((a) => showClosed || !a.closed)
+  return (
+    <Stack>
+      <Group justify="space-between">
+        <Title order={1}>{t('investments.title')}</Title>
+        <Switch
+          label={t('accounts.showClosed')}
+          checked={showClosed}
+          onChange={(e) => setShowClosed(e.currentTarget.checked)}
+        />
+      </Group>
+      {shown.length === 0 && <Text c="dimmed">{t('investments.empty')}</Text>}
+      {shown.length > 0 && <GrandTotals accounts={shown} locale={locale} />}
+      {shown.map((a) => (
+        <AccountSection key={a.uid} account={a} locale={locale} />
+      ))}
+    </Stack>
+  )
+}

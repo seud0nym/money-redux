@@ -1,0 +1,210 @@
+import { MantineProvider } from '@mantine/core'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { I18nextProvider } from 'react-i18next'
+import { MemoryRouter } from 'react-router-dom'
+import { vi } from 'vitest'
+import { createQueryClient } from '../api/queryClient'
+import { createI18n } from '../i18n'
+import { InvestmentsPage } from './InvestmentsPage'
+
+// Synthetic data only.
+function holding(over: Record<string, unknown> = {}) {
+  return {
+    securityUid: 's-1',
+    securityName: 'Canary Fund',
+    symbol: 'CNRY',
+    currency: 'USD',
+    quantityE8: 1_250_000_000, // 12.5
+    priceE10: 80_000_000_000, // 8.00
+    priceOn: '2026-01-02',
+    marketValueCents: 10000,
+    costBasisCents: 9000,
+    unrealisedGainCents: 1000,
+    realisedGainCents: 250,
+    ...over,
+  }
+}
+
+function account(over: Record<string, unknown> = {}) {
+  return {
+    uid: 'a-1',
+    name: 'Canary Brokerage',
+    currency: 'USD',
+    closed: false,
+    valueOnly: false,
+    cashCents: 500,
+    valuedOn: null,
+    linkedCash: null,
+    holdings: [holding()],
+    marketValueCents: 10000,
+    costBasisCents: 9000,
+    unrealisedGainCents: 1000,
+    realisedGainCents: 250,
+    valueCents: 10500,
+    ...over,
+  }
+}
+
+const valueOnly = account({
+  uid: 'a-2',
+  name: 'Canary Pension',
+  valueOnly: true,
+  holdings: [],
+  cashCents: 200000,
+  valuedOn: '2026-02-03',
+  marketValueCents: null,
+  costBasisCents: null,
+  unrealisedGainCents: null,
+  realisedGainCents: null,
+  valueCents: 200000,
+})
+const closed = account({ uid: 'a-3', name: 'Canary Old', closed: true, valueCents: 0 })
+
+const get = vi.fn()
+const post = vi.fn()
+vi.mock('../api/client', () => ({
+  api: {
+    GET: (...args: unknown[]) => get(...args),
+    POST: (...args: unknown[]) => post(...args),
+  },
+}))
+
+function renderPage() {
+  const client = createQueryClient()
+  client.setDefaultOptions({ queries: { retry: false } })
+  return render(
+    <MantineProvider>
+      <I18nextProvider i18n={createI18n('en-US')}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <InvestmentsPage />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </I18nextProvider>
+    </MantineProvider>,
+  )
+}
+
+describe('investments page', () => {
+  beforeEach(() => {
+    get.mockReset()
+    post.mockReset()
+    get.mockResolvedValue({
+      data: { accounts: [account(), valueOnly, closed] },
+      error: undefined,
+    })
+  })
+
+  it('shows each holding with its quantity, price, value, cost and gains, and the account totals', async () => {
+    renderPage()
+    const section = await screen.findByRole('region', { name: 'Canary Brokerage' })
+    expect(within(section).getByText('Canary Fund')).toBeInTheDocument()
+    expect(within(section).getByText('12.5')).toBeInTheDocument()
+    expect(within(section).getByText('8.00')).toBeInTheDocument()
+    const total = within(section).getByTestId('account-total')
+    expect(total).toHaveTextContent('$100.00')
+    expect(total).toHaveTextContent('$90.00')
+    expect(total).toHaveTextContent('$10.00')
+    expect(total).toHaveTextContent('$2.50')
+    expect(within(section).getByTestId('account-value')).toHaveTextContent('$105.00')
+  })
+
+  it('totals the value across accounts and hides closed accounts until asked', async () => {
+    renderPage()
+    const totals = await screen.findByRole('region', { name: 'All accounts' })
+    expect(within(totals).getByTestId('grand-value')).toHaveTextContent('$2,105.00')
+    // Market value excludes cash and the value-only account.
+    expect(within(totals).getByTestId('grand-market')).toHaveTextContent('$100.00')
+    expect(screen.queryByRole('region', { name: 'Canary Old' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('switch', { name: 'Show closed accounts' }))
+    expect(screen.getByRole('region', { name: 'Canary Old' })).toBeInTheDocument()
+  })
+
+  it('shows a dash for a figure the server could not work out, and an unknown total', async () => {
+    get.mockResolvedValue({
+      data: {
+        accounts: [
+          account({
+            unrealisedGainCents: null,
+            holdings: [holding({ priceE10: null, marketValueCents: null })],
+          }),
+        ],
+      },
+      error: undefined,
+    })
+    renderPage()
+    const section = await screen.findByRole('region', { name: 'Canary Brokerage' })
+    expect(within(section).getByTestId('account-total')).toHaveTextContent('—')
+    expect(screen.getByTestId('grand-unrealised')).toHaveTextContent('—')
+    expect(screen.getByTestId('grand-unrealised')).toHaveTextContent('USD')
+  })
+
+  it('enters a price as exact scaled units for the holding’s security', async () => {
+    post.mockResolvedValue({ data: { securityUid: 's-1' }, error: undefined })
+    renderPage()
+    await screen.findByRole('region', { name: 'Canary Brokerage' })
+    await userEvent.click(screen.getByRole('button', { name: 'Enter price' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.clear(within(dialog).getByLabelText('Date'))
+    await userEvent.type(within(dialog).getByLabelText('Date'), '2026-03-04')
+    await userEvent.type(within(dialog).getByLabelText('Price (USD)'), '8.1234')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save price' }))
+    await waitFor(() => expect(post).toHaveBeenCalled())
+    expect(post).toHaveBeenCalledWith('/api/securities/{uid}/prices', {
+      params: { path: { uid: 's-1' } },
+      body: { asOf: '2026-03-04', priceE10: 81_234_000_000 },
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('refuses a price that is not a number, without calling the server', async () => {
+    renderPage()
+    await screen.findByRole('region', { name: 'Canary Brokerage' })
+    await userEvent.click(screen.getByRole('button', { name: 'Enter price' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.type(within(dialog).getByLabelText('Price (USD)'), 'abc')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save price' }))
+    expect(within(dialog).getByText('Enter a price.')).toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('records a valuation for a value-only account, in minor units', async () => {
+    post.mockResolvedValue({ data: { txnUid: 't-1' }, error: undefined })
+    renderPage()
+    const section = await screen.findByRole('region', { name: 'Canary Pension' })
+    expect(within(section).getByText(/Last valued on/)).toBeInTheDocument()
+    expect(within(section).queryByRole('table')).not.toBeInTheDocument()
+    await userEvent.clear(within(section).getByLabelText('Date'))
+    await userEvent.type(within(section).getByLabelText('Date'), '2026-03-04')
+    await userEvent.type(within(section).getByLabelText('Value (USD)'), '2,500.50')
+    await userEvent.click(within(section).getByRole('button', { name: 'Record valuation' }))
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/api/accounts/{uid}/valuations', {
+        params: { path: { uid: 'a-2' } },
+        body: { postedOn: '2026-03-04', valueCents: 250050 },
+      }),
+    )
+  })
+
+  it('shows the server’s error code as text, never its message', async () => {
+    post.mockResolvedValue({
+      data: undefined,
+      error: { code: 'NOT_VALUE_ONLY', params: {} },
+    })
+    renderPage()
+    const section = await screen.findByRole('region', { name: 'Canary Pension' })
+    await userEvent.type(within(section).getByLabelText('Value (USD)'), '10')
+    await userEvent.click(within(section).getByRole('button', { name: 'Record valuation' }))
+    expect(await within(section).findByRole('alert')).toHaveTextContent(
+      'Only a value-only account is kept by valuations.',
+    )
+  })
+
+  it('says so when the page cannot be loaded', async () => {
+    get.mockResolvedValue({ data: undefined, error: { code: 'INTERNAL_ERROR', params: {} } })
+    renderPage()
+    expect(await screen.findByText('The investments could not be loaded.')).toBeInTheDocument()
+  })
+})
