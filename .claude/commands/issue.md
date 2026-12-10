@@ -11,8 +11,8 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
 2. **Branch.** `git fetch origin && git switch -c issue-$ARGUMENTS-<short-slug> origin/main`.
 3. **Tests first.** For a feature with clear acceptance criteria, use the test-writer agent. For a small fix,
    write the test yourself.
-4. **Implement** the smallest change that meets the acceptance criteria. Keep to the issue's scope; note anything
-   else you find as a suggested new issue instead of doing it.
+4. **Implement** the smallest change that meets the acceptance criteria. Keep to the issue's scope; record anything
+   else you find (a bug, a gap, a decision that needs the user) as a follow-up issue (step 9) instead of doing it.
 5. **Check.**
    - test-runner agent: everything must pass.
    - privacy-auditor agent on the diff: fix everything it reports.
@@ -42,7 +42,7 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
    3. If nothing new needs an answer, stop. The PR is clean only if CodeRabbit's check on the head is
       `completed success`; otherwise report the head as awaiting CodeRabbit's review.
    4. For each comment: fix it (inside the issue's scope) or decline it with a reason. Decline comments outside
-      the issue's scope (suggest a follow-up issue instead), and edge cases the code or command cannot reach
+      the issue's scope (create a follow-up issue for each, step 9, and link it in the reply), and edge cases the code or command cannot reach
       (say why). If anything was fixed, re-run step 5's checks and push the fixes as one commit. Reply to every
       comment, fixed or declined, saying what was done, and resolve its thread where the session can (in a cloud
       session, `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/comments/<comment id>/resolve`).
@@ -50,6 +50,22 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
 
    Stop early, and say so in the report, if a round brings only new comments on the previous round's fixes that
    are nitpicks, or the same point again. No review within the wait is not a failure; say so in the report.
-9. **Report** in a few lines: the PR link, what changed, the check results, the review comments (by reviewer) and
-   what was done about each, whether the fix commit is still awaiting review, and any suggested follow-up issues.
-   Then stop; the user reviews and merges.
+9. **Create follow-up issues.** Do not wait to be asked. For everything found while working this issue that is
+   out of its scope and worth doing (out-of-scope review comments you declined, bugs or gaps you noticed, decisions
+   left open, work you deliberately left out), create one issue each with the REST API:
+   `gh api repos/{owner}/{repo}/issues -f title=... -f body=... -f "labels[]=stream:<stream>" -f "labels[]=model:<opus|sonnet>"`.
+   - Search first (`gh api --paginate -X GET search/issues -f q='repo:<owner>/<repo> is:issue <keywords>'`, writing the
+     real owner and repo into the query: `gh` fills `{owner}/{repo}` only in the endpoint, not inside a `-f` value)
+     and skip duplicates; mention the existing open issue in the report instead. If the match is closed but the
+     problem is still there (a regression), do not reopen it: create a new issue that links the closed one in
+     `## Notes`, with its own acceptance criteria and `## Blocked by`, so the work has an open tracker.
+   - Body, like the existing issues: `## What`, `## Acceptance criteria` (checkboxes), `## Blocked by` (issue numbers,
+     or "none"; use the PR's number if it must merge first), `## Notes` (where in the code, and "Found while
+     working #$ARGUMENTS (PR <n>)"). End with the Claude Code footer.
+   - Labels: the stream and model that fit (see `CLAUDE.md`); add `question` for a decision the user must make.
+     Never add `ready` or `deferred`; the user decides those.
+   - Not for trivia you can fix inside the issue's scope, and not for vague hunches: only things you can state with
+     acceptance criteria. Never put real data or file names in an issue.
+10. **Report** in a few lines: the PR link, what changed, the check results, the review comments (by reviewer) and
+    what was done about each, whether the fix commit is still awaiting review, and the follow-up issues created
+    (number and title). Then stop; the user reviews and merges.
