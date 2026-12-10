@@ -51,7 +51,10 @@ does not come from the household network:
   saw: an unlisted proxy inside an allowed network is taken for the client.
 - **Host.** An IP literal, a single-label name, a name under `.local`, `.home.arpa` or `.internal`, or one of
   `allowed-hosts` (exact names, no port), else 403 `HOST_NOT_ALLOWED`. A reverse proxy that passes the browser's
-  own name through needs that name listed.
+  own name through needs that name listed. A proxy that replaces `Host` (nginx's default sends the upstream
+  address) hides the browser's name from this check, so it must itself refuse names other than its own before
+  forwarding (in nginx, a default `server` that returns 444), or pass `Host` through (`proxy_set_header Host
+  $host;`).
 
 The two network settings are comma-separated IP addresses or CIDR ranges; setting `allowed-networks` replaces the
 default list. Names are never looked up. The default admits any private address, not only the household's: if a

@@ -64,7 +64,8 @@ Decided in issue #81, for v0.1.
     ranges. The docs say so where the default is described.
   - The `Host` must be an IP literal, a single-label name (`nas`), a name under `.local`, `.home.arpa` or
     `.internal`, or one listed in `allowed-hosts`, else `HOST_NOT_ALLOWED`. This stops DNS rebinding: a page on
-    another site whose name is made to point at the server sends its own name.
+    another site whose name is made to point at the server sends its own name. A proxy that replaces `Host` must
+    then refuse unexpected names itself, or pass `Host` through for this check.
 - **Limits.** The app sees only the last hop's address. A NAT, port forward or proxy in front that is not listed as
   trusted, and that hides the client's address without adding a forwarding header, makes outside requests look
   local. The checks do not stop a page open in a household member's browser from sending a cross-site request to
