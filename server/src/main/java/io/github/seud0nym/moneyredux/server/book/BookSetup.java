@@ -1,0 +1,67 @@
+package io.github.seud0nym.moneyredux.server.book;
+
+import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
+
+import java.util.Map;
+import org.jooq.DSLContext;
+
+/**
+ * Makes a freshly created book ready to use (docs/schema-design.md, sections 3.1 and 7): the single
+ * {@code book} row, the currencies with the base currency enabled, and the starter account groups
+ * and categories. Run it once, after {@link Book#create}. A Money import loads only the currencies
+ * and account groups (the same {@link Seed} code), so it does not call this.
+ */
+public final class BookSetup {
+
+  private BookSetup() {}
+
+  /**
+   * Fills a new book, all or nothing: on any failure nothing is left in the book. A failure in the
+   * database itself surfaces as the jOOQ exception; callers must log its class only, never its
+   * message.
+   *
+   * @param name the book's name
+   * @param baseCurrencyCode an ISO 4217 code that is not historic
+   * @param locale a BCP 47 tag choosing the seed files; falls back to its language, then {@code en}
+   * @return each account kind mapped to the id of its default account group, as {@link
+   *     Seed#accountGroups} returns it
+   * @throws BookException {@code INVALID_NAME}, {@code INVALID_BASE_CURRENCY} or {@code
+   *     ALREADY_SET_UP}
+   */
+  public static Map<String, Long> create(
+      DSLContext dsl, String name, String baseCurrencyCode, String locale) {
+    if (name == null || name.isBlank()) {
+      throw new BookException(BookException.Reason.INVALID_NAME, null);
+    }
+    if (baseCurrencyCode == null) {
+      throw new BookException(BookException.Reason.INVALID_BASE_CURRENCY, null);
+    }
+    return dsl.transactionResult(
+        cfg -> {
+          DSLContext tx = cfg.dsl();
+          if (tx.fetchExists(BOOK)) {
+            throw new BookException(BookException.Reason.ALREADY_SET_UP, null);
+          }
+          Seed.currencies(tx);
+          int enabled =
+              tx.update(CURRENCY)
+                  .set(CURRENCY.IS_ENABLED, 1L)
+                  .where(CURRENCY.CODE.eq(baseCurrencyCode), CURRENCY.IS_HISTORIC.eq(0L))
+                  .execute();
+          if (enabled != 1) {
+            throw new BookException(BookException.Reason.INVALID_BASE_CURRENCY, null);
+          }
+          tx.insertInto(BOOK)
+              .set(BOOK.ID, 1L)
+              .set(BOOK.UID, Uid.next())
+              .set(BOOK.NAME, name)
+              .set(BOOK.BASE_CURRENCY_CODE, baseCurrencyCode)
+              .set(BOOK.BUDGET_START_MONTH, 1L)
+              .execute();
+          Map<String, Long> groups = Seed.accountGroups(tx, locale);
+          Seed.categories(tx, locale);
+          return groups;
+        });
+  }
+}
