@@ -626,6 +626,27 @@ describe('register states', () => {
     expect(await screen.findByText('The register could not be loaded.')).toBeInTheDocument()
   })
 
+  it('shows a failed refetch with the rows still loaded, and Retry recovers', async () => {
+    let fail = false
+    mockApi(() => (fail ? undefined : page(rows(1, 30))))
+    const client = testClient()
+    renderPage(client)
+    await screen.findByText('Canary Payee 030')
+    expect(screen.queryByText('The register could not be loaded.')).not.toBeInTheDocument()
+
+    fail = true
+    await client.refetchQueries({ queryKey: ['register'] })
+    expect(await screen.findByText('The register could not be loaded.')).toBeInTheDocument()
+    expect(screen.getByText('Canary Payee 030')).toBeInTheDocument()
+
+    fail = false
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() =>
+      expect(screen.queryByText('The register could not be loaded.')).not.toBeInTheDocument(),
+    )
+    expect(screen.getByText('Canary Payee 030')).toBeInTheDocument()
+  })
+
   it('says so when the account has no transactions', async () => {
     mockApi(() => page([]))
     renderPage()
