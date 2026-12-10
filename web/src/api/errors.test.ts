@@ -1,4 +1,4 @@
-import { createI18n } from '../i18n'
+import { createI18n, PSEUDO_LOCALE } from '../i18n'
 import { ApiError, apiError, errorText, fieldName } from './errors'
 
 const { t } = createI18n('en')
@@ -86,5 +86,35 @@ describe('errorText', () => {
     const err = apiError({ code: 'NOT_FOUND', params: { field: 'CANARY_FIELD' } })
     err.message = 'CANARY_SECRET'
     expect(errorText(t, err)).not.toContain('CANARY')
+  })
+
+  describe.each([
+    'CLIENT_NOT_ALLOWED',
+    'HOST_NOT_ALLOWED',
+    'PROXY_NOT_TRUSTED',
+    'ORIGIN_NOT_ALLOWED',
+  ])('access refusal %s', (code) => {
+    it('has its own text, not the unknown one, and shows no value', () => {
+      const text = errorText(t, apiError({ code, params: { field: 'CANARY_HOST' } }))
+      expect(text).not.toBe(t('errors.UNKNOWN'))
+      expect(text).toContain('Server mode access')
+      expect(text).not.toMatch(/try again\.$/i)
+      expect(text).not.toContain('CANARY')
+    })
+
+    it('has a text in the pseudo-locale too', () => {
+      const pseudo = createI18n(PSEUDO_LOCALE).t
+      expect(errorText(pseudo, apiError({ code }))).not.toBe(pseudo('errors.UNKNOWN'))
+    })
+  })
+
+  it('gives each access refusal a different text', () => {
+    const codes = [
+      'CLIENT_NOT_ALLOWED',
+      'HOST_NOT_ALLOWED',
+      'PROXY_NOT_TRUSTED',
+      'ORIGIN_NOT_ALLOWED',
+    ]
+    expect(new Set(codes.map((code) => errorText(t, apiError({ code })))).size).toBe(4)
   })
 })
