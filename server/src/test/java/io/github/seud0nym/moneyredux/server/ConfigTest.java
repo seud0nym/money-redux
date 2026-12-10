@@ -278,6 +278,32 @@ class ConfigTest {
     assertEquals(ConfigKey.PORT, e.key());
   }
 
+  // ---- open-window ----
+
+  @Test
+  void openWindowDefaultsToTrueAndTakesFlagVariableAndProperty() throws Exception {
+    assertTrue(load(NO_ARGS, Map.of()).openWindow());
+    assertFalse(load(new String[] {"--open-window=false"}, Map.of()).openWindow());
+    assertFalse(load(NO_ARGS, Map.of("MONEYREDUX_OPEN_WINDOW", "false")).openWindow());
+    Path file = props("w.properties", "open-window=false\n");
+    assertFalse(load(new String[] {"--config=" + file}, Map.of()).openWindow());
+    assertTrue(
+        load(new String[] {"--config=" + file, "--open-window=true"}, Map.of()).openWindow());
+  }
+
+  @Test
+  void anInvalidOpenWindowIsReportedWithItsKey() {
+    ConfigException e = loadFails(new String[] {"--open-window=canary-maybe"}, Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.OPEN_WINDOW, e.key());
+  }
+
+  @Test
+  void openWindowIsNotValidatedInServerMode() throws Exception {
+    Config c = load(new String[] {"--mode=server", "--open-window=canary-maybe"}, Map.of());
+    assertEquals(Mode.SERVER, c.mode());
+  }
+
   // ---- data and log dirs ----
 
   @Test

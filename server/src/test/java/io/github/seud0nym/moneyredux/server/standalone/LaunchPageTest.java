@@ -75,7 +75,17 @@ class LaunchPageTest {
     Path page = AppWindow.writeLaunchPage(temp, URL);
     List<AclEntry> acl = Files.getFileAttributeView(page, AclFileAttributeView.class).getAcl();
     assertEquals(1, acl.size());
-    assertEquals(Files.getOwner(page), acl.get(0).principal());
+    assertTrue(Files.getOwner(page).equals(acl.get(0).principal()), "ACL entry is not the owner");
+    assertEquals(AclEntryType.ALLOW, acl.get(0).type());
+  }
+
+  @Test
+  @EnabledOnOs(OS.WINDOWS)
+  void theBrowserFolderHasASingleOwnerAclEntryOnWindows() throws Exception {
+    Path folder = OwnerOnly.directory(temp.resolve("browser"));
+    List<AclEntry> acl = Files.getFileAttributeView(folder, AclFileAttributeView.class).getAcl();
+    assertEquals(1, acl.size());
+    assertTrue(Files.getOwner(folder).equals(acl.get(0).principal()), "ACL entry is not the owner");
     assertEquals(AclEntryType.ALLOW, acl.get(0).type());
   }
 

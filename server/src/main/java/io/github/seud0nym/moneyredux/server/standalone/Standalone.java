@@ -248,6 +248,11 @@ public final class Standalone {
     }
     log.event(Code.SERVER_STARTED).with(Field.MODE, config.mode()).with(Field.PORT, port).emit();
     // A window that fails to open is logged; with no window the server stops after firstConnect.
+    // With open-window=false none is opened and no launch code is made: a developer opens one with
+    // a second launch.
+    if (!config.openWindow()) {
+      return started;
+    }
     openWindow(log, opener, launchUrl(config.host(), port, guard.newLaunchCode()), false);
     return started;
   }

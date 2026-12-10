@@ -7,9 +7,15 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The lock is held for its side effect, so the try-with-resources variables are never read. */
@@ -112,6 +118,20 @@ class InstanceLockTest {
       assertEquals(
           PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(lockFile()));
       assertFalse(Files.size(lockFile()) == 0);
+    }
+  }
+
+  @Test
+  @EnabledOnOs(OS.WINDOWS)
+  void theLockFileHasASingleOwnerAclEntryOnWindows() throws Exception {
+    try (InstanceLock lock = InstanceLock.tryAcquire(dir).orElseThrow()) {
+      lock.publish(new InstanceLock.Instance(45678, 4242L, "CANARY_TOKEN_0006"));
+      List<AclEntry> acl =
+          Files.getFileAttributeView(lockFile(), AclFileAttributeView.class).getAcl();
+      assertEquals(1, acl.size());
+      assertTrue(
+          Files.getOwner(lockFile()).equals(acl.get(0).principal()), "ACL entry is not the owner");
+      assertEquals(AclEntryType.ALLOW, acl.get(0).type());
     }
   }
 }

@@ -233,6 +233,41 @@ class StandaloneTest {
   // ---- second launch ----
 
   @Test
+  void withOpenWindowFalseTheServerStartsWithoutAWindowAndASecondLaunchOpensOne() throws Exception {
+    Probe first = new Probe();
+    Config noWindow = withOpenWindow(config(), false);
+    Standalone.Started s =
+        assertInstanceOf(
+            Standalone.Started.class,
+            Standalone.launch(noWindow, log(), first.opener, TIMING, first.exits::add, null));
+    started.add(s);
+    assertTrue(s.port() > 0);
+    assertTrue(first.urls.isEmpty(), "no window, so no launch URL is made");
+
+    Probe second = new Probe();
+    // Even with the setting off, a launch that finds a server running opens its window.
+    Standalone.Launch l =
+        Standalone.launch(noWindow, log(), second.opener, TIMING, second.exits::add, null);
+    assertInstanceOf(Standalone.Reused.class, l);
+    assertEquals(1, second.urls.size());
+    assertEquals(s.port(), portOf(second.urls.get(0)));
+  }
+
+  private static Config withOpenWindow(Config c, boolean open) {
+    return new Config(
+        c.mode(),
+        c.host(),
+        c.port(),
+        c.dataDir(),
+        c.dataDirConfigured(),
+        c.logDir(),
+        c.bookFile(),
+        c.shutdownGrace(),
+        c.access(),
+        open);
+  }
+
+  @Test
   void aSecondLaunchOnTheSameFolderReusesTheRunningInstance() throws Exception {
     Probe first = new Probe();
     Standalone.Started s = launchStarted(first);

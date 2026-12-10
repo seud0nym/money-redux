@@ -24,6 +24,8 @@ import java.util.Set;
  * @param shutdownGrace standalone: how long the server waits after the last window closes before it
  *     shuts down, {@value #MIN_GRACE_SECONDS} to {@value #MAX_GRACE_SECONDS} seconds
  * @param access server mode: the networks, proxies and host names served
+ * @param openWindow standalone: whether a launch that starts the server also opens a window (for
+ *     the web dev server and tests); a launch that finds a server running always opens one
  */
 public record Config(
     Mode mode,
@@ -34,9 +36,34 @@ public record Config(
     Path logDir,
     Path bookFile,
     Duration shutdownGrace,
-    NetworkAccess access) {
+    NetworkAccess access,
+    boolean openWindow) {
 
   static final String DEFAULT_BOOK_FILE = "book.sqlite";
+
+  /** With a window opened. */
+  public Config(
+      Mode mode,
+      String host,
+      int port,
+      Path dataDir,
+      boolean dataDirConfigured,
+      Path logDir,
+      Path bookFile,
+      Duration shutdownGrace,
+      NetworkAccess access) {
+    this(
+        mode,
+        host,
+        port,
+        dataDir,
+        dataDirConfigured,
+        logDir,
+        bookFile,
+        shutdownGrace,
+        access,
+        true);
+  }
 
   /** With the default network access. */
   public Config(
@@ -146,6 +173,7 @@ public record Config(
             pick(ConfigKey.ALLOWED_NETWORKS, flags, fromEnv, props),
             pick(ConfigKey.TRUSTED_PROXIES, flags, fromEnv, props),
             pick(ConfigKey.ALLOWED_HOSTS, flags, fromEnv, props));
+    String openText = pick(ConfigKey.OPEN_WINDOW, flags, fromEnv, props);
     return new Config(
         mode,
         host.strip(),
@@ -155,7 +183,11 @@ public record Config(
         logDir,
         bookFile,
         Duration.ofSeconds(grace),
-        access);
+        access,
+        // Standalone only: a stray value must not stop a server-mode start.
+        mode != Mode.STANDALONE
+            || openText == null
+            || parseBoolean(openText, ConfigKey.OPEN_WINDOW));
   }
 
   private static Map<ConfigKey, String> parseFlags(String[] args) throws ConfigException {
@@ -237,6 +269,14 @@ public record Config(
       // Fall through: report the setting, never the value.
     }
     throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.PORT);
+  }
+
+  private static boolean parseBoolean(String text, ConfigKey key) throws ConfigException {
+    return switch (text.strip().toLowerCase(Locale.ROOT)) {
+      case "true" -> true;
+      case "false" -> false;
+      default -> throw new ConfigException(ConfigException.Reason.INVALID_VALUE, key);
+    };
   }
 
   private static int parseGrace(String text) throws ConfigException {
