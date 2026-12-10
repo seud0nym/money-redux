@@ -11,6 +11,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.db.Tables;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -24,6 +25,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.time.Duration;
+import java.util.Locale;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -60,6 +62,62 @@ class BookStarterTest {
     assertTrue(Files.isRegularFile(file));
     assertTrue(logged().contains("book.created"));
     assertFalse(logged().contains(CANARY_BOOK_DIR));
+  }
+
+  @Test
+  void aCreatedBookHasTheSingleLocalUserWithSettingsForTheGivenLocale() {
+    Path file = tmp.resolve("user.sqlite");
+    try (Book book =
+        BookStarter.openConfigured(config(file), log, Locale.forLanguageTag("en-AU"))) {
+      assertEquals(1, book.dsl().fetchCount(Tables.APP_USER));
+      assertEquals("local", book.dsl().fetchValue(Tables.APP_USER.SUBJECT));
+      assertEquals("local", book.dsl().fetchValue(Tables.APP_USER.DISPLAY_NAME));
+      assertEquals(1, book.dsl().fetchCount(Tables.USER_SETTING));
+      var s = book.dsl().selectFrom(Tables.USER_SETTING).fetchOne();
+      assertEquals(book.dsl().fetchValue(Tables.APP_USER.ID), s.getUserId());
+      assertEquals("en-AU", s.getLocale());
+      assertEquals(7L, s.getFyStartMonth());
+      assertEquals(1L, s.getFyStartDay());
+      assertEquals(1L, s.getFirstDayOfWeek());
+    }
+  }
+
+  @Test
+  void openingTheBookAgainWithAnotherLocaleKeepsOneUserAndUnchangedSettings() {
+    Path file = tmp.resolve("again.sqlite");
+    BookStarter.openConfigured(config(file), log, Locale.forLanguageTag("en-AU")).close();
+    try (Book book =
+        BookStarter.openConfigured(config(file), log, Locale.forLanguageTag("en-US"))) {
+      assertEquals(1, book.dsl().fetchCount(Tables.APP_USER));
+      assertEquals(1, book.dsl().fetchCount(Tables.USER_SETTING));
+      var s = book.dsl().selectFrom(Tables.USER_SETTING).fetchOne();
+      assertEquals("en-AU", s.getLocale());
+      assertEquals(7L, s.getFyStartMonth());
+      assertEquals(1L, s.getFirstDayOfWeek());
+    }
+  }
+
+  @Test
+  void aUserThatCannotBeMadeFailsWithATypedReasonAndNothingPrivateInTheLog() {
+    Path file = tmp.resolve(CANARY_BOOK_DIR + "_user.sqlite");
+    try (Book book = Book.create(file, log)) {
+      book.dsl()
+          .execute(
+              "create trigger t_fail before insert on user_setting"
+                  + " begin select raise(abort, 'CANARY_FAIL'); end");
+    }
+    BookException e =
+        assertThrows(
+            BookException.class,
+            () -> BookStarter.openConfigured(config(file), log, Locale.forLanguageTag("en-AU")));
+    assertEquals(BookException.Reason.USER_SETUP_FAILED, e.reason());
+    assertTrue(logged().contains("book.failed"));
+    assertTrue(logged().contains("USER_SETUP_FAILED"));
+    assertFalse(logged().contains("CANARY_FAIL"));
+    assertFalse(logged().contains(CANARY_BOOK_DIR));
+    try (Book reopened = Book.open(file, log)) {
+      assertEquals(0, reopened.dsl().fetchCount(Tables.APP_USER), "nothing kept");
+    }
   }
 
   @Test

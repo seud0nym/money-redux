@@ -32,7 +32,9 @@ public final class BookException extends RuntimeException implements FailureWrap
     /** The book already has its {@code book} row. */
     ALREADY_SET_UP,
     /** A database error while filling a new book; nothing was kept. */
-    SETUP_FAILED
+    SETUP_FAILED,
+    /** A database error while making a user or its settings; nothing was kept. */
+    USER_SETUP_FAILED
   }
 
   private final Reason reason;
