@@ -87,7 +87,8 @@ volumes:
   money-redux-data:
 ```
 
-These publish the port on the host's loopback address only, so only that machine can reach it. To serve your
+These publish the port on the host's loopback address only, so only that machine is meant to reach it. Docker Engine before 28.0.0 let other hosts on the same local network reach
+loopback-published ports; use 28.0.0 or later, and still keep untrusted hosts off the network. To serve your
 household, publish on a LAN address instead (`-p <lan-address>:8080:8080`, or `"<lan-address>:8080:8080"` in Compose).
 Publishing on all host addresses (`-p 8080:8080`, or `"8080:8080"`) is an explicit opt-in: do it only on a host no
 untrusted network can reach.
