@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server.imports;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_KIND_DEFAULT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_LINE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
@@ -56,7 +57,10 @@ final class Writer {
 
   private final DSLContext db;
   private final Staged s;
+
+  /** Account kind to its default {@code account_group.id}, read from the book being written. */
   private final Map<String, Long> accountGroups;
+
   private final Log log;
   private final EnumMap<ImportCount, Long> counts = new EnumMap<>(ImportCount.class);
 
@@ -76,10 +80,13 @@ final class Writer {
   private long runId;
   private long openingSplits;
 
-  Writer(DSLContext db, Staged staged, Map<String, Long> accountGroups, Log log) {
+  Writer(DSLContext db, Staged staged, Log log) {
     this.db = db;
     this.s = staged;
-    this.accountGroups = accountGroups;
+    this.accountGroups =
+        db.select(ACCOUNT_KIND_DEFAULT.KIND, ACCOUNT_KIND_DEFAULT.ACCOUNT_GROUP_ID)
+            .from(ACCOUNT_KIND_DEFAULT)
+            .fetchMap(ACCOUNT_KIND_DEFAULT.KIND, ACCOUNT_KIND_DEFAULT.ACCOUNT_GROUP_ID);
     this.log = log;
     for (ImportCount c : ImportCount.values()) {
       counts.put(c, 0L);

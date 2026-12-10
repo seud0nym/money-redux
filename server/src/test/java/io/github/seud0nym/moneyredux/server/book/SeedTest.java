@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server.book;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_GROUP;
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_KIND_DEFAULT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
@@ -80,6 +81,13 @@ class SeedTest {
     assertEquals(5, book.dsl().fetchCount(ACCOUNT_GROUP));
     assertEquals(Seed.ACCOUNT_KINDS, byKind.keySet(), "every kind has a default group");
     assertEquals(byKind.get("bank"), byKind.get("cash"));
+    assertEquals(
+        byKind,
+        book.dsl()
+            .select(ACCOUNT_KIND_DEFAULT.KIND, ACCOUNT_KIND_DEFAULT.ACCOUNT_GROUP_ID)
+            .from(ACCOUNT_KIND_DEFAULT)
+            .fetchMap(ACCOUNT_KIND_DEFAULT.KIND, ACCOUNT_KIND_DEFAULT.ACCOUNT_GROUP_ID),
+        "the book stores the defaults it returns");
     for (String uid :
         book.dsl().select(ACCOUNT_GROUP.UID).from(ACCOUNT_GROUP).fetch(0, String.class)) {
       assertTrue(UUID_V7.matcher(uid).matches());

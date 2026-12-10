@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server.imports;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_LINE;
@@ -207,7 +208,7 @@ class ReimportTest {
   }
 
   private ImportResult run(StagingFixture fx) {
-    return MnyImport.run(bk.book, fx.path(), bk.groups, bk.log);
+    return MnyImport.run(bk.book, fx.path(), bk.log);
   }
 
   // ---- helpers ----
@@ -300,8 +301,7 @@ class ReimportTest {
     Path staging = fx.path();
     ImportException e =
         assertThrows(
-            ImportException.class,
-            () -> MnyImport.run(bk.book, staging, bk.groups, ownFileConfirmed, bk.log));
+            ImportException.class, () -> MnyImport.run(bk.book, staging, ownFileConfirmed, bk.log));
     assertEquals(reason, e.reason());
     assertEquals(before, snapshot(), "the book is unchanged");
     assertEquals(runs, bk.dsl().fetchCount(IMPORT_RUN), "no run is recorded");
@@ -497,6 +497,40 @@ class ReimportTest {
   }
 
   // ---- edited in the app ----
+
+  @Test
+  void newAccountsTakeTheBooksKindDefaultsAfterGroupsAreRenamedOrDeleted() {
+    run(money());
+    long bankGroup = bk.groups.get("bank");
+    long cardGroup = bk.groups.get("credit_card");
+    // Edits made in the app after the book was made (issue #55).
+    bk.dsl()
+        .update(ACCOUNT_GROUP)
+        .set(ACCOUNT_GROUP.NAME, "CANARY_RENAMED_GROUP")
+        .where(ACCOUNT_GROUP.ID.eq(bankGroup))
+        .execute();
+    bk.dsl().deleteFrom(ACCOUNT_GROUP).where(ACCOUNT_GROUP.ID.eq(cardGroup)).execute();
+
+    ImportResult r =
+        run(
+            money()
+                .account(106, "CANARY_NEW_CASH", "cash", "2024-01-01", 0)
+                .account(107, "CANARY_NEW_CARD", "credit_card", "2024-01-01", 0));
+
+    assertTrue(r.reimport());
+    assertEquals(2L, r.synced("account", SyncAction.INSERTED));
+    assertEquals(1L, r.count(ImportCount.ACCOUNT_WITHOUT_GROUP), "the card's kind has no default");
+    assertEquals(bankGroup, groupOf(106), "a rename keeps the default");
+    assertNull(groupOf(107), "a deleted group's kind has no default");
+  }
+
+  private Long groupOf(long mnyId) {
+    return bk.dsl()
+        .select(ACCOUNT.ACCOUNT_GROUP_ID)
+        .from(ACCOUNT)
+        .where(ACCOUNT.MNY_ID.eq(mnyId))
+        .fetchOne(ACCOUNT.ACCOUNT_GROUP_ID);
+  }
 
   @Test
   void anAppEditSinceTheLastImportIsReplacedAndCounted() {
@@ -1178,7 +1212,7 @@ class ReimportTest {
   }
 
   private ImportResult runConfirmed(StagingFixture fx) {
-    return MnyImport.run(bk.book, fx.path(), bk.groups, true, bk.log);
+    return MnyImport.run(bk.book, fx.path(), true, bk.log);
   }
 
   @Test
@@ -1346,7 +1380,7 @@ class ReimportTest {
     ImportException e =
         assertThrows(
             ImportException.class,
-            () -> MnyImport.run(bk.book, staging, bk.groups, MnyImport.Confirmed.NONE, bk.log));
+            () -> MnyImport.run(bk.book, staging, MnyImport.Confirmed.NONE, bk.log));
     assertEquals(ImportException.Reason.SOURCE_OLDER, e.reason());
     assertEquals(before, snapshot(), "the book is unchanged");
     assertEquals(runs, doneRuns(), "no new done run");
@@ -1386,12 +1420,7 @@ class ReimportTest {
   void aConfirmedOlderReimportIsAcceptedAndLaterReimportsAreComparedWithIt() {
     run(money());
     ImportResult r =
-        MnyImport.run(
-            bk.book,
-            savedAt(-3600).path(),
-            bk.groups,
-            new MnyImport.Confirmed(false, true),
-            bk.log);
+        MnyImport.run(bk.book, savedAt(-3600).path(), new MnyImport.Confirmed(false, true), bk.log);
     assertTrue(r.reimport());
     assertEquals(SAVED.minusSeconds(3600).toEpochMilli(), lastSavedMs(), "records its own time");
 
@@ -1424,9 +1453,7 @@ class ReimportTest {
     ImportException e =
         assertThrows(
             ImportException.class,
-            () ->
-                MnyImport.run(
-                    bk.book, staging, bk.groups, new MnyImport.Confirmed(true, true), bk.log));
+            () -> MnyImport.run(bk.book, staging, new MnyImport.Confirmed(true, true), bk.log));
     assertEquals(ImportException.Reason.SOURCE_TIME_FUTURE, e.reason());
     assertEquals(1, doneRuns());
   }

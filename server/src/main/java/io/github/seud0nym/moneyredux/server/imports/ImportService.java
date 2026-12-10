@@ -14,14 +14,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
@@ -37,7 +35,6 @@ import java.util.stream.Stream;
 public final class ImportService implements AutoCloseable {
 
   private final Book book;
-  private final Supplier<Map<String, Long>> accountGroups;
   private final Extractor extractor;
   private final Path tempRoot;
   private final Log log;
@@ -53,18 +50,10 @@ public final class ImportService implements AutoCloseable {
   private ImportStatus status = ImportStatus.idle();
 
   /**
-   * @param accountGroups account kind to {@code account_group.id}, as {@code Seed.accountGroups}
-   *     returned it; asked for at each run
    * @param tempRoot where each run's folder is made; created if missing, and it must be local
    */
-  public ImportService(
-      Book book,
-      Supplier<Map<String, Long>> accountGroups,
-      Extractor extractor,
-      Path tempRoot,
-      Log log) {
+  public ImportService(Book book, Extractor extractor, Path tempRoot, Log log) {
     this.book = book;
-    this.accountGroups = accountGroups;
     this.extractor = extractor;
     this.tempRoot = tempRoot;
     this.log = log;
@@ -164,8 +153,7 @@ public final class ImportService implements AutoCloseable {
     try {
       Path staging = extractor.extract(file, password, work);
       publish(ImportStatus.running(ImportStatus.IMPORTING));
-      ImportResult r =
-          MnyImport.run(book, staging, new HashMap<>(accountGroups.get()), confirmed, log);
+      ImportResult r = MnyImport.run(book, staging, confirmed, log);
       outcome = ImportStatus.done(r);
     } catch (ExtractFailed e) {
       log.event(Code.IMPORT_EXTRACT_FAILED).with(Field.EXTRACT_KIND, e.kind()).emit();

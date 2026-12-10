@@ -18,7 +18,6 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -92,8 +91,7 @@ class ServerGuardOriginTest {
           extractions.incrementAndGet();
           throw new ExtractFailed(ExtractFailed.Kind.FAILED);
         };
-    ImportService imports =
-        new ImportService(book, () -> Map.<String, Long>of(), counting, tmp.resolve("imp"), log);
+    ImportService imports = new ImportService(book, counting, tmp.resolve("imp"), log);
     app = ServerApp.create(c, log, tracker, null, book, Clock.systemUTC(), imports, null);
     app.start(c.host(), c.port());
     return app.port();

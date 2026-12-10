@@ -111,14 +111,13 @@ class MnyImportExtrasTest {
   }
 
   private ImportResult run(StagingFixture fx) {
-    return MnyImport.run(bk.book, fx.path(), bk.groups, bk.log);
+    return MnyImport.run(bk.book, fx.path(), bk.log);
   }
 
   private void assertStops(ImportException.Reason reason, StagingFixture fx) {
     Path staging = fx.path();
     ImportException e =
-        assertThrows(
-            ImportException.class, () -> MnyImport.run(bk.book, staging, bk.groups, bk.log));
+        assertThrows(ImportException.class, () -> MnyImport.run(bk.book, staging, bk.log));
     assertEquals(reason, e.reason());
     for (Table<?> t :
         List.<Table<?>>of(
@@ -421,8 +420,7 @@ class MnyImportExtrasTest {
     StagingFixture fx = withBuy();
     Path staging = fx.path();
     ImportException e =
-        assertThrows(
-            ImportException.class, () -> MnyImport.run(bk.book, staging, bk.groups, bk.log));
+        assertThrows(ImportException.class, () -> MnyImport.run(bk.book, staging, bk.log));
     assertEquals(ImportException.Reason.BOOK_NOT_EMPTY, e.reason());
   }
 

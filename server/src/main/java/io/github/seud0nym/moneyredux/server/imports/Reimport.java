@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server.imports;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_GROUP;
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_KIND_DEFAULT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_LINE;
@@ -563,12 +564,7 @@ final class Reimport {
    *     is to be imported all the same (design D15b).
    * @throws ImportException with a reason; the book is unchanged
    */
-  static ImportResult run(
-      Book book,
-      Staged staged,
-      Map<String, Long> accountGroups,
-      MnyImport.Confirmed confirmed,
-      Log log) {
+  static ImportResult run(Book book, Staged staged, MnyImport.Confirmed confirmed, Log log) {
     // Cheap refusals first, before the fresh import.
     checkIdentity(book.dsl(), staged, confirmed.ownFile());
     staged.checkSourceTimes();
@@ -580,10 +576,7 @@ final class Reimport {
     // after that commits.
     try (Book scratch = Book.inMemory(log)) {
       copyReferenceRows(book.dsl(), scratch.dsl());
-      money =
-          scratch
-              .dsl()
-              .transactionResult(cfg -> new Writer(cfg.dsl(), staged, accountGroups, log).run());
+      money = scratch.dsl().transactionResult(cfg -> new Writer(cfg.dsl(), staged, log).run());
       fresh = new Side(scratch.dsl(), true);
       startMonth = scratch.dsl().select(BOOK.BUDGET_START_MONTH).from(BOOK).fetchOne(0, Long.class);
     }
@@ -639,11 +632,11 @@ final class Reimport {
   }
 
   /**
-   * The rows a fresh import needs from the book: its currencies, account groups (with the same ids,
-   * so the account group map holds in both) and the {@code book} row.
+   * The rows a fresh import needs from the book: its currencies, account groups and their kind
+   * defaults (with the same ids, so a new account's group is the book's) and the {@code book} row.
    */
   private static void copyReferenceRows(DSLContext from, DSLContext to) {
-    for (Table<?> t : List.of(CURRENCY, ACCOUNT_GROUP, BOOK)) {
+    for (Table<?> t : List.of(CURRENCY, ACCOUNT_GROUP, ACCOUNT_KIND_DEFAULT, BOOK)) {
       for (Record r : from.selectFrom(t).fetch()) {
         to.insertInto(t).set(r.intoMap()).execute();
       }

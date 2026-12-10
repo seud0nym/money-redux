@@ -27,7 +27,7 @@ public final class BookSetup {
    * @param baseCurrencyCode an ISO 4217 code that is not historic
    * @param locale a BCP 47 tag choosing the seed files; falls back to its language, then {@code en}
    * @return each account kind mapped to the id of its default account group, as {@link
-   *     Seed#accountGroups} returns it
+   *     Seed#accountGroups} returns it (the book stores the same in {@code account_kind_default})
    * @throws BookException {@code INVALID_NAME}, {@code INVALID_BASE_CURRENCY}, {@code
    *     ALREADY_SET_UP} or {@code SETUP_FAILED}
    */

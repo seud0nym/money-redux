@@ -40,9 +40,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -88,7 +86,6 @@ class ImportApiTest {
   private Javalin app;
   private Path tempRoot;
   private Path stagingTemplate;
-  private Map<String, Long> groups;
   private FakeExtractor extractor;
 
   /**
@@ -155,7 +152,7 @@ class ImportApiTest {
     log = Log.consoleOnly(new PrintStream(logBuffer, true, StandardCharsets.UTF_8));
     book = Book.create(tmp.resolve("book.db"), log);
     Seed.currencies(book.dsl());
-    groups = new HashMap<>(Seed.accountGroups(book.dsl(), "en"));
+    Seed.accountGroups(book.dsl(), "en");
     book.dsl()
         .insertInto(BOOK)
         .set(BOOK.ID, 1L)
@@ -181,8 +178,7 @@ class ImportApiTest {
             true,
             Path.of("canary-data-dir").resolve("logs"),
             Duration.ofSeconds(15));
-    ImportService imports =
-        withService ? new ImportService(book, () -> groups, ex, tempRoot, log) : null;
+    ImportService imports = withService ? new ImportService(book, ex, tempRoot, log) : null;
     app = ServerApp.create(c, log, tracker, null, book, Clock.systemUTC(), imports, null);
     app.start(c.host(), c.port());
   }
