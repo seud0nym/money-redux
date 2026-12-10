@@ -55,9 +55,9 @@ class CurrenciesApiTest {
             Mode.SERVER,
             "127.0.0.1",
             0,
-            Path.of("canary-data-dir"),
+            Path.of("CANARY_DATA_DIR"),
             true,
-            Path.of("canary-data-dir").resolve("logs"),
+            Path.of("CANARY_DATA_DIR").resolve("logs"),
             Duration.ofSeconds(15));
     app = ServerApp.create(c, log, tracker, null, book, null);
     app.start(c.host(), c.port());
