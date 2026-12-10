@@ -205,14 +205,19 @@ class BookStarterTest {
     Path dir = tmp.resolve("a").resolve("b");
     Path file = dir.resolve("books.sqlite");
     try (Book book = BookStarter.openConfigured(config(file), log)) {
-      book.dsl().fetchCount(Tables.APP_USER);
       assertEquals("rw-------", mode(file));
       assertEquals("rwx------", mode(dir));
       assertEquals("rwx------", mode(dir.getParent()));
-      for (String suffix : new String[] {"-wal", "-shm"}) {
-        Path side = dir.resolve("books.sqlite" + suffix);
-        assertTrue(Files.exists(side), "sidecar " + suffix + " exists while the book is open");
-        assertEquals("rw-------", mode(side));
+      // The sidecars exist only while a connection is open, and the book keeps none.
+      try (var c = book.connection();
+          var st = c.createStatement()) {
+        st.execute("select count(*) from app_user");
+        for (String suffix : new String[] {"-wal", "-shm"}) {
+          Path side = dir.resolve("books.sqlite" + suffix);
+          assertTrue(
+              Files.exists(side), "sidecar " + suffix + " exists while a connection is open");
+          assertEquals("rw-------", mode(side));
+        }
       }
     }
     assertFalse(logged().contains("book.location_shared"));
