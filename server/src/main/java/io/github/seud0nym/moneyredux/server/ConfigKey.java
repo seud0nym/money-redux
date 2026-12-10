@@ -7,6 +7,7 @@ public enum ConfigKey {
   PORT("port", "--port", "MONEYREDUX_PORT"),
   DATA_DIR("data-dir", "--data-dir", "MONEYREDUX_DATA_DIR"),
   LOG_DIR("log-dir", "--log-dir", "MONEYREDUX_LOG_DIR"),
+  BOOK_FILE("book-file", "--book-file", "MONEYREDUX_BOOK_FILE"),
   CONFIG("config", "--config", "MONEYREDUX_CONFIG"),
   SHUTDOWN_GRACE("shutdown-grace", "--shutdown-grace", "MONEYREDUX_SHUTDOWN_GRACE");
 

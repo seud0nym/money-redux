@@ -2,10 +2,12 @@ package io.github.seud0nym.moneyredux.server.standalone;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.ApiException;
+import io.github.seud0nym.moneyredux.server.BookStarter;
 import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
 import io.github.seud0nym.moneyredux.server.ServerApp;
 import io.github.seud0nym.moneyredux.server.WindowTracker;
+import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.javalin.Javalin;
@@ -205,6 +207,18 @@ public final class Standalone {
       Consumer<JavalinConfig> extra,
       InstanceLock lock) {
     Started started = new Started(log, lock, exit);
+    // The lock is held, so only this instance opens the book. Opened before the window timers
+    // start: a slow open or migration must not count against the first-window allowance, or the
+    // idle shutdown could release the lock while it is still running. It closes (checkpoints) on
+    // shutdown, after the HTTP server stops.
+    Book book;
+    try {
+      book = BookStarter.openConfigured(config, log);
+    } catch (RuntimeException e) {
+      started.shutdown();
+      throw fail(log, StandaloneException.Reason.START_FAILED, e);
+    }
+    started.onShutdown(book);
     WindowTracker windows =
         WindowTracker.withIdleShutdown(timing.grace(), timing.firstConnect(), started::idle);
     started.windows = windows;
@@ -218,7 +232,7 @@ public final class Standalone {
               }
             });
     try {
-      Javalin app = ServerApp.create(config, log, windows, guard, extra);
+      Javalin app = ServerApp.create(config, log, windows, guard, book, extra);
       started.app = app;
       app.start(config.host(), config.port());
     } catch (RuntimeException e) {

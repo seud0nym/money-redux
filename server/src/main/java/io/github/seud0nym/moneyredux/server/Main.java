@@ -1,6 +1,8 @@
 package io.github.seud0nym.moneyredux.server;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.github.seud0nym.moneyredux.server.standalone.AppWindow;
@@ -65,18 +67,34 @@ public final class Main {
 
   /** Server mode: no token, Host check, lock file or window; the WebSocket only counts windows. */
   private static void runServer(Config config, Log log) {
+    Book book;
+    try {
+      book = BookStarter.openConfigured(config, log);
+    } catch (BookException e) {
+      // Already logged with its reason.
+      System.exit(1); // lint-allow-console
+      return;
+    }
     try {
       WindowTracker windows = WindowTracker.counting();
-      Javalin app = ServerApp.create(config, log, windows, null, null);
+      Javalin app = ServerApp.create(config, log, windows, null, book, null);
       app.start(config.host(), config.port());
       Log running = log;
       Runtime.getRuntime()
           .addShutdownHook(
               new Thread(
                   () -> {
-                    app.stop();
-                    windows.close();
-                    running.event(Code.SERVER_STOPPED).emit();
+                    try {
+                      app.stop();
+                    } finally {
+                      windows.close();
+                      try {
+                        book.close();
+                      } catch (BookException e) {
+                        running.event(Code.SHUTDOWN_STEP_FAILED).with(Field.EXCEPTION, e).emit();
+                      }
+                      running.event(Code.SERVER_STOPPED).emit();
+                    }
                   }));
       log.event(Code.SERVER_STARTED)
           .with(Field.MODE, config.mode())
@@ -84,6 +102,11 @@ public final class Main {
           .emit();
     } catch (RuntimeException e) {
       log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      try {
+        book.close();
+      } catch (BookException ignored) {
+        // Logged by Book.
+      }
       System.exit(1); // lint-allow-console
     }
   }
