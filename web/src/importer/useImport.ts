@@ -9,6 +9,9 @@ export type ImportStatus = components['schemas']['ImportStatus']
 
 const KEY = ['import']
 
+/** How many import messages the WebSocket has delivered; lets an upload see if one arrived during it. */
+let socketMessages = 0
+
 /** How long to wait before the app's WebSocket is opened again after it closes. */
 const RECONNECT_MS = 3000
 
@@ -60,12 +63,14 @@ export function useStartImport() {
       if (!response.ok) throw apiError(body)
       return body as ImportStatus
     },
-    // The status carries no run id, so note how many times the page's import data has been written.
-    onMutate: () => ({ updates: client.getQueryState(KEY)?.dataUpdateCount ?? 0 }),
+    // The status carries no run id, so note how many import messages the socket has delivered.
+    onMutate: () => ({ messages: socketMessages }),
     onSuccess: (status, _request, context) => {
-      // Anything written since the upload started (a WebSocket message or a refetch) is newer than
-      // this response, which may be a run that has already finished: keep it.
-      if ((client.getQueryState(KEY)?.dataUpdateCount ?? 0) !== context?.updates) return
+      // A message that arrived since the upload started describes this run and is newer than this
+      // response, which may be a run that has already finished: keep it. A refetch is not counted:
+      // one that started mid-upload can still describe the previous run (the poll corrects a stale
+      // RUNNING).
+      if (socketMessages !== context?.messages) return
       client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
     },
   })
@@ -106,6 +111,7 @@ export function useImportEvents() {
         }
         if (message.type !== 'import' || !message.status) return
         const status = message.status
+        socketMessages++
         client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
         if (status.state === 'DONE') void client.invalidateQueries()
       }
