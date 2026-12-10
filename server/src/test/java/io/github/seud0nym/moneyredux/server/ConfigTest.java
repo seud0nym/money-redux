@@ -298,6 +298,12 @@ class ConfigTest {
     assertEquals(ConfigKey.OPEN_WINDOW, e.key());
   }
 
+  @Test
+  void openWindowIsNotValidatedInServerMode() throws Exception {
+    Config c = load(new String[] {"--mode=server", "--open-window=canary-maybe"}, Map.of());
+    assertEquals(Mode.SERVER, c.mode());
+  }
+
   // ---- data and log dirs ----
 
   @Test

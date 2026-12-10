@@ -184,7 +184,10 @@ public record Config(
         bookFile,
         Duration.ofSeconds(grace),
         access,
-        openText == null || parseBoolean(openText, ConfigKey.OPEN_WINDOW));
+        // Standalone only: a stray value must not stop a server-mode start.
+        mode != Mode.STANDALONE
+            || openText == null
+            || parseBoolean(openText, ConfigKey.OPEN_WINDOW));
   }
 
   private static Map<ConfigKey, String> parseFlags(String[] args) throws ConfigException {
