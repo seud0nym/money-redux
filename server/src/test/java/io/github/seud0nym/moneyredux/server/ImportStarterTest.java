@@ -96,6 +96,10 @@ class ImportStarterTest {
 
   @Test
   void acceptsABookOutsideTheRealTempFolderWhenDotDotFollowsALink() throws Exception {
+    // POSIX only: Windows resolves "link\.." lexically, so there the path is simply "base\data".
+    org.junit.jupiter.api.Assumptions.assumeFalse(
+        System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("win"),
+        "'..' after a link is resolved lexically on Windows");
     Log log =
         Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
     Path base = Files.createDirectory(tmp.resolve("base"));
