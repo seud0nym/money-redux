@@ -98,6 +98,29 @@ class BookStarterTest {
   }
 
   @Test
+  void aUserThatCannotBeMadeFailsWithATypedReasonAndNothingPrivateInTheLog() {
+    Path file = tmp.resolve(CANARY_BOOK_DIR + "_user.sqlite");
+    try (Book book = Book.create(file, log)) {
+      book.dsl()
+          .execute(
+              "create trigger t_fail before insert on user_setting"
+                  + " begin select raise(abort, 'CANARY_FAIL'); end");
+    }
+    BookException e =
+        assertThrows(
+            BookException.class,
+            () -> BookStarter.openConfigured(config(file), log, Locale.forLanguageTag("en-AU")));
+    assertEquals(BookException.Reason.USER_SETUP_FAILED, e.reason());
+    assertTrue(logged().contains("book.failed"));
+    assertTrue(logged().contains("USER_SETUP_FAILED"));
+    assertFalse(logged().contains("CANARY_FAIL"));
+    assertFalse(logged().contains(CANARY_BOOK_DIR));
+    try (Book reopened = Book.open(file, log)) {
+      assertEquals(0, reopened.dsl().fetchCount(Tables.APP_USER), "nothing kept");
+    }
+  }
+
+  @Test
   void opensAnExistingBook() {
     Path file = tmp.resolve("existing.sqlite");
     Book.create(file, log).close();
