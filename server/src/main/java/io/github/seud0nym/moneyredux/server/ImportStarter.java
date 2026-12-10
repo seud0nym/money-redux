@@ -24,8 +24,14 @@ public final class ImportStarter {
    *     that folder at start, so it would delete the book
    */
   public static ImportService open(Config config, Book book, Log log) {
-    Path temp = config.dataDir().resolve(TEMP_DIR).toAbsolutePath().normalize();
-    if (config.bookFile().toAbsolutePath().normalize().startsWith(temp)) {
+    // Not normalized for use: removing ".." before following a symbolic link can name another
+    // folder, and the book opens from the path as given. Normalized only for the overlap check.
+    Path temp = config.dataDir().resolve(TEMP_DIR);
+    if (config
+        .bookFile()
+        .toAbsolutePath()
+        .normalize()
+        .startsWith(temp.toAbsolutePath().normalize())) {
       throw new IllegalStateException("book file inside the import temp folder");
     }
     return new ImportService(book, new MnyExtractor(config.logDir()), temp, log);
