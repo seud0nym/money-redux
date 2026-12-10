@@ -56,6 +56,38 @@ class ImportStarterTest {
   }
 
   @Test
+  void refusesATempFolderThatIsALinkToTheBooksFolder() throws Exception {
+    Log log =
+        Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+    Path data = Files.createDirectory(tmp.resolve("data"));
+    Path elsewhere = Files.createDirectory(tmp.resolve("elsewhere"));
+    Path book = elsewhere.resolve("book.sqlite");
+    Files.writeString(book, "CANARY_BOOK_CONTENT");
+    try {
+      Files.createSymbolicLink(data.resolve(ImportStarter.TEMP_DIR), elsewhere);
+    } catch (UnsupportedOperationException | java.io.IOException e) {
+      org.junit.jupiter.api.Assumptions.assumeTrue(false, "no symbolic links here");
+    }
+    Config c =
+        new Config(
+            Mode.SERVER,
+            "127.0.0.1",
+            0,
+            data,
+            true,
+            data.resolve("logs"),
+            book,
+            Duration.ofSeconds(15));
+    Book b = Book.create(tmp.resolve("other.sqlite"), log);
+    try {
+      assertThrows(IllegalStateException.class, () -> ImportStarter.open(c, b, log));
+      assertTrue(Files.exists(book), "the book file is left alone");
+    } finally {
+      b.close();
+    }
+  }
+
+  @Test
   void serverModeRegistersTheImportRoutesAndKeepsItsFolderUnderTheDataFolder() throws Exception {
     Log log =
         Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
@@ -69,7 +101,7 @@ class ImportStarterTest {
       Javalin app = ServerApp.create(c, log, tracker, null, book, Clock.systemUTC(), imports, null);
       app.start(c.host(), c.port());
       try {
-        assertEquals(data.resolve(ImportStarter.TEMP_DIR), imports.tempRoot());
+        assertEquals(data.resolve(ImportStarter.TEMP_DIR).toRealPath(), imports.tempRoot());
         assertTrue(Files.isDirectory(imports.spoolDir()));
         URI uri = URI.create("http://127.0.0.1:" + app.port() + "/api/import");
         HttpResponse<String> r =

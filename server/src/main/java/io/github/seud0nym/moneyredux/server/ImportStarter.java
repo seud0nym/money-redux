@@ -4,6 +4,9 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.imports.MnyExtractor;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
@@ -22,18 +25,22 @@ public final class ImportStarter {
   /**
    * @throws IllegalStateException if the book file is inside the temp folder: the service empties
    *     that folder at start, so it would delete the book
+   * @throws UncheckedIOException if the folders cannot be resolved
    */
   public static ImportService open(Config config, Book book, Log log) {
-    // Not normalized for use: removing ".." before following a symbolic link can name another
-    // folder, and the book opens from the path as given. Normalized only for the overlap check.
-    Path temp = config.dataDir().resolve(TEMP_DIR);
-    if (config
-        .bookFile()
-        .toAbsolutePath()
-        .normalize()
-        .startsWith(temp.toAbsolutePath().normalize())) {
-      throw new IllegalStateException("book file inside the import temp folder");
+    try {
+      // Both resolved through symbolic links, and the resolved temp folder is the one the service
+      // empties, so the check covers exactly what is deleted. The book is open, so its folder
+      // exists.
+      Path temp = Files.createDirectories(config.dataDir().resolve(TEMP_DIR)).toRealPath();
+      Path bookFile = config.bookFile().toAbsolutePath();
+      Path realBook = bookFile.getParent().toRealPath().resolve(bookFile.getFileName());
+      if (realBook.startsWith(temp)) {
+        throw new IllegalStateException("book file inside the import temp folder");
+      }
+      return new ImportService(book, new MnyExtractor(config.logDir()), temp, log);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
     }
-    return new ImportService(book, new MnyExtractor(config.logDir()), temp, log);
   }
 }
