@@ -98,7 +98,10 @@ network can reach the port. Publish the port on a trusted LAN only, never to the
 internet-facing proxy); use a VPN for remote access. Every reverse proxy in front (one that adds TLS, say) must be
 listed in `MONEYREDUX_TRUSTED_PROXIES` (its own address only), or every request through it is refused, and must
 append the address it saw to `X-Forwarded-For`: a proxy that relays the client's own header unchanged lets clients
-pick their address. A NAT or proxy that hides the client's address defeats the check. Details:
+pick their address. A request that changes data, or opens the live connection, from a page on another site is
+refused too, so a web page open in a household member's browser cannot write to your books; a proxy that
+rewrites `Host` (nginx's default) must then send `X-Forwarded-Host` or pass `Host` through, or the app's own changes
+are refused. A NAT or proxy that hides the client's address defeats the check. Details:
 [Server mode access](docs/architecture.md#server-mode-access) and [`server/README.md`](server/README.md). To limit
 which host address accepts connections, publish with `-p <lan-address>:8080:8080` (or `"<lan-address>:8080:8080"` in Compose). The image sets `MONEYREDUX_MODE=server` and the other settings in
 [`server/README.md`](server/README.md) can be passed as `MONEYREDUX_*` environment variables. The data volume must
