@@ -816,6 +816,118 @@ class ReimportTest {
     assertEquals(0L, r.synced("txn_split", SyncAction.REPLACED_APP_EDITS));
   }
 
+  // ---- revisions (issue #147) ----
+
+  private long revision(long txnMnyId) {
+    return bk.dsl()
+        .select(TXN.REVISION)
+        .from(TXN)
+        .where(TXN.MNY_ID.eq(txnMnyId))
+        .fetchOne(TXN.REVISION);
+  }
+
+  private long updatedAt(long txnMnyId) {
+    return bk.dsl()
+        .select(TXN.UPDATED_AT_MS)
+        .from(TXN)
+        .where(TXN.MNY_ID.eq(txnMnyId))
+        .fetchOne(TXN.UPDATED_AT_MS);
+  }
+
+  @Test
+  void aReimportThatChangesOnlyALineMakesTheHeldVersionStale() {
+    run(money());
+    long held = revision(1002);
+    long heldOther = revision(1006);
+    long stamped = updatedAt(1002);
+
+    ImportResult r =
+        run(
+            money()
+                .exec(
+                    "update txn_split set memo = 'CANARY_NEW_MEMO'"
+                        + " where txn_id = 1002 and split_no = 1"));
+
+    assertEquals(1L, r.synced("txn_split", SyncAction.UPDATED));
+    assertEquals(0L, r.synced("txn", SyncAction.UPDATED), "the header is unchanged");
+    assertNotEquals(held, revision(1002), "an editor holding the old version is refused");
+    assertEquals(stamped, updatedAt(1002), "the header's data did not change");
+    assertEquals(heldOther, revision(1006), "a transaction left unchanged keeps its version");
+  }
+
+  @Test
+  void aReimportThatAddsOrRemovesALineMovesTheVersion() {
+    run(money());
+    long held = revision(1002);
+
+    run(
+        money()
+            .exec("update txn_split set amount_cents = -200 where txn_id = 1002 and split_no = 1")
+            .split(1002, 2, 302L, -200, null));
+    long added = revision(1002);
+    assertNotEquals(held, added, "a line added");
+
+    run(money());
+    assertNotEquals(added, revision(1002), "a line removed");
+  }
+
+  @Test
+  void aTransferSideMarkedChangedByAnEditOfTheOtherSideIsNotCountedAsAnAppEdit() {
+    run(money());
+    // What the app does on a memo edit of 1003 (TxnStore): this side's data changes and is
+    // stamped; the other side's version moves without a stamp.
+    bk.dsl()
+        .update(TXN)
+        .set(TXN.MEMO, "CANARY_APP_MEMO")
+        .set(TXN.UPDATED_AT_MS, lastFinish() + 1_000)
+        .where(TXN.MNY_ID.eq(1003L))
+        .execute();
+    long stamped = updatedAt(1004);
+    bk.dsl()
+        .update(TXN)
+        .set(TXN.REVISION, TXN.REVISION.plus(1L))
+        .where(TXN.MNY_ID.eq(1004L))
+        .execute();
+    assertEquals(stamped, updatedAt(1004), "a version move alone stamps nothing");
+
+    ImportResult r = run(money().set("txn", 1004, "memo", "CANARY_MONEY_MEMO"));
+
+    // Money wins on both sides: 1003's memo goes back, 1004's changes.
+    assertEquals(2L, r.synced("txn", SyncAction.UPDATED));
+    assertEquals(
+        1L,
+        r.synced("txn", SyncAction.REPLACED_APP_EDITS),
+        "only the side the app edited counts, not the side whose version it moved");
+  }
+
+  @Test
+  void aLineOnlyEditOfATransactionMoneyDeletesCountsAsReplacedOnce() {
+    run(money());
+    // The app edits only a line of 1002: the line is stamped, its header is not (issue #147).
+    bk.dsl()
+        .update(TXN_SPLIT)
+        .set(TXN_SPLIT.MEMO, "CANARY_APP_MEMO")
+        .set(TXN_SPLIT.UPDATED_AT_MS, lastFinish() + 1_000)
+        .where(TXN_SPLIT.TXN_ID.eq(id(TXN, 1002)).and(TXN_SPLIT.LINE_NO.eq(0L)))
+        .execute();
+    bk.dsl()
+        .update(TXN)
+        .set(TXN.REVISION, TXN.REVISION.plus(1L))
+        .where(TXN.MNY_ID.eq(1002L))
+        .execute();
+
+    ImportResult r =
+        run(
+            money()
+                .exec("delete from txn_split_classification where txn_id = 1002")
+                .exec("delete from txn_split where txn_id = 1002")
+                .exec("delete from txn where id = 1002"));
+
+    assertEquals(1L, r.synced("txn", SyncAction.DELETED));
+    assertEquals(1L, r.synced("txn", SyncAction.REPLACED_APP_EDITS), "the edit, on its header");
+    assertEquals(1L, r.synced(SyncAction.REPLACED_APP_EDITS), "counted once");
+  }
+
   /**
    * Makes the imported line of 1006 a transfer to the savings account, as the app does: a new
    * transaction there, of {@code lines} lines, the first the other side.

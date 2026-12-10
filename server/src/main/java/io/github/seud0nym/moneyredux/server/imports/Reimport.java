@@ -80,6 +80,9 @@ import org.jooq.impl.DSL;
  *       transaction's schedule link is the app's too, but one it lacks is filled from Money's.
  *   <li>A row updated or deleted that was edited in the app since the previous import ({@code
  *       updated_at_ms} later than that run's finish) is counted as a replaced app edit.
+ *   <li>A transaction whose header or lines change moves on its revision, the version an editor
+ *       holds: a header update by the {@code txn_updated} trigger, a change to its lines here
+ *       ({@link #moveRevisions}). Moving the revision alone stamps nothing.
  * </ul>
  *
  * <p>Afterwards the book's imported rows are compared with the fresh book's again, and the check
@@ -180,7 +183,8 @@ final class Reimport {
 
     Spec done() {
       Set<String> skip =
-          Set.of("id", "uid", "created_at_ms", "updated_at_ms", "mny_id", "import_run_id");
+          Set.of(
+              "id", "uid", "created_at_ms", "updated_at_ms", "revision", "mny_id", "import_run_id");
       List<TableField<?, ?>> cols = new ArrayList<>();
       for (org.jooq.Field<?> f : table.fields()) {
         TableField<?, ?> tf = (TableField<?, ?>) f;
@@ -671,6 +675,9 @@ final class Reimport {
   private long runId;
   private long lastFinish;
 
+  /** Keys of rows going whose children, also going, the app edited: by the parent's table. */
+  private final Map<Table<?>, Set<String>> editedBelow = new HashMap<>();
+
   private Reimport(
       DSLContext db,
       Side fresh,
@@ -742,6 +749,9 @@ final class Reimport {
     for (Spec s : SPECS) {
       plans.put(s, plan(s));
     }
+    // Before the writes, which take rows out of the plans.
+    Set<String> linesChanged = txnsWithChangedLines(plans.get(spec(TXN_SPLIT)));
+    linesChanged.removeAll(plans.get(spec(TXN)).inserts);
     checkCategoryKinds(spec(CATEGORY), plans.get(spec(CATEGORY)));
     for (Spec s : SPECS) {
       clear(s, plans.get(s));
@@ -765,6 +775,7 @@ final class Reimport {
       Spec s = SPECS.get(i);
       remove(s, plans.get(s));
     }
+    moveRevisions(linesChanged);
     db.update(BOOK)
         .set(BOOK.BUDGET_START_MONTH, startMonth)
         .where(BOOK.BUDGET_START_MONTH.ne(startMonth))
@@ -1075,6 +1086,40 @@ final class Reimport {
     }
   }
 
+  /**
+   * The keys of the transactions whose lines the plan inserts, updates (a transfer link included)
+   * or deletes.
+   */
+  private Set<String> txnsWithChangedLines(Plan p) {
+    Set<String> keys = new LinkedHashSet<>();
+    p.updates.values().forEach(r -> keys.add(r.parentKey()));
+    p.gone.forEach(r -> keys.add(r.parentKey()));
+    p.late.forEach(f -> keys.add(f.parentKey()));
+    LinkedHashMap<String, Row> lines = fresh.owned(spec(TXN_SPLIT));
+    p.inserts.forEach(k -> keys.add(lines.get(k).parentKey()));
+    return keys;
+  }
+
+  /**
+   * Moves on the revision of each transaction whose lines changed and that is still in the book, so
+   * an editor holding its old version is refused ({@code TxnStore}). A header update has moved it
+   * already; once more does no harm. Setting only the revision leaves {@code updated_at_ms}, so the
+   * next re-import does not take this for an edit made in the app.
+   */
+  private void moveRevisions(Set<String> txnKeys) {
+    List<Long> ids = new ArrayList<>();
+    for (String key : txnKeys) {
+      ids.add(real.idOf(TXN, key));
+    }
+    // In batches, well under SQLite's limit on bound values.
+    for (int i = 0; i < ids.size(); i += 500) {
+      db.update(TXN)
+          .set(TXN.REVISION, TXN.REVISION.plus(1L))
+          .where(TXN.ID.in(ids.subList(i, Math.min(ids.size(), i + 500))))
+          .execute();
+    }
+  }
+
   /** Transfer links, once both sides exist. */
   private void writeLate(Spec s, Plan p) {
     for (Row f : p.late) {
@@ -1189,10 +1234,17 @@ final class Reimport {
         db.deleteFrom(s.table).where(pk(s.table, r.rec())).execute();
         add(s, SyncAction.DELETED);
         // An app edit lost with the row: for a child row, only while its parent stays (a line the
-        // app added to, or changed in, a row Money still has); a parent that goes counts its own.
+        // app added to, or changed in, a row Money still has). A parent that goes counts its own,
+        // and once for any edit of its children: editing only a line stamps the line, not the
+        // parent (issue #147), and the children go first.
         boolean counts = !s.isChild() || fresh.owned.get(s.parent).containsKey(r.parentKey());
-        if (counts && r.updatedAt() > lastFinish) {
+        boolean edited =
+            r.updatedAt() > lastFinish
+                || editedBelow.getOrDefault(s.table, Set.of()).contains(r.key());
+        if (edited && counts) {
           add(s, SyncAction.REPLACED_APP_EDITS);
+        } else if (edited) {
+          editedBelow.computeIfAbsent(s.parent, k -> new HashSet<>()).add(r.parentKey());
         }
         it.remove();
         progress = true;

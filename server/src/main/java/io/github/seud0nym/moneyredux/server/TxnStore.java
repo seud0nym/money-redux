@@ -47,12 +47,14 @@ import org.jooq.impl.DSL;
  * <p>Investment activities and their cash legs are refused ({@link ErrorCode#INVESTMENT_TXN}):
  * their detail lives in {@code investment_txn} and is edited with the investment work.
  *
- * <p>Concurrency is optimistic. A transaction's version is its {@code updated_at_ms}, which the
- * {@code txn_updated} trigger moves forward on every update of the row. An update or delete names
- * the version its editor read, and a different one is refused ({@link ErrorCode#STALE}) before
- * anything is written. An update that changes the transaction in any way, its lines included, moves
- * on the version of the transaction and of the other side of each of its transfers, so an editor of
- * either side holding the old version is refused. An update that changes nothing moves nothing.
+ * <p>Concurrency is optimistic. A transaction's version is its {@code revision}, which the {@code
+ * txn_updated} trigger moves on every update of the row's data. An update or delete names the
+ * version its editor read, and a different one is refused ({@link ErrorCode#STALE}) before anything
+ * is written. An update that changes the transaction in any way, its lines included, moves on the
+ * version of the transaction and of the other side of each of its transfers, so an editor of either
+ * side holding the old version is refused. Moving the version alone leaves {@code updated_at_ms} as
+ * it was: that says only that the row's own data changed, which a re-import reads as an edit made
+ * in the app. An update that changes nothing moves nothing.
  */
 final class TxnStore {
 
@@ -113,7 +115,7 @@ final class TxnStore {
                 TXN.CLEARED_STATE,
                 TXN.IS_VOID,
                 TXN.MNY_ID,
-                TXN.UPDATED_AT_MS)
+                TXN.REVISION)
             .from(TXN)
             .join(ACCOUNT)
             .on(ACCOUNT.ID.eq(TXN.ACCOUNT_ID))
@@ -184,7 +186,7 @@ final class TxnStore {
         t.get(TXN.CLEARED_STATE),
         t.get(TXN.IS_VOID) == 1,
         t.get(TXN.MNY_ID) != null,
-        t.get(TXN.UPDATED_AT_MS),
+        t.get(TXN.REVISION),
         splits);
   }
 
@@ -303,7 +305,8 @@ final class TxnStore {
     }
 
     header(t, in, payeeId);
-    if (t.touched()) {
+    boolean headerChanged = t.touched();
+    if (headerChanged) {
       t.update();
     }
     List<Long> removed = new ArrayList<>();
@@ -314,6 +317,12 @@ final class TxnStore {
     }
     if (!removed.isEmpty()) {
       dsl.deleteFrom(TXN_SPLIT).where(TXN_SPLIT.ID.in(removed)).execute();
+      if (!headerChanged) {
+        // A removed line leaves no row to carry the edit, so the header carries it: a re-import
+        // that drops this transaction then counts the edit as replaced (issue #147). Setting a
+        // column to its own value stamps the row and moves its version (txn_updated).
+        dsl.update(TXN).set(TXN.ACCOUNT_ID, TXN.ACCOUNT_ID).where(TXN.ID.eq(t.getId())).execute();
+      }
     }
     if (!otherTxnsToDelete.isEmpty()) {
       // The pointers from kept lines are cleared below; the key is checked at commit.
@@ -597,15 +606,15 @@ final class TxnStore {
 
   /** Refuses the request when the transaction is no longer at the version its editor read. */
   private static void requireVersion(TxnRecord t, long version) {
-    if (t.getUpdatedAtMs() != version) {
+    if (t.getRevision() != version) {
       throw conflict(ErrorCode.STALE);
     }
   }
 
   /**
-   * Moves on the version of the transaction and of the other side of each of its transfers. Any
-   * update that does not set {@code updated_at_ms} itself moves it forward ({@code txn_updated}),
-   * so this sets a column to its own value, as the lock in {@code InvestmentsHandler} does.
+   * Moves on the version of the transaction and of the other side of each of its transfers. An
+   * update that sets only {@code revision} stamps nothing ({@code txn_updated}), so a row whose
+   * data did not change keeps its {@code updated_at_ms}.
    */
   private void touch(long txnId) {
     TxnSplit other = TXN_SPLIT.as("other");
@@ -618,7 +627,7 @@ final class TxnStore {
             .on(other.ID.eq(TXN_SPLIT.TRANSFER_SPLIT_ID))
             .where(TXN_SPLIT.TXN_ID.eq(txnId))
             .fetch(other.TXN_ID));
-    dsl.update(TXN).set(TXN.ACCOUNT_ID, TXN.ACCOUNT_ID).where(TXN.ID.in(ids)).execute();
+    dsl.update(TXN).set(TXN.REVISION, TXN.REVISION.plus(1L)).where(TXN.ID.in(ids)).execute();
   }
 
   private static void refuseInvestment(TxnRecord t, List<TxnSplitRecord> lines) {
