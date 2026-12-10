@@ -239,7 +239,16 @@ function AccountRegister({ uid }: { uid: string }) {
         </Alert>
       )}
       {(register.isPending || units.isPending) && <Loader aria-label={t('register.loading')} />}
-      {units.isError && <Alert color="red">{t('register.failed')}</Alert>}
+      {units.isError && (
+        <Alert color="red">
+          <Group justify="space-between">
+            <Text size="sm">{t('register.failed')}</Text>
+            <Button size="xs" variant="default" onClick={() => void units.refetch()}>
+              {t('register.retry')}
+            </Button>
+          </Group>
+        </Alert>
+      )}
       {pages && minorUnits && (
         <>
           <RegisterGrid

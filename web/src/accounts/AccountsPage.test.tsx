@@ -6,7 +6,7 @@ import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
-import { seedCurrencies } from '../test/currencies'
+import { TEST_CURRENCIES, seedCurrencies } from '../test/currencies'
 import { createI18n } from '../i18n'
 import { AccountsPage } from './AccountsPage'
 
@@ -51,9 +51,9 @@ function acct(
 const get = vi.fn()
 vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...args) } }))
 
-function renderPage() {
+function renderPage({ seeded = true } = {}) {
   const client = createQueryClient()
-  seedCurrencies(client)
+  if (seeded) seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
     <MantineProvider>
@@ -103,6 +103,32 @@ describe('account list', () => {
       'href',
       '/accounts/a-1',
     )
+  })
+
+  // Issue 210: no amount is shown before the book's minor units arrive, or when they cannot.
+  it('shows no balance until the currencies arrive', async () => {
+    let arrive: (v: unknown) => void = () => {}
+    get.mockImplementation((path: string) =>
+      path === '/api/currencies'
+        ? new Promise((resolve) => (arrive = resolve))
+        : Promise.resolve({ data: body, error: undefined }),
+    )
+    renderPage({ seeded: false })
+    expect(await screen.findByLabelText('Loading accounts')).toBeInTheDocument()
+    expect(screen.queryByText('$1,234.56')).not.toBeInTheDocument()
+    arrive({ data: TEST_CURRENCIES, error: undefined })
+    expect(await screen.findAllByText('$1,234.56')).not.toHaveLength(0)
+  })
+
+  it('reports currencies that fail to load, showing no balance', async () => {
+    get.mockImplementation(async (path: string) =>
+      path === '/api/currencies'
+        ? { data: undefined, error: {} }
+        : { data: body, error: undefined },
+    )
+    renderPage({ seeded: false })
+    expect(await screen.findByText('The accounts could not be loaded.')).toBeInTheDocument()
+    expect(screen.queryByText('$1,234.56')).not.toBeInTheDocument()
   })
 
   it('reports a failed load', async () => {
