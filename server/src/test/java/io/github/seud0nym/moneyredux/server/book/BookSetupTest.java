@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server.book;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_GROUP;
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_KIND_DEFAULT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
@@ -132,5 +133,42 @@ class BookSetupTest {
     assertNull(e.getMessage());
     assertNothingLoaded();
     assertEquals(1, book.dsl().fetchCount(CATEGORY));
+  }
+
+  @Test
+  void moneyImportSetupLoadsCurrenciesAndAccountGroupsOnly() {
+    Map<String, Long> groups = BookSetup.forMoneyImport(book.dsl(), "en-AU");
+    assertEquals(Seed.ACCOUNT_KINDS, groups.keySet());
+    assertTrue(book.dsl().fetchCount(CURRENCY) > 150);
+    assertTrue(book.dsl().fetchCount(ACCOUNT_GROUP) > 0);
+    assertEquals(groups.size(), book.dsl().fetchCount(ACCOUNT_KIND_DEFAULT));
+    assertEquals(0, book.dsl().fetchCount(BUDGET_GROUP));
+    assertEquals(0, book.dsl().fetchCount(CATEGORY));
+  }
+
+  @Test
+  void moneyImportSetupFailureRollsBackEverything() {
+    // A kind default already present makes the account groups step fail, after the currencies.
+    long group =
+        book.dsl()
+            .insertInto(ACCOUNT_GROUP)
+            .set(ACCOUNT_GROUP.UID, Uid.next())
+            .set(ACCOUNT_GROUP.NAME, "CANARY_PRE")
+            .set(ACCOUNT_GROUP.SORT_ORDER, 0L)
+            .returningResult(ACCOUNT_GROUP.ID)
+            .fetchOne()
+            .value1();
+    book.dsl()
+        .insertInto(ACCOUNT_KIND_DEFAULT)
+        .set(ACCOUNT_KIND_DEFAULT.KIND, Seed.ACCOUNT_KINDS.iterator().next())
+        .set(ACCOUNT_KIND_DEFAULT.ACCOUNT_GROUP_ID, group)
+        .execute();
+    BookException e =
+        assertThrows(BookException.class, () -> BookSetup.forMoneyImport(book.dsl(), "en"));
+    assertEquals(Reason.SETUP_FAILED, e.reason());
+    assertNull(e.getMessage());
+    assertEquals(0, book.dsl().fetchCount(CURRENCY));
+    assertEquals(1, book.dsl().fetchCount(ACCOUNT_GROUP));
+    assertEquals(1, book.dsl().fetchCount(ACCOUNT_KIND_DEFAULT));
   }
 }
