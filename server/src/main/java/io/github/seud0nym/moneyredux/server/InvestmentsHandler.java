@@ -596,7 +596,8 @@ final class InvestmentsHandler {
             .fetchSingle()
             .value1();
     // A row put before this one in the account's order after it was made (a later id, an earlier
-    // place) has moved the balance through it, so the value it was made for can no longer be told
+    // place) (one that counts and is not zero) has moved the balance through it, so the value it
+    // was made for can no longer be told
     // from the ledger: the request is not known to be the same.
     boolean movedByLaterInsert =
         dsl.fetchExists(
@@ -604,6 +605,8 @@ final class InvestmentsHandler {
             TXN.ACCOUNT_ID
                 .eq(accountId)
                 .and(TXN.ID.gt(id))
+                .and(TXN.IS_VOID.eq(0L))
+                .and(TXN.AMOUNT_CENTS.ne(0L))
                 .and(TXN.POSTED_ON.lt(postedOn).or(TXN.POSTED_ON.eq(postedOn).and(TXN.ID.lt(id)))));
     boolean same =
         !movedByLaterInsert
