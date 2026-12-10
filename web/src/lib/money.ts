@@ -9,11 +9,22 @@ export function intlLocale(language: string): string | undefined {
 
 /**
  * Formats integer minor units (cents) as money in `currency` for `locale`, with no floating point: the cents
- * become an exact decimal string, which `Intl.NumberFormat` formats as is.
+ * become an exact decimal string, which `Intl.NumberFormat` formats as is. `digits` is the currency's minor
+ * units in the book (see `MinorUnits` in ./currency), shown in full: `Intl` supplies the symbol and
+ * separators, not the scale.
  */
-export function formatMoney(cents: bigint | number, currency: string, locale?: string): string {
-  const format = new Intl.NumberFormat(locale, { style: 'currency', currency })
-  const digits = format.resolvedOptions().maximumFractionDigits ?? 2
+export function formatMoney(
+  cents: bigint | number,
+  currency: string,
+  digits: number,
+  locale?: string,
+): string {
+  const format = new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })
   const value = BigInt(cents)
   const negative = value < 0n
   const padded = (negative ? -value : value).toString().padStart(digits + 1, '0')

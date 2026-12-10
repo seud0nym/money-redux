@@ -36,6 +36,8 @@ const NUMERIC = new Set<string>(LAYOUT.filter(([, , numeric]) => numeric).map(([
 export interface RegisterGridProps {
   rows: RegisterRow[]
   currency: string
+  /** The currency's minor units in the book: the scale of the rows' amounts. */
+  digits: number
   locale?: string
   /** Where the grid opens: the first row (a jump) or the last (the newest rows). */
   landing: 'start' | 'end'
@@ -61,6 +63,7 @@ export interface RegisterGridProps {
 export function RegisterGrid({
   rows,
   currency,
+  digits,
   locale,
   landing,
   hasPrevious,
@@ -79,7 +82,7 @@ export function RegisterGrid({
 
   const columns = useMemo(() => {
     const date = dateFormatter(locale)
-    const money = (cents: number) => formatMoney(cents, currency, locale)
+    const money = (cents: number) => formatMoney(cents, currency, digits, locale)
     const separator = t('register.pathSeparator')
     return helper.columns([
       helper.accessor('postedOn', {
@@ -126,7 +129,7 @@ export function RegisterGrid({
         cell: (c) => money(c.getValue()),
       }),
     ])
-  }, [t, locale, currency])
+  }, [t, locale, currency, digits])
 
   const table = useTable({ features, columns, data: rows, getRowId: (r) => r.uid ?? '' })
   const tableRows = table.getRowModel().rows

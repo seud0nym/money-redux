@@ -17,6 +17,8 @@ import { useAccounts } from '../accounts/useAccounts'
 import { errorText } from '../api/errors'
 import { addDays, lowPoints, type Forecast } from './forecast'
 import { dateFormatter, today } from '../lib/date'
+import { useMinorUnits } from '../api/useCurrencies'
+import type { MinorUnits } from '../lib/currency'
 import { formatMoney, intlLocale } from '../lib/money'
 import { ForecastChart } from './ForecastChart'
 import { useAdvanceBill, useBills, useForecast, type Bill } from './useBills'
@@ -25,12 +27,14 @@ const HORIZONS = [30, 90, 365]
 
 function BillRow({
   bill,
+  units,
   locale,
   onEnter,
   onSkip,
   busy,
 }: {
   bill: Bill
+  units: MinorUnits
   locale?: string
   onEnter: (b: Bill) => void
   onSkip: (b: Bill) => void
@@ -53,7 +57,9 @@ function BillRow({
       <Table.Td>{bill.payeeName}</Table.Td>
       <Table.Td>{bill.accountName ?? t('bills.noAccount')}</Table.Td>
       <Table.Td ta="right">
-        {bill.currency ? formatMoney(bill.amountCents, bill.currency, locale) : null}
+        {bill.currency
+          ? formatMoney(bill.amountCents, bill.currency, units(bill.currency), locale)
+          : null}
       </Table.Td>
       <Table.Td>
         <Group gap="xs" wrap="nowrap" justify="flex-end">
@@ -86,7 +92,7 @@ function BillRow({
   )
 }
 
-function BillsSection({ locale }: { locale?: string }) {
+function BillsSection({ units, locale }: { units: MinorUnits; locale?: string }) {
   const { t } = useTranslation()
   const bills = useBills()
   const enter = useAdvanceBill('enter')
@@ -128,6 +134,7 @@ function BillsSection({ locale }: { locale?: string }) {
               <BillRow
                 key={`${b.scheduleUid}:${b.occurrenceOn}`}
                 bill={b}
+                units={units}
                 locale={locale}
                 busy={busy}
                 onEnter={run(enter)}
@@ -142,7 +149,15 @@ function BillsSection({ locale }: { locale?: string }) {
 }
 
 /** The chart's low points as text: the chart shows them only on hover. */
-function LowPoints({ forecast, locale }: { forecast: Forecast; locale?: string }) {
+function LowPoints({
+  forecast,
+  digits,
+  locale,
+}: {
+  forecast: Forecast
+  digits: number
+  locale?: string
+}) {
   const { t } = useTranslation()
   const date = dateFormatter(locale)
   const lows = lowPoints(forecast.days ?? [])
@@ -153,7 +168,7 @@ function LowPoints({ forecast, locale }: { forecast: Forecast; locale?: string }
         <List.Item key={d.on}>
           {t('bills.forecast.lowPoint', {
             date: date(d.on ?? ''),
-            amount: formatMoney(d.balanceCents, forecast.currency ?? '', locale),
+            amount: formatMoney(d.balanceCents, forecast.currency ?? '', digits, locale),
           })}
         </List.Item>
       ))}
@@ -161,7 +176,7 @@ function LowPoints({ forecast, locale }: { forecast: Forecast; locale?: string }
   )
 }
 
-function ForecastSection({ locale }: { locale?: string }) {
+function ForecastSection({ units, locale }: { units: MinorUnits; locale?: string }) {
   const { t } = useTranslation()
   const accounts = useAccounts()
   const [picked, setPicked] = useState<string | null>(null)
@@ -171,6 +186,7 @@ function ForecastSection({ locale }: { locale?: string }) {
   const account = open.find((a) => a.uid === accountUid)
   const forecast = useForecast(accountUid, addDays(today(), days))
   const f = forecast.data
+  const digits = f ? units(f.currency ?? '') : 0
 
   return (
     <Stack gap="xs" component="section" aria-label={t('bills.forecast.title')}>
@@ -204,8 +220,8 @@ function ForecastSection({ locale }: { locale?: string }) {
         <>
           <Text data-testid="forecast-summary">
             {t('bills.forecast.summary', {
-              start: formatMoney(f.startBalanceCents, f.currency ?? '', locale),
-              end: formatMoney(f.endBalanceCents, f.currency ?? '', locale),
+              start: formatMoney(f.startBalanceCents, f.currency ?? '', digits, locale),
+              end: formatMoney(f.endBalanceCents, f.currency ?? '', digits, locale),
               account: account?.name ?? '',
             })}
           </Text>
@@ -214,8 +230,8 @@ function ForecastSection({ locale }: { locale?: string }) {
               {t('bills.forecast.omitted', { count: f.omittedTransfers })}
             </Text>
           )}
-          <ForecastChart forecast={f} />
-          <LowPoints forecast={f} locale={locale} />
+          <ForecastChart forecast={f} digits={digits} />
+          <LowPoints forecast={f} digits={digits} locale={locale} />
         </>
       )}
     </Stack>
@@ -225,11 +241,14 @@ function ForecastSection({ locale }: { locale?: string }) {
 export function BillsPage() {
   const { t, i18n } = useTranslation()
   const locale = intlLocale(i18n.language)
+  const units = useMinorUnits()
+  if (units.isPending) return <Loader aria-label={t('bills.loading')} />
+  if (units.isError) return <Alert color="red">{t('bills.failed')}</Alert>
   return (
     <Stack>
       <Title order={1}>{t('bills.title')}</Title>
-      <BillsSection locale={locale} />
-      <ForecastSection locale={locale} />
+      <BillsSection units={units.data} locale={locale} />
+      <ForecastSection units={units.data} locale={locale} />
     </Stack>
   )
 }

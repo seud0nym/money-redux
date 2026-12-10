@@ -19,11 +19,12 @@ export function forecastOption(
   forecast: Forecast,
   seriesName: string,
   lowName: string,
+  digits: number,
   locale: string | undefined,
   dark: boolean,
 ) {
   const days = forecast.days ?? []
-  const money = (cents: number) => formatMoney(cents, forecast.currency ?? '', locale)
+  const money = (cents: number) => formatMoney(cents, forecast.currency ?? '', digits, locale)
   const date = dateFormatter(locale)
   const lows = lowPoints(days)
   return {
@@ -70,7 +71,8 @@ export function forecastOption(
   }
 }
 
-export function ForecastChart({ forecast }: { forecast: Forecast }) {
+/** `digits` is the forecast currency's minor units in the book. */
+export function ForecastChart({ forecast, digits }: { forecast: Forecast; digits: number }) {
   const { t, i18n } = useTranslation()
   const dark = useComputedColorScheme('light') === 'dark'
   const host = useRef<HTMLDivElement>(null)
@@ -78,8 +80,15 @@ export function ForecastChart({ forecast }: { forecast: Forecast }) {
   const locale = intlLocale(i18n.language)
   const option = useMemo(
     () =>
-      forecastOption(forecast, t('bills.forecast.balance'), t('bills.forecast.low'), locale, dark),
-    [forecast, t, locale, dark],
+      forecastOption(
+        forecast,
+        t('bills.forecast.balance'),
+        t('bills.forecast.low'),
+        digits,
+        locale,
+        dark,
+      ),
+    [forecast, t, digits, locale, dark],
   )
 
   useEffect(() => {

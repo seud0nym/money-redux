@@ -3,7 +3,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
-import { fractionDigits, parseAmount } from '../lib/amount'
+import { parseAmount } from '../lib/amount'
 import { formatMoney } from '../lib/money'
 import { emptyLine, isBlankLine, NO_TARGET, needsOtherAmount } from './draft'
 import type { EntryContext, LineDraft, Target } from './draft'
@@ -54,7 +54,7 @@ function SplitLines({
   )
   const [error, setError] = useState<unknown>()
 
-  const digits = fractionDigits(ctx.currency, ctx.locale)
+  const digits = ctx.minorUnits(ctx.currency)
   const total = parseAmount(amount, digits, ctx.locale)
   const assigned = lines.reduce<bigint | null>((sum, l) => {
     if (sum === null || !l.amount.trim()) return sum
@@ -180,7 +180,7 @@ function SplitLines({
             {remaining === null
               ? t('register.entry.remaining')
               : t('register.entry.remainingValue', {
-                  amount: formatMoney(remaining, ctx.currency, ctx.locale),
+                  amount: formatMoney(remaining, ctx.currency, digits, ctx.locale),
                 })}
           </Text>
         </Group>

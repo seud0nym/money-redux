@@ -21,6 +21,7 @@ Moving from standalone to server is a copy of the data file.
 | Data access | jOOQ with code generated from the Flyway migrations, behind a data-access layer | Queries checked at compile time; a later Postgres option stays contained |
 | Portability | Versioned export/import format (zip of JSON) | Backup, no lock-in, the path to any future database |
 | Amounts | Integer cents; quantities and prices as scaled integers | No floating-point money |
+| Money scale | A currency's minor units are the book's `currency.minor_units` (ISO 4217), served by `GET /api/currencies`; the web shows and reads every amount at that scale, never at the digits `Intl` reports (Money scale, below) | `Intl`'s digits are a display custom that differs from ISO for some currencies and between browsers |
 | Money import | `importer/mny`: copy, open read-only, raw archive of every table, target-neutral staging database | Nothing is lost; the staging model is documented and verified |
 | Standalone window | Opening the app starts the local server and opens Edge in app mode (`msedge --app=...`); Chrome or Chromium in app mode on Linux and macOS, else the default browser. No tray icon | Looks like a desktop app, ships nothing extra |
 | Standalone lifetime | Each window holds a WebSocket to the server (also used to push changes in server mode). When the last one closes and none reconnects within a 10–30 second grace period, the server shuts down cleanly. A second launch finds the running instance through a lock file and opens another window | Works with any browser; handles reloads, several windows and sleep |
@@ -97,6 +98,27 @@ Decided in issue #81, for v0.1.
   send any request the network rules admit; only login will.
 - **The default bind stays `0.0.0.0:8080`**, which a container needs: the network rules, not the bind, decide who is
   served. The server logs the warning `server.no_login` at every start.
+
+## Money scale
+
+Decided in issue 210. Every `_cents` amount, in the database and the API, is an integer in the currency's minor
+units as the book's `currency` table holds them: ISO 4217's, seeded from `server/src/main/resources/seed/currency.csv`.
+The server publishes them at `GET /api/currencies` (code, `minorUnits`, historic, enabled), every currency in the
+book. The web reads the list once and passes a currency's minor units to every money helper (`formatMoney`,
+`parseAmount`, `formatAmountInput`); `Intl` supplies only the symbol, separators and order. A currency the book does
+not have is an error, never a guessed scale.
+
+- **Why not `Intl`'s digits.** They are CLDR's customary display precision, not the accounting minor unit: 23 of
+  the seed's 193 currencies differ, such as AFN, HUF, IDR, COP and PKR (ISO 2, `Intl` 0), IQD (ISO 3, `Intl` 0) and
+  BEF, GRD and PTE (ISO 0, `Intl` 2). They can also change between browsers and ICU versions, so two browsers in
+  one household could scale the same typed amount differently.
+- **Why not align the seed with `Intl`.** The Money importer takes amounts in hundredths and refuses a base
+  currency whose minor units are not 2, so a book in HUF, IDR or COP could no longer import; existing books would
+  need a rescale that loses fractions Money stored.
+- **Display.** Amounts show all their minor units (`Rp 15.000,00`), which keeps register columns aligned and
+  never hides a stored fraction. Hiding trailing zeros where `Intl` shows fewer digits could be a later setting.
+- **The seed** is checked against the JDK's copy of the ISO 4217 table, historic codes included
+  (`SeedTest.currencyMinorUnitsMatchIso4217`); any difference is listed there with its reason.
 
 ## v1 scope
 

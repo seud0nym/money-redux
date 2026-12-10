@@ -1,5 +1,7 @@
-import { emptyDraft, toSave } from './draft'
+import { TEST_MINOR_UNITS } from '../test/currencies'
+import { draftFromTxn, emptyDraft, toSave } from './draft'
 import type { EntryContext } from './draft'
+import type { TxnDetail } from './useEntry'
 
 const UUID7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
@@ -7,6 +9,7 @@ const ctx: EntryContext = {
   accountUid: 'a-canary',
   currency: 'USD',
   locale: 'en-US',
+  minorUnits: TEST_MINOR_UNITS,
   currencyOf: () => 'USD',
   transferLabel: (u) => u,
   pathSeparator: ':',
@@ -44,5 +47,37 @@ describe('draft uid for an idempotent create', () => {
     const save = toSave(d, ctx)
     expect(save.uid).toBe('t-canary')
     expect(save.input.uid).toBeNull()
+  })
+})
+
+// Issue 210: an amount is read and shown at the book's scale for the currency, not Intl's.
+describe("amounts at the book's minor units", () => {
+  // Intl reports 0 digits for AFN; the book (ISO 4217) has 2.
+  const afn: EntryContext = { ...ctx, currency: 'AFN', currencyOf: () => 'AFN' }
+
+  it('reads a typed AFN amount in hundredths', () => {
+    const d = filled()
+    d.amount = '-1.50'
+    expect(toSave(d, afn).input.amountCents).toBe(-150)
+  })
+
+  it('shows a stored AFN amount with its two decimals for editing', () => {
+    const t = {
+      uid: 't-canary',
+      version: 1,
+      postedOn: '2024-02-29',
+      amountCents: -150,
+      clearedState: 'uncleared',
+      voided: false,
+      splits: [{ uid: 's-canary', amountCents: -150 }],
+    } as TxnDetail
+    const d = draftFromTxn(t, afn)
+    expect(d.amount).toBe('-1.50')
+    expect(d.lines[0].amount).toBe('-1.50')
+  })
+
+  it('refuses an amount in a currency the book does not have', () => {
+    const d = filled()
+    expect(() => toSave(d, { ...ctx, currency: 'XTS' })).toThrow()
   })
 })

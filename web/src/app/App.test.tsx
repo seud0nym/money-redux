@@ -13,7 +13,8 @@ vi.mock('../api/client', () => ({
   api: {
     GET: vi.fn(async (path: string) => {
       let data: unknown = { status: 'ok' }
-      if (path === '/api/accounts') data = { groups: [], accounts: [] }
+      if (path === '/api/currencies') data = (await import('../test/currencies')).TEST_CURRENCIES
+      else if (path === '/api/accounts') data = { groups: [], accounts: [] }
       else if (path === '/api/accounts/{uid}')
         data = {
           uid: 'a-1',
