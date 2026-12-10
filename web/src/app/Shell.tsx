@@ -1,6 +1,7 @@
 import {
   ActionIcon,
   AppShell,
+  Alert,
   Badge,
   Group,
   Image,
@@ -12,6 +13,7 @@ import { useTranslation } from 'react-i18next'
 import { NavLink, Outlet } from 'react-router-dom'
 import logoDark from '@brand/logo-dark.svg'
 import logoLight from '@brand/logo-light.svg'
+import { useUnauthorized } from '../api/session'
 import { useHealth } from '../api/useHealth'
 import { useImportEvents } from '../importer/useImport'
 
@@ -50,6 +52,7 @@ function HealthBadge() {
 export function Shell() {
   const { t } = useTranslation()
   useImportEvents()
+  const unauthorized = useUnauthorized()
   const scheme = useComputedColorScheme('light')
   return (
     <AppShell header={{ height: 64 }} padding="md">
@@ -79,6 +82,11 @@ export function Shell() {
         </Group>
       </AppShell.Header>
       <AppShell.Main>
+        {unauthorized && (
+          <Alert color="red" role="alert" mb="md">
+            {t('errors.UNAUTHORIZED')}
+          </Alert>
+        )}
         <Outlet />
       </AppShell.Main>
     </AppShell>

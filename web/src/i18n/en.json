@@ -140,6 +140,7 @@
     "INVESTMENT_TXN": "Investment activity cannot be changed here.",
     "STALE": "This transaction was changed elsewhere after it was opened. Reload it to see the change.",
     "UID_IN_USE": "This entry may already have been saved, or was saved and then deleted: check the register before saving it again.",
+    "UNAUTHORIZED": "This window is no longer connected to the app. Open the app again.",
     "NOT_VALUE_ONLY": "Only a value-only account is kept by valuations.",
     "INTERNAL_ERROR": "The server could not complete the request.",
     "CLIENT_NOT_ALLOWED": "The server refused this request: this device is outside its allowed networks, or the server could not determine its address. Trying again will not help; see Server mode access in the server's README.",

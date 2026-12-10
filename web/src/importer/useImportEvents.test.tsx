@@ -1,0 +1,144 @@
+import { QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen } from '@testing-library/react'
+import { I18nextProvider } from 'react-i18next'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createQueryClient } from '../api/queryClient'
+import { resetUnauthorized, useUnauthorized } from '../api/session'
+import { createI18n } from '../i18n'
+import { reconnectDelay, useImportEvents } from './useImport'
+
+class FakeSocket {
+  static all: FakeSocket[] = []
+  onopen: (() => void) | null = null
+  onmessage: ((e: { data: string }) => void) | null = null
+  onclose: (() => void) | null = null
+  url: string
+  constructor(url: string) {
+    this.url = url
+    FakeSocket.all.push(this)
+  }
+  close() {}
+}
+
+function Probe() {
+  useImportEvents()
+  return useUnauthorized() ? <p>{createI18n('en').t('errors.UNAUTHORIZED')}</p> : null
+}
+
+function mount() {
+  return render(
+    <I18nextProvider i18n={createI18n('en')}>
+      <QueryClientProvider client={createQueryClient()}>
+        <Probe />
+      </QueryClientProvider>
+    </I18nextProvider>,
+  )
+}
+
+const flush = () => act(async () => {})
+
+describe('the window WebSocket', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    FakeSocket.all = []
+    resetUnauthorized()
+    vi.stubGlobal('WebSocket', FakeSocket)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('connects to /api/ws on the same origin on load', () => {
+    mount()
+    expect(FakeSocket.all).toHaveLength(1)
+    expect(FakeSocket.all[0].url).toBe(`ws://${window.location.host}/api/ws`)
+  })
+
+  it('reconnects after a drop, with a growing wait that is capped under the grace period', async () => {
+    mount()
+    act(() => FakeSocket.all[0].onopen?.())
+    act(() => FakeSocket.all[0].onclose?.())
+    await act(() => vi.advanceTimersByTimeAsync(reconnectDelay(0) - 1))
+    expect(FakeSocket.all).toHaveLength(1)
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(FakeSocket.all).toHaveLength(2)
+
+    // The server is away: connection attempts fail without ever opening.
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('down')))
+    const waits = []
+    for (let i = 0; i < 6; i++) {
+      const before = FakeSocket.all.length
+      act(() => FakeSocket.all[before - 1].onclose?.())
+      await flush()
+      let waited = 0
+      while (FakeSocket.all.length === before) {
+        await act(() => vi.advanceTimersByTimeAsync(100))
+        waited += 100
+      }
+      waits.push(waited)
+    }
+    expect(waits[0]).toBeGreaterThanOrEqual(2000)
+    expect(waits.every((w) => w >= 1000 && w <= 5000)).toBe(true)
+    expect(waits[5]).toBeGreaterThanOrEqual(waits[1])
+    expect(reconnectDelay(99)).toBeLessThan(15_000)
+  })
+
+  it('starts the waits again from the first after a connection that opened', async () => {
+    mount()
+    act(() => FakeSocket.all[0].onopen?.())
+    act(() => FakeSocket.all[0].onclose?.())
+    await act(() => vi.advanceTimersByTimeAsync(reconnectDelay(0)))
+    act(() => FakeSocket.all[1].onopen?.())
+    act(() => FakeSocket.all[1].onclose?.())
+    await act(() => vi.advanceTimersByTimeAsync(reconnectDelay(0)))
+    expect(FakeSocket.all).toHaveLength(3)
+  })
+
+  it('stops and shows the translated message when the server answers 401', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 401 }))
+    mount()
+    act(() => FakeSocket.all[0].onclose?.())
+    await flush()
+    expect(
+      screen.getByText('This window is no longer connected to the app. Open the app again.'),
+    ).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(FakeSocket.all).toHaveLength(1)
+  })
+
+  it('keeps trying when the refused handshake was not a 401', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 503 }))
+    mount()
+    act(() => FakeSocket.all[0].onclose?.())
+    await flush()
+    await act(() => vi.advanceTimersByTimeAsync(reconnectDelay(0)))
+    expect(FakeSocket.all).toHaveLength(2)
+  })
+
+  it('keeps reconnecting when the health request never answers', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise((_, reject) =>
+            init.signal?.addEventListener('abort', () =>
+              reject(new DOMException('', 'AbortError')),
+            ),
+          ),
+      ),
+    )
+    mount()
+    act(() => FakeSocket.all[0].onclose?.())
+    await act(() => vi.advanceTimersByTimeAsync(3000 + reconnectDelay(0)))
+    expect(FakeSocket.all).toHaveLength(2)
+  })
+
+  it('stops reconnecting when the window goes away', async () => {
+    const view = mount()
+    view.unmount()
+    act(() => FakeSocket.all[0].onclose?.())
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(FakeSocket.all).toHaveLength(1)
+  })
+})
