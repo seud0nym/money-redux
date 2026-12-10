@@ -16,11 +16,12 @@ import {
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
+import { useFormatLocale } from '../settings/FormatSettings'
 import { type ImportStatus, useImportInfo, useStartImport } from './useImport'
 
 function Result({ result }: { result: NonNullable<ImportStatus['result']> }) {
-  const { t, i18n } = useTranslation()
-  const number = new Intl.NumberFormat(i18n.language)
+  const { t } = useTranslation()
+  const number = new Intl.NumberFormat(useFormatLocale())
   const counts = Object.entries(result.counts ?? {}).filter(([, n]) => n > 0)
   const synced = Object.entries(result.synced ?? {}).filter(([, a]) =>
     Object.values(a).some((n) => n > 0),

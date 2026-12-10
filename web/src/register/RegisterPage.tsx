@@ -7,7 +7,7 @@ import { useAccount, useAccounts } from '../accounts/useAccounts'
 import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { today } from '../lib/date'
-import { intlLocale } from '../lib/money'
+import { useFormatLocale } from '../settings/FormatSettings'
 import { emptyDraft } from './draft'
 import type { EntryContext } from './draft'
 import { EditEntry, EntryForm } from './EntryForm'
@@ -30,8 +30,8 @@ export function RegisterPage() {
 }
 
 function AccountRegister({ uid }: { uid: string }) {
-  const { t, i18n } = useTranslation()
-  const locale = intlLocale(i18n.language)
+  const { t } = useTranslation()
+  const locale = useFormatLocale()
   const account = useAccount(uid)
   const units = useMinorUnits()
   const minorUnits = units.data

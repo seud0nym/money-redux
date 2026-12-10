@@ -8,6 +8,7 @@ import { AccountsPage } from '../accounts/AccountsPage'
 import { InvestmentsPage } from '../investments/InvestmentsPage'
 import { ImportPage } from '../importer/ImportPage'
 import { RegisterPage } from '../register/RegisterPage'
+import { AwaitFormatSettings } from '../settings/FormatSettings'
 import { SettingsPage } from '../settings/SettingsPage'
 import { AboutPage, NotFoundPage } from './pages'
 
@@ -39,7 +40,14 @@ export function App() {
       <Routes>
         <Route element={<Shell />}>
           <Route index element={<AccountsPage />} />
-          <Route path="accounts/:uid" element={<RegisterPage />} />
+          <Route
+            path="accounts/:uid"
+            element={
+              <AwaitFormatSettings>
+                <RegisterPage />
+              </AwaitFormatSettings>
+            }
+          />
           <Route
             path="bills"
             element={
@@ -50,7 +58,14 @@ export function App() {
               </PageErrorBoundary>
             }
           />
-          <Route path="investments" element={<InvestmentsPage />} />
+          <Route
+            path="investments"
+            element={
+              <AwaitFormatSettings>
+                <InvestmentsPage />
+              </AwaitFormatSettings>
+            }
+          />
           <Route path="import" element={<ImportPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="about" element={<AboutPage />} />

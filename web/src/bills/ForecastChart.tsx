@@ -6,7 +6,8 @@ import { SVGRenderer } from 'echarts/renderers'
 import { useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { dateFormatter } from '../lib/date'
-import { formatMoney, intlLocale } from '../lib/money'
+import { formatMoney } from '../lib/money'
+import { useFormatLocale } from '../settings/FormatSettings'
 import { lowPoints, type Forecast } from './forecast'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkPointComponent, SVGRenderer])
@@ -73,11 +74,11 @@ export function forecastOption(
 
 /** `digits` is the forecast currency's minor units in the book. */
 export function ForecastChart({ forecast, digits }: { forecast: Forecast; digits: number }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const dark = useComputedColorScheme('light') === 'dark'
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
-  const locale = intlLocale(i18n.language)
+  const locale = useFormatLocale()
   const option = useMemo(
     () =>
       forecastOption(

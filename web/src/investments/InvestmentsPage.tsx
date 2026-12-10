@@ -19,7 +19,8 @@ import { parseAmount } from '../lib/amount'
 import type { MinorUnits } from '../lib/currency'
 import { formatDate, today } from '../lib/date'
 import { newUid } from '../lib/uid'
-import { formatMoney, intlLocale } from '../lib/money'
+import { formatMoney } from '../lib/money'
+import { useFormatLocale } from '../settings/FormatSettings'
 import { formatScaled } from '../lib/scaled'
 import {
   useCreateValuation,
@@ -57,8 +58,8 @@ function totalsBy(
 }
 
 function PriceForm({ holding, onClose }: { holding: Holding; onClose: () => void }) {
-  const { t, i18n } = useTranslation()
-  const locale = intlLocale(i18n.language)
+  const { t } = useTranslation()
+  const locale = useFormatLocale()
   const put = usePutPrice()
   const [asOf, setAsOf] = useState(today())
   const [price, setPrice] = useState('')
@@ -364,11 +365,11 @@ function GrandTotals({
 }
 
 export function InvestmentsPage() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { data, isPending, isError } = useInvestments()
   const units = useMinorUnits()
   const [showClosed, setShowClosed] = useState(false)
-  const locale = intlLocale(i18n.language)
+  const locale = useFormatLocale()
 
   if (isPending || units.isPending) return <Loader aria-label={t('investments.loading')} />
   if (isError || units.isError) return <Alert color="red">{t('investments.failed')}</Alert>
