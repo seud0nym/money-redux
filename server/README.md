@@ -54,7 +54,9 @@ does not come from the household network:
   own name through needs that name listed. A proxy that replaces `Host` (nginx's default sends the upstream
   address) hides the browser's name from this check, so it must itself refuse names other than its own before
   forwarding (in nginx, a default `server` that returns 444), pass `Host` through (`proxy_set_header Host
-  $host;`), or send the browser's name in `X-Forwarded-Host` (`proxy_set_header X-Forwarded-Host $host;`). A
+  $http_host;`), or send the browser's name in `X-Forwarded-Host` (`proxy_set_header X-Forwarded-Host
+  $http_host;`). Use `$http_host`, not `$host`: `$host` drops the port, so on a non-default port (`https://nas:8443`)
+  the Origin check below would refuse the app's own writes. A
   trusted proxy's `X-Forwarded-Host` must pass the same check and hold one name, else 403 `HOST_NOT_ALLOWED`; from
   any other peer it is ignored.
 - **Origin.** A request that can change data (any method but `GET`, `HEAD` and `OPTIONS`, so the multipart import

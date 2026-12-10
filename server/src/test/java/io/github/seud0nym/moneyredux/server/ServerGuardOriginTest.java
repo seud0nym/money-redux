@@ -462,6 +462,17 @@ class ServerGuardOriginTest {
   }
 
   @Test
+  void forwardedHostKeepsANonDefaultPortThatTheOriginMustMatch() throws Exception {
+    int port = start(null, "127.0.0.1", null);
+    String[] via = {"X-Forwarded-For", "192.168.1.20", "X-Forwarded-Host", "nas:8443"};
+    assertCreated(postPayee(port, "127.0.0.1:8080", concat(via, "Origin", "https://nas:8443")));
+    // A proxy that forwards the name without its port (nginx's $host) cannot match the origin.
+    String[] noPort = {"X-Forwarded-For", "192.168.1.20", "X-Forwarded-Host", "nas"};
+    assertOriginRefused(
+        postPayee(port, "127.0.0.1:8080", concat(noPort, "Origin", "https://nas:8443")));
+  }
+
+  @Test
   void crossSitePostThroughATrustedProxyIsRefused() throws Exception {
     int port = start(null, "127.0.0.1", null);
     assertOriginRefused(

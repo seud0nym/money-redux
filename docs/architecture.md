@@ -74,8 +74,8 @@ Decided in issue #81, for v0.1.
     upload) to an address it guesses: it needs no CORS preflight, so it reaches the server and runs. Browsers
     always send `Origin` on such requests and on WebSocket upgrades, and a page cannot change it.
     - The own origin is the `Host` the browser sent, or a trusted proxy's `X-Forwarded-Host`: a proxy that
-      rewrites `Host` (nginx's default) must send `X-Forwarded-Host` or pass `Host` through, else the app's own
-      writes are refused. `Origin`'s host and port must equal it, ignoring case. The scheme is not compared: behind
+      rewrites `Host` (nginx's default) must send `X-Forwarded-Host` or pass `Host` through, with the port the
+      browser used (nginx `$http_host`, not `$host`), else the app's own writes are refused. `Origin`'s host and port must equal it, ignoring case. The scheme is not compared: behind
       a proxy that adds TLS the app cannot see it, and one host and port serve one scheme. No `allowed-origins`
       setting: the origin follows from the name the browser used, which the `Host` check already limits.
     - `Origin: null` (a sandboxed frame, a `data:` URL, a `no-referrer` policy) is accepted only with
