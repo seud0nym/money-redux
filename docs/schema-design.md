@@ -1447,8 +1447,8 @@ any `role` categories it lacks.
 Budget groups in a Money import (confirmed 2026-12-10, issue #180): the import never loads `budget_group.csv`. The
 book's budget groups are the live Money budget's own, written by the importer with their Money ids, names and order,
 and nothing more. There is nothing to fill in, unlike the `role` categories: nothing in the app needs a group of any
-kind to exist (a line with no group shows under "Other"), and the user adds groups in the app. Seeding as well would put
-empty starter groups beside Money's own. Mapping Money's groups onto the seeded ones by kind and name was rejected:
+kind to exist (the budget screen, still to be built, shows a line with no group under "Other" and lets the user add
+groups). Seeding as well would put empty starter groups beside Money's own. Mapping Money's groups onto the seeded ones by kind and name was rejected:
 the names rarely match (Money's are its own and in Money's language, and a budget has many spending groups), a matched
 row must take Money's name, order and id anyway, and unmatched starter groups would stay as empty extras. It would also
 break D15: a re-import builds a fresh copy that carries over only the currencies, account groups and their kind
