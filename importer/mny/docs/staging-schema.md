@@ -421,7 +421,7 @@ and `amount_cents`.
 | `v_txn_register` | each transaction with its account's running balance, in date then id order |
 | `v_account_balance` | cash balance per account |
 | `v_holding_value` | each holding with its latest price: `holding`'s `price_as_of` and `value_cents`, and that price's `price_micros`. No arithmetic (version 10; before it, the view multiplied in floating point and could be a cent out). |
-| `v_account_value` | the value per account as Money shows it: cash, plus holdings, plus, for an investment account, its linked cash account's balance (verified on all of the real file's investment accounts). It sums the stored `holding.value_cents`. Null when a holding has no usable value (no price, or too large); `unpriced` counts those holdings. |
+| `v_account_value` | the value per account as Money shows it: cash, plus holdings, plus, for an investment account, its linked cash account's balance (verified on all of the real file's investment accounts). It sums the stored `holding.value_cents`. Null when a holding has no usable value (no price, or too large); `unpriced` counts those holdings. Beyond 64-bit cents, SQLite stops its holdings sum with an integer overflow error and turns its final addition into a float; the extractor's own checks add up in Java. |
 
 ## Integrity checks
 

@@ -376,7 +376,8 @@ class MnyImportTest {
     var run = bk.dsl().selectFrom(IMPORT_RUN).fetchOne();
     assertEquals(r.importRunId(), run.getId());
     assertEquals("mny", run.getSource());
-    assertEquals("staging 9; extractor test", run.getSourceVersion());
+    assertEquals(
+        "staging " + MnyImport.STAGING_VERSION + "; extractor test", run.getSourceVersion());
     assertEquals("done", run.getStatus());
     assertNotNull(run.getStartedAtMs());
     assertNotNull(run.getFinishedAtMs());

@@ -15,7 +15,9 @@ ALTER TABLE holding ADD COLUMN price_as_of TEXT CHECK (price_as_of IS NULL OR da
 ALTER TABLE holding ADD COLUMN value_cents INTEGER
   CHECK (value_cents IS NULL OR (value_cents >= 0 AND price_as_of IS NOT NULL));
 
--- Same columns as before. v_account_value (0003) is unchanged and now sums these stored integers.
+-- Same columns as before. v_account_value (0003) is unchanged and now sums these stored integers. Beyond 64-bit cents
+-- its SUM stops with an integer overflow error and its cash-plus-holdings `+` turns into a float, so the extractor's
+-- checks add up in Java instead.
 DROP VIEW v_holding_value;
 CREATE VIEW v_holding_value AS
 SELECT h.account_id, h.security_id, h.quantity_e6, h.price_as_of, p.price_micros, h.value_cents
