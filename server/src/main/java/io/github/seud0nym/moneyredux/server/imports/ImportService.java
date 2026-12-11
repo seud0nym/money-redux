@@ -129,6 +129,23 @@ public final class ImportService implements AutoCloseable {
    */
   public ImportStatus start(
       InputStream money, long savedAtMs, String password, MnyImport.Confirmed confirmed) {
+    return start(money, savedAtMs, password, confirmed, null);
+  }
+
+  /**
+   * Copies the file and starts the run.
+   *
+   * @param newBook the book the import makes, for a book with no {@code book} row yet; null for one
+   *     that has it (see {@link MnyImport.NewBook})
+   * @return the status, RUNNING
+   * @throws ApiException 409 {@code CONFLICT} when a run is in progress
+   */
+  public ImportStatus start(
+      InputStream money,
+      long savedAtMs,
+      String password,
+      MnyImport.Confirmed confirmed,
+      MnyImport.NewBook newBook) {
     synchronized (this) {
       if (ImportStatus.RUNNING.equals(status.state())) {
         throw new ApiException(409, ErrorCode.CONFLICT, Map.of());
@@ -157,7 +174,7 @@ public final class ImportService implements AutoCloseable {
     // Told before the worker starts, so the first message is always ahead of the later ones.
     notifyListeners(first);
     try {
-      worker.execute(() -> run(runDir, file, password, confirmed));
+      worker.execute(() -> run(runDir, file, password, confirmed, newBook));
     } catch (RuntimeException e) {
       deleteQuietly(runDir);
       publish(ImportStatus.failed("INTERNAL_ERROR", null));
@@ -166,12 +183,17 @@ public final class ImportService implements AutoCloseable {
     return first;
   }
 
-  private void run(Path work, Path file, String password, MnyImport.Confirmed confirmed) {
+  private void run(
+      Path work,
+      Path file,
+      String password,
+      MnyImport.Confirmed confirmed,
+      MnyImport.NewBook newBook) {
     ImportStatus outcome = ImportStatus.failed("INTERNAL_ERROR", null);
     try {
       Path staging = extractor.extract(file, password, work);
       publish(ImportStatus.running(ImportStatus.IMPORTING));
-      ImportResult r = MnyImport.run(book, staging, confirmed, log);
+      ImportResult r = MnyImport.run(book, staging, confirmed, newBook, log);
       outcome = ImportStatus.done(r);
     } catch (ExtractFailed e) {
       log.event(Code.IMPORT_EXTRACT_FAILED).with(Field.EXTRACT_KIND, e.kind()).emit();

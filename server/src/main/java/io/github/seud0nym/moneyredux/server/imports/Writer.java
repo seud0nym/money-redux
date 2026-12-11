@@ -126,7 +126,7 @@ final class Writer {
                 .where(CURRENCY.CODE.eq(base))
                 .fetchOne(CURRENCY.MINOR_UNITS)
             instanceof Long units
-        && units != 2) {
+        && units != MnyImport.BASE_MINOR_UNITS) {
       throw new ImportException(Reason.BASE_CURRENCY_NOT_CENTS);
     }
     long startedAt = System.currentTimeMillis();

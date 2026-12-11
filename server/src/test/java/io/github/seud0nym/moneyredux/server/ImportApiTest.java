@@ -398,6 +398,9 @@ class ImportApiTest {
     assertTrue(st.get("step").isNull());
     assertTrue(st.get("reason").isNull());
     assertTrue(st.get("result").isNull());
+    assertFalse(body.get("newBook").asBoolean());
+    assertEquals(0, body.get("baseCurrencies").size());
+    assertTrue(body.get("defaultBaseCurrency").isNull());
   }
 
   // ---- happy path ------------------------------------------------------------------------------
@@ -535,13 +538,47 @@ class ImportApiTest {
   }
 
   @Test
-  void importFailureGivesFailedWithTheImportReasonAndLeavesTheBookUnchanged() throws Exception {
+  void postingIntoABookWithNoBookRowIsRefusedForTheBaseCurrencyBeforeAnythingRuns()
+      throws Exception {
     book.dsl().deleteFrom(BOOK).execute();
-    assertEquals(202, postUpload().statusCode());
-    assertFailedWith(awaitFinished(), "NO_BOOK");
+    HttpResponse<String> r = postUpload();
+    assertEquals(400, r.statusCode(), r.body());
+    JsonNode e = json.readTree(r.body());
+    assertEquals("BAD_REQUEST", e.get("code").asText());
+    assertEquals("baseCurrency", e.get("params").get("field").asText());
+    assertEquals(0, extractor.passwords.size(), "nothing ran");
     assertEquals(0, accountCount());
     assertEquals(0, book.dsl().fetchCount(BOOK));
     assertTempRootEmpty();
+    assertNoCanaryInLog();
+  }
+
+  @Test
+  void postingABaseCurrencyOrBookNameIntoAnExistingBookIsConflictBookExistsAndNothingRuns()
+      throws Exception {
+    String[][] extras = {
+      {"baseCurrency", "AUD"}, {"bookName", "CANARY_NAME"}, {"baseCurrency", ""}, {"bookName", ""}
+    };
+    for (String[] extra : extras) {
+      byte[] base =
+          multipart(UPLOAD_CONTENT.getBytes(StandardCharsets.UTF_8), UPLOAD_NAME, PASSWORD, null);
+      String part =
+          "--"
+              + BOUNDARY
+              + "\r\nContent-Disposition: form-data; name=\""
+              + extra[0]
+              + "\"\r\n\r\n"
+              + extra[1]
+              + "\r\n";
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      out.write(part.getBytes(StandardCharsets.UTF_8));
+      out.write(base);
+      HttpResponse<String> r = postImport(out.toByteArray(), true);
+      assertEquals(409, r.statusCode(), extra[0] + " " + r.body());
+      assertEquals("BOOK_EXISTS", json.readTree(r.body()).get("code").asText());
+    }
+    assertEquals(0, extractor.passwords.size(), "nothing ran");
+    assertEquals(0, accountCount());
     assertNoCanaryInLog();
   }
 

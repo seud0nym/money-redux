@@ -1,5 +1,8 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
+
+import io.github.seud0nym.moneyredux.server.book.Seed;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.imports.ImportStatus;
 import io.github.seud0nym.moneyredux.server.imports.MarkerAccount;
@@ -14,7 +17,11 @@ import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Currency;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import org.jooq.DSLContext;
 
 /**
  * {@code GET /api/import}: the marker account to add in Money, and where the import stands. {@code
@@ -43,8 +50,28 @@ final class ImportHandler {
 
   private ImportHandler() {}
 
-  /** What {@code GET /api/import} returns. */
-  public record ImportInfo(MarkerAccount marker, ImportStatus status) {}
+  static final String BASE_CURRENCY_PART = "baseCurrency";
+  static final String BOOK_NAME_PART = "bookName";
+
+  /** The longest book name taken, in characters (code points). */
+  static final int MAX_BOOK_NAME = 100;
+
+  /**
+   * What {@code GET /api/import} returns.
+   *
+   * @param newBook the book has no {@code book} row yet: the first import makes it, and needs its
+   *     base currency and name
+   * @param baseCurrencies for a new book, the codes it may take as its base currency, by code
+   *     (current currencies with the minor units staging's amounts have); empty otherwise
+   * @param defaultBaseCurrency for a new book, the one to offer first: the currency of the user's
+   *     locale's region when it is in {@code baseCurrencies}; null otherwise
+   */
+  public record ImportInfo(
+      MarkerAccount marker,
+      ImportStatus status,
+      boolean newBook,
+      List<String> baseCurrencies,
+      String defaultBaseCurrency) {}
 
   /** What goes over the WebSocket. */
   public record ImportMessage(String type, ImportStatus status) {
@@ -66,7 +93,71 @@ final class ImportHandler {
       })
   static void info(Context ctx) {
     ImportService imports = ctx.appData(ServerApp.IMPORTS);
-    ctx.json(new ImportInfo(MarkerAccount.standard(), imports.status()));
+    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    ImportStatus status = imports.status();
+    if (dsl.fetchExists(BOOK)) {
+      ctx.json(new ImportInfo(MarkerAccount.standard(), status, false, List.of(), null));
+      return;
+    }
+    List<String> choices = baseCurrencies();
+    String preferred = localeCurrency(SettingsHandler.currentLocale(dsl));
+    ctx.json(
+        new ImportInfo(
+            MarkerAccount.standard(),
+            status,
+            true,
+            choices,
+            choices.contains(preferred) ? preferred : null));
+  }
+
+  /** What a new book may take as its base currency, from the seed (its table is still empty). */
+  private static List<String> baseCurrencies() {
+    return Seed.currentCurrencyCodes(MnyImport.BASE_MINOR_UNITS);
+  }
+
+  /** The currency of a locale tag's region, or null when it has none or none is known. */
+  private static String localeCurrency(String tag) {
+    if (tag == null) {
+      return null;
+    }
+    Locale locale = Locale.forLanguageTag(tag);
+    if (locale.getCountry().isEmpty()) {
+      return null;
+    }
+    try {
+      Currency c = Currency.getInstance(locale);
+      return c == null ? null : c.getCurrencyCode();
+    } catch (IllegalArgumentException e) {
+      // A region with no ISO 3166 currency: no default.
+      return null;
+    }
+  }
+
+  /**
+   * The book the import is to make, from the {@code baseCurrency} and {@code bookName} parts, for a
+   * book with no {@code book} row; null for a book that has one, which must not be sent them.
+   *
+   * @throws ApiException 400 {@code BAD_REQUEST} naming the part that is missing or not valid for a
+   *     new book; 409 {@code BOOK_EXISTS} when either is sent for a book that exists
+   */
+  private static MnyImport.NewBook newBook(Context ctx, DSLContext dsl) {
+    String currency = ctx.formParam(BASE_CURRENCY_PART);
+    String name = ctx.formParam(BOOK_NAME_PART);
+    if (dsl.fetchExists(BOOK)) {
+      if (currency != null || name != null) {
+        throw new ApiException(409, ErrorCode.BOOK_EXISTS, Map.of());
+      }
+      return null;
+    }
+    if (currency == null || !baseCurrencies().contains(currency)) {
+      throw RequestBody.badRequest(BASE_CURRENCY_PART);
+    }
+    String stripped = name == null ? "" : name.strip();
+    if (stripped.isEmpty() || stripped.codePointCount(0, stripped.length()) > MAX_BOOK_NAME) {
+      throw RequestBody.badRequest(BOOK_NAME_PART);
+    }
+    String locale = SettingsHandler.currentLocale(dsl);
+    return new MnyImport.NewBook(stripped, currency, locale == null ? "en" : locale);
   }
 
   @OpenApi(
@@ -79,7 +170,11 @@ final class ImportHandler {
               + " saved, epoch milliseconds, as the browser's File.lastModified); optional part"
               + " password; optional part confirmOwnFile (true to confirm the file is the book's own"
               + " Money file); optional part confirmOlder (true to import a snapshot saved earlier"
-              + " than the last import's). Header X-MoneyRedux-Request is required.",
+              + " than the last import's). For a new book (GET newBook true), required parts"
+              + " baseCurrency (one of GET's baseCurrencies) and bookName (not blank, at most 100"
+              + " characters): the import makes the book with them, in its transaction; for a"
+              + " book that exists, neither may be sent (409 BOOK_EXISTS). Header"
+              + " X-MoneyRedux-Request is required.",
       tags = {"Import"},
       requestBody =
           @OpenApiRequestBody(
@@ -94,7 +189,9 @@ final class ImportHandler {
                           format = "int64"),
                       @OpenApiContentProperty(name = "password", type = "string"),
                       @OpenApiContentProperty(name = "confirmOwnFile", type = "string"),
-                      @OpenApiContentProperty(name = "confirmOlder", type = "string")
+                      @OpenApiContentProperty(name = "confirmOlder", type = "string"),
+                      @OpenApiContentProperty(name = "baseCurrency", type = "string"),
+                      @OpenApiContentProperty(name = "bookName", type = "string")
                     })
               }),
       responses = {
@@ -122,12 +219,17 @@ final class ImportHandler {
     var confirmed =
         new MnyImport.Confirmed(
             "true".equals(ctx.formParam(OWN_FILE_PART)), "true".equals(ctx.formParam(OLDER_PART)));
+    MnyImport.NewBook newBook = newBook(ctx, ctx.appData(ServerApp.DSL));
     ImportService imports = ctx.appData(ServerApp.IMPORTS);
     ImportStatus status;
     try (InputStream in = upload.content()) {
       status =
           imports.start(
-              in, savedAtMs, password == null || password.isEmpty() ? null : password, confirmed);
+              in,
+              savedAtMs,
+              password == null || password.isEmpty() ? null : password,
+              confirmed,
+              newBook);
     } catch (IOException e) {
       throw new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
     }

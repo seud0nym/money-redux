@@ -17,7 +17,8 @@ import org.jooq.DSLContext;
 
 /**
  * Test helper: a new book set up as for a Money import ({@code BookSetup.forMoneyImport}) and
- * (unless asked not to) the {@code book} row, since book creation is a later issue (#56). The log
+ * (unless asked not to) the {@code book} row, written directly rather than by the import's new-book
+ * step ({@code MnyImport.NewBook}, tested through the API in {@code ImportNewBookApiTest}). The log
  * is captured.
  */
 final class BookFixture implements AutoCloseable {

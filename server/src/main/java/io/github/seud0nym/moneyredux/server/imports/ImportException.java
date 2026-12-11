@@ -19,6 +19,13 @@ public final class ImportException extends RuntimeException implements FailureWr
     STAGING_VERSION,
     /** The book has no {@code book} row, so no base currency. */
     NO_BOOK,
+    /**
+     * A first import was to make the book, but the book has its {@code book} row already (another
+     * import made it since the request was checked).
+     */
+    BOOK_EXISTS,
+    /** The new book's name is blank or its base currency is not a known, current currency. */
+    NEW_BOOK_INVALID,
     /** A first import into a book that already has a Money import (a re-import is made instead). */
     ALREADY_IMPORTED,
     /**
