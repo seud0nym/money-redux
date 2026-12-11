@@ -146,6 +146,13 @@ class CheckReportTest {
     assertEquals(-1L, BalanceCheck.idOf("-1"));
     assertEquals(0L, BalanceCheck.idOf("-000"));
     assertEquals(999_999_999_999_999_999L, BalanceCheck.idOf("999999999999999999"));
+    // PR 236 review: every value that fits in a long is an id, including both limits.
+    assertEquals(1_000_000_000_000_000_000L, BalanceCheck.idOf("1000000000000000000"));
+    assertEquals(Long.MAX_VALUE, BalanceCheck.idOf("9223372036854775807"));
+    assertEquals(Long.MIN_VALUE, BalanceCheck.idOf("-9223372036854775808"));
+    assertEquals(Long.MAX_VALUE, BalanceCheck.idOf("0009223372036854775807"));
+    assertNull(BalanceCheck.idOf("9223372036854775808"));
+    assertNull(BalanceCheck.idOf("-9223372036854775809"));
     assertNull(BalanceCheck.idOf("12345678901234567890"));
     assertNull(BalanceCheck.idOf("CANARY_7"));
     assertNull(BalanceCheck.idOf(""));

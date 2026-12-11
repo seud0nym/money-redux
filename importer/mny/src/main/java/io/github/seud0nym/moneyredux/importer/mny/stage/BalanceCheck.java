@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.importer.mny.stage;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -294,8 +295,8 @@ final class BalanceCheck {
     if (!key.matches("-?\\d+")) {
       return null;
     }
-    // At most 18 significant digits always fit in a long.
-    return key.replaceFirst("^-?0*", "").length() > 18 ? null : Long.parseLong(key);
+    BigInteger v = new BigInteger(key);
+    return v.bitLength() < Long.SIZE ? v.longValue() : null;
   }
 
   /** The cents in a decimal amount (a leading {@code $} and commas ignored), or null. */

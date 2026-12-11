@@ -1890,12 +1890,14 @@ public final class Stager {
         long id = rs.getLong(1);
         long cents = rs.getLong(2);
         HoldingValues.Account h = rs.getBoolean(3) ? holdings.get(id) : null;
-        if (h != null && h.unpriced() > 0) {
-          // A holding without a price: the account's balance is unknown, not the priced part.
-          unpricedAccounts.put(id, (long) h.unpriced());
+        Long balance = h == null ? Long.valueOf(cents) : h.withCash(cents);
+        if (balance == null) {
+          // A holding without a usable value: the account's balance is unknown, not the priced
+          // part.
+          unpricedAccounts.put(id, (long) Math.max(1, h.unpriced()));
           continue;
         }
-        staged.put(id, h == null ? cents : Math.addExact(cents, h.cents()));
+        staged.put(id, balance);
       }
     }
     Map<Long, String> names = new HashMap<>();
@@ -2091,13 +2093,14 @@ public final class Stager {
         long c = rs.getLong(2);
         cash.put(id, c);
         HoldingValues.Account h = holdings.get(id);
-        if (h != null && h.unpriced() > 0) {
+        Long value = h == null ? Long.valueOf(c) : h.withCash(c);
+        if (value == null) {
           log.event(Code.STAGE_VALUE_UNPRICED)
               .with(Field.ID, id)
-              .with(Field.COUNT, h.unpriced())
+              .with(Field.COUNT, Math.max(1, h.unpriced()))
               .emit();
         } else {
-          staged.put(id, h == null ? c : Math.addExact(c, h.cents()));
+          staged.put(id, value);
         }
       }
     }

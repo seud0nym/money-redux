@@ -148,7 +148,9 @@ Checks:
   (`stage.value_summary compared=0 ... result=FAIL`), for instance an export without `Total <account>` rows. So does a
   line naming an account with a holding that has no price (`stage.value_unpriced`): that account was not checked.
   Holdings are valued exactly in Java (quantity times latest price, rounded half away from zero to the cent), not
-  from `v_account_value`, whose product is floating point and can be a cent out.
+  from `v_account_value`, whose product is floating point and can be a cent out. A holding, or an account total,
+  too large for 64-bit cents counts as a holding without a usable value, like one with no price: the account is
+  logged and not compared, the check fails, and staging still completes.
 - `stage.qty_rule`: tries every add/remove/no-effect assignment of the activity codes, with prices from the price list
   alone or the price list plus transaction prices, and logs the default rule's match count followed by the best rules
   found. Codes, account ids and counts only.
@@ -242,8 +244,8 @@ quoting works, as a spreadsheet writes it: `"Savings, joint","1,234.56"`. The ne
 summary. The exact differences appear in the private report only. An investment account is compared as Money's
 Account Balances report shows it: its own cash plus its holdings at the latest price. Its linked cash account (the
 "(Cash)" account) is listed and compared as an account of its own. An investment account with a holding that has no
-price has no known balance: it is left out, logged as `stage.balance_unpriced` (id, holdings without a price), and
-the check fails. The Portfolio Value report's total for the account
+price (or a value too large for 64-bit cents) has no known balance: it is left out, logged as
+`stage.balance_unpriced` (id, holdings without a usable value), and the check fails. The Portfolio Value report's total for the account
 includes that linked cash; the value check (`stage.value`) compares that.
 
 For each account that differs, `stage.balance_component` lists groups of that account's Money rows:
