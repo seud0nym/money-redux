@@ -268,6 +268,36 @@ class StandaloneTest {
   }
 
   @Test
+  void aFirstLaunchThatCannotPrepareItsProfileStopsBeforeTheBookOpensOrTheLockFileIsPublished()
+      throws Exception {
+    List<String> urls = new CopyOnWriteArrayList<>();
+    Standalone.WindowOpener opener =
+        new Standalone.WindowOpener() {
+          @Override
+          public AppWindow.Browser open(String url) {
+            urls.add(url);
+            throw new AssertionError("open must not be called");
+          }
+
+          @Override
+          public void prepare() throws java.io.IOException {
+            throw new AppWindow.ProfileResetException();
+          }
+        };
+    StandaloneException e =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            StandaloneException.class,
+            () -> Standalone.launch(config(), log(), opener, TIMING, c -> {}, null));
+    assertEquals(StandaloneException.Reason.PROFILE_RESET_FAILED, e.reason());
+    assertTrue(urls.isEmpty(), "no window was opened");
+    assertTrue(lockFileAbsentOrEmpty(), "nothing published, and the lock is let go");
+    assertFalse(Files.exists(config().bookFile()), "the book was not opened");
+    String logged = buffer.toString(StandardCharsets.UTF_8);
+    assertTrue(logged.contains("PROFILE_RESET_FAILED"));
+    assertFalse(logged.contains(CANARY_DIR), "no path in the log");
+  }
+
+  @Test
   void aFirstLaunchWithNoBrowserStopsBeforeTheBookOpensOrTheLockFileIsPublished() throws Exception {
     List<String> urls = new CopyOnWriteArrayList<>();
     StandaloneException e =

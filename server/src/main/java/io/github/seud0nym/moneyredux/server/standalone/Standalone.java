@@ -49,6 +49,12 @@ public final class Standalone {
     default boolean canOpen() {
       return true;
     }
+
+    /**
+     * Gets the window's browser profile ready. Called once, while the instance lock is held and
+     * before the lock file is published, so no second launch can reach the profile meanwhile.
+     */
+    default void prepare() throws IOException {}
   }
 
   /**
@@ -227,6 +233,16 @@ public final class Standalone {
       started.shutdown();
       throw fail(log, StandaloneException.Reason.NO_BROWSER, null);
     }
+    // Also before the lock file is published, so a second launch never resets the profile at the
+    // same time, and before the book opens, so a failure has nothing to close.
+    // Whether or not this launch opens a window: with open-window=false a second launch opens the
+    // first one, and it must find the profile ready.
+    try {
+      opener.prepare();
+    } catch (IOException | RuntimeException e) {
+      started.shutdown();
+      throw fail(log, StandaloneException.Reason.PROFILE_RESET_FAILED, e);
+    }
     // The lock is held, so only this instance opens the book. Opened before the window timers
     // start: a slow open or migration must not count against the first-window allowance, or the
     // idle shutdown could release the lock while it is still running. It closes (checkpoints) on
@@ -280,7 +296,13 @@ public final class Standalone {
     if (!config.openWindow()) {
       return started;
     }
-    openWindow(log, opener, launchUrl(config.host(), port, guard.newLaunchCode()), false);
+    try {
+      openWindow(log, opener, launchUrl(config.host(), port, guard.newLaunchCode()), false);
+    } catch (StandaloneException e) {
+      // Already logged by fail(); release the server, book and lock in order before it escapes.
+      started.shutdown();
+      throw e;
+    }
     return started;
   }
 
@@ -293,6 +315,9 @@ public final class Standalone {
       AppWindow.Browser browser = opener.open(url);
       log.event(Code.WINDOW_OPENED).with(Field.BROWSER, browser).emit();
     } catch (IOException | RuntimeException e) {
+      if (e instanceof AppWindow.ProfileResetException) {
+        throw fail(log, StandaloneException.Reason.PROFILE_RESET_FAILED, e);
+      }
       if (required) {
         if (e instanceof AppWindow.NoBrowserException) {
           return false;
