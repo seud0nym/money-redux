@@ -172,16 +172,18 @@ CI cannot start a real browser. Before a release, with the runnable jar (`java -
    none. Also check on a machine that ran an earlier build: the old profile is replaced on the first launch.
 
 6. On Windows (issue #250), in the app window, import a password-protected Money file with its password typed in the
-   import page: no save-password prompt appears, and `edge://settings/passwords` in the app window's profile shows
-   the password manager off. Do not write the password, file name or path down.
+   import page. Record two results separately: no save-password prompt appears (this decides the check), and
+   `edge://settings/passwords` in the app window's profile shows the password manager off (whether Edge honoured the
+   seeded preferences; if not, the input attribute alone must have stopped the prompt). Do not write the password,
+   file name or path down.
 
 Record only pass or fail and the OS in the table below. Do not paste `icacls` output or paths there, in an issue or in
 chat: they show account names.
 
-| Date | OS and browser | Launch, then launch again | Close both | Lock file empty | ACL | No extensions or sync | No save-password prompt |
-|---|---|---|---|---|---|---|---|
-| not yet run | Windows 11, Edge | | | | | | |
-| not yet run | macOS, Chrome | | | | | | |
+| Date | OS and browser | Launch, then launch again | Close both | Lock file empty | ACL | No extensions or sync | No save-password prompt | Password manager off |
+|---|---|---|---|---|---|---|---|---|
+| not yet run | Windows 11, Edge | | | | | | | |
+| not yet run | macOS, Chrome | | | | | | | |
 
 The ACL checks also run in CI on `windows-latest` (`LaunchPageTest`, `InstanceLockTest`, `OwnerOnlyTest`); the owner
 there is whatever the runner's account owns files as.
