@@ -1877,26 +1877,25 @@ public final class Stager {
       throws Exception {
     Map<Long, Long> staged = new LinkedHashMap<>();
     Map<Long, Long> unpricedAccounts = new TreeMap<>();
+    Map<Long, HoldingValues.Account> holdings = HoldingValues.read(conn);
     try (Statement st = conn.createStatement();
         // Money's balance of an investment account is its own cash plus its holdings at the
         // latest price; its linked cash account is listed as an account of its own (issue 234).
         ResultSet rs =
             st.executeQuery(
-                "SELECT b.account_id, b.balance_cents,"
-                    + " CASE WHEN a.kind = 'investment' THEN COALESCE(v.holdings_cents, 0) ELSE 0 END,"
-                    + " CASE WHEN a.kind = 'investment' THEN COALESCE(v.unpriced, 0) ELSE 0 END"
+                "SELECT b.account_id, b.balance_cents, a.kind = 'investment'"
                     + " FROM v_account_balance b JOIN account a ON a.id = b.account_id"
-                    + " LEFT JOIN v_account_value v ON v.account_id = b.account_id"
                     + " ORDER BY b.account_id")) {
       while (rs.next()) {
         long id = rs.getLong(1);
-        long unpriced = rs.getLong(4);
-        if (unpriced > 0) {
+        long cents = rs.getLong(2);
+        HoldingValues.Account h = rs.getBoolean(3) ? holdings.get(id) : null;
+        if (h != null && h.unpriced() > 0) {
           // A holding without a price: the account's balance is unknown, not the priced part.
-          unpricedAccounts.put(id, unpriced);
+          unpricedAccounts.put(id, (long) h.unpriced());
           continue;
         }
-        staged.put(id, Math.addExact(rs.getLong(2), rs.getLong(3)));
+        staged.put(id, h == null ? cents : Math.addExact(cents, h.cents()));
       }
     }
     Map<Long, String> names = new HashMap<>();
@@ -2024,10 +2023,7 @@ public final class Stager {
         .with(Field.INPUT_UNMATCHED, o.unmatchedLines())
         .with(
             Field.RESULT,
-            o.mismatches() == 0
-                    && o.badLines().isEmpty()
-                    && o.unmatchedLines() == 0
-                    && unpricedAccounts.isEmpty()
+            o.mismatches() == 0 && o.inputClean() && unpricedAccounts.isEmpty()
                 ? Result.PASS
                 : Result.FAIL)
         .emit();
@@ -2083,22 +2079,25 @@ public final class Stager {
     // Values.
     Map<Long, Long> staged = new LinkedHashMap<>();
     Map<Long, Long> cash = new HashMap<>();
+    // Holdings are valued exactly in Java, not by the view's floating-point value_cents.
+    Map<Long, HoldingValues.Account> holdings = HoldingValues.read(conn);
     try (Statement st = conn.createStatement();
         ResultSet rs =
             st.executeQuery(
-                "SELECT account_id, cash_cents + COALESCE(related_cash_cents, 0), value_cents, COALESCE(unpriced, 0)"
+                "SELECT account_id, cash_cents + COALESCE(related_cash_cents, 0)"
                     + " FROM v_account_value ORDER BY account_id")) {
       while (rs.next()) {
         long id = rs.getLong(1);
-        cash.put(id, rs.getLong(2));
-        long v = rs.getLong(3);
-        if (rs.wasNull()) {
+        long c = rs.getLong(2);
+        cash.put(id, c);
+        HoldingValues.Account h = holdings.get(id);
+        if (h != null && h.unpriced() > 0) {
           log.event(Code.STAGE_VALUE_UNPRICED)
               .with(Field.ID, id)
-              .with(Field.COUNT, rs.getLong(4))
+              .with(Field.COUNT, h.unpriced())
               .emit();
         } else {
-          staged.put(id, v);
+          staged.put(id, h == null ? c : Math.addExact(c, h.cents()));
         }
       }
     }
@@ -2145,7 +2144,8 @@ public final class Stager {
               .with(Field.DIFF_DIGITS, BalanceCheck.digits(diff));
       ev.emit();
     }
-    // A file that yields no account at all has not been checked: never report that as a pass.
+    // A file that yields no account at all has not been checked, and a line naming an account that
+    // could not be compared (an unpriced holding) is unchecked: never report either as a pass.
     log.event(Code.STAGE_VALUE_SUMMARY)
         .with(Field.COMPARED, o.compared())
         .with(Field.MISMATCHES, o.mismatches())
@@ -2153,12 +2153,7 @@ public final class Stager {
         .with(Field.INPUT_UNMATCHED, o.unmatchedLines())
         .with(
             Field.RESULT,
-            o.compared() > 0
-                    && o.mismatches() == 0
-                    && o.badLines().isEmpty()
-                    && o.unmatchedLines() == 0
-                ? Result.PASS
-                : Result.FAIL)
+            o.compared() > 0 && o.mismatches() == 0 && o.inputClean() ? Result.PASS : Result.FAIL)
         .emit();
 
     // Structure of each account whose value differs.

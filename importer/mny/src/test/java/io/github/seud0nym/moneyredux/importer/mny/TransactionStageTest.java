@@ -566,6 +566,30 @@ class TransactionStageTest {
     assertTrue(c.contains("input_unmatched=0 result=FAIL"), c);
   }
 
+  /**
+   * PR 236 review: an input line naming an account whose value is unknown (an unpriced holding) was
+   * dropped and the value check could still pass. It is unchecked, so the check fails.
+   */
+  @Test
+  void valuesLineNamingAnAccountWithAnUnpricedHoldingFailsTheCheck() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("values-unpriced"));
+    Path priv = CanaryTest.ownerOnlyDir(o.resolve("private"));
+    Files.writeString(
+        priv.resolve("money-values.csv"),
+        "1," + BigDecimal.valueOf(expectedBalances().get(1L), 2) + "\n6,98765.43\n");
+    // Account 6 holds security 7: take away every price.
+    TestRun.Result r =
+        stageAltered(o, new String[] {"DELETE FROM SP", "UPDATE TRN_INV SET dPrice = 0"});
+    String c = r.console();
+    assertTrue(c.contains("event=stage.value_unpriced id=6 count=1"), c);
+    assertFalse(c.contains("event=stage.value id=6 "), c);
+    assertTrue(c.contains("event=stage.value id=1 kind=BANK match=true"), c);
+    String summary =
+        c.lines().filter(l -> l.contains("event=stage.value_summary")).findFirst().orElseThrow();
+    assertTrue(summary.contains("compared=1 mismatches=0"), summary);
+    assertTrue(summary.contains("input_unmatched=0 result=FAIL"), summary);
+  }
+
   /** Issue 234: a Portfolio Value export without per-account totals compares nothing: a failure. */
   @Test
   void valuesExportWithoutAccountTotalsFails() throws Exception {

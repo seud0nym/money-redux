@@ -54,7 +54,14 @@ final class BalanceCheck {
       List<Integer> badLines,
       int unmatchedLines,
       List<Integer> unmatchedLineNumbers,
-      List<Integer> ambiguousLineNumbers) {
+      List<Integer> ambiguousLineNumbers,
+      List<Integer> uncomparedLineNumbers) {
+
+    /** Every line was usable and every account named was compared. */
+    boolean inputClean() {
+      return badLines.isEmpty() && unmatchedLines == 0 && uncomparedLineNumbers.isEmpty();
+    }
+
     int compared() {
       return (int) byAccount.values().stream().filter(l -> l.moneyCents() != null).count();
     }
@@ -131,7 +138,7 @@ final class BalanceCheck {
     Path file = privateDir.resolve(fileName);
     if (!Files.isRegularFile(file)) {
       staged.forEach((id, cents) -> out.put(id, new Line(id, null, cents)));
-      return new Outcome(false, out, List.of(), 0, List.of(), List.of());
+      return new Outcome(false, out, List.of(), 0, List.of(), List.of(), List.of());
     }
     NameIndex exportNames = NameIndex.of(names);
     NameIndex stagedNameIndex = NameIndex.of(stagedNames);
@@ -139,6 +146,7 @@ final class BalanceCheck {
     List<Integer> bad = new ArrayList<>();
     List<Integer> unmatchedNos = new ArrayList<>();
     List<Integer> ambiguousNos = new ArrayList<>();
+    List<Integer> uncomparedNos = new ArrayList<>();
     List<String> lines = CheckInput.readLines(file, which, log);
     List<List<String>> rows = new ArrayList<>(lines.size());
     for (String l : lines) {
@@ -222,13 +230,22 @@ final class BalanceCheck {
         ambiguousNos.add(i + 1);
       } else if (id == null) {
         unmatchedNos.add(i + 1);
+      } else if (!staged.containsKey(id)) {
+        // A known account the caller could not compare (an unpriced investment account).
+        uncomparedNos.add(i + 1);
       } else {
         money.put(id, cents);
       }
     }
     staged.forEach((id, c) -> out.put(id, new Line(id, money.get(id), c)));
     return new Outcome(
-        true, out, bad, unmatchedNos.size() + ambiguousNos.size(), unmatchedNos, ambiguousNos);
+        true,
+        out,
+        bad,
+        unmatchedNos.size() + ambiguousNos.size(),
+        unmatchedNos,
+        ambiguousNos,
+        uncomparedNos);
   }
 
   /** Where the amounts are in one of Money's report exports. */
