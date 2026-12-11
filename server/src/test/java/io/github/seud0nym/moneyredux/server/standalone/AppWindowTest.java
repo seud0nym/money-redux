@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class AppWindowTest {
@@ -280,6 +282,28 @@ class AppWindowTest {
   }
 
   @Test
+  void prepareResetsTheChosenBrowsersProfileWithoutStartingIt(@TempDir Path temp)
+      throws IOException {
+    Path profiles = temp.resolve("browser");
+    Files.createDirectories(profiles.resolve("chrome"));
+    Files.writeString(profiles.resolve("chrome/old.txt"), "CANARY_OLD");
+    AppWindow window = new AppWindow(profiles);
+    window.prepare("Linux", Map.of("PATH", "/usr/bin"), HOME, exists("/usr/bin/chromium"));
+    assertFalse(Files.exists(profiles.resolve("chrome/old.txt")));
+    assertTrue(Files.isRegularFile(profiles.resolve("chrome").resolve(AppWindow.SETTINGS_MARKER)));
+  }
+
+  @Test
+  void prepareWithNoBrowserLeavesProfilesAlone(@TempDir Path temp) throws IOException {
+    Path profiles = temp.resolve("browser");
+    Files.createDirectories(profiles.resolve("chrome"));
+    Files.writeString(profiles.resolve("chrome/old.txt"), "CANARY_OLD");
+    new AppWindow(profiles).prepare("Linux", Map.of("PATH", "/usr/bin"), HOME, p -> false);
+    assertTrue(Files.exists(profiles.resolve("chrome/old.txt")));
+  }
+
+  @Test
+  @DisabledOnOs(OS.WINDOWS) // runs a shell script as the fake browser, and PATH is Unix syntax
   void openResetsTheChosenBrowsersProfileBeforeStartingIt(@TempDir Path temp) throws IOException {
     Path profiles = temp.resolve("browser");
     Files.createDirectories(profiles.resolve("chrome"));

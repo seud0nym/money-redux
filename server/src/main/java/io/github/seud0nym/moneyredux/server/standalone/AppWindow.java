@@ -187,6 +187,30 @@ public final class AppWindow implements Standalone.WindowOpener {
         p -> Files.isRegularFile(p) && Files.isExecutable(p));
   }
 
+  /** Replaces a stale profile of the browser {@link #open} would use, by the same search. */
+  @Override
+  public void prepare() throws IOException {
+    prepare(
+        System.getProperty("os.name"),
+        System.getenv(),
+        Path.of(System.getProperty("user.home")),
+        p -> Files.isRegularFile(p) && Files.isExecutable(p));
+  }
+
+  /** {@link #prepare()} with the browser search of {@link #command}. */
+  void prepare(String osName, Map<String, String> env, Path home, Predicate<Path> isExecutable)
+      throws IOException {
+    OwnerOnly.directory(profilesDir);
+    Optional<Command> found = command(osName, env, home, isExecutable, "about:blank", profilesDir);
+    if (found.isPresent()) {
+      try {
+        resetStaleProfile(profileOf(found.get()));
+      } catch (IOException e) {
+        throw new ProfileResetException();
+      }
+    }
+  }
+
   /** {@link #canOpen()} with the browser search of {@link #command}. */
   boolean canOpen(String osName, Map<String, String> env, Path home, Predicate<Path> isExecutable) {
     return command(osName, env, home, isExecutable, "about:blank", profilesDir).isPresent();
