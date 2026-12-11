@@ -133,6 +133,17 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   neither browser installed the launch stops with `standalone.failed` (`NO_BROWSER`) and exit code 3. It checks right
   after taking the lock, before the book opens or the lock file is published, so no second launch is ever sent to an
   instance about to stop; a second launch checks before asking for a launch code. Other launch failures exit with 1.
+- **Window switches.** Every window starts with `--no-first-run`, `--no-default-browser-check`, `--disable-extensions`
+  and `--disable-sync`. Without them the Edge profile signed in to the user's Microsoft account, synced their Edge
+  extensions, and each extension opened its welcome page in a second, ordinary browser window (issue #245), which
+  breaks the rule that the window loads only this app. No switch for turning off Edge's automatic sign-in is added:
+  none is documented, so none is claimed; with sync off, a signed-in profile has nothing to install. Not verified on
+  a real Windows PC (see the manual check).
+- **Profile reset.** `<data folder>/browser/<edge|chrome>/money-redux-launch-settings` holds the launch-settings
+  version. A profile without the current version (made by an earlier launch, so it may hold synced extensions) is
+  deleted and made again owner-only, with the marker, before the window opens, once. Deletion never follows a symbolic
+  link, and only runs under the instance lock, so no window is using the profile. If it cannot be replaced the launch
+  stops with `standalone.failed` (`PROFILE_RESET_FAILED`, exit code 1); no path or message is logged.
 
 - **No window (development).** With `--open-window=false` (or `MONEYREDUX_OPEN_WINDOW=false`) a launch that starts the
   server opens no browser and makes no launch code, so no launch URL exists to print or log. Open a window with a
@@ -149,13 +160,17 @@ CI cannot start a real browser. Before a release, with the runnable jar (`java -
 4. On Windows, check the owner-only ACL on the lock file, the `browser/` folder and a launch page (`icacls <path>`
    lists one entry, the owner; under UAC the owner can be the Administrators group, which is accepted).
 
+5. On Windows, with a Microsoft account signed in to Windows and extensions installed in Edge (issue #245): the app
+   window opens alone, no extension welcome pages appear, and `edge://extensions` in the app window's profile lists
+   none. Also check on a machine that ran an earlier build: the old profile is replaced on the first launch.
+
 Record only pass or fail and the OS in the table below. Do not paste `icacls` output or paths there, in an issue or in
 chat: they show account names.
 
-| Date | OS and browser | Launch, then launch again | Close both | Lock file empty | ACL |
-|---|---|---|---|---|---|
-| not yet run | Windows 11, Edge | | | | |
-| not yet run | macOS, Chrome | | | | |
+| Date | OS and browser | Launch, then launch again | Close both | Lock file empty | ACL | No extensions or sync |
+|---|---|---|---|---|---|---|
+| not yet run | Windows 11, Edge | | | | | |
+| not yet run | macOS, Chrome | | | | | |
 
 The ACL checks also run in CI on `windows-latest` (`LaunchPageTest`, `InstanceLockTest`, `OwnerOnlyTest`); the owner
 there is whatever the runner's account owns files as.

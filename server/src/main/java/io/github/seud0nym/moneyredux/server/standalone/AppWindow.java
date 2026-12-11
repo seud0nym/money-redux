@@ -5,9 +5,13 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -38,6 +42,17 @@ public final class AppWindow implements Standalone.WindowOpener {
     private static final long serialVersionUID = 1L;
 
     public NoBrowserException() {
+      super((String) null);
+    }
+  }
+
+  /** The window's browser profile could not be replaced. Carries no message and no path. */
+  public static final class ProfileResetException extends IOException {
+
+    private static final long serialVersionUID = 1L;
+
+    /** The cause is dropped: its message is normally the profile path. */
+    public ProfileResetException() {
       super((String) null);
     }
   }
@@ -126,7 +141,11 @@ public final class AppWindow implements Standalone.WindowOpener {
             "--app=" + url,
             "--user-data-dir=" + profile,
             "--no-first-run",
-            "--no-default-browser-check"));
+            "--no-default-browser-check",
+            // The window loads only this app: no extensions (their welcome pages open ordinary
+            // browser windows) and no sign-in sync (it would install the user's extensions).
+            "--disable-extensions",
+            "--disable-sync"));
   }
 
   private static List<Path> onPath(Map<String, String> env, String separator, List<String> names) {
@@ -209,6 +228,16 @@ public final class AppWindow implements Standalone.WindowOpener {
       throw new NoBrowserException();
     }
     Command command = found.get();
+    try {
+      resetStaleProfile(profileOf(command));
+    } catch (IOException e) {
+      try {
+        Files.deleteIfExists(page);
+      } catch (IOException ignored) {
+        // Left for the next open to remove; the profile failure is what to report.
+      }
+      throw new ProfileResetException();
+    }
     new ProcessBuilder(command.args())
         .redirectInput(ProcessBuilder.Redirect.from(nullFile()))
         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
@@ -227,6 +256,63 @@ public final class AppWindow implements Standalone.WindowOpener {
               }
             });
     return command.browser();
+  }
+
+  /** The launch settings a profile was made with; bump it when the switches change. */
+  static final String SETTINGS_VERSION = "1";
+
+  static final String SETTINGS_MARKER = "money-redux-launch-settings";
+
+  private static Path profileOf(Command command) {
+    String prefix = "--user-data-dir=";
+    for (String arg : command.args()) {
+      if (arg.startsWith(prefix)) {
+        return Path.of(arg.substring(prefix.length()));
+      }
+    }
+    throw new IllegalStateException();
+  }
+
+  /**
+   * Makes sure {@code profile} was made with the current launch settings. A profile without the
+   * current marker (made before extensions and sync were turned off, so it may hold the user's
+   * synced extensions) is deleted and made again owner-only, with the marker. Called before the
+   * window starts; the instance lock means no window of this app is using the profile.
+   */
+  static void resetStaleProfile(Path profile) throws IOException {
+    Path marker = profile.resolve(SETTINGS_MARKER);
+    if (Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)
+        && SETTINGS_VERSION.equals(Files.readString(marker, StandardCharsets.UTF_8).strip())) {
+      return;
+    }
+    if (Files.exists(profile, LinkOption.NOFOLLOW_LINKS)) {
+      deleteTree(profile);
+    }
+    OwnerOnly.directory(profile);
+    Files.writeString(marker, SETTINGS_VERSION + "\n", StandardCharsets.UTF_8);
+  }
+
+  /** Deletes {@code root} and what is under it, never following a symbolic link. */
+  private static void deleteTree(Path root) throws IOException {
+    Files.walkFileTree(
+        root,
+        new SimpleFileVisitor<>() {
+          @Override
+          public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
+              throws IOException {
+            Files.delete(file);
+            return FileVisitResult.CONTINUE;
+          }
+
+          @Override
+          public FileVisitResult postVisitDirectory(Path dir, IOException e) throws IOException {
+            if (e != null) {
+              throw e;
+            }
+            Files.delete(dir);
+            return FileVisitResult.CONTINUE;
+          }
+        });
   }
 
   static final String LAUNCH_PAGE_PREFIX = "launch-";

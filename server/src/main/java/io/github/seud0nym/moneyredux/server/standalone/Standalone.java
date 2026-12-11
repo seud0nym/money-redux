@@ -293,6 +293,9 @@ public final class Standalone {
       AppWindow.Browser browser = opener.open(url);
       log.event(Code.WINDOW_OPENED).with(Field.BROWSER, browser).emit();
     } catch (IOException | RuntimeException e) {
+      if (e instanceof AppWindow.ProfileResetException) {
+        throw fail(log, StandaloneException.Reason.PROFILE_RESET_FAILED, e);
+      }
       if (required) {
         if (e instanceof AppWindow.NoBrowserException) {
           return false;

@@ -23,7 +23,12 @@ public final class StandaloneException extends RuntimeException implements Failu
      * Neither Edge nor Chrome or Chromium was found, so no app window can open (there is no
      * default-browser fallback). Checked before the server starts or a launch code is asked for.
      */
-    NO_BROWSER;
+    NO_BROWSER,
+    /**
+     * The app window's browser profile, made by an earlier launch with other settings, could not be
+     * replaced. The window is not opened.
+     */
+    PROFILE_RESET_FAILED;
 
     /**
      * The process exit code: 3 for {@link #NO_BROWSER}, so a launcher can tell it apart, else 1.

@@ -209,4 +209,89 @@ class AppWindowTest {
   void noBrowserExceptionCarriesNoMessage() {
     assertNull(new AppWindow.NoBrowserException().getMessage());
   }
+
+  @Test
+  void everyBrowserCommandTurnsExtensionsAndSyncOff() {
+    AppWindow.Command edge =
+        AppWindow.command(
+                "Windows 11",
+                Map.of("ProgramFiles", "C:\\Program Files", "PATH", "C:\\Windows"),
+                HOME,
+                exists("Microsoft/Edge/Application/msedge.exe"),
+                URL,
+                PROFILES)
+            .orElseThrow();
+    AppWindow.Command linux =
+        AppWindow.command(
+                "Linux",
+                Map.of("PATH", "/usr/bin"),
+                HOME,
+                exists("/usr/bin/chromium"),
+                URL,
+                PROFILES)
+            .orElseThrow();
+    AppWindow.Command mac =
+        AppWindow.command(
+                "Mac OS X",
+                Map.of("PATH", "/usr/bin"),
+                HOME,
+                exists("Google Chrome.app/Contents/MacOS/Google Chrome"),
+                URL,
+                PROFILES)
+            .orElseThrow();
+    for (AppWindow.Command c : List.of(edge, linux, mac)) {
+      assertTrue(c.args().contains("--disable-extensions"), c.browser() + ": extensions off");
+      assertTrue(c.args().contains("--disable-sync"), c.browser() + ": sync off");
+      assertTrue(c.args().contains("--no-first-run"));
+      assertTrue(c.args().contains("--no-default-browser-check"));
+    }
+  }
+
+  @Test
+  void aProfileWithoutTheCurrentMarkerIsReplacedAndMarked(@TempDir Path temp) throws IOException {
+    Path profile = temp.resolve("edge");
+    Files.createDirectories(profile.resolve("Default/Extensions"));
+    Files.writeString(profile.resolve("Default/Cookies"), "CANARY_OLD_PROFILE");
+    AppWindow.resetStaleProfile(profile);
+    assertFalse(Files.exists(profile.resolve("Default")), "old content removed");
+    assertTrue(Files.isRegularFile(profile.resolve(AppWindow.SETTINGS_MARKER)));
+    assertEquals(
+        AppWindow.SETTINGS_VERSION,
+        Files.readString(profile.resolve(AppWindow.SETTINGS_MARKER)).strip());
+  }
+
+  @Test
+  void aProfileWithTheCurrentMarkerIsKept(@TempDir Path temp) throws IOException {
+    Path profile = temp.resolve("chrome");
+    AppWindow.resetStaleProfile(profile);
+    Files.writeString(profile.resolve("keep.txt"), "CANARY_KEPT");
+    AppWindow.resetStaleProfile(profile);
+    assertTrue(Files.isRegularFile(profile.resolve("keep.txt")), "kept");
+  }
+
+  @Test
+  void aProfileWithAnOlderMarkerIsReplaced(@TempDir Path temp) throws IOException {
+    Path profile = temp.resolve("edge");
+    Files.createDirectories(profile);
+    Files.writeString(profile.resolve(AppWindow.SETTINGS_MARKER), "0\n");
+    Files.writeString(profile.resolve("old.txt"), "CANARY_OLD");
+    AppWindow.resetStaleProfile(profile);
+    assertFalse(Files.exists(profile.resolve("old.txt")));
+  }
+
+  @Test
+  void openResetsTheChosenBrowsersProfileBeforeStartingIt(@TempDir Path temp) throws IOException {
+    Path profiles = temp.resolve("browser");
+    Files.createDirectories(profiles.resolve("chrome"));
+    Files.writeString(profiles.resolve("chrome/old.txt"), "CANARY_OLD");
+    Path fake = temp.resolve("bin/chromium");
+    Files.createDirectories(fake.getParent());
+    Files.writeString(fake, "#!/bin/sh\nexit 0\n");
+    fake.toFile().setExecutable(true);
+    AppWindow window = new AppWindow(profiles);
+    window.open(
+        URL, "Linux", Map.of("PATH", fake.getParent().toString()), HOME, p -> p.equals(fake));
+    assertFalse(Files.exists(profiles.resolve("chrome/old.txt")));
+    assertTrue(Files.isRegularFile(profiles.resolve("chrome").resolve(AppWindow.SETTINGS_MARKER)));
+  }
 }
