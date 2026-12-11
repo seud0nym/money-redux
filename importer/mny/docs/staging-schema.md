@@ -2,7 +2,7 @@
 
 `staging.sqlite` is the extractor's output and its contract with any consumer: a loader for a budgeting app, a
 report, an export. This page explains what each table means, the units and signs it uses, and what can be null. The
-DDL in `schema/0001_staging.sql` to `schema/0009_bill_links.sql` is the authority. Where this page and the DDL disagree,
+DDL in `schema/0001_staging.sql` to `schema/0010_holding_values.sql` is the authority. Where this page and the DDL disagree,
 the DDL wins and this page is wrong.
 
 Staging is target-neutral. It drops nothing Money holds that the extractor understands. A consumer filters what it
@@ -15,7 +15,7 @@ cannot use; the extractor never filters for a target.
 - **Only published when it passes.** The extractor builds staging in a temp file and moves it into place only when
   every count reconciles with the raw archive and every integrity check passes. A failed run leaves the previous file
   untouched, so a `staging.sqlite` that exists has passed.
-- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `9`. The schema files are applied in order,
+- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `10`. The schema files are applied in order,
   and each later file only adds tables and columns. A consumer should check the version and refuse one it does not
   know.
 - **SQLite 3.37 or later.** All tables are `STRICT`. Open the file read-only, with `PRAGMA foreign_keys = ON` if you
@@ -52,7 +52,7 @@ Key and value pairs about the run. It holds no financial data and never the sour
 
 | Key | Value |
 |---|---|
-| `schema_version` | `9` |
+| `schema_version` | `10` |
 | `extractor_version` | the extractor's version |
 | `extracted_at` | when the raw archive was made, UTC ISO-8601 |
 | `source_size_bytes` | size of the Money file |
@@ -275,6 +275,8 @@ negative position is left out and counted.
 |---|---|---|
 | `account_id`, `security_id` | no | key |
 | `quantity_e6` | no | more than 0 |
+| `price_as_of` | yes | the date of the security's latest price, the one the holding is valued at (version 10). Null when the security has no price. |
+| `value_cents` | yes | `quantity_e6` times that price, in cents: exact, rounded half away from zero to the cent (version 10). The extractor works it out in Java; no view multiplies. Null when the security has no price, or when the value does not fit in 64-bit cents (then `price_as_of` is set). Either way the holding has no usable value. |
 
 ### `investment_lot`
 
@@ -418,8 +420,8 @@ and `amount_cents`.
 |---|---|
 | `v_txn_register` | each transaction with its account's running balance, in date then id order |
 | `v_account_balance` | cash balance per account |
-| `v_holding_value` | each holding at its latest price; `value_cents` is null when the security has no price |
-| `v_account_value` | the value per account as Money shows it: cash, plus holdings, plus, for an investment account, its linked cash account's balance (verified on all of the real file's investment accounts). Null when a holding has no price. |
+| `v_holding_value` | each holding with its latest price: `holding`'s `price_as_of` and `value_cents`, and that price's `price_micros`. No arithmetic (version 10; before it, the view multiplied in floating point and could be a cent out). |
+| `v_account_value` | the value per account as Money shows it: cash, plus holdings, plus, for an investment account, its linked cash account's balance (verified on all of the real file's investment accounts). It sums the stored `holding.value_cents`. Null when a holding has no usable value (no price, or too large); `unpriced` counts those holdings. Beyond 64-bit cents, SQLite stops its holdings sum with an integer overflow error and turns its final addition into a float; the extractor's own checks add up in Java. |
 
 ## Integrity checks
 
@@ -436,6 +438,7 @@ staging if any returns rows. A consumer can rerun them.
 | `v_chk_classification_slots` | a value of a known classification is used only in that classification's slot; a sub-value is in its parent's classification |
 | `v_chk_schedule_amount_method` | a schedule has `estimate_count` exactly when its `amount_method` is `average` |
 | `v_chk_txn_schedule` | a transaction with an occurrence date has a schedule |
+| `v_chk_holding_value` | a holding's `price_as_of` is its security's latest price date (null when it has none) |
 
 The run also checks that every staged table's row count reconciles with the raw archive, counting the rows left out
 by reason. It logs only counts and pass or fail, and exits 1 if verification fails.

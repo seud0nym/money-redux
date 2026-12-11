@@ -27,7 +27,7 @@ import java.util.Map;
 public final class MnyImport {
 
   /** The staging schema version this build reads. */
-  public static final int STAGING_VERSION = 9;
+  public static final int STAGING_VERSION = 10;
 
   private MnyImport() {}
 

@@ -4,23 +4,28 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Each account's holdings at the latest price, worked out exactly in Java. The staging view {@code
- * v_holding_value} multiplies the scaled quantity and price in floating point, which can be a cent
- * out (and SQLite turns an overflowing integer product into a float), so the checks do not use it.
+ * Each holding's value at the latest price, worked out exactly in Java and stored in staging's
+ * {@code holding.value_cents} (schema 0010), so that no staging view multiplies two scaled values
+ * (issue 237). The extractor's checks and staging's {@code v_account_value} both read the stored
+ * figure.
  *
  * <p>A value too large for 64-bit cents is not an error here: like a holding with no price, it
  * leaves the account without a usable value, so the checks leave that account out and fail, and
  * staging still completes.
  */
-final class HoldingValues {
+public final class HoldingValues {
 
   /**
    * Holdings value in cents (holdings with a usable value only) and the number of holdings with no
@@ -42,29 +47,69 @@ final class HoldingValues {
 
   private HoldingValues() {}
 
-  /** Per account id, from the staged {@code holding} and latest {@code security_price} rows. */
+  /**
+   * Values every staged holding at its security's latest price: sets {@code holding.price_as_of} to
+   * that price's date and {@code holding.value_cents} to {@link #cents}, both null when the
+   * security has no price, and the value null when it does not fit in 64-bit cents. Run after the
+   * holdings and every price are staged.
+   */
+  public static void store(Connection conn) throws SQLException {
+    // Read every holding first, then update: no write to holding while a cursor on it is open.
+    record Valued(long account, long security, String asOf, Long cents) {}
+    List<Valued> valued = new ArrayList<>();
+    try (Statement st = conn.createStatement();
+        ResultSet rs =
+            st.executeQuery(
+                "SELECT h.account_id, h.security_id, h.quantity_e6, p.as_of, p.price_micros"
+                    + " FROM holding h"
+                    + " LEFT JOIN security_price p ON p.security_id = h.security_id"
+                    + " AND p.as_of = (SELECT MAX(as_of) FROM security_price"
+                    + " WHERE security_id = h.security_id)"
+                    + " ORDER BY h.account_id, h.security_id")) {
+      while (rs.next()) {
+        long quantityE6 = rs.getLong(3);
+        String asOf = rs.getString(4);
+        long priceMicros = rs.getLong(5);
+        Long value = rs.wasNull() ? null : cents(quantityE6, priceMicros);
+        valued.add(new Valued(rs.getLong(1), rs.getLong(2), asOf, value));
+      }
+    }
+    try (PreparedStatement ps =
+        conn.prepareStatement(
+            "UPDATE holding SET price_as_of = ?, value_cents = ?"
+                + " WHERE account_id = ? AND security_id = ?")) {
+      for (Valued v : valued) {
+        ps.setString(1, v.asOf());
+        if (v.cents() == null) {
+          ps.setNull(2, Types.INTEGER);
+        } else {
+          ps.setLong(2, v.cents());
+        }
+        ps.setLong(3, v.account());
+        ps.setLong(4, v.security());
+        ps.addBatch();
+      }
+      ps.executeBatch();
+    }
+  }
+
+  /** Per account id, from the values {@link #store} put on the staged {@code holding} rows. */
   static Map<Long, Account> read(Connection conn) throws SQLException {
     Map<Long, BigInteger> totals = new TreeMap<>();
     Map<Long, Integer> unpriced = new HashMap<>();
     try (Statement st = conn.createStatement();
         ResultSet rs =
             st.executeQuery(
-                "SELECT h.account_id, h.quantity_e6, p.price_micros FROM holding h"
-                    + " LEFT JOIN security_price p ON p.security_id = h.security_id"
-                    + " AND p.as_of = (SELECT MAX(as_of) FROM security_price"
-                    + " WHERE security_id = h.security_id)"
-                    + " ORDER BY h.account_id, h.security_id")) {
+                "SELECT account_id, value_cents FROM holding ORDER BY account_id, security_id")) {
       while (rs.next()) {
         long account = rs.getLong(1);
-        long quantityE6 = rs.getLong(2);
-        long priceMicros = rs.getLong(3);
-        boolean priced = !rs.wasNull();
+        long value = rs.getLong(2);
+        boolean valued = !rs.wasNull();
         totals.putIfAbsent(account, BigInteger.ZERO);
-        Long value = priced ? cents(quantityE6, priceMicros) : null;
-        if (value == null) {
-          unpriced.merge(account, 1, Integer::sum);
-        } else {
+        if (valued) {
           totals.merge(account, BigInteger.valueOf(value), BigInteger::add);
+        } else {
+          unpriced.merge(account, 1, Integer::sum);
         }
       }
     }

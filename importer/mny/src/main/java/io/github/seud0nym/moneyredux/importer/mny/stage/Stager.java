@@ -64,8 +64,9 @@ public final class Stager {
           "/schema/0006_institutions.sql",
           "/schema/0007_payees_classifications.sql",
           "/schema/0008_source_identity.sql",
-          "/schema/0009_bill_links.sql");
-  static final String SCHEMA_VERSION = "9";
+          "/schema/0009_bill_links.sql",
+          "/schema/0010_holding_values.sql");
+  static final String SCHEMA_VERSION = "10";
   private static final int MAX_CHECK_IDS = 20;
 
   /** Columns the transform reads. Names are Money's (see docs/money-notes.md). */
@@ -1360,6 +1361,8 @@ public final class Stager {
       }
       ps.executeBatch();
     }
+    // Every price is staged by now: value each holding exactly, so no view multiplies (issue 237).
+    HoldingValues.store(conn);
     try (PreparedStatement ps =
         conn.prepareStatement(
             "INSERT INTO investment_lot (id, account_id, security_id,"
@@ -2088,8 +2091,8 @@ public final class Stager {
     // Values.
     Map<Long, Long> staged = new LinkedHashMap<>();
     Map<Long, Long> cash = new HashMap<>();
-    // Holdings are valued exactly in Java, not by the view's floating-point value_cents, and cash
-    // is read without the view, whose holdings sum can overflow in SQL.
+    // Holdings are the exact values HoldingValues.store put on each holding, summed in Java, and
+    // cash is read without v_account_value, whose sums can overflow in SQL.
     Map<Long, HoldingValues.Account> holdings = HoldingValues.read(conn);
     Map<Long, Long> unvaluedAccounts = new TreeMap<>();
     for (Map.Entry<Long, Long> e : HoldingValues.cash(conn).entrySet()) {
