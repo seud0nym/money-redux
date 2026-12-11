@@ -145,12 +145,13 @@ Checks:
 - `stage.value`: per account, against `private/money-values.csv`: Money's Portfolio Value by Investment Account export,
   or the simple `money-balances.csv` layout holding the value Money shows for each account (see "Check input files").
   Only accounts with holdings appear in that report. A file from which no account could be compared fails
-  (`stage.value_summary compared=0 ... result=FAIL`), for instance an export without `Total <account>` rows. So does a
-  line naming an account with a holding that has no price (`stage.value_unpriced`): that account was not checked.
-  Holdings are valued exactly in Java (quantity times latest price, rounded half away from zero to the cent), not
-  from `v_account_value`, whose product is floating point and can be a cent out. A holding, or an account total,
-  too large for 64-bit cents counts as a holding without a usable value, like one with no price: the account is
-  logged and not compared, the check fails, and staging still completes.
+  (`stage.value_summary compared=0 ... result=FAIL`), for instance an export without `Total <account>` rows. So does
+  any account with a holding that has no price (`stage.value_unpriced`), whether or not the file names it: that
+  account was not checked. Holdings and cash are worked out exactly in Java (quantity times latest price, rounded
+  half away from zero to the cent; own cash plus linked cash as `v_account_value` defines it), not read from
+  `v_account_value`, whose product is floating point and can be a cent out and whose holdings sum can overflow. A
+  holding, or an account total, too large for 64-bit cents counts as a holding without a usable value, like one with
+  no price: the account is logged and not compared, the check fails, and staging still completes.
 - `stage.qty_rule`: tries every add/remove/no-effect assignment of the activity codes, with prices from the price list
   alone or the price list plus transaction prices, and logs the default rule's match count followed by the best rules
   found. Codes, account ids and counts only.

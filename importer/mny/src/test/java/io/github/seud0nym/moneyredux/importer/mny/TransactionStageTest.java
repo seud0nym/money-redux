@@ -590,6 +590,27 @@ class TransactionStageTest {
     assertTrue(summary.contains("input_unmatched=0 result=FAIL"), summary);
   }
 
+  /**
+   * PR 236 review: an account with no usable value fails the value check even when no input line
+   * names it, as it does the balance check.
+   */
+  @Test
+  void accountWithAnUnpricedHoldingFailsTheValueCheckWhenTheInputLeavesItOut() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("values-unpriced-unnamed"));
+    Path priv = CanaryTest.ownerOnlyDir(o.resolve("private"));
+    Files.writeString(
+        priv.resolve("money-values.csv"),
+        "1," + BigDecimal.valueOf(expectedBalances().get(1L), 2) + "\n");
+    TestRun.Result r =
+        stageAltered(o, new String[] {"DELETE FROM SP", "UPDATE TRN_INV SET dPrice = 0"});
+    String c = r.console();
+    assertTrue(c.contains("event=stage.value_unpriced id=6 count=1"), c);
+    String summary =
+        c.lines().filter(l -> l.contains("event=stage.value_summary")).findFirst().orElseThrow();
+    assertTrue(summary.contains("compared=1 mismatches=0"), summary);
+    assertTrue(summary.contains("input_unmatched=0 result=FAIL"), summary);
+  }
+
   /** Issue 234: a Portfolio Value export without per-account totals compares nothing: a failure. */
   @Test
   void valuesExportWithoutAccountTotalsFails() throws Exception {

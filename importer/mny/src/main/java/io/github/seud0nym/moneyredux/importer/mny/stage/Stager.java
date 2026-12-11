@@ -2081,27 +2081,28 @@ public final class Stager {
     // Values.
     Map<Long, Long> staged = new LinkedHashMap<>();
     Map<Long, Long> cash = new HashMap<>();
-    // Holdings are valued exactly in Java, not by the view's floating-point value_cents.
+    // Holdings are valued exactly in Java, not by the view's floating-point value_cents, and cash
+    // is read without the view, whose holdings sum can overflow in SQL.
     Map<Long, HoldingValues.Account> holdings = HoldingValues.read(conn);
-    try (Statement st = conn.createStatement();
-        ResultSet rs =
-            st.executeQuery(
-                "SELECT account_id, cash_cents + COALESCE(related_cash_cents, 0)"
-                    + " FROM v_account_value ORDER BY account_id")) {
-      while (rs.next()) {
-        long id = rs.getLong(1);
-        long c = rs.getLong(2);
+    int unvalued = 0;
+    for (Map.Entry<Long, Long> e : HoldingValues.cash(conn).entrySet()) {
+      long id = e.getKey();
+      Long c = e.getValue();
+      HoldingValues.Account h = holdings.get(id);
+      Long value = c == null ? null : h == null ? c : h.withCash(c);
+      if (c != null) {
         cash.put(id, c);
-        HoldingValues.Account h = holdings.get(id);
-        Long value = h == null ? Long.valueOf(c) : h.withCash(c);
-        if (value == null) {
-          log.event(Code.STAGE_VALUE_UNPRICED)
-              .with(Field.ID, id)
-              .with(Field.COUNT, Math.max(1, h.unpriced()))
-              .emit();
-        } else {
-          staged.put(id, value);
-        }
+      }
+      if (value == null) {
+        // An account with no usable value (a holding with no price, or too large for cents) was
+        // not checked: the value check cannot pass.
+        unvalued++;
+        log.event(Code.STAGE_VALUE_UNPRICED)
+            .with(Field.ID, id)
+            .with(Field.COUNT, h == null ? 1 : Math.max(1, h.unpriced()))
+            .emit();
+      } else {
+        staged.put(id, value);
       }
     }
     // lastValueCents = staged;
@@ -2147,8 +2148,8 @@ public final class Stager {
               .with(Field.DIFF_DIGITS, BalanceCheck.digits(diff));
       ev.emit();
     }
-    // A file that yields no account at all has not been checked, and a line naming an account that
-    // could not be compared (an unpriced holding) is unchecked: never report either as a pass.
+    // A file that yields no account at all has not been checked, and an account with no usable
+    // value (named in the input or not) is unchecked: never report either as a pass.
     log.event(Code.STAGE_VALUE_SUMMARY)
         .with(Field.COMPARED, o.compared())
         .with(Field.MISMATCHES, o.mismatches())
@@ -2156,7 +2157,9 @@ public final class Stager {
         .with(Field.INPUT_UNMATCHED, o.unmatchedLines())
         .with(
             Field.RESULT,
-            o.compared() > 0 && o.mismatches() == 0 && o.inputClean() ? Result.PASS : Result.FAIL)
+            o.compared() > 0 && o.mismatches() == 0 && o.inputClean() && unvalued == 0
+                ? Result.PASS
+                : Result.FAIL)
         .emit();
 
     // Structure of each account whose value differs.

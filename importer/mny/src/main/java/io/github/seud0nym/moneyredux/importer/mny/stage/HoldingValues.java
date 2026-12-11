@@ -79,6 +79,52 @@ final class HoldingValues {
   }
 
   /**
+   * Per account id, the cash that Money's value for the account includes: its own balance plus, for
+   * an investment account, the balance of every non-investment account linked to it in either
+   * direction. This is {@code v_account_value}'s cash part, read without that view so that its
+   * holdings aggregate (a SQL sum that can overflow) is never evaluated. Null when the sum does not
+   * fit in 64-bit cents.
+   */
+  static Map<Long, Long> cash(Connection conn) throws SQLException {
+    Map<Long, Long> balance = new TreeMap<>();
+    Map<Long, String> kind = new HashMap<>();
+    Map<Long, Long> related = new HashMap<>();
+    try (Statement st = conn.createStatement();
+        ResultSet rs =
+            st.executeQuery(
+                "SELECT b.account_id, b.balance_cents, a.kind, a.related_account_id"
+                    + " FROM v_account_balance b JOIN account a ON a.id = b.account_id")) {
+      while (rs.next()) {
+        long id = rs.getLong(1);
+        balance.put(id, rs.getLong(2));
+        kind.put(id, rs.getString(3));
+        long r = rs.getLong(4);
+        if (!rs.wasNull()) {
+          related.put(id, r);
+        }
+      }
+    }
+    Map<Long, Long> out = new TreeMap<>();
+    balance.forEach(
+        (id, own) -> {
+          BigInteger total = BigInteger.valueOf(own);
+          if ("investment".equals(kind.get(id))) {
+            for (Map.Entry<Long, Long> other : balance.entrySet()) {
+              long o = other.getKey();
+              boolean linked =
+                  Long.valueOf(o).equals(related.get(id))
+                      || Long.valueOf(id).equals(related.get(o));
+              if (linked && !"investment".equals(kind.get(o))) {
+                total = total.add(BigInteger.valueOf(other.getValue()));
+              }
+            }
+          }
+          out.put(id, fitting(total));
+        });
+    return out;
+  }
+
+  /**
    * quantity (x1e6) times price (x1e6), in cents, rounded half away from zero; null when the value
    * does not fit in 64-bit cents.
    */

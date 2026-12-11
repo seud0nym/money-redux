@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.importer.mny.stage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -52,6 +53,37 @@ class HoldingValuesTest {
     assertEquals(-2L, new HoldingValues.Account(5, 0).withCash(-7));
     assertNull(new HoldingValues.Account(5, 1).withCash(0), "a holding with no price");
     assertNull(new HoldingValues.Account(Long.MAX_VALUE, 0).withCash(1), "the sum is too large");
+  }
+
+  /**
+   * PR 236 review: an investment account's cash includes its linked non-investment accounts in
+   * either direction, read without the view's holdings sum; a sum too large for cents is null.
+   */
+  @Test
+  void cashIncludesLinkedNonInvestmentAccountsAndATooLargeSumIsNull() throws SQLException {
+    try (Connection c = DriverManager.getConnection("jdbc:sqlite::memory:");
+        Statement st = c.createStatement()) {
+      st.execute("CREATE TABLE account (id INTEGER, kind TEXT, related_account_id INTEGER)");
+      st.execute("CREATE TABLE v_account_balance (account_id INTEGER, balance_cents INTEGER)");
+      st.execute(
+          "INSERT INTO account VALUES"
+              // 1 links to its cash account 2; cash account 3 links back to 1.
+              + " (1, 'investment', 2), (2, 'bank', NULL), (3, 'bank', 1),"
+              // 4 links to another investment account 5, whose cash is not included.
+              + " (4, 'investment', 5), (5, 'investment', NULL),"
+              // 6 links to 7, and the sum is too large.
+              + " (6, 'investment', 7), (7, 'bank', NULL)");
+      st.execute(
+          "INSERT INTO v_account_balance VALUES (1, 100), (2, 20), (3, 3), (4, 40), (5, 50),"
+              + " (6, 9223372036854775807), (7, 1)");
+      Map<Long, Long> cash = HoldingValues.cash(c);
+      assertEquals(123L, cash.get(1L));
+      assertEquals(20L, cash.get(2L), "a cash account keeps only its own balance");
+      assertEquals(40L, cash.get(4L));
+      assertTrue(cash.containsKey(6L));
+      assertNull(cash.get(6L));
+      assertEquals(1L, cash.get(7L));
+    }
   }
 
   /**
