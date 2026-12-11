@@ -171,13 +171,17 @@ CI cannot start a real browser. Before a release, with the runnable jar (`java -
    window opens alone, no extension welcome pages appear, and `edge://extensions` in the app window's profile lists
    none. Also check on a machine that ran an earlier build: the old profile is replaced on the first launch.
 
+6. On Windows (issue #250), in the app window, import a password-protected Money file with its password typed in the
+   import page: no save-password prompt appears, and `edge://settings/passwords` in the app window's profile shows
+   the password manager off. Do not write the password, file name or path down.
+
 Record only pass or fail and the OS in the table below. Do not paste `icacls` output or paths there, in an issue or in
 chat: they show account names.
 
-| Date | OS and browser | Launch, then launch again | Close both | Lock file empty | ACL | No extensions or sync |
-|---|---|---|---|---|---|---|
-| not yet run | Windows 11, Edge | | | | | |
-| not yet run | macOS, Chrome | | | | | |
+| Date | OS and browser | Launch, then launch again | Close both | Lock file empty | ACL | No extensions or sync | No save-password prompt |
+|---|---|---|---|---|---|---|---|
+| not yet run | Windows 11, Edge | | | | | | |
+| not yet run | macOS, Chrome | | | | | | |
 
 The ACL checks also run in CI on `windows-latest` (`LaunchPageTest`, `InstanceLockTest`, `OwnerOnlyTest`); the owner
 there is whatever the runner's account owns files as.
