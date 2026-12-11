@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.function.IntSupplier;
 
 /**
  * Starts the server in standalone or server mode. Flags, environment and defaults:
@@ -99,7 +100,7 @@ public final class Main {
       shutdown =
           new ServerShutdown(log, List.of(app::stop, windows::close, service::close, book::close));
       // Before announcing the start: a stop from then on must run the shutdown.
-      stop = takeStopSignals(shutdown, log);
+      stop = takeStopSignals(shutdown::run, log);
       log.event(Code.SERVER_STARTED)
           .with(Field.MODE, config.mode())
           .with(Field.PORT, app.port())
@@ -118,17 +119,18 @@ public final class Main {
       System.exit(1); // lint-allow-console
       return;
     }
-    awaitStopThenExit(stop, shutdown);
+    awaitStopThenExit(stop, shutdown::run);
   }
 
   /**
-   * Server mode's lifetime (issue #166): SIGINT or SIGTERM counts down the returned latch, and the
-   * main thread then runs the shutdown ({@link #awaitStopThenExit}). Any other way the JVM shuts
-   * down (SIGHUP, or a signal the JVM would not hand over) runs the same steps in a shutdown hook,
-   * where the exit status is the JVM's own.
+   * The lifetime of both modes (issues #166 and #225): SIGINT or SIGTERM counts down the returned
+   * latch, and the main thread then runs the shutdown ({@link #awaitStopThenExit}). Any other way
+   * the JVM shuts down (SIGHUP, or a signal the JVM would not hand over) runs the same steps in a
+   * shutdown hook, where the exit status is the JVM's own. The shutdown must run its steps once
+   * only: the hook and the main thread may both call it.
    */
-  private static CountDownLatch takeStopSignals(ServerShutdown shutdown, Log log) {
-    Runtime.getRuntime().addShutdownHook(new Thread(shutdown::run, "server-shutdown"));
+  private static CountDownLatch takeStopSignals(IntSupplier shutdown, Log log) {
+    Runtime.getRuntime().addShutdownHook(new Thread(shutdown::getAsInt, "server-shutdown"));
     CountDownLatch stop = new CountDownLatch(1);
     try {
       StopSignals.install(stop::countDown);
@@ -142,7 +144,7 @@ public final class Main {
    * Waits for a stop signal, runs the shutdown and exits with its status: 0, or 1 if a step such as
    * the book's checkpoint failed.
    */
-  private static void awaitStopThenExit(CountDownLatch stop, ServerShutdown shutdown) {
+  private static void awaitStopThenExit(CountDownLatch stop, IntSupplier shutdown) {
     boolean interrupted = false;
     while (true) {
       try {
@@ -154,7 +156,7 @@ public final class Main {
     }
     int status = ServerShutdown.FAILED;
     try {
-      status = shutdown.run();
+      status = shutdown.getAsInt();
     } finally {
       if (interrupted) {
         Thread.currentThread().interrupt();
@@ -181,8 +183,11 @@ public final class Main {
       return;
     }
     if (launch instanceof Standalone.Started started) {
-      // Ctrl+C or logout: the same clean shutdown as an idle one (it runs once).
-      Runtime.getRuntime().addShutdownHook(new Thread(started::shutdown));
+      // Ctrl+C or logout: the same shutdown as an idle one (it runs once), with the same exit
+      // status. The idle shutdown exits from its own thread, whatever this one is waiting for.
+      IntSupplier shutdown =
+          () -> started.shutdown() ? ServerShutdown.CLEAN : ServerShutdown.FAILED;
+      awaitStopThenExit(takeStopSignals(shutdown, log), shutdown);
     } else {
       System.exit(0); // lint-allow-console
     }
