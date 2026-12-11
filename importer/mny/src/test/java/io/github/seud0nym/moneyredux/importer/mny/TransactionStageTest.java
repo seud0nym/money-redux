@@ -564,6 +564,38 @@ class TransactionStageTest {
     assertTrue(c.contains("event=stage.balance id=1 kind=BANK match=true"), c);
     assertTrue(c.contains("event=stage.balance_summary compared=1 mismatches=0"), c);
     assertTrue(c.contains("input_unmatched=0 result=FAIL"), c);
+    // PR 236 review: the private report keeps the account, marked as not compared.
+    String report = Files.readString(priv.resolve("report.txt"));
+    assertTrue(
+        report
+            .lines()
+            .anyMatch(
+                l ->
+                    l.contains("unknown")
+                        && l.contains("<-- not compared: 1 holding(s) with no usable value")),
+        report);
+  }
+
+  /**
+   * PR 236 review: without a balances file the account with no usable value is still logged, and
+   * still listed in the private report.
+   */
+  @Test
+  void investmentAccountWithAnUnpricedHoldingIsLoggedWithoutBalanceInput() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("unpriced-no-input"));
+    TestRun.Result r =
+        stageAltered(
+            o,
+            new String[] {
+              "UPDATE ACCT SET at = 5 WHERE hacct = 6",
+              "DELETE FROM SP",
+              "UPDATE TRN_INV SET dPrice = 0"
+            });
+    String c = r.console();
+    assertTrue(c.contains("event=stage.balance_unpriced id=6 count=1"), c);
+    assertTrue(c.contains("event=stage.balance_no_input"), c);
+    String report = Files.readString(o.resolve("private").resolve("report.txt"));
+    assertTrue(report.contains("<-- not compared: 1 holding(s) with no usable value"), report);
   }
 
   /**
@@ -588,6 +620,8 @@ class TransactionStageTest {
         c.lines().filter(l -> l.contains("event=stage.value_summary")).findFirst().orElseThrow();
     assertTrue(summary.contains("compared=1 mismatches=0"), summary);
     assertTrue(summary.contains("input_unmatched=0 result=FAIL"), summary);
+    String report = Files.readString(priv.resolve("report.txt"));
+    assertTrue(report.contains("not compared: 1 holding(s) with no usable value"), report);
   }
 
   /**

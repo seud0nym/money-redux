@@ -213,6 +213,9 @@ public final class Stager {
   private List<BalanceSearch.RowCandidate> lastCandidates = List.of();
   private List<BalanceSearch.ScheduleCandidate> lastScheduleCandidates = List.of();
   private BalanceCheck.Outcome lastValues;
+  // Accounts with no usable holdings value, by id: the number of such holdings (at least 1).
+  private Map<Long, Long> lastUnvaluedBalances = Map.of();
+  private Map<Long, Long> lastUnvaluedValues = Map.of();
   private List<ValueSearch.Rule> lastQtyRules = List.of();
   // private Map<Long, Long> lastValueCents = Map.of();
   private ScheduleCheck.Outcome lastScheduleCheck;
@@ -644,6 +647,7 @@ public final class Stager {
                       t.categories(),
                       t.payees(),
                       balances,
+                      lastUnvaluedBalances,
                       t.classes(),
                       t.txns(),
                       t.loyalty(),
@@ -653,6 +657,7 @@ public final class Stager {
                       lastScheduleCandidates,
                       t.invest(),
                       lastValues,
+                      lastUnvaluedValues,
                       lastQtyRules,
                       t.schedules(),
                       t.runDate(),
@@ -1912,14 +1917,16 @@ public final class Stager {
               kinds.put(a.id(), a.kind());
             });
     BalanceCheck.Outcome o = BalanceCheck.run(privateDir, staged, names, stagedNames, log);
+    // Logged and reported with or without check input: the account's balance is unknown.
+    lastUnvaluedBalances = unpricedAccounts;
+    unpricedAccounts.forEach(
+        (id, n) ->
+            log.event(Code.STAGE_BALANCE_UNPRICED).with(Field.ID, id).with(Field.COUNT, n).emit());
     if (!o.inputPresent()) {
       log.event(Code.STAGE_BALANCE_NO_INPUT).with(Field.COUNT, staged.size()).emit();
       return o;
     }
     logInputLines(o);
-    unpricedAccounts.forEach(
-        (id, n) ->
-            log.event(Code.STAGE_BALANCE_UNPRICED).with(Field.ID, id).with(Field.COUNT, n).emit());
     Map<Long, Map<BalanceComponents.Key, BalanceComponents.Sum>> comps =
         BalanceComponents.compute(t.trnRows(), t.splitLinks(), t.txns(), t.runDate(), openings(t));
     for (BalanceCheck.Line l : o.byAccount().values()) {
@@ -2084,7 +2091,7 @@ public final class Stager {
     // Holdings are valued exactly in Java, not by the view's floating-point value_cents, and cash
     // is read without the view, whose holdings sum can overflow in SQL.
     Map<Long, HoldingValues.Account> holdings = HoldingValues.read(conn);
-    int unvalued = 0;
+    Map<Long, Long> unvaluedAccounts = new TreeMap<>();
     for (Map.Entry<Long, Long> e : HoldingValues.cash(conn).entrySet()) {
       long id = e.getKey();
       Long c = e.getValue();
@@ -2096,15 +2103,14 @@ public final class Stager {
       if (value == null) {
         // An account with no usable value (a holding with no price, or too large for cents) was
         // not checked: the value check cannot pass.
-        unvalued++;
-        log.event(Code.STAGE_VALUE_UNPRICED)
-            .with(Field.ID, id)
-            .with(Field.COUNT, h == null ? 1 : Math.max(1, h.unpriced()))
-            .emit();
+        long n = h == null ? 1 : Math.max(1, h.unpriced());
+        unvaluedAccounts.put(id, n);
+        log.event(Code.STAGE_VALUE_UNPRICED).with(Field.ID, id).with(Field.COUNT, n).emit();
       } else {
         staged.put(id, value);
       }
     }
+    lastUnvaluedValues = unvaluedAccounts;
     // lastValueCents = staged;
     Map<Long, String> names = new HashMap<>();
     Map<Long, String> stagedNames = new HashMap<>();
@@ -2157,7 +2163,7 @@ public final class Stager {
         .with(Field.INPUT_UNMATCHED, o.unmatchedLines())
         .with(
             Field.RESULT,
-            o.compared() > 0 && o.mismatches() == 0 && o.inputClean() && unvalued == 0
+            o.compared() > 0 && o.mismatches() == 0 && o.inputClean() && unvaluedAccounts.isEmpty()
                 ? Result.PASS
                 : Result.FAIL)
         .emit();

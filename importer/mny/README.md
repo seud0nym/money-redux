@@ -246,8 +246,10 @@ summary. The exact differences appear in the private report only. An investment 
 Account Balances report shows it: its own cash plus its holdings at the latest price. Its linked cash account (the
 "(Cash)" account) is listed and compared as an account of its own. An investment account with a holding that has no
 price (or a value too large for 64-bit cents) has no known balance: it is left out, logged as
-`stage.balance_unpriced` (id, holdings without a usable value), and the check fails. The Portfolio Value report's total for the account
-includes that linked cash; the value check (`stage.value`) compares that.
+`stage.balance_unpriced` (id, holdings without a usable value, logged with or without a balances file), and the
+check fails. The private report lists it with an unknown balance, marked as not compared (likewise under ACCOUNT
+VALUES). The Portfolio Value report's total for the account includes that linked cash; the value check
+(`stage.value`) compares that.
 
 For each account that differs, `stage.balance_component` lists groups of that account's Money rows:
 - included in the balance: staged rows by flag bit, future-dated rows, transfers to split lines;
