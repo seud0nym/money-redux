@@ -328,6 +328,22 @@ head row):
   Interest, Other Income, Return of Capital, Short Sell and every reinvest and capital-gains code (cash comes out, or
   income is booked against it); 0 for Remove Shares and the four transfer codes (Add Shares can also be 0). The app
   import keeps the absolute value as the activity's total and stops on a sign that contradicts its activity.
+- Real-file counts for the app schema's investment rules (2026-12-11, issue 67, counts only, from
+  `importer/mny/scripts/investment-facts.sql` on the staging database). None contradicts V2:
+  - **Amount sign per activity**, as on the sample: Buy positive (102) or 0 (2); Sell (7), Dividend (130), Other
+    Income (1), Return of Capital (1), Reinvest Dividend (33) and Reinvest Interest (12) all negative; Remove Shares
+    (1), Transfer In (1) and Transfer Out (1) all 0. No voided investment rows. So a Buy can be 0 on the real file
+    too, and no activity has both signs: V2's unsigned `total_cents` loses nothing.
+  - **Security**: every row names a security that exists, Dividend and Other Income included. No null, no negative
+    (Money's "none") and no dangling `hsec`. V2's rule that only income and expense activities may lack one holds.
+  - **Transfers**: one pair, Transfer Out to Transfer In, linked both ways, in different accounts, with the same
+    security and quantity and no cash transaction. No unlinked or one-way transfer. V2's transfer check passes.
+  - **No negative** quantity, price or commission, no null activity, and no activity code outside the table above.
+  - **Lot type** (`TRN_INV.lott`): -1 on 151 rows (Buy 101, Sell 4, Reinvest Dividend 32, Reinvest Interest 12,
+    Remove Shares 1, Transfer In 1); 1 on 8 rows (Buy 3, Sell 3, Reinvest Dividend 1, Transfer Out 1); null on the
+    132 others (Dividend 130, Other Income 1, Return of Capital 1: no `TRN_INV` detail, or no `lott` in it). On
+    `LOT`, `lott` is 0 on 40 lots and 1 on 14. What -1, 0 and 1 mean is **(unverified)**; mapping them to
+    `lot_method` needs a synthetic sample.
 - Money keeps an open lot of quantity 0 for a short position (sample: 2, from Short Sell and Transfer In Short). It
   holds nothing; the app import skips it, counted.
 
