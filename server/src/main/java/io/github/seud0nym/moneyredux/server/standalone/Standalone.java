@@ -235,13 +235,13 @@ public final class Standalone {
     }
     // Also before the lock file is published, so a second launch never resets the profile at the
     // same time, and before the book opens, so a failure has nothing to close.
-    if (config.openWindow()) {
-      try {
-        opener.prepare();
-      } catch (IOException | RuntimeException e) {
-        started.shutdown();
-        throw fail(log, StandaloneException.Reason.PROFILE_RESET_FAILED, e);
-      }
+    // Whether or not this launch opens a window: with open-window=false a second launch opens the
+    // first one, and it must find the profile ready.
+    try {
+      opener.prepare();
+    } catch (IOException | RuntimeException e) {
+      started.shutdown();
+      throw fail(log, StandaloneException.Reason.PROFILE_RESET_FAILED, e);
     }
     // The lock is held, so only this instance opens the book. Opened before the window timers
     // start: a slow open or migration must not count against the first-window allowance, or the

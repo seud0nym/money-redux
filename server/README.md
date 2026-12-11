@@ -141,8 +141,10 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   a real Windows PC (see the manual check).
 - **Profile reset.** `<data folder>/browser/<edge|chrome>/money-redux-launch-settings` holds the launch-settings
   version. A profile without the current version (made by an earlier launch, so it may hold synced extensions) is
-  deleted and made again owner-only, with the marker, before the window opens, once. Deletion never follows a symbolic
-  link, and only runs under the instance lock, so no window is using the profile. If it cannot be replaced the launch
+  deleted and made again owner-only, with the marker, before the first window opens, once. It runs in the launch that
+  starts the server, while it holds the instance lock and before the lock file is published (also with
+  `--open-window=false`); a second launch that opens a window on a running instance never resets the profile. Deletion
+  never follows a symbolic link. A server of an earlier build that is still running keeps its profile until it stops. If it cannot be replaced the launch
   stops with `standalone.failed` (`PROFILE_RESET_FAILED`, exit code 1); no path or message is logged.
 
 - **No window (development).** With `--open-window=false` (or `MONEYREDUX_OPEN_WINDOW=false`) a launch that starts the

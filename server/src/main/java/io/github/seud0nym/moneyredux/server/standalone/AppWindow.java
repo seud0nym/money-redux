@@ -252,16 +252,9 @@ public final class AppWindow implements Standalone.WindowOpener {
       throw new NoBrowserException();
     }
     Command command = found.get();
-    try {
-      resetStaleProfile(profileOf(command));
-    } catch (IOException e) {
-      try {
-        Files.deleteIfExists(page);
-      } catch (IOException ignored) {
-        // Left for the next open to remove; the profile failure is what to report.
-      }
-      throw new ProfileResetException();
-    }
+    // The profile is not reset here: a launch that opens a window on a running instance may share
+    // the profile with a browser still using it. It is reset once, by prepare(), in the launch
+    // that holds the instance lock.
     new ProcessBuilder(command.args())
         .redirectInput(ProcessBuilder.Redirect.from(nullFile()))
         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
