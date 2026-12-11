@@ -139,6 +139,13 @@ class ServerGuardOriginTest {
             + "--"
             + BOUNDARY
             + "\r\nContent-Disposition: form-data; name=\"lastModified\"\r\n\r\n1700000000000\r\n"
+            // The book is new (no book row), so the first import must say what book to make.
+            + "--"
+            + BOUNDARY
+            + "\r\nContent-Disposition: form-data; name=\"baseCurrency\"\r\n\r\nAUD\r\n"
+            + "--"
+            + BOUNDARY
+            + "\r\nContent-Disposition: form-data; name=\"bookName\"\r\n\r\nCANARY_BOOK\r\n"
             + "--"
             + BOUNDARY
             + "--\r\n";

@@ -8,9 +8,11 @@ import {
   Group,
   Loader,
   PasswordInput,
+  Select,
   Stack,
   Table,
   Text,
+  TextInput,
   Title,
 } from '@mantine/core'
 import { useState } from 'react'
@@ -18,6 +20,9 @@ import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { type ImportStatus, useImportInfo, useStartImport } from './useImport'
+
+/** The longest book name the server takes, in characters. */
+const MAX_BOOK_NAME = 100
 
 function Result({ result }: { result: NonNullable<ImportStatus['result']> }) {
   const { t } = useTranslation()
@@ -85,6 +90,9 @@ export function ImportPage() {
   const [password, setPassword] = useState('')
   const [confirmOwnFile, setConfirmOwnFile] = useState(false)
   const [confirmOlder, setConfirmOlder] = useState(false)
+  // Until the user picks one, the server's default (from their locale) and the generic name apply.
+  const [baseCurrency, setBaseCurrency] = useState<string | null | undefined>(undefined)
+  const [bookName, setBookName] = useState<string | undefined>(undefined)
 
   if (info.isPending) {
     return <Loader aria-label={t('import.loading')} />
@@ -96,6 +104,12 @@ export function ImportPage() {
   const marker = info.data.marker ?? { accountName: '', accountNumber: '' }
   const status: ImportStatus = info.data.status ?? { state: 'IDLE' }
   const running = status.state === 'RUNNING' || start.isPending
+  // A new book (no book yet) is made by its first import, which needs its base currency and name.
+  const newBook = info.data.newBook === true
+  const currency =
+    baseCurrency === undefined ? (info.data.defaultBaseCurrency ?? null) : baseCurrency
+  const name = bookName ?? t('import.newBook.defaultName')
+  const newBookReady = !newBook || (currency != null && name.trim() !== '')
 
   return (
     <Stack>
@@ -126,10 +140,42 @@ export function ImportPage() {
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (file) start.mutate({ file, password, confirmOwnFile, confirmOlder })
+          if (!file || !newBookReady) return
+          start.mutate({
+            file,
+            password,
+            confirmOwnFile,
+            confirmOlder,
+            newBook:
+              newBook && currency ? { baseCurrency: currency, name: name.trim() } : undefined,
+          })
         }}
       >
         <Stack gap="sm" maw={480}>
+          {newBook && (
+            <Stack gap="xs" component="section" aria-label={t('import.newBook.title')}>
+              <Title order={2} size="h4">
+                {t('import.newBook.title')}
+              </Title>
+              <Text>{t('import.newBook.intro')}</Text>
+              <Select
+                label={t('import.newBook.baseCurrency')}
+                data={info.data.baseCurrencies ?? []}
+                value={currency}
+                onChange={setBaseCurrency}
+                searchable
+                allowDeselect={false}
+                disabled={running}
+              />
+              <TextInput
+                label={t('import.newBook.name')}
+                value={name}
+                onChange={(e) => setBookName(e.currentTarget.value)}
+                maxLength={MAX_BOOK_NAME}
+                disabled={running}
+              />
+            </Stack>
+          )}
           <FileInput
             label={t('import.file')}
             accept=".mny,.mbf"
@@ -162,7 +208,7 @@ export function ImportPage() {
             disabled={running}
           />
           <Group>
-            <Button type="submit" disabled={!file || running}>
+            <Button type="submit" disabled={!file || !newBookReady || running}>
               {t('import.start')}
             </Button>
           </Group>

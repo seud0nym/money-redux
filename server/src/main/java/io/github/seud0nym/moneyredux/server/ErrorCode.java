@@ -75,5 +75,10 @@ public enum ErrorCode {
    * and the entry has changed since.
    */
   UID_IN_USE,
+  /**
+   * Import: the details of a new book (base currency, name) were sent, but the book has been made
+   * already. Nothing ran.
+   */
+  BOOK_EXISTS,
   INTERNAL_ERROR
 }

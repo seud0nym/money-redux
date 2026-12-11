@@ -33,13 +33,20 @@ const REQUEST_HEADER = 'X-MoneyRedux-Request'
 
 /** The marker account and the import's state. Fed by {@link useImportEvents}; polls while a run is going. */
 export function useImportInfo() {
+  const client = useQueryClient()
   const query = useQuery({
     queryKey: KEY,
     // The socket is the main route; this covers a missed message or a dropped socket.
     refetchInterval: (q) => (q.state.data?.status?.state === 'RUNNING' ? 2000 : false),
     queryFn: async () => {
+      const before = client.getQueryData<ImportInfo>(KEY)?.status?.state
       const { data, error } = await api.GET('/api/import')
       if (error || !data) throw new Error('import')
+      // A run this request saw finish, which the socket did not report: refetch everything else,
+      // as the socket's DONE does. A first import fills the currencies, which are cached for good.
+      if (before === 'RUNNING' && data.status?.state === 'DONE') {
+        void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== KEY[0] })
+      }
       return data
     },
   })
@@ -52,19 +59,31 @@ export interface ImportRequest {
   password: string
   confirmOwnFile: boolean
   confirmOlder: boolean
+  /** Only for a new book (`newBook` in the import info): the book the import makes. */
+  newBook?: { baseCurrency: string; name: string }
 }
 
 /** Uploads the Money file. Resolves with the first status (running); later ones arrive as messages. */
 export function useStartImport() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async ({ file, password, confirmOwnFile, confirmOlder }: ImportRequest) => {
+    mutationFn: async ({
+      file,
+      password,
+      confirmOwnFile,
+      confirmOlder,
+      newBook,
+    }: ImportRequest) => {
       const form = new FormData()
       // When Money saved the file: the server's copy would otherwise carry the upload's time.
       form.append('lastModified', String(file.lastModified))
       if (password) form.append('password', password)
       if (confirmOwnFile) form.append('confirmOwnFile', 'true')
       if (confirmOlder) form.append('confirmOlder', 'true')
+      if (newBook) {
+        form.append('baseCurrency', newBook.baseCurrency)
+        form.append('bookName', newBook.name)
+      }
       // The file goes last: the server reads the other parts first.
       form.append('file', file)
       const response = await fetch('/api/import', {

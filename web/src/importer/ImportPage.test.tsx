@@ -22,11 +22,10 @@ const idle = { state: 'IDLE', step: null, reason: null, mnyId: null, result: nul
 const get = vi.fn()
 vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...args) } }))
 
-function renderPage(withEvents = false) {
-  const client = createQueryClient()
+function renderPage(withEvents = false, client = createQueryClient()) {
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
-    <MantineProvider>
+    <MantineProvider env="test">
       <I18nextProvider i18n={createI18n('en-US')}>
         <QueryClientProvider client={client}>
           <MemoryRouter>{withEvents ? <WithEvents /> : <ImportPage />}</MemoryRouter>
@@ -172,6 +171,135 @@ describe('ImportPage', () => {
       await screen.findByText(/not the Money file this book was imported from/),
     ).toBeInTheDocument()
     expect(screen.getByText('Your book was not changed.')).toBeInTheDocument()
+  })
+
+  it('marks the cached currencies stale when a poll sees the run finish', async () => {
+    const client = createQueryClient()
+    // As a screen opened before the first import leaves it: an empty list, cached for good.
+    client.setQueryData(['currencies'], { currencies: [] })
+    const running = { ...idle, state: 'RUNNING', step: 'IMPORTING' }
+    const done = {
+      ...idle,
+      state: 'DONE',
+      result: { importRunId: 1, reimport: false, checksPassed: true, counts: {}, synced: {} },
+    }
+    get.mockResolvedValueOnce({ data: { marker, status: running } })
+    get.mockResolvedValue({ data: { marker, status: done } })
+    renderPage(false, client)
+    await screen.findByRole('status')
+    expect(client.getQueryState(['currencies'])?.isInvalidated).toBe(false)
+
+    // The poll (no socket message) finds the run done.
+    await act(() => client.refetchQueries({ queryKey: ['import'] }))
+    await waitFor(() => expect(client.getQueryState(['currencies'])?.isInvalidated).toBe(true))
+  })
+
+  describe('a new book', () => {
+    const running = { ...idle, state: 'RUNNING', step: 'EXTRACTING' }
+
+    function newBookInfo(defaultBaseCurrency: string | null) {
+      get.mockResolvedValue({
+        data: {
+          marker,
+          status: idle,
+          newBook: true,
+          baseCurrencies: ['AUD', 'EUR', 'USD'],
+          defaultBaseCurrency,
+        },
+      })
+    }
+
+    function stubUpload() {
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => running })
+      vi.stubGlobal('fetch', fetchMock)
+      return fetchMock
+    }
+
+    async function chooseFile(user: ReturnType<typeof userEvent.setup>) {
+      await user.upload(
+        document.querySelector('input[type="file"]') as HTMLInputElement,
+        new File(['x'], 'canary.mny', { type: 'application/octet-stream' }),
+      )
+    }
+
+    it('shows the base currency preselected from the default, and the generic book name', async () => {
+      newBookInfo('AUD')
+      renderPage()
+      const currency = await screen.findByRole('combobox', { name: 'Base currency' })
+      expect(currency).toHaveValue('AUD')
+      expect(screen.getByLabelText('Book name')).toHaveValue('My finances')
+    })
+
+    it('sends baseCurrency and bookName with the file', async () => {
+      newBookInfo('AUD')
+      const fetchMock = stubUpload()
+      renderPage()
+      const user = userEvent.setup()
+      await screen.findByLabelText('Book name')
+      await chooseFile(user)
+      await user.click(screen.getByRole('button', { name: 'Import' }))
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const form = (fetchMock.mock.calls[0] as [string, RequestInit])[1].body as FormData
+      expect(form.get('baseCurrency')).toBe('AUD')
+      expect(form.get('bookName')).toBe('My finances')
+      expect(form.get('file')).toBeInstanceOf(File)
+    })
+
+    it('sends an edited book name', async () => {
+      newBookInfo('AUD')
+      const fetchMock = stubUpload()
+      renderPage()
+      const user = userEvent.setup()
+      const name = await screen.findByLabelText('Book name')
+      await user.clear(name)
+      await user.type(name, 'CANARY_BOOK_NAME')
+      await chooseFile(user)
+      await user.click(screen.getByRole('button', { name: 'Import' }))
+      const form = (fetchMock.mock.calls[0] as [string, RequestInit])[1].body as FormData
+      expect(form.get('bookName')).toBe('CANARY_BOOK_NAME')
+    })
+
+    it('leaves the currency empty and the start button disabled until one is chosen', async () => {
+      newBookInfo(null)
+      const fetchMock = stubUpload()
+      renderPage()
+      const user = userEvent.setup()
+      const currency = await screen.findByRole('combobox', { name: 'Base currency' })
+      expect(currency).toHaveValue('')
+      await chooseFile(user)
+      expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled()
+
+      await user.click(currency)
+      await user.click(await screen.findByRole('option', { name: 'EUR' }))
+      expect(screen.getByRole('button', { name: 'Import' })).toBeEnabled()
+      await user.click(screen.getByRole('button', { name: 'Import' }))
+      const form = (fetchMock.mock.calls[0] as [string, RequestInit])[1].body as FormData
+      expect(form.get('baseCurrency')).toBe('EUR')
+    })
+
+    it('shows neither field and sends neither part when the book already exists', async () => {
+      get.mockResolvedValue({
+        data: {
+          marker,
+          status: idle,
+          newBook: false,
+          baseCurrencies: [],
+          defaultBaseCurrency: null,
+        },
+      })
+      const fetchMock = stubUpload()
+      renderPage()
+      const user = userEvent.setup()
+      await screen.findByText('Money file')
+      expect(screen.queryByLabelText('Base currency')).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Book name')).not.toBeInTheDocument()
+      await chooseFile(user)
+      await user.click(screen.getByRole('button', { name: 'Import' }))
+      const form = (fetchMock.mock.calls[0] as [string, RequestInit])[1].body as FormData
+      expect(form.has('baseCurrency')).toBe(false)
+      expect(form.has('bookName')).toBe(false)
+    })
   })
 
   describe('when the upload response and the WebSocket race', () => {

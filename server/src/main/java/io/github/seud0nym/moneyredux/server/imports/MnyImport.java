@@ -3,6 +3,8 @@ package io.github.seud0nym.moneyredux.server.imports;
 import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.BookSetup;
 import io.github.seud0nym.moneyredux.server.book.ReadOnlyFile;
 import io.github.seud0nym.moneyredux.server.imports.ImportException.Reason;
 import io.github.seud0nym.moneyredux.server.log.Code;
@@ -11,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.util.Map;
+import org.jooq.DSLContext;
 
 /**
  * Imports a Money staging file (importer/mny/docs/staging-schema.md) into a book: the core ledger,
@@ -29,6 +32,12 @@ public final class MnyImport {
   /** The staging schema version this build reads. */
   public static final int STAGING_VERSION = 10;
 
+  /**
+   * Staging holds every amount in hundredths, so the book's base currency must have two decimal
+   * places ({@code BASE_CURRENCY_NOT_CENTS}).
+   */
+  public static final int BASE_MINOR_UNITS = 2;
+
   private MnyImport() {}
 
   /**
@@ -45,6 +54,23 @@ public final class MnyImport {
   public record Confirmed(boolean ownFile, boolean older) {
     /** Nothing confirmed. */
     public static final Confirmed NONE = new Confirmed(false, false);
+  }
+
+  /**
+   * The book a first import makes, for a book with no {@code book} row yet: it is written with the
+   * import, in its transaction ({@link BookSetup#forMoneyImport(DSLContext, String, String,
+   * String)}), so a failed import leaves no {@code book} row.
+   *
+   * @param name the book's name; never logged
+   * @param baseCurrencyCode the base currency, a current currency with {@link #BASE_MINOR_UNITS}
+   * @param locale a BCP 47 tag choosing the account group file
+   */
+  public record NewBook(String name, String baseCurrencyCode, String locale) {
+    @Override
+    public String toString() {
+      // The name is the user's: never in a log or an error, even by accident.
+      return "NewBook[]";
+    }
   }
 
   /**
@@ -71,12 +97,30 @@ public final class MnyImport {
    * @throws ImportException with a reason; the book is unchanged
    */
   public static ImportResult run(Book book, Path staging, Confirmed confirmed, Log log) {
+    return run(book, staging, confirmed, null, log);
+  }
+
+  /**
+   * @param newBook the book to make with this import, for a book with no {@code book} row; null for
+   *     a book that has one
+   * @throws ImportException with a reason; the book is unchanged
+   */
+  public static ImportResult run(
+      Book book, Path staging, Confirmed confirmed, NewBook newBook, Log log) {
     long started = System.nanoTime();
     log.event(Code.IMPORT_STARTED).emit();
     ImportResult result;
     try {
       Staged staged = read(staging);
-      if (Reimport.applies(book.dsl())) {
+      if (newBook != null) {
+        result =
+            book.dsl()
+                .transactionResult(
+                    cfg -> {
+                      makeBook(cfg.dsl(), newBook);
+                      return new Writer(cfg.dsl(), staged, log).run();
+                    });
+      } else if (Reimport.applies(book.dsl())) {
         result = Reimport.run(book, staged, confirmed, log);
       } else {
         result = book.dsl().transactionResult(cfg -> new Writer(cfg.dsl(), staged, log).run());
@@ -117,6 +161,19 @@ public final class MnyImport {
         .with(Field.MS, (System.nanoTime() - started) / 1_000_000)
         .emit();
     return result;
+  }
+
+  /** Writes the new book's {@code book} row, currencies and account groups, inside the import. */
+  private static void makeBook(DSLContext db, NewBook newBook) {
+    try {
+      BookSetup.forMoneyImport(db, newBook.name(), newBook.baseCurrencyCode(), newBook.locale());
+    } catch (BookException e) {
+      throw switch (e.reason()) {
+        case ALREADY_SET_UP -> new ImportException(Reason.BOOK_EXISTS);
+        case INVALID_NAME, INVALID_BASE_CURRENCY -> new ImportException(Reason.NEW_BOOK_INVALID);
+        default -> new ImportException(Reason.WRITE_FAILED, e);
+      };
+    }
   }
 
   private static Staged read(Path staging) {

@@ -43,16 +43,36 @@ public final class Seed {
 
   private Seed() {}
 
-  /** Every currency, none enabled: the book's base currency is enabled when the book is made. */
-  public static int currencies(DSLContext dsl) {
+  /** A row of the currency file. */
+  private record Currency(String code, long minorUnits, long historic) {}
+
+  private static List<Currency> currencyRows() {
     String file = ROOT + "currency.csv";
-    record Currency(String code, long minorUnits, long historic) {}
     List<Currency> rows = new ArrayList<>();
     for (Row r : read(file, "code,minor_units,is_historic")) {
       rows.add(
           new Currency(
               r.field(0), number(file, r.line(), r.field(1)), flag(file, r.line(), r.field(2))));
     }
+    return rows;
+  }
+
+  /**
+   * The codes of the current (not historic) currencies whose amounts have {@code minorUnits}
+   * decimal places, by code: what a new book may take as its base currency. Read from the seed
+   * file, since a new book's {@code currency} table is still empty.
+   */
+  public static List<String> currentCurrencyCodes(long minorUnits) {
+    return currencyRows().stream()
+        .filter(c -> c.historic() == 0 && c.minorUnits() == minorUnits)
+        .map(Currency::code)
+        .sorted()
+        .toList();
+  }
+
+  /** Every currency, none enabled: the book's base currency is enabled when the book is made. */
+  public static int currencies(DSLContext dsl) {
+    List<Currency> rows = currencyRows();
     return dsl.transactionResult(
         cfg -> {
           int n = 0;

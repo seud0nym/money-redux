@@ -141,6 +141,7 @@
     "INVESTMENT_TXN": "Investment activity cannot be changed here.",
     "STALE": "This transaction was changed elsewhere after it was opened. Reload it to see the change.",
     "UID_IN_USE": "This entry may already have been saved, or was saved and then deleted: check the register before saving it again.",
+    "BOOK_EXISTS": "The book has been made since this page was opened. Reload the page, then import again.",
     "UNAUTHORIZED": "This window is no longer connected to the app. Open the app again.",
     "NOT_VALUE_ONLY": "Only a value-only account is kept by valuations.",
     "INTERNAL_ERROR": "The server could not complete the request.",
@@ -161,6 +162,8 @@
       "fyStartMonth": "Financial year start month",
       "fyStartDay": "Financial year start day",
       "firstDayOfWeek": "First day of the week",
+      "baseCurrency": "Base currency",
+      "bookName": "Book name",
       "postedOn": "Date",
       "number": "Number",
       "payeeUid": "Payee",
@@ -216,6 +219,13 @@
     "confirmOwnFile": "This is the same Money file this book was first imported from (only needed if asked)",
     "confirmOlder": "Import this older snapshot of the Money file, saved before the last import (only needed if asked)",
     "start": "Import",
+    "newBook": {
+      "title": "Your new book",
+      "intro": "This first import makes your book. Choose its base currency, the currency of your Money file, and give it a name.",
+      "baseCurrency": "Base currency",
+      "name": "Book name",
+      "defaultName": "My finances"
+    },
     "step": {
       "EXTRACTING": "Reading the Money file…",
       "IMPORTING": "Importing into the book…"
@@ -337,6 +347,9 @@
       "EXTRACT_VERIFY_FAILED": "The Money file was read, but its own checks failed, so nothing was imported.",
       "INTERNAL_ERROR": "The import could not be completed.",
       "ALREADY_IMPORTED": "This book already has a Money import.",
+      "NO_BOOK": "This book has not been made yet. Reload the page, choose its base currency and name, then import again.",
+      "BOOK_EXISTS": "The book was made by another import since this one was started. Reload the page, then import again.",
+      "NEW_BOOK_INVALID": "The new book's base currency or name is not valid.",
       "BOOK_NOT_EMPTY": "This book already has data, so a first import is not possible.",
       "DIFFERENT_FILE": "This is not the Money file this book was imported from.",
       "BOOK_IDENTITY_MISSING": "This book was imported before the file could be recognised. Confirm that this is the same Money file, then import again.",

@@ -132,6 +132,16 @@ final class SettingsHandler {
     return value;
   }
 
+  /** The current user's locale tag, or null if the user has no settings. */
+  static String currentLocale(DSLContext dsl) {
+    return dsl.select(USER_SETTING.LOCALE)
+        .from(USER_SETTING)
+        .join(APP_USER)
+        .on(APP_USER.ID.eq(USER_SETTING.USER_ID))
+        .where(APP_USER.SUBJECT.eq(Users.LOCAL))
+        .fetchOne(USER_SETTING.LOCALE);
+  }
+
   private static UserSettings read(DSLContext dsl) {
     Record4<String, Long, Long, Long> r =
         dsl.select(
