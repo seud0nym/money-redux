@@ -111,7 +111,11 @@ public final class Main {
     } catch (RuntimeException e) {
       log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
       if (imports != null) {
-        imports.close();
+        try {
+          imports.close();
+        } catch (RuntimeException ignored) {
+          // Logged by the service; the book is still closed below.
+        }
       }
       try {
         book.close();

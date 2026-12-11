@@ -68,6 +68,8 @@ public enum Code implements LogCode {
   /** An import's temporary folder could not be deleted. */
   IMPORT_CLEANUP_FAILED(
       "import.cleanup_failed", Level.ERROR, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
+  /** A run was still going when the service closed at shutdown; it was abandoned. */
+  IMPORT_ABANDONED("import.abandoned", Level.ERROR, EnumSet.noneOf(Field.class)),
   /** A progress message could not be sent to a window. */
   IMPORT_PROGRESS_FAILED(
       "import.progress_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
