@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntSupplier;
 
 /**
@@ -167,6 +168,17 @@ public final class Main {
 
   /** Standalone: start the server and open a window, or open a window on the running one. */
   private static void runStandalone(Config config, Log log) {
+    // Before the launch, which logs server.started: a stop from then on must run the shutdown. One
+    // that arrives while the launch is still running is acted on as soon as it returns.
+    AtomicReference<Standalone.Started> running = new AtomicReference<>();
+    IntSupplier shutdown =
+        () -> {
+          Standalone.Started started = running.get();
+          return started == null || started.shutdown()
+              ? ServerShutdown.CLEAN
+              : ServerShutdown.FAILED;
+        };
+    CountDownLatch stop = takeStopSignals(shutdown, log);
     Standalone.Launch launch;
     try {
       launch =
@@ -185,9 +197,8 @@ public final class Main {
     if (launch instanceof Standalone.Started started) {
       // Ctrl+C or logout: the same shutdown as an idle one (it runs once), with the same exit
       // status. The idle shutdown exits from its own thread, whatever this one is waiting for.
-      IntSupplier shutdown =
-          () -> started.shutdown() ? ServerShutdown.CLEAN : ServerShutdown.FAILED;
-      awaitStopThenExit(takeStopSignals(shutdown, log), shutdown);
+      running.set(started);
+      awaitStopThenExit(stop, shutdown);
     } else {
       System.exit(0); // lint-allow-console
     }
