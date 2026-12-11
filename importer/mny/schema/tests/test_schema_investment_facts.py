@@ -25,7 +25,8 @@ def connect():
 ACCT_1, ACCT_2, SEC, PAYEE = 880101, 880202, 990505, 770707
 DATE = "1987-06-05"
 CANARY_NUMBERS = {ACCT_1, ACCT_2, SEC, PAYEE, 9876543, 9876544, 9876545, 31415926, 27182818, 555555, 1234567}
-CANARY_NUMBERS |= set(range(660010, 660017))  # transaction ids
+CANARY_NUMBERS |= set(range(660010, 660017)) | set(range(660030, 660032))  # transaction ids
+CANARY_NUMBERS |= {440001, 440002, 440003}  # lot ids
 
 
 def seed(db):
@@ -47,6 +48,10 @@ def seed(db):
         db.execute("INSERT INTO investment_txn (id,account_id,posted_on,src_security_id,src_act,amount_cents,"
                    "transfer_investment_id,quantity_e6,commission_cents,src_lot_type,payee_id,memo,price_micros)"
                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,'CANARY_MEMO_91bc',1234567)", r[:2] + (DATE,) + r[2:] + (PAYEE,))
+    # Lots, one open and one closed, with canary ids, quantities and dates.
+    db.execute("INSERT INTO investment_lot (id,account_id,security_id,quantity_e6,opened_on,closed_on,src_open_htrn,"
+               "src_close_htrn,src_open_lot_id,src_type) VALUES (440001,?,?,31415926,?,NULL,660010,NULL,NULL,0),"
+               " (440002,?,?,27182818,?,?,660013,660016,440003,1)", (ACCT_1, SEC, DATE, ACCT_1, SEC, DATE, DATE))
     db.commit()
     assert db.execute("PRAGMA foreign_key_check").fetchall() == [], "seed keeps the foreign keys"
     db.execute("PRAGMA foreign_keys = ON")
@@ -74,10 +79,25 @@ def by_act(result, label):
     return {r.pop("src_act"): r for r in result[label]}
 
 
+def add_bad_rows(db):
+    """Rows that make every section-5 counter nonzero: negative quantity, price and commission, no activity, and an
+    activity code outside Money's table. The caller rolls back."""
+    db.execute("INSERT INTO investment_txn (id,account_id,posted_on,src_security_id,src_act,amount_cents,quantity_e6,"
+               "price_micros,commission_cents,memo) VALUES (660030,?,?,?,NULL,-9876543,-31415926,-1234567,-555555,"
+               "'CANARY_MEMO_91bc'), (660031,?,?,?,77,9876544,27182818,1234567,555555,'CANARY_MEMO_91bc')",
+               (ACCT_1, DATE, SEC, ACCT_1, DATE, SEC))
+
+
 def test_output_is_counts_only(db):
     cells = []
-    run_script(db, cells)
-    assert cells, "the script returned rows"
+    add_bad_rows(db)
+    try:
+        run_script(db, cells)
+    finally:
+        db.rollback()
+    sections = {"1 amount sign", "2 security", "3a transfer", "3b pairs", "4 lot type", "4b lot src_type",
+                "5 negatives"}
+    assert sections == {v for n, v in cells if n == "chk"}, "every section ran"
     names = {n for n, _ in cells}
     assert all(n.startswith("n_") or n in ("chk", "src_act", "src_lot_type", "src_type", "v2_rule") for n in names), \
         f"only codes and counts: {sorted(names)}"
@@ -86,10 +106,10 @@ def test_output_is_counts_only(db):
         if isinstance(v, str):
             assert "CANARY" not in v and DATE not in v and (n == "chk" or v in ("allowed", "required")), \
                 f"{n} holds only a label"
-        else:
-            assert v not in CANARY_NUMBERS, f"{n} holds no id, amount, quantity or price"
+        elif v is not None:
+            assert abs(v) not in CANARY_NUMBERS, f"{n} holds no id, amount, quantity or price"
             if n in ("src_act", "src_lot_type", "src_type"):
-                assert v is None or -1 <= v <= 35, f"{n} is a Money code"
+                assert -1 <= v <= 99, f"{n} is a Money code"
 
 
 def test_amount_signs(db):
@@ -129,10 +149,16 @@ def test_lot_types_and_negatives(db):
     res = run_script(db)
     lots = {(r["src_lot_type"], r["src_act"]): r["n_rows"] for r in res["4 lot type"]}
     assert lots[(-1, 32)] == 2 and lots[(1, 33)] == 1 and lots[(None, 3)] == 1, lots
-    assert res.get("4b lot src_type") is None, "no lots seeded"
-    neg = res["5 negatives"][0]
-    assert neg == {"n_neg_quantity": 0, "n_neg_price": 0, "n_neg_commission": 0, "n_null_act": 0,
-                   "n_unknown_act": 0}, neg
+    assert {r["src_type"]: r["n_lots"] for r in res["4b lot src_type"]} == {0: 1, 1: 1}, res["4b lot src_type"]
+    assert res["5 negatives"][0] == {"n_neg_quantity": 0, "n_neg_price": 0, "n_neg_commission": 0,
+                                     "n_null_act": 0, "n_unknown_act": 0}, res["5 negatives"]
+    add_bad_rows(db)
+    try:
+        neg = run_script(db)["5 negatives"][0]
+    finally:
+        db.rollback()
+    assert neg == {"n_neg_quantity": 1, "n_neg_price": 1, "n_neg_commission": 1, "n_null_act": 1,
+                   "n_unknown_act": 1}, neg
 
 
 TESTS = [test_output_is_counts_only, test_amount_signs, test_security, test_dangling_security, test_transfers,
