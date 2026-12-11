@@ -204,27 +204,33 @@ final class BalanceCheck {
       }
       Long id = null;
       boolean ambiguous = false;
-      // An id names a staged account even when that account is left out of the comparison (an
-      // unpriced investment account): that line is not "no such account".
-      if (report == null
-          && key.matches("-?\\d{1,18}")
-          && (staged.containsKey(Long.parseLong(key)) || names.containsKey(Long.parseLong(key)))) {
-        id = Long.parseLong(key);
-      } else {
-        // An exact name wins; otherwise a name that differs only in case. A name that fits two
-        // staged accounts is reported, not guessed.
-        // An export carries Money's original names; the simple layout uses the staged (unique)
-        // names that the private report shows.
-        NameIndex index = report != null ? exportNames : stagedNameIndex;
-        List<Long> hits = index.exact().getOrDefault(key, List.of());
-        if (hits.isEmpty()) {
-          hits = index.folded().getOrDefault(key.toLowerCase(Locale.ROOT), List.of());
-        }
-        if (hits.size() == 1) {
-          id = hits.get(0);
-        } else if (hits.size() > 1) {
+      // The simple layout names an account by id or by name. An id names a known account even
+      // when that account is left out of the comparison (an unpriced investment account): that
+      // line is not "no such account".
+      Long byId = report == null ? idOf(key) : null;
+      if (byId != null && !staged.containsKey(byId) && !names.containsKey(byId)) {
+        byId = null;
+      }
+      // An exact name wins; otherwise a name that differs only in case. A name that fits two
+      // staged accounts is reported, not guessed.
+      // An export carries Money's original names; the simple layout uses the staged (unique)
+      // names that the private report shows.
+      NameIndex index = report != null ? exportNames : stagedNameIndex;
+      List<Long> hits = index.exact().getOrDefault(key, List.of());
+      if (hits.isEmpty()) {
+        hits = index.folded().getOrDefault(key.toLowerCase(Locale.ROOT), List.of());
+      }
+      if (byId != null) {
+        // A key that is one account's id and another account's name is reported, not guessed.
+        if (hits.isEmpty() || hits.equals(List.of(byId))) {
+          id = byId;
+        } else {
           ambiguous = true;
         }
+      } else if (hits.size() == 1) {
+        id = hits.get(0);
+      } else if (hits.size() > 1) {
+        ambiguous = true;
       }
       if (ambiguous) {
         ambiguousNos.add(i + 1);
@@ -278,6 +284,18 @@ final class BalanceCheck {
       }
       return null;
     }
+  }
+
+  /**
+   * The account id a simple-layout key spells (digits, an optional minus sign, leading zeros
+   * allowed), or null when it is not one or is too large to be an id.
+   */
+  static Long idOf(String key) {
+    if (!key.matches("-?\\d+")) {
+      return null;
+    }
+    // At most 18 significant digits always fit in a long.
+    return key.replaceFirst("^-?0*", "").length() > 18 ? null : Long.parseLong(key);
   }
 
   /** The cents in a decimal amount (a leading {@code $} and commas ignored), or null. */

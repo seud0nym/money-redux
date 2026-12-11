@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.importer.mny.stage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -136,6 +137,54 @@ class CheckReportTest {
     assertEquals(List.of(), o.ambiguousLineNumbers());
     assertEquals(500L, o.byAccount().get(1L).moneyCents());
     assertEquals(600L, o.byAccount().get(2L).moneyCents());
+  }
+
+  @Test
+  void anIdIsReadWithLeadingZerosAndOnlyAnIdTooLargeForALongIsNotOne() {
+    assertEquals(7L, BalanceCheck.idOf("007"));
+    assertEquals(7L, BalanceCheck.idOf("0000000000000000000007"));
+    assertEquals(-1L, BalanceCheck.idOf("-1"));
+    assertEquals(0L, BalanceCheck.idOf("-000"));
+    assertEquals(999_999_999_999_999_999L, BalanceCheck.idOf("999999999999999999"));
+    assertNull(BalanceCheck.idOf("12345678901234567890"));
+    assertNull(BalanceCheck.idOf("CANARY_7"));
+    assertNull(BalanceCheck.idOf(""));
+  }
+
+  @Test
+  void aZeroPaddedIdNamesItsAccount() throws IOException {
+    write(BalanceCheck.FILE_NAME, "0000000000000000000001,5.00\n");
+    BalanceCheck.Outcome o = BalanceCheck.run(dir, Map.of(1L, 500L), Map.of(1L, "CANARY_A"), LOG);
+    assertEquals(500L, o.byAccount().get(1L).moneyCents());
+    assertTrue(o.inputClean());
+  }
+
+  /**
+   * PR 236 review: a key that is one account's id and another account's name is reported as
+   * ambiguous, whether or not the account with that id could be compared.
+   */
+  @Test
+  void aKeyThatIsOneAccountsIdAndAnothersNameIsReportedNotGuessed() throws IOException {
+    // Line 1: account 1's id and account 4's name. Line 2: the id of account 3, which is known but
+    // not compared (an unpriced holding), and account 2's name.
+    write(BalanceCheck.FILE_NAME, "1,5.00\n3,6.00\n");
+    Map<Long, String> names = Map.of(1L, "CANARY_A", 2L, "3", 3L, "CANARY_UNPRICED", 4L, "1");
+    BalanceCheck.Outcome o =
+        BalanceCheck.run(dir, Map.of(1L, 500L, 2L, 600L, 4L, 700L), names, LOG);
+    assertEquals(List.of(1, 2), o.ambiguousLineNumbers());
+    assertEquals(List.of(), o.uncomparedLineNumbers());
+    assertNull(o.byAccount().get(1L).moneyCents());
+    assertNull(o.byAccount().get(2L).moneyCents());
+    assertNull(o.byAccount().get(4L).moneyCents());
+    assertFalse(o.inputClean());
+  }
+
+  @Test
+  void anAccountNamedWithItsOwnIdIsNotAmbiguous() throws IOException {
+    write(BalanceCheck.FILE_NAME, "4,5.00\n");
+    BalanceCheck.Outcome o = BalanceCheck.run(dir, Map.of(4L, 500L), Map.of(4L, "4"), LOG);
+    assertEquals(List.of(), o.ambiguousLineNumbers());
+    assertEquals(500L, o.byAccount().get(4L).moneyCents());
   }
 
   @Test

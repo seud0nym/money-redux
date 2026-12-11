@@ -216,7 +216,8 @@ If a balance still differs by one bill, `stage.schedule_candidate` (see "Balance
 
 Title lines, blank lines, header rows and trailing NUL characters in an export are skipped. A name that fits more than
 one staged account (names can repeat or differ only in case; an exact match wins over a case-insensitive one) is
-reported as ambiguous, never guessed.
+reported as ambiguous, never guessed. So is a simple-layout key that is one account's id (leading zeros allowed) and
+another account's name.
 
 Accepted encodings: UTF-8, UTF-8 with a byte-order mark (the mark is ignored), or Windows-1252 (used when the file is
 not valid UTF-8, as files saved on Windows often are). The encoding used is logged as `stage.check_input_encoding`
