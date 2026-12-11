@@ -43,14 +43,17 @@ final class PrivateReport {
       Categories.Result categories,
       Payees.Result payees,
       BalanceCheck.Outcome balances,
+      Map<Long, Long> unvaluedBalances,
       Classifications.Result classes,
       Transactions.Result txns,
       Loyalty.Result loyalty,
       Map<Long, Map<BalanceComponents.Key, BalanceComponents.Sum>> components,
       List<BalanceSearch.ActRule> actRules,
       List<BalanceSearch.RowCandidate> candidates,
+      List<BalanceSearch.ScheduleCandidate> scheduleCandidates,
       Investments.Result invest,
       BalanceCheck.Outcome values,
+      Map<Long, Long> unvaluedValues,
       List<ValueSearch.Rule> qtyRules,
       Schedules.Result schedules,
       LocalDate today,
@@ -104,12 +107,13 @@ final class PrivateReport {
     lines.add("");
 
     if (balances != null) {
-      balances(lines, byName, balances);
+      balances(lines, byName, balances, unvaluedBalances);
       components(lines, byName, balances, components);
       searches(lines, accountNames, actRules, candidates);
+      dueSchedules(lines, accountNames, scheduleCandidates, schedules);
     }
 
-    investments(lines, accountNames, invest, values, qtyRules);
+    investments(lines, accountNames, invest, values, unvaluedValues, qtyRules);
     schedules(lines, accountNames, payees, schedules, today);
     if (check != null) {
       lines.add(
@@ -260,7 +264,10 @@ final class PrivateReport {
   }
 
   private static void balances(
-      List<String> lines, List<Accounts.Account> byName, BalanceCheck.Outcome b) {
+      List<String> lines,
+      List<Accounts.Account> byName,
+      BalanceCheck.Outcome b,
+      Map<Long, Long> unvalued) {
     lines.add(
         "BALANCES (staged balance = opening balance + all non-void transactions, every date)");
     if (!b.inputPresent()) {
@@ -293,6 +300,13 @@ final class PrivateReport {
     for (Accounts.Account a : byName) {
       BalanceCheck.Line l = b.byAccount().get(a.id());
       if (l == null) {
+        if (unvalued.containsKey(a.id())) {
+          // Not cash alone: the balance is unknown, so the account was not compared.
+          lines.add(
+              String.format(
+                  "  %-6d %-40s %-12s %16s %16s %16s   <-- not compared: %d holding(s) with no usable value",
+                  a.id(), a.name(), a.kind().sql(), "unknown", "", "", unvalued.get(a.id())));
+        }
         continue;
       }
       lines.add(
@@ -307,7 +321,7 @@ final class PrivateReport {
               l.diff() != null && l.diff() != 0 ? "   <-- differs" : ""));
     }
     lines.add(
-        "  Investment accounts: cash only here; their value (cash + holdings + linked cash) is under ACCOUNT VALUES.");
+        "  Investment accounts: own cash + holdings at the latest price, as Money's Account Balances shows them; with the linked cash account too, under ACCOUNT VALUES.");
     lines.add("");
   }
 
@@ -346,6 +360,32 @@ final class PrivateReport {
     if (any) {
       lines.add("");
     }
+  }
+
+  private static void dueSchedules(
+      List<String> lines,
+      Map<Long, String> accountNames,
+      List<BalanceSearch.ScheduleCandidate> candidates,
+      Schedules.Result schedules) {
+    if (candidates.isEmpty()) {
+      return;
+    }
+    Map<Long, Schedules.Schedule> byId = new HashMap<>();
+    schedules.schedules().forEach(s -> byId.put(s.id(), s));
+    lines.add(
+        "DUE SCHEDULED BILLS THAT WOULD EXPLAIN A DIFFERENCE (Money enters a due bill when the file is opened: run"
+            + " Money's reports first, close Money, then copy the file)");
+    for (BalanceSearch.ScheduleCandidate c : candidates) {
+      Schedules.Schedule s = byId.get(c.scheduleId());
+      lines.add(
+          String.format(
+              "  %-30s schedule %-8d next due %s  %14s",
+              accountNames.getOrDefault(c.accountId(), "#" + c.accountId()),
+              c.scheduleId(),
+              s == null ? "?" : s.nextDueOn(),
+              s == null ? "?" : money(s.amountCents())));
+    }
+    lines.add("");
   }
 
   private static void searches(
@@ -404,6 +444,7 @@ final class PrivateReport {
       Map<Long, String> accountNames,
       Investments.Result iv,
       BalanceCheck.Outcome values,
+      Map<Long, Long> unvalued,
       List<ValueSearch.Rule> rules) {
     if (iv == null) {
       return;
@@ -470,6 +511,12 @@ final class PrivateReport {
           }
         }
       }
+      unvalued.forEach(
+          (id, n) ->
+              lines.add(
+                  String.format(
+                      "  %-30s staged %16s  not compared: %d holding(s) with no usable value",
+                      accountNames.getOrDefault(id, "#" + id), "unknown", n)));
       lines.add("");
     }
     if (!rules.isEmpty()) {

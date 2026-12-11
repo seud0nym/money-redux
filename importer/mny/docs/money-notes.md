@@ -83,8 +83,14 @@ using structure only (see `privacy-and-logging.md`).
   too, so no staged transfer loses its partner. Bit 21 already excludes them, so their exact meaning (bill state of
   some kind) does not affect staging; all 44 balances match with them left out. Bit 19 occurs on no row.
 - Opening a file in Money enters the scheduled transactions due that day. A copy taken before Money last opened the
-  file lacks them, while balances read from Money include them (seen 2026-12-01 on three accounts). Copy the file after
-  closing Money, and read the balances in the same session.
+  file lacks them, while balances read from Money include them (seen 2026-12-01 on three accounts). Seen again on the
+  real file (2026-12-10, issue 233): the copy was taken first and the reports run afterwards, and opening the file
+  entered one occurrence each of two fortnightly bills (status 1, due the day before, `cDaysAutoEnter` 0). Two bank
+  accounts differed by exactly those amounts. Each bill's template is an excluded bit-21 row with the same amount, so
+  the balance search pointed at the template; the exclusion rule is right (the account's 7 other bit-21 templates
+  have the same structure and Money leaves them out). Order: open Money, run the reports, close Money, then copy
+  (README, "Check input files"). Staging now names a due schedule that explains a difference
+  (`stage.schedule_candidate`).
 - `cs` is the cleared state: `2` is reconciled (Money shows `R`), `1` is cleared (Money shows `C`) and `0` is not
   cleared. All three confirmed on the sample.
 - `sguid` is a per-row GUID. Not needed.
@@ -115,7 +121,17 @@ using structure only (see `privacy-and-logging.md`).
 ## Splits (`TRN_SPLIT`)
 
 - `TRN_SPLIT(htrn, htrnParent, iSplit)`: each child is itself a `TRN` row with its own category and amount; the parent
-  amount is their sum. In staging, children become `txn_split` rows of the parent and are **not** emitted as `txn` rows.
+  amount is normally their sum (not always: see below). In staging, children become `txn_split` rows of the parent and
+  are **not** emitted as `txn` rows.
+- Money does not enforce that the children add up. Verified on the real file (2026-12-10, issue 228): both split
+  transactions whose children do not add up are loan payments, and Money's own split view
+  shows the same gap, so it is in Money's data, not a misread. One is a regular payment whose total is the principal
+  repaid and whose four lines are the payment less interest less two taxes; the lines come to more than the total, by
+  a gap of 2 digits in cents. The other is the final payment that closes a loan: three lines (regular payment,
+  interest, final payment) that come to more than the total by a gap of 3 digits in cents. No child is voided. Why Money's loan handling left them apart is
+  **(unverified)**; a recalculated principal or a rounded final payment would both fit. Money keeps the total, and the
+  account balance follows it, so staging keeps the total and carries the gap as one uncategorised line
+  (`SPLIT_REMAINDER_ADDED`); the private report lists each one for fixing.
 - A split child can itself be one side of a transfer. The old importer detects this (`toHtrn` found in the children map).
   Staging has no per-split transfer link, so these need an explicit rule once the real data shows how common they are.
 - A transaction with no splits gets one split (`split_no = 0`) carrying its own category.
@@ -194,6 +210,11 @@ head row):
   set). It is stored in `ACCT.amtSpending` on the card account (found by the raw column search). Staging: a transfer
   bill whose template holds 0.00 takes the planner spending of its partner account (negative: paying the card) or,
   failing that, of its own account (positive), counted as `SCHEDULE_AMOUNT_CARD_SPENDING`. Verified on 975 (the only such bill in the active list).
+- Money can hold two identical bills (same date, frequency, payee, account, category and amount; real file
+  2026-12-10, issue 235: two yearly bills on one account, listed as two identical report lines). Nothing in the report
+  tells them apart, so the schedule check pairs identical lines one to one with as many identical staged schedules
+  (`stage.schedule_report_paired`); with more or fewer of either, the lines stay `AMBIGUOUS`. The two date misses
+  (lines 8 and 9) seen the same day were the copy-before-reports trap under Transactions.
 - Twice-monthly (`frq` 3 with `cFrqInst` 2) does not occur in the real file. On the sample (an estimated bill on the
   1st and 16th) the segment rule gives Money's next date and the template gives its amount.
 - A bill whose template has no account (Money's list shows it with a "Write Cheque" payment method and no account,
@@ -283,6 +304,18 @@ head row):
 - Money shows an investment account's value including the cash of its linked cash account (`hacctRel`, either
   direction, to a non-investment account). Verified on the real file: with this, all 8 investment accounts match.
   The linked cash account still has its own balance in Money's account list.
+- Money's **Account Balances** report shows an investment account as its own cash plus its holdings at the latest
+  price, without the linked cash account, which has its own line. Verified on the synthetic sample (2026-12-10:
+  "Investment" plus "Investment (Cash)" in Account Balances equal "Total Investment" in Portfolio Value; all four
+  investment accounts with holdings match) and on the real file (issue 234: the two accounts with holdings, one
+  with five securities and one with one, show the holdings' value; the six others are closed, at zero or cash only).
+  The balance check compares investment accounts that way.
+- The **Portfolio Value by Investment Account** report lists only accounts with holdings. A first real-file export
+  (2026-12-10) was in another layout with no `Total <account>` rows (a header, ten rows and a Grand Total), so the
+  value check compared nothing; it now fails when that happens instead of passing. Exported in the layout of
+  `sample-investments.csv`, the real file's report gives 4 accounts, all matching.
+- Real-file checkpoint (2026-12-10, issue 29, reports exported before the copy): 44 of 44 balances, 4 of 4 investment
+  values and 33 of 33 scheduled bills match.
 - Seen in the real file: `act` codes in use on investment (bit 4) rows are 1, 2, 3, 6, 8, 9, 10, 13, 32 and 33. Leaving
   out rows with codes 1, 2, 3, 6, 9 and 10 makes Money's cash balance match for 4 of 6 investment accounts. Code 6
   is Other Income: it moves cash, not shares.

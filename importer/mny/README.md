@@ -112,7 +112,7 @@ comparison with Money.
 | Staging | Rule |
 |---|---|
 | `txn` | One row per `TRN` row that is not a split child. Skipped and counted: excluded `grftt` bits, no account (null or -1 `hacct`), an account that was not staged, no usable date. Voided rows (`grftt` bit 8) are kept with `is_void = 1`. `number` is `szId` trimmed (Money's leading marker character, if any, is kept: **(unverified)**). `payee_id` is `lHpay` (-1 means none; dangling ids are dropped). `cleared_state` is `cs`: 0 uncleared, 1 cleared, 2 reconciled **(unverified)**; other codes become uncleared. `src_flags` is the raw `grftt`. |
-| `txn_split` | Split children (`TRN_SPLIT.htrn`) become splits of their parent, numbered 0, 1, ... in `iSplit` order, with their own category, amount and memo. A child whose parent was not staged is skipped. A non-transfer transaction without children gets one split with its own `hcat` (-1 means uncategorised). Transfers get no split. If the children do not add up to the transaction (Money shows the gap as unassigned), one more uncategorised split carries the difference: the total and the balance stay Money's. These are counted (`SPLIT_REMAINDER_ADDED`), described by structure in `stage.split_mismatch`, and listed in the private report so they can be fixed in Money. |
+| `txn_split` | Split children (`TRN_SPLIT.htrn`) become splits of their parent, numbered 0, 1, ... in `iSplit` order, with their own category, amount and memo. A child whose parent was not staged is skipped. A non-transfer transaction without children gets one split with its own `hcat` (-1 means uncategorised). Transfers get no split. If the children do not add up to the transaction (Money shows the gap as unassigned), one more uncategorised split carries the difference: the total and the balance stay Money's. These are counted (`SPLIT_REMAINDER_ADDED`), described by structure in `stage.split_mismatch`, and listed in the private report so they can be fixed in Money. The real file has two, both loan payments whose lines Money itself shows not adding up (`docs/money-notes.md`, Splits). |
 | `transfer_txn_id` | From `TRN_XFER(htrnFrom, htrnLink)`, whichever direction(s) Money lists, linked both ways when both sides are staged transactions and neither is linked elsewhere. Anything else is left unlinked and counted per side (`TRANSFER_CONFLICT`, `TRANSFER_TO_SPLIT_CHILD`, `TRANSFER_SIDE_NOT_STAGED`). |
 
 Also logged: a count of `TRN` rows per `grftt` bit (`stage.flag_bit`) and per `cs` code (`stage.cleared_code`), to check
@@ -144,6 +144,14 @@ Checks:
 - `stage.lot_check`: per account and security, the open lots' quantity against the computed holding.
 - `stage.value`: per account, against `private/money-values.csv`: Money's Portfolio Value by Investment Account export,
   or the simple `money-balances.csv` layout holding the value Money shows for each account (see "Check input files").
+  Only accounts with holdings appear in that report. A file from which no account could be compared fails
+  (`stage.value_summary compared=0 ... result=FAIL`), for instance an export without `Total <account>` rows. So does
+  any account with a holding that has no price (`stage.value_unpriced`), whether or not the file names it: that
+  account was not checked. Holdings and cash are worked out exactly in Java (quantity times latest price, rounded
+  half away from zero to the cent; own cash plus linked cash as `v_account_value` defines it), not read from
+  `v_account_value`, whose product is floating point and can be a cent out and whose holdings sum can overflow. A
+  holding, or an account total, too large for 64-bit cents counts as a holding without a usable value, like one with
+  no price: the account is logged and not compared, the check fails, and staging still completes.
 - `stage.qty_rule`: tries every add/remove/no-effect assignment of the activity codes, with prices from the price list
   alone or the price list plus transaction prices, and logs the default rule's match count followed by the best rules
   found. Codes, account ids and counts only.
@@ -192,6 +200,17 @@ is then added) and
 The stage checks compare staging with files you put in the `private/` directory. Each accepts Money's own exported
 report, saved as CSV, so you only drop the export in and rename it; a simple hand-made layout still works.
 
+The reports and the copy must show the same state of the file. Opening a file in Money enters the scheduled bills
+that are due, so reports run after the copy was taken can include payments the copy lacks (this has caught us
+twice). Always work in this order:
+
+1. Open the file in Money and let it enter whatever is due.
+2. Run and export the reports below (Account Balances, Portfolio Value by Investment Account, Scheduled Bills).
+3. Close Money.
+4. Copy the file, then run `extract` and `stage` on the copy, the same day.
+
+If a balance still differs by one bill, `stage.schedule_candidate` (see "Balance check") names it.
+
 | File in `private/` | Export from Money | Simple layout |
 |---|---|---|
 | `money-balances.csv` | **Account Balances** report (with details, as in `src/test/resources/synthetic/sample-account_balances.csv`). The *Current Balance* column is used (not *Opening*); accounts are matched by name. | `<id or account name>,<balance>` per line, e.g. `12,-1234.56`; `#` starts a comment |
@@ -200,7 +219,8 @@ report, saved as CSV, so you only drop the export in and rename it; a simple han
 
 Title lines, blank lines, header rows and trailing NUL characters in an export are skipped. A name that fits more than
 one staged account (names can repeat or differ only in case; an exact match wins over a case-insensitive one) is
-reported as ambiguous, never guessed.
+reported as ambiguous, never guessed. So is a simple-layout key that is one account's id (leading zeros allowed) and
+another account's name.
 
 Accepted encodings: UTF-8, UTF-8 with a byte-order mark (the mark is ignored), or Windows-1252 (used when the file is
 not valid UTF-8, as files saved on Windows often are). The encoding used is logged as `stage.check_input_encoding`
@@ -211,7 +231,9 @@ Lines that could not be used are logged by line number only: `stage.balance_inpu
 `stage.balance_input_unmatched` (no staged account of that name), `stage.balance_input_ambiguous`. For the schedules
 report, `stage.schedule_report` gives the bills read, matched and not matched; `stage.schedule_report_miss` counts the
 unmatched by reason (`DATE`, `FREQUENCY`, `PAYEE`, `AMOUNT`, `AMBIGUOUS`: the first criterion that no staged schedule
-satisfied), and `stage.schedule_report_line` gives each unmatched line number with its reason.
+satisfied), and `stage.schedule_report_line` gives each unmatched line number with its reason. Identical bills
+(Money can list two identical lines) are paired one to one with as many identical staged schedules and counted by
+`stage.schedule_report_paired`; only when the counts differ are they `AMBIGUOUS`.
 
 ### Balance check
 
@@ -220,7 +242,15 @@ with its Money id. To compare automatically, put the Account Balances export (ab
 or create it with one line per account: `<id or account name>,<balance>`, for example `12,-1234.56`. Standard CSV
 quoting works, as a spreadsheet writes it: `"Savings, joint","1,234.56"`. The next
 `stage` run logs, per account, only the id, kind, match, the sign of the difference and its number of digits, plus a
-summary. The exact differences appear in the private report only. Investment accounts hold cash only until step 5.
+summary. The exact differences appear in the private report only. An investment account is compared as Money's
+Account Balances report shows it: its own cash plus its holdings at the latest price. Its linked cash account (the
+"(Cash)" account) is listed and compared as an account of its own. An investment account with a holding that has no
+price (or a value too large for 64-bit cents) has no known balance: it is left out, logged as
+`stage.balance_unpriced` (id, holdings without a usable value). With a balances file the check fails
+(`stage.balance_summary ... result=FAIL`); without one, the event is still logged, alongside `stage.balance_no_input`,
+and no check result is emitted. The private report lists it with an unknown balance, marked as not compared
+(likewise under ACCOUNT VALUES). The Portfolio Value report's total for the account includes that linked cash; the
+value check (`stage.value`) compares that.
 
 For each account that differs, `stage.balance_component` lists groups of that account's Money rows:
 - included in the balance: staged rows by flag bit, future-dated rows, transfers to split lines;
@@ -235,6 +265,16 @@ Two searches follow; both log ids and codes only, and give details in the privat
   if every account that already matches still does. It also logs rows per code (`stage.act_count`).
 - `stage.row_candidate`: for each differing account, single Money rows (by Money id) whose inclusion (`ADD`) or
   exclusion (`REMOVE`) alone would make the balances equal.
+
+Every `stage` run logs `stage.schedules_due` (WARN, a count) and `stage.schedule_due` (each schedule id, at most 20)
+for active schedules due on or before the run date: Money enters or offers these when the file is opened. On its own
+the warning is expected (an overdue bill that Money lists but has not entered); it matters only with a differing
+balance. In the
+balance check, `stage.schedule_candidate` (WARN) names a differing account and a due schedule whose next occurrence
+alone explains the difference (in the schedule's account, or in its transfer account). That means Money's report was
+read after the file was opened and the bill entered: redo the run in the order under "Check input files". The bill
+template is an excluded row with the same amount, so `stage.row_candidate` lists it too; it is not the cause. The
+private report lists the schedule, its next date and amount.
 
 ## `columns`: describe raw tables
 

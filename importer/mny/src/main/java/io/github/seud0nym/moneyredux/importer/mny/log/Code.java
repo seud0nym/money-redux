@@ -98,10 +98,27 @@ public enum Code implements LogCode {
    */
   STAGE_ROW_CANDIDATE("stage.row_candidate", Level.INFO, req(ID, TXN_ID, COMPONENT, EXPLAINS)),
   /**
+   * A due schedule (see {@link #STAGE_SCHEDULES_DUE}) whose next occurrence alone explains an
+   * account's difference: Money most likely entered it when the file was opened after the copy.
+   */
+  STAGE_SCHEDULE_CANDIDATE("stage.schedule_candidate", Level.WARN, req(ID, SCHEDULE_ID)),
+  /**
+   * Active schedules due on or before the run date. Opening the file in Money enters or offers
+   * them, so reports read from Money after the copy was taken can include payments the copy lacks.
+   */
+  STAGE_SCHEDULES_DUE("stage.schedules_due", Level.WARN, req(COUNT)),
+  /** One due schedule, by id (at most 20 are listed). */
+  STAGE_SCHEDULE_DUE("stage.schedule_due", Level.INFO, req(ID)),
+  /**
    * One account's staged value (cash plus holdings at the latest price) compared with Money's
    * value.
    */
   STAGE_VALUE("stage.value", Level.INFO, req(ID, KIND, MATCH, DIFF_SIGN, DIFF_DIGITS)),
+  /**
+   * An investment account left out of the balance check: COUNT of its holdings have no price, so
+   * its balance (cash plus holdings) is unknown. The balance check then fails.
+   */
+  STAGE_BALANCE_UNPRICED("stage.balance_unpriced", Level.ERROR, req(ID, COUNT)),
   /** An account's value cannot be computed: a holding has no price. */
   STAGE_VALUE_UNPRICED("stage.value_unpriced", Level.ERROR, req(ID, COUNT)),
   STAGE_VALUE_SUMMARY(
@@ -182,6 +199,12 @@ public enum Code implements LogCode {
   STAGE_SCHEDULE_REPORT_LINE("stage.schedule_report_line", Level.ERROR, req(LINE, MISS)),
   /** Scheduled Bills report totals: bills read, matched to a staged schedule, and not matched. */
   STAGE_SCHEDULE_REPORT("stage.schedule_report", Level.INFO, req(COMPARED, EXPLAINED, DIFFERING)),
+  /**
+   * Report lines that were identical bills (same date, frequency, payee and amount), matched one to
+   * one with as many identical staged schedules. Counted in {@link #STAGE_SCHEDULE_REPORT}'s
+   * explained.
+   */
+  STAGE_SCHEDULE_REPORT_PAIRED("stage.schedule_report_paired", Level.INFO, req(COUNT)),
   /** Scheduled Bills report lines not matched, by reason. */
   STAGE_SCHEDULE_REPORT_MISS("stage.schedule_report_miss", Level.INFO, req(MISS, COUNT)),
   /**

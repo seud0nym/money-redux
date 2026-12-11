@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.importer.mny.stage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -136,6 +137,61 @@ class CheckReportTest {
     assertEquals(List.of(), o.ambiguousLineNumbers());
     assertEquals(500L, o.byAccount().get(1L).moneyCents());
     assertEquals(600L, o.byAccount().get(2L).moneyCents());
+  }
+
+  @Test
+  void anIdIsReadWithLeadingZerosAndOnlyAnIdTooLargeForALongIsNotOne() {
+    assertEquals(7L, BalanceCheck.idOf("007"));
+    assertEquals(7L, BalanceCheck.idOf("0000000000000000000007"));
+    assertEquals(-1L, BalanceCheck.idOf("-1"));
+    assertEquals(0L, BalanceCheck.idOf("-000"));
+    assertEquals(999_999_999_999_999_999L, BalanceCheck.idOf("999999999999999999"));
+    // PR 236 review: every value that fits in a long is an id, including both limits.
+    assertEquals(1_000_000_000_000_000_000L, BalanceCheck.idOf("1000000000000000000"));
+    assertEquals(Long.MAX_VALUE, BalanceCheck.idOf("9223372036854775807"));
+    assertEquals(Long.MIN_VALUE, BalanceCheck.idOf("-9223372036854775808"));
+    assertEquals(Long.MAX_VALUE, BalanceCheck.idOf("0009223372036854775807"));
+    assertNull(BalanceCheck.idOf("9223372036854775808"));
+    assertNull(BalanceCheck.idOf("-9223372036854775809"));
+    assertNull(BalanceCheck.idOf("12345678901234567890"));
+    assertNull(BalanceCheck.idOf("CANARY_7"));
+    assertNull(BalanceCheck.idOf(""));
+  }
+
+  @Test
+  void aZeroPaddedIdNamesItsAccount() throws IOException {
+    write(BalanceCheck.FILE_NAME, "0000000000000000000001,5.00\n");
+    BalanceCheck.Outcome o = BalanceCheck.run(dir, Map.of(1L, 500L), Map.of(1L, "CANARY_A"), LOG);
+    assertEquals(500L, o.byAccount().get(1L).moneyCents());
+    assertTrue(o.inputClean());
+  }
+
+  /**
+   * PR 236 review: a key that is one account's id and another account's name is reported as
+   * ambiguous, whether or not the account with that id could be compared.
+   */
+  @Test
+  void aKeyThatIsOneAccountsIdAndAnothersNameIsReportedNotGuessed() throws IOException {
+    // Line 1: account 1's id and account 4's name. Line 2: the id of account 3, which is known but
+    // not compared (an unpriced holding), and account 2's name.
+    write(BalanceCheck.FILE_NAME, "1,5.00\n3,6.00\n");
+    Map<Long, String> names = Map.of(1L, "CANARY_A", 2L, "3", 3L, "CANARY_UNPRICED", 4L, "1");
+    BalanceCheck.Outcome o =
+        BalanceCheck.run(dir, Map.of(1L, 500L, 2L, 600L, 4L, 700L), names, LOG);
+    assertEquals(List.of(1, 2), o.ambiguousLineNumbers());
+    assertEquals(List.of(), o.uncomparedLineNumbers());
+    assertNull(o.byAccount().get(1L).moneyCents());
+    assertNull(o.byAccount().get(2L).moneyCents());
+    assertNull(o.byAccount().get(4L).moneyCents());
+    assertFalse(o.inputClean());
+  }
+
+  @Test
+  void anAccountNamedWithItsOwnIdIsNotAmbiguous() throws IOException {
+    write(BalanceCheck.FILE_NAME, "4,5.00\n");
+    BalanceCheck.Outcome o = BalanceCheck.run(dir, Map.of(4L, 500L), Map.of(4L, "4"), LOG);
+    assertEquals(List.of(), o.ambiguousLineNumbers());
+    assertEquals(500L, o.byAccount().get(4L).moneyCents());
   }
 
   @Test
@@ -276,6 +332,39 @@ class CheckReportTest {
         match.misses());
     assertEquals(3, match.matched());
     assertEquals(-200000L, expected.get(0).cents());
+  }
+
+  /**
+   * Issue 235: Money lists two identical bills as two identical lines. With exactly as many
+   * identical schedules they are paired one to one; with more lines than schedules they stay
+   * ambiguous.
+   */
+  @Test
+  void identicalBillLinesArePairedWithAsManyIdenticalSchedules() throws IOException {
+    String twin = "2027-01-02,Monthly,CANARY_TWIN,CANARY_ACCT,CANARY_CAT,-22.0000\r\n";
+    String head = "Scheduled Bills\r\n\r\nDate,Frequency,Payee,Account,Category,Amount\r\n";
+    write(ScheduleCheck.FILE_NAME, head + twin + twin);
+    ScheduleCheck.ReportMatch match = new ScheduleCheck.ReportMatch();
+    List<ScheduleCheck.Expected> expected =
+        ScheduleCheck.read(dir, TODAY, new ArrayList<>(), LOG, staged(), match);
+    assertEquals(Map.of(), match.misses());
+    assertEquals(2, match.matched());
+    assertEquals(2, match.paired());
+    assertEquals(List.of(13L, 14L), expected.stream().map(ScheduleCheck.Expected::id).toList());
+    assertEquals(LocalDate.of(2027, 1, 2), expected.get(1).date());
+    assertEquals(-2200L, expected.get(1).cents());
+
+    write(ScheduleCheck.FILE_NAME, head + twin + twin + twin);
+    match = new ScheduleCheck.ReportMatch();
+    expected = ScheduleCheck.read(dir, TODAY, new ArrayList<>(), LOG, staged(), match);
+    assertEquals(List.of(), expected);
+    assertEquals(0, match.paired());
+    assertEquals(
+        Map.of(
+            4, ScheduleCheck.Miss.AMBIGUOUS,
+            5, ScheduleCheck.Miss.AMBIGUOUS,
+            6, ScheduleCheck.Miss.AMBIGUOUS),
+        match.misses());
   }
 
   @Test

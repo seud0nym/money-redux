@@ -617,6 +617,24 @@ class CanaryTest {
 
     s.add(
         new Scenario(
+            "stage: due schedule explains a balance",
+            Main.EXIT_PASS,
+            "event=stage.schedule_candidate id=1 schedule_id=5",
+            () -> {
+              Map<Long, Long> e = TransactionStageTest.expectedBalances();
+              return stageAlteredWithBalances(
+                  "1,"
+                      + java.math.BigDecimal.valueOf(e.get(1L) - 25000, 2)
+                      + "\n2,"
+                      + java.math.BigDecimal.valueOf(e.get(2L) + 25000, 2)
+                      + "\n",
+                  "UPDATE BILL SET dt = '"
+                      + java.time.LocalDate.now().minusDays(1)
+                      + "T00:00:00' WHERE hbill = 5");
+            }));
+
+    s.add(
+        new Scenario(
             "lost row",
             Main.EXIT_VERIFY_FAILED,
             "event=raw.discarded reason=COUNT_MISMATCH",
@@ -633,7 +651,15 @@ class CanaryTest {
 
   /** Archives the fixture, alters the raw copy with SQL, then runs stage on it. */
   static TestRun.Result stageAltered(String... sql) throws Exception {
+    return stageAlteredWithBalances(null, sql);
+  }
+
+  /** As {@link #stageAltered}, with {@code balances} (if not null) as money-balances.csv. */
+  static TestRun.Result stageAlteredWithBalances(String balances, String... sql) throws Exception {
     Path[] d = dirs();
+    if (balances != null) {
+      Files.writeString(ownerOnlyDir(d[0].resolve("p")).resolve("money-balances.csv"), balances);
+    }
     TestRun.Result r =
         TestRun.run(
             ENV,

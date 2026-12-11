@@ -293,33 +293,53 @@ class TransactionStageTest {
     }
   }
 
-  @Test
-  void splitMismatchGetsARemainderLineAndIsDiagnosed() throws Exception {
-    Path o = Files.createDirectories(tmp.resolve("mismatch"));
+  /** Extracts into {@code o}, alters a copy of the raw archive with {@code sql} and stages it. */
+  static TestRun.Result stageAltered(Path o, String[] sql) throws Exception {
     assertEquals(Main.EXIT_PASS, extract(o, o.resolve("private")).exit());
-    Path raw = o.resolve("raw-mismatch.sqlite");
+    Path raw = o.resolve("raw-altered.sqlite");
     Files.copy(o.resolve("raw.sqlite"), raw);
     try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + raw);
         Statement st = c.createStatement()) {
-      for (String q : SPLIT_MISMATCH_SQL) {
+      for (String q : sql) {
         st.execute(q);
       }
     }
-    Path logs = o.resolve("logs-mismatch");
-    TestRun.Result r =
-        TestRun.run(
-            Map.of(),
-            Faults.NONE,
-            logs,
-            "stage",
-            "--raw",
-            raw.toString(),
-            "--out",
-            o.toString(),
-            "--logs",
-            logs.toString(),
-            "--private",
-            o.resolve("private").toString());
+    Path logs = o.resolve("logs-altered");
+    return TestRun.run(
+        Map.of(),
+        Faults.NONE,
+        logs,
+        "stage",
+        "--raw",
+        raw.toString(),
+        "--out",
+        o.toString(),
+        "--logs",
+        logs.toString(),
+        "--private",
+        o.resolve("private").toString());
+  }
+
+  static List<List<Object>> splitsOf(Path o, long txnId) throws Exception {
+    try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + o.resolve("staging.sqlite"));
+        Statement st = c.createStatement();
+        ResultSet rs =
+            st.executeQuery(
+                "SELECT split_no, category_id, amount_cents FROM txn_split WHERE txn_id = "
+                    + txnId
+                    + " ORDER BY split_no")) {
+      List<List<Object>> got = new ArrayList<>();
+      while (rs.next()) {
+        got.add(java.util.Arrays.asList(rs.getLong(1), rs.getObject(2), rs.getLong(3)));
+      }
+      return got;
+    }
+  }
+
+  @Test
+  void splitMismatchGetsARemainderLineAndIsDiagnosed() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("mismatch"));
+    TestRun.Result r = stageAltered(o, SPLIT_MISMATCH_SQL);
     assertEquals(Main.EXIT_PASS, r.exit(), r.console());
     assertTrue(
         r.console()
@@ -331,26 +351,82 @@ class TransactionStageTest {
         r.console().contains("entity=TXN adjustment=SPLIT_REMAINDER_ADDED count=1"), r.console());
     assertTrue(
         r.console().contains("event=stage.check check=v_chk_split_totals rows=0"), r.console());
+    assertEquals(
+        List.of(
+            java.util.Arrays.asList(0L, 3, -3000L),
+            java.util.Arrays.asList(1L, 3, -2000L),
+            java.util.Arrays.asList(2L, null, 2000L)),
+        splitsOf(o, 4001));
+    String report = Files.readString(o.resolve("private").resolve("report.txt"));
+    assertTrue(report.contains("SPLIT TRANSACTIONS WHOSE LINES DID NOT ADD UP (1"), report);
+    assertTrue(report.contains("remainder          20.00"), report);
+  }
+
+  /**
+   * Two loan payments whose split lines Money itself shows not adding up to the transaction, as
+   * found on a real file (issue 228). 4101: a payment in the loan account whose total is the
+   * principal repaid and whose lines are the payment less interest less two taxes, 0.47 more than
+   * the total. 4111: a final payment (regular payment, interest, final payment) whose lines are
+   * 3.12 more than the total. No line is void, a transfer or excluded.
+   */
+  static final String[] LOAN_PAYMENT_MISMATCH_SQL = {
+    "INSERT INTO TRN (htrn, hacct, amt, dt, grftt, cs, hcat, lHpay, lHcls1, lHcls2, mMemo) VALUES"
+        + " (4101, 6, '100.0000', '1987-09-13T00:00:00', 0, 1, -1, -1, -1, -1, NULL),"
+        + " (4102, 6, '150.0000', '1987-09-13T00:00:00', 64, 1, 3, -1, -1, -1, NULL),"
+        + " (4103, 6, '-40.0000', '1987-09-13T00:00:00', 64, 1, 6, -1, -1, -1, NULL),"
+        + " (4104, 6, '-5.0000', '1987-09-13T00:00:00', 64, 1, 6, -1, -1, -1, NULL),"
+        + " (4105, 6, '-4.5300', '1987-09-13T00:00:00', 64, 1, 6, -1, -1, -1, NULL),"
+        + " (4111, 1, '-500.0000', '1987-09-14T00:00:00', 0, 1, -1, -1, -1, -1, NULL),"
+        + " (4112, 1, '-300.0000', '1987-09-14T00:00:00', 64, 1, 3, -1, -1, -1, NULL),"
+        + " (4113, 1, '-20.0000', '1987-09-14T00:00:00', 64, 1, 6, -1, -1, -1, NULL),"
+        + " (4114, 1, '-183.1200', '1987-09-14T00:00:00', 64, 1, 3, -1, -1, -1, NULL)",
+    "INSERT INTO TRN_SPLIT (htrn, htrnParent, iSplit) VALUES (4102, 4101, 0), (4103, 4101, 1),"
+        + " (4104, 4101, 2), (4105, 4101, 3), (4112, 4111, 0), (4113, 4111, 1), (4114, 4111, 2)",
+  };
+
+  @Test
+  void loanPaymentWhoseLinesMoneyShowsNotAddingUpKeepsItsTotal() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("loan-mismatch"));
+    TestRun.Result r = stageAltered(o, LOAN_PAYMENT_MISMATCH_SQL);
+    assertEquals(Main.EXIT_PASS, r.exit(), r.console());
+    for (String e :
+        List.of(
+            "event=stage.split_mismatch id=4101 count=4 void_count=0 diff_sign=POSITIVE"
+                + " diff_digits=2 match_without_void=false",
+            "event=stage.split_mismatch id=4111 count=3 void_count=0 diff_sign=NEGATIVE"
+                + " diff_digits=3 match_without_void=false",
+            "entity=TXN adjustment=SPLIT_REMAINDER_ADDED count=2",
+            "event=stage.check check=v_chk_split_totals rows=0")) {
+      assertTrue(r.console().contains(e), "missing: " + e + "\n" + r.console());
+    }
+    // The total (and so the balance) stays Money's; the gap is one uncategorised line.
+    assertEquals(
+        List.of(
+            java.util.Arrays.asList(0L, 3, 15000L),
+            java.util.Arrays.asList(1L, 6, -4000L),
+            java.util.Arrays.asList(2L, 6, -500L),
+            java.util.Arrays.asList(3L, 6, -453L),
+            java.util.Arrays.asList(4L, null, -47L)),
+        splitsOf(o, 4101));
+    assertEquals(
+        List.of(
+            java.util.Arrays.asList(0L, 3, -30000L),
+            java.util.Arrays.asList(1L, 6, -2000L),
+            java.util.Arrays.asList(2L, 3, -18312L),
+            java.util.Arrays.asList(3L, null, 312L)),
+        splitsOf(o, 4111));
     try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + o.resolve("staging.sqlite"));
         Statement st = c.createStatement();
         ResultSet rs =
             st.executeQuery(
-                "SELECT split_no, category_id, amount_cents FROM txn_split"
-                    + " WHERE txn_id = 4001 ORDER BY split_no")) {
-      List<List<Object>> got = new ArrayList<>();
-      while (rs.next()) {
-        got.add(java.util.Arrays.asList(rs.getLong(1), rs.getObject(2), rs.getLong(3)));
-      }
-      assertEquals(
-          List.of(
-              java.util.Arrays.asList(0L, 3, -3000L),
-              java.util.Arrays.asList(1L, 3, -2000L),
-              java.util.Arrays.asList(2L, null, 2000L)),
-          got);
+                "SELECT id, amount_cents FROM txn WHERE id IN (4101, 4111) ORDER BY id")) {
+      assertTrue(rs.next());
+      assertEquals(10000L, rs.getLong(2));
+      assertTrue(rs.next());
+      assertEquals(-50000L, rs.getLong(2));
     }
     String report = Files.readString(o.resolve("private").resolve("report.txt"));
-    assertTrue(report.contains("SPLIT TRANSACTIONS WHOSE LINES DID NOT ADD UP (1"), report);
-    assertTrue(report.contains("remainder          20.00"), report);
+    assertTrue(report.contains("SPLIT TRANSACTIONS WHOSE LINES DID NOT ADD UP (2"), report);
   }
 
   @Test
@@ -458,6 +534,133 @@ class TransactionStageTest {
     String untimed = CanaryTest.withoutTimings(c);
     assertFalse(untimed.contains("28.00") || untimed.contains("2800"), "no amounts in the log");
     assertTrue(Files.readString(priv.resolve("report.txt")).contains("ACCOUNT VALUES"));
+  }
+
+  /**
+   * Issue 234 review: an investment account's balance is cash plus holdings, so with an unpriced
+   * holding it is unknown. The account is left out by id and the balance check fails, rather than
+   * comparing the priced part as if it were the whole.
+   */
+  @Test
+  void investmentAccountWithAnUnpricedHoldingIsNotComparedAndFailsTheCheck() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("unpriced"));
+    Path priv = CanaryTest.ownerOnlyDir(o.resolve("private"));
+    Map<Long, Long> e = expectedBalances();
+    Files.writeString(
+        priv.resolve("money-balances.csv"),
+        "1," + BigDecimal.valueOf(e.get(1L), 2) + "\n6,98765.43\n");
+    // Account 6 holds security 7: make it an investment account and take away every price.
+    TestRun.Result r =
+        stageAltered(
+            o,
+            new String[] {
+              "UPDATE ACCT SET at = 5 WHERE hacct = 6",
+              "DELETE FROM SP",
+              "UPDATE TRN_INV SET dPrice = 0"
+            });
+    String c = r.console();
+    assertTrue(c.contains("event=stage.balance_unpriced id=6 count=1"), c);
+    assertFalse(c.contains("event=stage.balance id=6 "), c);
+    assertTrue(c.contains("event=stage.balance id=1 kind=BANK match=true"), c);
+    assertTrue(c.contains("event=stage.balance_summary compared=1 mismatches=0"), c);
+    assertTrue(c.contains("input_unmatched=0 result=FAIL"), c);
+    // PR 236 review: the private report keeps the account, marked as not compared.
+    String report = Files.readString(priv.resolve("report.txt"));
+    assertTrue(
+        report
+            .lines()
+            .anyMatch(
+                l ->
+                    l.contains("unknown")
+                        && l.contains("<-- not compared: 1 holding(s) with no usable value")),
+        report);
+  }
+
+  /**
+   * PR 236 review: without a balances file the account with no usable value is still logged, and
+   * still listed in the private report.
+   */
+  @Test
+  void investmentAccountWithAnUnpricedHoldingIsLoggedWithoutBalanceInput() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("unpriced-no-input"));
+    TestRun.Result r =
+        stageAltered(
+            o,
+            new String[] {
+              "UPDATE ACCT SET at = 5 WHERE hacct = 6",
+              "DELETE FROM SP",
+              "UPDATE TRN_INV SET dPrice = 0"
+            });
+    String c = r.console();
+    assertTrue(c.contains("event=stage.balance_unpriced id=6 count=1"), c);
+    assertTrue(c.contains("event=stage.balance_no_input"), c);
+    String report = Files.readString(o.resolve("private").resolve("report.txt"));
+    assertTrue(report.contains("<-- not compared: 1 holding(s) with no usable value"), report);
+  }
+
+  /**
+   * PR 236 review: an input line naming an account whose value is unknown (an unpriced holding) was
+   * dropped and the value check could still pass. It is unchecked, so the check fails.
+   */
+  @Test
+  void valuesLineNamingAnAccountWithAnUnpricedHoldingFailsTheCheck() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("values-unpriced"));
+    Path priv = CanaryTest.ownerOnlyDir(o.resolve("private"));
+    Files.writeString(
+        priv.resolve("money-values.csv"),
+        "1," + BigDecimal.valueOf(expectedBalances().get(1L), 2) + "\n6,98765.43\n");
+    // Account 6 holds security 7: take away every price.
+    TestRun.Result r =
+        stageAltered(o, new String[] {"DELETE FROM SP", "UPDATE TRN_INV SET dPrice = 0"});
+    String c = r.console();
+    assertTrue(c.contains("event=stage.value_unpriced id=6 count=1"), c);
+    assertFalse(c.contains("event=stage.value id=6 "), c);
+    assertTrue(c.contains("event=stage.value id=1 kind=BANK match=true"), c);
+    String summary =
+        c.lines().filter(l -> l.contains("event=stage.value_summary")).findFirst().orElseThrow();
+    assertTrue(summary.contains("compared=1 mismatches=0"), summary);
+    assertTrue(summary.contains("input_unmatched=0 result=FAIL"), summary);
+    String report = Files.readString(priv.resolve("report.txt"));
+    assertTrue(report.contains("not compared: 1 holding(s) with no usable value"), report);
+  }
+
+  /**
+   * PR 236 review: an account with no usable value fails the value check even when no input line
+   * names it, as it does the balance check.
+   */
+  @Test
+  void accountWithAnUnpricedHoldingFailsTheValueCheckWhenTheInputLeavesItOut() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("values-unpriced-unnamed"));
+    Path priv = CanaryTest.ownerOnlyDir(o.resolve("private"));
+    Files.writeString(
+        priv.resolve("money-values.csv"),
+        "1," + BigDecimal.valueOf(expectedBalances().get(1L), 2) + "\n");
+    TestRun.Result r =
+        stageAltered(o, new String[] {"DELETE FROM SP", "UPDATE TRN_INV SET dPrice = 0"});
+    String c = r.console();
+    assertTrue(c.contains("event=stage.value_unpriced id=6 count=1"), c);
+    String summary =
+        c.lines().filter(l -> l.contains("event=stage.value_summary")).findFirst().orElseThrow();
+    assertTrue(summary.contains("compared=1 mismatches=0"), summary);
+    assertTrue(summary.contains("input_unmatched=0 result=FAIL"), summary);
+  }
+
+  /** Issue 234: a Portfolio Value export without per-account totals compares nothing: a failure. */
+  @Test
+  void valuesExportWithoutAccountTotalsFails() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("values-no-totals"));
+    Path priv = CanaryTest.ownerOnlyDir(o.resolve("private"));
+    Files.writeString(
+        priv.resolve("money-values.csv"),
+        "Portfolio Value by Investment Account\r\n\r\n"
+            + ",,,,Avg Cost,Unrealised,\r\n"
+            + "Investment,Quantity,Latest Price,Cost Basis,Per Share,Gain / Loss,Value\r\n\r\n"
+            + "CANARY_SECURITY,1.000,AU$1.000,1.0000,1.000,0.0000,1.0000\r\n\r\n"
+            + "Grand Total,,,1.0000,,0.0000,1.0000\r\n");
+    TestRun.Result r = extract(o, priv);
+    String c = r.console();
+    assertTrue(c.contains("event=stage.value_summary compared=0 mismatches=0 not_in_input="), c);
+    assertTrue(c.contains("input_unmatched=0 result=FAIL"), c);
   }
 
   @Test
@@ -610,6 +813,47 @@ class TransactionStageTest {
     assertTrue(report.contains("-123.45   <-- differs"), report);
     assertTrue(report.contains("WHY BALANCES DIFFER"), report);
     assertTrue(report.contains("matched no account [7]"), report);
+  }
+
+  /**
+   * Issue 233: Money's reports were read after the file had been copied, and opening it in Money
+   * entered a bill due the day before. The copy lacks that payment; staging names the due schedule
+   * whose one occurrence explains each differing account (here a transfer: both sides).
+   */
+  @Test
+  void dueScheduleEnteredByMoneyAfterTheCopyIsNamedAsTheCause() throws Exception {
+    Path o = Files.createDirectories(tmp.resolve("due"));
+    Path priv = CanaryTest.ownerOnlyDir(o.resolve("private"));
+    Map<Long, Long> e = expectedBalances();
+    // Schedule 5: monthly transfer of -250.00 from account 1 to account 2. Money entered it.
+    Files.writeString(
+        priv.resolve("money-balances.csv"),
+        String.join(
+            "\n",
+            "1," + BigDecimal.valueOf(e.get(1L) - 25000, 2),
+            "2," + BigDecimal.valueOf(e.get(2L) + 25000, 2),
+            "4," + BigDecimal.valueOf(e.get(4L), 2),
+            ""));
+    String yesterday = java.time.LocalDate.now().minusDays(1) + "T00:00:00";
+    TestRun.Result r =
+        stageAltered(o, new String[] {"UPDATE BILL SET dt = '" + yesterday + "' WHERE hbill = 5"});
+    String c = r.console();
+    assertEquals(Main.EXIT_PASS, r.exit(), c);
+    for (String x :
+        List.of(
+            "event=stage.schedules_due count=1",
+            "event=stage.schedule_due id=5",
+            "event=stage.balance id=1 kind=BANK match=false diff_sign=POSITIVE diff_digits=5",
+            "event=stage.balance id=4 kind=CASH match=true",
+            "event=stage.schedule_candidate id=1 schedule_id=5",
+            "event=stage.schedule_candidate id=2 schedule_id=5")) {
+      assertTrue(c.contains(x), "missing: " + x + "\n" + c);
+    }
+    assertFalse(c.contains("event=stage.schedule_candidate id=4 "), c);
+    assertFalse(CanaryTest.withoutTimings(c).contains("25000"), c);
+    String report = Files.readString(priv.resolve("report.txt"));
+    assertTrue(report.contains("DUE SCHEDULED BILLS THAT WOULD EXPLAIN A DIFFERENCE"), report);
+    assertTrue(report.contains("schedule 5 "), report);
   }
 
   @Test

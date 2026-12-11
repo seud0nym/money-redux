@@ -151,6 +151,9 @@ public final class ScheduleCheck {
       String payee,
       long amountCents) {}
 
+  /** A report line that fits several schedules on every compared column. */
+  private record Tied(int line, LocalDate date, long cents) {}
+
   /**
    * What reading a Scheduled Bills report found: how many bill lines it held and which did not
    * match (by line number). {@code report} is false for the simple layout.
@@ -158,6 +161,7 @@ public final class ScheduleCheck {
   public static final class ReportMatch {
     boolean report;
     int bills;
+    int paired;
     final Map<Integer, Miss> misses = new java.util.TreeMap<>();
 
     public boolean report() {
@@ -166,6 +170,11 @@ public final class ScheduleCheck {
 
     public int bills() {
       return bills;
+    }
+
+    /** Matched lines that were identical bills, paired one to one with identical schedules. */
+    public int paired() {
+      return paired;
     }
 
     public Map<Integer, Miss> misses() {
@@ -264,6 +273,7 @@ public final class ScheduleCheck {
       return null;
     }
     List<String> lines = CheckInput.readLines(file, CheckInput.Which.SCHEDULES, log);
+    Map<List<Long>, List<Tied>> tied = new java.util.LinkedHashMap<>();
     int header = -1;
     int dateCol = -1;
     int frqCol = -1;
@@ -345,10 +355,29 @@ public final class ScheduleCheck {
             }
           }
         }
-        if (miss != null) {
+        if (miss == Miss.AMBIGUOUS) {
+          List<Long> ids = hits.stream().map(Staged::id).sorted().toList();
+          tied.computeIfAbsent(ids, k -> new ArrayList<>()).add(new Tied(i + 1, d, cents));
+        } else if (miss != null) {
           match.misses.put(i + 1, miss);
         } else {
           out.add(new Expected(hits.get(0).id(), d, cents));
+        }
+      }
+      // Lines that fit the same set of schedules on every compared column are interchangeable
+      // (Money lists two identical bills as two identical lines). When there are exactly as many
+      // such lines as schedules, pair them one to one in order: each schedule's date and amount are
+      // then confirmed, and none is used twice. Otherwise the lines stay ambiguous.
+      for (Map.Entry<List<Long>, List<Tied>> e : tied.entrySet()) {
+        List<Long> ids = e.getKey();
+        List<Tied> group = e.getValue();
+        if (group.size() == ids.size()) {
+          for (int k = 0; k < group.size(); k++) {
+            out.add(new Expected(ids.get(k), group.get(k).date(), group.get(k).cents()));
+          }
+          match.paired += group.size();
+        } else {
+          group.forEach(t -> match.misses.put(t.line(), Miss.AMBIGUOUS));
         }
       }
       return out;

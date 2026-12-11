@@ -211,7 +211,11 @@ public final class Stager {
   private Map<Long, Map<BalanceComponents.Key, BalanceComponents.Sum>> lastComponents = Map.of();
   private List<BalanceSearch.ActRule> lastActRules = List.of();
   private List<BalanceSearch.RowCandidate> lastCandidates = List.of();
+  private List<BalanceSearch.ScheduleCandidate> lastScheduleCandidates = List.of();
   private BalanceCheck.Outcome lastValues;
+  // Accounts with no usable holdings value, by id: the number of such holdings (at least 1).
+  private Map<Long, Long> lastUnvaluedBalances = Map.of();
+  private Map<Long, Long> lastUnvaluedValues = Map.of();
   private List<ValueSearch.Rule> lastQtyRules = List.of();
   // private Map<Long, Long> lastValueCents = Map.of();
   private ScheduleCheck.Outcome lastScheduleCheck;
@@ -505,6 +509,13 @@ public final class Stager {
     }
     logAdjustments(Entity.CLASSIFICATION, t.classes().tally());
     logAdjustments(Entity.SCHEDULE, t.schedules().tally());
+    List<Schedules.Schedule> due = BalanceSearch.due(t.schedules().schedules(), t.runDate());
+    if (!due.isEmpty()) {
+      log.event(Code.STAGE_SCHEDULES_DUE).with(Field.COUNT, due.size()).emit();
+      due.stream()
+          .limit(MAX_CHECK_IDS)
+          .forEach(s -> log.event(Code.STAGE_SCHEDULE_DUE).with(Field.ID, s.id()).emit());
+    }
     logAdjustments(Entity.BUDGET, t.budgets().tally());
     for (Budgets.Budget b :
         t.budgets().budgets()) { // structure only: which flags each budget row carries
@@ -636,14 +647,17 @@ public final class Stager {
                       t.categories(),
                       t.payees(),
                       balances,
+                      lastUnvaluedBalances,
                       t.classes(),
                       t.txns(),
                       t.loyalty(),
                       lastComponents,
                       lastActRules,
                       lastCandidates,
+                      lastScheduleCandidates,
                       t.invest(),
                       lastValues,
+                      lastUnvaluedValues,
                       lastQtyRules,
                       t.schedules(),
                       t.runDate(),
@@ -1867,12 +1881,28 @@ public final class Stager {
   private BalanceCheck.Outcome balances(Connection conn, Transformed t, Path privateDir)
       throws Exception {
     Map<Long, Long> staged = new LinkedHashMap<>();
+    Map<Long, Long> unpricedAccounts = new TreeMap<>();
+    Map<Long, HoldingValues.Account> holdings = HoldingValues.read(conn);
     try (Statement st = conn.createStatement();
+        // Money's balance of an investment account is its own cash plus its holdings at the
+        // latest price; its linked cash account is listed as an account of its own (issue 234).
         ResultSet rs =
             st.executeQuery(
-                "SELECT account_id, balance_cents FROM v_account_balance ORDER BY account_id")) {
+                "SELECT b.account_id, b.balance_cents, a.kind = 'investment'"
+                    + " FROM v_account_balance b JOIN account a ON a.id = b.account_id"
+                    + " ORDER BY b.account_id")) {
       while (rs.next()) {
-        staged.put(rs.getLong(1), rs.getLong(2));
+        long id = rs.getLong(1);
+        long cents = rs.getLong(2);
+        HoldingValues.Account h = rs.getBoolean(3) ? holdings.get(id) : null;
+        Long balance = h == null ? Long.valueOf(cents) : h.withCash(cents);
+        if (balance == null) {
+          // A holding without a usable value: the account's balance is unknown, not the priced
+          // part.
+          unpricedAccounts.put(id, (long) Math.max(1, h.unpriced()));
+          continue;
+        }
+        staged.put(id, balance);
       }
     }
     Map<Long, String> names = new HashMap<>();
@@ -1887,6 +1917,11 @@ public final class Stager {
               kinds.put(a.id(), a.kind());
             });
     BalanceCheck.Outcome o = BalanceCheck.run(privateDir, staged, names, stagedNames, log);
+    // Logged and reported with or without check input: the account's balance is unknown.
+    lastUnvaluedBalances = unpricedAccounts;
+    unpricedAccounts.forEach(
+        (id, n) ->
+            log.event(Code.STAGE_BALANCE_UNPRICED).with(Field.ID, id).with(Field.COUNT, n).emit());
     if (!o.inputPresent()) {
       log.event(Code.STAGE_BALANCE_NO_INPUT).with(Field.COUNT, staged.size()).emit();
       return o;
@@ -1980,6 +2015,16 @@ public final class Stager {
           .with(Field.EXPLAINS, c.explains())
           .emit();
     }
+    lastScheduleCandidates =
+        BalanceSearch.dueSchedules(
+            allDiffs, BalanceSearch.due(t.schedules().schedules(), t.runDate()));
+    for (BalanceSearch.ScheduleCandidate c : lastScheduleCandidates) {
+      log.event(Code.STAGE_SCHEDULE_CANDIDATE)
+          .with(Field.ID, c.accountId())
+          .with(Field.SCHEDULE_ID, c.scheduleId())
+          .emit();
+    }
+    // An investment account with an unpriced holding was not compared: never a pass.
     log.event(Code.STAGE_BALANCE_SUMMARY)
         .with(Field.COMPARED, o.compared())
         .with(Field.MISMATCHES, o.mismatches())
@@ -1987,7 +2032,7 @@ public final class Stager {
         .with(Field.INPUT_UNMATCHED, o.unmatchedLines())
         .with(
             Field.RESULT,
-            o.mismatches() == 0 && o.badLines().isEmpty() && o.unmatchedLines() == 0
+            o.mismatches() == 0 && o.inputClean() && unpricedAccounts.isEmpty()
                 ? Result.PASS
                 : Result.FAIL)
         .emit();
@@ -2043,25 +2088,29 @@ public final class Stager {
     // Values.
     Map<Long, Long> staged = new LinkedHashMap<>();
     Map<Long, Long> cash = new HashMap<>();
-    try (Statement st = conn.createStatement();
-        ResultSet rs =
-            st.executeQuery(
-                "SELECT account_id, cash_cents + COALESCE(related_cash_cents, 0), value_cents, COALESCE(unpriced, 0)"
-                    + " FROM v_account_value ORDER BY account_id")) {
-      while (rs.next()) {
-        long id = rs.getLong(1);
-        cash.put(id, rs.getLong(2));
-        long v = rs.getLong(3);
-        if (rs.wasNull()) {
-          log.event(Code.STAGE_VALUE_UNPRICED)
-              .with(Field.ID, id)
-              .with(Field.COUNT, rs.getLong(4))
-              .emit();
-        } else {
-          staged.put(id, v);
-        }
+    // Holdings are valued exactly in Java, not by the view's floating-point value_cents, and cash
+    // is read without the view, whose holdings sum can overflow in SQL.
+    Map<Long, HoldingValues.Account> holdings = HoldingValues.read(conn);
+    Map<Long, Long> unvaluedAccounts = new TreeMap<>();
+    for (Map.Entry<Long, Long> e : HoldingValues.cash(conn).entrySet()) {
+      long id = e.getKey();
+      Long c = e.getValue();
+      HoldingValues.Account h = holdings.get(id);
+      Long value = c == null ? null : h == null ? c : h.withCash(c);
+      if (c != null) {
+        cash.put(id, c);
+      }
+      if (value == null) {
+        // An account with no usable value (a holding with no price, or too large for cents) was
+        // not checked: the value check cannot pass.
+        long n = h == null ? 1 : Math.max(1, h.unpriced());
+        unvaluedAccounts.put(id, n);
+        log.event(Code.STAGE_VALUE_UNPRICED).with(Field.ID, id).with(Field.COUNT, n).emit();
+      } else {
+        staged.put(id, value);
       }
     }
+    lastUnvaluedValues = unvaluedAccounts;
     // lastValueCents = staged;
     Map<Long, String> names = new HashMap<>();
     Map<Long, String> stagedNames = new HashMap<>();
@@ -2105,6 +2154,8 @@ public final class Stager {
               .with(Field.DIFF_DIGITS, BalanceCheck.digits(diff));
       ev.emit();
     }
+    // A file that yields no account at all has not been checked, and an account with no usable
+    // value (named in the input or not) is unchecked: never report either as a pass.
     log.event(Code.STAGE_VALUE_SUMMARY)
         .with(Field.COMPARED, o.compared())
         .with(Field.MISMATCHES, o.mismatches())
@@ -2112,7 +2163,7 @@ public final class Stager {
         .with(Field.INPUT_UNMATCHED, o.unmatchedLines())
         .with(
             Field.RESULT,
-            o.mismatches() == 0 && o.badLines().isEmpty() && o.unmatchedLines() == 0
+            o.compared() > 0 && o.mismatches() == 0 && o.inputClean() && unvaluedAccounts.isEmpty()
                 ? Result.PASS
                 : Result.FAIL)
         .emit();
@@ -2245,6 +2296,9 @@ public final class Stager {
               .with(Field.COUNT, n)
               .emit();
         }
+      }
+      if (reportMatch.paired() > 0) {
+        log.event(Code.STAGE_SCHEDULE_REPORT_PAIRED).with(Field.COUNT, reportMatch.paired()).emit();
       }
       log.event(Code.STAGE_SCHEDULE_REPORT)
           .with(Field.COMPARED, reportMatch.bills())

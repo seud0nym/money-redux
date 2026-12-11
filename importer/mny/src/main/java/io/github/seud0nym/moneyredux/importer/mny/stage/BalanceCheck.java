@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.importer.mny.stage;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -54,7 +55,14 @@ final class BalanceCheck {
       List<Integer> badLines,
       int unmatchedLines,
       List<Integer> unmatchedLineNumbers,
-      List<Integer> ambiguousLineNumbers) {
+      List<Integer> ambiguousLineNumbers,
+      List<Integer> uncomparedLineNumbers) {
+
+    /** Every line was usable and every account named was compared. */
+    boolean inputClean() {
+      return badLines.isEmpty() && unmatchedLines == 0 && uncomparedLineNumbers.isEmpty();
+    }
+
     int compared() {
       return (int) byAccount.values().stream().filter(l -> l.moneyCents() != null).count();
     }
@@ -131,7 +139,7 @@ final class BalanceCheck {
     Path file = privateDir.resolve(fileName);
     if (!Files.isRegularFile(file)) {
       staged.forEach((id, cents) -> out.put(id, new Line(id, null, cents)));
-      return new Outcome(false, out, List.of(), 0, List.of(), List.of());
+      return new Outcome(false, out, List.of(), 0, List.of(), List.of(), List.of());
     }
     NameIndex exportNames = NameIndex.of(names);
     NameIndex stagedNameIndex = NameIndex.of(stagedNames);
@@ -139,6 +147,7 @@ final class BalanceCheck {
     List<Integer> bad = new ArrayList<>();
     List<Integer> unmatchedNos = new ArrayList<>();
     List<Integer> ambiguousNos = new ArrayList<>();
+    List<Integer> uncomparedNos = new ArrayList<>();
     List<String> lines = CheckInput.readLines(file, which, log);
     List<List<String>> rows = new ArrayList<>(lines.size());
     for (String l : lines) {
@@ -196,35 +205,54 @@ final class BalanceCheck {
       }
       Long id = null;
       boolean ambiguous = false;
-      if (report == null && key.matches("-?\\d+") && staged.containsKey(Long.parseLong(key))) {
-        id = Long.parseLong(key);
-      } else {
-        // An exact name wins; otherwise a name that differs only in case. A name that fits two
-        // staged accounts is reported, not guessed.
-        // An export carries Money's original names; the simple layout uses the staged (unique)
-        // names that the private report shows.
-        NameIndex index = report != null ? exportNames : stagedNameIndex;
-        List<Long> hits = index.exact().getOrDefault(key, List.of());
-        if (hits.isEmpty()) {
-          hits = index.folded().getOrDefault(key.toLowerCase(Locale.ROOT), List.of());
-        }
-        if (hits.size() == 1) {
-          id = hits.get(0);
-        } else if (hits.size() > 1) {
+      // The simple layout names an account by id or by name. An id names a known account even
+      // when that account is left out of the comparison (an unpriced investment account): that
+      // line is not "no such account".
+      Long byId = report == null ? idOf(key) : null;
+      if (byId != null && !staged.containsKey(byId) && !names.containsKey(byId)) {
+        byId = null;
+      }
+      // An exact name wins; otherwise a name that differs only in case. A name that fits two
+      // staged accounts is reported, not guessed.
+      // An export carries Money's original names; the simple layout uses the staged (unique)
+      // names that the private report shows.
+      NameIndex index = report != null ? exportNames : stagedNameIndex;
+      List<Long> hits = index.exact().getOrDefault(key, List.of());
+      if (hits.isEmpty()) {
+        hits = index.folded().getOrDefault(key.toLowerCase(Locale.ROOT), List.of());
+      }
+      if (byId != null) {
+        // A key that is one account's id and another account's name is reported, not guessed.
+        if (hits.isEmpty() || hits.equals(List.of(byId))) {
+          id = byId;
+        } else {
           ambiguous = true;
         }
+      } else if (hits.size() == 1) {
+        id = hits.get(0);
+      } else if (hits.size() > 1) {
+        ambiguous = true;
       }
       if (ambiguous) {
         ambiguousNos.add(i + 1);
       } else if (id == null) {
         unmatchedNos.add(i + 1);
+      } else if (!staged.containsKey(id)) {
+        // A known account the caller could not compare (an unpriced investment account).
+        uncomparedNos.add(i + 1);
       } else {
         money.put(id, cents);
       }
     }
     staged.forEach((id, c) -> out.put(id, new Line(id, money.get(id), c)));
     return new Outcome(
-        true, out, bad, unmatchedNos.size() + ambiguousNos.size(), unmatchedNos, ambiguousNos);
+        true,
+        out,
+        bad,
+        unmatchedNos.size() + ambiguousNos.size(),
+        unmatchedNos,
+        ambiguousNos,
+        uncomparedNos);
   }
 
   /** Where the amounts are in one of Money's report exports. */
@@ -257,6 +285,18 @@ final class BalanceCheck {
       }
       return null;
     }
+  }
+
+  /**
+   * The account id a simple-layout key spells (digits, an optional minus sign, leading zeros
+   * allowed), or null when it is not one or is too large to be an id.
+   */
+  static Long idOf(String key) {
+    if (!key.matches("-?\\d+")) {
+      return null;
+    }
+    BigInteger v = new BigInteger(key);
+    return v.bitLength() < Long.SIZE ? v.longValue() : null;
   }
 
   /** The cents in a decimal amount (a leading {@code $} and commas ignored), or null. */
