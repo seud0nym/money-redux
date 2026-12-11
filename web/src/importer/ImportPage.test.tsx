@@ -22,8 +22,7 @@ const idle = { state: 'IDLE', step: null, reason: null, mnyId: null, result: nul
 const get = vi.fn()
 vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...args) } }))
 
-function renderPage(withEvents = false) {
-  const client = createQueryClient()
+function renderPage(withEvents = false, client = createQueryClient()) {
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
     <MantineProvider env="test">
@@ -172,6 +171,27 @@ describe('ImportPage', () => {
       await screen.findByText(/not the Money file this book was imported from/),
     ).toBeInTheDocument()
     expect(screen.getByText('Your book was not changed.')).toBeInTheDocument()
+  })
+
+  it('marks the cached currencies stale when a poll sees the run finish', async () => {
+    const client = createQueryClient()
+    // As a screen opened before the first import leaves it: an empty list, cached for good.
+    client.setQueryData(['currencies'], { currencies: [] })
+    const running = { ...idle, state: 'RUNNING', step: 'IMPORTING' }
+    const done = {
+      ...idle,
+      state: 'DONE',
+      result: { importRunId: 1, reimport: false, checksPassed: true, counts: {}, synced: {} },
+    }
+    get.mockResolvedValueOnce({ data: { marker, status: running } })
+    get.mockResolvedValue({ data: { marker, status: done } })
+    renderPage(false, client)
+    await screen.findByRole('status')
+    expect(client.getQueryState(['currencies'])?.isInvalidated).toBe(false)
+
+    // The poll (no socket message) finds the run done.
+    await act(() => client.refetchQueries({ queryKey: ['import'] }))
+    await waitFor(() => expect(client.getQueryState(['currencies'])?.isInvalidated).toBe(true))
   })
 
   describe('a new book', () => {
