@@ -121,7 +121,8 @@ class HoldingValuesTest {
   void readDoesNotRecomputeFromPrices() throws SQLException {
     try (Connection c = staging();
         Statement st = c.createStatement()) {
-      st.execute("INSERT INTO security_price VALUES (1, '2026-06-01', 10000000000)");
+      st.execute(
+          "INSERT INTO security_price (security_id, as_of, price_micros) VALUES (1, '2026-06-01', 10000000000)");
       st.execute(
           "INSERT INTO holding (account_id, security_id, quantity_e6, price_as_of, value_cents)"
               + " VALUES (1, 1, 1000000, '2026-06-01', 7)");
@@ -162,9 +163,8 @@ class HoldingValuesTest {
                 "SELECT security_id, price_as_of, value_cents FROM holding ORDER BY security_id")) {
       while (rs.next()) {
         long value = rs.getLong(3);
-        out.add(
-            Arrays.<Object>asList(
-                rs.getLong(1), rs.getString(2), rs.wasNull() ? null : Long.valueOf(value)));
+        Long cents = rs.wasNull() ? null : value;
+        out.add(Arrays.<Object>asList(rs.getLong(1), rs.getString(2), cents));
       }
     }
     return out;
@@ -175,7 +175,7 @@ class HoldingValuesTest {
     try (Connection c = staging();
         Statement st = c.createStatement()) {
       st.execute(
-          "INSERT INTO security_price VALUES (1, '2025-12-31', 1000000),"
+          "INSERT INTO security_price (security_id, as_of, price_micros) VALUES (1, '2025-12-31', 1000000),"
               + " (1, '2026-01-01', 2000000), (1, '2026-03-31', 3000000)");
       st.execute(
           "INSERT INTO holding (account_id, security_id, quantity_e6) VALUES (1, 1, 10000000)");
@@ -189,7 +189,8 @@ class HoldingValuesTest {
   void storeKeepsTheRoundingEdgeBelowAHalfCent() throws SQLException {
     try (Connection c = staging();
         Statement st = c.createStatement()) {
-      st.execute("INSERT INTO security_price VALUES (1, '2026-03-01', 95920893)");
+      st.execute(
+          "INSERT INTO security_price (security_id, as_of, price_micros) VALUES (1, '2026-03-01', 95920893)");
       st.execute(
           "INSERT INTO holding (account_id, security_id, quantity_e6) VALUES (1, 1, 179811243)");
       HoldingValues.store(c);
@@ -214,7 +215,8 @@ class HoldingValuesTest {
   void storeKeepsThePriceDateButNoValueWhenTheValueIsTooLarge() throws SQLException {
     try (Connection c = staging();
         Statement st = c.createStatement()) {
-      st.execute("INSERT INTO security_price VALUES (1, '2026-06-30', 10000000001)");
+      st.execute(
+          "INSERT INTO security_price (security_id, as_of, price_micros) VALUES (1, '2026-06-30', 10000000001)");
       st.execute(
           "INSERT INTO holding (account_id, security_id, quantity_e6)"
               + " VALUES (1, 1, 9223372036854775807)");
@@ -229,7 +231,8 @@ class HoldingValuesTest {
         Statement st = c.createStatement()) {
       HoldingValues.store(c);
       assertEquals(List.of(), holdings(c), "no holdings, nothing to store");
-      st.execute("INSERT INTO security_price VALUES (1, '2026-02-28', 5000000)");
+      st.execute(
+          "INSERT INTO security_price (security_id, as_of, price_micros) VALUES (1, '2026-02-28', 5000000)");
       st.execute(
           "INSERT INTO holding (account_id, security_id, quantity_e6)"
               + " VALUES (1, 1, 10000000), (1, 2, 1000000)");
@@ -246,7 +249,8 @@ class HoldingValuesTest {
   void storedValuesAgreeWithTheViewsAndTheCheckViewIsEmpty() throws SQLException {
     try (Connection c = staging();
         Statement st = c.createStatement()) {
-      st.execute("INSERT INTO security_price VALUES (1, '2026-03-01', 95920893)");
+      st.execute(
+          "INSERT INTO security_price (security_id, as_of, price_micros) VALUES (1, '2026-03-01', 95920893)");
       st.execute(
           "INSERT INTO holding (account_id, security_id, quantity_e6) VALUES (1, 1, 179811243)");
       HoldingValues.store(c);
