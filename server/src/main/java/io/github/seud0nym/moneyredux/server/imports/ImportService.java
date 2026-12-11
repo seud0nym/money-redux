@@ -13,6 +13,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -48,12 +49,25 @@ public final class ImportService implements AutoCloseable {
           });
   private final List<Consumer<ImportStatus>> listeners = new CopyOnWriteArrayList<>();
 
+  private final Duration closeWait;
+
   private ImportStatus status = ImportStatus.idle();
+
+  /** The folder of the run in progress, so a run abandoned at close can be cleaned up. */
+  private Path currentWork;
 
   /**
    * @param tempRoot where each run's folder is made; created if missing, and it must be local
    */
   public ImportService(Book book, Extractor extractor, Path tempRoot, Log log) {
+    this(book, extractor, tempRoot, log, Duration.ofSeconds(CLOSE_WAIT_SECONDS));
+  }
+
+  /**
+   * @param closeWait how long {@link #close} waits for a run, before and after interrupting it
+   */
+  public ImportService(Book book, Extractor extractor, Path tempRoot, Log log, Duration closeWait) {
+    this.closeWait = closeWait;
     this.book = book;
     this.extractor = extractor;
     this.tempRoot = tempRoot;
@@ -137,6 +151,9 @@ public final class ImportService implements AutoCloseable {
     }
     ImportStatus first = status();
     Path runDir = work;
+    synchronized (this) {
+      currentWork = runDir;
+    }
     // Told before the worker starts, so the first message is always ahead of the later ones.
     notifyListeners(first);
     try {
@@ -176,6 +193,11 @@ public final class ImportService implements AutoCloseable {
     } finally {
       // The user's file and staging are gone before anyone is told the run ended.
       deleteQuietly(work);
+      synchronized (this) {
+        if (work.equals(currentWork)) {
+          currentWork = null;
+        }
+      }
       publish(outcome);
     }
   }
@@ -228,16 +250,27 @@ public final class ImportService implements AutoCloseable {
 
   /**
    * Stops accepting runs and waits for the one in progress to finish and clean up, so the caller
-   * can close the book. After {@link #CLOSE_WAIT_SECONDS} the run is interrupted and waited for
-   * again.
+   * can close the book. After the wait the run is interrupted and waited for again.
+   *
+   * @throws ImportAbandonedException when the run is still going after the second wait: it is
+   *     abandoned, its folder (the uploaded file and staging) is deleted as far as it can be, and
+   *     the next start sweeps what is left
    */
   @Override
   public void close() {
     worker.shutdown();
     try {
-      if (!worker.awaitTermination(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS)) {
+      if (!worker.awaitTermination(closeWait.toNanos(), TimeUnit.NANOSECONDS)) {
         worker.shutdownNow();
-        worker.awaitTermination(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS);
+        if (!worker.awaitTermination(closeWait.toNanos(), TimeUnit.NANOSECONDS)) {
+          Path abandoned;
+          synchronized (this) {
+            abandoned = currentWork;
+          }
+          deleteQuietly(abandoned);
+          log.event(Code.IMPORT_ABANDONED).emit();
+          throw new ImportAbandonedException();
+        }
       }
     } catch (InterruptedException e) {
       worker.shutdownNow();
