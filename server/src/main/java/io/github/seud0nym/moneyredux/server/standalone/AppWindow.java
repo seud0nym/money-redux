@@ -293,8 +293,9 @@ public final class AppWindow implements Standalone.WindowOpener {
   /**
    * Makes sure {@code profile} was made with the current launch settings. A profile without the
    * current marker (made before extensions, sync and the password manager were turned off, so it
-   * may hold the user's synced extensions) is deleted and made again owner-only, with the marker. Called before the
-   * window starts; the instance lock means no window of this app is using the profile.
+   * may hold the user's synced extensions) is deleted and made again owner-only, with the marker.
+   * Called before the window starts; the instance lock means no window of this app is using the
+   * profile.
    */
   static void resetStaleProfile(Path profile) throws IOException {
     Path marker = profile.resolve(SETTINGS_MARKER);

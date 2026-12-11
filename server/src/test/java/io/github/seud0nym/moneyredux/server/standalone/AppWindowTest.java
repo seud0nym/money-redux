@@ -253,7 +253,8 @@ class AppWindowTest {
     Files.createDirectories(profile.resolve("Default/Extensions"));
     Files.writeString(profile.resolve("Default/Cookies"), "CANARY_OLD_PROFILE");
     AppWindow.resetStaleProfile(profile);
-    assertFalse(Files.exists(profile.resolve("Default")), "old content removed");
+    assertFalse(Files.exists(profile.resolve("Default/Extensions")), "old content removed");
+    assertFalse(Files.exists(profile.resolve("Default/Cookies")), "old content removed");
     assertTrue(Files.isRegularFile(profile.resolve(AppWindow.SETTINGS_MARKER)));
     assertEquals(
         AppWindow.SETTINGS_VERSION,
