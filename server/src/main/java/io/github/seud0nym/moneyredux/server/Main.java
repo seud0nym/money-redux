@@ -17,6 +17,7 @@ import java.time.Clock;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 
 /**
@@ -131,10 +132,26 @@ public final class Main {
    * only: the hook and the main thread may both call it.
    */
   private static CountDownLatch takeStopSignals(IntSupplier shutdown, Log log) {
+    return takeStopSignals(shutdown, log, () -> false);
+  }
+
+  /**
+   * As above, but a stop signal that arrives while {@code starting} is true exits with {@link
+   * ServerShutdown#FAILED} straight away, from the signal thread, instead of waking the main
+   * thread.
+   */
+  private static CountDownLatch takeStopSignals(
+      IntSupplier shutdown, Log log, BooleanSupplier starting) {
     Runtime.getRuntime().addShutdownHook(new Thread(shutdown::getAsInt, "server-shutdown"));
     CountDownLatch stop = new CountDownLatch(1);
     try {
-      StopSignals.install(stop::countDown);
+      StopSignals.install(
+          () -> {
+            if (starting.getAsBoolean()) {
+              System.exit(ServerShutdown.FAILED); // lint-allow-console
+            }
+            stop.countDown();
+          });
     } catch (ReflectiveOperationException | RuntimeException e) {
       log.event(Code.SERVER_STOP_SIGNALS_UNHANDLED).with(Field.EXCEPTION, e).emit();
     }
@@ -168,8 +185,9 @@ public final class Main {
 
   /** Standalone: start the server and open a window, or open a window on the running one. */
   private static void runStandalone(Config config, Log log) {
-    // Before the launch, which logs server.started: a stop from then on must run the shutdown. One
-    // that arrives while the launch is still running is acted on as soon as it returns.
+    // Before the launch, which logs server.started. Until it returns there is no running server to
+    // shut down, and the launch can take a while (a migration, or waiting for another instance), so
+    // a stop in that time ends the start at once, as the JVM would, rather than waiting for it.
     AtomicReference<Standalone.Started> running = new AtomicReference<>();
     IntSupplier shutdown =
         () -> {
@@ -178,7 +196,7 @@ public final class Main {
               ? ServerShutdown.CLEAN
               : ServerShutdown.FAILED;
         };
-    CountDownLatch stop = takeStopSignals(shutdown, log);
+    CountDownLatch stop = takeStopSignals(shutdown, log, () -> running.get() == null);
     Standalone.Launch launch;
     try {
       launch =
