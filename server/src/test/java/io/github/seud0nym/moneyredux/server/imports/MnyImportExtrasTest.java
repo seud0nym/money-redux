@@ -402,6 +402,45 @@ class MnyImportExtrasTest {
                     + " from v_account_balance"));
   }
 
+  /**
+   * Issue 237: 179.811243 units at 95.920893 is exactly 1724765.4999999999 cents. Staging stores
+   * the exact value (1724765), so the import's own check agrees instead of stopping with
+   * ACCOUNT_VALUE_MISMATCH.
+   */
+  @Test
+  void holdingOnTheRoundingEdgeImportsAndStagingValueIsExact() throws Exception {
+    Path staged =
+        staging()
+            .account(101, "CANARY_BANK", "bank", "2024-01-01", 10_000_000)
+            .account(102, "CANARY_INVEST", "investment", "2024-01-01", 0)
+            .set("account", 102, "related_account_id", 101L)
+            .security(501, "CANARY_SECURITY")
+            .price(501, "2024-03-01", 95_920_893)
+            .inv(2001, 102, "2024-02-01", 501L, 1, 1_724_765, 179_811_243L, 95_920_893L)
+            .set("investment_txn", 2001, "transfer_txn_id", 1001L)
+            .set("investment_txn", 2001, "commission_cents", 0L)
+            .set("investment_txn", 2001, "src_lot_type", 1L)
+            .txn(1001, 101, "2024-02-01", -1_724_765)
+            .split(1001, 0, null, -1_724_765, null)
+            .holding(102, 501, 179_811_243)
+            .path();
+
+    ImportResult r = MnyImport.run(bk.book, staged, bk.log);
+    assertEquals(1L, r.count(ImportCount.INVESTMENT_TXN));
+
+    try (java.sql.Connection c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + staged);
+        java.sql.Statement st = c.createStatement();
+        java.sql.ResultSet rs =
+            st.executeQuery(
+                "SELECT cash_cents, related_cash_cents, holdings_cents, value_cents"
+                    + " FROM v_account_value WHERE account_id = 102")) {
+      assertTrue(rs.next());
+      long cash = rs.getLong(1) + rs.getLong(2);
+      assertEquals(1_724_765L, rs.getLong(3), "the exact value, not 1724766");
+      assertEquals(cash + 1_724_765L, rs.getLong(4));
+    }
+  }
+
   @Test
   void unpricedHoldingMakesBothValuesUnknownAndTheImportPasses() {
     ImportResult r = run(withBuy().exec("delete from security_price"));

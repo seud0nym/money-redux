@@ -138,7 +138,8 @@ an investment account stays in `txn`, so an investment account's own cash is sti
 | `investment_txn` detail | `TRN_INV` adds quantity (x1e6, unsigned as stored), price, commission and interest to its investment transaction. |
 | `holding` | Per account and security: the sum over non-void investment transactions of `effect(act) x qty`. Effects found on the real file by the value search: 1, 9, 10 and 32 add; 2, 13 and 33 remove; others none (6, assumed to add, does not occur and is **(unverified)**). Holdings below zero are not staged: they are logged by id and listed in the report. |
 | `investment_lot` | One row per `LOT` row (open lots have no close transaction). |
-| `v_account_value` | As Money shows it: own cash plus holdings at the latest price, plus, for an investment account, the cash of its linked cash account (`related_account_id`, either direction). NULL when a holding has no price. |
+| `holding` value | Schema `0010_holding_values.sql`: each holding's `price_as_of` (its security's latest price date) and `value_cents` (quantity times that price, exact in Java, rounded half away from zero to the cent; NULL with no price or when too large for 64-bit cents). `v_chk_holding_value` checks the date is the latest. |
+| `v_account_value` | As Money shows it: own cash plus the stored holding values, plus, for an investment account, the cash of its linked cash account (`related_account_id`, either direction). NULL when a holding has no usable value. |
 
 Checks:
 - `stage.lot_check`: per account and security, the open lots' quantity against the computed holding.
@@ -147,9 +148,9 @@ Checks:
   Only accounts with holdings appear in that report. A file from which no account could be compared fails
   (`stage.value_summary compared=0 ... result=FAIL`), for instance an export without `Total <account>` rows. So does
   any account with a holding that has no price (`stage.value_unpriced`), whether or not the file names it: that
-  account was not checked. Holdings and cash are worked out exactly in Java (quantity times latest price, rounded
-  half away from zero to the cent; own cash plus linked cash as `v_account_value` defines it), not read from
-  `v_account_value`, whose product is floating point and can be a cent out and whose holdings sum can overflow. A
+  account was not checked. Holdings are the stored `holding.value_cents`, summed exactly in Java, and cash (own cash
+  plus linked cash as `v_account_value` defines it) is worked out in Java, not read from `v_account_value`, whose
+  sums can overflow in SQL. A
   holding, or an account total, too large for 64-bit cents counts as a holding without a usable value, like one with
   no price: the account is logged and not compared, the check fails, and staging still completes.
 - `stage.qty_rule`: tries every add/remove/no-effect assignment of the activity codes, with prices from the price list

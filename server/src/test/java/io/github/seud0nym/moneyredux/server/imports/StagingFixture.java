@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server.imports;
 
+import io.github.seud0nym.moneyredux.importer.mny.stage.HoldingValues;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -12,10 +13,12 @@ import java.sql.Statement;
 import java.util.List;
 
 /**
- * Test helper: builds a synthetic staging file by applying the importer's eight schema files in
- * order (they are on the test classpath as {@code /schema/...}), then offers small insert helpers.
- * Foreign keys stay off on this connection so rows can be inserted in any order, and so a fixture
- * can hold deliberately inconsistent data. Synthetic canary data only.
+ * Test helper: builds a synthetic staging file by applying the importer's schema files in order
+ * (they are on the test classpath as {@code /schema/...}), then offers small insert helpers. {@link
+ * #path()} values the holdings as the extractor does ({@link HoldingValues#store}), so each holding
+ * carries the value staging gives it. Foreign keys stay off on this connection so rows can be
+ * inserted in any order, and so a fixture can hold deliberately inconsistent data. Synthetic canary
+ * data only.
  */
 final class StagingFixture implements AutoCloseable {
 
@@ -29,7 +32,8 @@ final class StagingFixture implements AutoCloseable {
           "0006_institutions.sql",
           "0007_payees_classifications.sql",
           "0008_source_identity.sql",
-          "0009_bill_links.sql");
+          "0009_bill_links.sql",
+          "0010_holding_values.sql");
 
   /** The fixture's {@code meta.source_identity}: one synthetic Money file. */
   static final String IDENTITY = "0123456789abcdef".repeat(4);
@@ -60,7 +64,7 @@ final class StagingFixture implements AutoCloseable {
       for (String script : SCRIPTS) {
         apply(script);
       }
-      exec("insert into meta (key, value) values ('schema_version', '9')");
+      exec("insert into meta (key, value) values ('schema_version', '10')");
       exec("insert into meta (key, value) values ('source_identity', '" + IDENTITY + "')");
       exec("insert into meta (key, value) values ('extractor_version', 'test')");
       exec("insert into meta (key, value) values ('source_mtime', '" + SAVED_AT + "')");
@@ -99,8 +103,18 @@ final class StagingFixture implements AutoCloseable {
     }
   }
 
-  /** The finished file. Closes the fixture's connection, so the importer can open it. */
+  /**
+   * The finished file. Values its holdings as the extractor does, then closes the fixture's
+   * connection, so the importer can open it.
+   */
   Path path() {
+    if (conn != null) {
+      try {
+        HoldingValues.store(conn);
+      } catch (SQLException e) {
+        throw new IllegalStateException("fixture holdings could not be valued", e);
+      }
+    }
     close();
     return file;
   }
