@@ -21,31 +21,40 @@ def connect():
     return db
 
 
+# Canary values in every column the script reads or could print: large, unusual numbers that no count can match.
+ACCT_1, ACCT_2, SEC, PAYEE = 880101, 880202, 990505, 770707
+DATE = "1987-06-05"
+CANARY_NUMBERS = {ACCT_1, ACCT_2, SEC, PAYEE, 9876543, 9876544, 9876545, 31415926, 27182818, 555555, 1234567}
+CANARY_NUMBERS |= set(range(660010, 660017))  # transaction ids
+
+
 def seed(db):
     db.execute("PRAGMA foreign_keys = OFF")  # the transfer pair links forward; checked below with foreign_key_check
-    db.execute("INSERT INTO account (id,name,kind,opened_on) VALUES (1,'CANARY_INV_ONE','investment','2000-01-01')")
-    db.execute("INSERT INTO account (id,name,kind,opened_on) VALUES (2,'CANARY_INV_TWO','investment','2000-01-01')")
-    db.execute("INSERT INTO security (id,name,kind) VALUES (5,'CANARY_SEC','other')")
+    for a, name in ((ACCT_1, "CANARY_INV_ONE"), (ACCT_2, "CANARY_INV_TWO")):
+        db.execute("INSERT INTO account (id,name,kind,opened_on) VALUES (?,?,'investment',?)", (a, name, DATE))
+    db.execute("INSERT INTO security (id,name,symbol,kind) VALUES (?,'CANARY_SEC','CANARY_SYM','other')", (SEC,))
+    db.execute("INSERT INTO payee (id,name) VALUES (?,'CANARY_PAYEE_7f3a')", (PAYEE,))
     # id, account, security, act, amount, transfer partner, quantity, commission, lot type
     for r in [
-        (10, 1, 5, 1, 1000, None, 1000000, 500, -1),   # buy
-        (11, 1, -1, 3, -200, None, None, None, None),   # dividend, Money's "no security"
-        (12, 1, None, 2, -900, None, 1000000, 0, 1),    # sell with no security: V2 would refuse it
-        (13, 1, 5, 33, 0, 14, 2000000, None, 1),        # transfer out, paired with 14
-        (14, 2, 5, 32, 0, 13, 2000000, None, -1),       # transfer in, paired with 13
-        (15, 1, 5, 32, 0, None, 1000000, None, -1),     # transfer in, unlinked
-        (16, 1, 5, 33, 0, 15, 1000000, None, -1),       # links to 15, which does not link back
+        (660010, ACCT_1, SEC, 1, 9876543, None, 31415926, 555555, -1),  # buy
+        (660011, ACCT_1, -1, 3, -9876544, None, None, None, None),      # dividend, Money's "no security"
+        (660012, ACCT_1, None, 2, -9876545, None, 31415926, 0, 1),      # sell with no security: V2 would refuse it
+        (660013, ACCT_1, SEC, 33, 0, 660014, 27182818, None, 1),        # transfer out, paired with 660014
+        (660014, ACCT_2, SEC, 32, 0, 660013, 27182818, None, -1),       # transfer in, paired with 660013
+        (660015, ACCT_1, SEC, 32, 0, None, 31415926, None, -1),         # transfer in, unlinked
+        (660016, ACCT_1, SEC, 33, 0, 660015, 31415926, None, -1),       # links to 660015, which does not link back
     ]:
         db.execute("INSERT INTO investment_txn (id,account_id,posted_on,src_security_id,src_act,amount_cents,"
-                   "transfer_investment_id,quantity_e6,commission_cents,src_lot_type)"
-                   " VALUES (?,?,'2020-01-01',?,?,?,?,?,?,?)", r)
+                   "transfer_investment_id,quantity_e6,commission_cents,src_lot_type,payee_id,memo,price_micros)"
+                   " VALUES (?,?,?,?,?,?,?,?,?,?,?,'CANARY_MEMO_91bc',1234567)", r[:2] + (DATE,) + r[2:] + (PAYEE,))
     db.commit()
     assert db.execute("PRAGMA foreign_key_check").fetchall() == [], "seed keeps the foreign keys"
     db.execute("PRAGMA foreign_keys = ON")
 
 
-def run_script(db):
-    """The script's result sets, keyed by their chk label: a list of rows as dicts, each without the label."""
+def run_script(db, cells=None):
+    """The script's result sets, keyed by their chk label: a list of rows as dicts, each without the label.
+    If cells is a list, every (column, value) the script outputs is appended to it."""
     sql = "\n".join(line for line in SCRIPT.read_text(encoding="utf-8").splitlines() if not line.startswith("."))
     out = {}
     for stmt in sql.split(";"):
@@ -54,6 +63,8 @@ def run_script(db):
         cur = db.execute(stmt)
         names = [d[0] for d in cur.description]
         for row in cur.fetchall():
+            if cells is not None:
+                cells.extend(zip(names, row))
             d = dict(zip(names, row))
             out.setdefault(d.pop("chk"), []).append(d)
     return out
@@ -61,6 +72,24 @@ def run_script(db):
 
 def by_act(result, label):
     return {r.pop("src_act"): r for r in result[label]}
+
+
+def test_output_is_counts_only(db):
+    cells = []
+    run_script(db, cells)
+    assert cells, "the script returned rows"
+    names = {n for n, _ in cells}
+    assert all(n.startswith("n_") or n in ("chk", "src_act", "src_lot_type", "src_type", "v2_rule") for n in names), \
+        f"only codes and counts: {sorted(names)}"
+    for n, v in cells:
+        assert v is None or isinstance(v, (int, str)), f"{n} is a count, a code or a label"
+        if isinstance(v, str):
+            assert "CANARY" not in v and DATE not in v and (n == "chk" or v in ("allowed", "required")), \
+                f"{n} holds only a label"
+        else:
+            assert v not in CANARY_NUMBERS, f"{n} holds no id, amount, quantity or price"
+            if n in ("src_act", "src_lot_type", "src_type"):
+                assert v is None or -1 <= v <= 35, f"{n} is a Money code"
 
 
 def test_amount_signs(db):
@@ -79,7 +108,7 @@ def test_security(db):
 def test_dangling_security(db):
     db.execute("PRAGMA foreign_keys = OFF")
     db.execute("INSERT INTO investment_txn (id,account_id,posted_on,src_security_id,src_act,amount_cents)"
-               " VALUES (20,1,'2020-01-01',99,13,0)")
+               " VALUES (660020,?,?,99,13,0)", (ACCT_1, DATE))
     sec = by_act(run_script(db), "2 security")
     db.rollback()
     db.execute("PRAGMA foreign_keys = ON")
@@ -106,7 +135,8 @@ def test_lot_types_and_negatives(db):
                    "n_unknown_act": 0}, neg
 
 
-TESTS = [test_amount_signs, test_security, test_dangling_security, test_transfers, test_lot_types_and_negatives]
+TESTS = [test_output_is_counts_only, test_amount_signs, test_security, test_dangling_security, test_transfers,
+         test_lot_types_and_negatives]
 
 if __name__ == "__main__":
     db = connect()
@@ -121,6 +151,6 @@ if __name__ == "__main__":
             print("FAIL", t.__name__, "->", e)
         except sqlite3.Error as e:
             failed += 1
-            print("ERROR", t.__name__, "->", type(e).__name__, e)
+            print("ERROR", t.__name__, "->", type(e).__name__)
     print(f"\n{len(TESTS) - failed}/{len(TESTS)} passed")
     sys.exit(1 if failed else 0)
