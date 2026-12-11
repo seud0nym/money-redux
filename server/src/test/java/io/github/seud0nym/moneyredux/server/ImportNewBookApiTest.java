@@ -256,10 +256,14 @@ class ImportNewBookApiTest {
     assertEquals(0, book.dsl().fetchCount(BOOK), "no book row written by a refusal");
   }
 
+  /** No canary (book name, password, upload name or content) and no temp path in the log. */
   private void assertNoBookNameInLog() {
-    assertFalse(
-        logBuffer.toString(StandardCharsets.UTF_8).contains("CANARY_BOOK_NAME"),
-        "log must not contain the book name");
+    String logged = logBuffer.toString(StandardCharsets.UTF_8);
+    for (String canary :
+        new String[] {"CANARY_BOOK_NAME", PASSWORD, "CANARY_UPLOAD_NAME", UPLOAD_CONTENT}) {
+      assertFalse(logged.contains(canary), "log must not contain " + canary);
+    }
+    assertFalse(logged.contains(tempRoot.toString()), "log must not contain the temp root path");
   }
 
   private static List<String> baseCurrencies(JsonNode info) {
@@ -383,6 +387,7 @@ class ImportNewBookApiTest {
     assertEquals(CANARY_BOOK_NAME, bookName());
     assertEquals("EUR", bookBaseCurrency());
     assertEquals(1, book.dsl().fetchCount(ACCOUNT));
+    assertNoBookNameInLog();
   }
 
   @Test
@@ -497,6 +502,7 @@ class ImportNewBookApiTest {
     assertEquals("BOOK_EXISTS", json.readTree(r.body()).get("code").asText());
     assertEquals(ran, extractor.passwords.size(), "the extractor was not called again");
     assertFalse(r.body().contains(CANARY_BOOK_NAME));
+    assertNoBookNameInLog();
   }
 
   // ---- a brand-new book serves the other endpoints ---------------------------------------------
