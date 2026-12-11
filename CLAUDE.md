@@ -69,7 +69,7 @@ Requires JDK 25, Maven 3.9 or later and Node (the version in `web/.nvmrc`; `-Dwe
 mvn -B verify                                     # build and test everything
 mvn -B verify -pl importer/mny -am                # one module
 mvn spotless:apply                                # format Java (google-java-format); CI runs spotless:check
-for t in importer/mny/schema/tests/test_schema*.py; do python3 -I "$t"; done   # staging schema tests, 83/83
+for t in importer/mny/schema/tests/test_schema*.py; do python3 -I "$t"; done   # staging schema tests, 89/89
 python3 -I .claude/hooks/test_hooks.py            # privacy hook self-test
 ```
 
