@@ -276,7 +276,7 @@ public final class AppWindow implements Standalone.WindowOpener {
   }
 
   /** The launch settings a profile was made with; bump it when the switches change. */
-  static final String SETTINGS_VERSION = "1";
+  static final String SETTINGS_VERSION = "2";
 
   static final String SETTINGS_MARKER = "money-redux-launch-settings";
 
@@ -292,8 +292,8 @@ public final class AppWindow implements Standalone.WindowOpener {
 
   /**
    * Makes sure {@code profile} was made with the current launch settings. A profile without the
-   * current marker (made before extensions and sync were turned off, so it may hold the user's
-   * synced extensions) is deleted and made again owner-only, with the marker. Called before the
+   * current marker (made before extensions, sync and the password manager were turned off, so it
+   * may hold the user's synced extensions) is deleted and made again owner-only, with the marker. Called before the
    * window starts; the instance lock means no window of this app is using the profile.
    */
   static void resetStaleProfile(Path profile) throws IOException {
@@ -306,7 +306,25 @@ public final class AppWindow implements Standalone.WindowOpener {
       deleteTree(profile);
     }
     OwnerOnly.directory(profile);
+    writePreferences(profile);
     Files.writeString(marker, SETTINGS_VERSION + "\n", StandardCharsets.UTF_8);
+  }
+
+  /**
+   * The seeded {@code Default/Preferences}: the browser's password manager is off, so the window
+   * never offers to save a Money file's password. Edge and Chrome/Chromium read the same keys. No
+   * command-line switch does this reliably in current Chromium.
+   */
+  static final String PREFERENCES =
+      "{\"credentials_enable_service\":false,"
+          + "\"profile\":{\"password_manager_enabled\":false}}\n";
+
+  private static void writePreferences(Path profile) throws IOException {
+    Path dir = profile.resolve("Default");
+    OwnerOnly.directory(dir);
+    Path prefs = dir.resolve("Preferences");
+    OwnerOnly.createFile(prefs);
+    Files.writeString(prefs, PREFERENCES, StandardCharsets.UTF_8);
   }
 
   /** Deletes {@code root} and what is under it, never following a symbolic link. */

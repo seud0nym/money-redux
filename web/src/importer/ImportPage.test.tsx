@@ -53,6 +53,13 @@ describe('ImportPage', () => {
     expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled()
   })
 
+  it('asks the browser not to offer to save the password', async () => {
+    info(idle)
+    renderPage()
+    await screen.findByText('Money file')
+    expect(screen.getByLabelText(/Password/)).toHaveAttribute('autocomplete', 'new-password')
+  })
+
   it('uploads the file with the request header and the password', async () => {
     info(idle)
     const fetchMock = vi.fn().mockResolvedValue({

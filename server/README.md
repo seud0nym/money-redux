@@ -139,8 +139,13 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   breaks the rule that the window loads only this app. No switch for turning off Edge's automatic sign-in is added:
   none is documented, so none is claimed; with sync off, a signed-in profile has nothing to install. Not verified on
   a real Windows PC (see the manual check).
+- **Password manager off.** When a profile is made, `Default/Preferences` is seeded (owner-only) with
+  `credentials_enable_service: false` and `profile.password_manager_enabled: false`, for Edge and Chrome/Chromium, so
+  the window never offers to save a Money file's password. No switch is used: `--disable-save-password-bubble` is not
+  reliable in current Chromium. The import page's password input also has `autoComplete="new-password"`. Not verified
+  on a real Windows PC (see the manual check); if Edge ignored the seeding, the input attribute alone must suffice.
 - **Profile reset.** `<data folder>/browser/<edge|chrome>/money-redux-launch-settings` holds the launch-settings
-  version. A profile without the current version (made by an earlier launch, so it may hold synced extensions) is
+  version. A profile without the current version (made by an earlier launch, so it may hold synced extensions or offer to save passwords) is
   deleted and made again owner-only, with the marker, before the first window opens, once. It runs in the launch that
   starts the server, while it holds the instance lock and before the lock file is published (also with
   `--open-window=false`); a second launch that opens a window on a running instance never resets the profile. Deletion

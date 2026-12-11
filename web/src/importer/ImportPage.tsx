@@ -192,7 +192,7 @@ export function ImportPage() {
             label={t('import.password')}
             value={password}
             onChange={(e) => setPassword(e.currentTarget.value)}
-            autoComplete="off"
+            autoComplete="new-password"
             disabled={running}
           />
           <Checkbox
