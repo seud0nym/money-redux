@@ -96,6 +96,8 @@
     <web.skip>false</web.skip>
     <!-- Set true by the "m2e" profile: the editor does not build the web UI, so it must not wipe an earlier Maven build's copy. -->
     <clean.web.skip>false</clean.web.skip>
+    <!-- The server's driver, sqlite-jdbc-crypt, has the cipher; the sqlite-xerial profile turns this off. -->
+    <sqlite.cipher.expected>true</sqlite.cipher.expected>
   </properties>
 
   <profiles>
@@ -121,6 +123,7 @@
         <sqlite.driver.groupId>org.xerial</sqlite.driver.groupId>
         <sqlite.driver.artifactId>sqlite-jdbc</sqlite.driver.artifactId>
         <sqlite.driver.version>${sqlite-jdbc.version}</sqlite.driver.version>
+        <sqlite.cipher.expected>false</sqlite.cipher.expected>
       </properties>
     </profile>
   </profiles>
@@ -208,6 +211,12 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <!-- BookEncryptionTest fails, not skips, when the driver lacks the cipher and this says it should have it. -->
+          <systemPropertyVariables>
+            <moneyredux.expectCipher>${sqlite.cipher.expected}</moneyredux.expectCipher>
+          </systemPropertyVariables>
+        </configuration>
       </plugin>
       <!--
         The web UI (../web, built with npm; needs Node from web/.nvmrc on the PATH). After the Java compile has

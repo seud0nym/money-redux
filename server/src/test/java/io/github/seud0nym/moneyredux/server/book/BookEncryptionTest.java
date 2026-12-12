@@ -89,6 +89,15 @@ class BookEncryptionTest {
   // ---- opening with a data key ------------------------------------------------------------------
 
   @Test
+  void theDriverHasTheCipherWhereTheBuildExpectsIt() {
+    // Without this, a build that loaded a driver with no cipher would skip every proof below and
+    // stay green. Maven sets the expectation: true by default, false in the sqlite-xerial profile.
+    String expected = System.getProperty("moneyredux.expectCipher");
+    assumeTrue(expected != null, "the expectation is set by the Maven build");
+    assertEquals(Boolean.parseBoolean(expected), CIPHER, "the driver's cipher support");
+  }
+
+  @Test
   void anEncryptedBookIsNotPlainSqliteAndReopensWithItsKey() throws Exception {
     assumeTrue(CIPHER, "needs sqlite-jdbc-crypt");
     Book.create(file, KEY, log).close();

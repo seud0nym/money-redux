@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.stream.Stream;
@@ -449,24 +450,35 @@ public final class PerfCheck {
       tracker.close();
     }
 
-    // A WAL checkpoint of 2,000 rows of about 200 bytes each, written in one transaction.
-    try (Connection c = book.connection();
-        Statement st = c.createStatement()) {
-      st.execute("create table if not exists perf_scratch (x text not null) strict");
-      st.execute("delete from perf_scratch");
-      c.setAutoCommit(false);
-      try (PreparedStatement ps = c.prepareStatement("insert into perf_scratch values (?)")) {
-        for (int i = 0; i < 2_000; i++) {
-          ps.setString(1, "CANARY_PERF_SCRATCH_" + i + "_" + "x".repeat(180));
-          ps.addBatch();
+    // A WAL checkpoint of 2,000 rows of about 200 bytes each, written in one transaction. A second
+    // connection stays open throughout: when the last connection closes, SQLite checkpoints by
+    // itself, and the timed checkpoint would then find nothing to do.
+    Connection holder = book.connection();
+    try {
+      try (Connection c = book.connection();
+          Statement st = c.createStatement()) {
+        st.execute("create table if not exists perf_scratch (x text not null) strict");
+        st.execute("delete from perf_scratch");
+        c.setAutoCommit(false);
+        try (PreparedStatement ps = c.prepareStatement("insert into perf_scratch values (?)")) {
+          for (int i = 0; i < 2_000; i++) {
+            ps.setString(1, "CANARY_PERF_SCRATCH_" + i + "_" + "x".repeat(180));
+            ps.addBatch();
+          }
+          ps.executeBatch();
         }
-        ps.executeBatch();
+        c.commit();
       }
-      c.commit();
+      Path wal = file.resolveSibling(file.getFileName() + "-wal");
+      if (!Files.exists(wal) || Files.size(wal) == 0) {
+        throw new IllegalStateException("nothing in the WAL to checkpoint");
+      }
+      t = System.nanoTime();
+      book.checkpoint();
+      ms.put("checkpoint", since(t));
+    } finally {
+      holder.close();
     }
-    t = System.nanoTime();
-    book.checkpoint();
-    ms.put("checkpoint", since(t));
 
     Path copy = file.resolveSibling("perf-copy-" + ProcessHandle.current().pid() + ".tmp");
     try {
@@ -488,7 +500,10 @@ public final class PerfCheck {
 
     StringBuilder line = new StringBuilder("RESULT ").append(label);
     for (Map.Entry<String, Double> e : ms.entrySet()) {
-      line.append(' ').append(e.getKey()).append('=').append(String.format("%.1f", e.getValue()));
+      line.append(' ')
+          .append(e.getKey())
+          .append('=')
+          .append(String.format(Locale.ROOT, "%.1f", e.getValue()));
     }
     System.out.println(line);
   }
@@ -568,7 +583,7 @@ public final class PerfCheck {
           row.append('-');
         } else {
           double[] a = v.stream().mapToDouble(Double::doubleValue).sorted().toArray();
-          row.append(String.format("%.0f / %.0f (%d)", median(a), p95(a), a.length));
+          row.append(String.format(Locale.ROOT, "%.0f / %.0f (%d)", median(a), p95(a), a.length));
         }
         row.append(" |");
       }
