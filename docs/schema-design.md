@@ -1400,7 +1400,8 @@ How it is used:
     `select 1 from sqlite_master` before any statement of ours, so a `PRAGMA key` of our own cannot come first. Its
     config (properties `cipher=sqlcipher`, `legacy=4`, `key=x'<hex>'`) makes the driver itself run the cipher
     pragmas and then `PRAGMA key` as the first statements, on a plain JDBC `Statement`. `ConnectionFactory` holds
-    the data key as bytes, builds the properties afresh for each connection and zeroes the key when the book closes.
+    the data key as bytes, builds the properties afresh for each connection and zeroes the key when the book closes,
+    even when the close's checkpoint fails (the WAL, encrypted too, is replayed at the next open).
     Any error while opening an encrypted connection becomes a `KeyedOpenException` with the SQLite result code only
     (26, `SQLITE_NOTADB`, for a wrong key), no message and no cause. Each connection checks `PRAGMA cipher`, so a
     driver without the cipher (xerial's) refuses an encrypted book instead of writing it in plain form.

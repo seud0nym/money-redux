@@ -125,11 +125,17 @@ final class ConnectionFactory {
     return source(file, config, dataKey);
   }
 
-  /** Zeroes the data key a data source from this class holds; a plain one holds none. */
-  static void forget(DataSource dataSource) {
+  /**
+   * Zeroes the data key a data source from this class holds; a plain one holds none.
+   *
+   * @return whether the data source is an encrypted one, whose key is now zeroed
+   */
+  static boolean forget(DataSource dataSource) {
     if (dataSource instanceof KeyedDataSource keyed) {
       keyed.forget();
+      return true;
     }
+    return false;
   }
 
   /**

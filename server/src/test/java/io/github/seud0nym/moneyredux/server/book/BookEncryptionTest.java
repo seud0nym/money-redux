@@ -155,6 +155,31 @@ class BookEncryptionTest {
   }
 
   @Test
+  void theDataKeyIsZeroedEvenWhenTheCloseCannotCheckpoint() throws Exception {
+    assumeTrue(CIPHER, "needs sqlite-jdbc-crypt");
+    Book book = Book.create(file, KEY, log);
+    try (Connection reader = book.connection()) {
+      try (Statement st = reader.createStatement()) {
+        st.execute("create table canary_hold (t text) strict");
+        st.execute("insert into canary_hold values ('" + CANARY_ROW + "')");
+      }
+      // An open read transaction keeps wal_checkpoint(TRUNCATE) from finishing.
+      reader.setAutoCommit(false);
+      assertEquals(1, queryInt(reader, "select count(*) from canary_hold"));
+
+      BookException e = assertThrows(BookException.class, book::close);
+      assertEquals(BookException.Reason.CHECKPOINT_FAILED, e.reason());
+      assertThrows(SQLException.class, book::connection, "the key is gone");
+      book.close(); // already closed: nothing to retry without the key
+      reader.rollback();
+    }
+    try (Book reopened = Book.open(file, KEY, log);
+        Connection c = reopened.connection()) {
+      assertEquals(1, queryInt(c, "select count(*) from canary_hold"), "the WAL is replayed");
+    }
+  }
+
+  @Test
   void onADriverWithoutTheCipherAnEncryptedBookRefusesToBeMade() {
     assumeFalse(CIPHER, "only on a driver without the cipher (xerial's)");
     BookException e = assertThrows(BookException.class, () -> Book.create(file, KEY, log));
