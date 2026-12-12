@@ -316,8 +316,17 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
   locale: first day of week from CLDR, financial year 1 July for AU, 1 April for NZ, 6 April for GB, else 1 January.
   `BookStarter` calls it for `Users.LOCAL` with the machine's locale every time it opens the book, since v0.1 has no
   login. A database error is `BookException` reason `USER_SETUP_FAILED`, and nothing is kept.
-- `mvn verify -pl server -am -Psqlite-crypt` builds and tests on `sqlite-jdbc-crypt`. CI runs it as a separate job
-  that may fail without blocking (design question 18).
+- The JDBC driver is `sqlite-jdbc-crypt` (`io.github.willena:sqlite-jdbc`), a fork of xerial's with the same API that
+  also writes the SQLCipher 4 format (`docs/schema-design.md` D18.1). `Book.create(file, dataKey, log)` and
+  `Book.open(file, dataKey, log)` take an optional 32-byte data key: with one, the book is encrypted (raw key,
+  `cipher=sqlcipher`, `legacy=4`), set only in `ConnectionFactory` through the driver's config, never in the URL or
+  through jOOQ, and zeroed when the book closes. A wrong key is `OPEN_FAILED`, carrying the SQLite result code only.
+  Every book connection, Flyway's included, sets `temp_store = MEMORY`.
+- `mvn verify -pl server -am -Psqlite-xerial` builds and tests on xerial's driver, the fallback. CI runs it as a
+  separate job that may fail without blocking. There, encrypted books refuse to open and their tests are skipped.
+- `server/perf/run.sh [runs]` runs the performance check of D18.11 on a large synthetic book (xerial plain, crypt
+  plain, crypt SQLCipher, with and without a 64 MiB page cache), a fresh JVM per measurement; results go to
+  `server/target/perf/`.
 
 ## Money import
 

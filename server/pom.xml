@@ -111,13 +111,16 @@
         <clean.web.skip>true</clean.web.skip>
       </properties>
     </profile>
-    <!-- CI job "sqlite-crypt" (design question 18): the same build and tests on sqlite-jdbc-crypt. -->
+    <!--
+      CI job "sqlite-xerial" (D18.1): the same build and tests on xerial's driver, so the server can fall back to it if
+      sqlite-jdbc-crypt falls behind. Plain books only: xerial has no cipher, so an encrypted book refuses to open.
+    -->
     <profile>
-      <id>sqlite-crypt</id>
+      <id>sqlite-xerial</id>
       <properties>
-        <sqlite.driver.groupId>io.github.willena</sqlite.driver.groupId>
+        <sqlite.driver.groupId>org.xerial</sqlite.driver.groupId>
         <sqlite.driver.artifactId>sqlite-jdbc</sqlite.driver.artifactId>
-        <sqlite.driver.version>${sqlite-jdbc-crypt.version}</sqlite.driver.version>
+        <sqlite.driver.version>${sqlite-jdbc.version}</sqlite.driver.version>
       </properties>
     </profile>
   </profiles>

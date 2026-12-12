@@ -48,12 +48,16 @@
     <jackcess-encrypt.version>5.0.2</jackcess-encrypt.version>
     <javalin.version>7.3.0</javalin.version>
     <slf4j.version>2.0.20</slf4j.version>
+    <!-- xerial's driver: the importer's, and the server's fallback (the sqlite-xerial profile in server/pom.xml). -->
     <sqlite-jdbc.version>3.54.1.0</sqlite-jdbc.version>
-    <!-- The server's JDBC driver. The sqlite-crypt profile (server/pom.xml) swaps in sqlite-jdbc-crypt. -->
-    <sqlite.driver.groupId>org.xerial</sqlite.driver.groupId>
-    <sqlite.driver.artifactId>sqlite-jdbc</sqlite.driver.artifactId>
-    <sqlite.driver.version>${sqlite-jdbc.version}</sqlite.driver.version>
+    <!--
+      The server's JDBC driver: sqlite-jdbc-crypt (SQLite3 Multiple Ciphers), which writes the SQLCipher 4 format of an
+      encrypted book (docs/schema-design.md D18.1). A fork of xerial's, with the same Java package and API.
+    -->
     <sqlite-jdbc-crypt.version>3.53.4.0</sqlite-jdbc-crypt.version>
+    <sqlite.driver.groupId>io.github.willena</sqlite.driver.groupId>
+    <sqlite.driver.artifactId>sqlite-jdbc</sqlite.driver.artifactId>
+    <sqlite.driver.version>${sqlite-jdbc-crypt.version}</sqlite.driver.version>
     <flyway.version>13.13.0</flyway.version>
     <jooq.version>3.21.10</jooq.version>
     <junit.version>6.1.3</junit.version>

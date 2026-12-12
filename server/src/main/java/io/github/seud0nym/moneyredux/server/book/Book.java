@@ -123,11 +123,26 @@ public final class Book implements AutoCloseable {
    * @throws BookException {@code ALREADY_EXISTS}, {@code OPEN_FAILED} or {@code MIGRATION_FAILED}
    */
   public static Book create(Path file, Log log) {
-    return create(file, log, MIGRATIONS);
+    return create(file, null, log, MIGRATIONS);
+  }
+
+  /**
+   * Creates a new book, encrypted from its first byte with the given data key (SQLCipher 4,
+   * docs/schema-design.md D18.1) when it is not null. The key is copied; the caller zeroes its own.
+   *
+   * @throws BookException as {@link #create(Path, Log)}
+   */
+  public static Book create(Path file, byte[] dataKey, Log log) {
+    return create(file, dataKey, log, MIGRATIONS);
   }
 
   /** For tests: create with migrations from another classpath location. */
   static Book create(Path file, Log log, String migrations) {
+    return create(file, null, log, migrations);
+  }
+
+  /** For tests: create, encrypted or not, with migrations from another classpath location. */
+  static Book create(Path file, byte[] dataKey, Log log, String migrations) {
     requireUsable(file, log);
     sweepLeftovers(file, log, LEFTOVER_MIN_AGE);
     // An early answer only: the link below is what refuses an existing file, atomically.
@@ -142,17 +157,21 @@ public final class Book implements AutoCloseable {
       throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
     }
     try {
-      Book building = connect(temp, true, log);
-      building.migrate(migrations);
-      // Everything into the main file, so the file alone is the whole book once linked.
-      building.checkpoint();
+      Book building = connect(temp, true, dataKey, 0, log);
+      try {
+        building.migrate(migrations);
+        // Everything into the main file, so the file alone is the whole book once linked.
+        building.checkpoint();
+      } finally {
+        ConnectionFactory.forget(building.dataSource);
+      }
     } catch (BookException e) {
       // The temporary file is ours alone, so a half-made book is removed, not left to clutter.
       remove(temp, log);
       throw e;
     }
     publish(temp, file, log);
-    Book book = connect(file, false, log);
+    Book book = connect(file, false, dataKey, 0, log);
     log.event(Code.BOOK_CREATED).emit();
     return book;
   }
@@ -247,6 +266,25 @@ public final class Book implements AutoCloseable {
    *     MIGRATION_FAILED}
    */
   public static Book open(Path file, Log log) {
+    return open(file, null, log);
+  }
+
+  /**
+   * Opens an existing book, encrypted with the given data key when it is not null, and brings it up
+   * to the current schema. The key is copied; the caller zeroes its own. A wrong key fails as
+   * {@code OPEN_FAILED}, with the SQLite result code and nothing else.
+   *
+   * @throws BookException as {@link #open(Path, Log)}
+   */
+  public static Book open(Path file, byte[] dataKey, Log log) {
+    return open(file, dataKey, 0, log);
+  }
+
+  /**
+   * For the performance check (D18.11): open with a page cache of the given size in KiB on every
+   * connection, or SQLite's default for 0.
+   */
+  static Book open(Path file, byte[] dataKey, int cacheSizeKib, Log log) {
     requireUsable(file, log);
     // Before the book is opened: a leftover that is a second link to it is unlinked first.
     sweepLeftovers(file, log, LEFTOVER_MIN_AGE);
@@ -254,11 +292,17 @@ public final class Book implements AutoCloseable {
       throw fail(log, new BookException(BookException.Reason.NOT_FOUND, null));
     }
     // Look before touching: the real connection switches the file to WAL, which writes to it.
-    if (!hasMigrationHistory(file, log)) {
+    if (!hasMigrationHistory(file, dataKey, log)) {
       throw fail(log, new BookException(BookException.Reason.NOT_A_BOOK, null));
     }
-    Book book = connect(file, false, log);
-    book.migrate(MIGRATIONS);
+    Book book = connect(file, false, dataKey, cacheSizeKib, log);
+    try {
+      book.migrate(MIGRATIONS);
+    } catch (BookException e) {
+      // Never returned, so never closed: drop its key here.
+      ConnectionFactory.forget(book.dataSource);
+      throw e;
+    }
     log.event(Code.BOOK_OPENED).emit();
     return book;
   }
@@ -318,16 +362,26 @@ public final class Book implements AutoCloseable {
     // Closed only once the checkpoint has succeeded: a close that threw can be retried.
     checkpoint();
     closed.set(true);
+    // An encrypted book's data key is held only until the book closes (D18.4).
+    ConnectionFactory.forget(dataSource);
     log.event(Code.BOOK_CLOSED).emit();
   }
 
-  private static Book connect(Path file, boolean create, Log log) {
-    Book book = new Book(ConnectionFactory.forFile(file, create), log);
+  private static Book connect(
+      Path file, boolean create, byte[] dataKey, int cacheSizeKib, Log log) {
+    DataSource dataSource;
+    try {
+      dataSource = ConnectionFactory.forFile(file, create, dataKey, cacheSizeKib);
+    } catch (RuntimeException e) {
+      throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
+    }
+    Book book = new Book(dataSource, log);
     // Opening one connection now makes an unusable file fail here, as OPEN_FAILED, not later.
     try (Connection c = book.dataSource.getConnection();
         Statement st = c.createStatement()) {
       st.execute("select 1 from sqlite_master limit 1");
     } catch (SQLException e) {
+      ConnectionFactory.forget(dataSource);
       throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
     }
     return book;
@@ -335,16 +389,22 @@ public final class Book implements AutoCloseable {
 
   // Raw SQL is deliberate and limited to this check: the jOOQ generator excludes
   // flyway_schema_history.
-  private static boolean hasMigrationHistory(Path file, Log log) {
+  private static boolean hasMigrationHistory(Path file, byte[] dataKey, Log log) {
+    DataSource readOnly = null;
     try {
+      readOnly = ConnectionFactory.readOnlyForFile(file, dataKey);
       Object count =
-          DSL.using(ConnectionFactory.readOnlyForFile(file), SQLDialect.SQLITE)
+          DSL.using(readOnly, SQLDialect.SQLITE)
               .fetchValue(
                   "select count(*) from sqlite_master where type = 'table'"
                       + " and name = 'flyway_schema_history'");
       return count instanceof Number n && n.intValue() > 0;
     } catch (RuntimeException e) {
       throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
+    } finally {
+      if (readOnly != null) {
+        ConnectionFactory.forget(readOnly);
+      }
     }
   }
 

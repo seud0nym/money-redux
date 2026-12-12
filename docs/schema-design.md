@@ -1396,15 +1396,45 @@ How it is used:
 - **The key never goes into a URL or into logged SQL.** It is set through the driver's config or `PRAGMA key` as
   the connection's first statement, only in `ConnectionFactory`. A driver error raised by that statement is
   reported by type only (`docs/privacy-and-logging.md`), as every error already is.
+  - *Built (#270): through the driver's config.* The driver reads its config again for every connection and runs
+    `select 1 from sqlite_master` before any statement of ours, so a `PRAGMA key` of our own cannot come first. Its
+    config (properties `cipher=sqlcipher`, `legacy=4`, `key=x'<hex>'`) makes the driver itself run the cipher
+    pragmas and then `PRAGMA key` as the first statements, on a plain JDBC `Statement`. `ConnectionFactory` holds
+    the data key as bytes, builds the properties afresh for each connection and zeroes the key when the book closes.
+    Any error while opening an encrypted connection becomes a `KeyedOpenException` with the SQLite result code only
+    (26, `SQLITE_NOTADB`, for a wrong key), no message and no cause. Each connection checks `PRAGMA cipher`, so a
+    driver without the cipher (xerial's) refuses an encrypted book instead of writing it in plain form.
+  - *Limit, for the user to accept:* the driver keeps the key's hex text, as a Java `String`, in each open
+    connection's config for that connection's life (and in the properties briefly while it opens). Java cannot zero
+    a `String`, so besides the 32 bytes D18.4 names, short-lived copies of the key text are on the heap while
+    connections are open. Avoiding them would mean changing the driver.
 - **Every book connection sets `PRAGMA temp_store = MEMORY`**, encrypted or not (D18.7). Every connection,
   Flyway's included, already comes from `ConnectionFactory`, so this is one place too.
-- **Claims still to prove on this driver** (build issue 1), not yet facts:
-  - that `VACUUM INTO` writes the copy with the main database's cipher and key (and whether the copy gets a new
-    salt);
-  - which copy-with-a-new-key mechanism works (`sqlcipher_export` is a SQLCipher function that SQLite3 Multiple
-    Ciphers may not offer);
-  - that WAL frames are encrypted;
-  - that the raw-key form opens in SQLCipher's CLI.
+- **Claims proved on this driver** (build issue 1, #270), by `BookEncryptionTest` on synthetic data, with
+  sqlite-jdbc-crypt 3.53.4.0 (SQLite3 Multiple Ciphers 2.4.0) and SQLCipher's CLI 4.5.6 community:
+  - **The raw-key form opens in SQLCipher's CLI, both ways.** A book the app wrote opens in `sqlcipher` with
+    `PRAGMA key = "x'<64 hex digits>'"`, and a file that CLI wrote with that key opens in the app. CI's build job
+    installs the CLI and requires the test; elsewhere it is skipped when the CLI is missing.
+  - **WAL frames are encrypted.** A canary written while another connection holds the book open (so it stays in
+    the WAL) is not in the raw bytes of the book, its `-wal` or its `-shm`. The same steps on a plain book do show it
+    in the `-wal`. An encrypted file does not begin with `SQLite format 3\0`.
+  - **`VACUUM INTO '<path>'` writes the copy with the main database's cipher and key**, and the copy keeps the
+    **same salt** (its first 16 bytes equal the source's). The copy is in journal mode `DELETE`. A backup made this
+    way therefore opens with the same key and the same key file (D18.2).
+  - **`sqlcipher_export` is not offered** (no such function). **`VACUUM INTO` with URI parameters is the
+    copy-with-a-new-key mechanism:** `VACUUM INTO 'file:///<percent-encoded path>?cipher=sqlcipher&legacy=4&key=x%27<hex>%27'`
+    writes an encrypted copy under the new key, from an encrypted book (rotation) or a plain one (encrypting an
+    existing book), and `VACUUM INTO 'file:///<path>?key='` (an empty key) writes a plain copy (removing
+    encryption). The re-key works through a read-only connection to the closed book, as D18.6 step 3 makes it.
+    Every copy is left in journal mode `DELETE`, with no `-wal`, which is what D18.6 step 4 wants. The path must be
+    percent-encoded as a URI, and the statement holds the key, so it is never logged. `VACUUM INTO` makes the file
+    with the process's default mode; SQLite also accepts an existing empty file as the target, which is how D18.6
+    can make the copy owner-only first (from SQLite's documentation, not yet tested here). `ATTACH … KEY`
+    also writes an encrypted attached file, but without an export function it would mean copying table by table, so
+    it is not used.
+  - A wrong key fails at open with `SQLITE_NOTADB` (26), as D18.2 expects for a key file that belongs to another
+    book.
+- **Performance** (D18.11): the numbers are in the PR of #270; `server/perf/run.sh` runs the check again.
 - **If the fork falls behind on a SQLite security fix that affects us**, we build the fork ourselves from its
   Apache-2.0 sources. That decision is made when it happens; nothing outside `ConnectionFactory` changes.
 
@@ -1573,8 +1603,9 @@ in-place change.
    first, else 409 `CONFLICT`. The WAL is checkpointed (`TRUNCATE`) and every connection is closed, so no `-wal`
    or `-shm` file remains. Flyway and `Users.ensure` are not re-run: the content does not change.
 3. The book is copied, encrypted, into `<book>.rekey`, created owner-only, through a read-only connection to the
-   old book. The mechanism is still to prove on the driver (D18.1): `ATTACH … KEY` + `sqlcipher_export`, or
-   `VACUUM INTO` with the cipher and key as the target's URI parameters. Inside the copy, D11's account-number wraps
+   old book. The mechanism, proved on the driver (D18.1, #270), is `VACUUM INTO` with the cipher and key as the
+   target's URI parameters (`sqlcipher_export` is not offered); removing encryption uses an empty `key=`. Inside the
+   copy, D11's account-number wraps
    are replaced as D18.2 says. That SQL text holds the key, so it is
    never logged, and its errors are reported by type only.
 4. Verify: open `<book>.rekey` with the key in `journal_mode = DELETE` (so the copy never has a WAL), run
