@@ -1470,13 +1470,15 @@ How it is used:
   it. When the run has made the book, the server keeps the recovery key in memory, and the import status says only
   `recoveryKeyPending: true`. The browser then calls `POST /api/book/recovery-key/claim` with the claim token and gets
   the key in the response body. It may claim again until the user confirms (a lost response is not fatal). The
-  confirmation, or the server stopping, drops the key from memory. After that, *Show recovery key* (password typed
+  confirmation, *Lock now*, or the server stopping drops the key from memory and voids the claim token. After that, *Show recovery key* (password typed
   again) is the only way to see it.
   - The claim token is 32 bytes from `SecureRandom`. It is returned only in the import's `POST` body, sent
     `no-store`, and the web keeps it in component state only, under the same rule as the key below. The server
     compares it in constant time; it is good for that one book only.
   - The server holds the pending key in a byte array, which it zeroes on confirmation or at stop, never in a
     `String`. The token is dropped at the same moment.
+  - Claiming and confirming apply only when the import made an encrypted book. With *No password* the book is plain,
+    there is no key to claim, and the register opens at once (with the plain-book notice, D18.9).
 - **Where the web keeps it.** In component state only: not in the query cache, not in
   `localStorage`, not in the service worker. The text download is made in the browser from that state (a `Blob`),
   under the fixed name `money-redux-recovery-key.txt`, never the book's name.
@@ -1550,11 +1552,10 @@ How it is used:
     mount secrets as 0444 or 0644, and inside the container there is one user.
   - If it does not unwrap, the server logs `book.unlock_failed` and starts locked; browser unlock still works.
   - The key itself is only ever in that file, never in an environment variable or a flag. Those show up in
-    `docker inspect`, in process listings and in crash reports, and the environment is inherited by the importer's
-    child process (the extractor runs `importer-mny` as a separate process). The file's *path* is an ordinary setting
+    `docker inspect`, in process listings and in crash reports. The file's *path* is an ordinary setting
     (flag, `MONEYREDUX_BOOK_KEY_FILE` or `money-redux.properties`) and, like every path, is never logged.
-  - The key is read into a byte array, used to unwrap the data key, and zeroed. The importer child is given neither
-    the machine key nor the book password, by any route.
+  - The key is read into a byte array, used to unwrap the data key, and zeroed. The importer (which the server calls
+    in-process, through `MnyExtractor`) is given neither the machine key nor the book password.
   - The docs say plainly what it protects: a stolen backup or book file alone, not a stolen server with the
     secret on it.
 - **How this fits with sign-in (#126).** Unlocking the book and signing in are separate. #126 decides how users sign
@@ -1579,12 +1580,13 @@ in-place change.
 4. Verify: open `<book>.rekey` with the key in `journal_mode = DELETE` (so the copy never has a WAL), run
    `PRAGMA integrity_check`, and compare with the old book, which is opened read-only again for this:
    - every table's row count, and the `v_chk_*` views, must be equal, except `book_key_wrap`;
-   - `book_key_wrap` must hold exactly the rows the change is meant to produce (D18.2): one `book` row after
-     encrypting or rotating, where D11's account-number key exists; D11's password and recovery rows after removing
-     encryption; and that wrap must unwrap the same account-number key as before.
+   - `book_key_wrap`, only when the old book has D11's account-number key, must hold exactly the rows the change
+     is meant to produce (D18.2): one `book` row after encrypting or rotating, D11's password and recovery rows
+     after removing encryption, and they must unwrap the same account-number key as before. A book without that key
+     has no rows there before or after, and nothing more is checked.
 
-   Then every connection to the copy is closed, and the swap checks that no `<book>.rekey-wal` exists. Any difference: delete the copy, reopen the old book unchanged,
-   and report `BOOK_REKEY_FAILED`.
+   Then every connection to the copy is closed, and the swap checks that no `<book>.rekey-wal` exists. Any
+   difference: delete the copy, reopen the old book unchanged, and report `BOOK_REKEY_FAILED`.
 5. Swap, in this order, with an fsync of each file and of the folder after each rename:
    1. write the new wraps to `<book>.keys.new`;
    2. rename `<book>.rekey` over the book (`ATOMIC_MOVE`, same folder);
@@ -1613,9 +1615,11 @@ Each case is an acceptance test of build issue 5.
 
 **Remove encryption** is allowed. It is the user's data, and they may want other tools to read it. It needs the
 password typed again and a plain warning, and it uses the same steps in reverse; the key file is deleted last.
-The warning says that removing encryption writes the book's contents to the disk in plain form from its first step:
-if the removal then fails or is interrupted, the encrypted book stays in use, but the abandoned plain copy's bytes
-may remain on the disk, as D18.6 step 6 says for the old plain book.
+The warning says that removing encryption writes the book's contents to the disk in plain form from its first step.
+If the removal fails or is interrupted before the swap (step 5.2), the encrypted book stays in use, but the abandoned
+plain copy's bytes may remain on the disk, as step 6 says for the old plain book. If it is interrupted after the
+swap, the plain book has already replaced the encrypted one: crash recovery keeps it and sets the leftover key file
+aside, so the removal is complete.
 *Recommended; confirm in review.*
 
 **Rotate the data key** (*Settings → Replace recovery key*, for a recovery key that may have been seen) uses the same
@@ -1636,12 +1640,12 @@ Earlier exports keep the wraps they were made with (D11, D13); the app says so.
 | SQLite temporary files (sorts, temporary tables, statement journals) | Plain content may spill to the OS temp folder | `PRAGMA temp_store = MEMORY` on every book connection, whatever the cipher does with temporary files. Books are small enough to sort in memory. A sort over a 300,000-row register takes tens of MB of heap at most; the performance check (D18.11) measures it, and the default heap must hold it |
 | Re-import scratch book | In memory (`Book.inMemory`) | Nothing to do |
 | Backups (D13) | | A full backup is `VACUUM INTO` with the book's own key (the build checks that the copy keeps the cipher), then wrapped in `age` with the backup password, together with the key file (its wraps are bound to the data key, not to the file, so they open the copy: D18.2). Exports are already encrypted with their own password |
-| Importer's `raw.sqlite` and `staging.sqlite` (open question 17) | The whole Money file in plain form, for the minutes an import runs; after deletion its bytes stay on an SSD, in a copy-on-write file system, or in a local snapshot (APFS Time Machine, btrfs, ZFS) | Deleting them is **not enough**. On every server import, whatever the book's state or the user's choice for a new book, the importer writes both with a random key made for that run and held only in memory, so the protection is decided before the first write, without depending on a book that may not exist yet. The key is passed to the importer's child process on its standard input (not its arguments or environment), used by the server to read staging, and discarded when the run ends, so the bytes left on the disk are unreadable. The importer's command line, run by hand, keeps writing plain files unless given a key. *Recommended; confirm in review* |
+| Importer's `raw.sqlite` and `staging.sqlite` (open question 17) | The whole Money file in plain form, for the minutes an import runs; after deletion its bytes stay on an SSD, in a copy-on-write file system, or in a local snapshot (APFS Time Machine, btrfs, ZFS) | Deleting them is **not enough**. On every server import, whatever the book's state or the user's choice for a new book, the importer writes both with a random key made for that run and held only in memory, so the protection is decided before the first write, without depending on a book that may not exist yet. The server calls the importer in-process (`MnyExtractor` → the importer's `Main.run`), so the key is passed through that in-process API as a byte array, never through the process's environment, arguments or a file. The server uses it to read staging, and zeroes it when the run ends, so the bytes left on the disk are unreadable. The importer's command line, run by hand, keeps writing plain files unless given a key. *Recommended; confirm in review* |
 | The importer's private report (`report.txt`, exact differences and names) | When the server runs the import, the report goes into the run folder | The server never reads it. The importer gets an option to write no report, and the server uses it (build issue 7). Until then the report is deleted with the run folder, and its residue on the disk is accepted, as for the spool below |
 | Attachments (section 8, later) | Files outside the database | Not built. When attachments are built, each file is encrypted with the book's data key (AES-256-GCM, a random nonce per file) whenever the book is encrypted. That is recorded here so it is not forgotten |
 | The key file and full backups | A backup carries the encrypted book and its wraps together | Only the password's strength and Argon2id protect a backup against offline guessing; the export password (D13) adds a second layer. Stated in the backup screen's text |
 | Exports the user downloads (D13), and later CSV or QIF output | Files the user takes out of the app | D13 exports are encrypted with their own password. A plain export the user asks for (CSV, later) is their choice; its screen says it is not encrypted |
-| JVM crash files (`hs_err_pid*`) and core dumps | `hs_err` files hold the arguments, environment, loaded paths and some memory; a core dump holds everything, the key included | Crash files go to an owner-only `crash/` folder in the data folder, never to the log folder: logs are made to be safe to read and share, and crash files are not. The docs say nothing in `crash/` is ever to be pasted or attached to an issue. The server's own arguments and environment hold no secret (D18.5). The Money password is only in the importer child's environment, for one run, and build issue 7 moves it to standard input. The container keeps core dumps off (its default `ulimit -c 0`), and the docs say the same for the jar. Build issue 10 sets `-XX:ErrorFile` in the container and the Windows installer |
+| JVM crash files (`hs_err_pid*`) and core dumps | `hs_err` files hold the arguments, environment, loaded paths and some memory; a core dump holds everything, the key included | Crash files go to an owner-only `crash/` folder in the data folder, never to the log folder: logs are made to be safe to read and share, and crash files are not. The docs say nothing in `crash/` is ever to be pasted or attached to an issue. The server's own arguments and environment hold no secret (D18.5). The Money password reaches the importer in-process, as a value in a map, never in the process's environment. The container keeps core dumps off (its default `ulimit -c 0`), and the docs say the same for the jar. Build issue 10 sets `-XX:ErrorFile` in the container and the Windows installer |
 | The importer's working copies of the Money file | The upload spool and `money.mny` in the run folder, plus the importer's own copy | A protected Money file stays protected in every copy: the copies are byte-for-byte, and Money's own encryption travels with them. An unprotected one is in plain form on the user's own disk in standalone mode already. In server mode the upload is a new copy on the server, in an owner-only run folder inside the owner-only data folder, deleted after the run and swept at start (today's behaviour). The bytes deleted from the disk are the residue. Encrypting the spool would need streaming encryption of the upload ahead of Jackcess, which reads a file; that is not worth it for a copy of a file the household already keeps in plain form. *Recommended; confirm in review* |
 | The browser's disk cache (the app-mode profile, a server-mode browser, the PWA) | JSON responses with transactions, written in plain form to the browser profile | Every `/api/` response is sent `Cache-Control: no-store` (today only the launch routes are). The PWA's service worker never caches `/api/` |
 | Heap dumps, crash files | A heap dump holds the key and data | No heap dump options are set by default; the docs say never to enable them on a real book |
@@ -1759,8 +1763,8 @@ Opened from this design, in the v0.2 milestone, and linked from issue #265:
 5. Encrypting an existing book, removing encryption, rotating the key, and changing the password, with every
    crash-recovery case of D18.6 as an acceptance test.
 6. Import password: the same password by default, a new book made encrypted, and the recovery key in the result.
-7. The importer's temporary files encrypted with a key made for each run, on every server import, the Money password passed on standard
-   input instead of the environment, and an option for the importer to write no private report when the server runs
+7. The importer's temporary files encrypted with a key made for each run, on every server import, passed through
+   the in-process API, and an option for the importer to write no private report when the server runs
    it.
 8. `Cache-Control: no-store` on every API response, and the service worker kept off `/api/`.
 9. Backup and restore of an encrypted book (D13 with the key file): the backup carries the key file, and a restore
