@@ -173,9 +173,11 @@ CI cannot start a real browser. Before a release, with the runnable jar (`java -
 
 6. On Windows (issue #250), in the app window, import a password-protected Money file with its password typed in the
    import page. Record two results separately: no save-password prompt appears (this decides the check), and
-   `edge://settings/passwords` in the app window's profile shows the password manager off (whether Edge honoured the
-   seeded preferences; if not, the input attribute alone must have stopped the prompt). Do not write the password,
-   file name or path down.
+   the profile's preferences show the password manager off (whether Edge honoured the seeded preferences; if not, the
+   input attribute alone must have stopped the prompt). The app window has no address bar, so read the file instead:
+   close every app window, then in PowerShell run
+   `(Get-Content "<data folder>\browser\edge\Default\Preferences" -Raw | ConvertFrom-Json) | % { $_.credentials_enable_service; $_.profile.password_manager_enabled }`.
+   Both `False` means off. Do not write the password, file name or path down.
 
 Record only pass or fail and the OS in the table below. Do not paste `icacls` output or paths there, in an issue or in
 chat: they show account names.
