@@ -1101,6 +1101,10 @@ verify an import and never joined on by app code. Other importers add their own 
 
   The same KDF and wrap format protects encrypted exports (D13), so one password scheme covers both.
 
+  **In an encrypted book (D18.2)** the password, user and recovery wraps above belong to the file's data key and live
+  in the key file beside the book, not in this table. This table then holds one wrap of the account-number key, with
+  holder `book`, wrapped by the data key. The rows above apply as written to a plain book.
+
 ### D11a. Importing account numbers (amendment, confirmed 2026-12-05, PR #12)
 
 Money scrambles account numbers with one key per file, shared by all its accounts (`importer/mny/docs/money-notes.md`).
@@ -1128,7 +1132,8 @@ Nothing in the schema needs a feature that SQLCipher lacks:
   so case-insensitive search of non-ASCII names is done in Java.
 - WAL mode works under SQLCipher. Each connection must set the key as its first statement. Every connection is
   opened in one connection factory, so encryption is a change in one place.
-- Backups use the driver's online backup or `VACUUM INTO`, which keep the source's encryption. Never copy the
+- Backups use the driver's online backup or `VACUUM INTO`, which are expected to keep the source's encryption
+  (still to prove on the chosen driver: D18.1). Never copy the
   file while it is open.
 
 JDBC driver:
@@ -1161,8 +1166,8 @@ password the user chooses.
 | Container | The zip is encrypted as a stream inside an outer container. Not zip's own AES (WinZip AE-2), which leaves entry names and sizes in clear. **Recommended:** the `age` v1 format with a passphrase (scrypt) recipient: an open specification, streamed in 64 KiB authenticated chunks (exports of any size, no full copy in memory), and readable with the `age` CLI without the app. Java implementation: `jagged`. Alternative: a custom header (magic, version, Argon2id parameters, salt) + AES-256-GCM in chunks; this matches D11's KDF but has to be specified and reviewed by us |
 | Inside the zip | `manifest.json`: export format version, app schema version, book `uid`, created time, and each file's name, row count and SHA-256. One JSON file per table, rows keyed by `uid`, references by `uid` (integer ids are local). Attachments later under `attachments/<uid>`, never under the user's file name |
 | Left out | `deleted_row`, `import_run.counts_json`, user credentials |
-| Secrets | `account_number_secret` is exported as stored (an envelope). An encrypted envelope stays encrypted, and its wrapped key goes in the export (`book_key`), so restoring needs the book password as well as the export password |
-| Full backup | `VACUUM INTO` a temporary file, then the same container. A SQLCipher book is backed up with its own key and encrypted again for transport |
+| Secrets | `account_number_secret` is exported as stored (an envelope). An encrypted envelope stays encrypted, and its wrapped key goes in the export (`book_key`), so restoring needs the book password as well as the export password. From an encrypted book (D18.2) that key is wrapped by the data key, so the export also carries the key file's wraps; restoring then needs the book password or the recovery key, as well as the export password |
+| Full backup | `VACUUM INTO` a temporary file, then the same container. A SQLCipher book is backed up with its own key (to prove on the driver: D18.1) and encrypted again for transport, with its key file (D18.7) |
 | Wrong password, damage, tampering | Detected by the container's authentication before any row is read. Restore checks the manifest hashes and the `v_chk_*` views, and only then replaces the live book |
 
 ### D15. Re-importing a Money file (confirmed 2026-12-05)
@@ -1385,13 +1390,21 @@ How it is used:
   library's default ChaCha20. The format is open and widely supported, so the user can open their book with
   SQLCipher's own CLI or DB Browser for SQLite, using the recovery key, without the app. A CI test proves this both
   ways.
-- **A raw key.** The data key is passed as a 256-bit raw key (`x'…'`), which skips SQLCipher's own PBKDF2.
-  Argon2id has already done the slow work once, at unlock. A PBKDF2 key would cost about 0.2 s on every new
-  connection.
+- **A raw key.** The data key is passed as a 256-bit raw key (`x'…'`). That skips SQLCipher's slow PBKDF2
+  (256,000 iterations) for the page key; only its short derivation of the HMAC key remains. Argon2id has already done
+  the slow work once, at unlock. A passphrase key would cost about 0.2 s on every new connection.
 - **The key never goes into a URL or into logged SQL.** It is set through the driver's config or `PRAGMA key` as
   the connection's first statement, only in `ConnectionFactory`. A driver error raised by that statement is
   reported by type only (`docs/privacy-and-logging.md`), as every error already is.
-- **Every book connection sets `PRAGMA temp_store = MEMORY`**, encrypted or not (D18.7).
+- **Every book connection sets `PRAGMA temp_store = MEMORY`**, encrypted or not (D18.7). Every connection,
+  Flyway's included, already comes from `ConnectionFactory`, so this is one place too.
+- **Claims still to prove on this driver** (build issue 1), not yet facts:
+  - that `VACUUM INTO` writes the copy with the main database's cipher and key (and whether the copy gets a new
+    salt);
+  - which copy-with-a-new-key mechanism works (`sqlcipher_export` is a SQLCipher function that SQLite3 Multiple
+    Ciphers may not offer);
+  - that WAL frames are encrypted;
+  - that the raw-key form opens in SQLCipher's CLI.
 - **If the fork falls behind on a SQLite security fix that affects us**, we build the fork ourselves from its
   Apache-2.0 sources. That decision is made when it happens; nothing outside `ConnectionFactory` changes.
 
@@ -1407,18 +1420,30 @@ How it is used:
   `Argon2BytesGenerator`: pure Java with no natives, and `bcprov-jdk18on` is already in the build through
   jackcess-encrypt.
 - **Wrap:** AES-256-GCM from the JDK, with a 12-byte random nonce. The associated data is the key-file format
-  version, the holder and the book file's SQLCipher salt (the file's first 16 bytes), so a wrap cannot be moved
-  to another holder or another book. A wrong password fails GCM's check before SQLite is touched.
+  version, the holder and the data key's `key_id` (16 random bytes, made with the data key), so a wrap cannot be
+  moved to another holder or another key. A wrong password fails GCM's check before SQLite is touched. The wraps are
+  bound to the data key, not to the file. A backup or a `VACUUM INTO` copy made with the same key (which may have a
+  new SQLCipher salt) therefore opens with the same key file.
 - **This is D11's `book_key_wrap` format** (holder, KDF name and parameters, salt, nonce, wrapped key), with the
   same KDF. The book's file key and D11's account-number key differ only in where their wraps are kept.
 - **The wraps are kept outside the book**, because they are needed before the book can be opened. They go in the
-  key file `<book file name>.keys`, beside the book. It is JSON: format version, the book's SQLCipher salt (to
-  detect a key file that belongs to another book), and the wraps. It is written owner-only, to a temporary name,
+  key file `<book file name>.keys`, beside the book. It is JSON: format version, `key_id`, and the wraps. A key file
+  that belongs to another book unwraps a key that SQLite then rejects (`SQLITE_NOTADB`): that is reported as
+  `BOOK_KEY_FILE_INVALID`, since the password has already passed GCM's check. It is written owner-only, to a temporary name,
   then fsynced and renamed over the old one, so it is never half-written.
 - **Holders:** one `password` wrap in v0.2, then one per user once sign-in exists (D18.5), and optionally one
-  `machine` wrap (D18.5). The recovery key needs no wrap (D18.3).
-- **D11's account-number key**, when it is built for an encrypted book, is wrapped by the file's data key (holder
-  `book`) inside the book. Unlocking the book then unlocks the numbers, and one recovery key covers both.
+  `machine` wrap (D18.5). The recovery key needs no wrap (D18.3). A user's holder is written as their `app_user.uid`,
+  an opaque string, because the book cannot be read while it is locked. The key file never refers to an integer id.
+- **D11's account-number key** in an encrypted book is wrapped by the file's data key, inside the book, in
+  `book_key_wrap` with the new holder value `book`. Unlocking the book then unlocks the numbers, and one recovery key
+  covers both. D11's own password and recovery wraps of that key are used only in a plain book.
+  - Encrypting a book replaces them with the one `book` wrap, inside the copy.
+  - Removing encryption replaces the `book` wrap with D11's password wrap (from the password just typed) and a new
+    D11 recovery wrap, inside the copy. The new recovery key for the numbers is shown once, as D11 describes.
+  - Rotating the data key re-wraps the `book` row under the new data key, inside the copy, before it is verified.
+  - **Schema:** `book_key_wrap.holder` gains the value `book`. This is a future migration, in the same migration as
+    D11's `book_key` and `book_key_wrap` tables, whichever of D11's encryption and D18 is built first. Whole-file
+    encryption alone needs no table.
 
 #### D18.3 Recovery (Confirmed: the recovery key is the data key)
 
@@ -1433,8 +1458,16 @@ How it is used:
   typing back its last group (`RECOVERY_NOT_CONFIRMED` otherwise). The screen offers a printable page and a text
   download. The recovery key is never logged, never stored by the app and never in an error. *Settings → Show
   recovery key* shows it again, after the password is typed again, while the book is unlocked.
+- **How it travels.** Only ever in the body of a `POST` response (encrypt, import result, *Show recovery key*), sent
+  `Cache-Control: no-store`. Never in a URL, a query string or a `GET`. Never kept in the `import_run` row, the
+  import status, or anything the web polls or the WebSocket pushes. The import result holds it only in the response
+  to the request that made the book. The web keeps it in component state only: not in the query cache, not in
+  `localStorage`, not in the service worker. The text download is made in the browser from that state (a `Blob`),
+  under the fixed name `money-redux-recovery-key.txt`, never the book's name.
 - **Unlocking with it:** it opens the book directly, then the user sets a new password, which writes a new key
-  file. It also works with SQLCipher's CLI (`PRAGMA key = "x'…'"`).
+  file. It also opens the book in SQLCipher's CLI or DB Browser for SQLite, which take the key in hex
+  (`PRAGMA key = "x'<64 hex digits>'"`). *Show recovery key* also gives that hex form, under *Open the book in
+  another program*, and the CI proof uses it.
 - **With neither the password nor the recovery key, the book is lost.** No one can open it, the project included.
   The setup screen, the recovery-key screen and the unlock screen's "Forgot password?" all say so in those words.
 - This changes D11's "Forgotten password" row for the file key; D11's table gets a note pointing here.
@@ -1445,13 +1478,18 @@ How it is used:
   but does not open the book. While locked, the server serves the static UI and only `GET /api/book/state`,
   `POST /api/book/unlock` and the setup endpoints (D18.9). Every other route, and the WebSocket, answers 423
   `BOOK_LOCKED`. The standalone guard (token cookie, `Host`) applies as now.
+- **The book's start-up work runs at unlock**, not at launch: Flyway's migrate, then `Users.ensure` (D17), before
+  the first book route is served. A plain book does the same at launch, as today. Taking a backup before a
+  migration is not part of this design.
 - **The password is asked for in the app window**, on an unlock screen, before the API serves any book data. It
   travels over loopback to the server, which derives the password key, unwraps the data key, zeroes the password
   bytes and the password key, and opens the book.
 - **In memory:** only the data key (32 bytes, in `ConnectionFactory`, which needs it for every new connection). It
   is held until the book closes: at shutdown (the last window closed, plus the grace period), on *Lock now*, or on
-  a signal. It is then zeroed. The password arrives as a JSON string and so cannot be zeroed. It is never kept
-  past the request, and the server copies it into a byte array that it does zero. Java cannot pin memory, so the
+  a signal. It is then zeroed. The password, a typed recovery key and a typed machine key arrive as JSON strings,
+  and so cannot be zeroed. None is kept past the request. The server copies each into a byte array that it does
+  zero. With *Use the same password* at import (D18.10), the Money password serves both purposes within the import
+  request and its run, and neither is kept after that. Java cannot pin memory, so the
   key may reach swap or a hibernation file; the docs recommend full-disk encryption for that, and say so.
 - **No automatic lock on idle in v0.2.** The server already stops when the windows close. *Lock now* (in the user
   menu) closes the book, drops the key and shows the unlock screen in every window. An idle timer can be a later
@@ -1467,9 +1505,12 @@ How it is used:
   stops. Until sign-in exists, an unlocked book is open to everyone admitted, as every book is today. Encryption
   protects the file at rest, not a running server.
   - **Only over TLS or loopback.** A password must not cross the LAN in clear. An unlock from a client that is not
-    loopback, and that did not come through a trusted proxy reporting `X-Forwarded-Proto: https`, is refused with
+    loopback, and that did not come through a proxy listed in `trusted-proxies` (Server mode access in
+    `docs/architecture.md`; none by default) reporting `X-Forwarded-Proto: https`, is refused with
     403 `UNLOCK_NEEDS_TLS`. The opt-out `allow-plain-unlock=true` is taken from the flag or the environment only
-    (like `allow-shared-data-dir`), and while it is set the server logs a warning at every start.
+    (like `allow-shared-data-dir`), and while it is set the server logs a warning at every start. From a peer that is
+    not a trusted proxy, `X-Forwarded-Proto` is ignored, as it already is for the Origin check, so a LAN client cannot
+    forge its way past this rule.
 - **Machine key file (optional, for unattended restarts).** `book-key-file` names a file that holds a *machine
   key*: 32 random bytes in base32, with its own `machine` wrap in the key file. It is never anyone's password. The
   user makes it after unlocking (*Settings → Machine key*, shown once, like the recovery key); deleting the wrap
@@ -1481,9 +1522,12 @@ How it is used:
   - Group or others can read it: the warning `server.book_key_file_readable`, not a refusal. Docker and Kubernetes
     mount secrets as 0444 or 0644, and inside the container there is one user.
   - If it does not unwrap, the server logs `book.unlock_failed` and starts locked; browser unlock still works.
-  - Not an environment variable and not a flag. Those show up in `docker inspect`, in process listings and in
-    crash reports, and the environment is inherited by the importer's child process (the extractor runs
-    `importer-mny` as a separate process).
+  - The key itself is only ever in that file, never in an environment variable or a flag. Those show up in
+    `docker inspect`, in process listings and in crash reports, and the environment is inherited by the importer's
+    child process (the extractor runs `importer-mny` as a separate process). The file's *path* is an ordinary setting
+    (flag, `MONEYREDUX_BOOK_KEY_FILE` or `money-redux.properties`) and, like every path, is never logged.
+  - The key is read into a byte array, used to unwrap the data key, and zeroed. The importer child is given neither
+    the machine key nor the book password, by any route.
   - The docs say plainly what it protects: a stolen backup or book file alone, not a stolen server with the
     secret on it.
 - **How this fits with sign-in (#126).** Unlocking the book and signing in are separate. #126 decides how users sign
@@ -1499,27 +1543,40 @@ in-place change.
 1. The user sets a password and confirms the recovery key (D18.3). The server makes the data key and wraps.
 2. The book enters state `REKEYING`: new requests get 423 `BOOK_LOCKED`, and running work (an import) must finish
    first, else 409 `CONFLICT`. The WAL is checkpointed (`TRUNCATE`) and every connection is closed, so no `-wal`
-   or `-shm` file remains.
-3. The book is copied, encrypted, into `<book>.rekey`, created owner-only. The mechanism is SQLCipher's
-   `ATTACH … KEY` + `sqlcipher_export` or its equivalent on the driver (`VACUUM INTO` with the cipher and key as
-   the target's URI parameters); the build issue proves which one works. That SQL text holds the key, so it is
+   or `-shm` file remains. Flyway and `Users.ensure` are not re-run: the content does not change.
+3. The book is copied, encrypted, into `<book>.rekey`, created owner-only, through a read-only connection to the
+   old book. The mechanism is still to prove on the driver (D18.1): `ATTACH … KEY` + `sqlcipher_export`, or
+   `VACUUM INTO` with the cipher and key as the target's URI parameters. Inside the copy, D11's account-number wraps
+   are replaced as D18.2 says. That SQL text holds the key, so it is
    never logged, and its errors are reported by type only.
-4. Verify: open `<book>.rekey` with the key, run `PRAGMA integrity_check`, compare every table's row count, and
-   compare the `v_chk_*` views with the old book. Any difference: delete the copy, reopen the old book unchanged,
+4. Verify: open `<book>.rekey` with the key, run `PRAGMA integrity_check`, and compare every table's row count and
+   the `v_chk_*` views with the old book, which is opened read-only again for this. Any difference: delete the copy, reopen the old book unchanged,
    and report `BOOK_REKEY_FAILED`.
-5. Write the key file (atomically), then rename `<book>.rekey` over the book (`ATOMIC_MOVE`, same folder), fsync the
-   folder and reopen.
-6. Delete the old plain file's bytes as far as the OS allows, and tell the user plainly: *the old unencrypted copy
-   was deleted, but its contents may remain on the disk until overwritten (no app can wipe an SSD or a
-   copy-on-write file system), and backups or copies made before today are still unencrypted.* The screen
-   suggests full-disk encryption and replacing old backups.
+5. Swap, in this order, with an fsync of each file and of the folder after each rename:
+   1. write the new wraps to `<book>.keys.new`;
+   2. rename `<book>.rekey` over the book (`ATOMIC_MOVE`, same folder);
+   3. rename `<book>.keys.new` over `<book>.keys`. When removing encryption, delete `<book>.keys` instead (there is no
+      `.keys.new`).
+
+   Then reopen the book.
+6. Tell the user plainly. The rename in step 5 replaced the plain book's name, but not its blocks on the disk:
+   *the old unencrypted book is gone from the folder, but its contents, and those of its old journal and WAL files,
+   may remain on the disk until overwritten (no app can wipe an SSD or a copy-on-write file system), and backups or
+   copies made before today are still unencrypted.* The screen suggests full-disk encryption and replacing old
+   backups. The app does not pretend to wipe anything.
 
 **Crash recovery at start**, decided by the file itself (a plain SQLite file begins with `SQLite format 3\0`; an
 encrypted one does not):
-- A leftover `<book>.rekey` is deleted: it is unfinished.
-- A plain book with a key file left by an unfinished encryption: the key file is renamed `<book>.keys.unused`, never
-  deleted, and the warning `book.key_file_unused` is logged.
+- `<book>.rekey` is still there: the crash came before step 5.2. Delete it, its `-wal` and `-shm`, and any
+  `<book>.keys.new`. The old book and key file are in use, unchanged.
+- No `<book>.rekey`, but `<book>.keys.new` is there and the book is encrypted: the crash came between 5.2 and 5.3.
+  Finish step 5.3.
+- No `<book>.rekey`, and the book is plain but has a key file (removing encryption, crash after 5.2), or a
+  `<book>.keys.new` that should not be there: rename it to `<book>.keys.unused`, never delete it, and log the
+  warning `book.key_file_unused`.
 - An encrypted book with no key file: the unlock screen asks for the recovery key (`BOOK_KEY_FILE_MISSING`).
+
+Each case is an acceptance test of build issue 5.
 
 **Remove encryption** is allowed. It is the user's data, and they may want other tools to read it. It needs the
 password typed again and a plain warning, and it uses the same steps in reverse; the key file is deleted last.
@@ -1537,15 +1594,20 @@ Earlier exports keep the wraps they were made with (D11, D13); the app says so.
 | Where | Exposure | Design |
 |---|---|---|
 | `-wal` | Page images | Encrypted by the cipher, with the same key as the book. The build issue checks for a canary in the raw `-wal` bytes after a write |
-| `-shm` | The WAL index: page numbers, checksums and salts, no page content | Nothing to do. Deleted when the book closes cleanly |
-| SQLite temporary files (sorts, temporary tables, statement journals) | Plain content may spill to the OS temp folder | `PRAGMA temp_store = MEMORY` on every book connection, whatever the cipher does with temporary files. Books are small enough to sort in memory |
+| `-shm` | The WAL index: page numbers, checksums and salts, no page content | Nothing to do. Removed when the last connection closes cleanly; after a crash it is rebuilt from the WAL |
+| SQLite temporary files (sorts, temporary tables, statement journals) | Plain content may spill to the OS temp folder | `PRAGMA temp_store = MEMORY` on every book connection, whatever the cipher does with temporary files. Books are small enough to sort in memory. A sort over a 300,000-row register takes tens of MB of heap at most; the performance check (D18.11) measures it, and the default heap must hold it |
 | Re-import scratch book | In memory (`Book.inMemory`) | Nothing to do |
-| Backups (D13) | | A full backup is `VACUUM INTO` with the book's own key (the build checks that the copy keeps the cipher), then wrapped in `age` with the backup password, together with the key file's wraps. Exports are already encrypted with their own password |
+| Backups (D13) | | A full backup is `VACUUM INTO` with the book's own key (the build checks that the copy keeps the cipher), then wrapped in `age` with the backup password, together with the key file (its wraps are bound to the data key, not to the file, so they open the copy: D18.2). Exports are already encrypted with their own password |
 | Importer's `raw.sqlite` and `staging.sqlite` (open question 17) | The whole Money file in plain form, for the minutes an import runs; after deletion its bytes stay on an SSD, in a copy-on-write file system, or in a local snapshot (APFS Time Machine, btrfs, ZFS) | Deleting them is **not enough**. When the book is encrypted, the importer writes both with a random key made for that run and held only in memory. It is passed to the importer's child process on its standard input (not its arguments or environment) and discarded when the run ends, so the bytes left on the disk are unreadable. Plain books keep today's behaviour. *Recommended; confirm in review* |
-| The importer's working copies of the Money file | The upload spool and `money.mny` in the run folder, plus the importer's own copy | As protected as the user's own Money file, which already sits on the same disk. Owner-only run folder, deleted after the run and swept at start (today's behaviour). Nothing added |
+| The importer's private report (`report.txt`, exact differences and names) | When the server runs the import, the report goes into the run folder | The server never reads it. The importer gets an option to write no report, and the server uses it. Until then the report is deleted with the run folder |
+| Attachments (section 8, later) | Files outside the database | Not built. When attachments are built, each file is encrypted with the book's data key (AES-256-GCM, a random nonce per file) whenever the book is encrypted. That is recorded here so it is not forgotten |
+| The key file and full backups | A backup carries the encrypted book and its wraps together | Only the password's strength and Argon2id protect a backup against offline guessing; the export password (D13) adds a second layer. Stated in the backup screen's text |
+| Exports the user downloads (D13), and later CSV or QIF output | Files the user takes out of the app | D13 exports are encrypted with their own password. A plain export the user asks for (CSV, later) is their choice; its screen says it is not encrypted |
+| JVM crash files (`hs_err_pid*`) and core dumps | `hs_err` files hold the arguments, environment and some memory; a core dump holds everything, the key included | The arguments and environment hold no secret (D18.5). The container and the Windows installer set `-XX:ErrorFile` into the log folder. The docs say to keep core dumps off (`ulimit -c 0`, the container default) on a real book |
+| The importer's working copies of the Money file | The upload spool and `money.mny` in the run folder, plus the importer's own copy | A protected Money file stays protected in every copy: the copies are byte-for-byte, and Money's own encryption travels with them. An unprotected one is in plain form on the user's own disk in standalone mode already. In server mode the upload is a new copy on the server, in an owner-only run folder inside the owner-only data folder, deleted after the run and swept at start (today's behaviour). The bytes deleted from the disk are the residue. Encrypting the spool would need streaming encryption of the upload ahead of Jackcess, which reads a file; that is not worth it for a copy of a file the household already keeps in plain form. *Recommended; confirm in review* |
 | The browser's disk cache (the app-mode profile, a server-mode browser, the PWA) | JSON responses with transactions, written in plain form to the browser profile | Every `/api/` response is sent `Cache-Control: no-store` (today only the launch routes are). The PWA's service worker never caches `/api/` |
 | Heap dumps, crash files | A heap dump holds the key and data | No heap dump options are set by default; the docs say never to enable them on a real book |
-| Logs | | Unchanged: typed events only. The canary test gains a canary password and a canary recovery key |
+| Logs | | Unchanged: typed events only. The canary test gains a canary password, recovery key and machine key, a canary in the key file's path, and an unlock request with a malformed body that carries a canary |
 
 #### D18.8 Password change, wrong password, lockout, error codes
 
@@ -1555,6 +1617,9 @@ Earlier exports keep the wraps they were made with (D11, D13); the app says so.
   64 MiB Argon2id). After 5 consecutive failures each further attempt waits 1, 2, 4, … seconds, capped at 5
   minutes, with 429 `UNLOCK_THROTTLED` and the parameter `retryAfterSeconds`. A success resets the count. The count
   is kept in memory, so a restart resets it; that is acceptable, since every attempt still costs a full Argon2id.
+  The count is per client address (the client as the Server mode access rules determine it), so another household
+  device's bad attempts do not hold the owner back. There is also a global ceiling, 30 failures a minute, so a
+  client cannot dodge the throttle by changing its address. `retryAfterSeconds` is the only parameter.
 - **Error codes** (the web turns them into i18n text):
 
   | Code | HTTP | When |
@@ -1570,6 +1635,16 @@ Earlier exports keep the wraps they were made with (D11, D13); the app says so.
   | `BOOK_ENCRYPTED`, `BOOK_NOT_ENCRYPTED` | 409 | Encrypt, remove or change on a book in the wrong state |
   | `BOOK_REKEY_FAILED` | 500 | Encrypt, remove or rotate failed; the old book is in use, unchanged |
 
+- **Requests that carry a secret** (unlock, setup, encrypt, change password, remove encryption, show recovery key,
+  import with a book password) answer every parse or validation failure with a fixed code (`INVALID_REQUEST`) and
+  no detail: a JSON parser's message can quote the input. No request-body logging applies to these routes. The
+  `PRAGMA key`, `ATTACH … KEY` and re-key SQL run on a plain JDBC `Statement` inside `ConnectionFactory`. They never
+  go through jOOQ or any layer that can log SQL.
+- **What a locked server reveals.** `GET /api/book/state` says whether the book is encrypted and which of the
+  states above it is in. That is needed to show the right screen, and it is no more than the unlock screen itself
+  shows. `BOOK_KEY_FILE_MISSING` and `BOOK_KEY_FILE_INVALID` are returned in standalone mode (which is behind the
+  token cookie), and to loopback clients in server mode. To any other client they read `UNLOCK_FAILED`, and the
+  server logs the real reason.
 - **Logging:** the typed events `book.unlocked`, `book.unlock_failed` (with the consecutive-failure count), `book.locked`,
   `book.encrypted`, `book.decrypted`, `book.password_changed`, `book.key_rotated` and `book.rekey_failed` (with its
   reason code). Never logged, returned in an error or put in an event: the password, its length, any key, salt,
@@ -1631,17 +1706,22 @@ Run once by the driver build issue, and again before release:
 
 Opened from this design, in the v0.2 milestone, and linked from issue #265:
 1. Driver and connection factory: sqlite-jdbc-crypt as the server's driver, the key at open, `temp_store`, and the
-   CI swap. Includes the proofs listed above (raw key readable by SQLCipher's CLI, WAL encrypted, `VACUUM INTO`
-   keeps the cipher, which re-key mechanism works) and the performance check.
+   CI swap. Includes the proofs listed in D18.1: the hex recovery key opens the file in SQLCipher's CLI, WAL frames
+   are encrypted, `VACUUM INTO` keeps the cipher and key (and what it does to the salt), and which re-key mechanism
+   works. It also includes the performance check.
 2. Key scheme and key file: Argon2id, the wrap format, the key file, the recovery-key encoding, and canaries.
 3. Locked state, unlock and setup, in standalone mode: server states and routes, the unlock and setup screens,
    *Lock now*, throttling, the book made at setup, and the plain-book notice.
 4. Server mode unlock: the TLS rule and the machine key file with its checks.
-5. Encrypting an existing book, removing encryption, rotating the key, and changing the password, with crash
-   recovery.
+5. Encrypting an existing book, removing encryption, rotating the key, and changing the password, with every
+   crash-recovery case of D18.6 as an acceptance test.
 6. Import password: the same password by default, a new book made encrypted, and the recovery key in the result.
 7. The importer's temporary files encrypted with a key made for each run.
 8. `Cache-Control: no-store` on every API response, and the service worker kept off `/api/`.
+9. Backup and restore of an encrypted book (D13 with the key file): the backup carries the key file, and a restore
+   opens with the book password or the recovery key.
+
+D11's account-number encryption (with the `book` holder) stays with D11's own build work.
 
 ## 5. MoneyRedux review
 
@@ -1798,7 +1878,7 @@ seeded: they are fixed enums with i18n labels.
 | Attachments | anything with a `uid` | `attachment` (owner table + uid, sha256, mime, size); files outside the database |
 | QIF, OFX, other importers | `import_run`, `external_id` | per-importer reference columns if needed |
 | Column encryption (account numbers) | `account_number_secret` envelope version byte (D11) | `book_key`; a migration that re-writes version 0 values |
-| Whole-file encryption | SQLite 3.46 floor, built-ins only, `org.sqlite` confined to the connection factory (D12); designed in D18 | no table: a key at connection open, the key file beside the book, and a one-time copy into an encrypted file (D18.6) |
+| Whole-file encryption | SQLite 3.46 floor, built-ins only, `org.sqlite` confined to the connection factory (D12); designed in D18 | no table for the file itself: a key at connection open, the key file beside the book, and a one-time copy into an encrypted file (D18.6); `book_key_wrap.holder` gains `book` with D11's tables (D18.2) |
 
 ## 9. Open questions
 
