@@ -139,8 +139,13 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   breaks the rule that the window loads only this app. No switch for turning off Edge's automatic sign-in is added:
   none is documented, so none is claimed; with sync off, a signed-in profile has nothing to install. Not verified on
   a real Windows PC (see the manual check).
+- **Password manager off.** When a profile is made, `Default/Preferences` is seeded (owner-only) with
+  `credentials_enable_service: false` and `profile.password_manager_enabled: false`, for Edge and Chrome/Chromium, so
+  the window never offers to save a Money file's password. No switch is used: `--disable-save-password-bubble` is not
+  reliable in current Chromium. The import page's password input also has `autoComplete="new-password"`. Not verified
+  on a real Windows PC (see the manual check); if Edge ignored the seeding, the input attribute alone must suffice.
 - **Profile reset.** `<data folder>/browser/<edge|chrome>/money-redux-launch-settings` holds the launch-settings
-  version. A profile without the current version (made by an earlier launch, so it may hold synced extensions) is
+  version. A profile without the current version (made by an earlier launch, so it may hold synced extensions or offer to save passwords) is
   deleted and made again owner-only, with the marker, before the first window opens, once. It runs in the launch that
   starts the server, while it holds the instance lock and before the lock file is published (also with
   `--open-window=false`); a second launch that opens a window on a running instance never resets the profile. Deletion
@@ -166,13 +171,21 @@ CI cannot start a real browser. Before a release, with the runnable jar (`java -
    window opens alone, no extension welcome pages appear, and `edge://extensions` in the app window's profile lists
    none. Also check on a machine that ran an earlier build: the old profile is replaced on the first launch.
 
+6. On Windows (issue #250), in the app window, import a password-protected Money file with its password typed in the
+   import page. Record two results separately: no save-password prompt appears (this decides the check), and
+   the profile's preferences show the password manager off (whether Edge honoured the seeded preferences; if not, the
+   input attribute alone must have stopped the prompt). The app window has no address bar, so read the file instead:
+   close every app window, then in PowerShell run
+   `(Get-Content "<data folder>\browser\edge\Default\Preferences" -Raw | ConvertFrom-Json) | % { $_.credentials_enable_service; $_.profile.password_manager_enabled }`.
+   Both `False` means off. Do not write the password, file name or path down.
+
 Record only pass or fail and the OS in the table below. Do not paste `icacls` output or paths there, in an issue or in
 chat: they show account names.
 
-| Date | OS and browser | Launch, then launch again | Close both | Lock file empty | ACL | No extensions or sync |
-|---|---|---|---|---|---|---|
-| not yet run | Windows 11, Edge | | | | | |
-| not yet run | macOS, Chrome | | | | | |
+| Date | OS and browser | Launch, then launch again | Close both | Lock file empty | ACL | No extensions or sync | No save-password prompt | Password manager off |
+|---|---|---|---|---|---|---|---|---|
+| not yet run | Windows 11, Edge | | | | | | | |
+| not yet run | macOS, Chrome | | | | | | | |
 
 The ACL checks also run in CI on `windows-latest` (`LaunchPageTest`, `InstanceLockTest`, `OwnerOnlyTest`); the owner
 there is whatever the runner's account owns files as.

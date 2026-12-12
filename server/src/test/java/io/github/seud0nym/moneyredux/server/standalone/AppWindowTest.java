@@ -253,11 +253,48 @@ class AppWindowTest {
     Files.createDirectories(profile.resolve("Default/Extensions"));
     Files.writeString(profile.resolve("Default/Cookies"), "CANARY_OLD_PROFILE");
     AppWindow.resetStaleProfile(profile);
-    assertFalse(Files.exists(profile.resolve("Default")), "old content removed");
+    assertFalse(Files.exists(profile.resolve("Default/Extensions")), "old content removed");
+    assertFalse(Files.exists(profile.resolve("Default/Cookies")), "old content removed");
     assertTrue(Files.isRegularFile(profile.resolve(AppWindow.SETTINGS_MARKER)));
     assertEquals(
         AppWindow.SETTINGS_VERSION,
         Files.readString(profile.resolve(AppWindow.SETTINGS_MARKER)).strip());
+  }
+
+  @Test
+  void aMadeProfileHasThePasswordManagerOffAndOwnerOnly(@TempDir Path temp) throws IOException {
+    for (String name : List.of("edge", "chrome")) {
+      Path profile = temp.resolve(name);
+      AppWindow.resetStaleProfile(profile);
+      Path prefs = profile.resolve("Default").resolve("Preferences");
+      assertTrue(Files.isRegularFile(prefs), name);
+      String json = Files.readString(prefs);
+      assertEquals(
+          "{\"credentials_enable_service\":false,"
+              + "\"profile\":{\"password_manager_enabled\":false}}",
+          json.strip());
+      assertFalse(json.contains(temp.toString()), "no path written");
+      if (Files.getFileStore(prefs).supportsFileAttributeView("posix")) {
+        assertEquals(
+            java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
+            Files.getPosixFilePermissions(prefs));
+        assertEquals(
+            java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"),
+            Files.getPosixFilePermissions(prefs.getParent()));
+      }
+    }
+  }
+
+  @Test
+  void aProfileMadeBeforeThePasswordManagerSettingIsReplaced(@TempDir Path temp)
+      throws IOException {
+    Path profile = temp.resolve("edge");
+    Files.createDirectories(profile);
+    Files.writeString(profile.resolve(AppWindow.SETTINGS_MARKER), "1\n");
+    Files.writeString(profile.resolve("old.txt"), "CANARY_OLD");
+    AppWindow.resetStaleProfile(profile);
+    assertFalse(Files.exists(profile.resolve("old.txt")));
+    assertTrue(Files.isRegularFile(profile.resolve("Default/Preferences")));
   }
 
   @Test
