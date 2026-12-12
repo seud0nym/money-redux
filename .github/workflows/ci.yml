@@ -51,8 +51,16 @@ jobs:
       - name: Java format (Spotless)
         run: mvn -B -ntp spotless:check
 
+      # SQLCipher's own CLI, for the proof that an encrypted book opens in it with the hex key and that a file it
+      # writes opens in the app (D18.1). The test is skipped where the CLI is missing, except here.
+      - name: Install the SQLCipher CLI
+        run: sudo apt-get update -q && sudo apt-get install -y -q sqlcipher
+
       # Also runs the web build: generated API types, type check, bundle, ESLint, Prettier check and Vitest.
+      # The server runs on sqlite-jdbc-crypt, its driver (D18.1); the sqlite-xerial job runs it on xerial's.
       - name: Build and test
+        env:
+          MONEYREDUX_REQUIRE_SQLCIPHER_CLI: 'true'
         run: mvn -B -ntp verify
 
       # The shaded jar must start on its own and serve the bundled web UI and the API.
@@ -94,9 +102,11 @@ jobs:
       - name: Smoke test the image
         run: bash .github/scripts/smoke-image.sh money-redux:ci
 
-  # Design question 18: the same server build and tests on the encryption-capable driver. Allowed to fail for
-  # now (the job shows red in the checks list but does not block a merge); it is how we learn early if it breaks.
-  sqlite-crypt:
+  # D18.1: the same server build and tests on xerial's driver, so the server can fall back to it if sqlite-jdbc-crypt
+  # falls behind on a fix. Plain books only: the encryption tests check that an encrypted book refuses to open there.
+  # Allowed to fail (the job shows red in the checks list but does not block a merge); it is how we learn early if
+  # the fallback breaks.
+  sqlite-xerial:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -116,8 +126,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Build and test the server on sqlite-jdbc-crypt
-        run: mvn -B -ntp verify -pl server -am -Psqlite-crypt
+      - name: Build and test the server on xerial's driver
+        run: mvn -B -ntp verify -pl server -am -Psqlite-xerial
 
   # The app is aimed at Windows desktops, where file permissions, instance locks and data-folder handling behave
   # differently (the owner-only ACL checks run only here; on Linux they are skipped). Java modules only: the web
