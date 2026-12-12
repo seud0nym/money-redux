@@ -1420,16 +1420,19 @@ How it is used:
   `Argon2BytesGenerator`: pure Java with no natives, and `bcprov-jdk18on` is already in the build through
   jackcess-encrypt.
 - **Wrap:** AES-256-GCM from the JDK, with a 12-byte random nonce. The associated data is the key-file format
-  version, the holder and the data key's `key_id` (16 random bytes, made with the data key), so a wrap cannot be
+  version, the holder and the data key's `file_key_id` (16 random bytes, made with the data key; not D11's `key_id`,
+  which names the account-number key), so a wrap cannot be
   moved to another holder or another key. A wrong password fails GCM's check before SQLite is touched. The wraps are
   bound to the data key, not to the file. A backup or a `VACUUM INTO` copy made with the same key (which may have a
   new SQLCipher salt) therefore opens with the same key file.
 - **This is D11's `book_key_wrap` format** (holder, KDF name and parameters, salt, nonce, wrapped key), with the
   same KDF. The book's file key and D11's account-number key differ only in where their wraps are kept.
 - **The wraps are kept outside the book**, because they are needed before the book can be opened. They go in the
-  key file `<book file name>.keys`, beside the book. It is JSON: format version, `key_id`, and the wraps. A key file
-  that belongs to another book unwraps a key that SQLite then rejects (`SQLITE_NOTADB`): that is reported as
-  `BOOK_KEY_FILE_INVALID`, since the password has already passed GCM's check. It is written owner-only, to a temporary name,
+  key file `<book file name>.keys`, beside the book. It is JSON: format version, `file_key_id`, and the wraps. A key
+  file that belongs to another book unwraps a key that SQLite then rejects (`SQLITE_NOTADB`): that is reported as
+  `BOOK_KEY_FILE_INVALID`, since the password has already passed GCM's check. A damaged book gives the same error.
+  Telling the two apart is not possible without the right key, and the next step is the same either way: the
+  recovery key, which then shows whether the book itself is readable. Build issue 2 tests both cases. It is written owner-only, to a temporary name,
   then fsynced and renamed over the old one, so it is never half-written.
 - **Holders:** one `password` wrap in v0.2, then one per user once sign-in exists (D18.5), and optionally one
   `machine` wrap (D18.5). The recovery key needs no wrap (D18.3). A user's holder is written as their `app_user.uid`,
@@ -1585,8 +1588,10 @@ password typed again and a plain warning, and it uses the same steps in reverse;
 **Rotate the data key** (*Settings → Replace recovery key*, for a recovery key that may have been seen) uses the same
 copy, verify and replace, with a new data key. It produces a new recovery key and new wraps.
 
-**Change password:** the current password (or the recovery key) unwraps the data key, the new password wraps it
-with a new salt and the current parameters, and the key file is replaced atomically. The book is not touched.
+**Change password** (and adding or removing a machine key): the current password (or the recovery key) unwraps the
+data key, the new password wraps it with a new salt and the current parameters, and the key file is replaced
+atomically: written to `<book>.keys.tmp`, fsynced, then renamed over `<book>.keys`. It never uses `<book>.keys.new`,
+which only a re-key writes. A leftover `<book>.keys.tmp` at start is deleted. The book is not touched.
 Earlier exports keep the wraps they were made with (D11, D13); the app says so.
 
 #### D18.7 Everything else that holds the data
@@ -1599,11 +1604,11 @@ Earlier exports keep the wraps they were made with (D11, D13); the app says so.
 | Re-import scratch book | In memory (`Book.inMemory`) | Nothing to do |
 | Backups (D13) | | A full backup is `VACUUM INTO` with the book's own key (the build checks that the copy keeps the cipher), then wrapped in `age` with the backup password, together with the key file (its wraps are bound to the data key, not to the file, so they open the copy: D18.2). Exports are already encrypted with their own password |
 | Importer's `raw.sqlite` and `staging.sqlite` (open question 17) | The whole Money file in plain form, for the minutes an import runs; after deletion its bytes stay on an SSD, in a copy-on-write file system, or in a local snapshot (APFS Time Machine, btrfs, ZFS) | Deleting them is **not enough**. When the book is encrypted, the importer writes both with a random key made for that run and held only in memory. It is passed to the importer's child process on its standard input (not its arguments or environment) and discarded when the run ends, so the bytes left on the disk are unreadable. Plain books keep today's behaviour. *Recommended; confirm in review* |
-| The importer's private report (`report.txt`, exact differences and names) | When the server runs the import, the report goes into the run folder | The server never reads it. The importer gets an option to write no report, and the server uses it. Until then the report is deleted with the run folder |
+| The importer's private report (`report.txt`, exact differences and names) | When the server runs the import, the report goes into the run folder | The server never reads it. The importer gets an option to write no report, and the server uses it (build issue 7). Until then the report is deleted with the run folder, and its residue on the disk is accepted, as for the spool below |
 | Attachments (section 8, later) | Files outside the database | Not built. When attachments are built, each file is encrypted with the book's data key (AES-256-GCM, a random nonce per file) whenever the book is encrypted. That is recorded here so it is not forgotten |
 | The key file and full backups | A backup carries the encrypted book and its wraps together | Only the password's strength and Argon2id protect a backup against offline guessing; the export password (D13) adds a second layer. Stated in the backup screen's text |
 | Exports the user downloads (D13), and later CSV or QIF output | Files the user takes out of the app | D13 exports are encrypted with their own password. A plain export the user asks for (CSV, later) is their choice; its screen says it is not encrypted |
-| JVM crash files (`hs_err_pid*`) and core dumps | `hs_err` files hold the arguments, environment and some memory; a core dump holds everything, the key included | The arguments and environment hold no secret (D18.5). The container and the Windows installer set `-XX:ErrorFile` into the log folder. The docs say to keep core dumps off (`ulimit -c 0`, the container default) on a real book |
+| JVM crash files (`hs_err_pid*`) and core dumps | `hs_err` files hold the arguments, environment, loaded paths and some memory; a core dump holds everything, the key included | Crash files go to an owner-only `crash/` folder in the data folder, never to the log folder: logs are made to be safe to read and share, and crash files are not. The docs say nothing in `crash/` is ever to be pasted or attached to an issue. The server's own arguments and environment hold no secret (D18.5). The Money password is only in the importer child's environment, for one run, and build issue 7 moves it to standard input. The container keeps core dumps off (its default `ulimit -c 0`), and the docs say the same for the jar. Build issue 10 sets `-XX:ErrorFile` in the container and the Windows installer |
 | The importer's working copies of the Money file | The upload spool and `money.mny` in the run folder, plus the importer's own copy | A protected Money file stays protected in every copy: the copies are byte-for-byte, and Money's own encryption travels with them. An unprotected one is in plain form on the user's own disk in standalone mode already. In server mode the upload is a new copy on the server, in an owner-only run folder inside the owner-only data folder, deleted after the run and swept at start (today's behaviour). The bytes deleted from the disk are the residue. Encrypting the spool would need streaming encryption of the upload ahead of Jackcess, which reads a file; that is not worth it for a copy of a file the household already keeps in plain form. *Recommended; confirm in review* |
 | The browser's disk cache (the app-mode profile, a server-mode browser, the PWA) | JSON responses with transactions, written in plain form to the browser profile | Every `/api/` response is sent `Cache-Control: no-store` (today only the launch routes are). The PWA's service worker never caches `/api/` |
 | Heap dumps, crash files | A heap dump holds the key and data | No heap dump options are set by default; the docs say never to enable them on a real book |
@@ -1619,7 +1624,10 @@ Earlier exports keep the wraps they were made with (D11, D13); the app says so.
   is kept in memory, so a restart resets it; that is acceptable, since every attempt still costs a full Argon2id.
   The count is per client address (the client as the Server mode access rules determine it), so another household
   device's bad attempts do not hold the owner back. There is also a global ceiling, 30 failures a minute, so a
-  client cannot dodge the throttle by changing its address. `retryAfterSeconds` is the only parameter.
+  client cannot dodge the throttle by changing its address. Loopback clients and the standalone window (which holds
+  the token cookie) are exempt from the ceiling. In server mode a LAN client can still hold the ceiling for other
+  LAN clients for a minute at a time; that is accepted, because anyone the network rules admit can already read an
+  unlocked book. `retryAfterSeconds` is the only parameter.
 - **Error codes** (the web turns them into i18n text):
 
   | Code | HTTP | When |
@@ -1709,17 +1717,22 @@ Opened from this design, in the v0.2 milestone, and linked from issue #265:
    CI swap. Includes the proofs listed in D18.1: the hex recovery key opens the file in SQLCipher's CLI, WAL frames
    are encrypted, `VACUUM INTO` keeps the cipher and key (and what it does to the salt), and which re-key mechanism
    works. It also includes the performance check.
-2. Key scheme and key file: Argon2id, the wrap format, the key file, the recovery-key encoding, and canaries.
+2. Key scheme and key file: Argon2id, the wrap format (`file_key_id`), the key file, the recovery-key encoding, the
+   wrong-key-file and damaged-book cases, and canaries.
 3. Locked state, unlock and setup, in standalone mode: server states and routes, the unlock and setup screens,
    *Lock now*, throttling, the book made at setup, and the plain-book notice.
 4. Server mode unlock: the TLS rule and the machine key file with its checks.
 5. Encrypting an existing book, removing encryption, rotating the key, and changing the password, with every
    crash-recovery case of D18.6 as an acceptance test.
 6. Import password: the same password by default, a new book made encrypted, and the recovery key in the result.
-7. The importer's temporary files encrypted with a key made for each run.
+7. The importer's temporary files encrypted with a key made for each run, the Money password passed on standard
+   input instead of the environment, and an option for the importer to write no private report when the server runs
+   it.
 8. `Cache-Control: no-store` on every API response, and the service worker kept off `/api/`.
 9. Backup and restore of an encrypted book (D13 with the key file): the backup carries the key file, and a restore
    opens with the book password or the recovery key.
+10. Crash files: `-XX:ErrorFile` into an owner-only `crash/` folder in the container and the Windows installer, and the
+    docs on core dumps.
 
 D11's account-number encryption (with the `book` holder) stays with D11's own build work.
 
