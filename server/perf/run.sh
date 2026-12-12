@@ -9,6 +9,10 @@
 set -euo pipefail
 
 runs="${1:-20}"
+if ! [[ "$runs" =~ ^[1-9][0-9]*$ ]]; then
+  echo "runs must be a positive whole number" >&2
+  exit 2
+fi
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 out="$root/server/target/perf"
 sample="$root/importer/mny/src/test/resources/synthetic/sample.mny"
@@ -43,7 +47,15 @@ for c in "${configs[@]}"; do
   book="$out/books/$driver-$format.book"
   if [ ! -f "$book" ]; then
     echo "generating $driver $format"
-    run "$driver" generate "$book" "$format"
+    # Generated beside the book and moved into place only when complete, so a failed run leaves
+    # nothing that a later run would take as ready.
+    rm -f "$book.tmp" "$book.tmp-wal" "$book.tmp-shm"
+    run "$driver" generate "$book.tmp" "$format"
+    if [ -e "$book.tmp-wal" ]; then
+      echo "the generated book still has a WAL" >&2
+      exit 1
+    fi
+    mv "$book.tmp" "$book"
   fi
 done
 
@@ -54,7 +66,7 @@ for cache in 0 65536; do
     read -r driver format <<<"$c"
     label="$driver-$format-cache$cache"
     echo "measuring $label"
-    for _ in $(seq "$runs"); do
+    for ((i = 0; i < runs; i++)); do
       run "$driver" measure "$out/books/$driver-$format.book" "$format" "$cache" "$label" "$sample" | tee -a "$results"
     done
   done

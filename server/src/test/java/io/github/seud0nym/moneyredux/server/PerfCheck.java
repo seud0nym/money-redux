@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookSetup;
@@ -77,6 +78,7 @@ public final class PerfCheck {
           "open",
           "accounts",
           "registerFirst",
+          "registerFrom",
           "registerDeep",
           "forecast1y",
           "forecast5y",
@@ -379,7 +381,7 @@ public final class PerfCheck {
         sch.setInt(7, frequency.equals("weekly") && i % 2 == 0 ? 2 : 1);
         sch.setObject(8, frequency.equals("semi_monthly") ? 1 : null);
         sch.setObject(9, frequency.equals("semi_monthly") ? 15 : null);
-        sch.setString(10, "2026-01-" + String.format("%02d", 1 + rnd.nextInt(28)));
+        sch.setString(10, LocalDate.of(2026, 1, 1 + rnd.nextInt(28)).toString());
         sch.addBatch();
         boolean transfer = i % 10 == 0;
         int other = (account + 1 + rnd.nextInt(ACCOUNTS - 1)) % ACCOUNTS;
@@ -441,7 +443,18 @@ public final class PerfCheck {
       ms.put("accounts", get(http, base + "/api/accounts"));
       String register = base + "/api/accounts/" + main + "/register";
       ms.put("registerFirst", get(http, register + "?direction=backward&limit=100"));
-      ms.put("registerDeep", get(http, register + "?from=2010-07-01&limit=100"));
+      ms.put("registerFrom", get(http, register + "?from=2010-07-01&limit=100"));
+      // A page reached by a cursor in the middle of the account: unlike a page that starts at
+      // `from`, it counts the rows before it for its position. The cursor is read untimed.
+      String cursor =
+          new ObjectMapper()
+              .readTree(body(http, register + "?from=2010-07-01&limit=1"))
+              .path("nextCursor")
+              .asText(null);
+      if (cursor == null) {
+        throw new IllegalStateException("no cursor for the deep page");
+      }
+      ms.put("registerDeep", get(http, register + "?cursor=" + cursor + "&limit=100"));
       String forecast = base + "/api/forecast?account=" + main;
       ms.put("forecast1y", get(http, forecast + "&until=2026-12-31"));
       ms.put("forecast5y", get(http, forecast + "&until=2030-12-31"));
@@ -480,7 +493,9 @@ public final class PerfCheck {
       holder.close();
     }
 
-    Path copy = file.resolveSibling("perf-copy-" + ProcessHandle.current().pid() + ".tmp");
+    // A directory of this run's own, so a file left by another run is never overwritten or deleted.
+    Path copyDir = Files.createTempDirectory(file.toAbsolutePath().getParent(), "perf-copy-");
+    Path copy = copyDir.resolve("copy.book");
     try {
       t = System.nanoTime();
       try (Connection c = book.connection();
@@ -490,13 +505,17 @@ public final class PerfCheck {
       ms.put("vacuumInto", since(t));
     } finally {
       Files.deleteIfExists(copy);
+      Files.delete(copyDir);
     }
     book.close();
 
     ms.put(
         "import",
         importSample(
-            file.resolveSibling("perf-import-" + ProcessHandle.current().pid()), key, sample, log));
+            Files.createTempDirectory(file.toAbsolutePath().getParent(), "perf-import-"),
+            key,
+            sample,
+            log));
 
     StringBuilder line = new StringBuilder("RESULT ").append(label);
     for (Map.Entry<String, Double> e : ms.entrySet()) {
@@ -508,10 +527,12 @@ public final class PerfCheck {
     System.out.println(line);
   }
 
-  /** Extract the synthetic sample and import it into a new book, encrypted or not. */
+  /**
+   * Extract the synthetic sample and import it into a new book, encrypted or not. {@code dir} is a
+   * new directory of this run's own, deleted at the end.
+   */
   private static double importSample(Path dir, byte[] key, Path sample, Log log)
       throws IOException {
-    Files.createDirectories(dir);
     try {
       long t = System.nanoTime();
       Path work = Files.createDirectory(dir.resolve("work"));
@@ -532,6 +553,17 @@ public final class PerfCheck {
         }
       }
     }
+  }
+
+  /** An untimed GET's body, for this check's own use: it is never printed. */
+  private static String body(HttpClient http, String url) throws Exception {
+    HttpResponse<String> r =
+        http.send(
+            HttpRequest.newBuilder(URI.create(url)).build(), HttpResponse.BodyHandlers.ofString());
+    if (r.statusCode() != 200) {
+      throw new IllegalStateException("status " + r.statusCode());
+    }
+    return r.body();
   }
 
   private static double get(HttpClient http, String url) throws Exception {
