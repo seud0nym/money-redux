@@ -180,6 +180,28 @@ class BookEncryptionTest {
   }
 
   @Test
+  void theFileCopyOfAnEncryptedBookKeepsTheCipherAndOpensWithTheSameKey() throws Exception {
+    assumeTrue(CIPHER, "needs sqlite-jdbc-crypt");
+    Path copy = file.resolveSibling("copy.db");
+    try (Book book = Book.create(file, KEY, log)) {
+      try (Connection c = book.connection();
+          Statement st = c.createStatement()) {
+        st.execute("create table canary_copy (t text) strict");
+        st.execute("insert into canary_copy values ('" + CANARY_ROW + "')");
+      }
+      book.copyTo(copy);
+    }
+    byte[] head = Arrays.copyOf(Files.readAllBytes(copy), PLAIN_HEADER.length);
+    assertFalse(Arrays.equals(PLAIN_HEADER, head), "the copy is not plain SQLite");
+    assertFalse(rawContains(copy, CANARY_ROW), "no row in clear");
+    try (Book opened = Book.open(copy, KEY, log);
+        Connection c = opened.connection()) {
+      assertEquals(1, queryInt(c, "select count(*) from canary_copy"));
+    }
+    assertThrows(BookException.class, () -> Book.open(copy, KEY2, log));
+  }
+
+  @Test
   void closingAnEncryptedBookClosesItsPooledConnections() throws Exception {
     assumeTrue(CIPHER, "needs sqlite-jdbc-crypt");
     Book book = Book.create(file, KEY, log);

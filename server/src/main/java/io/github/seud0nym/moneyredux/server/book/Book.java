@@ -5,6 +5,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
@@ -12,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -75,15 +77,23 @@ public final class Book implements AutoCloseable {
   /** The one connection of a book in memory, or null for a book in a file. */
   private final Connection memory;
 
-  private Book(DataSource dataSource, Log log) {
-    this(dataSource, log, null);
+  /** The book's file, or null for a book in memory. Never logged. */
+  private final Path file;
+
+  private Book(DataSource dataSource, Log log, Path file) {
+    this(dataSource, log, null, file);
   }
 
   private Book(DataSource dataSource, Log log, Connection memory) {
+    this(dataSource, log, memory, null);
+  }
+
+  private Book(DataSource dataSource, Log log, Connection memory, Path file) {
     this.dataSource = dataSource;
     this.dsl = DSL.using(dataSource, SQLDialect.SQLITE);
     this.log = log;
     this.memory = memory;
+    this.file = file;
   }
 
   /**
@@ -352,6 +362,75 @@ public final class Book implements AutoCloseable {
   }
 
   /**
+   * Copies the book's file, byte for byte, to a new file: the full backup's copy (D13, D18.11). The
+   * file is already in its final form, encrypted or not, so nothing is decrypted or encrypted again
+   * and nothing is rebuilt; the copy has the same cipher, key and salt, so the key file opens it,
+   * and is not compacted (free pages travel with it).
+   *
+   * <p>One connection takes the write lock with a write that changes nothing, so no other commit
+   * can happen; a second connection then copies the whole write-ahead log into the main file (a
+   * passive checkpoint: a connection cannot checkpoint inside its own transaction). The main file
+   * is then the whole book and stays so until the lock is released, after the copy. Readers carry
+   * on; a writer waits for the copy, up to the busy timeout.
+   *
+   * <p>The target is created owner-only where the file system allows it, as a new book is, and must
+   * not exist. On any failure the partial copy is removed.
+   *
+   * @throws BookException {@code ALREADY_EXISTS} when the target exists; {@code CHECKPOINT_FAILED}
+   *     when the log could not all be copied into the main file; {@code COPY_FAILED} otherwise
+   */
+  public void copyTo(Path target) {
+    if (file == null) {
+      throw new IllegalStateException("a book in memory has no file to copy");
+    }
+    try (Connection lock = dataSource.getConnection();
+        Connection checkpointer = dataSource.getConnection()) {
+      lock.setAutoCommit(false);
+      try {
+        try (Statement st = lock.createStatement()) {
+          // Takes the write lock and changes nothing: no row matches, and no trigger fires.
+          st.executeUpdate("update book set id = id where 0");
+        }
+        try (Statement st = checkpointer.createStatement();
+            ResultSet rs = st.executeQuery("pragma wal_checkpoint(PASSIVE)")) {
+          // busy, frames in the log, frames copied into the main file: every frame must be copied.
+          if (!rs.next() || rs.getInt(1) != 0 || rs.getInt(2) != rs.getInt(3)) {
+            throw fail(log, new BookException(BookException.Reason.CHECKPOINT_FAILED, null));
+          }
+        }
+        copyFile(target);
+      } finally {
+        lock.rollback();
+      }
+    } catch (SQLException e) {
+      throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
+    }
+  }
+
+  /** Copies the main file to a new owner-only file; removes the copy if any step fails. */
+  private void copyFile(Path target) {
+    try {
+      createPrivately(target);
+    } catch (FileAlreadyExistsException e) {
+      throw fail(log, new BookException(BookException.Reason.ALREADY_EXISTS, e));
+    } catch (IOException | RuntimeException e) {
+      throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
+    }
+    boolean copied = false;
+    // Into the file made above, not a replacement of it, so it keeps its owner-only permissions.
+    try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.TRUNCATE_EXISTING)) {
+      Files.copy(file, out);
+      copied = true;
+    } catch (IOException | RuntimeException e) {
+      throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
+    } finally {
+      if (!copied) {
+        remove(target, log);
+      }
+    }
+  }
+
+  /**
    * Checkpoints (see {@link #checkpoint()}), then logs the close. When the checkpoint fails, the
    * failure is thrown. A plain book stays open, so the close can be retried. An encrypted book does
    * not keep its data key for a retry: the key is zeroed and the book is closed all the same
@@ -435,7 +514,7 @@ public final class Book implements AutoCloseable {
     } catch (RuntimeException e) {
       throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
     }
-    Book book = new Book(dataSource, log);
+    Book book = new Book(dataSource, log, file);
     // Opening one connection now makes an unusable file fail here, as OPEN_FAILED, not later.
     // Set only once the connection is back too: a failed close also fails the open.
     boolean usable = false;

@@ -23,8 +23,10 @@ public final class BookException extends RuntimeException implements FailureWrap
     MIGRATION_FAILED,
     /** The write-ahead log could not be copied into the main file. */
     CHECKPOINT_FAILED,
-    /** A book in memory could not be closed. */
+    /** A book in memory, or a pooled connection of a book, could not be closed. */
     CLOSE_FAILED,
+    /** The book's file could not be copied ({@link Book#copyTo}); no copy was left. */
+    COPY_FAILED,
     /** The new book's name is blank. */
     INVALID_NAME,
     /** The base currency is not a known, current currency. */
