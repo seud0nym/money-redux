@@ -28,13 +28,23 @@ class BookCopyTest {
 
   @TempDir Path tmp;
 
+  private ByteArrayOutputStream out;
   private Log log;
   private Path file;
 
   @BeforeEach
   void setUp() {
-    log = Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, UTF_8));
+    out = new ByteArrayOutputStream();
+    log = Log.consoleOnly(new PrintStream(out, true, UTF_8));
     file = tmp.resolve("book.db");
+  }
+
+  /** The log names no file, folder or canary row: a copy's failure is logged by reason only. */
+  private void assertLogHoldsNoPathOrData() {
+    String logged = out.toString(UTF_8);
+    assertFalse(logged.contains("CANARY"), "no canary row");
+    assertFalse(logged.contains("copy.db"), "no file name");
+    assertFalse(logged.contains(tmp.toString()), "no folder");
   }
 
   private static int count(Connection c, String sql) throws SQLException {
@@ -122,6 +132,43 @@ class BookCopyTest {
       book.copyTo(copy);
       writeCanaries(book, 1);
     }
+  }
+
+  @Test
+  void aCopyThatCannotBeMadeFailsAsCopyFailedLeavesNothingAndLogsNoPath() throws Exception {
+    Path copy = tmp.resolve("CANARY_PERSON_missing").resolve("copy.db");
+    try (Book book = Book.create(file, log)) {
+      writeCanaries(book, 3);
+      BookException e = assertThrows(BookException.class, () -> book.copyTo(copy));
+      assertEquals(BookException.Reason.COPY_FAILED, e.reason());
+      // The write lock was released: the book still takes writes.
+      writeCanaries(book, 1);
+    }
+    assertFalse(Files.exists(copy.getParent()));
+    assertTrue(
+        out.toString(UTF_8).toUpperCase(java.util.Locale.ROOT).contains("COPY_FAILED"),
+        "the failure is logged by reason");
+    assertLogHoldsNoPathOrData();
+  }
+
+  @Test
+  void aLinkAtTheTargetIsRefusedAndNotFollowed() throws Exception {
+    Path elsewhere = tmp.resolve("elsewhere.db");
+    byte[] before = "CANARY_NOT_A_BOOK".getBytes(UTF_8);
+    Files.write(elsewhere, before);
+    Path copy = tmp.resolve("copy.db");
+    try {
+      Files.createSymbolicLink(copy, elsewhere);
+    } catch (UnsupportedOperationException | java.io.IOException e) {
+      assumeTrue(false, "symbolic links");
+    }
+    try (Book book = Book.create(file, log)) {
+      BookException e = assertThrows(BookException.class, () -> book.copyTo(copy));
+      assertEquals(BookException.Reason.ALREADY_EXISTS, e.reason());
+    }
+    assertArrayEquals(before, Files.readAllBytes(elsewhere));
+    assertTrue(Files.isSymbolicLink(copy), "the link is left as it was");
+    assertLogHoldsNoPathOrData();
   }
 
   @Test

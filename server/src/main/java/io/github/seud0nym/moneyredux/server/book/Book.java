@@ -15,12 +15,15 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.EnumSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
@@ -373,42 +376,60 @@ public final class Book implements AutoCloseable {
    * is then the whole book and stays so until the lock is released, after the copy. Readers carry
    * on; a writer waits for the copy, up to the busy timeout.
    *
-   * <p>The target is created owner-only where the file system allows it, as a new book is, and must
-   * not exist. On any failure the partial copy is removed.
+   * <p>The target must not exist. Where the file system has POSIX permissions the copy must be
+   * owner-only, or the copy fails: unlike a new, empty book, it holds the whole book. Without them
+   * (Windows) the folder's inherited permissions apply, as for a new book. The copy is written
+   * without following a link at the target. When {@code copyTo} throws, no copy it made is left,
+   * even one complete before a later step failed.
    *
-   * @throws BookException {@code ALREADY_EXISTS} when the target exists; {@code CHECKPOINT_FAILED}
-   *     when the log could not all be copied into the main file; {@code COPY_FAILED} otherwise
+   * @throws BookException {@code ALREADY_EXISTS} when the target exists (it is left untouched);
+   *     {@code CHECKPOINT_FAILED} when the log could not all be copied into the main file; {@code
+   *     COPY_FAILED} otherwise
    */
   public void copyTo(Path target) {
     if (file == null) {
       throw new IllegalStateException("a book in memory has no file to copy");
     }
-    try (Connection lock = dataSource.getConnection();
-        Connection checkpointer = dataSource.getConnection()) {
-      lock.setAutoCommit(false);
-      try {
-        try (Statement st = lock.createStatement()) {
-          // Takes the write lock and changes nothing: no row matches, and no trigger fires.
-          st.executeUpdate("update book set id = id where 0");
-        }
-        try (Statement st = checkpointer.createStatement();
-            ResultSet rs = st.executeQuery("pragma wal_checkpoint(PASSIVE)")) {
-          // busy, frames in the log, frames copied into the main file: every frame must be copied.
-          if (!rs.next() || rs.getInt(1) != 0 || rs.getInt(2) != rs.getInt(3)) {
-            throw fail(log, new BookException(BookException.Reason.CHECKPOINT_FAILED, null));
+    boolean made = false;
+    boolean done = false;
+    try {
+      try (Connection lock = dataSource.getConnection();
+          Connection checkpointer = dataSource.getConnection()) {
+        lock.setAutoCommit(false);
+        try {
+          try (Statement st = lock.createStatement()) {
+            // Takes the write lock and changes nothing: no row matches, and no trigger fires.
+            st.executeUpdate("update book set id = id where 0");
           }
+          try (Statement st = checkpointer.createStatement();
+              ResultSet rs = st.executeQuery("pragma wal_checkpoint(PASSIVE)")) {
+            // busy, frames in the log, frames copied into the main file: every one must be copied.
+            if (!rs.next() || rs.getInt(1) != 0 || rs.getInt(2) != rs.getInt(3)) {
+              throw fail(log, new BookException(BookException.Reason.CHECKPOINT_FAILED, null));
+            }
+          }
+          createCopyTarget(target);
+          made = true;
+          writeCopy(target);
+        } finally {
+          lock.rollback();
         }
-        copyFile(target);
-      } finally {
-        lock.rollback();
+      } catch (SQLException e) {
+        throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
       }
-    } catch (SQLException e) {
-      throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
+      done = true;
+    } finally {
+      if (made && !done) {
+        remove(target, log);
+      }
     }
   }
 
-  /** Copies the main file to a new owner-only file; removes the copy if any step fails. */
-  private void copyFile(Path target) {
+  /**
+   * Makes the copy's file, new and owner-only (see {@link #copyTo}); removes it if it cannot be
+   * made owner-only.
+   */
+  private void createCopyTarget(Path target) {
     try {
       createPrivately(target);
     } catch (FileAlreadyExistsException e) {
@@ -416,17 +437,37 @@ public final class Book implements AutoCloseable {
     } catch (IOException | RuntimeException e) {
       throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
     }
-    boolean copied = false;
+    if (!target.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+      return;
+    }
+    Set<PosixFilePermission> ownerOnly =
+        EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
+    try {
+      // createPrivately falls back to the umask where it cannot restrict; a copy may not.
+      if (!Files.getPosixFilePermissions(target, LinkOption.NOFOLLOW_LINKS).equals(ownerOnly)) {
+        Files.setPosixFilePermissions(target, ownerOnly);
+      }
+      if (!Files.getPosixFilePermissions(target, LinkOption.NOFOLLOW_LINKS).equals(ownerOnly)) {
+        throw new IOException();
+      }
+    } catch (IOException | RuntimeException e) {
+      remove(target, log);
+      throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
+    }
+  }
+
+  /** Writes the main file into the copy's file, never through a link swapped in for it. */
+  private void writeCopy(Path target) {
     // Into the file made above, not a replacement of it, so it keeps its owner-only permissions.
-    try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.TRUNCATE_EXISTING)) {
+    try (OutputStream out =
+        Files.newOutputStream(
+            target,
+            StandardOpenOption.WRITE,
+            StandardOpenOption.TRUNCATE_EXISTING,
+            LinkOption.NOFOLLOW_LINKS)) {
       Files.copy(file, out);
-      copied = true;
     } catch (IOException | RuntimeException e) {
       throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
-    } finally {
-      if (!copied) {
-        remove(target, log);
-      }
     }
   }
 

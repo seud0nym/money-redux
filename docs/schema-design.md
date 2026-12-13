@@ -1136,7 +1136,9 @@ Nothing in the schema needs a feature that SQLCipher lacks:
 - A full backup copies the book's file byte for byte with `Book.copyTo` (issue #280, D18.11), which keeps the
   source's encryption by construction. The file is copied only that way: one connection holds the write lock (a
   write that changes nothing), a second copies the whole WAL into the main file (a passive checkpoint, which must
-  copy every frame), and the main file is copied before the lock is released. Never copy the file any other way
+  copy every frame), and the main file is copied, into a new file that must be owner-only where the file system has
+  POSIX permissions (a copy holds the whole book) and without following a link, before the lock is released. A
+  failed copy leaves no file. Never copy the file any other way
   while it is open. `VACUUM INTO` remains the way to write a copy with another key or none (D18.1).
 
 JDBC driver:
