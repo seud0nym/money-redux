@@ -5,6 +5,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
@@ -12,13 +13,17 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.EnumSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
@@ -75,15 +80,23 @@ public final class Book implements AutoCloseable {
   /** The one connection of a book in memory, or null for a book in a file. */
   private final Connection memory;
 
-  private Book(DataSource dataSource, Log log) {
-    this(dataSource, log, null);
+  /** The book's file, or null for a book in memory. Never logged. */
+  private final Path file;
+
+  private Book(DataSource dataSource, Log log, Path file) {
+    this(dataSource, log, null, file);
   }
 
   private Book(DataSource dataSource, Log log, Connection memory) {
+    this(dataSource, log, memory, null);
+  }
+
+  private Book(DataSource dataSource, Log log, Connection memory, Path file) {
     this.dataSource = dataSource;
     this.dsl = DSL.using(dataSource, SQLDialect.SQLITE);
     this.log = log;
     this.memory = memory;
+    this.file = file;
   }
 
   /**
@@ -157,21 +170,27 @@ public final class Book implements AutoCloseable {
       throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
     }
     try {
-      Book building = connect(temp, true, dataKey, 0, log);
+      Book building = connect(temp, true, dataKey, ConnectionFactory.BOOK_CACHE_KIB, log);
+      boolean built = false;
       try {
         building.migrate(migrations);
         // Everything into the main file, so the file alone is the whole book once linked.
         building.checkpoint();
+        built = true;
       } finally {
-        ConnectionFactory.forget(building.dataSource);
+        if (!built) {
+          releaseAfter(building.dataSource, log);
+        }
       }
+      // Every connection closed before the file is published (see publish).
+      release(building.dataSource, log);
     } catch (BookException e) {
       // The temporary file is ours alone, so a half-made book is removed, not left to clutter.
       remove(temp, log);
       throw e;
     }
     publish(temp, file, log);
-    Book book = connect(file, false, dataKey, 0, log);
+    Book book = connect(file, false, dataKey, ConnectionFactory.BOOK_CACHE_KIB, log);
     log.event(Code.BOOK_CREATED).emit();
     return book;
   }
@@ -277,7 +296,7 @@ public final class Book implements AutoCloseable {
    * @throws BookException as {@link #open(Path, Log)}
    */
   public static Book open(Path file, byte[] dataKey, Log log) {
-    return open(file, dataKey, 0, log);
+    return open(file, dataKey, ConnectionFactory.BOOK_CACHE_KIB, log);
   }
 
   /**
@@ -296,23 +315,31 @@ public final class Book implements AutoCloseable {
       throw fail(log, new BookException(BookException.Reason.NOT_A_BOOK, null));
     }
     Book book = connect(file, false, dataKey, cacheSizeKib, log);
+    boolean migrated = false;
     try {
       book.migrate(MIGRATIONS);
-    } catch (BookException e) {
-      // Never returned, so never closed: drop its key here.
-      ConnectionFactory.forget(book.dataSource);
-      throw e;
+      migrated = true;
+    } finally {
+      if (!migrated) {
+        // Never returned, so never closed: drop its connections and key here.
+        releaseAfter(book.dataSource, log);
+      }
     }
     log.event(Code.BOOK_OPENED).emit();
     return book;
   }
 
-  /** The jOOQ entry point. Each statement takes a connection from the data source. */
+  /**
+   * The jOOQ entry point. Each statement takes a connection from the book's pool and gives it back.
+   */
   public DSLContext dsl() {
     return dsl;
   }
 
-  /** A new connection with the book's settings; the caller closes it. */
+  /**
+   * A connection with the book's settings, from its pool; the caller closes it, which gives it back
+   * (see {@link PooledDataSource}).
+   */
   public Connection connection() throws SQLException {
     return dataSource.getConnection();
   }
@@ -338,12 +365,130 @@ public final class Book implements AutoCloseable {
   }
 
   /**
+   * Copies the book's file, byte for byte, to a new file: the full backup's copy (D13, D18.11). The
+   * file is already in its final form, encrypted or not, so nothing is decrypted or encrypted again
+   * and nothing is rebuilt; the copy has the same cipher, key and salt, so the key file opens it,
+   * and is not compacted (free pages travel with it).
+   *
+   * <p>One connection takes the write lock with a write that changes nothing, so no other commit
+   * can happen; a second connection then copies the whole write-ahead log into the main file (a
+   * passive checkpoint: a connection cannot checkpoint inside its own transaction). The main file
+   * is then the whole book and stays so until the lock is released, after the copy. Readers carry
+   * on; a writer waits for the copy, up to the busy timeout.
+   *
+   * <p>The target must not exist. Where the file system has POSIX permissions the copy must be
+   * owner-only, or the copy fails: unlike a new, empty book, it holds the whole book. Without them
+   * (Windows) the folder's inherited permissions apply, as for a new book. The copy is written
+   * without following a link at the target. When {@code copyTo} throws, no copy it made is left,
+   * even one complete before a later step failed. A target named like a new book's temporary file
+   * is refused: opening a book in that folder would later sweep it away as a leftover.
+   *
+   * @throws BookException {@code INVALID_PATH} when the target's name begins with {@link
+   *     #TEMP_PREFIX}; {@code ALREADY_EXISTS} when the target exists (it is left untouched); {@code
+   *     CHECKPOINT_FAILED} when the log could not all be copied into the main file; {@code
+   *     COPY_FAILED} otherwise
+   */
+  public void copyTo(Path target) {
+    if (file == null) {
+      throw new IllegalStateException("a book in memory has no file to copy");
+    }
+    Path name = target.getFileName();
+    if (name != null && name.toString().startsWith(TEMP_PREFIX)) {
+      throw fail(log, new BookException(BookException.Reason.INVALID_PATH, null));
+    }
+    boolean made = false;
+    boolean done = false;
+    try {
+      try (Connection lock = dataSource.getConnection();
+          Connection checkpointer = dataSource.getConnection()) {
+        lock.setAutoCommit(false);
+        try {
+          try (Statement st = lock.createStatement()) {
+            // Takes the write lock and changes nothing: no row matches, and no trigger fires.
+            st.executeUpdate("update book set id = id where 0");
+          }
+          try (Statement st = checkpointer.createStatement();
+              ResultSet rs = st.executeQuery("pragma wal_checkpoint(PASSIVE)")) {
+            // busy, frames in the log, frames copied into the main file: every one must be copied.
+            if (!rs.next() || rs.getInt(1) != 0 || rs.getInt(2) != rs.getInt(3)) {
+              throw fail(log, new BookException(BookException.Reason.CHECKPOINT_FAILED, null));
+            }
+          }
+          createCopyTarget(target);
+          made = true;
+          writeCopy(target);
+        } finally {
+          lock.rollback();
+        }
+      } catch (SQLException e) {
+        throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
+      }
+      done = true;
+    } finally {
+      if (made && !done) {
+        // The target only: copyTo never makes sidecars, and any there are not its own.
+        deleteLogged(target, log);
+      }
+    }
+  }
+
+  /**
+   * Makes the copy's file, new and owner-only (see {@link #copyTo}); removes it if it cannot be
+   * made owner-only.
+   */
+  private void createCopyTarget(Path target) {
+    try {
+      createPrivately(target);
+    } catch (FileAlreadyExistsException e) {
+      throw fail(log, new BookException(BookException.Reason.ALREADY_EXISTS, e));
+    } catch (IOException | RuntimeException e) {
+      throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
+    }
+    if (!target.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+      return;
+    }
+    Set<PosixFilePermission> ownerOnly =
+        EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
+    try {
+      // createPrivately falls back to the umask where it cannot restrict; a copy may not.
+      if (!Files.getPosixFilePermissions(target, LinkOption.NOFOLLOW_LINKS).equals(ownerOnly)) {
+        Files.setPosixFilePermissions(target, ownerOnly);
+      }
+      if (!Files.getPosixFilePermissions(target, LinkOption.NOFOLLOW_LINKS).equals(ownerOnly)) {
+        throw new IOException();
+      }
+    } catch (IOException | RuntimeException e) {
+      deleteLogged(target, log);
+      throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
+    }
+  }
+
+  /** Writes the main file into the copy's file, never through a link swapped in for it. */
+  private void writeCopy(Path target) {
+    // Into the file made above, not a replacement of it, so it keeps its owner-only permissions.
+    try (OutputStream out =
+        Files.newOutputStream(
+            target,
+            StandardOpenOption.WRITE,
+            StandardOpenOption.TRUNCATE_EXISTING,
+            LinkOption.NOFOLLOW_LINKS)) {
+      Files.copy(file, out);
+    } catch (IOException | RuntimeException e) {
+      throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
+    }
+  }
+
+  /**
    * Checkpoints (see {@link #checkpoint()}), then logs the close. When the checkpoint fails, the
    * failure is thrown. A plain book stays open, so the close can be retried. An encrypted book does
    * not keep its data key for a retry: the key is zeroed and the book is closed all the same
-   * (D18.4). Its WAL, encrypted like the book, is replayed when the book is next opened. The data
-   * source opens a connection per use and holds none, so there is nothing to release; callers must
-   * stop using the book (and any {@link DSLContext} taken from it) before closing.
+   * (D18.4). Its WAL, encrypted like the book, is replayed when the book is next opened. The close
+   * also closes the pool's idle connections; callers must stop using the book (and any {@link
+   * DSLContext} taken from it) before closing, and a connection still in use is really closed when
+   * its user closes it.
+   *
+   * @throws BookException {@code CHECKPOINT_FAILED}, or {@code CLOSE_FAILED} when an idle
+   *     connection fails to close (the book is closed and its key zeroed all the same)
    */
   @Override
   public synchronized void close() {
@@ -360,21 +505,53 @@ public final class Book implements AutoCloseable {
       }
       return;
     }
-    // The data source opens a connection per use and keeps none, so nothing is held open here.
     // A plain book is closed only once the checkpoint has succeeded, so a close that threw can be
-    // retried. An encrypted book's key is never kept past a close, even a failed one.
+    // retried, its pool still open. An encrypted book's key is never kept past a close, even a
+    // failed one, nor are the pooled connections that hold what the driver derived from it.
+    boolean checkpointed = false;
     try {
       checkpoint();
-    } catch (BookException e) {
-      if (ConnectionFactory.forget(dataSource)) {
+      checkpointed = true;
+    } finally {
+      if (!checkpointed && ConnectionFactory.forget(dataSource)) {
         closed.set(true);
+        releaseAfter(dataSource, log);
       }
-      throw e;
     }
     closed.set(true);
     // An encrypted book's data key is held only until the book closes (D18.4).
-    ConnectionFactory.forget(dataSource);
+    release(dataSource, log);
     log.event(Code.BOOK_CLOSED).emit();
+  }
+
+  /**
+   * Closes the pool's connections and zeroes the data key, if any. The key is zeroed even when a
+   * connection fails to close.
+   *
+   * @throws BookException {@code CLOSE_FAILED} when a connection failed to close
+   */
+  private static void release(DataSource dataSource, Log log) {
+    try {
+      ConnectionFactory.closePool(dataSource);
+    } catch (SQLException e) {
+      throw fail(log, new BookException(BookException.Reason.CLOSE_FAILED, e));
+    } finally {
+      ConnectionFactory.forget(dataSource);
+    }
+  }
+
+  /**
+   * As {@link #release}, while another failure is already being thrown: a connection that fails to
+   * close is logged as its own {@code CLOSE_FAILED}, not thrown, so it does not hide the first.
+   */
+  private static void releaseAfter(DataSource dataSource, Log log) {
+    try {
+      ConnectionFactory.closePool(dataSource);
+    } catch (SQLException e) {
+      fail(log, new BookException(BookException.Reason.CLOSE_FAILED, e));
+    } finally {
+      ConnectionFactory.forget(dataSource);
+    }
   }
 
   private static Book connect(
@@ -385,14 +562,22 @@ public final class Book implements AutoCloseable {
     } catch (RuntimeException e) {
       throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
     }
-    Book book = new Book(dataSource, log);
+    Book book = new Book(dataSource, log, file);
     // Opening one connection now makes an unusable file fail here, as OPEN_FAILED, not later.
-    try (Connection c = book.dataSource.getConnection();
-        Statement st = c.createStatement()) {
-      st.execute("select 1 from sqlite_master limit 1");
+    // Set only once the connection is back too: a failed close also fails the open.
+    boolean usable = false;
+    try {
+      try (Connection c = book.dataSource.getConnection();
+          Statement st = c.createStatement()) {
+        st.execute("select 1 from sqlite_master limit 1");
+      }
+      usable = true;
     } catch (SQLException e) {
-      ConnectionFactory.forget(dataSource);
       throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
+    } finally {
+      if (!usable) {
+        releaseAfter(dataSource, log);
+      }
     }
     return book;
   }

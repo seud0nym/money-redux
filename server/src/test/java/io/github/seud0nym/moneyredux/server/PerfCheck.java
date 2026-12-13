@@ -84,6 +84,7 @@ public final class PerfCheck {
           "forecast5y",
           "checkpoint",
           "vacuumInto",
+          "fileCopy",
           "import");
 
   private PerfCheck() {}
@@ -503,6 +504,11 @@ public final class PerfCheck {
         st.execute("vacuum into '" + copy.toAbsolutePath().toString().replace("'", "''") + "'");
       }
       ms.put("vacuumInto", since(t));
+      Files.delete(copy);
+      // The full backup's copy since issue #280: the file, byte for byte, under the write lock.
+      t = System.nanoTime();
+      book.copyTo(copy);
+      ms.put("fileCopy", since(t));
     } finally {
       Files.deleteIfExists(copy);
       Files.delete(copyDir);

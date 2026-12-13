@@ -17,14 +17,19 @@ public final class BookException extends RuntimeException implements FailureWrap
     ALREADY_EXISTS,
     /** The file exists but has no migration history, so it is not one of our books. */
     NOT_A_BOOK,
-    /** The path cannot be opened exactly as given (it contains {@code ?}). */
+    /**
+     * The path cannot be opened exactly as given (it contains {@code ?}), or a copy's target is
+     * named like a new book's temporary file.
+     */
     INVALID_PATH,
     OPEN_FAILED,
     MIGRATION_FAILED,
     /** The write-ahead log could not be copied into the main file. */
     CHECKPOINT_FAILED,
-    /** A book in memory could not be closed. */
+    /** A book in memory, or a pooled connection of a book, could not be closed. */
     CLOSE_FAILED,
+    /** The book's file could not be copied ({@link Book#copyTo}); no copy was left. */
+    COPY_FAILED,
     /** The new book's name is blank. */
     INVALID_NAME,
     /** The base currency is not a known, current currency. */

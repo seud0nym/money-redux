@@ -180,6 +180,51 @@ class BookEncryptionTest {
   }
 
   @Test
+  void theFileCopyOfAnEncryptedBookKeepsTheCipherAndOpensWithTheSameKey() throws Exception {
+    assumeTrue(CIPHER, "needs sqlite-jdbc-crypt");
+    Path copy = file.resolveSibling("copy.db");
+    try (Book book = Book.create(file, KEY, log)) {
+      try (Connection c = book.connection();
+          Statement st = c.createStatement()) {
+        st.execute("create table canary_copy (t text) strict");
+        st.execute("insert into canary_copy values ('" + CANARY_ROW + "')");
+      }
+      book.copyTo(copy);
+    }
+    byte[] head = Arrays.copyOf(Files.readAllBytes(copy), PLAIN_HEADER.length);
+    assertFalse(Arrays.equals(PLAIN_HEADER, head), "the copy is not plain SQLite");
+    assertFalse(rawContains(copy, CANARY_ROW), "no row in clear");
+    try (Book opened = Book.open(copy, KEY, log);
+        Connection c = opened.connection()) {
+      assertEquals(1, queryInt(c, "select count(*) from canary_copy"));
+    }
+    assertThrows(BookException.class, () -> Book.open(copy, KEY2, log));
+  }
+
+  @Test
+  void closingAnEncryptedBookClosesItsPooledConnections() throws Exception {
+    assumeTrue(CIPHER, "needs sqlite-jdbc-crypt");
+    Book book = Book.create(file, KEY, log);
+    // Two connections used at once leave two idle in the pool once returned.
+    try (Connection a = book.connection();
+        Connection b = book.connection()) {
+      assertEquals(0, queryInt(a, "select count(*) from account"));
+      assertEquals(0, queryInt(b, "select count(*) from account"));
+    }
+    Connection held = book.connection();
+    assertEquals(0, queryInt(held, "select count(*) from account"));
+
+    book.close();
+    assertThrows(SQLException.class, book::connection, "the key is gone");
+    Path wal = file.resolveSibling(file.getFileName() + "-wal");
+    assertTrue(Files.exists(wal), "the connection still in use keeps the WAL open");
+    held.close();
+    // SQLite removes the WAL when the last connection to the file closes: none is left open.
+    assertFalse(Files.exists(wal));
+    assertFalse(Files.exists(file.resolveSibling(file.getFileName() + "-shm")));
+  }
+
+  @Test
   void onADriverWithoutTheCipherAnEncryptedBookRefusesToBeMade() {
     assumeFalse(CIPHER, "only on a driver without the cipher (xerial's)");
     BookException e = assertThrows(BookException.class, () -> Book.create(file, KEY, log));

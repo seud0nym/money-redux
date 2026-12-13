@@ -664,9 +664,10 @@ The header of every register row, cash or investment, in one account.
 moves it itself with `SET revision = revision + 1`, which stamps nothing: `updated_at_ms` means only that the row's
 own data changed, which is what a re-import compares to find edits made in the app.
 
-Indexes: `(account_id, posted_on, id)` (register, balances), `(payee_id)`, `(statement_id)`, `(schedule_id,
-schedule_occurrence_on)`, unique `(account_id, external_id) WHERE external_id IS NOT NULL`, unique `(account_id)
-WHERE kind = 'opening'`.
+Indexes: `(account_id, posted_on, id, is_void, cleared_state, amount_cents)` (register, balances; the last three
+columns make it covering for `v_account_balance` and the register's balance and counts, V8, issue #280),
+`(payee_id)`, `(statement_id)`, `(schedule_id, schedule_occurrence_on)`, unique `(account_id, external_id) WHERE
+external_id IS NOT NULL`, unique `(account_id) WHERE kind = 'opening'`.
 
 Rules (checked by the data layer and by `v_chk_*` views):
 - A non-void `txn` with `kind` `standard`, `opening` or `valuation` has at least one split, and its splits sum to
@@ -1132,9 +1133,13 @@ Nothing in the schema needs a feature that SQLCipher lacks:
   so case-insensitive search of non-ASCII names is done in Java.
 - WAL mode works under SQLCipher. Each connection must set the key as its first statement. Every connection is
   opened in one connection factory, so encryption is a change in one place.
-- Backups use the driver's online backup or `VACUUM INTO`, which are expected to keep the source's encryption
-  (still to prove on the chosen driver: D18.1). Never copy the
-  file while it is open.
+- A full backup copies the book's file byte for byte with `Book.copyTo` (issue #280, D18.11), which keeps the
+  source's encryption by construction. The file is copied only that way: one connection holds the write lock (a
+  write that changes nothing), a second copies the whole WAL into the main file (a passive checkpoint, which must
+  copy every frame), and the main file is copied, into a new file that must be owner-only where the file system has
+  POSIX permissions (a copy holds the whole book) and without following a link, before the lock is released. A
+  failed copy leaves no file. Never copy the file any other way
+  while it is open. `VACUUM INTO` remains the way to write a copy with another key or none (D18.1).
 
 JDBC driver:
 
@@ -1167,7 +1172,7 @@ password the user chooses.
 | Inside the zip | `manifest.json`: export format version, app schema version, book `uid`, created time, and each file's name, row count and SHA-256. One JSON file per table, rows keyed by `uid`, references by `uid` (integer ids are local). Attachments later under `attachments/<uid>`, never under the user's file name |
 | Left out | `deleted_row`, `import_run.counts_json`, user credentials |
 | Secrets | `account_number_secret` is exported as stored (an envelope). An encrypted envelope stays encrypted, and its wrapped key goes in the export (`book_key`), so restoring needs the book password as well as the export password. From an encrypted book (D18.2) that key is wrapped by the data key, so the export also carries the key file's wraps; restoring then needs the book password or the recovery key, as well as the export password |
-| Full backup | `VACUUM INTO` a temporary file, then the same container. A SQLCipher book is backed up with its own key (to prove on the driver: D18.1) and encrypted again for transport, with its key file (D18.7) |
+| Full backup | `Book.copyTo` a temporary file (the book's file byte for byte, under the write lock: section 1), then the same container. A SQLCipher book keeps its own cipher, key and salt in the copy, and is encrypted again for transport, with its key file (D18.7). The copy is not compacted; issue #280 chose this over `VACUUM INTO`, which rebuilds the whole database and on an encrypted book costs 2.8 times plain (D18.11) |
 | Wrong password, damage, tampering | Detected by the container's authentication before any row is read. Restore checks the manifest hashes and the `v_chk_*` views, and only then replaces the live book |
 
 ### D15. Re-importing a Money file (confirmed 2026-12-05)
@@ -1542,7 +1547,10 @@ How it is used:
   a signal. It is then zeroed. The password, a typed recovery key and a typed machine key arrive as JSON strings,
   and so cannot be zeroed. None is kept past the request. The server copies each into a byte array that it does
   zero. With *Use the same password* at import (D18.10), the Money password serves both purposes within the import
-  request and its run, and neither is kept after that. Java cannot pin memory, so the
+  request and its run, and neither is kept after that. The book's pooled connections (up to four idle, D18.11)
+  also hold what the driver derived from the key, and their page caches hold decrypted pages, up to 64 MiB each,
+  in native memory. Closing the book closes the pool with the key, so both last exactly as long as the key does.
+  Java cannot pin memory, so the
   key may reach swap or a hibernation file; the docs recommend full-disk encryption for that, and say so.
 - **No automatic lock on idle in v0.2.** The server already stops when the windows close. *Lock now* (in the user
   menu) closes the book, drops the key and shows the unlock screen in every window. An idle timer can be a later
@@ -1671,7 +1679,7 @@ Earlier exports keep the wraps they were made with (D11, D13); the app says so.
 | `-shm` | The WAL index: page numbers, checksums and salts, no page content | Nothing to do. Removed when the last connection closes cleanly; after a crash it is rebuilt from the WAL |
 | SQLite temporary files (sorts, temporary tables, statement journals) | Plain content may spill to the OS temp folder | `PRAGMA temp_store = MEMORY` on every book connection, whatever the cipher does with temporary files. Books are small enough to sort in memory. A sort over a 300,000-row register takes tens of MB of heap at most; the performance check (D18.11) measures it, and the default heap must hold it |
 | Re-import scratch book | In memory (`Book.inMemory`) | Nothing to do |
-| Backups (D13) | | A full backup is `VACUUM INTO` with the book's own key (the build checks that the copy keeps the cipher), then wrapped in `age` with the backup password, together with the key file (its wraps are bound to the data key, not to the file, so they open the copy: D18.2). Exports are already encrypted with their own password |
+| Backups (D13) | | A full backup is `Book.copyTo`, the book's encrypted file copied byte for byte (a test checks that the copy keeps the cipher and opens with the same key), then wrapped in `age` with the backup password, together with the key file (its wraps are bound to the data key, not to the file, so they open the copy: D18.2). Exports are already encrypted with their own password |
 | Importer's `raw.sqlite` and `staging.sqlite` (open question 17) | The whole Money file in plain form, for the minutes an import runs; after deletion its bytes stay on an SSD, in a copy-on-write file system, or in a local snapshot (APFS Time Machine, btrfs, ZFS) | Deleting them is **not enough**. On every server import, whatever the book's state or the user's choice for a new book, the importer writes both with a random key made for that run and held only in memory, so the protection is decided before the first write, without depending on a book that may not exist yet. The server calls the importer in-process (`MnyExtractor` → the importer's `Main.run`), so the key is passed through that in-process API as a byte array, never through the process's environment, arguments or a file. The server uses it to read staging, and zeroes it when the run ends, so the bytes left on the disk are unreadable. The importer's command line, run by hand, keeps writing plain files unless given a key. *Recommended; confirm in review* |
 | The importer's private report (`report.txt`, exact differences and names) | When the server runs the import, the report goes into the run folder | The server never reads it. The importer gets an option to write no report, and the server uses it (build issue 7). Until then the report is deleted with the run folder, and its residue on the disk is accepted, as for the spool below |
 | Attachments (section 8, later) | Files outside the database | Not built. When attachments are built, each file is encrypted with the book's data key (AES-256-GCM, a random nonce per file) whenever the book is encrypted. That is recorded here so it is not forgotten |
@@ -1777,8 +1785,70 @@ Run once by the driver build issue, and again before release:
   - a WAL checkpoint.
 - **Compared:** xerial plain, sqlite-jdbc-crypt plain, and sqlite-jdbc-crypt SQLCipher 4. Then also with
   `cache_size = -65536` (64 MiB), since the cipher decrypts on every page-cache miss.
-- **Bar:** encrypted within 1.5 times plain, and no screen action over 200 ms on the CI runner. A miss is reported
-  with the numbers, and decided before release. It is not tuned away silently.
+- **Bar:** encrypted within 1.5 times plain, or within 10 ms of it (issue #280: below that the ratio is timer
+  noise), and no screen action over 200 ms on the CI runner. A miss is reported with the numbers, and decided
+  before release. It is not tuned away silently.
+- **Index coverage** (issue #280): every view's joins and filters use an index, and no plan builds an automatic
+  index; `ViewIndexCoverageTest` checks each view's query plan, and a new view must add its probe there. The views
+  that read every row by design (the check views, balances over all accounts) scan only their driving table. The one
+  gap was `v_account_balance`: it found each account's rows by `txn_register` but read every row from the table, a
+  page decryption each on an encrypted book. V8 adds `is_void`, `cleared_state` and `amount_cents` to the end of
+  `txn_register`, so balances are read from the index alone. `server/perf/run.sh` measured the effect (medians of
+  10 fresh-JVM runs, sqlite-jdbc-crypt, default page cache, the same 4-core container for both; ms):
+
+  | | before V8: plain | cipher | ratio | after V8: plain | cipher | ratio |
+  |---|---|---|---|---|---|---|
+  | sidebar balances | 514 | 1,890 | 3.7 | 367 | 395 | 1.1 |
+  | register first page | 165 | 281 | 1.7 | 162 | 195 | 1.2 |
+  | register page from a date | 45 | 94 | 2.1 | 38 | 51 | 1.3 |
+  | register page by cursor | 37 | 89 | 2.4 | 32 | 54 | 1.7 |
+  | forecast 1 year | 106 | 199 | 1.9 | 93 | 104 | 1.1 |
+  | forecast 5 years | 70 | 158 | 2.3 | 59 | 69 | 1.2 |
+  | WAL checkpoint | 5 | 8 | 1.6 | 5 | 8 | 1.6 |
+  | full backup (`VACUUM INTO`) | 371 | 1,247 | 3.4 | 383 | 1,283 | 3.4 |
+
+  Still over the bar after V8: the page by cursor (1.7, 22 ms more), the checkpoint (3 ms more) and the full
+  backup (3.4; not a screen action, it rewrites and encrypts every page), and the sidebar balances over 200 ms on
+  a plain book too.
+- **Connection pool and page cache** (decided by the user, issue #280): every statement used to open its own
+  connection, so each started with an empty page cache and an encrypted book decrypted again the pages the last
+  statement read. A larger cache alone helped only within one statement. The book now keeps its connections open in
+  a pool (`PooledDataSource`: up to four idle, the warmest handed out first, never a wait), each with
+  `cache_size = -65536` (64 MiB, filled only as pages are read). A returned connection has its statements closed and
+  any transaction rolled back. Closing the book, or a failed open, closes the pool with the key (D18.4). Memory: up
+  to 64 MiB of page cache per pooled connection, and a book smaller than that is cached at most once per connection.
+
+  `server/perf/run.sh 10` with the pool (sqlite-jdbc-crypt, medians in ms, the same container as above; the app's
+  setting is the 64 MiB column, now for plain books too):
+
+  | | plain, 64 MiB | cipher, 64 MiB | ratio | for comparison: cipher before V8 |
+  |---|---|---|---|---|
+  | sidebar balances | 394 | 391 | 0.99 | 1,890 |
+  | register first page | 166 | 159 | 0.96 | 281 |
+  | register page from a date | 35 | 36 | 1.03 | 94 |
+  | register page by cursor | 28 | 29 | 1.04 | 89 |
+  | forecast 1 year | 96 | 93 | 0.97 | 199 |
+  | forecast 5 years | 54 | 53 | 0.98 | 158 |
+  | WAL checkpoint | 3 | 5 | 1.7 | 8 |
+  | full backup (`VACUUM INTO`) | 499 | 1,400 | 2.8 | 1,247 |
+  | import of the synthetic sample | 1,324 | 1,279 | 0.97 | 1,207 |
+
+  Every screen action is now within the bar. Still over 1.5 times plain: the checkpoint (2 ms more) and the full
+  backup (2.8; not a screen action: it rewrites and encrypts every page, and gains nothing from a cache). Sidebar
+  balances stay over 200 ms on both books, as the first timed request of a fresh JVM (issue #283).
+- **Checkpoint and full backup** (decided by the user, issue #280): the bar gains its 10 ms floor, which the
+  checkpoint (3 against 5 ms) meets. The full backup copies the book's file byte for byte with `Book.copyTo`
+  (section 1) instead of `VACUUM INTO`. `server/perf/run.sh 10`, the 174 MB perf book, medians in ms:
+
+  | | plain, 64 MiB | cipher, 64 MiB | ratio |
+  |---|---|---|---|
+  | full backup, `Book.copyTo` | 108 | 109 | 1.01 |
+  | for comparison: `VACUUM INTO` | 467 | 1,373 | 2.9 |
+
+  The copy is 12 times faster than `VACUUM INTO` on an encrypted book, and 4 times faster than it was on a plain
+  one. Writers wait for the copy: about a tenth of a second for this book. The screen actions measured in the same
+  run match the pool's run above within noise. With this, every measured action meets the bar except the
+  200 ms of #283.
 
 #### D18.12 Build issues
 
