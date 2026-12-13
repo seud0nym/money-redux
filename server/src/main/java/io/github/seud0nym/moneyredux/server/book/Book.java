@@ -437,10 +437,13 @@ public final class Book implements AutoCloseable {
     }
     Book book = new Book(dataSource, log);
     // Opening one connection now makes an unusable file fail here, as OPEN_FAILED, not later.
+    // Set only once the connection is back too: a failed close also fails the open.
     boolean usable = false;
-    try (Connection c = book.dataSource.getConnection();
-        Statement st = c.createStatement()) {
-      st.execute("select 1 from sqlite_master limit 1");
+    try {
+      try (Connection c = book.dataSource.getConnection();
+          Statement st = c.createStatement()) {
+        st.execute("select 1 from sqlite_master limit 1");
+      }
       usable = true;
     } catch (SQLException e) {
       throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
