@@ -380,15 +380,21 @@ public final class Book implements AutoCloseable {
    * owner-only, or the copy fails: unlike a new, empty book, it holds the whole book. Without them
    * (Windows) the folder's inherited permissions apply, as for a new book. The copy is written
    * without following a link at the target. When {@code copyTo} throws, no copy it made is left,
-   * even one complete before a later step failed.
+   * even one complete before a later step failed. A target named like a new book's temporary file
+   * is refused: opening a book in that folder would later sweep it away as a leftover.
    *
-   * @throws BookException {@code ALREADY_EXISTS} when the target exists (it is left untouched);
-   *     {@code CHECKPOINT_FAILED} when the log could not all be copied into the main file; {@code
+   * @throws BookException {@code INVALID_PATH} when the target's name begins with {@link
+   *     #TEMP_PREFIX}; {@code ALREADY_EXISTS} when the target exists (it is left untouched); {@code
+   *     CHECKPOINT_FAILED} when the log could not all be copied into the main file; {@code
    *     COPY_FAILED} otherwise
    */
   public void copyTo(Path target) {
     if (file == null) {
       throw new IllegalStateException("a book in memory has no file to copy");
+    }
+    Path name = target.getFileName();
+    if (name != null && name.toString().startsWith(TEMP_PREFIX)) {
+      throw fail(log, new BookException(BookException.Reason.INVALID_PATH, null));
     }
     boolean made = false;
     boolean done = false;

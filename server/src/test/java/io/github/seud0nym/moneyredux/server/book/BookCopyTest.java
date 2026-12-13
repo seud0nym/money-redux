@@ -100,6 +100,17 @@ class BookCopyTest {
   }
 
   @Test
+  void aTargetNamedLikeANewBooksTemporaryFileIsRefused() throws Exception {
+    // Opening a book in the folder would sweep such a file away once it is an hour old.
+    Path copy = tmp.resolve(Book.TEMP_PREFIX + java.util.UUID.randomUUID() + Book.TEMP_SUFFIX);
+    try (Book book = Book.create(file, log)) {
+      BookException e = assertThrows(BookException.class, () -> book.copyTo(copy));
+      assertEquals(BookException.Reason.INVALID_PATH, e.reason());
+    }
+    assertFalse(Files.exists(copy, java.nio.file.LinkOption.NOFOLLOW_LINKS));
+  }
+
+  @Test
   void theCopyIsOwnerOnly() throws Exception {
     assumeTrue(
         tmp.getFileSystem().supportedFileAttributeViews().contains("posix"), "POSIX permissions");
