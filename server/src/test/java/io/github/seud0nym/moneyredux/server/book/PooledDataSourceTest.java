@@ -273,6 +273,34 @@ class PooledDataSourceTest {
   }
 
   @Test
+  void aConnectionLeftWithATemporaryTableIsNotPooled() throws Exception {
+    Counting source = counting();
+    PooledDataSource pool = new PooledDataSource(source, 4);
+    try (Connection c = pool.getConnection();
+        Statement st = c.createStatement()) {
+      // A temporary t would hide the book's t from the next user, and its rows could be read.
+      st.execute("create temp table t (x text not null)");
+      st.execute("insert into temp.t values ('CANARY_POOL_TEMP')");
+    }
+    assertEquals(0, pool.idleCount());
+    try (Connection c = pool.getConnection()) {
+      assertEquals(2, source.opened.size());
+      assertEquals(0, rows(c), "the book's own t, not the earlier user's temporary one");
+    }
+  }
+
+  @Test
+  void aConnectionLeftWithAnAttachedDatabaseIsNotPooled() throws Exception {
+    Counting source = counting();
+    PooledDataSource pool = new PooledDataSource(source, 4);
+    try (Connection c = pool.getConnection();
+        Statement st = c.createStatement()) {
+      st.execute("attach database '' as scratch");
+    }
+    assertEquals(0, pool.idleCount());
+  }
+
+  @Test
   void cancelAfterTheLeaseIsReturnedDoesNothingToTheNextUser() throws Exception {
     Counting source = counting();
     PooledDataSource pool = new PooledDataSource(source, 4);

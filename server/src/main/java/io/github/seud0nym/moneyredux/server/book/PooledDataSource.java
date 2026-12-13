@@ -45,10 +45,10 @@ import javax.sql.DataSource;
  * reach, close or use a connection lent to the next.
  *
  * <p>A connection is pooled again only when it is known to be clean: no transaction open, even one
- * begun in SQL, and every setting in {@link #SETTINGS} as it was when the connection was opened.
- * Otherwise it is really closed, which rolls back what was left. A call still running on something
- * reached through a handle keeps the connection from going back until it finishes; {@code cancel}
- * can still stop it.
+ * begun in SQL, no temporary object or attached database left, and every setting in {@link
+ * #SETTINGS} as it was when the connection was opened. Otherwise it is really closed, which rolls
+ * back what was left. A call still running on something reached through a handle keeps the
+ * connection from going back until it finishes; {@code cancel} can still stop it.
  *
  * <p>{@link #close()} really closes the idle connections and stops pooling: a connection returned
  * after it is really closed too. An open connection holds what the driver derived from the data
@@ -149,23 +149,40 @@ final class PooledDataSource implements DataSource {
     }
   }
 
-  /** The values of {@link #SETTINGS} on a connection, in that order. */
+  /**
+   * What the next user of a connection could see of the last one's session: the session's temporary
+   * objects (a temporary table is scratch space another user could read, and it hides a book table
+   * of the same name) and the databases attached to it.
+   */
+  private static final List<String> SESSION =
+      List.of(
+          "select count(*) from temp.sqlite_master",
+          "select group_concat(name, ',') from pragma_database_list");
+
+  /** The values of {@link #SETTINGS}, then of {@link #SESSION}, on a connection, in that order. */
   private static List<String> settingsOf(Connection c) throws SQLException {
-    List<String> values = new ArrayList<>(SETTINGS.size());
+    List<String> values = new ArrayList<>(SETTINGS.size() + SESSION.size());
     try (Statement st = c.createStatement()) {
       for (String name : SETTINGS) {
-        try (ResultSet rs = st.executeQuery("pragma " + name)) {
-          values.add(rs.next() ? rs.getString(1) : null);
-        }
+        values.add(first(st, "pragma " + name));
+      }
+      for (String query : SESSION) {
+        values.add(first(st, query));
       }
     }
     return values;
   }
 
+  private static String first(Statement st, String query) throws SQLException {
+    try (ResultSet rs = st.executeQuery(query)) {
+      return rs.next() ? rs.getString(1) : null;
+    }
+  }
+
   /**
    * Whether a connection is as it was opened: no transaction open, even one begun in SQL, which
-   * {@code getAutoCommit()} does not see, and its settings unchanged. One that cannot be checked is
-   * not clean.
+   * {@code getAutoCommit()} does not see, and its settings and session unchanged. One that cannot
+   * be checked is not clean.
    */
   private static boolean isClean(Connection real, List<String> settings) {
     try (Statement st = real.createStatement()) {
