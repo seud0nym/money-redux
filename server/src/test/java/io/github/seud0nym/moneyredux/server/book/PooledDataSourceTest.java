@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server.book;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -210,6 +211,46 @@ class PooledDataSourceTest {
     try (Connection d = pool.getConnection()) {
       assertNotSame(c, d);
       assertTrue(Proxy.isProxyClass(d.getClass()));
+    }
+  }
+
+  @Test
+  void nothingReachedThroughAHandleGivesTheRealConnection() throws Exception {
+    PooledDataSource pool = new PooledDataSource(counting(), 4);
+    try (Connection c = pool.getConnection()) {
+      try (Statement st = c.createStatement();
+          ResultSet rs = st.executeQuery("select count(*) from t")) {
+        assertSame(c, st.getConnection());
+        assertSame(st, rs.getStatement());
+      }
+      try (var ps = c.prepareStatement("select count(*) from t")) {
+        assertSame(c, ps.getConnection());
+      }
+      assertSame(c, c.getMetaData().getConnection());
+      assertSame(c, c.unwrap(Connection.class));
+      assertFalse(c.isWrapperFor(org.sqlite.SQLiteConnection.class));
+      assertThrows(SQLException.class, () -> c.unwrap(org.sqlite.SQLiteConnection.class));
+    }
+  }
+
+  @Test
+  void anEarlierUserCannotTouchTheConnectionLentToTheNext() throws Exception {
+    Counting source = counting();
+    PooledDataSource pool = new PooledDataSource(source, 4);
+    Connection first = pool.getConnection();
+    Statement kept = first.createStatement();
+    var meta = first.getMetaData();
+    first.close();
+
+    try (Connection next = pool.getConnection()) {
+      assertEquals(1, source.opened.size(), "the same real connection is lent again");
+      // Everything the first user kept is refused, so it cannot reach or close the real one.
+      assertTrue(kept.isClosed());
+      assertThrows(SQLException.class, kept::getConnection);
+      assertThrows(SQLException.class, () -> kept.executeQuery("select 1"));
+      assertThrows(SQLException.class, meta::getConnection);
+      kept.close();
+      assertEquals(0, rows(next));
     }
   }
 
