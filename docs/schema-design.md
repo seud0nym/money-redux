@@ -1813,6 +1813,25 @@ Run once by the driver build issue, and again before release:
   any transaction rolled back. Closing the book, or a failed open, closes the pool with the key (D18.4). Memory: up
   to 64 MiB of page cache per pooled connection, and a book smaller than that is cached at most once per connection.
 
+  `server/perf/run.sh 10` with the pool (sqlite-jdbc-crypt, medians in ms, the same container as above; the app's
+  setting is the 64 MiB column, now for plain books too):
+
+  | | plain, 64 MiB | cipher, 64 MiB | ratio | for comparison: cipher before V8 |
+  |---|---|---|---|---|
+  | sidebar balances | 394 | 391 | 0.99 | 1,890 |
+  | register first page | 166 | 159 | 0.96 | 281 |
+  | register page from a date | 35 | 36 | 1.03 | 94 |
+  | register page by cursor | 28 | 29 | 1.04 | 89 |
+  | forecast 1 year | 96 | 93 | 0.97 | 199 |
+  | forecast 5 years | 54 | 53 | 0.98 | 158 |
+  | WAL checkpoint | 3 | 5 | 1.7 | 8 |
+  | full backup (`VACUUM INTO`) | 499 | 1,400 | 2.8 | 1,247 |
+  | import of the synthetic sample | 1,324 | 1,279 | 0.97 | 1,207 |
+
+  Every screen action is now within the bar. Still over 1.5 times plain: the checkpoint (2 ms more) and the full
+  backup (2.8; not a screen action: it rewrites and encrypts every page, and gains nothing from a cache). Sidebar
+  balances stay over 200 ms on both books, as the first timed request of a fresh JVM (issue #283).
+
 #### D18.12 Build issues
 
 Opened from this design, in the v0.2 milestone, and linked from issue #265:
