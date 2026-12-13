@@ -664,7 +664,8 @@ The header of every register row, cash or investment, in one account.
 moves it itself with `SET revision = revision + 1`, which stamps nothing: `updated_at_ms` means only that the row's
 own data changed, which is what a re-import compares to find edits made in the app.
 
-Indexes: `(account_id, posted_on, id)` (register, balances), `(payee_id)`, `(statement_id)`, `(schedule_id,
+Indexes: `(account_id, posted_on, id, is_void, cleared_state, amount_cents)` (register, balances; the last three
+columns make it covering for `v_account_balance` and the register's balance and counts, V8, issue #280), `(payee_id)`, `(statement_id)`, `(schedule_id,
 schedule_occurrence_on)`, unique `(account_id, external_id) WHERE external_id IS NOT NULL`, unique `(account_id)
 WHERE kind = 'opening'`.
 
@@ -1779,6 +1780,12 @@ Run once by the driver build issue, and again before release:
   `cache_size = -65536` (64 MiB), since the cipher decrypts on every page-cache miss.
 - **Bar:** encrypted within 1.5 times plain, and no screen action over 200 ms on the CI runner. A miss is reported
   with the numbers, and decided before release. It is not tuned away silently.
+- **Index coverage** (issue #280): every view's joins and filters use an index, and no plan builds an automatic
+  index; `ViewIndexCoverageTest` checks each view's query plan, and a new view must add its probe there. The views
+  that read every row by design (the check views, balances over all accounts) scan only their driving table. The one
+  gap was `v_account_balance`: it found each account's rows by `txn_register` but read every row from the table, a
+  page decryption each on an encrypted book. V8 adds `is_void`, `cleared_state` and `amount_cents` to the end of
+  `txn_register`, so balances are read from the index alone. `server/perf/run.sh` measures the effect.
 
 #### D18.12 Build issues
 
