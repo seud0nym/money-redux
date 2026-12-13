@@ -1834,6 +1834,19 @@ Run once by the driver build issue, and again before release:
   Every screen action is now within the bar. Still over 1.5 times plain: the checkpoint (2 ms more) and the full
   backup (2.8; not a screen action: it rewrites and encrypts every page, and gains nothing from a cache). Sidebar
   balances stay over 200 ms on both books, as the first timed request of a fresh JVM (issue #283).
+- **Checkpoint and full backup** (decided by the user, issue #280): the bar gains its 10 ms floor, which the
+  checkpoint (3 against 5 ms) meets. The full backup copies the book's file byte for byte with `Book.copyTo`
+  (section 1) instead of `VACUUM INTO`. `server/perf/run.sh 10`, the 174 MB perf book, medians in ms:
+
+  | | plain, 64 MiB | cipher, 64 MiB | ratio |
+  |---|---|---|---|
+  | full backup, `Book.copyTo` | 108 | 109 | 1.01 |
+  | for comparison: `VACUUM INTO` | 467 | 1,373 | 2.9 |
+
+  The copy is 12 times faster than `VACUUM INTO` on an encrypted book, and 4 times faster than it was on a plain
+  one. Writers wait for the copy: about a tenth of a second for this book. The screen actions measured in the same
+  run match the pool's run above within noise. With this, every measured action meets the bar except the
+  200 ms of #283.
 
 #### D18.12 Build issues
 
