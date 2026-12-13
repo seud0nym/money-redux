@@ -8,8 +8,10 @@ import java.lang.reflect.Proxy;
 import java.sql.CallableStatement;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.ParameterMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.SQLNonTransientConnectionException;
@@ -34,10 +36,11 @@ import javax.sql.DataSource;
  * connection is refused by its handle: a caller cannot use it after its close.
  *
  * <p>The lease is enforced on everything reached through the handle, not only the handle: the
- * statements, metadata and result sets it gives are wrapped, so their {@code getConnection()} and
- * {@code getStatement()} return the leased objects, never the real connection, and every one of
- * them is refused once the lease is returned. {@code unwrap} gives only the lease's own objects. An
- * earlier user therefore cannot reach, close or use a connection lent to the next.
+ * statements, metadata (of the connection, a result set or a statement's parameters) and result
+ * sets it gives are wrapped, so their {@code getConnection()} and {@code getStatement()} return the
+ * leased objects, never the real connection, and every one of them is refused once the lease is
+ * returned. {@code unwrap} gives only the lease's own objects. An earlier user therefore cannot
+ * reach, close or use a connection lent to the next.
  *
  * <p>{@link #close()} really closes the idle connections and stops pooling: a connection returned
  * after it is really closed too. An open connection holds what the driver derived from the data
@@ -171,7 +174,11 @@ final class PooledDataSource implements DataSource {
       if (type == Statement.class
           || type == PreparedStatement.class
           || type == CallableStatement.class
-          || type == DatabaseMetaData.class) {
+          || type == DatabaseMetaData.class
+          // sqlite-jdbc returns the result set or statement itself as these: unwrapped, a cast
+          // would reach the statement and the real connection.
+          || type == ResultSetMetaData.class
+          || type == ParameterMetaData.class) {
         return guard(type, result, null);
       }
       return result;

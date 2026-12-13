@@ -13,6 +13,7 @@ import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import javax.sql.DataSource;
 import org.jooq.impl.DSL;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.sqlite.SQLiteConfig;
@@ -29,6 +31,18 @@ import org.sqlite.SQLiteDataSource;
 class PooledDataSourceTest {
 
   @TempDir Path tmp;
+
+  private final List<Counting> sources = new ArrayList<>();
+
+  /** Windows cannot delete a file a connection still holds, so close them all, pooled or not. */
+  @AfterEach
+  void closeEveryRealConnection() throws SQLException {
+    for (Counting source : sources) {
+      for (Connection c : source.opened) {
+        c.close();
+      }
+    }
+  }
 
   /** Opens real SQLite connections and remembers each, to see which are really closed. */
   private static final class Counting implements DataSource {
@@ -98,6 +112,7 @@ class PooledDataSourceTest {
 
   private Counting counting() throws SQLException {
     Counting source = new Counting(tmp.resolve("pool.db"));
+    sources.add(source);
     try (Connection c = source.sqlite.getConnection();
         Statement st = c.createStatement()) {
       st.execute("create table t (x text not null) strict");
@@ -222,9 +237,14 @@ class PooledDataSourceTest {
           ResultSet rs = st.executeQuery("select count(*) from t")) {
         assertSame(c, st.getConnection());
         assertSame(st, rs.getStatement());
+        // sqlite-jdbc's metadata is the result set or statement itself; it must not be reachable.
+        assertFalse(rs.getMetaData() instanceof ResultSet);
+        assertEquals(1, rs.getMetaData().getColumnCount());
       }
-      try (var ps = c.prepareStatement("select count(*) from t")) {
+      try (var ps = c.prepareStatement("select count(*) from t where x = ?")) {
         assertSame(c, ps.getConnection());
+        assertFalse(ps.getParameterMetaData() instanceof PreparedStatement);
+        assertEquals(1, ps.getParameterMetaData().getParameterCount());
       }
       assertSame(c, c.getMetaData().getConnection());
       assertSame(c, c.unwrap(Connection.class));
@@ -240,6 +260,8 @@ class PooledDataSourceTest {
     Connection first = pool.getConnection();
     Statement kept = first.createStatement();
     var meta = first.getMetaData();
+    var columns = kept.executeQuery("select count(*) from t").getMetaData();
+    var parameters = first.prepareStatement("select ?").getParameterMetaData();
     first.close();
 
     try (Connection next = pool.getConnection()) {
@@ -249,6 +271,8 @@ class PooledDataSourceTest {
       assertThrows(SQLException.class, kept::getConnection);
       assertThrows(SQLException.class, () -> kept.executeQuery("select 1"));
       assertThrows(SQLException.class, meta::getConnection);
+      assertThrows(SQLException.class, columns::getColumnCount);
+      assertThrows(SQLException.class, parameters::getParameterCount);
       kept.close();
       assertEquals(0, rows(next));
     }
