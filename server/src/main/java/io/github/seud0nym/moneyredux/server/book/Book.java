@@ -157,21 +157,24 @@ public final class Book implements AutoCloseable {
       throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
     }
     try {
-      Book building = connect(temp, true, dataKey, 0, log);
+      Book building = connect(temp, true, dataKey, ConnectionFactory.BOOK_CACHE_KIB, log);
       try {
         building.migrate(migrations);
         // Everything into the main file, so the file alone is the whole book once linked.
         building.checkpoint();
-      } finally {
-        ConnectionFactory.forget(building.dataSource);
+      } catch (BookException e) {
+        releaseAfter(building.dataSource, e);
+        throw e;
       }
+      // Every connection closed before the file is published (see publish).
+      release(building.dataSource, log);
     } catch (BookException e) {
       // The temporary file is ours alone, so a half-made book is removed, not left to clutter.
       remove(temp, log);
       throw e;
     }
     publish(temp, file, log);
-    Book book = connect(file, false, dataKey, 0, log);
+    Book book = connect(file, false, dataKey, ConnectionFactory.BOOK_CACHE_KIB, log);
     log.event(Code.BOOK_CREATED).emit();
     return book;
   }
@@ -277,7 +280,7 @@ public final class Book implements AutoCloseable {
    * @throws BookException as {@link #open(Path, Log)}
    */
   public static Book open(Path file, byte[] dataKey, Log log) {
-    return open(file, dataKey, 0, log);
+    return open(file, dataKey, ConnectionFactory.BOOK_CACHE_KIB, log);
   }
 
   /**
@@ -299,20 +302,25 @@ public final class Book implements AutoCloseable {
     try {
       book.migrate(MIGRATIONS);
     } catch (BookException e) {
-      // Never returned, so never closed: drop its key here.
-      ConnectionFactory.forget(book.dataSource);
+      // Never returned, so never closed: drop its connections and key here.
+      releaseAfter(book.dataSource, e);
       throw e;
     }
     log.event(Code.BOOK_OPENED).emit();
     return book;
   }
 
-  /** The jOOQ entry point. Each statement takes a connection from the data source. */
+  /**
+   * The jOOQ entry point. Each statement takes a connection from the book's pool and gives it back.
+   */
   public DSLContext dsl() {
     return dsl;
   }
 
-  /** A new connection with the book's settings; the caller closes it. */
+  /**
+   * A connection with the book's settings, from its pool; the caller closes it, which gives it back
+   * (see {@link PooledDataSource}).
+   */
   public Connection connection() throws SQLException {
     return dataSource.getConnection();
   }
@@ -341,9 +349,13 @@ public final class Book implements AutoCloseable {
    * Checkpoints (see {@link #checkpoint()}), then logs the close. When the checkpoint fails, the
    * failure is thrown. A plain book stays open, so the close can be retried. An encrypted book does
    * not keep its data key for a retry: the key is zeroed and the book is closed all the same
-   * (D18.4). Its WAL, encrypted like the book, is replayed when the book is next opened. The data
-   * source opens a connection per use and holds none, so there is nothing to release; callers must
-   * stop using the book (and any {@link DSLContext} taken from it) before closing.
+   * (D18.4). Its WAL, encrypted like the book, is replayed when the book is next opened. The close
+   * also closes the pool's idle connections; callers must stop using the book (and any {@link
+   * DSLContext} taken from it) before closing, and a connection still in use is really closed when
+   * its user closes it.
+   *
+   * @throws BookException {@code CHECKPOINT_FAILED}, or {@code CLOSE_FAILED} when an idle
+   *     connection fails to close (the book is closed and its key zeroed all the same)
    */
   @Override
   public synchronized void close() {
@@ -360,21 +372,52 @@ public final class Book implements AutoCloseable {
       }
       return;
     }
-    // The data source opens a connection per use and keeps none, so nothing is held open here.
     // A plain book is closed only once the checkpoint has succeeded, so a close that threw can be
-    // retried. An encrypted book's key is never kept past a close, even a failed one.
+    // retried, its pool still open. An encrypted book's key is never kept past a close, even a
+    // failed one, nor are the pooled connections that hold what the driver derived from it.
     try {
       checkpoint();
     } catch (BookException e) {
       if (ConnectionFactory.forget(dataSource)) {
         closed.set(true);
+        releaseAfter(dataSource, e);
       }
       throw e;
     }
     closed.set(true);
     // An encrypted book's data key is held only until the book closes (D18.4).
-    ConnectionFactory.forget(dataSource);
+    release(dataSource, log);
     log.event(Code.BOOK_CLOSED).emit();
+  }
+
+  /**
+   * Closes the pool's connections and zeroes the data key, if any. The key is zeroed even when a
+   * connection fails to close.
+   *
+   * @throws BookException {@code CLOSE_FAILED} when a connection failed to close
+   */
+  private static void release(DataSource dataSource, Log log) {
+    try {
+      ConnectionFactory.closePool(dataSource);
+    } catch (SQLException e) {
+      throw fail(log, new BookException(BookException.Reason.CLOSE_FAILED, e));
+    } finally {
+      ConnectionFactory.forget(dataSource);
+    }
+  }
+
+  /**
+   * As {@link #release}, while {@code pending} is already being thrown: a connection that fails to
+   * close is added to it as suppressed, so neither failure hides the other.
+   */
+  private static void releaseAfter(DataSource dataSource, Exception pending) {
+    try {
+      ConnectionFactory.closePool(dataSource);
+    } catch (SQLException e) {
+      pending.addSuppressed(e);
+    } finally {
+      ConnectionFactory.forget(dataSource);
+    }
   }
 
   private static Book connect(
@@ -391,8 +434,9 @@ public final class Book implements AutoCloseable {
         Statement st = c.createStatement()) {
       st.execute("select 1 from sqlite_master limit 1");
     } catch (SQLException e) {
-      ConnectionFactory.forget(dataSource);
-      throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
+      BookException failed = new BookException(BookException.Reason.OPEN_FAILED, e);
+      releaseAfter(dataSource, failed);
+      throw fail(log, failed);
     }
     return book;
   }

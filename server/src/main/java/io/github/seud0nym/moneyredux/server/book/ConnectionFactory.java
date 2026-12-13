@@ -45,6 +45,20 @@ final class ConnectionFactory {
   /** SQLCipher 4's settings: AES-256-CBC, HMAC-SHA512, 4 KiB pages. */
   static final String CIPHER_LEGACY = "4";
 
+  /**
+   * A book connection's page cache, in KiB: 64 MiB, filled only as pages are read. Kept open in the
+   * pool, it holds the pages a screen reads again, so an encrypted book decrypts them once (D18.11,
+   * issue #280).
+   */
+  static final int BOOK_CACHE_KIB = 65_536;
+
+  /**
+   * How many idle connections a book keeps open. Requests mostly come one at a time, so the first
+   * is the one in use and keeps the warm cache; the rest serve requests that overlap. At most this
+   * many page caches stay in memory while idle.
+   */
+  static final int POOL_MAX_IDLE = 4;
+
   private ConnectionFactory() {}
 
   /** A read-only view with no WAL or other write, to look at a file before deciding to use it. */
@@ -95,12 +109,15 @@ final class ConnectionFactory {
   }
 
   /**
+   * A pool of the book's connections ({@link PooledDataSource}), each with a page cache of {@link
+   * #BOOK_CACHE_KIB}. {@link #closePool} closes its connections.
+   *
    * @param create whether the file may be created: false for {@code open}, which never creates
    * @param dataKey the book's data key, or null for a plain book; it is copied, and the copy is
    *     zeroed by {@link #forget}
    */
   static DataSource forFile(Path file, boolean create, byte[] dataKey) {
-    return forFile(file, create, dataKey, 0);
+    return forFile(file, create, dataKey, BOOK_CACHE_KIB);
   }
 
   /**
@@ -122,16 +139,32 @@ final class ConnectionFactory {
     if (!create) {
       config.resetOpenMode(SQLiteOpenMode.CREATE);
     }
-    return source(file, config, dataKey);
+    return new PooledDataSource(source(file, config, dataKey), POOL_MAX_IDLE);
   }
 
   /**
-   * Zeroes the data key a data source from this class holds; a plain one holds none.
+   * Closes a pool's idle connections and stops it pooling; a data source that is not a pool has
+   * none. A connection still in use is really closed when its user closes it. An open connection
+   * holds what the driver derived from the data key, so a book closes its pool as it forgets the
+   * key.
+   *
+   * @throws SQLException when an idle connection fails to close; the rest are closed all the same
+   */
+  static void closePool(DataSource dataSource) throws SQLException {
+    if (dataSource instanceof PooledDataSource pool) {
+      pool.close();
+    }
+  }
+
+  /**
+   * Zeroes the data key a data source from this class holds, a pool's included; a plain one holds
+   * none. It does not close a pool's connections: see {@link #closePool}.
    *
    * @return whether the data source is an encrypted one, whose key is now zeroed
    */
   static boolean forget(DataSource dataSource) {
-    if (dataSource instanceof KeyedDataSource keyed) {
+    DataSource source = dataSource instanceof PooledDataSource pool ? pool.source() : dataSource;
+    if (source instanceof KeyedDataSource keyed) {
       keyed.forget();
       return true;
     }
