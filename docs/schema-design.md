@@ -1133,9 +1133,11 @@ Nothing in the schema needs a feature that SQLCipher lacks:
   so case-insensitive search of non-ASCII names is done in Java.
 - WAL mode works under SQLCipher. Each connection must set the key as its first statement. Every connection is
   opened in one connection factory, so encryption is a change in one place.
-- Backups use the driver's online backup or `VACUUM INTO`, which are expected to keep the source's encryption
-  (still to prove on the chosen driver: D18.1). Never copy the
-  file while it is open.
+- A full backup copies the book's file byte for byte with `Book.copyTo` (issue #280, D18.11), which keeps the
+  source's encryption by construction. The file is copied only that way: one connection holds the write lock (a
+  write that changes nothing), a second copies the whole WAL into the main file (a passive checkpoint, which must
+  copy every frame), and the main file is copied before the lock is released. Never copy the file any other way
+  while it is open. `VACUUM INTO` remains the way to write a copy with another key or none (D18.1).
 
 JDBC driver:
 
@@ -1168,7 +1170,7 @@ password the user chooses.
 | Inside the zip | `manifest.json`: export format version, app schema version, book `uid`, created time, and each file's name, row count and SHA-256. One JSON file per table, rows keyed by `uid`, references by `uid` (integer ids are local). Attachments later under `attachments/<uid>`, never under the user's file name |
 | Left out | `deleted_row`, `import_run.counts_json`, user credentials |
 | Secrets | `account_number_secret` is exported as stored (an envelope). An encrypted envelope stays encrypted, and its wrapped key goes in the export (`book_key`), so restoring needs the book password as well as the export password. From an encrypted book (D18.2) that key is wrapped by the data key, so the export also carries the key file's wraps; restoring then needs the book password or the recovery key, as well as the export password |
-| Full backup | `VACUUM INTO` a temporary file, then the same container. A SQLCipher book is backed up with its own key (to prove on the driver: D18.1) and encrypted again for transport, with its key file (D18.7) |
+| Full backup | `Book.copyTo` a temporary file (the book's file byte for byte, under the write lock: section 1), then the same container. A SQLCipher book keeps its own cipher, key and salt in the copy, and is encrypted again for transport, with its key file (D18.7). The copy is not compacted; issue #280 chose this over `VACUUM INTO`, which rebuilds the whole database and on an encrypted book costs 2.8 times plain (D18.11) |
 | Wrong password, damage, tampering | Detected by the container's authentication before any row is read. Restore checks the manifest hashes and the `v_chk_*` views, and only then replaces the live book |
 
 ### D15. Re-importing a Money file (confirmed 2026-12-05)
@@ -1675,7 +1677,7 @@ Earlier exports keep the wraps they were made with (D11, D13); the app says so.
 | `-shm` | The WAL index: page numbers, checksums and salts, no page content | Nothing to do. Removed when the last connection closes cleanly; after a crash it is rebuilt from the WAL |
 | SQLite temporary files (sorts, temporary tables, statement journals) | Plain content may spill to the OS temp folder | `PRAGMA temp_store = MEMORY` on every book connection, whatever the cipher does with temporary files. Books are small enough to sort in memory. A sort over a 300,000-row register takes tens of MB of heap at most; the performance check (D18.11) measures it, and the default heap must hold it |
 | Re-import scratch book | In memory (`Book.inMemory`) | Nothing to do |
-| Backups (D13) | | A full backup is `VACUUM INTO` with the book's own key (the build checks that the copy keeps the cipher), then wrapped in `age` with the backup password, together with the key file (its wraps are bound to the data key, not to the file, so they open the copy: D18.2). Exports are already encrypted with their own password |
+| Backups (D13) | | A full backup is `Book.copyTo`, the book's encrypted file copied byte for byte (a test checks that the copy keeps the cipher and opens with the same key), then wrapped in `age` with the backup password, together with the key file (its wraps are bound to the data key, not to the file, so they open the copy: D18.2). Exports are already encrypted with their own password |
 | Importer's `raw.sqlite` and `staging.sqlite` (open question 17) | The whole Money file in plain form, for the minutes an import runs; after deletion its bytes stay on an SSD, in a copy-on-write file system, or in a local snapshot (APFS Time Machine, btrfs, ZFS) | Deleting them is **not enough**. On every server import, whatever the book's state or the user's choice for a new book, the importer writes both with a random key made for that run and held only in memory, so the protection is decided before the first write, without depending on a book that may not exist yet. The server calls the importer in-process (`MnyExtractor` → the importer's `Main.run`), so the key is passed through that in-process API as a byte array, never through the process's environment, arguments or a file. The server uses it to read staging, and zeroes it when the run ends, so the bytes left on the disk are unreadable. The importer's command line, run by hand, keeps writing plain files unless given a key. *Recommended; confirm in review* |
 | The importer's private report (`report.txt`, exact differences and names) | When the server runs the import, the report goes into the run folder | The server never reads it. The importer gets an option to write no report, and the server uses it (build issue 7). Until then the report is deleted with the run folder, and its residue on the disk is accepted, as for the spool below |
 | Attachments (section 8, later) | Files outside the database | Not built. When attachments are built, each file is encrypted with the book's data key (AES-256-GCM, a random nonce per file) whenever the book is encrypted. That is recorded here so it is not forgotten |
@@ -1781,8 +1783,9 @@ Run once by the driver build issue, and again before release:
   - a WAL checkpoint.
 - **Compared:** xerial plain, sqlite-jdbc-crypt plain, and sqlite-jdbc-crypt SQLCipher 4. Then also with
   `cache_size = -65536` (64 MiB), since the cipher decrypts on every page-cache miss.
-- **Bar:** encrypted within 1.5 times plain, and no screen action over 200 ms on the CI runner. A miss is reported
-  with the numbers, and decided before release. It is not tuned away silently.
+- **Bar:** encrypted within 1.5 times plain, or within 10 ms of it (issue #280: below that the ratio is timer
+  noise), and no screen action over 200 ms on the CI runner. A miss is reported with the numbers, and decided
+  before release. It is not tuned away silently.
 - **Index coverage** (issue #280): every view's joins and filters use an index, and no plan builds an automatic
   index; `ViewIndexCoverageTest` checks each view's query plan, and a new view must add its probe there. The views
   that read every row by design (the check views, balances over all accounts) scan only their driving table. The one
