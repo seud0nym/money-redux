@@ -40,13 +40,13 @@ class ViewIndexCoverageTest extends SchemaV1Support {
     probe("v_account_balance", "select * from v_account_balance", "a");
     probe("v_register", "select * from v_register", "t");
     probe("v_split_effective", "select * from v_split_effective", "s");
-    probe("v_split_classification", "select * from v_split_classification");
+    probe("v_split_classification", "select * from v_split_classification", "sc", "tc");
     probe("v_chk_split_totals", "select * from v_chk_split_totals", "t");
     probe("v_chk_transfers", "select * from v_chk_transfers", "s");
     probe("v_chk_statement_links", "select * from v_chk_statement_links", "t", "st");
     probe("v_chk_categories", "select * from v_chk_categories", "c");
-    probe("v_chk_investment_txns", "select * from v_chk_investment_txns", "t");
-    probe("v_chk_investment_cash", "select * from v_chk_investment_cash");
+    probe("v_chk_investment_txns", "select * from v_chk_investment_txns", "t", "i");
+    probe("v_chk_investment_cash", "select * from v_chk_investment_cash", "s");
     probe("v_chk_investment_transfers", "select * from v_chk_investment_transfers", "i");
     probe("v_chk_lots", "select * from v_chk_lots", "l");
     probe("v_chk_schedule_totals", "select * from v_chk_schedule_totals", "sc");
