@@ -20,6 +20,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.logging.Logger;
 import javax.sql.DataSource;
 
@@ -42,6 +44,12 @@ import javax.sql.DataSource;
  * returned. {@code unwrap} gives only the lease's own objects. An earlier user therefore cannot
  * reach, close or use a connection lent to the next.
  *
+ * <p>A connection is pooled again only when it is known to be clean: no transaction open, even one
+ * begun in SQL, and every setting in {@link #SETTINGS} as it was when the connection was opened.
+ * Otherwise it is really closed, which rolls back what was left. A call still running on something
+ * reached through a handle keeps the connection from going back until it finishes; {@code cancel}
+ * can still stop it.
+ *
  * <p>{@link #close()} really closes the idle connections and stops pooling: a connection returned
  * after it is really closed too. An open connection holds what the driver derived from the data
  * key, so a book that forgets its key closes its pool (D18.4).
@@ -50,7 +58,27 @@ final class PooledDataSource implements DataSource {
 
   private final DataSource source;
   private final int maxIdle;
-  private final Deque<Connection> idle = new ArrayDeque<>();
+
+  /**
+   * The settings a connection must still have to be pooled again: those the factory sets, and those
+   * a caller could change in SQL to the next user's harm.
+   */
+  static final List<String> SETTINGS =
+      List.of(
+          "foreign_keys",
+          "defer_foreign_keys",
+          "query_only",
+          "recursive_triggers",
+          "synchronous",
+          "temp_store",
+          "cache_size",
+          "busy_timeout",
+          "journal_mode");
+
+  /** An idle connection and its settings as it was opened. */
+  private record Idle(Connection real, List<String> settings) {}
+
+  private final Deque<Idle> idle = new ArrayDeque<>();
   private boolean closed;
 
   PooledDataSource(DataSource source, int maxIdle) {
@@ -73,14 +101,26 @@ final class PooledDataSource implements DataSource {
 
   @Override
   public Connection getConnection() throws SQLException {
-    Connection real;
+    Idle reused;
     synchronized (this) {
-      real = closed ? null : idle.pollFirst();
+      reused = closed ? null : idle.pollFirst();
     }
-    if (real == null) {
-      real = source.getConnection();
+    if (reused != null) {
+      return new Lease(reused.real(), reused.settings()).handle;
     }
-    return new Lease(real).handle;
+    Connection real = source.getConnection();
+    List<String> settings;
+    try {
+      settings = settingsOf(real);
+    } catch (SQLException | RuntimeException e) {
+      try {
+        real.close();
+      } catch (SQLException suppressed) {
+        e.addSuppressed(suppressed);
+      }
+      throw e;
+    }
+    return new Lease(real, settings).handle;
   }
 
   /** Really closes the idle connections, and every connection returned from now on. */
@@ -88,17 +128,20 @@ final class PooledDataSource implements DataSource {
     List<Connection> toClose;
     synchronized (this) {
       closed = true;
-      toClose = new ArrayList<>(idle);
+      toClose = new ArrayList<>();
+      for (Idle i : idle) {
+        toClose.add(i.real());
+      }
       idle.clear();
     }
     closeAll(toClose);
   }
 
-  private void giveBack(Connection real) throws SQLException {
+  private void giveBack(Connection real, List<String> settings) throws SQLException {
     if (!real.isClosed()) {
       synchronized (this) {
         if (!closed && idle.size() < maxIdle) {
-          idle.addFirst(real);
+          idle.addFirst(new Idle(real, settings));
           return;
         }
       }
@@ -106,10 +149,46 @@ final class PooledDataSource implements DataSource {
     }
   }
 
-  /** Whether a statement is closed; one that cannot say is kept, to be closed on return. */
-  private static boolean isClosedQuietly(Statement st) {
+  /** The values of {@link #SETTINGS} on a connection, in that order. */
+  private static List<String> settingsOf(Connection c) throws SQLException {
+    List<String> values = new ArrayList<>(SETTINGS.size());
+    try (Statement st = c.createStatement()) {
+      for (String name : SETTINGS) {
+        try (ResultSet rs = st.executeQuery("pragma " + name)) {
+          values.add(rs.next() ? rs.getString(1) : null);
+        }
+      }
+    }
+    return values;
+  }
+
+  /**
+   * Whether a connection is as it was opened: no transaction open, even one begun in SQL, which
+   * {@code getAutoCommit()} does not see, and its settings unchanged. One that cannot be checked is
+   * not clean.
+   */
+  private static boolean isClean(Connection real, List<String> settings) {
+    try (Statement st = real.createStatement()) {
+      // BEGIN fails inside a transaction; outside one, BEGIN and COMMIT change nothing.
+      st.execute("begin");
+      st.execute("commit");
+    } catch (SQLException | RuntimeException e) {
+      return false;
+    }
     try {
-      return st.isClosed();
+      return settingsOf(real).equals(settings);
+    } catch (SQLException | RuntimeException e) {
+      return false;
+    }
+  }
+
+  /** Whether a statement or result set is closed; one that cannot say is kept, to be closed. */
+  private static boolean isClosedQuietly(AutoCloseable c) {
+    try {
+      if (c instanceof Statement st) {
+        return st.isClosed();
+      }
+      return c instanceof ResultSet rs && rs.isClosed();
     } catch (SQLException e) {
       return false;
     }
@@ -140,13 +219,29 @@ final class PooledDataSource implements DataSource {
   private final class Lease {
 
     private final Connection real;
+    private final List<String> settings;
     private final Connection handle;
-    private final List<Statement> statements = new ArrayList<>();
+
+    /** Statements, and result sets from metadata: closed when the lease is returned. */
+    private final List<AutoCloseable> open = new ArrayList<>();
+
+    /** Calls through the lease's objects hold it shared; returning the lease holds it alone. */
+    private final ReentrantReadWriteLock gate = new ReentrantReadWriteLock();
+
     private volatile boolean returned;
 
-    Lease(Connection real) {
+    Lease(Connection real, List<String> settings) {
       this.real = real;
+      this.settings = settings;
       this.handle = (Connection) guard(Connection.class, real, null);
+    }
+
+    private void track(AutoCloseable c) {
+      synchronized (open) {
+        // Those already closed are dropped, so a long lease (a migration) keeps few.
+        open.removeIf(PooledDataSource::isClosedQuietly);
+        open.add(c);
+      }
     }
 
     /** A proxy of {@code target} as {@code type}, refused once the lease is returned. */
@@ -169,7 +264,12 @@ final class PooledDataSource implements DataSource {
         return handle;
       }
       if (type == ResultSet.class) {
-        return guard(type, result, self instanceof Statement st ? st : null);
+        if (self instanceof Statement st) {
+          return guard(type, result, st);
+        }
+        // From metadata: no statement of the caller's closes it, so the lease does.
+        track((AutoCloseable) result);
+        return guard(type, result, null);
       }
       if (type == Statement.class
           || type == PreparedStatement.class
@@ -231,6 +331,36 @@ final class PooledDataSource implements DataSource {
             return onHandle(proxy, method, args);
           }
         }
+        if (name.equals("cancel")) {
+          return cancel(method, args);
+        }
+        Lock shared = gate.readLock();
+        shared.lock();
+        try {
+          return onChild(proxy, method, args);
+        } finally {
+          shared.unlock();
+        }
+      }
+
+      /**
+       * Cancels from another thread while a call runs, which holds the gate shared too. A lease
+       * being returned holds the gate alone, and then there is nothing of its own to cancel.
+       */
+      private Object cancel(Method method, Object[] args) throws Throwable {
+        Lock shared = gate.readLock();
+        if (!shared.tryLock()) {
+          return null;
+        }
+        try {
+          return returned ? null : call(method, args);
+        } finally {
+          shared.unlock();
+        }
+      }
+
+      private Object onChild(Object proxy, Method method, Object[] args) throws Throwable {
+        String name = method.getName();
         if (name.equals("isClosed")) {
           return returned || (Boolean) call(method, args);
         }
@@ -254,8 +384,15 @@ final class PooledDataSource implements DataSource {
         switch (method.getName()) {
           case "close" -> {
             if (!returned) {
-              returned = true;
-              release();
+              // Waits for calls still running through the lease's objects.
+              Lock alone = gate.writeLock();
+              alone.lock();
+              try {
+                returned = true;
+                release();
+              } finally {
+                alone.unlock();
+              }
             }
             return null;
           }
@@ -274,9 +411,7 @@ final class PooledDataSource implements DataSource {
         }
         Object result = call(method, args);
         if (result instanceof Statement st) {
-          // Statements already closed are dropped, so a long lease (a migration) keeps few.
-          statements.removeIf(PooledDataSource::isClosedQuietly);
-          statements.add(st);
+          track(st);
         }
         return wrap(method, result, proxy);
       }
@@ -291,15 +426,24 @@ final class PooledDataSource implements DataSource {
     }
 
     /**
-     * Leaves the connection as a new one would be: no open statement, no transaction, auto-commit
-     * on. If that fails, the connection is really closed, never pooled, and the failure is thrown.
+     * Leaves the connection as a new one would be: no open statement or metadata cursor, no
+     * transaction, auto-commit on, settings as opened. If closing what is open or rolling back
+     * fails, the connection is really closed, never pooled, and the failure is thrown. One that is
+     * still not clean after that (see {@link #isClean}) is really closed too, which rolls back a
+     * transaction begun in SQL, as closing an unpooled connection did.
      */
     private void release() throws SQLException {
       try {
-        for (Statement st : statements) {
-          st.close();
+        synchronized (open) {
+          for (AutoCloseable c : open) {
+            if (c instanceof Statement st) {
+              st.close();
+            } else if (c instanceof ResultSet rs) {
+              rs.close();
+            }
+          }
+          open.clear();
         }
-        statements.clear();
         if (!real.getAutoCommit()) {
           real.rollback();
           real.setAutoCommit(true);
@@ -312,7 +456,11 @@ final class PooledDataSource implements DataSource {
         }
         throw e;
       }
-      giveBack(real);
+      if (!isClean(real, settings)) {
+        real.close();
+        return;
+      }
+      giveBack(real, settings);
     }
   }
 

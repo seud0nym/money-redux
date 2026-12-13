@@ -213,6 +213,81 @@ class PooledDataSourceTest {
   }
 
   @Test
+  void metadataCursorsLeftOpenAreClosedOnReturnSoACheckpointCanFinish() throws Exception {
+    Counting source = counting();
+    PooledDataSource pool = new PooledDataSource(source, 4);
+    try (Connection c = pool.getConnection();
+        Statement st = c.createStatement()) {
+      st.execute("insert into t values ('CANARY_POOL_META')");
+    }
+    Connection leaky = pool.getConnection();
+    ResultSet tables = leaky.getMetaData().getTables(null, null, "%", null);
+    assertTrue(tables.next());
+    Connection other = pool.getConnection();
+    leaky.close();
+    assertTrue(tables.isClosed());
+    try (Statement cp = other.createStatement();
+        ResultSet r = cp.executeQuery("pragma wal_checkpoint(TRUNCATE)")) {
+      assertTrue(r.next());
+      assertEquals(0, r.getInt(1));
+    }
+    other.close();
+  }
+
+  @Test
+  void aTransactionBegunInSqlIsRolledBackAndTheConnectionNotPooled() throws Exception {
+    Counting source = counting();
+    PooledDataSource pool = new PooledDataSource(source, 4);
+    try (Connection c = pool.getConnection();
+        Statement st = c.createStatement()) {
+      // getAutoCommit() stays true: only the database knows a transaction is open.
+      st.execute("begin immediate");
+      st.execute("insert into t values ('CANARY_POOL_BEGIN')");
+      assertTrue(c.getAutoCommit());
+    }
+    assertTrue(source.opened.get(0).isClosed(), "the connection holding the lock is closed");
+    assertEquals(0, pool.idleCount());
+    // The write lock is gone and the insert rolled back: another writer gets in at once.
+    try (Connection c = source.sqlite.getConnection();
+        Statement st = c.createStatement()) {
+      st.execute("insert into t values ('CANARY_POOL_AFTER')");
+      assertEquals(1, rows(c));
+    }
+  }
+
+  @Test
+  void aConnectionWhoseSettingsWereChangedIsNotPooled() throws Exception {
+    Counting source = counting();
+    PooledDataSource pool = new PooledDataSource(source, 4);
+    try (Connection c = pool.getConnection();
+        Statement st = c.createStatement()) {
+      st.execute("pragma query_only = 1");
+    }
+    assertEquals(0, pool.idleCount());
+    try (Connection c = pool.getConnection();
+        Statement st = c.createStatement()) {
+      assertEquals(2, source.opened.size(), "a new connection, with the settings it opens with");
+      st.execute("insert into t values ('CANARY_POOL_WRITABLE')");
+    }
+    assertEquals(1, pool.idleCount(), "a clean connection is pooled again");
+  }
+
+  @Test
+  void cancelAfterTheLeaseIsReturnedDoesNothingToTheNextUser() throws Exception {
+    Counting source = counting();
+    PooledDataSource pool = new PooledDataSource(source, 4);
+    Connection first = pool.getConnection();
+    Statement kept = first.createStatement();
+    first.close();
+    try (Connection next = pool.getConnection();
+        Statement st = next.createStatement()) {
+      kept.cancel();
+      st.execute("insert into t values ('CANARY_POOL_CANCEL')");
+      assertEquals(1, rows(next));
+    }
+  }
+
+  @Test
   void aHandleCannotBeUsedAfterItsClose() throws Exception {
     PooledDataSource pool = new PooledDataSource(counting(), 4);
     Connection c = pool.getConnection();

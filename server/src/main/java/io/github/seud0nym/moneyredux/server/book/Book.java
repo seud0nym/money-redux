@@ -420,7 +420,8 @@ public final class Book implements AutoCloseable {
       done = true;
     } finally {
       if (made && !done) {
-        remove(target, log);
+        // The target only: copyTo never makes sidecars, and any there are not its own.
+        deleteLogged(target, log);
       }
     }
   }
@@ -451,7 +452,7 @@ public final class Book implements AutoCloseable {
         throw new IOException();
       }
     } catch (IOException | RuntimeException e) {
-      remove(target, log);
+      deleteLogged(target, log);
       throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
     }
   }
