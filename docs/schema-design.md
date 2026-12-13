@@ -1785,7 +1785,23 @@ Run once by the driver build issue, and again before release:
   that read every row by design (the check views, balances over all accounts) scan only their driving table. The one
   gap was `v_account_balance`: it found each account's rows by `txn_register` but read every row from the table, a
   page decryption each on an encrypted book. V8 adds `is_void`, `cleared_state` and `amount_cents` to the end of
-  `txn_register`, so balances are read from the index alone. `server/perf/run.sh` measures the effect.
+  `txn_register`, so balances are read from the index alone. `server/perf/run.sh` measured the effect (medians of
+  10 fresh-JVM runs, sqlite-jdbc-crypt, default page cache, the same 4-core container for both; ms):
+
+  | | before V8: plain | cipher | ratio | after V8: plain | cipher | ratio |
+  |---|---|---|---|---|---|---|
+  | sidebar balances | 514 | 1,890 | 3.7 | 367 | 395 | 1.1 |
+  | register first page | 165 | 281 | 1.7 | 162 | 195 | 1.2 |
+  | register page from a date | 45 | 94 | 2.1 | 38 | 51 | 1.3 |
+  | register page by cursor | 37 | 89 | 2.4 | 32 | 54 | 1.7 |
+  | forecast 1 year | 106 | 199 | 1.9 | 93 | 104 | 1.1 |
+  | forecast 5 years | 70 | 158 | 2.3 | 59 | 69 | 1.2 |
+  | WAL checkpoint | 5 | 8 | 1.6 | 5 | 8 | 1.6 |
+  | full backup (`VACUUM INTO`) | 371 | 1,247 | 3.4 | 383 | 1,283 | 3.4 |
+
+  Still over the bar after V8: the page by cursor (1.7, 22 ms more), the checkpoint (3 ms more) and the full
+  backup (3.4; not a screen action, it rewrites and encrypts every page), and the sidebar balances over 200 ms on
+  a plain book too. Whether to accept these is the user's decision (issue #280).
 
 #### D18.12 Build issues
 
