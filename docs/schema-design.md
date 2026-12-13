@@ -665,8 +665,8 @@ moves it itself with `SET revision = revision + 1`, which stamps nothing: `updat
 own data changed, which is what a re-import compares to find edits made in the app.
 
 Indexes: `(account_id, posted_on, id, is_void, cleared_state, amount_cents)` (register, balances; the last three
-columns make it covering for `v_account_balance` and the register's balance and counts, V8, issue #280), `(payee_id)`, `(statement_id)`, `(schedule_id,
-schedule_occurrence_on)`, unique `(account_id, external_id) WHERE external_id IS NOT NULL`, unique `(account_id)
+columns make it covering for `v_account_balance` and the register's balance and counts, V8, issue #280),
+`(payee_id)`, `(statement_id)`, `(schedule_id, schedule_occurrence_on)`, unique `(account_id, external_id) WHERE external_id IS NOT NULL`, unique `(account_id)
 WHERE kind = 'opening'`.
 
 Rules (checked by the data layer and by `v_chk_*` views):
