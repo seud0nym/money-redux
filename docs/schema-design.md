@@ -1543,7 +1543,10 @@ How it is used:
   a signal. It is then zeroed. The password, a typed recovery key and a typed machine key arrive as JSON strings,
   and so cannot be zeroed. None is kept past the request. The server copies each into a byte array that it does
   zero. With *Use the same password* at import (D18.10), the Money password serves both purposes within the import
-  request and its run, and neither is kept after that. Java cannot pin memory, so the
+  request and its run, and neither is kept after that. The book's pooled connections (up to four idle, D18.11)
+  also hold what the driver derived from the key, and their page caches hold decrypted pages, up to 64 MiB each,
+  in native memory. Closing the book closes the pool with the key, so both last exactly as long as the key does.
+  Java cannot pin memory, so the
   key may reach swap or a hibernation file; the docs recommend full-disk encryption for that, and say so.
 - **No automatic lock on idle in v0.2.** The server already stops when the windows close. *Lock now* (in the user
   menu) closes the book, drops the key and shows the unlock screen in every window. An idle timer can be a later
@@ -1801,7 +1804,14 @@ Run once by the driver build issue, and again before release:
 
   Still over the bar after V8: the page by cursor (1.7, 22 ms more), the checkpoint (3 ms more) and the full
   backup (3.4; not a screen action, it rewrites and encrypts every page), and the sidebar balances over 200 ms on
-  a plain book too. Whether to accept these is the user's decision (issue #280).
+  a plain book too.
+- **Connection pool and page cache** (decided by the user, issue #280): every statement used to open its own
+  connection, so each started with an empty page cache and an encrypted book decrypted again the pages the last
+  statement read. A larger cache alone helped only within one statement. The book now keeps its connections open in
+  a pool (`PooledDataSource`: up to four idle, the warmest handed out first, never a wait), each with
+  `cache_size = -65536` (64 MiB, filled only as pages are read). A returned connection has its statements closed and
+  any transaction rolled back. Closing the book, or a failed open, closes the pool with the key (D18.4). Memory: up
+  to 64 MiB of page cache per pooled connection, and a book smaller than that is cached at most once per connection.
 
 #### D18.12 Build issues
 
