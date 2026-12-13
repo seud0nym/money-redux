@@ -158,13 +158,16 @@ public final class Book implements AutoCloseable {
     }
     try {
       Book building = connect(temp, true, dataKey, ConnectionFactory.BOOK_CACHE_KIB, log);
+      boolean built = false;
       try {
         building.migrate(migrations);
         // Everything into the main file, so the file alone is the whole book once linked.
         building.checkpoint();
-      } catch (BookException e) {
-        releaseAfter(building.dataSource, e);
-        throw e;
+        built = true;
+      } finally {
+        if (!built) {
+          releaseAfter(building.dataSource, log);
+        }
       }
       // Every connection closed before the file is published (see publish).
       release(building.dataSource, log);
@@ -299,12 +302,15 @@ public final class Book implements AutoCloseable {
       throw fail(log, new BookException(BookException.Reason.NOT_A_BOOK, null));
     }
     Book book = connect(file, false, dataKey, cacheSizeKib, log);
+    boolean migrated = false;
     try {
       book.migrate(MIGRATIONS);
-    } catch (BookException e) {
-      // Never returned, so never closed: drop its connections and key here.
-      releaseAfter(book.dataSource, e);
-      throw e;
+      migrated = true;
+    } finally {
+      if (!migrated) {
+        // Never returned, so never closed: drop its connections and key here.
+        releaseAfter(book.dataSource, log);
+      }
     }
     log.event(Code.BOOK_OPENED).emit();
     return book;
@@ -375,14 +381,15 @@ public final class Book implements AutoCloseable {
     // A plain book is closed only once the checkpoint has succeeded, so a close that threw can be
     // retried, its pool still open. An encrypted book's key is never kept past a close, even a
     // failed one, nor are the pooled connections that hold what the driver derived from it.
+    boolean checkpointed = false;
     try {
       checkpoint();
-    } catch (BookException e) {
-      if (ConnectionFactory.forget(dataSource)) {
+      checkpointed = true;
+    } finally {
+      if (!checkpointed && ConnectionFactory.forget(dataSource)) {
         closed.set(true);
-        releaseAfter(dataSource, e);
+        releaseAfter(dataSource, log);
       }
-      throw e;
     }
     closed.set(true);
     // An encrypted book's data key is held only until the book closes (D18.4).
@@ -407,14 +414,14 @@ public final class Book implements AutoCloseable {
   }
 
   /**
-   * As {@link #release}, while {@code pending} is already being thrown: a connection that fails to
-   * close is added to it as suppressed, so neither failure hides the other.
+   * As {@link #release}, while another failure is already being thrown: a connection that fails to
+   * close is logged as its own {@code CLOSE_FAILED}, not thrown, so it does not hide the first.
    */
-  private static void releaseAfter(DataSource dataSource, Exception pending) {
+  private static void releaseAfter(DataSource dataSource, Log log) {
     try {
       ConnectionFactory.closePool(dataSource);
     } catch (SQLException e) {
-      pending.addSuppressed(e);
+      fail(log, new BookException(BookException.Reason.CLOSE_FAILED, e));
     } finally {
       ConnectionFactory.forget(dataSource);
     }
@@ -430,13 +437,17 @@ public final class Book implements AutoCloseable {
     }
     Book book = new Book(dataSource, log);
     // Opening one connection now makes an unusable file fail here, as OPEN_FAILED, not later.
+    boolean usable = false;
     try (Connection c = book.dataSource.getConnection();
         Statement st = c.createStatement()) {
       st.execute("select 1 from sqlite_master limit 1");
+      usable = true;
     } catch (SQLException e) {
-      BookException failed = new BookException(BookException.Reason.OPEN_FAILED, e);
-      releaseAfter(dataSource, failed);
-      throw fail(log, failed);
+      throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
+    } finally {
+      if (!usable) {
+        releaseAfter(dataSource, log);
+      }
     }
     return book;
   }

@@ -27,7 +27,9 @@ import javax.sql.DataSource;
  * statement left open on it is closed and an open transaction is rolled back, then it goes back to
  * the idle list if that holds fewer than {@link #maxIdle}; otherwise it is really closed. The most
  * recently returned connection is handed out first, so the warmest cache is used. A returned
- * connection is refused by its handle: a caller cannot use it after its close.
+ * connection is refused by its handle: a caller cannot use it after its close. Only the handle is
+ * leased: a statement's or metadata's {@code getConnection()} returns the real connection, which a
+ * caller must not close (neither jOOQ nor Flyway does).
  *
  * <p>{@link #close()} really closes the idle connections and stops pooling: a connection returned
  * after it is really closed too. An open connection holds what the driver derived from the data
@@ -92,6 +94,15 @@ final class PooledDataSource implements DataSource {
         }
       }
       real.close();
+    }
+  }
+
+  /** Whether a statement is closed; one that cannot say is kept, to be closed on return. */
+  private static boolean isClosedQuietly(Statement st) {
+    try {
+      return st.isClosed();
+    } catch (SQLException e) {
+      return false;
     }
   }
 
@@ -163,6 +174,8 @@ final class PooledDataSource implements DataSource {
         throw e.getCause();
       }
       if (result instanceof Statement st) {
+        // Statements already closed are dropped, so a long lease (a migration) keeps few.
+        statements.removeIf(PooledDataSource::isClosedQuietly);
         statements.add(st);
       }
       return result;

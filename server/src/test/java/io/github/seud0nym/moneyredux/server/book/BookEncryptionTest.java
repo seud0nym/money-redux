@@ -180,6 +180,29 @@ class BookEncryptionTest {
   }
 
   @Test
+  void closingAnEncryptedBookClosesItsPooledConnections() throws Exception {
+    assumeTrue(CIPHER, "needs sqlite-jdbc-crypt");
+    Book book = Book.create(file, KEY, log);
+    // Two connections used at once leave two idle in the pool once returned.
+    try (Connection a = book.connection();
+        Connection b = book.connection()) {
+      assertEquals(0, queryInt(a, "select count(*) from account"));
+      assertEquals(0, queryInt(b, "select count(*) from account"));
+    }
+    Connection held = book.connection();
+    assertEquals(0, queryInt(held, "select count(*) from account"));
+
+    book.close();
+    assertThrows(SQLException.class, book::connection, "the key is gone");
+    Path wal = file.resolveSibling(file.getFileName() + "-wal");
+    assertTrue(Files.exists(wal), "the connection still in use keeps the WAL open");
+    held.close();
+    // SQLite removes the WAL when the last connection to the file closes: none is left open.
+    assertFalse(Files.exists(wal));
+    assertFalse(Files.exists(file.resolveSibling(file.getFileName() + "-shm")));
+  }
+
+  @Test
   void onADriverWithoutTheCipherAnEncryptedBookRefusesToBeMade() {
     assumeFalse(CIPHER, "only on a driver without the cipher (xerial's)");
     BookException e = assertThrows(BookException.class, () -> Book.create(file, KEY, log));
