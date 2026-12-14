@@ -527,6 +527,53 @@ class KeyFileTest {
   }
 
   @Test
+  void aWrapAskingMoreMemoryThanTheHeapAllowsIsInvalidBeforeAnyDerivation() {
+    KeyFile f = KeyFile.create(dataKey, PASSWORD, new PasswordKey.Params(1_048_576, 1, 1));
+    // A 1 GiB cost on a 1 GiB heap: refused before Argon2id allocates anything. Were it
+    // derived, this test would need 1 GiB.
+    long heap = 1024L * 1024 * 1024;
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_INVALID,
+        reasonOf(() -> f.unwrap(KeyFile.PASSWORD, PASSWORD, heap)));
+    KeyFile cheap = KeyFile.create(dataKey, PASSWORD, CHEAP);
+    assertArrayEquals(dataKey, cheap.unwrap(KeyFile.PASSWORD, PASSWORD, heap));
+  }
+
+  @Test
+  void somethingAtTheKeyFilesPathThatIsNotAFileIsInvalidNotMissing() throws IOException {
+    Files.createDirectory(KeyFile.pathFor(book));
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_INVALID, reasonOf(() -> KeyFile.read(book, log)));
+  }
+
+  @Test
+  void deleteLeftoverLeavesAFolderOrALinkAtTheTempNameAlone() throws IOException {
+    Path temp = KeyFile.tempPathFor(book);
+    Files.createDirectory(temp);
+    KeyFile.deleteLeftover(book, log);
+    assertTrue(Files.isDirectory(temp));
+    Files.delete(temp);
+
+    Path target = Files.writeString(tmp.resolve("someone_elses.txt"), "kept");
+    try {
+      Files.createSymbolicLink(temp, target);
+    } catch (UnsupportedOperationException | IOException e) {
+      return; // no symbolic links here
+    }
+    KeyFile.deleteLeftover(book, log);
+    assertTrue(Files.isSymbolicLink(temp));
+    assertEquals("kept", Files.readString(target));
+  }
+
+  @Test
+  void deleteLeftoverLeavesAFileTooLargeToBeAKeyFileAlone() throws IOException {
+    Path temp = KeyFile.tempPathFor(book);
+    Files.write(temp, new byte[64 * 1024 + 1]);
+    KeyFile.deleteLeftover(book, log);
+    assertTrue(Files.exists(temp));
+  }
+
+  @Test
   void aKeyFileTooLargeToReadIsNeverWrittenAndTheOldOneIsKept() throws IOException {
     writeValid();
     byte[] before = Files.readAllBytes(KeyFile.pathFor(book));

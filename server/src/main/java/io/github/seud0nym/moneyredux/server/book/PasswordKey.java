@@ -26,7 +26,10 @@ public final class PasswordKey {
    * change. The ranges bound what a key file can ask for, so a damaged or hostile one cannot make
    * unlock allocate without limit.
    *
-   * @param memoryKib memory in KiB: at least 8 per lane, at most 2 GiB
+   * <p>{@link #affordable} also bounds the memory by this JVM's heap, checked before a stored wrap
+   * is derived, so a key file cannot make unlock run out of memory.
+   *
+   * @param memoryKib memory in KiB: at least 8 per lane, at most 1 GiB (16 times the default)
    * @param iterations passes over the memory: 1 to 64
    * @param parallelism lanes: 1 to 16
    */
@@ -38,7 +41,11 @@ public final class PasswordKey {
      */
     public static final Params DEFAULT = new Params(65_536, 3, 4);
 
-    static final int MAX_MEMORY_KIB = 2 * 1024 * 1024;
+    static final int MAX_MEMORY_KIB = 1024 * 1024;
+
+    /** The share of the heap one derivation may take: a quarter, leaving room for the rest. */
+    static final int HEAP_SHARE = 4;
+
     static final int MAX_ITERATIONS = 64;
     static final int MAX_PARALLELISM = 16;
 
@@ -51,6 +58,14 @@ public final class PasswordKey {
           || memoryKib > MAX_MEMORY_KIB) {
         throw new IllegalArgumentException("Argon2id parameters out of range");
       }
+    }
+
+    /**
+     * Whether a derivation with these parameters fits a heap of this size: its memory is at most
+     * {@code 1 / HEAP_SHARE} of it. The default needs a heap of 256 MiB.
+     */
+    boolean affordable(long maxHeapBytes) {
+      return memoryKib * 1024L <= maxHeapBytes / HEAP_SHARE;
     }
   }
 

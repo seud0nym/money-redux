@@ -27,7 +27,12 @@ public final class BookKeyException extends RuntimeException implements FailureW
     /** A typed recovery key is malformed: its length, a character or its checksum. */
     RECOVERY_KEY_INVALID,
     /** The key file could not be written; the one before it, if any, is unchanged. */
-    BOOK_KEY_FILE_WRITE_FAILED
+    BOOK_KEY_FILE_WRITE_FAILED,
+    /**
+     * The new key file is in place, but the folder's fsync after the rename failed, so it may not
+     * survive a power cut.
+     */
+    BOOK_KEY_FILE_SYNC_FAILED
   }
 
   private final Reason reason;

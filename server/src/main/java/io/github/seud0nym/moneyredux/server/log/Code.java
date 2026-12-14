@@ -51,7 +51,10 @@ public enum Code implements LogCode {
    */
   BOOK_UNLOCK_FAILED(
       "book.unlock_failed", Level.WARN, EnumSet.of(BOOK_KEY_REASON), EnumSet.of(EXCEPTION)),
-  /** The book's key file could not be written; the one before it, if any, is unchanged. */
+  /**
+   * The book's key file could not be written (the one before it, if any, is unchanged), or it was
+   * written but the folder's fsync failed: the reason says which.
+   */
   BOOK_KEY_FILE_FAILED(
       "book.key_file_failed", Level.ERROR, EnumSet.of(BOOK_KEY_REASON), EnumSet.of(EXCEPTION)),
   /** A key file's temporary copy, left by a write that did not finish, was deleted at start. */

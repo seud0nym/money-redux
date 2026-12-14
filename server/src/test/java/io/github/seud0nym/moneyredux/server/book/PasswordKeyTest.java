@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.text.Normalizer;
 import java.util.Arrays;
@@ -45,8 +46,18 @@ class PasswordKeyTest {
   void parametersAtTheLimitsAreAccepted() {
     new PasswordKey.Params(8, 1, 1);
     new PasswordKey.Params(128, 64, 16);
-    new PasswordKey.Params(2_097_152, 1, 1);
-    new PasswordKey.Params(2_097_152, 64, 16);
+    new PasswordKey.Params(1_048_576, 1, 1);
+    new PasswordKey.Params(1_048_576, 64, 16);
+  }
+
+  @Test
+  void aCostIsAffordableOnlyWithinAQuarterOfTheHeap() {
+    long mib = 1024L * 1024;
+    // The default, 64 MiB, needs a heap of 256 MiB.
+    assertTrue(PasswordKey.Params.DEFAULT.affordable(256 * mib));
+    assertFalse(PasswordKey.Params.DEFAULT.affordable(256 * mib - 1));
+    assertFalse(new PasswordKey.Params(1_048_576, 1, 1).affordable(2048 * mib));
+    assertTrue(new PasswordKey.Params(1_048_576, 1, 1).affordable(4096 * mib));
   }
 
   @Test
@@ -59,12 +70,13 @@ class PasswordKeyTest {
     assertThrows(IllegalArgumentException.class, () -> new PasswordKey.Params(1024, 0, 1));
     assertThrows(IllegalArgumentException.class, () -> new PasswordKey.Params(1024, 65, 1));
     assertThrows(IllegalArgumentException.class, () -> new PasswordKey.Params(1024, -1, 1));
-    // memory at least 8 KiB per lane, at most 2 GiB
+    // memory at least 8 KiB per lane, at most 1 GiB
     assertThrows(IllegalArgumentException.class, () -> new PasswordKey.Params(7, 1, 1));
     assertThrows(IllegalArgumentException.class, () -> new PasswordKey.Params(31, 1, 4));
     assertThrows(IllegalArgumentException.class, () -> new PasswordKey.Params(0, 1, 1));
     assertThrows(IllegalArgumentException.class, () -> new PasswordKey.Params(-65_536, 1, 1));
-    assertThrows(IllegalArgumentException.class, () -> new PasswordKey.Params(2_097_153, 1, 1));
+    assertThrows(IllegalArgumentException.class, () -> new PasswordKey.Params(1_048_577, 1, 1));
+    assertThrows(IllegalArgumentException.class, () -> new PasswordKey.Params(2_097_152, 1, 1));
   }
 
   @Test

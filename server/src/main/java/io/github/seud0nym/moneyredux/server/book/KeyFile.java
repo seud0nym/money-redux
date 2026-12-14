@@ -220,9 +220,14 @@ public final class KeyFile {
    * or the machine key. The secret is not changed; the caller zeroes it and the key returned.
    *
    * @throws BookKeyException {@code UNLOCK_FAILED} if the holder has no wrap or the secret does not
-   *     pass the wrap's check
+   *     pass the wrap's check; {@code BOOK_KEY_FILE_INVALID} if the wrap asks for more Argon2id
+   *     memory than this JVM's heap allows ({@link PasswordKey.Params#affordable})
    */
   public byte[] unwrap(String holder, byte[] secret) {
+    return unwrap(holder, secret, Runtime.getRuntime().maxMemory());
+  }
+
+  byte[] unwrap(String holder, byte[] secret, long maxHeapBytes) {
     Wrap wrap =
         wraps.stream()
             .filter(w -> w.holder().equals(holder))
@@ -233,6 +238,10 @@ public final class KeyFile {
         throw new BookKeyException(BookKeyException.Reason.UNLOCK_FAILED);
       }
       return open(secret, wrap);
+    }
+    // Before any memory is allocated: a key file must not make unlock run out of heap.
+    if (!wrap.params().affordable(maxHeapBytes)) {
+      throw invalid();
     }
     byte[] key = PasswordKey.derive(secret, wrap.salt(), wrap.params());
     try {
@@ -252,8 +261,12 @@ public final class KeyFile {
    */
   public static KeyFile read(Path bookFile, Log log) {
     Path file = pathFor(bookFile);
-    if (!Files.isRegularFile(file)) {
+    if (!Files.exists(file)) {
       throw fail(log, new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_NOT_FOUND));
+    }
+    if (!Files.isRegularFile(file)) {
+      // Something is there (a folder, say), but not a key file.
+      throw fail(log, invalid());
     }
     byte[] bytes;
     try {
@@ -278,9 +291,9 @@ public final class KeyFile {
    * link already there fails the write), fsynced, then renamed over the old one in one step, so the
    * key file is never half-written. The folder is fsynced too where the platform allows.
    *
-   * @throws BookKeyException {@code BOOK_KEY_FILE_WRITE_FAILED}: the old key file is unchanged,
-   *     unless only the folder's fsync after the rename failed, when the new one is in place but
-   *     may not yet survive a power cut
+   * @throws BookKeyException {@code BOOK_KEY_FILE_WRITE_FAILED}: the old key file is unchanged; or
+   *     {@code BOOK_KEY_FILE_SYNC_FAILED}: the new one is in place, but the folder's fsync after
+   *     the rename failed, so it may not survive a power cut
    */
   public void write(Path bookFile, Log log) {
     Path temp = tempPathFor(bookFile);
@@ -309,8 +322,18 @@ public final class KeyFile {
           StandardCopyOption.ATOMIC_MOVE,
           StandardCopyOption.REPLACE_EXISTING);
       made = false;
-      syncFolder(bookFile);
+      try {
+        syncFolder(bookFile);
+      } catch (IOException | RuntimeException e) {
+        throw fail(
+            log,
+            Code.BOOK_KEY_FILE_FAILED,
+            new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_SYNC_FAILED, e));
+      }
     } catch (IOException | RuntimeException e) {
+      if (e instanceof BookKeyException k) {
+        throw k;
+      }
       if (made) {
         try {
           Files.deleteIfExists(temp);
@@ -329,12 +352,23 @@ public final class KeyFile {
 
   /**
    * Deletes a key file's temporary copy that a write left when it did not finish; called at start,
-   * before the book is opened. A failure is logged, not thrown: the old key file is still whole,
+   * before the book is opened. Only what {@link #write} could have left is deleted: a regular file,
+   * not a link, no larger than a key file may be. Anything else at that name is left alone and
+   * logged as a failed cleanup. A failure is logged, not thrown: the old key file is still whole,
    * and the next write fails loudly while the leftover is there.
    */
   public static void deleteLeftover(Path bookFile, Log log) {
+    Path temp = tempPathFor(bookFile);
     try {
-      if (Files.deleteIfExists(tempPathFor(bookFile))) {
+      if (!Files.exists(temp, LinkOption.NOFOLLOW_LINKS)) {
+        return;
+      }
+      if (!Files.isRegularFile(temp, LinkOption.NOFOLLOW_LINKS)
+          || Files.size(temp) > MAX_FILE_BYTES) {
+        log.event(Code.BOOK_CLEANUP_FAILED).emit();
+        return;
+      }
+      if (Files.deleteIfExists(temp)) {
         log.event(Code.BOOK_KEY_FILE_LEFTOVER_DELETED).emit();
       }
     } catch (IOException | RuntimeException e) {
@@ -342,20 +376,18 @@ public final class KeyFile {
     }
   }
 
-  /** Makes the rename durable; a platform that cannot open a folder (Windows) is skipped. */
+  /**
+   * Makes the rename durable by fsyncing the folder that holds the new entry (through a link to it,
+   * if the folder is one). Only where folders can be opened, which is POSIX: elsewhere (Windows) it
+   * is skipped, and on POSIX a failure is thrown.
+   */
   private static void syncFolder(Path bookFile) throws IOException {
     Path folder = bookFile.toAbsolutePath().getParent();
-    if (folder == null) {
+    if (folder == null || !folder.getFileSystem().supportedFileAttributeViews().contains("posix")) {
       return;
     }
     try (FileChannel dir = FileChannel.open(folder, StandardOpenOption.READ)) {
       dir.force(true);
-    } catch (IOException e) {
-      if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)
-          || !folder.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-        return;
-      }
-      throw e;
     }
   }
 

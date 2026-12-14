@@ -1485,12 +1485,18 @@ How it is used:
     data key and GCM's 16-byte tag). The `machine` wrap has `kdf` `none`: the machine key is 32 random bytes and is
     the AES key itself, so it has no salt or parameters. The associated data is the format version (4 bytes, big
     endian) ‖ the holder (UTF-8) ‖ `file_key_id`. Reading is strict: an unknown or missing field, a duplicate
-    holder, a wrong length or parameters out of range (memory up to 2 GiB, 1 to 64 passes, 1 to 16 lanes, so a
-    damaged file cannot make unlock allocate without limit) make it `BOOK_KEY_FILE_INVALID`. No key file is
-    `BOOK_KEY_FILE_NOT_FOUND`.
+    holder, a wrong length or parameters out of range (memory up to 1 GiB, 1 to 64 passes, 1 to 16 lanes) make
+    it `BOOK_KEY_FILE_INVALID`. So does a wrap whose memory is over a quarter of the JVM's heap, checked before
+    Argon2id allocates anything, so a damaged file cannot make unlock run out of memory (the default, 64 MiB,
+    needs a heap of 256 MiB). No key file is `BOOK_KEY_FILE_NOT_FOUND`; something else at its name, such as a
+    folder, is `BOOK_KEY_FILE_INVALID`. A file over 64 KiB is never read and never written.
   - **Writing:** `<book>.keys.tmp` is created new and owner-only (a file or link already there fails the write),
-    written, fsynced, renamed over `<book>.keys` and the folder fsynced. A leftover `.keys.tmp` is deleted at
-    start (`BookStarter`), and logged as `book.key_file_leftover_deleted`.
+    written, fsynced, renamed over `<book>.keys` and the folder fsynced (on POSIX; Windows cannot open a
+    folder). A failure before the rename is `BOOK_KEY_FILE_WRITE_FAILED`, with the old key file unchanged; a
+    failed folder fsync after it is `BOOK_KEY_FILE_SYNC_FAILED`, with the new one in place. A leftover
+    `.keys.tmp` is deleted at start (`BookStarter`) and logged as `book.key_file_leftover_deleted`, but only
+    what a write could have left: a regular file, not a link, of at most 64 KiB. Anything else at that name is
+    left alone and logged as `book.cleanup_failed`.
   - **Errors:** a wrong password or machine key, or no wrap for the holder, is `UNLOCK_FAILED`. A key the book
     refuses at open (SQLite 26 `SQLITE_NOTADB`, or 11 `SQLITE_CORRUPT`) is `BOOK_KEY_FILE_INVALID` when it came
     from the key file and `UNLOCK_FAILED` when it was a typed recovery key. Each is logged as
