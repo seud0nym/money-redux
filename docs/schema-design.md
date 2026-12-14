@@ -1499,7 +1499,9 @@ How it is used:
   - **In memory:** the password arrives as bytes (`PasswordKey.utf8Nfc` encodes it without a `String` unless it
     needs normalising), and the password key, the unwrapped data key and the AES key object are zeroed after use.
     The JDK's `SecretKeySpec` cannot be destroyed, so the AES key is held in a class of our own that zeroes it;
-    the cipher's own key schedule lasts until the cipher is collected, a limit of the JDK.
+    the cipher's own key schedule lasts until the cipher is collected, a limit of the JDK. Likewise, how Bouncy
+    Castle's Argon2id clears its internal copies and working memory is the library's, not ours to control. A typed recovery key is read from whatever `CharSequence` the caller passes: a
+    `CharBuffer` over a `char[]` it then zeroes avoids a `String`.
 - **D11's account-number key** in an encrypted book is wrapped by the file's data key, inside the book, in
   `book_key_wrap` with the new holder value `book`. Unlocking the book then unlocks the numbers, and one recovery key
   covers both. D11's own password and recovery wraps of that key are used only in a plain book.

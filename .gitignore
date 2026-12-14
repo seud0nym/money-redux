@@ -9,6 +9,9 @@
 *.db
 *.db-wal
 *.db-shm
+# A book's key file holds the wraps of its data key (docs/schema-design.md D18.2).
+*.keys
+*.keys.tmp
 data/
 private/
 

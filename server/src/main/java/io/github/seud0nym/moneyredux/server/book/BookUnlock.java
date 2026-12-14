@@ -74,6 +74,8 @@ public final class BookUnlock {
    * Opens the book with the recovery key, typed in its base32 form ({@link RecoveryKey}), without
    * the key file.
    *
+   * @param recoveryKey only read; pass a {@code CharBuffer} over a {@code char[]} the caller then
+   *     zeroes, rather than a {@code String}, which cannot be zeroed
    * @throws BookKeyException {@code RECOVERY_KEY_INVALID} if it is malformed; {@code UNLOCK_FAILED}
    *     if the book refuses it
    * @throws BookException as {@link Book#open(Path, byte[], Log)}, for any other failure to open

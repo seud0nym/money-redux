@@ -258,6 +258,22 @@ class BookStarterTest {
   }
 
   @Test
+  void aKeyFileThatOthersCanReadIsLogged() throws Exception {
+    assumeTrue(posix(tmp));
+    Path file = tmp.resolve("keyed.sqlite");
+    BookStarter.openConfigured(config(file), log).close();
+    // Only its permissions are looked at: its content does not matter here.
+    Path keys = KeyFile.pathFor(file);
+    Files.writeString(keys, "{}");
+    Files.setPosixFilePermissions(keys, PosixFilePermissions.fromString("rw-------"));
+    BookStarter.openConfigured(config(file), log).close();
+    assertFalse(logged().contains("book.location_shared"));
+    Files.setPosixFilePermissions(keys, PosixFilePermissions.fromString("rw-r--r--"));
+    BookStarter.openConfigured(config(file), log).close();
+    assertTrue(logged().contains("book.location_shared"));
+  }
+
+  @Test
   void aBookLinkedIntoASharedFolderIsLogged() throws Exception {
     assumeTrue(posix(tmp));
     Path shared = Files.createDirectory(tmp.resolve("realdir"));

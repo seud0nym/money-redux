@@ -57,7 +57,10 @@ public enum Code implements LogCode {
   /** A key file's temporary copy, left by a write that did not finish, was deleted at start. */
   BOOK_KEY_FILE_LEFTOVER_DELETED(
       "book.key_file_leftover_deleted", Level.WARN, EnumSet.noneOf(Field.class)),
-  /** A temporary file from creating a book could not be deleted. */
+  /**
+   * A temporary file from creating a book, or a key file's leftover temporary copy, could not be
+   * deleted.
+   */
   BOOK_CLEANUP_FAILED(
       "book.cleanup_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
   IMPORT_STARTED("import.started", Level.INFO, EnumSet.noneOf(Field.class)),

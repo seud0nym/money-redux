@@ -58,8 +58,9 @@ public final class BookStarter {
 
   /**
    * Logs {@code book.location_shared} if group or others can write to the book's folder (they could
-   * replace the book or its WAL) or read the book file. Nothing is changed or refused: the folder
-   * may be a shared location the user chose. Skipped where there are no POSIX permissions.
+   * replace the book or its WAL) or read the book file or its key file (D18.2). Nothing is changed
+   * or refused: the folder may be a shared location the user chose. Skipped where there are no
+   * POSIX permissions.
    */
   private static void warnIfShared(Path file, Log log) {
     try {
@@ -80,9 +81,12 @@ public final class BookStarter {
           shared |= dir.contains(PosixFilePermission.OTHERS_WRITE);
         }
       }
-      if (Files.exists(abs) && posix(abs)) {
-        for (PosixFilePermission p : Files.getPosixFilePermissions(abs)) {
-          shared |= p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_");
+      // The book, and its key file if it has one: its wraps allow guessing the password offline.
+      for (Path f : new Path[] {abs, KeyFile.pathFor(abs)}) {
+        if (Files.exists(f) && posix(f)) {
+          for (PosixFilePermission p : Files.getPosixFilePermissions(f)) {
+            shared |= p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_");
+          }
         }
       }
       if (shared) {
