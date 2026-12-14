@@ -1479,7 +1479,10 @@ How it is used:
   - **Argon2id timing, measured:** 64 MiB, t=3, p=4 took 481 ms for the first derivation in a fresh JVM and
     144 to 192 ms for the next seven, on a 4-core cloud container (JDK 25, Bouncy Castle 1.86, which runs the
     lanes on one thread). Under the 1 s bar with room for a PC two or three times slower, so the parameters are
-    not lowered. A modest PC has not been measured.
+    not lowered. A modest PC has not been measured. To measure one, run `Argon2Timing` from the server jar
+    (`server/README.md`, Timing the password key): it reports the first derivation in a fresh JVM, the median
+    of the rest and a verdict against 1 s. Its first run on the same container gave 189 ms cold and 122 ms
+    warm.
   - **The file:** JSON, `{"format":1,"fileKeyId":…,"wraps":[…]}`, bytes in base64. A password or user wrap holds
     `holder`, `kdf` (`argon2id`), `memoryKib`, `iterations`, `parallelism`, `salt`, `nonce` and `wrappedKey` (the
     data key and GCM's 16-byte tag). The `machine` wrap has `kdf` `none`: the machine key is 32 random bytes and is

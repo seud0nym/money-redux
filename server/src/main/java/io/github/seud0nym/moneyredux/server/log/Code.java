@@ -66,6 +66,27 @@ public enum Code implements LogCode {
    */
   BOOK_CLEANUP_FAILED(
       "book.cleanup_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
+  /** Argon2Timing started: the parameters, the machine as the JVM sees it, and the run count. */
+  BOOK_ARGON2_TIMING_STARTED(
+      "book.argon2_timing_started",
+      Level.INFO,
+      EnumSet.of(MEMORY_KIB, ITERATIONS, PARALLELISM, CORES, HEAP_MIB, COUNT)),
+  /** One timed Argon2id derivation; run 1 is the first in a fresh JVM. */
+  BOOK_ARGON2_TIMED("book.argon2_timed", Level.INFO, EnumSet.of(RUN, MS)),
+  /**
+   * Argon2Timing's result: the first derivation against D18.2's bar of about 1 s, and the median of
+   * the rest when there are any.
+   */
+  BOOK_ARGON2_TIMING_RESULT(
+      "book.argon2_timing_result",
+      Level.INFO,
+      EnumSet.of(COLD_MS, TIMING_VERDICT),
+      EnumSet.of(WARM_MS)),
+  /** Argon2Timing could not finish, for example for want of heap. */
+  BOOK_ARGON2_TIMING_FAILED(
+      "book.argon2_timing_failed", Level.ERROR, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
+  /** Argon2Timing was given an argument it does not take: at most one, a run count up to COUNT. */
+  BOOK_ARGON2_TIMING_USAGE("book.argon2_timing_usage", Level.ERROR, EnumSet.of(COUNT)),
   IMPORT_STARTED("import.started", Level.INFO, EnumSet.noneOf(Field.class)),
   IMPORT_COUNTED("import.counted", Level.INFO, EnumSet.of(IMPORT_COUNT, COUNT)),
   IMPORT_CHECK_FAILED(
