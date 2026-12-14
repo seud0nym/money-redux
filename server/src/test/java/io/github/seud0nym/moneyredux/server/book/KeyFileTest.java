@@ -544,6 +544,21 @@ class KeyFileTest {
   }
 
   @Test
+  void aWrapAtTheDefaultCostIsNeverRefusedForTheHeap() throws IOException {
+    // The default cost on a heap under four times it (128 MiB): derived, not refused as invalid.
+    // The wrap was made at a cheaper cost, so the key derived at the default does not open it:
+    // UNLOCK_FAILED shows the derivation ran.
+    KeyFile cheap = KeyFile.create(dataKey, PASSWORD, CHEAP);
+    ObjectNode root = (ObjectNode) JSON.readTree(cheap.toJson());
+    firstWrap(root).put("memoryKib", PasswordKey.Params.DEFAULT.memoryKib());
+    KeyFile atDefault = KeyFile.parse(JSON.writeValueAsBytes(root));
+    long heap = 128L * 1024 * 1024;
+    assertEquals(
+        BookKeyException.Reason.UNLOCK_FAILED,
+        reasonOf(() -> atDefault.unwrap(KeyFile.PASSWORD, PASSWORD, heap)));
+  }
+
+  @Test
   void somethingAtTheKeyFilesPathThatIsNotAFileIsInvalidNotMissing() throws IOException {
     Files.createDirectory(KeyFile.pathFor(book));
     assertEquals(

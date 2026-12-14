@@ -1486,9 +1486,10 @@ How it is used:
     the AES key itself, so it has no salt or parameters. The associated data is the format version (4 bytes, big
     endian) ‖ the holder (UTF-8) ‖ `file_key_id`. Reading is strict: an unknown or missing field, a duplicate
     holder, a wrong length or parameters out of range (memory up to 1 GiB, 1 to 64 passes, 1 to 16 lanes) make
-    it `BOOK_KEY_FILE_INVALID`. So does a wrap whose memory is over a quarter of the JVM's heap, checked before
-    Argon2id allocates anything, so a damaged file cannot make unlock run out of memory (the default, 64 MiB,
-    needs a heap of 256 MiB). No key file is `BOOK_KEY_FILE_NOT_FOUND`; something else at its name, such as a
+    it `BOOK_KEY_FILE_INVALID`. So does a wrap whose memory is above the default's 64 MiB and over a quarter of
+    the JVM's heap, checked before Argon2id allocates anything, so a damaged file cannot make unlock run out of
+    memory. A cost up to the default is always derived: the app writes it, and a heap too small for it is too
+    small for the app. No key file is `BOOK_KEY_FILE_NOT_FOUND`; something else at its name, such as a
     folder, is `BOOK_KEY_FILE_INVALID`. A file over 64 KiB is never read and never written.
   - **Writing:** `<book>.keys.tmp` is created new and owner-only (a file or link already there fails the write),
     written, fsynced, renamed over `<book>.keys` and the folder fsynced (on POSIX; Windows cannot open a

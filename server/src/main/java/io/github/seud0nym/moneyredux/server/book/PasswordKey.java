@@ -61,11 +61,13 @@ public final class PasswordKey {
     }
 
     /**
-     * Whether a derivation with these parameters fits a heap of this size: its memory is at most
-     * {@code 1 / HEAP_SHARE} of it. The default needs a heap of 256 MiB.
+     * Whether a derivation with these parameters may run on a heap of this size. A memory cost up
+     * to the default's is always allowed: the app writes the default, so a heap too small for it is
+     * too small for the app, and refusing it would report a sound key file as damaged. A larger
+     * cost must fit in {@code 1 / HEAP_SHARE} of the heap.
      */
     boolean affordable(long maxHeapBytes) {
-      return memoryKib * 1024L <= maxHeapBytes / HEAP_SHARE;
+      return memoryKib <= DEFAULT.memoryKib || memoryKib * 1024L <= maxHeapBytes / HEAP_SHARE;
     }
   }
 

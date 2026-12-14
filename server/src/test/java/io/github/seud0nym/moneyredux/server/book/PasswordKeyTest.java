@@ -51,11 +51,15 @@ class PasswordKeyTest {
   }
 
   @Test
-  void aCostIsAffordableOnlyWithinAQuarterOfTheHeap() {
+  void aCostAboveTheDefaultIsAffordableOnlyWithinAQuarterOfTheHeap() {
     long mib = 1024L * 1024;
-    // The default, 64 MiB, needs a heap of 256 MiB.
-    assertTrue(PasswordKey.Params.DEFAULT.affordable(256 * mib));
-    assertFalse(PasswordKey.Params.DEFAULT.affordable(256 * mib - 1));
+    // Up to the default's 64 MiB, any heap: the app writes the default, so it must read it.
+    assertTrue(PasswordKey.Params.DEFAULT.affordable(128 * mib));
+    assertTrue(PasswordKey.Params.DEFAULT.affordable(64 * mib));
+    assertTrue(new PasswordKey.Params(65_536, 64, 16).affordable(128 * mib));
+    // Above it, a quarter of the heap.
+    assertTrue(new PasswordKey.Params(65_537, 3, 4).affordable(256 * mib + 4096));
+    assertFalse(new PasswordKey.Params(65_537, 3, 4).affordable(256 * mib + 4095));
     assertFalse(new PasswordKey.Params(1_048_576, 1, 1).affordable(2048 * mib));
     assertTrue(new PasswordKey.Params(1_048_576, 1, 1).affordable(4096 * mib));
   }
