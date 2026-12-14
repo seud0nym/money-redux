@@ -566,6 +566,17 @@ class KeyFileTest {
   }
 
   @Test
+  void aDanglingLinkAtTheKeyFilesPathIsInvalidNotMissing() throws IOException {
+    try {
+      Files.createSymbolicLink(KeyFile.pathFor(book), tmp.resolve("no_such_target.keys"));
+    } catch (UnsupportedOperationException | IOException e) {
+      assumeTrue(false, "symbolic links are not available here");
+    }
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_INVALID, reasonOf(() -> KeyFile.read(book, log)));
+  }
+
+  @Test
   void deleteLeftoverLeavesAFolderOrALinkAtTheTempNameAlone() throws IOException {
     Path temp = KeyFile.tempPathFor(book);
     Files.createDirectory(temp);

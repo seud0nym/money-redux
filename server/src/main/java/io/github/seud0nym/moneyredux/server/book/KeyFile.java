@@ -261,11 +261,13 @@ public final class KeyFile {
    */
   public static KeyFile read(Path bookFile, Log log) {
     Path file = pathFor(bookFile);
-    if (!Files.exists(file)) {
+    if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
+      // Confirmed absent, the name itself included: a dangling link is not "no key file".
       throw fail(log, new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_NOT_FOUND));
     }
     if (!Files.isRegularFile(file)) {
-      // Something is there (a folder, say), but not a key file.
+      // Something is there (a folder or a dangling link, say), or its existence cannot be
+      // determined: not a key file.
       throw fail(log, invalid());
     }
     byte[] bytes;

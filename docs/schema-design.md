@@ -1491,8 +1491,8 @@ How it is used:
     memory. A cost up to the default is always derived: the app writes it, and a heap too small for it is too
     small for the app. The smallest supported heap is 128 MiB (`DefaultUnlockHeapTest` makes and unlocks a
     default-profile key file in a JVM with `-Xmx128m`); measured, it fits down to 80 MiB and runs out of memory
-    at 72 MiB. No key file is `BOOK_KEY_FILE_NOT_FOUND`; something else at its name, such as a
-    folder, is `BOOK_KEY_FILE_INVALID`. A file over 64 KiB is never read and never written.
+    at 72 MiB. No key file is `BOOK_KEY_FILE_NOT_FOUND` (checked without following links);
+    something else at its name, such as a folder or a dangling link, is `BOOK_KEY_FILE_INVALID`. A file over 64 KiB is never read and never written.
   - **Writing:** `<book>.keys.tmp` is created new and owner-only (a file or link already there fails the write),
     written, fsynced, renamed over `<book>.keys` and the folder fsynced (on POSIX; Windows cannot open a
     folder). A failure before the rename is `BOOK_KEY_FILE_WRITE_FAILED`, with the old key file unchanged; a
