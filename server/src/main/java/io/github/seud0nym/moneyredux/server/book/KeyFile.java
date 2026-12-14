@@ -83,7 +83,7 @@ public final class KeyFile {
   private static final int TAG_BITS = 128;
   private static final int WRAPPED_BYTES = ConnectionFactory.DATA_KEY_BYTES + TAG_BITS / 8;
 
-  /** The largest key file read: a few wraps are under 1 KiB. */
+  /** The largest key file read or written: a wrap is about 350 bytes, so this is room for 180. */
   private static final long MAX_FILE_BYTES = 64 * 1024;
 
   private static final SecureRandom RANDOM = new SecureRandom();
@@ -287,6 +287,10 @@ public final class KeyFile {
     byte[] json = toJson();
     boolean made = false;
     try {
+      if (json.length > MAX_FILE_BYTES) {
+        // read would refuse it: never replace a working key file with one that cannot be read.
+        throw new IOException();
+      }
       try (WritableByteChannel channel = OwnerOnly.createAndOpen(temp)) {
         made = true;
         ByteBuffer buffer = ByteBuffer.wrap(json);

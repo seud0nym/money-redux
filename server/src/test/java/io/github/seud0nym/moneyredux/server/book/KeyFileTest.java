@@ -527,6 +527,23 @@ class KeyFileTest {
   }
 
   @Test
+  void aKeyFileTooLargeToReadIsNeverWrittenAndTheOldOneIsKept() throws IOException {
+    writeValid();
+    byte[] before = Files.readAllBytes(KeyFile.pathFor(book));
+    KeyFile f = KeyFile.create(dataKey, PASSWORD, CHEAP);
+    // Enough user wraps to pass the 64 KiB a reader accepts.
+    for (int i = 0; i < 250; i++) {
+      f = f.withPasswordWrap(KeyFile.userHolder(Uid.next()), PASSWORD, dataKey, CHEAP);
+    }
+    KeyFile big = f;
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED, reasonOf(() -> big.write(book, log)));
+    assertArrayEquals(before, Files.readAllBytes(KeyFile.pathFor(book)));
+    assertFalse(Files.exists(KeyFile.tempPathFor(book)));
+    KeyFile.read(book, log).unwrap(KeyFile.PASSWORD, PASSWORD);
+  }
+
+  @Test
   void aWriteIntoAFolderThatDoesNotExistFailsAsWriteFailed() {
     Path nowhere = tmp.resolve("no_such_folder").resolve("book.db");
     KeyFile f = KeyFile.create(dataKey, PASSWORD, CHEAP);
