@@ -279,12 +279,14 @@ and serves only the API.
 ## Timing the password key
 
 D18.2 sets the bar for unlocking a book: the password key's Argon2id derivation (64 MiB, 3 passes, 4 lanes) should
-take about 1 s or less, and the parameters are lowered if a modest PC is slower. To time it on a machine, build the
-jar (`mvn -B -DskipTests -Dweb.skip=true package -pl server -am`, or take it from a release) and run, with Java 25:
+take about 1 s or less, and the parameters are lowered if a modest PC is slower. To time it on a machine, with
+Java 25, build the jar from the repository root (`mvn -B -DskipTests -Dweb.skip=true package -pl server -am`) and run:
 
 ```
-java -cp money-redux.jar io.github.seud0nym.moneyredux.server.book.Argon2Timing [runs]
+java -cp server/target/money-redux.jar io.github.seud0nym.moneyredux.server.book.Argon2Timing [runs]
 ```
+
+With a jar downloaded from a release, give its path after `-cp` instead.
 
 It derives `runs` keys (default 5, at most 50) from random passwords and logs one line each, then a result:
 `cold_ms` is the first derivation in the fresh JVM, which is what a person waits for at unlock; `warm_ms` is the
