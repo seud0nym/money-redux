@@ -527,15 +527,19 @@ class KeyFileTest {
   }
 
   @Test
-  void aWrapAskingMoreMemoryThanTheHeapAllowsIsInvalidBeforeAnyDerivation() {
-    KeyFile f = KeyFile.create(dataKey, PASSWORD, new PasswordKey.Params(1_048_576, 1, 1));
-    // A 1 GiB cost on a 1 GiB heap: refused before Argon2id allocates anything. Were it
-    // derived, this test would need 1 GiB.
+  void aWrapAskingMoreMemoryThanTheHeapAllowsIsInvalidBeforeAnyDerivation() throws IOException {
+    // Made cheap, then its stored cost raised to 1 GiB in the JSON, so no step of this test
+    // derives with that cost: creating the wrap with it would need 1 GiB of heap.
+    KeyFile cheap = KeyFile.create(dataKey, PASSWORD, CHEAP);
+    ObjectNode root = (ObjectNode) JSON.readTree(cheap.toJson());
+    firstWrap(root).put("memoryKib", 1_048_576);
+    KeyFile costly = KeyFile.parse(JSON.writeValueAsBytes(root));
+
+    // A 1 GiB cost on a 1 GiB heap: refused before Argon2id allocates anything.
     long heap = 1024L * 1024 * 1024;
     assertEquals(
         BookKeyException.Reason.BOOK_KEY_FILE_INVALID,
-        reasonOf(() -> f.unwrap(KeyFile.PASSWORD, PASSWORD, heap)));
-    KeyFile cheap = KeyFile.create(dataKey, PASSWORD, CHEAP);
+        reasonOf(() -> costly.unwrap(KeyFile.PASSWORD, PASSWORD, heap)));
     assertArrayEquals(dataKey, cheap.unwrap(KeyFile.PASSWORD, PASSWORD, heap));
   }
 
