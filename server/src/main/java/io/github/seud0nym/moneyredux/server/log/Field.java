@@ -6,7 +6,9 @@ import io.github.seud0nym.moneyredux.server.ConfigException;
 import io.github.seud0nym.moneyredux.server.ConfigKey;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
 import io.github.seud0nym.moneyredux.server.Mode;
+import io.github.seud0nym.moneyredux.server.book.Argon2Timing;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.BookKeyException;
 import io.github.seud0nym.moneyredux.server.imports.ExtractFailed;
 import io.github.seud0nym.moneyredux.server.imports.ImportCount;
 import io.github.seud0nym.moneyredux.server.imports.ImportException;
@@ -27,6 +29,7 @@ public enum Field implements LogField {
   CONFIG_KEY(ConfigKey.class),
   CONFIG_REASON(ConfigException.Reason.class),
   BOOK_REASON(BookException.Reason.class),
+  BOOK_KEY_REASON(BookKeyException.Reason.class),
   MIGRATIONS(FieldKind.NUM),
   BROWSER(AppWindow.Browser.class),
   STANDALONE_REASON(StandaloneException.Reason.class),
@@ -45,6 +48,19 @@ public enum Field implements LogField {
   /** The name of a check view of the app schema. */
   CHECK(FieldKind.IDENT),
   MS(FieldKind.NUM),
+  /** Argon2Timing: which derivation, from 1 (the first in a fresh JVM). */
+  RUN(FieldKind.NUM),
+  /** Argon2Timing: the derivation's parameters. */
+  MEMORY_KIB(FieldKind.NUM),
+  ITERATIONS(FieldKind.NUM),
+  PARALLELISM(FieldKind.NUM),
+  /** Argon2Timing: the processors and maximum heap this JVM sees. */
+  CORES(FieldKind.NUM),
+  HEAP_MIB(FieldKind.NUM),
+  /** Argon2Timing: the first derivation, and the median of the rest. */
+  COLD_MS(FieldKind.NUM),
+  WARM_MS(FieldKind.NUM),
+  TIMING_VERDICT(Argon2Timing.Verdict.class),
   /** Why the extract step gave no staging file. */
   EXTRACT_KIND(ExtractFailed.Kind.class),
   EXCEPTION(FieldKind.EXCEPTION);

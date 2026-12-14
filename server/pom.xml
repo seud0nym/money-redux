@@ -34,6 +34,14 @@
       <groupId>com.fasterxml.jackson.core</groupId>
       <artifactId>jackson-databind</artifactId>
     </dependency>
+    <!--
+      Argon2id for the book's password keys (docs/schema-design.md D18.2). The importer brings it in through
+      jackcess-encrypt; declared here because the server uses it directly.
+    -->
+    <dependency>
+      <groupId>org.bouncycastle</groupId>
+      <artifactId>bcprov-jdk18on</artifactId>
+    </dependency>
     <!-- jOOQ's classes carry JAXB annotations; without the API on the compile classpath javac warns about each. -->
     <dependency>
       <groupId>jakarta.xml.bind</groupId>

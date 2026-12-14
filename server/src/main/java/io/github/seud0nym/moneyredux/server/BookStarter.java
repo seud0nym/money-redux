@@ -4,6 +4,7 @@ import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
@@ -57,8 +58,9 @@ public final class BookStarter {
 
   /**
    * Logs {@code book.location_shared} if group or others can write to the book's folder (they could
-   * replace the book or its WAL) or read the book file. Nothing is changed or refused: the folder
-   * may be a shared location the user chose. Skipped where there are no POSIX permissions.
+   * replace the book or its WAL) or read the book file or its key file (D18.2). Nothing is changed
+   * or refused: the folder may be a shared location the user chose. Skipped where there are no
+   * POSIX permissions.
    */
   private static void warnIfShared(Path file, Log log) {
     try {
@@ -79,9 +81,12 @@ public final class BookStarter {
           shared |= dir.contains(PosixFilePermission.OTHERS_WRITE);
         }
       }
-      if (Files.exists(abs) && posix(abs)) {
-        for (PosixFilePermission p : Files.getPosixFilePermissions(abs)) {
-          shared |= p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_");
+      // The book, and its key file if it has one: its wraps allow guessing the password offline.
+      for (Path f : new Path[] {abs, KeyFile.pathFor(abs)}) {
+        if (Files.exists(f) && posix(f)) {
+          for (PosixFilePermission p : Files.getPosixFilePermissions(f)) {
+            shared |= p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_");
+          }
         }
       }
       if (shared) {
@@ -98,6 +103,8 @@ public final class BookStarter {
 
   private static Book open(Config config, Log log) {
     Path file = config.bookFile();
+    // A key file's temporary copy, left by a write that did not finish (D18.2).
+    KeyFile.deleteLeftover(file, log);
     if (Files.exists(file)) {
       warnIfShared(file, log);
       return Book.open(file, log);

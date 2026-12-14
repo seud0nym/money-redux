@@ -276,6 +276,25 @@ single-page app's routes). The Maven build runs the `web/` build and copies `web
 needed, or use `-Dweb.skip=true`). Without it the server logs `web_ui.missing`
 and serves only the API.
 
+## Timing the password key
+
+D18.2 sets the bar for unlocking a book: the password key's Argon2id derivation (64 MiB, 3 passes, 4 lanes) should
+take about 1 s or less, and the parameters are lowered if a modest PC is slower. To time it on a machine, with
+Java 25, build the jar from the repository root (`mvn -B -DskipTests -Dweb.skip=true package -pl server -am`) and run:
+
+```
+java -cp server/target/money-redux.jar io.github.seud0nym.moneyredux.server.book.Argon2Timing [runs]
+```
+
+With a jar downloaded from a release, give its path after `-cp` instead.
+
+It derives `runs` keys (default 5, at most 50) from random passwords and logs one line each, then a result:
+`cold_ms` is the first derivation in the fresh JVM, which is what a person waits for at unlock; `warm_ms` is the
+median of the rest; `timing_verdict` is `UNDER_ONE_SECOND` or `OVER_ONE_SECOND`, judged on `cold_ms`. The first line
+gives the parameters and what the JVM sees (`cores`, `heap_mib`). Only numbers are logged. Exit status: 0 when
+timed, 1 if a derivation failed (for example `OutOfMemoryError` on a small heap), 2 for a bad argument. Run it two
+or three times and take the typical `cold_ms`; record the machine and the result in D18.2.
+
 ## The book file
 
 `Book.create(path, log)` makes a new SQLite file and migrates it; `Book.open(path, log)` opens an existing one and

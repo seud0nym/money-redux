@@ -145,7 +145,14 @@ public final class OwnerOnly {
     try {
       restrict(file);
     } catch (IOException | RuntimeException e) {
-      channel.close();
+      // The file is ours (CREATE_NEW made it) and could not be restricted: remove it, so that
+      // a retry is not refused by it. A file that was already there never reaches this point.
+      try {
+        channel.close();
+        Files.deleteIfExists(file);
+      } catch (IOException | RuntimeException suppressed) {
+        e.addSuppressed(suppressed);
+      }
       throw e;
     }
     return channel;

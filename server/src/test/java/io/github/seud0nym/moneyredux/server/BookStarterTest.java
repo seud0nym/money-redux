@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.db.Tables;
 import io.javalin.Javalin;
@@ -131,6 +132,17 @@ class BookStarterTest {
   }
 
   @Test
+  void aLeftoverKeyFileTempBesideAnExistingBookIsDeletedAtStart() throws Exception {
+    Path file = tmp.resolve("keys.sqlite");
+    Book.create(file, log).close();
+    Path leftover = KeyFile.tempPathFor(file);
+    Files.writeString(leftover, "CANARY_LEFTOVER_KEYS_TMP");
+    BookStarter.openConfigured(config(file), log).close();
+    assertFalse(Files.exists(leftover));
+    assertFalse(logged().contains("CANARY_LEFTOVER_KEYS_TMP"));
+  }
+
+  @Test
   void aFileThatIsNotABookFailsWithATypedReasonAndNoPathInTheLog() throws Exception {
     Path file = tmp.resolve(CANARY_BOOK_DIR + ".sqlite");
     Files.writeString(file, "not a book");
@@ -241,6 +253,22 @@ class BookStarterTest {
     BookStarter.openConfigured(config(file), log).close();
     Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
     assertFalse(logged().contains("book.location_shared"));
+    BookStarter.openConfigured(config(file), log).close();
+    assertTrue(logged().contains("book.location_shared"));
+  }
+
+  @Test
+  void aKeyFileThatOthersCanReadIsLogged() throws Exception {
+    assumeTrue(posix(tmp));
+    Path file = tmp.resolve("keyed.sqlite");
+    BookStarter.openConfigured(config(file), log).close();
+    // Only its permissions are looked at: its content does not matter here.
+    Path keys = KeyFile.pathFor(file);
+    Files.writeString(keys, "{}");
+    Files.setPosixFilePermissions(keys, PosixFilePermissions.fromString("rw-------"));
+    BookStarter.openConfigured(config(file), log).close();
+    assertFalse(logged().contains("book.location_shared"));
+    Files.setPosixFilePermissions(keys, PosixFilePermissions.fromString("rw-r--r--"));
     BookStarter.openConfigured(config(file), log).close();
     assertTrue(logged().contains("book.location_shared"));
   }

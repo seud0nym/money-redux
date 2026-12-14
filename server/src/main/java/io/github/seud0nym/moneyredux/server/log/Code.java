@@ -45,9 +45,48 @@ public enum Code implements LogCode {
    * them. Logged, not refused (docs/architecture.md, Book files).
    */
   BOOK_LOCATION_SHARED("book.location_shared", Level.WARN, EnumSet.noneOf(Field.class)),
-  /** A temporary file from creating a book could not be deleted. */
+  /**
+   * A book could not be unlocked: a password or key that does not unwrap the data key, a key file
+   * that is missing or not valid, or a malformed recovery key (D18.2, D18.3). The reason only.
+   */
+  BOOK_UNLOCK_FAILED(
+      "book.unlock_failed", Level.WARN, EnumSet.of(BOOK_KEY_REASON), EnumSet.of(EXCEPTION)),
+  /**
+   * The book's key file could not be written (the one before it, if any, is unchanged), or it was
+   * written but the folder's fsync failed: the reason says which.
+   */
+  BOOK_KEY_FILE_FAILED(
+      "book.key_file_failed", Level.ERROR, EnumSet.of(BOOK_KEY_REASON), EnumSet.of(EXCEPTION)),
+  /** A key file's temporary copy, left by a write that did not finish, was deleted at start. */
+  BOOK_KEY_FILE_LEFTOVER_DELETED(
+      "book.key_file_leftover_deleted", Level.WARN, EnumSet.noneOf(Field.class)),
+  /**
+   * A temporary file from creating a book, or a key file's leftover temporary copy, could not be
+   * deleted.
+   */
   BOOK_CLEANUP_FAILED(
       "book.cleanup_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
+  /** Argon2Timing started: the parameters, the machine as the JVM sees it, and the run count. */
+  BOOK_ARGON2_TIMING_STARTED(
+      "book.argon2_timing_started",
+      Level.INFO,
+      EnumSet.of(MEMORY_KIB, ITERATIONS, PARALLELISM, CORES, HEAP_MIB, COUNT)),
+  /** One timed Argon2id derivation; run 1 is the first in a fresh JVM. */
+  BOOK_ARGON2_TIMED("book.argon2_timed", Level.INFO, EnumSet.of(RUN, MS)),
+  /**
+   * Argon2Timing's result: the first derivation against D18.2's bar of about 1 s, and the median of
+   * the rest when there are any.
+   */
+  BOOK_ARGON2_TIMING_RESULT(
+      "book.argon2_timing_result",
+      Level.INFO,
+      EnumSet.of(COLD_MS, TIMING_VERDICT),
+      EnumSet.of(WARM_MS)),
+  /** Argon2Timing could not finish, for example for want of heap. */
+  BOOK_ARGON2_TIMING_FAILED(
+      "book.argon2_timing_failed", Level.ERROR, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
+  /** Argon2Timing was given an argument it does not take: at most one, a run count up to COUNT. */
+  BOOK_ARGON2_TIMING_USAGE("book.argon2_timing_usage", Level.ERROR, EnumSet.of(COUNT)),
   IMPORT_STARTED("import.started", Level.INFO, EnumSet.noneOf(Field.class)),
   IMPORT_COUNTED("import.counted", Level.INFO, EnumSet.of(IMPORT_COUNT, COUNT)),
   IMPORT_CHECK_FAILED(
