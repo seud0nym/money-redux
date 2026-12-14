@@ -46,6 +46,8 @@
     <jackson.version>2.23.0</jackson.version>
     <jackcess.version>5.0.4</jackcess.version>
     <jackcess-encrypt.version>5.0.2</jackcess-encrypt.version>
+    <!-- The version jackcess-encrypt brings in, pinned for the server's direct use (Argon2id). -->
+    <bouncycastle.version>1.86</bouncycastle.version>
     <javalin.version>7.3.0</javalin.version>
     <slf4j.version>2.0.20</slf4j.version>
     <!-- xerial's driver: the importer's, and the server's fallback (the sqlite-xerial profile in server/pom.xml). -->
@@ -86,6 +88,11 @@
         <groupId>com.healthmarketscience.jackcess</groupId>
         <artifactId>jackcess-encrypt</artifactId>
         <version>${jackcess-encrypt.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bcprov-jdk18on</artifactId>
+        <version>${bouncycastle.version}</version>
       </dependency>
       <dependency>
         <groupId>io.javalin</groupId>

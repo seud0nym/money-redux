@@ -45,6 +45,18 @@ public enum Code implements LogCode {
    * them. Logged, not refused (docs/architecture.md, Book files).
    */
   BOOK_LOCATION_SHARED("book.location_shared", Level.WARN, EnumSet.noneOf(Field.class)),
+  /**
+   * A book could not be unlocked: a password or key that does not unwrap the data key, a key file
+   * that is missing or not valid, or a malformed recovery key (D18.2, D18.3). The reason only.
+   */
+  BOOK_UNLOCK_FAILED(
+      "book.unlock_failed", Level.WARN, EnumSet.of(BOOK_KEY_REASON), EnumSet.of(EXCEPTION)),
+  /** The book's key file could not be written; the one before it, if any, is unchanged. */
+  BOOK_KEY_FILE_FAILED(
+      "book.key_file_failed", Level.ERROR, EnumSet.of(BOOK_KEY_REASON), EnumSet.of(EXCEPTION)),
+  /** A key file's temporary copy, left by a write that did not finish, was deleted at start. */
+  BOOK_KEY_FILE_LEFTOVER_DELETED(
+      "book.key_file_leftover_deleted", Level.WARN, EnumSet.noneOf(Field.class)),
   /** A temporary file from creating a book could not be deleted. */
   BOOK_CLEANUP_FAILED(
       "book.cleanup_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),

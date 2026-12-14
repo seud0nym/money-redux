@@ -1,0 +1,616 @@
+package io.github.seud0nym.moneyredux.server.book;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.StreamReadFeature;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeType;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.log.Code;
+import io.github.seud0nym.moneyredux.server.log.Field;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.WritableByteChannel;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import javax.crypto.AEADBadTagException;
+import javax.crypto.Cipher;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/**
+ * The book's key file, {@code <book file name>.keys} beside the book: the wraps of the book's data
+ * key (docs/schema-design.md D18.2). A wrap is the data key encrypted with AES-256-GCM under a
+ * holder's key, with a random 12-byte nonce; its associated data is the format version (4 bytes,
+ * big endian), the holder (UTF-8) and the data key's {@code file_key_id} (16 bytes), so a wrap
+ * cannot be moved to another holder or another key.
+ *
+ * <p>Holders: {@link #PASSWORD} (the book password, through Argon2id), a user's {@code
+ * app_user.uid} (their own password, the same way), and {@link #MACHINE} (a 32-byte machine key,
+ * used directly as the AES key). The recovery key needs no wrap: it is the data key (D18.3).
+ *
+ * <p>The file is JSON:
+ *
+ * <pre>{@code
+ * {"format":1,"fileKeyId":"<base64>","wraps":[
+ *   {"holder":"password","kdf":"argon2id","memoryKib":65536,"iterations":3,"parallelism":4,
+ *    "salt":"<base64>","nonce":"<base64>","wrappedKey":"<base64>"},
+ *   {"holder":"machine","kdf":"none","nonce":"<base64>","wrappedKey":"<base64>"}]}
+ * }</pre>
+ *
+ * <p>A key file is immutable: each change returns a new one, which {@link #write} saves. Every byte
+ * array a method returns is new and the caller's to zero; every key this class derives or unwraps
+ * on the way is zeroed before it returns. Nothing here logs or throws key material, a salt, a
+ * nonce, a wrap or a path.
+ */
+public final class KeyFile {
+
+  public static final int FORMAT_VERSION = 1;
+  public static final int FILE_KEY_ID_BYTES = 16;
+  public static final int NONCE_BYTES = 12;
+
+  /** The book password's holder. */
+  public static final String PASSWORD = "password";
+
+  /** The machine key's holder (D18.5). */
+  public static final String MACHINE = "machine";
+
+  static final String KDF_ARGON2ID = "argon2id";
+  static final String KDF_NONE = "none";
+
+  private static final int TAG_BITS = 128;
+  private static final int WRAPPED_BYTES = ConnectionFactory.DATA_KEY_BYTES + TAG_BITS / 8;
+
+  /** The largest key file read: a few wraps are under 1 KiB. */
+  private static final long MAX_FILE_BYTES = 64 * 1024;
+
+  private static final SecureRandom RANDOM = new SecureRandom();
+
+  /** Strict: a name repeated in an object, or anything after the document, makes it invalid. */
+  private static final ObjectMapper JSON =
+      JsonMapper.builder()
+          .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+          .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+          .build();
+
+  private static final Set<String> TOP_FIELDS = Set.of("format", "fileKeyId", "wraps");
+  private static final Set<String> ARGON2_FIELDS =
+      Set.of(
+          "holder", "kdf", "memoryKib", "iterations", "parallelism", "salt", "nonce", "wrappedKey");
+  private static final Set<String> NONE_FIELDS = Set.of("holder", "kdf", "nonce", "wrappedKey");
+
+  /** One wrap of the data key. {@code params} and {@code salt} are null for {@link #KDF_NONE}. */
+  private record Wrap(
+      String holder,
+      String kdf,
+      PasswordKey.Params params,
+      byte[] salt,
+      byte[] nonce,
+      byte[] wrapped) {}
+
+  private final byte[] fileKeyId;
+  private final List<Wrap> wraps;
+
+  private KeyFile(byte[] fileKeyId, List<Wrap> wraps) {
+    this.fileKeyId = fileKeyId;
+    this.wraps = List.copyOf(wraps);
+  }
+
+  /**
+   * A user's holder: their {@code app_user.uid}, an opaque string, since the book cannot be read
+   * while it is locked.
+   *
+   * @throws IllegalArgumentException if it is not a uid
+   */
+  public static String userHolder(String uid) {
+    if (uid == null || !Uid.isValid(uid)) {
+      throw new IllegalArgumentException("not a uid");
+    }
+    return uid;
+  }
+
+  /** The key file of a book: {@code <book file name>.keys}, beside it. */
+  public static Path pathFor(Path bookFile) {
+    return bookFile.resolveSibling(bookFile.getFileName() + ".keys");
+  }
+
+  /** Where {@link #write} puts the new key file before renaming it over the old one. */
+  public static Path tempPathFor(Path bookFile) {
+    return bookFile.resolveSibling(bookFile.getFileName() + ".keys.tmp");
+  }
+
+  /**
+   * A new key file for a new data key: a random {@code file_key_id} and one {@link #PASSWORD} wrap
+   * with {@link PasswordKey.Params#DEFAULT}.
+   *
+   * @param password the book password as {@link PasswordKey#utf8Nfc}; not changed
+   */
+  public static KeyFile create(byte[] dataKey, byte[] password) {
+    return create(dataKey, password, PasswordKey.Params.DEFAULT);
+  }
+
+  static KeyFile create(byte[] dataKey, byte[] password, PasswordKey.Params params) {
+    byte[] id = new byte[FILE_KEY_ID_BYTES];
+    RANDOM.nextBytes(id);
+    return new KeyFile(id, List.of()).withPasswordWrap(PASSWORD, password, dataKey, params);
+  }
+
+  /**
+   * This key file with the holder's wrap made from a password ({@link #PASSWORD} or a user's
+   * holder), replacing any wrap the holder had, with {@link PasswordKey.Params#DEFAULT} and a new
+   * salt.
+   */
+  public KeyFile withPasswordWrap(String holder, byte[] password, byte[] dataKey) {
+    return withPasswordWrap(holder, password, dataKey, PasswordKey.Params.DEFAULT);
+  }
+
+  KeyFile withPasswordWrap(
+      String holder, byte[] password, byte[] dataKey, PasswordKey.Params params) {
+    if (!PASSWORD.equals(holder)) {
+      userHolder(holder);
+    }
+    requireDataKey(dataKey);
+    byte[] salt = random(PasswordKey.SALT_BYTES);
+    byte[] key = PasswordKey.derive(password, salt, params);
+    try {
+      byte[] nonce = random(NONCE_BYTES);
+      byte[] wrapped = seal(key, nonce, aad(holder), dataKey);
+      return with(new Wrap(holder, KDF_ARGON2ID, params, salt, nonce, wrapped));
+    } finally {
+      Arrays.fill(key, (byte) 0);
+    }
+  }
+
+  /**
+   * This key file with a {@link #MACHINE} wrap under the machine key, replacing any it had.
+   *
+   * @param machineKey 32 random bytes, used directly as the AES key; not changed
+   */
+  public KeyFile withMachineWrap(byte[] machineKey, byte[] dataKey) {
+    if (machineKey.length != ConnectionFactory.DATA_KEY_BYTES) {
+      throw new IllegalArgumentException(
+          "machine key must be " + ConnectionFactory.DATA_KEY_BYTES + " bytes");
+    }
+    requireDataKey(dataKey);
+    byte[] nonce = random(NONCE_BYTES);
+    byte[] wrapped = seal(machineKey, nonce, aad(MACHINE), dataKey);
+    return with(new Wrap(MACHINE, KDF_NONE, null, null, nonce, wrapped));
+  }
+
+  /** This key file without the holder's wrap. */
+  public KeyFile without(String holder) {
+    List<Wrap> kept = new ArrayList<>(wraps);
+    kept.removeIf(w -> w.holder().equals(holder));
+    return new KeyFile(fileKeyId, kept);
+  }
+
+  /** The holders that have a wrap, in the file's order. */
+  public List<String> holders() {
+    return wraps.stream().map(Wrap::holder).toList();
+  }
+
+  public byte[] fileKeyId() {
+    return fileKeyId.clone();
+  }
+
+  /**
+   * The data key, unwrapped with the holder's secret: its password as {@link PasswordKey#utf8Nfc},
+   * or the machine key. The secret is not changed; the caller zeroes it and the key returned.
+   *
+   * @throws BookKeyException {@code UNLOCK_FAILED} if the holder has no wrap or the secret does not
+   *     pass the wrap's check
+   */
+  public byte[] unwrap(String holder, byte[] secret) {
+    Wrap wrap =
+        wraps.stream()
+            .filter(w -> w.holder().equals(holder))
+            .findFirst()
+            .orElseThrow(() -> new BookKeyException(BookKeyException.Reason.UNLOCK_FAILED));
+    if (KDF_NONE.equals(wrap.kdf())) {
+      if (secret.length != ConnectionFactory.DATA_KEY_BYTES) {
+        throw new BookKeyException(BookKeyException.Reason.UNLOCK_FAILED);
+      }
+      return open(secret, wrap);
+    }
+    byte[] key = PasswordKey.derive(secret, wrap.salt(), wrap.params());
+    try {
+      return open(key, wrap);
+    } finally {
+      Arrays.fill(key, (byte) 0);
+    }
+  }
+
+  // ---- the file ---------------------------------------------------------------------------------
+
+  /**
+   * Reads the book's key file.
+   *
+   * @throws BookKeyException {@code BOOK_KEY_FILE_NOT_FOUND} if there is none, {@code
+   *     BOOK_KEY_FILE_INVALID} if it cannot be read as one
+   */
+  public static KeyFile read(Path bookFile, Log log) {
+    Path file = pathFor(bookFile);
+    if (!Files.isRegularFile(file)) {
+      throw fail(log, new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_NOT_FOUND));
+    }
+    byte[] bytes;
+    try {
+      bytes = Files.size(file) > MAX_FILE_BYTES ? null : Files.readAllBytes(file);
+    } catch (NoSuchFileException e) {
+      throw fail(log, new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_NOT_FOUND, e));
+    } catch (IOException | RuntimeException e) {
+      throw fail(log, new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_INVALID, e));
+    }
+    if (bytes == null) {
+      throw fail(log, invalid());
+    }
+    try {
+      return parse(bytes);
+    } catch (BookKeyException e) {
+      throw fail(log, e);
+    }
+  }
+
+  /**
+   * Writes this key file over the book's: to {@link #tempPathFor} (owner-only, made new: a file or
+   * link already there fails the write), fsynced, then renamed over the old one in one step, so the
+   * key file is never half-written. The folder is fsynced too where the platform allows.
+   *
+   * @throws BookKeyException {@code BOOK_KEY_FILE_WRITE_FAILED}: the old key file is unchanged,
+   *     unless only the folder's fsync after the rename failed, when the new one is in place but
+   *     may not yet survive a power cut
+   */
+  public void write(Path bookFile, Log log) {
+    Path temp = tempPathFor(bookFile);
+    byte[] json = toJson();
+    boolean made = false;
+    try {
+      try (WritableByteChannel channel = OwnerOnly.createAndOpen(temp)) {
+        made = true;
+        ByteBuffer buffer = ByteBuffer.wrap(json);
+        while (buffer.hasRemaining()) {
+          channel.write(buffer);
+        }
+        if (!(channel instanceof FileChannel file)) {
+          // Cannot be made durable: fail rather than rename a file that may not be on disk.
+          throw new IOException();
+        }
+        file.force(true);
+      }
+      Files.move(
+          temp,
+          pathFor(bookFile),
+          StandardCopyOption.ATOMIC_MOVE,
+          StandardCopyOption.REPLACE_EXISTING);
+      made = false;
+      syncFolder(bookFile);
+    } catch (IOException | RuntimeException e) {
+      if (made) {
+        try {
+          Files.deleteIfExists(temp);
+        } catch (IOException | RuntimeException suppressed) {
+          e.addSuppressed(suppressed);
+        }
+      }
+      throw fail(
+          log,
+          Code.BOOK_KEY_FILE_FAILED,
+          new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED, e));
+    } finally {
+      Arrays.fill(json, (byte) 0);
+    }
+  }
+
+  /**
+   * Deletes a key file's temporary copy that a write left when it did not finish; called at start,
+   * before the book is opened. A failure is logged, not thrown: the old key file is still whole,
+   * and the next write fails loudly while the leftover is there.
+   */
+  public static void deleteLeftover(Path bookFile, Log log) {
+    try {
+      if (Files.deleteIfExists(tempPathFor(bookFile))) {
+        log.event(Code.BOOK_KEY_FILE_LEFTOVER_DELETED).emit();
+      }
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+  }
+
+  /** Makes the rename durable; a platform that cannot open a folder (Windows) is skipped. */
+  private static void syncFolder(Path bookFile) throws IOException {
+    Path folder = bookFile.toAbsolutePath().getParent();
+    if (folder == null) {
+      return;
+    }
+    try (FileChannel dir = FileChannel.open(folder, StandardOpenOption.READ)) {
+      dir.force(true);
+    } catch (IOException e) {
+      if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)
+          || !folder.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+        return;
+      }
+      throw e;
+    }
+  }
+
+  // ---- JSON -------------------------------------------------------------------------------------
+
+  byte[] toJson() {
+    Base64.Encoder b64 = Base64.getEncoder();
+    ObjectNode root = JSON.createObjectNode();
+    root.put("format", FORMAT_VERSION);
+    root.put("fileKeyId", b64.encodeToString(fileKeyId));
+    ArrayNode list = root.putArray("wraps");
+    for (Wrap w : wraps) {
+      ObjectNode o = list.addObject();
+      o.put("holder", w.holder());
+      o.put("kdf", w.kdf());
+      if (KDF_ARGON2ID.equals(w.kdf())) {
+        o.put("memoryKib", w.params().memoryKib());
+        o.put("iterations", w.params().iterations());
+        o.put("parallelism", w.params().parallelism());
+        o.put("salt", b64.encodeToString(w.salt()));
+      }
+      o.put("nonce", b64.encodeToString(w.nonce()));
+      o.put("wrappedKey", b64.encodeToString(w.wrapped()));
+    }
+    try {
+      return JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(root);
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException(e.getClass().getName());
+    }
+  }
+
+  /**
+   * @throws BookKeyException {@code BOOK_KEY_FILE_INVALID}, never with a message: a parser's
+   *     message can quote the file
+   */
+  static KeyFile parse(byte[] bytes) {
+    try {
+      JsonNode root = JSON.readTree(bytes);
+      requireObject(root, TOP_FIELDS);
+      JsonNode format = root.get("format");
+      if (!format.isInt() || format.intValue() != FORMAT_VERSION) {
+        throw invalid();
+      }
+      byte[] id = bytes(root.get("fileKeyId"), FILE_KEY_ID_BYTES);
+      JsonNode list = root.get("wraps");
+      if (list.getNodeType() != JsonNodeType.ARRAY) {
+        throw invalid();
+      }
+      List<Wrap> wraps = new ArrayList<>();
+      Set<String> seen = new HashSet<>();
+      for (JsonNode node : list) {
+        Wrap w = parseWrap(node);
+        if (!seen.add(w.holder())) {
+          throw invalid();
+        }
+        wraps.add(w);
+      }
+      return new KeyFile(id, wraps);
+    } catch (BookKeyException e) {
+      throw e;
+    } catch (IOException | RuntimeException e) {
+      throw new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_INVALID, e);
+    }
+  }
+
+  private static Wrap parseWrap(JsonNode node) {
+    if (!node.isObject()) {
+      throw invalid();
+    }
+    String holder = text(node.get("holder"));
+    String kdf = text(node.get("kdf"));
+    if (KDF_NONE.equals(kdf)) {
+      requireObject(node, NONE_FIELDS);
+      if (!MACHINE.equals(holder)) {
+        throw invalid();
+      }
+      return new Wrap(
+          holder,
+          kdf,
+          null,
+          null,
+          bytes(node.get("nonce"), NONCE_BYTES),
+          bytes(node.get("wrappedKey"), WRAPPED_BYTES));
+    }
+    if (!KDF_ARGON2ID.equals(kdf)) {
+      throw invalid();
+    }
+    requireObject(node, ARGON2_FIELDS);
+    if (!PASSWORD.equals(holder) && !Uid.isValid(holder)) {
+      throw invalid();
+    }
+    PasswordKey.Params params =
+        new PasswordKey.Params(
+            integer(node.get("memoryKib")),
+            integer(node.get("iterations")),
+            integer(node.get("parallelism")));
+    return new Wrap(
+        holder,
+        kdf,
+        params,
+        bytes(node.get("salt"), PasswordKey.SALT_BYTES),
+        bytes(node.get("nonce"), NONCE_BYTES),
+        bytes(node.get("wrappedKey"), WRAPPED_BYTES));
+  }
+
+  /** An object with exactly these fields, no more and no fewer. */
+  private static void requireObject(JsonNode node, Set<String> fields) {
+    if (node == null || !node.isObject() || node.size() != fields.size()) {
+      throw invalid();
+    }
+    for (Iterator<Map.Entry<String, JsonNode>> it = node.properties().iterator(); it.hasNext(); ) {
+      if (!fields.contains(it.next().getKey())) {
+        throw invalid();
+      }
+    }
+  }
+
+  private static String text(JsonNode node) {
+    if (node == null || !node.isTextual()) {
+      throw invalid();
+    }
+    return node.textValue();
+  }
+
+  private static int integer(JsonNode node) {
+    if (node == null || !node.isInt()) {
+      throw invalid();
+    }
+    return node.intValue();
+  }
+
+  private static byte[] bytes(JsonNode node, int length) {
+    byte[] b = Base64.getDecoder().decode(text(node));
+    if (b.length != length) {
+      throw invalid();
+    }
+    return b;
+  }
+
+  private static BookKeyException invalid() {
+    return new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_INVALID);
+  }
+
+  // ---- AES-256-GCM ------------------------------------------------------------------------------
+
+  private KeyFile with(Wrap wrap) {
+    List<Wrap> next = new ArrayList<>(wraps);
+    next.removeIf(w -> w.holder().equals(wrap.holder()));
+    next.add(wrap);
+    return new KeyFile(fileKeyId, next);
+  }
+
+  /** Format version (4 bytes, big endian) ‖ holder (UTF-8) ‖ {@code file_key_id}. */
+  private byte[] aad(String holder) {
+    byte[] h = holder.getBytes(UTF_8);
+    return ByteBuffer.allocate(4 + h.length + fileKeyId.length)
+        .putInt(FORMAT_VERSION)
+        .put(h)
+        .put(fileKeyId)
+        .array();
+  }
+
+  private static byte[] seal(byte[] key, byte[] nonce, byte[] aad, byte[] dataKey) {
+    RawKey k = new RawKey(key);
+    try {
+      Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+      c.init(Cipher.ENCRYPT_MODE, k, new GCMParameterSpec(TAG_BITS, nonce));
+      c.updateAAD(aad);
+      return c.doFinal(dataKey);
+    } catch (GeneralSecurityException e) {
+      // The JDK always has AES-GCM; a failure here is a bug, reported by class name only.
+      throw new IllegalStateException(e.getClass().getName());
+    } finally {
+      k.destroy();
+    }
+  }
+
+  private byte[] open(byte[] key, Wrap wrap) {
+    RawKey k = new RawKey(key);
+    byte[] dataKey = null;
+    try {
+      Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+      c.init(Cipher.DECRYPT_MODE, k, new GCMParameterSpec(TAG_BITS, wrap.nonce()));
+      c.updateAAD(aad(wrap.holder()));
+      dataKey = c.doFinal(wrap.wrapped());
+    } catch (AEADBadTagException e) {
+      throw new BookKeyException(BookKeyException.Reason.UNLOCK_FAILED);
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException(e.getClass().getName());
+    } finally {
+      k.destroy();
+    }
+    if (dataKey.length != ConnectionFactory.DATA_KEY_BYTES) {
+      Arrays.fill(dataKey, (byte) 0);
+      throw invalid();
+    }
+    return dataKey;
+  }
+
+  private static void requireDataKey(byte[] dataKey) {
+    if (dataKey.length != ConnectionFactory.DATA_KEY_BYTES) {
+      throw new IllegalArgumentException(
+          "data key must be " + ConnectionFactory.DATA_KEY_BYTES + " bytes");
+    }
+  }
+
+  private static byte[] random(int n) {
+    byte[] b = new byte[n];
+    RANDOM.nextBytes(b);
+    return b;
+  }
+
+  private static BookKeyException fail(Log log, BookKeyException e) {
+    return fail(log, Code.BOOK_UNLOCK_FAILED, e);
+  }
+
+  private static BookKeyException fail(Log log, Code code, BookKeyException e) {
+    log.event(code).with(Field.BOOK_KEY_REASON, e.reason()).with(Field.EXCEPTION, e).emit();
+    return e;
+  }
+
+  /**
+   * An AES key whose bytes this class owns and zeroes. The JDK's {@code SecretKeySpec} keeps a copy
+   * that cannot be destroyed. The cipher copies the key from {@link #getEncoded()} into its own key
+   * schedule, which lives until the cipher is collected: a limit of the JDK.
+   */
+  private static final class RawKey implements SecretKey {
+    private static final long serialVersionUID = 1L;
+    private final byte[] key;
+    private boolean destroyed;
+
+    RawKey(byte[] key) {
+      this.key = key.clone();
+    }
+
+    @Override
+    public String getAlgorithm() {
+      return "AES";
+    }
+
+    @Override
+    public String getFormat() {
+      return "RAW";
+    }
+
+    @Override
+    public byte[] getEncoded() {
+      return key.clone();
+    }
+
+    @Override
+    public void destroy() {
+      Arrays.fill(key, (byte) 0);
+      destroyed = true;
+    }
+
+    @Override
+    public boolean isDestroyed() {
+      return destroyed;
+    }
+  }
+}

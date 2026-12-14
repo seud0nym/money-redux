@@ -1473,6 +1473,33 @@ How it is used:
 - **Holders:** one `password` wrap in v0.2, then one per user once sign-in exists (D18.5), and optionally one
   `machine` wrap (D18.5). The recovery key needs no wrap (D18.3). A user's holder is written as their `app_user.uid`,
   an opaque string, because the book cannot be read while it is locked. The key file never refers to an integer id.
+- *Built (#271)* in `server/.../book`: `PasswordKey` (Argon2id), `KeyFile` (the wraps and the file), `RecoveryKey`
+  (D18.3's text forms) and `BookUnlock` (password, machine key or recovery key to an open `Book`). Library code
+  only: the routes and screens are build issues 3 and 4.
+  - **Argon2id timing, measured:** 64 MiB, t=3, p=4 took 481 ms for the first derivation in a fresh JVM and
+    144 to 192 ms for the next seven, on a 4-core cloud container (JDK 25, Bouncy Castle 1.86, which runs the
+    lanes on one thread). Under the 1 s bar with room for a PC two or three times slower, so the parameters are
+    not lowered. A modest PC has not been measured.
+  - **The file:** JSON, `{"format":1,"fileKeyId":…,"wraps":[…]}`, bytes in base64. A password or user wrap holds
+    `holder`, `kdf` (`argon2id`), `memoryKib`, `iterations`, `parallelism`, `salt`, `nonce` and `wrappedKey` (the
+    data key and GCM's 16-byte tag). The `machine` wrap has `kdf` `none`: the machine key is 32 random bytes and is
+    the AES key itself, so it has no salt or parameters. The associated data is the format version (4 bytes, big
+    endian) ‖ the holder (UTF-8) ‖ `file_key_id`. Reading is strict: an unknown or missing field, a duplicate
+    holder, a wrong length or parameters out of range (memory up to 2 GiB, 1 to 64 passes, 1 to 16 lanes, so a
+    damaged file cannot make unlock allocate without limit) make it `BOOK_KEY_FILE_INVALID`. No key file is
+    `BOOK_KEY_FILE_NOT_FOUND`.
+  - **Writing:** `<book>.keys.tmp` is created new and owner-only (a file or link already there fails the write),
+    written, fsynced, renamed over `<book>.keys` and the folder fsynced. A leftover `.keys.tmp` is deleted at
+    start (`BookStarter`), and logged as `book.key_file_leftover_deleted`.
+  - **Errors:** a wrong password or machine key, or no wrap for the holder, is `UNLOCK_FAILED`. A key the book
+    refuses at open (SQLite 26 `SQLITE_NOTADB`, or 11 `SQLITE_CORRUPT`) is `BOOK_KEY_FILE_INVALID` when it came
+    from the key file and `UNLOCK_FAILED` when it was a typed recovery key. Each is logged as
+    `book.unlock_failed` with its reason only. These are `BookKeyException` reasons; build issue 3 maps them to
+    the API's error codes.
+  - **In memory:** the password arrives as bytes (`PasswordKey.utf8Nfc` encodes it without a `String` unless it
+    needs normalising), and the password key, the unwrapped data key and the AES key object are zeroed after use.
+    The JDK's `SecretKeySpec` cannot be destroyed, so the AES key is held in a class of our own that zeroes it;
+    the cipher's own key schedule lasts until the cipher is collected, a limit of the JDK.
 - **D11's account-number key** in an encrypted book is wrapped by the file's data key, inside the book, in
   `book_key_wrap` with the new holder value `book`. Unlocking the book then unlocks the numbers, and one recovery key
   covers both. D11's own password and recovery wraps of that key are used only in a plain book.
@@ -1493,6 +1520,12 @@ How it is used:
 
 - **Format:** the 32 bytes in Crockford base32 (no I, L, O or U), with a 4-character checksum so that a typing error
   is caught before an unlock is tried. It is shown in groups of four.
+  - *Built (#271), `RecoveryKey`:* the 256 bits and 4 zero bits as 52 characters, then 4 checksum characters: 56
+    characters, shown as 14 groups of four joined by `-`. The checksum is a CRC over the 260 data bits with the
+    polynomial x²⁰ + x³ + 1, which catches every error within 20 consecutive bits of the 280, so every mistyped
+    character and every swap of two neighbouring characters, anywhere (`RECOVERY_KEY_INVALID`); the tests try
+    them all for one key. Reading accepts any case, spaces and hyphens, and reads I and L as 1 and O as 0. The hex
+    form is the 64 lowercase digits.
 - **When it is shown:** when the book is encrypted. Before the book is used, the user confirms they have saved it by
   typing back its last group (`RECOVERY_NOT_CONFIRMED` otherwise). The screen offers a printable page and a text
   download. The recovery key is never logged, never stored by the app and never in an error. *Settings → Show

@@ -7,6 +7,7 @@ import io.github.seud0nym.moneyredux.server.ConfigKey;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
 import io.github.seud0nym.moneyredux.server.Mode;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.BookKeyException;
 import io.github.seud0nym.moneyredux.server.imports.ExtractFailed;
 import io.github.seud0nym.moneyredux.server.imports.ImportCount;
 import io.github.seud0nym.moneyredux.server.imports.ImportException;
@@ -27,6 +28,7 @@ public enum Field implements LogField {
   CONFIG_KEY(ConfigKey.class),
   CONFIG_REASON(ConfigException.Reason.class),
   BOOK_REASON(BookException.Reason.class),
+  BOOK_KEY_REASON(BookKeyException.Reason.class),
   MIGRATIONS(FieldKind.NUM),
   BROWSER(AppWindow.Browser.class),
   STANDALONE_REASON(StandaloneException.Reason.class),

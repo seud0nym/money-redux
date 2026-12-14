@@ -4,6 +4,7 @@ import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
@@ -98,6 +99,8 @@ public final class BookStarter {
 
   private static Book open(Config config, Log log) {
     Path file = config.bookFile();
+    // A key file's temporary copy, left by a write that did not finish (D18.2).
+    KeyFile.deleteLeftover(file, log);
     if (Files.exists(file)) {
       warnIfShared(file, log);
       return Book.open(file, log);
