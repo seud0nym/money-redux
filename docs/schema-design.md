@@ -1476,13 +1476,16 @@ How it is used:
 - *Built (#271)* in `server/.../book`: `PasswordKey` (Argon2id), `KeyFile` (the wraps and the file), `RecoveryKey`
   (D18.3's text forms) and `BookUnlock` (password, machine key or recovery key to an open `Book`). Library code
   only: the routes and screens are build issues 3 and 4.
-  - **Argon2id timing, measured:** 64 MiB, t=3, p=4 took 481 ms for the first derivation in a fresh JVM and
-    144 to 192 ms for the next seven, on a 4-core cloud container (JDK 25, Bouncy Castle 1.86, which runs the
-    lanes on one thread). Under the 1 s bar with room for a PC two or three times slower, so the parameters are
-    not lowered. A modest PC has not been measured. To measure one, run `Argon2Timing` from the server jar
-    (`server/README.md`, Timing the password key): it reports the first derivation in a fresh JVM, the median
-    of the rest and a verdict against 1 s. Its first run on the same container gave 189 ms cold and 122 ms
-    warm.
+  - **Argon2id timing, measured** with `Argon2Timing` from the server jar (`server/README.md`, Timing the
+    password key), which reports the first derivation in a fresh JVM (what a person waits for at unlock), the
+    median of the rest and a verdict against the 1 s bar. Bouncy Castle 1.86 runs the lanes on one thread, so
+    single-core speed and memory bandwidth decide the time, not the number of cores.
+    - **Modest PC:** an Intel Core i3-5010U (2015 laptop class: 2 cores, 4 threads, 2.1 GHz, no turbo) with
+      6 GB of DDR3L, on Linux, Temurin 25 JRE, heap 1454 MiB. Three runs of five: first derivation 607, 550 and
+      581 ms; median of the rest 379, 358 and 372 ms. Verdict `UNDER_ONE_SECOND` each time.
+    - **Cloud container** (4-core Xeon at 2.3 GHz, JDK 25): first derivation 189 ms, median of the rest 122 ms.
+    - **Decision:** the parameters stay at 64 MiB, t=3, p=4. The modest PC's unlock takes about 0.6 s, 40% under
+      the bar.
   - **The file:** JSON, `{"format":1,"fileKeyId":…,"wraps":[…]}`, bytes in base64. A password or user wrap holds
     `holder`, `kdf` (`argon2id`), `memoryKib`, `iterations`, `parallelism`, `salt`, `nonce` and `wrappedKey` (the
     data key and GCM's 16-byte tag). The `machine` wrap has `kdf` `none`: the machine key is 32 random bytes and is
