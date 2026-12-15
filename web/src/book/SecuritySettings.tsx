@@ -3,7 +3,7 @@ import { useEffect, useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import { RecoveryKeyView } from './RecoveryKeyView'
-import { useKnownBookState, useShowRecoveryKey } from './useBook'
+import { Secret, useKnownBookState, useShowRecoveryKey } from './useBook'
 
 /**
  * Settings → Security: for an encrypted book, *Show recovery key* after the password is typed again
@@ -30,8 +30,12 @@ export function SecuritySettings() {
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!password) return
-    show.mutate(password, {
-      onSuccess: (keys) => setShown(keys),
+    show.mutate(new Secret(password), {
+      onSuccess: (keys) => {
+        setShown(keys)
+        // The key now lives only in this component's state, not in the mutation cache.
+        show.reset()
+      },
       onSettled: () => setPassword(''),
     })
   }

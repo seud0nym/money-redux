@@ -57,8 +57,7 @@ final class TransactionsHandler {
     TxnInput in = TxnInputParser.parse(ctx, true);
     String accountUid = ctx.pathParam("uid");
     TxnDetail out =
-        ServerApp.dsl(ctx)
-            .transactionResult(tx -> new TxnStore(tx.dsl()).create(accountUid, in));
+        ServerApp.dsl(ctx).transactionResult(tx -> new TxnStore(tx.dsl()).create(accountUid, in));
     ctx.status(201).json(out);
   }
 

@@ -13,7 +13,13 @@ import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import { RecoveryKeyView } from './RecoveryKeyView'
-import { STRONG_PASSWORD_LENGTH, useBeginSetup, useFinishSetup, useSetupPlain } from './useBook'
+import {
+  Secret,
+  STRONG_PASSWORD_LENGTH,
+  useBeginSetup,
+  useFinishSetup,
+  useSetupPlain,
+} from './useBook'
 
 /**
  * The first screen when there is no book (docs/schema-design.md D18.9): a password, then the recovery
@@ -52,11 +58,13 @@ function ChoosePassword({ onKey }: { onKey: (key: string) => void }) {
     event.preventDefault()
     setTried(true)
     if (!password || password !== again) return
-    begin.mutate(password, {
+    begin.mutate(new Secret(password), {
       onSuccess: (key) => {
         setPassword('')
         setAgain('')
         onKey(key)
+        // The key now lives only in the parent's state, not in the mutation cache.
+        begin.reset()
       },
     })
   }

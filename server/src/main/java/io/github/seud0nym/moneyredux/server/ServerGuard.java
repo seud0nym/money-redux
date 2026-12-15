@@ -43,8 +43,8 @@ final class ServerGuard {
   private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
 
   /**
-   * The request attribute holding the client's address as these rules determined it (the
-   * forwarded client behind a trusted proxy): for the unlock throttle and the secrets rule.
+   * The request attribute holding the client's address as these rules determined it (the forwarded
+   * client behind a trusted proxy): for the unlock throttle and the secrets rule.
    */
   static final String CLIENT_ATTR = "moneyredux.client";
 

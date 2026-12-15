@@ -125,7 +125,8 @@ class ImportNewBookApiTest {
     // As a plain setup makes it: the schema and the local user, no book row.
     Files.createDirectories(c.bookFile().getParent());
     book = Book.create(c.bookFile(), log);
-    Users.ensure(book.dsl(), Users.LOCAL, Users.LOCAL, Locale.forLanguageTag("en-AU").toLanguageTag());
+    Users.ensure(
+        book.dsl(), Users.LOCAL, Users.LOCAL, Locale.forLanguageTag("en-AU").toLanguageTag());
     stagingTemplate =
         StagingSamples.minimal(
             Files.createDirectories(tmp.resolve("staging-template")), "template.sqlite");

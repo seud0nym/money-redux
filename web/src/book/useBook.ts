@@ -58,10 +58,34 @@ export function useKnownBookState(): BookStatus | undefined {
   )
 }
 
+/**
+ * A password or recovery key handed to a mutation. The mutation cache keeps a mutation's variables,
+ * so a secret goes in this box, which the request empties: the cache then holds an empty box, not
+ * the text.
+ */
+export class Secret {
+  #value: string | undefined
+
+  constructor(value: string) {
+    this.#value = value
+  }
+
+  /** The text, once; the box is empty afterwards. */
+  take(): string {
+    const value = this.#value ?? ''
+    this.#value = undefined
+    return value
+  }
+}
+
+/** Options for a mutation that carries a secret: forgotten as soon as nothing shows it. */
+const SECRET_MUTATION = { gcTime: 0 }
+
 /** A mutation whose answer is the new book state. */
-function useStateChange<T>(send: (input: T) => Promise<BookStatus>) {
+function useStateChange<T>(send: (input: T) => Promise<BookStatus>, options = {}) {
   const client = useQueryClient()
   return useMutation({
+    ...options,
     mutationFn: send,
     onSuccess: (status) => applyBookStatus(client, status),
   })
@@ -69,11 +93,15 @@ function useStateChange<T>(send: (input: T) => Promise<BookStatus>) {
 
 /** Unlocks with the password, or with the recovery key. */
 export function useUnlock() {
-  return useStateChange(async (input: { password: string } | { recoveryKey: string }) => {
-    const { data, error } = await api.POST('/api/book/unlock', { body: input })
+  return useStateChange(async (input: { password: Secret } | { recoveryKey: Secret }) => {
+    const body =
+      'password' in input
+        ? { password: input.password.take() }
+        : { recoveryKey: input.recoveryKey.take() }
+    const { data, error } = await api.POST('/api/book/unlock', { body })
     if (error || !data) throw apiError(error)
     return data
-  })
+  }, SECRET_MUTATION)
 }
 
 /** Lock now: closes the book and shows the unlock screen in every window. */
@@ -86,13 +114,16 @@ export function useLock() {
 }
 
 /**
- * Setup, step 1: the password chosen; answers the recovery key, which the caller keeps in component
- * state only (never the query cache).
+ * Setup, step 1: the password chosen; answers the recovery key, which the caller copies into
+ * component state and then resets the mutation, so the mutation cache does not keep it.
  */
 export function useBeginSetup() {
   return useMutation({
-    mutationFn: async (password: string) => {
-      const { data, error } = await api.POST('/api/book/setup/key', { body: { password } })
+    ...SECRET_MUTATION,
+    mutationFn: async (password: Secret) => {
+      const { data, error } = await api.POST('/api/book/setup/key', {
+        body: { password: password.take() },
+      })
       if (error || !data?.recoveryKey) throw apiError(error)
       return data.recoveryKey
     },
@@ -119,11 +150,17 @@ export function useSetupPlain() {
   })
 }
 
-/** Show recovery key: the password typed again; the answer stays in component state only. */
+/**
+ * Show recovery key: the password typed again. The caller copies the answer into component state
+ * and then resets the mutation, as for {@link useBeginSetup}.
+ */
 export function useShowRecoveryKey() {
   return useMutation({
-    mutationFn: async (password: string) => {
-      const { data, error } = await api.POST('/api/book/recovery-key', { body: { password } })
+    ...SECRET_MUTATION,
+    mutationFn: async (password: Secret) => {
+      const { data, error } = await api.POST('/api/book/recovery-key', {
+        body: { password: password.take() },
+      })
       if (error || !data?.recoveryKey || !data.hex) throw apiError(error)
       return { recoveryKey: data.recoveryKey, hex: data.hex }
     },

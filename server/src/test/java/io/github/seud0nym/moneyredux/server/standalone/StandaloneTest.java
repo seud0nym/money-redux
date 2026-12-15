@@ -7,13 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.Config;
+import io.github.seud0nym.moneyredux.server.ImportStarter;
+import io.github.seud0nym.moneyredux.server.Mode;
+import io.github.seud0nym.moneyredux.server.ServerApp;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookUnlock;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.PasswordKey;
-import io.github.seud0nym.moneyredux.server.ImportStarter;
-import io.github.seud0nym.moneyredux.server.Mode;
-import io.github.seud0nym.moneyredux.server.ServerApp;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -241,8 +241,7 @@ class StandaloneTest {
   }
 
   @Test
-  void aLaunchOverAnEncryptedBookStartsLockedAndASlowUnlockDoesNotStopTheServer()
-      throws Exception {
+  void aLaunchOverAnEncryptedBookStartsLockedAndASlowUnlockDoesNotStopTheServer() throws Exception {
     makeEncryptedBook();
     Probe p = new Probe();
     Standalone.Started s = launchStarted(p);
@@ -261,8 +260,7 @@ class StandaloneTest {
     assertTrue(p.exits.isEmpty());
 
     HttpResponse<String> unlocked =
-        postJson(
-            base + "/api/book/unlock", cookie, "{\"password\":\"" + CANARY_PASSWORD + "\"}");
+        postJson(base + "/api/book/unlock", cookie, "{\"password\":\"" + CANARY_PASSWORD + "\"}");
     assertEquals(200, unlocked.statusCode(), unlocked.body());
     assertEquals(200, get(base + "/api/accounts", cookie).statusCode());
     assertFalse(buffer.toString(StandardCharsets.UTF_8).contains(CANARY_PASSWORD));
@@ -279,8 +277,7 @@ class StandaloneTest {
     assertInstanceOf(Standalone.Reused.class, l);
     assertEquals(1, second.urls.size());
     String cookie = openLaunchUrl(second.urls.get(0));
-    HttpResponse<String> state =
-        get("http://127.0.0.1:" + s.port() + "/api/book/state", cookie);
+    HttpResponse<String> state = get("http://127.0.0.1:" + s.port() + "/api/book/state", cookie);
     assertEquals(200, state.statusCode());
     assertTrue(state.body().contains("\"state\":\"LOCKED\""), state.body());
   }

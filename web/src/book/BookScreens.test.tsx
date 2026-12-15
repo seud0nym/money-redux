@@ -39,6 +39,16 @@ function renderWith(node: ReactNode, client: QueryClient = newClient()) {
   return client
 }
 
+/** Everything the mutation cache keeps: each mutation's variables and answer. */
+function mutationCacheText(client: QueryClient) {
+  return JSON.stringify(
+    client
+      .getMutationCache()
+      .getAll()
+      .map((m) => [m.state.variables, m.state.data, m.state.context]),
+  )
+}
+
 const refused = (code: string, params: Record<string, string> = {}) => ({
   data: undefined,
   error: { code, params },
@@ -64,12 +74,14 @@ describe('UnlockPage', () => {
   it('shows a wrong password, and a throttle with its seconds, from the catalogue', async () => {
     post.mockResolvedValueOnce(refused('UNLOCK_FAILED'))
     post.mockResolvedValueOnce(refused('UNLOCK_THROTTLED', { retryAfterSeconds: '4' }))
-    renderWith(<UnlockPage />)
+    const client = renderWith(<UnlockPage />)
     await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
     await userEvent.click(screen.getByRole('button', { name: 'Unlock' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       "That is not the book's password or recovery key.",
     )
+    // The failed mutation is still shown, but keeps no password.
+    expect(mutationCacheText(client)).not.toContain(PASSWORD)
     await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
     await userEvent.click(screen.getByRole('button', { name: 'Unlock' }))
     expect(await screen.findByText(/Wait 4 seconds/)).toBeInTheDocument()
@@ -145,6 +157,9 @@ describe('SetupPage', () => {
           .map((q) => q.state.data),
       ),
     ).not.toContain(KEY)
+    // Nor in the mutation cache, which keeps a mutation's variables and answer.
+    expect(mutationCacheText(client)).not.toContain(KEY)
+    expect(mutationCacheText(client)).not.toContain(PASSWORD)
 
     await userEvent.click(screen.getByRole('button', { name: 'Download as a text file' }))
     expect(names).toEqual([RECOVERY_KEY_FILE])
@@ -195,6 +210,8 @@ describe('SecuritySettings', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Show recovery key' }))
     expect(await screen.findByTestId('recovery-key')).toHaveTextContent(KEY)
     expect(screen.getByTestId('recovery-key-hex')).toHaveTextContent(HEX)
+    const cached = mutationCacheText(client)
+    for (const secret of [KEY, HEX, PASSWORD]) expect(cached).not.toContain(secret)
     await userEvent.click(screen.getByRole('button', { name: 'Hide' }))
     expect(screen.queryByTestId('recovery-key')).toBeNull()
   })

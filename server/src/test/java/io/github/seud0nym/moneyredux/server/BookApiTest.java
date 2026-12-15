@@ -51,7 +51,8 @@ class BookApiTest {
   private static final String CANARY_DIR = "CANARY_BOOK_API_DIR_3a9f";
   private static final String CANARY_BODY = "CANARY_PASSWORD_4d2e";
   private static final byte[] SQLITE_HEADER = "SQLite format 3\0".getBytes(StandardCharsets.UTF_8);
-  private static final Pattern RECOVERY_KEY = Pattern.compile("([0-9A-HJKMNP-TV-Z]{4}-){13}[0-9A-HJKMNP-TV-Z]{4}");
+  private static final Pattern RECOVERY_KEY =
+      Pattern.compile("([0-9A-HJKMNP-TV-Z]{4}-){13}[0-9A-HJKMNP-TV-Z]{4}");
   private static final Pattern HEX64 = Pattern.compile("[0-9a-f]{64}");
 
   @TempDir Path tmp;

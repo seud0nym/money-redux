@@ -108,15 +108,21 @@ public final class ServerApp {
       ImportService imports,
       Consumer<JavalinConfig> extra) {
     return create(
-        config, log, windows, guard, book == null ? null : BookHolder.of(book, imports), clock, extra);
+        config,
+        log,
+        windows,
+        guard,
+        book == null ? null : BookHolder.of(book, imports),
+        clock,
+        extra);
   }
 
   /**
    * As above, with the book in whatever state it starts in (docs/schema-design.md D18.4): its own
-   * routes ({@link BookHandler}) are served in every state, every other book route only while it
-   * is unlocked (423 {@code BOOK_LOCKED} otherwise). Each change of state, and each import's
-   * progress, is sent to every window connected to {@link #WS_PATH}; a window that connects is sent
-   * the current state. With no holder, no book route is registered.
+   * routes ({@link BookHandler}) are served in every state, every other book route only while it is
+   * unlocked (423 {@code BOOK_LOCKED} otherwise). Each change of state, and each import's progress,
+   * is sent to every window connected to {@link #WS_PATH}; a window that connects is sent the
+   * current state. With no holder, no book route is registered.
    */
   public static Javalin create(
       Config config,
@@ -202,8 +208,7 @@ public final class ServerApp {
             cfg.routes.post(
                 TransactionsHandler.CREATE_PATH, open(books, TransactionsHandler::create));
             cfg.routes.get(TransactionsHandler.ITEM_PATH, open(books, TransactionsHandler::get));
-            cfg.routes.put(
-                TransactionsHandler.ITEM_PATH, open(books, TransactionsHandler::update));
+            cfg.routes.put(TransactionsHandler.ITEM_PATH, open(books, TransactionsHandler::update));
             cfg.routes.delete(
                 TransactionsHandler.ITEM_PATH, open(books, TransactionsHandler::delete));
           }

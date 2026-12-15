@@ -2,7 +2,7 @@ import { Alert, Anchor, Button, PasswordInput, Stack, Text, TextInput, Title } f
 import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
-import { useUnlock } from './useBook'
+import { Secret, useUnlock } from './useBook'
 
 /** Errors that mean the password cannot work: only the recovery key can open the book. */
 const NEEDS_RECOVERY_KEY = new Set(['BOOK_KEY_FILE_MISSING', 'BOOK_KEY_FILE_INVALID'])
@@ -31,10 +31,13 @@ export function UnlockPage() {
     if (recovery) {
       if (!recoveryKey.trim()) return
       // Kept after a failure: a 56-character key with one typing error is fixed, not retyped.
-      unlock.mutate({ recoveryKey: recoveryKey.trim() }, { onError })
+      unlock.mutate({ recoveryKey: new Secret(recoveryKey.trim()) }, { onError })
     } else {
       if (!password) return
-      unlock.mutate({ password }, { onSettled: () => setPassword(''), onError })
+      unlock.mutate(
+        { password: new Secret(password) },
+        { onSettled: () => setPassword(''), onError },
+      )
     }
   }
 
