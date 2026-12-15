@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
-import { isUnauthorized, markUnauthorized } from '../api/session'
+import { isUnauthorized, markBookLocked, markUnauthorized } from '../api/session'
 import { applyBookStatus, type BookStatus } from '../book/useBook'
 
 export type ImportInfo = components['schemas']['ImportInfo']
@@ -11,7 +11,11 @@ export type ImportStatus = components['schemas']['ImportStatus']
 
 const KEY = ['import']
 
-/** How many import messages the WebSocket has delivered; lets an upload see if one arrived during it. */
+/**
+ * How many import and book-state messages the WebSocket has delivered; lets an upload see if one
+ * arrived during it. A book state counts: a lock and unlock replace the import service, and an
+ * upload answered after that describes a service that has gone.
+ */
 let socketMessages = 0
 
 /**
@@ -92,6 +96,8 @@ export function useStartImport() {
         headers: { [REQUEST_HEADER]: 'web' },
         body: form,
       })
+      // As the typed client does: the book was locked, so the gate asks for its state again.
+      if (response.status === 423) markBookLocked()
       const body: unknown = await response.json().catch(() => null)
       if (!response.ok) throw apiError(body)
       return body as ImportStatus
@@ -158,6 +164,7 @@ export function useImportEvents() {
         }
         // The book's state: sent on connect and on each change; the only message while locked.
         if (message.type === 'book' && message.state && typeof message.encrypted === 'boolean') {
+          socketMessages++
           applyBookStatus(client, { state: message.state, encrypted: message.encrypted })
           return
         }
