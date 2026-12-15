@@ -12,12 +12,14 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.BookUnlock;
+import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.db.Tables;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -72,6 +74,7 @@ class BookStarterTest {
   }
 
   private Path encryptedBook(String name) {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     Path file = tmp.resolve(name);
     byte[] dataKey = BookUnlock.newDataKey();
     Book.create(file, dataKey, log).close();
@@ -367,5 +370,40 @@ class BookStarterTest {
     assertFalse(logged().contains("book.location_shared"));
     BookStarter.start(config(link), log).close();
     assertTrue(logged().contains("book.location_shared"));
+  }
+
+  // ---- review fixes ----
+
+  @Test
+  void aFileThatIsNeitherPlainSqliteNorWholePagesIsNotTakenForAnEncryptedBook() throws Exception {
+    Path file = tmp.resolve("not-a-book.sqlite");
+    // More than the 16-byte header, and not a whole number of pages.
+    Files.writeString(file, "CANARY_NOT_A_BOOK_6b1d ".repeat(10), StandardCharsets.UTF_8);
+    BookException e = assertThrows(BookException.class, () -> BookStarter.start(config(file), log));
+    assertEquals(BookException.Reason.NOT_A_BOOK, e.reason());
+    assertFalse(logged().contains("CANARY_NOT_A_BOOK"));
+  }
+
+  @Test
+  void aLinkWhoseTargetIsMissingIsNotTakenForAVacantPath() throws Exception {
+    Path link = tmp.resolve("dangling.sqlite");
+    try {
+      Files.createSymbolicLink(link, tmp.resolve("missing-target.sqlite"));
+    } catch (UnsupportedOperationException | IOException e) {
+      assumeTrue(false, "symbolic links not available");
+    }
+    assertThrows(BookException.class, () -> BookStarter.start(config(link), log));
+  }
+
+  @Test
+  void aKilledImportsMoneyFileIsSweptAtStartEvenWithNoBookOpen() throws Exception {
+    Path run = tmp.resolve(ImportStarter.TEMP_DIR).resolve("run-killed");
+    Files.createDirectories(run);
+    Path left = Files.writeString(run.resolve("money.mny"), "CANARY_LEFT_MONEY_FILE_2c8a");
+    try (BookHolder holder = BookStarter.start(config(tmp.resolve("none.sqlite")), log)) {
+      assertEquals(new BookStatus(BookState.NO_BOOK, false), holder.status());
+      assertFalse(Files.exists(left), "a killed run's Money file does not wait for a book");
+      assertTrue(Files.isDirectory(holder.spoolDir()));
+    }
   }
 }

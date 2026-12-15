@@ -18,8 +18,10 @@ import {
   STRONG_PASSWORD_LENGTH,
   useBeginSetup,
   useFinishSetup,
+  useSecretsBlocked,
   useSetupPlain,
 } from './useBook'
+import { SecretsBlockedNotice } from './SecretsBlockedNotice'
 
 /**
  * The first screen when there is no book (docs/schema-design.md D18.9): a password, then the recovery
@@ -46,6 +48,7 @@ function ChoosePassword({ onKey }: { onKey: (key: string) => void }) {
   const { t } = useTranslation()
   const begin = useBeginSetup()
   const plain = useSetupPlain()
+  const blocked = useSecretsBlocked()
   const [password, setPassword] = useState('')
   const [again, setAgain] = useState('')
   const [tried, setTried] = useState(false)
@@ -70,6 +73,16 @@ function ChoosePassword({ onKey }: { onKey: (key: string) => void }) {
   }
 
   const err = begin.error ?? plain.error
+  if (blocked) {
+    // In server mode the book's protection is the operator's choice, made on the server itself:
+    // neither a password nor "no password" is taken over this connection.
+    return (
+      <Stack gap="md">
+        <Text>{t('book.setup.intro')}</Text>
+        <SecretsBlockedNotice />
+      </Stack>
+    )
+  }
   return (
     <>
       <form onSubmit={submit} noValidate autoComplete="off">

@@ -17,6 +17,7 @@ import io.javalin.http.Handler;
 import java.io.IOException;
 import java.nio.CharBuffer;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -81,6 +82,9 @@ public final class BookHolder implements AutoCloseable {
 
   // Guarded by attempts.
   private PendingSetup pending;
+
+  /** Guarded by attempts: a plain setup made the book, which has not opened yet. */
+  private boolean madePlain;
 
   /** The second step of an encrypted setup: the new data key, its wraps and the group to type. */
   private record PendingSetup(byte[] dataKey, KeyFile keys, char[] lastGroup) {
@@ -263,19 +267,24 @@ public final class BookHolder implements AutoCloseable {
         Thread.currentThread().interrupt();
         throw conflict(ErrorCode.BOOK_BUSY);
       }
+      boolean locked = false;
       try {
         if (imports != null && ImportStatus.RUNNING.equals(imports.status().state())) {
           throw conflict(ErrorCode.BOOK_BUSY);
         }
         state = BookState.LOCKED;
+        locked = true;
         closeOpenBook();
       } finally {
         write.unlock();
+        if (locked) {
+          // Even when closing reported an error, the book is gone from this holder and its key
+          // with it: every window must show the unlock screen. The error still reaches the caller.
+          log.event(Code.BOOK_LOCKED).emit();
+          notifyListeners(status());
+        }
       }
-      log.event(Code.BOOK_LOCKED).emit();
-      BookStatus s = status();
-      notifyListeners(s);
-      return s;
+      return status();
     } finally {
       attempts.unlock();
     }
@@ -340,12 +349,21 @@ public final class BookHolder implements AutoCloseable {
       try {
         made = Book.create(file, pending.dataKey(), log);
       } catch (BookException e) {
-        // Logged by Book. No book was made, so its wraps go too.
-        deleteKeyFile();
+        // Logged by Book. If no book was made its wraps go too; if a file was left, the wraps
+        // stay with it, since they may be all that opens it.
+        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+          deleteKeyFile();
+        }
         throw internal();
       }
       dropPending();
-      publish(made, true);
+      try {
+        publish(made, true);
+      } catch (RuntimeException e) {
+        // The encrypted book and its key file exist: the password opens it from now on.
+        becomeLocked();
+        throw e;
+      }
       return status();
     } finally {
       attempts.unlock();
@@ -360,17 +378,31 @@ public final class BookHolder implements AutoCloseable {
   BookStatus setupPlain() {
     attempts.lock();
     try {
-      requireNoBook();
-      dropPending();
-      BookStarter.prepareFolder(file, log);
       Book made;
-      try {
-        made = Book.create(file, log);
-      } catch (BookException e) {
-        // Logged by Book.
-        throw internal();
+      if (madePlain) {
+        // A plain setup made the book but it did not open (its user, its import service): open it
+        // again rather than make another, as a start would.
+        requireNoBookState();
+        try {
+          made = Book.open(file, log);
+        } catch (BookException e) {
+          // Logged by Book.
+          throw internal();
+        }
+      } else {
+        requireNoBook();
+        dropPending();
+        BookStarter.prepareFolder(file, log);
+        try {
+          made = Book.create(file, log);
+        } catch (BookException e) {
+          // Logged by Book.
+          throw internal();
+        }
+        madePlain = true;
       }
       publish(made, false);
+      madePlain = false;
       return status();
     } finally {
       attempts.unlock();
@@ -410,6 +442,24 @@ public final class BookHolder implements AutoCloseable {
       }
       try {
         throttle.succeeded(client);
+        // The key file could be another book's, paired with this one by a restore, with the same
+        // password: its key would not open this book, so it must not be shown as this book's.
+        boolean ours;
+        try {
+          ours = Book.keyOpens(file, dataKey);
+        } catch (BookException e) {
+          log.event(Code.BOOK_FAILED)
+              .with(Field.BOOK_REASON, e.reason())
+              .with(Field.EXCEPTION, e)
+              .emit();
+          throw internal();
+        }
+        if (!ours) {
+          log.event(Code.BOOK_UNLOCK_FAILED)
+              .with(Field.BOOK_KEY_REASON, BookKeyException.Reason.BOOK_KEY_FILE_INVALID)
+              .emit();
+          throw conflict(ErrorCode.BOOK_KEY_FILE_INVALID);
+        }
         return new char[][] {RecoveryKey.format(dataKey), RecoveryKey.hex(dataKey)};
       } finally {
         Arrays.fill(dataKey, (byte) 0);
@@ -554,10 +604,37 @@ public final class BookHolder implements AutoCloseable {
     };
   }
 
+  /**
+   * Setup only while there is no book: not in this holder, and no file on disk either, so a setup
+   * never writes a key file over the wraps of a book that exists (a setup whose book was made but
+   * did not open, for example).
+   */
   private void requireNoBook() {
+    requireNoBookState();
+    if (madePlain || Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+      throw conflict(ErrorCode.BOOK_EXISTS);
+    }
+  }
+
+  private void requireNoBookState() {
     if (state != BookState.NO_BOOK || closed) {
       throw conflict(ErrorCode.BOOK_EXISTS);
     }
+  }
+
+  /** After a setup made an encrypted book that did not open: show the unlock screen for it. */
+  private void becomeLocked() {
+    rw.writeLock().lock();
+    try {
+      if (closed) {
+        return;
+      }
+      state = BookState.LOCKED;
+      encrypted = true;
+    } finally {
+      rw.writeLock().unlock();
+    }
+    notifyListeners(status());
   }
 
   // Under attempts.

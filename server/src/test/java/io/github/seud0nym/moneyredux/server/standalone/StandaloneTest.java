@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.Config;
@@ -12,6 +13,7 @@ import io.github.seud0nym.moneyredux.server.Mode;
 import io.github.seud0nym.moneyredux.server.ServerApp;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookUnlock;
+import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import java.io.ByteArrayOutputStream;
@@ -220,6 +222,7 @@ class StandaloneTest {
   private static final String CANARY_PASSWORD = "CANARY_PASSWORD_4d2e";
 
   private void makeEncryptedBook() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     byte[] dataKey = BookUnlock.newDataKey();
     Book.create(config().bookFile(), dataKey, log()).close();
     KeyFile.create(dataKey, PasswordKey.utf8Nfc(CANARY_PASSWORD)).write(config().bookFile(), log());

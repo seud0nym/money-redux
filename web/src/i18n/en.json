@@ -190,7 +190,7 @@
     "BOOK_LOCKED": "The book is locked. Unlock it to continue.",
     "UNLOCK_FAILED": "That is not the book's password or recovery key.",
     "UNLOCK_THROTTLED": "Too many wrong attempts. Wait {{seconds}} seconds, then try again.",
-    "SECRET_NEEDS_TLS": "The server refused to take a password over this connection: it is not encrypted. Open the app on the server itself, or through HTTPS.",
+    "SECRET_NEEDS_TLS": "This connection is not encrypted, so the server does not take a password, a recovery key or the choice to have none over it. Do this in the app on the server itself.",
     "BOOK_KEY_FILE_MISSING": "The book's key file is missing, so its password cannot open it. Unlock it with the recovery key.",
     "BOOK_KEY_FILE_INVALID": "The book's key file cannot be used: it is damaged or belongs to another book. Unlock it with the recovery key.",
     "RECOVERY_KEY_INVALID": "That recovery key is not complete or has a typing error. Check each group of four.",

@@ -4,7 +4,16 @@ import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
 
+/** The state as unlock, lock, setup and the WebSocket give it. */
 export type BookStatus = components['schemas']['BookStatus']
+
+/**
+ * The state as the window holds it: {@link BookStatus}, plus whether this window may send a password
+ * or key (from `GET /api/book/state`; unknown until that has answered).
+ */
+export type BookView = BookStatus & {
+  secretsAllowed?: components['schemas']['BookStateView']['secretsAllowed']
+}
 
 /** The query key of the book's state. Every other query holds book data. */
 export const BOOK_STATE_KEY = ['book-state']
@@ -20,27 +29,64 @@ function closed(status: BookStatus | undefined) {
   return status?.state !== 'UNLOCKED'
 }
 
-/**
- * Takes a new book state. When the book closes (locked, or re-keying), every cached query of book
- * data is dropped, so a locked window keeps none of it. When it opens, everything is fetched afresh.
- */
-export function applyBookStatus(client: QueryClient, status: BookStatus) {
-  const before = client.getQueryData<BookStatus>(BOOK_STATE_KEY)
-  client.setQueryData(BOOK_STATE_KEY, status)
-  const others = {
-    predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== BOOK_STATE_KEY[0],
-  }
-  if (closed(status)) client.removeQueries(others)
-  else if (before && closed(before)) void client.invalidateQueries(others)
+/** Every query but the book's state: all of them hold book data. */
+const BOOK_DATA = {
+  predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== BOOK_STATE_KEY[0],
 }
 
-/** Where the book stands: which screen the window shows. Kept current by the WebSocket. */
+/**
+ * When the book is closed (locked, re-keying, or none), drops every cached query of book data, so a
+ * locked window keeps none of it. As it closes, it also drops the mutations, which keep what they
+ * sent and what came back (an entry saved, a payee named). A mutation still running is then in no
+ * cache, and nothing shows it once the window turns to the unlock screen.
+ */
+function forgetBookData(client: QueryClient, before: BookStatus | undefined, now: BookStatus) {
+  if (!closed(now)) return
+  client.removeQueries(BOOK_DATA)
+  if (before && !closed(before)) client.getMutationCache().clear()
+}
+
+/**
+ * How many states each client has been given by {@link applyBookStatus}. A state fetch that a newer
+ * state overtook while it was on its way keeps the newer one: its answer was read before it.
+ */
+const pushes = new WeakMap<QueryClient, number>()
+
+/**
+ * Takes a new book state, from a mutation or the WebSocket. When the book closes, its data goes
+ * ({@link forgetBookData}); when it opens, everything is fetched afresh. Whether secrets may be sent
+ * is a property of this window, not of the book, so it is kept.
+ */
+export function applyBookStatus(client: QueryClient, status: BookStatus) {
+  pushes.set(client, (pushes.get(client) ?? 0) + 1)
+  const before = client.getQueryData<BookView>(BOOK_STATE_KEY)
+  const view: BookView = { ...status, secretsAllowed: before?.secretsAllowed }
+  client.setQueryData(BOOK_STATE_KEY, view)
+  forgetBookData(client, before, view)
+  if (!closed(view) && before && closed(before)) void client.invalidateQueries(BOOK_DATA)
+}
+
+/**
+ * Where the book stands: which screen the window shows. Kept current by the WebSocket; fetched
+ * again when a book route answers 423, which drops the book data as the socket would.
+ */
 export function useBookState() {
+  const client = useQueryClient()
   return useQuery({
     queryKey: BOOK_STATE_KEY,
-    queryFn: async () => {
+    // The server is local or on the LAN: the browser's idea of being offline does not apply.
+    networkMode: 'always',
+    queryFn: async (): Promise<BookView> => {
+      const sent = pushes.get(client) ?? 0
       const { data, error } = await api.GET('/api/book/state')
       if (error || !data) throw apiError(error)
+      const current = client.getQueryData<BookView>(BOOK_STATE_KEY)
+      if ((pushes.get(client) ?? 0) !== sent && current) {
+        // A newer state arrived meanwhile (a lock over the socket): keep it, with what only this
+        // answer says.
+        return { ...current, secretsAllowed: data.secretsAllowed }
+      }
+      forgetBookData(client, current, data)
       return data
     },
   })
@@ -50,12 +96,20 @@ export function useBookState() {
  * The book's state as the gate last fetched it, without fetching: for the parts of the app the gate
  * shows only once the book is open (the shell, settings). Undefined outside the gate.
  */
-export function useKnownBookState(): BookStatus | undefined {
+export function useKnownBookState(): BookView | undefined {
   const client = useQueryClient()
   return useSyncExternalStore(
     (onChange) => client.getQueryCache().subscribe(onChange),
-    () => client.getQueryData<BookStatus>(BOOK_STATE_KEY),
+    () => client.getQueryData<BookView>(BOOK_STATE_KEY),
   )
+}
+
+/**
+ * Whether this window must not send a password or key: the server said so (`SECRET_NEEDS_TLS`), and
+ * the screens say it instead of asking for one, so a secret never crosses the network to be refused.
+ */
+export function useSecretsBlocked(): boolean {
+  return useKnownBookState()?.secretsAllowed === false
 }
 
 /**
@@ -81,10 +135,17 @@ export class Secret {
 /** Options for a mutation that carries a secret: forgotten as soon as nothing shows it. */
 const SECRET_MUTATION = { gcTime: 0 }
 
+/**
+ * The server is local or on the LAN, so a request goes even when the browser thinks it is offline:
+ * otherwise a mutation would wait, holding its secret, for a network it does not need.
+ */
+const ALWAYS = { networkMode: 'always' } as const
+
 /** A mutation whose answer is the new book state. */
 function useStateChange<T>(send: (input: T) => Promise<BookStatus>, options = {}) {
   const client = useQueryClient()
   return useMutation({
+    ...ALWAYS,
     ...options,
     mutationFn: send,
     onSuccess: (status) => applyBookStatus(client, status),
@@ -119,6 +180,7 @@ export function useLock() {
  */
 export function useBeginSetup() {
   return useMutation({
+    ...ALWAYS,
     ...SECRET_MUTATION,
     mutationFn: async (password: Secret) => {
       const { data, error } = await api.POST('/api/book/setup/key', {
@@ -156,6 +218,7 @@ export function useSetupPlain() {
  */
 export function useShowRecoveryKey() {
   return useMutation({
+    ...ALWAYS,
     ...SECRET_MUTATION,
     mutationFn: async (password: Secret) => {
       const { data, error } = await api.POST('/api/book/recovery-key', {

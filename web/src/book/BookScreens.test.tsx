@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { I18nextProvider } from 'react-i18next'
@@ -10,7 +10,7 @@ import { createI18n } from '../i18n'
 import { SecuritySettings } from './SecuritySettings'
 import { SetupPage } from './SetupPage'
 import { UnlockPage } from './UnlockPage'
-import { applyBookStatus, BOOK_STATE_KEY, RECOVERY_KEY_FILE } from './useBook'
+import { applyBookStatus, BOOK_STATE_KEY, RECOVERY_KEY_FILE, Secret, useBookState } from './useBook'
 
 // Synthetic values only: canary password and a made-up recovery key.
 const PASSWORD = 'CANARY_PASSWORD_9c1e'
@@ -18,8 +18,12 @@ const KEY = 'ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789-ABCD-EFGH-JKMN-PQRS-TVWX-Z9
 const HEX = 'ab'.repeat(32)
 
 const post = vi.fn()
+const get = vi.fn()
 vi.mock('../api/client', () => ({
-  api: { GET: vi.fn(), POST: (...args: unknown[]) => post(...args) },
+  api: {
+    GET: (...args: unknown[]) => get(...args),
+    POST: (...args: unknown[]) => post(...args),
+  },
 }))
 
 function newClient() {
@@ -39,13 +43,18 @@ function renderWith(node: ReactNode, client: QueryClient = newClient()) {
   return client
 }
 
-/** Everything the mutation cache keeps: each mutation's variables and answer. */
+/**
+ * Everything the mutation cache keeps: each mutation's variables and answer. A {@link Secret} box is
+ * opened, since its text is a private field that JSON would leave out: one the request did not
+ * empty shows its text here.
+ */
 function mutationCacheText(client: QueryClient) {
   return JSON.stringify(
     client
       .getMutationCache()
       .getAll()
       .map((m) => [m.state.variables, m.state.data, m.state.context]),
+    (_key, value: unknown) => (value instanceof Secret ? `Secret(${value.take()})` : value),
   )
 }
 
@@ -54,7 +63,41 @@ const refused = (code: string, params: Record<string, string> = {}) => ({
   error: { code, params },
 })
 
-beforeEach(() => post.mockReset())
+beforeEach(() => {
+  post.mockReset()
+  get.mockReset()
+})
+
+/** A client whose window the server said may not send secrets (server mode, plain HTTP, LAN). */
+function blockedClient(state: 'NO_BOOK' | 'LOCKED' | 'UNLOCKED', encrypted: boolean) {
+  const client = newClient()
+  client.setQueryData(BOOK_STATE_KEY, { state, encrypted, secretsAllowed: false })
+  return client
+}
+
+describe('a window that may not send secrets', () => {
+  it('says so on the unlock screen instead of asking for the password', () => {
+    renderWith(<UnlockPage />, blockedClient('LOCKED', true))
+    expect(screen.getByTestId('secrets-blocked')).toHaveTextContent(/not encrypted/)
+    expect(screen.queryByLabelText('Password')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Unlock' })).toBeNull()
+  })
+
+  it('leaves setup, with a password or without, to the server itself', () => {
+    renderWith(<SetupPage />, blockedClient('NO_BOOK', false))
+    expect(screen.getByTestId('secrets-blocked')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Password')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Continue without a password' })).toBeNull()
+  })
+
+  it('does not ask for the password to show the recovery key', () => {
+    renderWith(<SecuritySettings />, blockedClient('UNLOCKED', true))
+    expect(screen.getByTestId('secrets-blocked')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show recovery key' })).toBeNull()
+    expect(post).not.toHaveBeenCalled()
+  })
+})
 
 describe('UnlockPage', () => {
   it('unlocks with the password, which the browser is not offered to save', async () => {
@@ -91,12 +134,13 @@ describe('UnlockPage', () => {
   it('turns to the recovery key when the key file is missing, and says the book is otherwise lost', async () => {
     post.mockResolvedValueOnce(refused('BOOK_KEY_FILE_MISSING'))
     post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
-    renderWith(<UnlockPage />)
+    const client = renderWith(<UnlockPage />)
     await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
     await userEvent.click(screen.getByRole('button', { name: 'Unlock' }))
     expect(
       await screen.findByRole('heading', { name: 'Unlock with the recovery key' }),
     ).toBeInTheDocument()
+    expect(mutationCacheText(client)).not.toContain(PASSWORD)
     expect(screen.getByText(/the book is lost/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Use the password instead' })).toBeNull()
     await userEvent.type(screen.getByLabelText('Recovery key'), KEY)
@@ -104,6 +148,7 @@ describe('UnlockPage', () => {
     await waitFor(() =>
       expect(post).toHaveBeenLastCalledWith('/api/book/unlock', { body: { recoveryKey: KEY } }),
     )
+    expect(mutationCacheText(client)).not.toContain(KEY)
   })
 
   it('offers the recovery key through Forgot password?', async () => {
@@ -233,5 +278,65 @@ describe('applyBookStatus', () => {
     applyBookStatus(client, { state: 'LOCKED', encrypted: true })
     expect(client.getQueryData(['accounts'])).toBeUndefined()
     expect(client.getQueryData(BOOK_STATE_KEY)).toEqual({ state: 'LOCKED', encrypted: true })
+  })
+
+  it('drops the mutations, which keep what they saved, as the book locks', async () => {
+    const client = newClient()
+    client.setQueryData(BOOK_STATE_KEY, {
+      state: 'UNLOCKED',
+      encrypted: true,
+      secretsAllowed: true,
+    })
+    await client
+      .getMutationCache()
+      .build(client, { mutationFn: async (entry: string) => entry })
+      .execute('CANARY_SAVED_ENTRY_7f3a')
+    expect(mutationCacheText(client)).toContain('CANARY_SAVED_ENTRY_7f3a')
+    applyBookStatus(client, { state: 'LOCKED', encrypted: true })
+    expect(mutationCacheText(client)).not.toContain('CANARY_SAVED_ENTRY_7f3a')
+    // Whether this window may send secrets is not the book's to change.
+    expect(client.getQueryData(BOOK_STATE_KEY)).toEqual({
+      state: 'LOCKED',
+      encrypted: true,
+      secretsAllowed: true,
+    })
+  })
+})
+
+describe('useBookState', () => {
+  it('drops book data when a fetch finds the book locked, as when a 423 sends it back', async () => {
+    const client = newClient()
+    client.setQueryData(BOOK_STATE_KEY, {
+      state: 'UNLOCKED',
+      encrypted: true,
+      secretsAllowed: true,
+    })
+    client.setQueryData(['accounts'], { canary: 'CANARY_PAYEE_5e6f' })
+    get.mockResolvedValue({ data: { state: 'LOCKED', encrypted: true, secretsAllowed: true } })
+    // The cached state is stale, so mounting fetches it again, as the gate does after a 423.
+    const { result } = renderHook(() => useBookState(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    })
+    await waitFor(() => expect(result.current.data?.state).toBe('LOCKED'))
+    expect(client.getQueryData(['accounts'])).toBeUndefined()
+  })
+
+  it('keeps a lock that arrived while an older state was on its way', async () => {
+    const client = newClient()
+    let answer: (value: unknown) => void = () => {}
+    get.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const { result } = renderHook(() => useBookState(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    })
+    await waitFor(() => expect(get).toHaveBeenCalled())
+    // The socket says locked; then the state read before the lock arrives.
+    applyBookStatus(client, { state: 'LOCKED', encrypted: true })
+    answer({ data: { state: 'UNLOCKED', encrypted: true, secretsAllowed: true } })
+    await waitFor(() => expect(result.current.isFetching).toBe(false))
+    expect(result.current.data).toEqual({ state: 'LOCKED', encrypted: true, secretsAllowed: true })
   })
 })

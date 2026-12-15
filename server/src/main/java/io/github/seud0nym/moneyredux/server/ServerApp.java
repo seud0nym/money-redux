@@ -138,8 +138,16 @@ public final class ServerApp {
     }
     byte[] index = readIndex();
     Set<WsContext> sockets = ConcurrentHashMap.newKeySet();
+    Object bookMessages = new Object();
     if (books != null) {
-      books.onChange(status -> broadcast(sockets, BookHandler.BookMessage.of(status), log));
+      // Each book message is the state as it is when sent, under one monitor with a new window's
+      // first message: whichever order they race in, the last a window gets is the current state.
+      books.onChange(
+          status -> {
+            synchronized (bookMessages) {
+              broadcast(sockets, BookHandler.BookMessage.of(books.status()), log);
+            }
+          });
       if (books.importsEnabled()) {
         books.onImportChange(
             status -> broadcast(sockets, ImportHandler.ImportMessage.of(status), log));
@@ -218,9 +226,13 @@ public final class ServerApp {
                 ws.onConnect(
                     ctx -> {
                       ctx.enableAutomaticPings(PING_INTERVAL.toMillis(), TimeUnit.MILLISECONDS);
-                      sockets.add(ctx);
                       windows.opened();
-                      if (books != null) {
+                      if (books == null) {
+                        sockets.add(ctx);
+                        return;
+                      }
+                      synchronized (bookMessages) {
+                        sockets.add(ctx);
                         // The state only: while locked, nothing else goes over the socket.
                         try {
                           ctx.send(BookHandler.BookMessage.of(books.status()));

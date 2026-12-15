@@ -73,7 +73,7 @@ public final class ImportService implements AutoCloseable {
     this.tempRoot = tempRoot;
     this.log = log;
     try {
-      prepareRoot(tempRoot);
+      prepareRoot(tempRoot, log);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -81,24 +81,32 @@ public final class ImportService implements AutoCloseable {
 
   /**
    * Makes the temp root owner-only and empties it: it holds nothing but a run in progress and
-   * upload spool files, so anything found at start is left over from a process that was killed, and
-   * holds a Money file.
+   * upload spool files, so anything found when no service runs is left over from a process that was
+   * killed, and holds a Money file. Called by every new service, and at start before any book is
+   * open, so a book that starts locked does not keep a killed run's Money file until it is
+   * unlocked.
+   *
+   * @return the spool folder, made again empty
    */
-  private void prepareRoot(Path root) throws IOException {
+  public static Path prepareRoot(Path root, Log log) throws IOException {
     Files.createDirectories(root);
     // Owner-only (a POSIX mode, or an ACL on Windows); refuses to go on if it cannot be.
     OwnerOnly.restrict(root);
     try (Stream<Path> left = Files.list(root)) {
       for (Path p : left.toList()) {
-        deleteQuietly(p);
+        deleteQuietly(p, log);
       }
     }
-    Files.createDirectories(spoolDir());
+    return Files.createDirectories(spoolDir(root));
   }
 
   /** Where the web layer spools an upload too big for memory; deleted when the request ends. */
   public Path spoolDir() {
-    return tempRoot.resolve("spool");
+    return spoolDir(tempRoot);
+  }
+
+  private static Path spoolDir(Path root) {
+    return root.resolve("spool");
   }
 
   /** Where uploads and each run's folder go: the web layer points its upload cache here too. */
@@ -161,7 +169,7 @@ public final class ImportService implements AutoCloseable {
       Files.copy(money, file);
       Files.setLastModifiedTime(file, FileTime.fromMillis(savedAtMs));
     } catch (IOException | RuntimeException e) {
-      deleteQuietly(work);
+      deleteQuietly(work, log);
       publish(ImportStatus.failed("INTERNAL_ERROR", null));
       log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
       throw new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
@@ -176,7 +184,7 @@ public final class ImportService implements AutoCloseable {
     try {
       worker.execute(() -> run(runDir, file, password, confirmed, newBook));
     } catch (RuntimeException e) {
-      deleteQuietly(runDir);
+      deleteQuietly(runDir, log);
       publish(ImportStatus.failed("INTERNAL_ERROR", null));
       throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
     }
@@ -214,7 +222,7 @@ public final class ImportService implements AutoCloseable {
       throw e;
     } finally {
       // The user's file and staging are gone before anyone is told the run ended.
-      deleteQuietly(work);
+      deleteQuietly(work, log);
       synchronized (this) {
         if (work.equals(currentWork)) {
           currentWork = null;
@@ -247,7 +255,7 @@ public final class ImportService implements AutoCloseable {
    * logged; what is left is swept when the service next starts. The run's result is not changed by
    * it: by then the import has committed.
    */
-  private void deleteQuietly(Path dir) {
+  private static void deleteQuietly(Path dir, Log log) {
     if (dir == null) {
       return;
     }
@@ -289,7 +297,7 @@ public final class ImportService implements AutoCloseable {
           synchronized (this) {
             abandoned = currentWork;
           }
-          deleteQuietly(abandoned);
+          deleteQuietly(abandoned, log);
           log.event(Code.IMPORT_ABANDONED).emit();
           throw new ImportAbandonedException();
         }

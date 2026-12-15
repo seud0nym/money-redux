@@ -75,20 +75,30 @@ final class BookHandler {
   /** Response of {@code POST /api/book/recovery-key}: grouped, and as 64 hex digits. */
   public record RecoveryKeyShown(String recoveryKey, String hex) {}
 
+  /**
+   * Response of {@code GET /api/book/state}: the book's status, and whether this client may send a
+   * password or recovery key. When it may not ({@code SECRET_NEEDS_TLS}), the screens say so
+   * instead of asking for one, so a secret never crosses the network only to be refused.
+   */
+  public record BookStateView(BookState state, boolean encrypted, boolean secretsAllowed) {}
+
   @OpenApi(
       path = STATE_PATH,
       methods = HttpMethod.GET,
       operationId = "getBookState",
-      summary = "Whether there is a book, whether it is locked, and whether it is encrypted",
+      summary =
+          "Whether there is a book, whether it is locked and encrypted, and whether this client may"
+              + " send a password or key",
       tags = {"Book"},
       responses = {
         @OpenApiResponse(
             status = "200",
-            content = {@OpenApiContent(from = BookStatus.class)})
+            content = {@OpenApiContent(from = BookStateView.class)})
       })
   static void state(Context ctx) {
     noStore(ctx);
-    ctx.json(holder(ctx).status());
+    BookStatus s = holder(ctx).status();
+    ctx.json(new BookStateView(s.state(), s.encrypted(), safeForSecrets(ctx)));
   }
 
   @OpenApi(
@@ -117,7 +127,13 @@ final class BookHandler {
             status = "401",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
             status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
             status = "429",
@@ -129,7 +145,10 @@ final class BookHandler {
     try (SecretBody body = SecretBody.read(ctx, Set.of(PASSWORD, RECOVERY_KEY))) {
       char[] password = body.string(PASSWORD);
       char[] recovery = body.string(RECOVERY_KEY);
-      if ((password == null) == (recovery == null)
+      // A field given as anything but a string (true, say) is not absent: it is invalid.
+      if ((password == null && body.has(PASSWORD))
+          || (recovery == null && body.has(RECOVERY_KEY))
+          || (password == null) == (recovery == null)
           || (password != null && password.length == 0)
           || (recovery != null && recovery.length == 0)) {
         throw SecretBody.invalid();
@@ -194,6 +213,9 @@ final class BookHandler {
             status = "400",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
             status = "409",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
@@ -237,6 +259,9 @@ final class BookHandler {
             status = "400",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
             status = "409",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
@@ -254,8 +279,10 @@ final class BookHandler {
       operationId = "setupPlainBook",
       summary = "Setup without a password: make a book that is not encrypted",
       description =
-          "confirmNotEncrypted must be true: the user has confirmed the risk. Errors: 400"
-              + " INVALID_REQUEST, 409 BOOK_EXISTS.",
+          "confirmNotEncrypted must be true: the user has confirmed the risk. In server mode, like"
+              + " the encrypted setup, only from the server itself: whether the book is encrypted is"
+              + " the operator's decision. Errors: 400 INVALID_REQUEST, 403 SECRET_NEEDS_TLS, 409"
+              + " BOOK_EXISTS.",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -269,11 +296,16 @@ final class BookHandler {
             status = "400",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
             status = "409",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void setupPlain(Context ctx) {
     noStore(ctx);
+    // No secret is sent, but the choice not to encrypt is made where one would be.
+    requireSafeForSecrets(ctx);
     try (SecretBody body = SecretBody.read(ctx, Set.of(CONFIRM_PLAIN))) {
       if (!Boolean.TRUE.equals(body.bool(CONFIRM_PLAIN))) {
         throw SecretBody.invalid();
@@ -307,7 +339,13 @@ final class BookHandler {
             status = "401",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
             status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
             status = "429",
@@ -370,12 +408,18 @@ final class BookHandler {
    * (D18.5, a later build issue), only loopback clients may send or receive one.
    */
   private static void requireSafeForSecrets(Context ctx) {
-    if (ctx.appData(ServerApp.MODE) == Mode.SERVER) {
-      InetAddress c = client(ctx);
-      if (c == null || !c.isLoopbackAddress()) {
-        throw new ApiException(403, ErrorCode.SECRET_NEEDS_TLS, Map.of());
-      }
+    if (!safeForSecrets(ctx)) {
+      throw new ApiException(403, ErrorCode.SECRET_NEEDS_TLS, Map.of());
     }
+  }
+
+  /** Whether this client may send or receive a password or key: the rule above, as a question. */
+  private static boolean safeForSecrets(Context ctx) {
+    if (ctx.appData(ServerApp.MODE) != Mode.SERVER) {
+      return true;
+    }
+    InetAddress c = client(ctx);
+    return c != null && c.isLoopbackAddress();
   }
 
   /**

@@ -11,6 +11,7 @@ import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.Locale;
@@ -44,17 +45,24 @@ public final class BookStarter {
    * @throws IllegalStateException if the book file would be inside the import temp folder
    */
   public static BookHolder start(Config config, Log log, Locale locale) {
+    return start(config, log, locale, new UnlockThrottle());
+  }
+
+  /** {@link #start(Config, Log, Locale)} with the given unlock throttle: for tests with a clock. */
+  static BookHolder start(Config config, Log log, Locale locale, UnlockThrottle throttle) {
     Path file = config.bookFile();
     // A key file's temporary copy, left by a write that did not finish (D18.2).
     KeyFile.deleteLeftover(file, log);
     // Before anything is opened or made: the import service empties that folder.
     ImportStarter.check(config);
-    Path spool = ImportStarter.spoolDir(config);
+    Path spool = ImportStarter.spoolDir(config, log);
     Function<Book, ImportService> imports = b -> ImportStarter.open(config, b, log);
-    if (!Files.exists(file)) {
+    // Not following a link: a link whose target is missing is not a vacant path, and setup could
+    // not make the book there. Reading it below reports it.
+    if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
       warnIfShared(file, log);
       return new BookHolder(
-          file, log, locale, imports, spool, new UnlockThrottle(), BookState.NO_BOOK, false, null);
+          file, log, locale, imports, spool, throttle, BookState.NO_BOOK, false, null);
     }
     warnIfShared(file, log);
     boolean encrypted;
@@ -65,13 +73,13 @@ public final class BookStarter {
     }
     if (encrypted) {
       return new BookHolder(
-          file, log, locale, imports, spool, new UnlockThrottle(), BookState.LOCKED, true, null);
+          file, log, locale, imports, spool, throttle, BookState.LOCKED, true, null);
     }
     Book book = Book.open(file, log);
     try {
       Users.ensure(book.dsl(), Users.LOCAL, Users.LOCAL, locale.toLanguageTag());
       return new BookHolder(
-          file, log, locale, imports, spool, new UnlockThrottle(), BookState.UNLOCKED, false, book);
+          file, log, locale, imports, spool, throttle, BookState.UNLOCKED, false, book);
     } catch (RuntimeException e) {
       if (e instanceof BookException b) {
         failed(log, b);

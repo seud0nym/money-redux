@@ -3,6 +3,7 @@ import { useEffect, useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import { RecoveryKeyView } from './RecoveryKeyView'
+import { SecretsBlockedNotice } from './SecretsBlockedNotice'
 import { Secret, useKnownBookState, useShowRecoveryKey } from './useBook'
 
 /**
@@ -60,6 +61,8 @@ export function SecuritySettings() {
                 {t('book.security.hide')}
               </Button>
             </>
+          ) : data.secretsAllowed === false ? (
+            <SecretsBlockedNotice />
           ) : (
             <form onSubmit={submit} noValidate autoComplete="off">
               <Stack gap="sm">

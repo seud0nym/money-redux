@@ -20,9 +20,6 @@ public final class ImportStarter {
   /** Under the data folder; emptied at start. */
   public static final String TEMP_DIR = "import-tmp";
 
-  /** Under {@link #TEMP_DIR}: where the web layer spools an upload too big for memory. */
-  static final String SPOOL_DIR = "spool";
-
   private ImportStarter() {}
 
   /**
@@ -73,14 +70,15 @@ public final class ImportStarter {
   }
 
   /**
-   * The folder an upload too big for memory is spooled to, made now so the HTTP server can be
-   * pointed at it before any book is open.
+   * Empties the temp folder of what a killed run left (a Money file, staging), whether or not a
+   * book opens now, and returns the folder an upload too big for memory is spooled to, made so the
+   * HTTP server can be pointed at it before any book is open. Call after {@link #check}.
    *
    * @throws UncheckedIOException if it cannot be made
    */
-  static Path spoolDir(Config config) {
+  static Path spoolDir(Config config, Log log) {
     try {
-      return Files.createDirectories(tempRoot(config).resolve(SPOOL_DIR));
+      return ImportService.prepareRoot(tempRoot(config), log);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }

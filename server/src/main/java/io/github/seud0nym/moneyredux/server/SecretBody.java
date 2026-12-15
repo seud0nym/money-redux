@@ -6,6 +6,8 @@ import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.core.util.JsonRecyclerPools;
 import io.javalin.http.Context;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -52,7 +54,7 @@ final class SecretBody implements AutoCloseable {
     if (length > MAX_BYTES) {
       throw invalid();
     }
-    byte[] bytes = ctx.bodyAsBytes();
+    byte[] bytes = readAtMost(ctx);
     SecretBody body = new SecretBody();
     try {
       if (bytes.length > MAX_BYTES) {
@@ -69,6 +71,20 @@ final class SecretBody implements AutoCloseable {
       throw invalid();
     } finally {
       Arrays.fill(bytes, (byte) 0);
+    }
+  }
+
+  /**
+   * The body, read straight from the request and never more than one byte past {@link #MAX_BYTES}
+   * (which the caller then refuses), so a body sent without a length is not buffered whole first.
+   */
+  private static byte[] readAtMost(Context ctx) {
+    try {
+      InputStream in = ctx.req().getInputStream();
+      return in.readNBytes(MAX_BYTES + 1);
+    } catch (IOException | RuntimeException e) {
+      // The connection failed, or the server would not read the body: nothing about it is told.
+      throw invalid();
     }
   }
 

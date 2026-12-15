@@ -2,13 +2,16 @@ package io.github.seud0nym.moneyredux.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookUnlock;
+import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import io.github.seud0nym.moneyredux.server.book.RecoveryKey;
@@ -34,6 +37,7 @@ import java.util.Locale;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
@@ -54,6 +58,7 @@ class BookApiTest {
   private static final Pattern RECOVERY_KEY =
       Pattern.compile("([0-9A-HJKMNP-TV-Z]{4}-){13}[0-9A-HJKMNP-TV-Z]{4}");
   private static final Pattern HEX64 = Pattern.compile("[0-9a-f]{64}");
+  private static final long FROZEN_NANOS = 1_000_000_000_000L;
 
   @TempDir Path tmp;
 
@@ -98,9 +103,18 @@ class BookApiTest {
     }
   }
 
+  /** Network rules for server mode; null for the defaults. */
+  private NetworkAccess access;
+
+  /** Sent as {@code X-Forwarded-For} when set: a LAN client behind a trusted proxy. */
+  private String forwardedFor;
+
   private Config config() {
-    return new Config(
-        mode, "127.0.0.1", 0, tmp, true, tmp.resolve("logs"), bookFile, Duration.ofSeconds(15));
+    Path logs = tmp.resolve("logs");
+    Duration grace = Duration.ofSeconds(15);
+    return access == null
+        ? new Config(mode, "127.0.0.1", 0, tmp, true, logs, bookFile, grace)
+        : new Config(mode, "127.0.0.1", 0, tmp, true, logs, bookFile, grace, access);
   }
 
   /** Starts the server over {@code file} (which may not exist), in the given mode. */
@@ -114,7 +128,8 @@ class BookApiTest {
   private void restart() {
     stopServer();
     Config c = config();
-    holder = BookStarter.start(c, log);
+    // A clock that does not move: a slow test run cannot outwait a throttle it means to meet.
+    holder = BookStarter.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> FROZEN_NANOS));
     tracker = WindowTracker.counting();
     guard = mode == Mode.STANDALONE ? Guard.create(() -> {}) : null;
     app = ServerApp.create(c, log, tracker, guard, holder, Clock.systemDefaultZone(), cfg -> {});
@@ -135,6 +150,7 @@ class BookApiTest {
 
   /** An encrypted book with its key file, opened by {@link #PASSWORD}; returns the data key. */
   private byte[] encryptedBook(Path file) {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     byte[] dataKey = BookUnlock.newDataKey();
     Book.create(file, dataKey, log).close();
     KeyFile.create(dataKey, PasswordKey.utf8Nfc(PASSWORD)).write(file, log);
@@ -157,6 +173,9 @@ class BookApiTest {
     }
     if (contentType != null) {
       b.header("Content-Type", contentType);
+    }
+    if (forwardedFor != null) {
+      b.header("X-Forwarded-For", forwardedFor);
     }
     b.method(
         method,
@@ -188,6 +207,7 @@ class BookApiTest {
   }
 
   private Resp setupKey() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     return post("/api/book/setup/key", "{\"password\":" + quote(PASSWORD) + "}");
   }
 
@@ -797,5 +817,136 @@ class BookApiTest {
     assertInvalidRequests(
         "/api/book/recovery-key", "application/json", passwordBodies(), CANARY_BODY);
     assertInvalidRequests("/api/book/recovery-key", "text/plain", validPasswordBody(), CANARY_BODY);
+  }
+
+  // ---- review fixes ----
+
+  @Test
+  void aLanClientInServerModeIsToldBeforeItSendsASecretThatItMayNot() throws Exception {
+    access = NetworkAccess.parse("127.0.0.0/8,192.168.0.0/16", "127.0.0.1", null);
+    start(Mode.SERVER, tmp.resolve("lan.sqlite"));
+
+    forwardedFor = "192.168.1.20";
+    Resp lan = get("/api/book/state");
+    assertState(lan, "NO_BOOK", false);
+    assertFalse(lan.json().get("secretsAllowed").asBoolean(), lan.body());
+    assertError(
+        post("/api/book/setup/key", "{\"password\":" + quote(PASSWORD) + "}"),
+        403,
+        "SECRET_NEEDS_TLS");
+    // Choosing a book without a password is the operator's decision too, not a LAN client's.
+    assertError(
+        post("/api/book/setup/plain", "{\"confirmNotEncrypted\":true}"), 403, "SECRET_NEEDS_TLS");
+    assertFalse(Files.exists(bookFile), "no book was made");
+  }
+
+  @Test
+  void aLoopbackClientInServerModeMaySendSecrets() throws Exception {
+    start(Mode.SERVER, tmp.resolve("loopback-secrets.sqlite"));
+    Resp r = get("/api/book/state");
+    assertTrue(r.json().get("secretsAllowed").asBoolean(), r.body());
+  }
+
+  @Test
+  void theStandaloneWindowMaySendSecrets() throws Exception {
+    start(Mode.STANDALONE, tmp.resolve("standalone-secrets.sqlite"));
+    Resp r = get("/api/book/state");
+    assertTrue(r.json().get("secretsAllowed").asBoolean(), r.body());
+  }
+
+  @Test
+  void aSetupWhoseBookWasMadeButDidNotOpenLeavesItLockedWithItsKeysAndRefusesAnotherSetup() {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    Path file = tmp.resolve("made-not-opened.sqlite");
+    List<String> heard = new CopyOnWriteArrayList<>();
+    try (BookHolder h =
+        new BookHolder(
+            file,
+            log,
+            Locale.ROOT,
+            b -> {
+              throw new IllegalStateException("synthetic failure after the book was made");
+            },
+            null,
+            new UnlockThrottle(),
+            BookState.NO_BOOK,
+            false,
+            null)) {
+      h.onChange(s -> heard.add(s.state().name()));
+      char[] key = h.beginEncryptedSetup(PasswordKey.utf8Nfc(PASSWORD));
+      char[] last = Arrays.copyOfRange(key, key.length - 4, key.length);
+      assertThrows(IllegalStateException.class, () -> h.finishEncryptedSetup(last));
+
+      assertEquals(new BookStatus(BookState.LOCKED, true), h.status());
+      assertEquals(List.of("LOCKED"), heard, "every window is told to show the unlock screen");
+      ApiException again =
+          assertThrows(ApiException.class, () -> h.beginEncryptedSetup(PasswordKey.utf8Nfc("x")));
+      assertEquals(ErrorCode.BOOK_EXISTS, again.code());
+      assertTrue(Files.exists(KeyFile.pathFor(file)), "the book's wraps are kept");
+      byte[] dataKey =
+          KeyFile.read(file, log).unwrap(KeyFile.PASSWORD, PasswordKey.utf8Nfc(PASSWORD));
+      assertEquals(32, dataKey.length, "the password still opens the book that was made");
+    }
+    assertFalse(logged().contains(PASSWORD));
+  }
+
+  @Test
+  void anUnlockCredentialGivenAsABooleanIsInvalidNotAbsent() throws Exception {
+    start(Mode.SERVER, plainBook("bool-credential.sqlite"));
+    for (String body :
+        List.of(
+            "{\"password\":\"CANARY_BOOL_PW_1f4a\",\"recoveryKey\":true}",
+            "{\"password\":false,\"recoveryKey\":\"CANARY_BOOL_PW_1f4a\"}")) {
+      Resp r = post("/api/book/unlock", body);
+      assertError(r, 400, "INVALID_REQUEST");
+      assertFalse(r.body().contains("CANARY_BOOL_PW"));
+    }
+  }
+
+  @Test
+  void showRecoveryKeyRefusesAKeyFileOfAnotherBookThatHasTheSamePassword() throws Exception {
+    Path file = tmp.resolve("paired-wrongly.sqlite");
+    byte[] dataKey = encryptedBook(file);
+    // A restore paired this book with another book's key file, made with the same password.
+    KeyFile.create(BookUnlock.newDataKey(), PasswordKey.utf8Nfc(PASSWORD)).write(file, log);
+    start(Mode.SERVER, file);
+    assertState(unlockWithRecoveryKey(new String(RecoveryKey.format(dataKey))), "UNLOCKED", true);
+
+    Resp shown = post("/api/book/recovery-key", "{\"password\":" + quote(PASSWORD) + "}");
+    assertError(shown, 409, "BOOK_KEY_FILE_INVALID");
+    assertFalse(RECOVERY_KEY.matcher(shown.body()).find(), "no key is shown");
+    assertFalse(HEX64.matcher(shown.body()).find(), "no key is shown");
+  }
+
+  @Test
+  void aPlainSetupWhoseBookDidNotOpenCanBeRetriedWithoutMakingAnother() {
+    Path file = tmp.resolve("plain-retry.sqlite");
+    AtomicBoolean failNext = new AtomicBoolean(true);
+    try (BookHolder h =
+        new BookHolder(
+            file,
+            log,
+            Locale.ROOT,
+            b -> {
+              if (failNext.getAndSet(false)) {
+                throw new IllegalStateException("synthetic failure after the book was made");
+              }
+              return null;
+            },
+            null,
+            new UnlockThrottle(),
+            BookState.NO_BOOK,
+            false,
+            null)) {
+      assertThrows(IllegalStateException.class, h::setupPlain);
+      assertTrue(Files.exists(file));
+      assertEquals(new BookStatus(BookState.NO_BOOK, false), h.status());
+      // An encrypted setup may not take its place now.
+      ApiException refused =
+          assertThrows(ApiException.class, () -> h.beginEncryptedSetup(new byte[] {1}));
+      assertEquals(ErrorCode.BOOK_EXISTS, refused.code());
+
+      assertEquals(new BookStatus(BookState.UNLOCKED, false), h.setupPlain());
+    }
   }
 }

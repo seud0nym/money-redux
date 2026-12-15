@@ -288,7 +288,8 @@ public final class Book implements AutoCloseable {
    * shorter than that header is not called encrypted: {@link #open} then reports what it is.
    *
    * @throws BookException {@code NOT_FOUND} if there is no regular file, {@code OPEN_FAILED} if it
-   *     cannot be read
+   *     cannot be read, {@code NOT_A_BOOK} if it is neither plain SQLite nor the size of any
+   *     database
    */
   public static boolean encryptedOnDisk(Path file) {
     if (!Files.isRegularFile(file)) {
@@ -307,7 +308,50 @@ public final class Book implements AutoCloseable {
     } catch (IOException | RuntimeException e) {
       throw new BookException(BookException.Reason.OPEN_FAILED, e);
     }
-    return read == head.length && !java.util.Arrays.equals(head, PLAIN_HEADER);
+    if (read < head.length || java.util.Arrays.equals(head, PLAIN_HEADER)) {
+      return false;
+    }
+    // Without the key an encrypted file cannot be told from any other: only its shape can be
+    // checked. An SQLCipher book, like any SQLite file, is a whole number of pages, each a power of
+    // two of at least 512 bytes, so any other size is not a book at all.
+    long size;
+    try {
+      size = Files.size(file);
+    } catch (IOException | RuntimeException e) {
+      throw new BookException(BookException.Reason.OPEN_FAILED, e);
+    }
+    if (size % MIN_PAGE_BYTES != 0) {
+      throw new BookException(BookException.Reason.NOT_A_BOOK, null);
+    }
+    return true;
+  }
+
+  /** SQLite's smallest page; every database file is a whole number of pages. */
+  private static final int MIN_PAGE_BYTES = 512;
+
+  /**
+   * Whether {@code dataKey} opens the encrypted book {@code file}: a read-only connection with it
+   * reads the schema. For a key unwrapped from the key file while the book is open, to make sure
+   * that key file is this book's. The key is only read.
+   *
+   * @throws BookException {@code OPEN_FAILED} for any failure other than the key being refused
+   */
+  public static boolean keyOpens(Path file, byte[] dataKey) {
+    DataSource readOnly = null;
+    try {
+      readOnly = ConnectionFactory.readOnlyForFile(file, dataKey);
+      DSL.using(readOnly, SQLDialect.SQLITE).fetchValue("select count(*) from sqlite_master");
+      return true;
+    } catch (RuntimeException e) {
+      if (BookUnlock.keyRefused(e)) {
+        return false;
+      }
+      throw new BookException(BookException.Reason.OPEN_FAILED, e);
+    } finally {
+      if (readOnly != null) {
+        ConnectionFactory.forget(readOnly);
+      }
+    }
   }
 
   /**

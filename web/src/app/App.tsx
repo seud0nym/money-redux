@@ -9,7 +9,7 @@ import { BookGate } from '../book/BookGate'
 import { InvestmentsPage } from '../investments/InvestmentsPage'
 import { ImportPage } from '../importer/ImportPage'
 import { RegisterPage } from '../register/RegisterPage'
-import { AwaitFormatSettings } from '../settings/FormatSettings'
+import { AwaitFormatSettings, FormatSettingsProvider } from '../settings/FormatSettings'
 import { SettingsPage } from '../settings/SettingsPage'
 import { AboutPage, NotFoundPage } from './pages'
 
@@ -39,41 +39,44 @@ export function App() {
   return (
     <MantineProvider theme={theme} defaultColorScheme="auto">
       <BookGate>
-        <Routes>
-          <Route element={<Shell />}>
-            <Route index element={<AccountsPage />} />
-            <Route
-              path="accounts/:uid"
-              element={
-                <AwaitFormatSettings>
-                  <RegisterPage />
-                </AwaitFormatSettings>
-              }
-            />
-            <Route
-              path="bills"
-              element={
-                <PageErrorBoundary>
-                  <Suspense fallback={<Loader />}>
-                    <BillsPage />
-                  </Suspense>
-                </PageErrorBoundary>
-              }
-            />
-            <Route
-              path="investments"
-              element={
-                <AwaitFormatSettings>
-                  <InvestmentsPage />
-                </AwaitFormatSettings>
-              }
-            />
-            <Route path="import" element={<ImportPage />} />
-            <Route path="settings" element={<SettingsPage />} />
-            <Route path="about" element={<AboutPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Route>
-        </Routes>
+        {/* Inside the gate: the user's settings are book data, fetched afresh at each unlock. */}
+        <FormatSettingsProvider>
+          <Routes>
+            <Route element={<Shell />}>
+              <Route index element={<AccountsPage />} />
+              <Route
+                path="accounts/:uid"
+                element={
+                  <AwaitFormatSettings>
+                    <RegisterPage />
+                  </AwaitFormatSettings>
+                }
+              />
+              <Route
+                path="bills"
+                element={
+                  <PageErrorBoundary>
+                    <Suspense fallback={<Loader />}>
+                      <BillsPage />
+                    </Suspense>
+                  </PageErrorBoundary>
+                }
+              />
+              <Route
+                path="investments"
+                element={
+                  <AwaitFormatSettings>
+                    <InvestmentsPage />
+                  </AwaitFormatSettings>
+                }
+              />
+              <Route path="import" element={<ImportPage />} />
+              <Route path="settings" element={<SettingsPage />} />
+              <Route path="about" element={<AboutPage />} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Route>
+          </Routes>
+        </FormatSettingsProvider>
       </BookGate>
     </MantineProvider>
   )

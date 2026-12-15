@@ -1611,12 +1611,21 @@ How it is used:
 - *Built (#272)* in `server/.../server`: `BookHolder` holds the book's state and the open book, and gates every
   book route behind a read lock (a lock or an unlock takes the write lock, so a book is never closed under a
   request); `BookHandler` serves the state, unlock, lock, setup and recovery-key routes; `BookStarter` starts
-  `NO_BOOK`, `LOCKED` (the file's first 16 bytes are not SQLite's plain header) or `UNLOCKED` (a plain book, opened
-  as before). The secret routes read their JSON with a streaming parser into `char[]` (`SecretBody`), so the
-  password and a typed recovery key are never a `String` and are zeroed after use; the body is at most 8 KiB.
-  *Lock now* waits for running requests (up to 30 s, else `BOOK_BUSY`) and refuses while an import runs
-  (`BOOK_BUSY`). The socket's state message is `{"type":"book","state":…,"encrypted":…}`. Until #273, server mode
-  refuses every secret route from a client that is not loopback (`SECRET_NEEDS_TLS`), with no HTTPS exception yet.
+  `NO_BOOK` (no directory entry at the path; a link to nothing is not vacant), `LOCKED` (the file's first 16 bytes
+  are not SQLite's plain header and its size is a whole number of 512-byte pages; any other size is `NOT_A_BOOK`) or
+  `UNLOCKED` (a plain book, opened as before). The secret routes read their JSON with a streaming parser into
+  `char[]` (`SecretBody`, reading at most 8 KiB from the request), so the password and a typed recovery key are not
+  a `String` there and are zeroed after use. The exception is a password not already in NFC: `PasswordKey.utf8Nfc`
+  normalises it through a `String`, which cannot be zeroed (D18.2). *Lock now* waits for running requests (up to
+  30 s, else `BOOK_BUSY`) and refuses while an import runs (`BOOK_BUSY`); the new state reaches every window even
+  if closing the book reports an error. The socket's state message is `{"type":"book","state":…,"encrypted":…}`,
+  sent in order with a new window's first message. Setup never writes a key file while a book file exists, keeps
+  the key file when a book file was left, and a book it made that did not open is `LOCKED` (encrypted) or opened
+  again by a second plain setup. *Show recovery key* checks the unwrapped key opens this book
+  (`BOOK_KEY_FILE_INVALID` otherwise). The temp folder of imports is emptied at start, whether or not a book opens.
+  Until #273, server mode refuses every secret route, and plain setup, from a client that is not loopback
+  (`SECRET_NEEDS_TLS`), with no HTTPS exception yet; `GET /api/book/state` says so in `secretsAllowed`, and the
+  screens then show that instead of asking for a password.
 
 #### D18.5 Server mode unlock (Confirmed: unlock in the browser, plus an optional machine key file)
 

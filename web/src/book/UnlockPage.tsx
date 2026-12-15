@@ -2,7 +2,8 @@ import { Alert, Anchor, Button, PasswordInput, Stack, Text, TextInput, Title } f
 import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
-import { Secret, useUnlock } from './useBook'
+import { SecretsBlockedNotice } from './SecretsBlockedNotice'
+import { Secret, useSecretsBlocked, useUnlock } from './useBook'
 
 /** Errors that mean the password cannot work: only the recovery key can open the book. */
 const NEEDS_RECOVERY_KEY = new Set(['BOOK_KEY_FILE_MISSING', 'BOOK_KEY_FILE_INVALID'])
@@ -14,6 +15,7 @@ const NEEDS_RECOVERY_KEY = new Set(['BOOK_KEY_FILE_MISSING', 'BOOK_KEY_FILE_INVA
 export function UnlockPage() {
   const { t } = useTranslation()
   const unlock = useUnlock()
+  const blocked = useSecretsBlocked()
   const [password, setPassword] = useState('')
   const [recoveryKey, setRecoveryKey] = useState('')
   const [useRecovery, setUseRecovery] = useState(false)
@@ -46,6 +48,15 @@ export function UnlockPage() {
     setPassword('')
     setRecoveryKey('')
     setUseRecovery(toRecovery)
+  }
+
+  if (blocked) {
+    return (
+      <Stack gap="md" maw={480}>
+        <Title order={1}>{t('book.unlock.title')}</Title>
+        <SecretsBlockedNotice />
+      </Stack>
+    )
   }
 
   return (
