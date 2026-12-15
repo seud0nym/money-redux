@@ -41,12 +41,24 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
       cloud session, `gh api repos/{owner}/{repo}/pulls/<pr>/ccr/review_threads` lists the unresolved threads.
    3. If nothing new needs an answer, stop. The PR is clean only if CodeRabbit's check on the head is
       `completed success`; otherwise report the head as awaiting CodeRabbit's review.
-   4. For each comment: fix it (inside the issue's scope) or decline it with a reason. Decline comments outside
+   4. Decide each comment: fix it (inside the issue's scope) or decline it with a reason. Decline comments outside
       the issue's scope (create a follow-up issue for each, step 9, and link it in the reply), and edge cases the code or command cannot reach
-      (say why). If anything was fixed, re-run step 5's checks and push the fixes as one commit. Reply to every
-      comment, fixed or declined, saying what was done, and resolve its thread where the session can (in a cloud
-      session, `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/comments/<comment id>/resolve`).
-   5. If nothing was pushed, stop: there is no new commit to review. Otherwise start the next round.
+      (say why). Resolve a thread where the session can (in a cloud session,
+      `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/comments/<comment id>/resolve`).
+      - **CodeRabbit's comments: CodeRabbit fixes them, not you** (see `CLAUDE.md`, "CodeRabbit review comments").
+        First reply to and resolve every CodeRabbit thread you decline, because Fix comments applies every
+        unresolved one. If any CodeRabbit thread is left to fix, post
+        `gh api repos/{owner}/{repo}/issues/<pr>/comments -f body="@coderabbitai fix comments"`, then wait without
+        pushing (check every minute or two, up to 15 minutes) until the PR's head SHA changes or CodeRabbit replies
+        that it applied no fixes. Then `git pull`, and reply to each fixed thread that CodeRabbit's commit fixed it.
+        CodeRabbit findings outside review threads (nitpicks and outside-diff comments in the review body) go in the
+        report (step 10), not into code. Fix them yourself only in the cases `CLAUDE.md` names.
+      - **Everyone else's comments** (Codex, people): make the fixes yourself, after CodeRabbit's commit is pulled.
+        Reply to each, fixed or declined, saying what was done, and resolve its thread.
+      If anything changed (CodeRabbit's commit or yours), re-run step 5's checks on the result, fix what they
+      report, and push your fixes as one commit.
+   5. If nothing was pushed by you or CodeRabbit, stop: there is no new commit to review. Otherwise start the next
+      round.
 
    Stop early, and say so in the report, if a round brings only new comments on the previous round's fixes that
    are nitpicks, or the same point again. No review within the wait is not a failure; say so in the report.
@@ -69,6 +81,6 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
    - Not for trivia you can fix inside the issue's scope, and not for vague hunches: only things you can state with
      acceptance criteria. Never put real data or file names in an issue.
 10. **Report** in a few lines: the PR link, what changed, the check results, the review comments (by reviewer) and
-    what was done about each, whether the fix commit is still awaiting review, and the follow-up issues created
+    what was done about each (for CodeRabbit: which it fixed, which you declined, and any nitpicks left for the user), whether the fix commit is still awaiting review, and the follow-up issues created
     (number and title), marking any that look needed for this issue's milestone. Then stop; the user reviews and
     merges.
