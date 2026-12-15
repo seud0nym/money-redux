@@ -99,6 +99,7 @@ Importer: `java -jar importer/mny/target/importer-mny.jar extract --money <file.
 CodeRabbit reviews every PR and fixes its own findings with its Fix comments feature. Hand them back to it; do not
 fix them yourself.
 
+- Never edit code to address a review comment from `coderabbitai`, except in the fallback cases below.
 - Keep accepted CodeRabbit threads open until the fix for each is confirmed: Fix comments skips resolved threads.
 - To decline a CodeRabbit comment (out of scope, or wrong), reply with the reason and resolve its thread *before*
   triggering Fix comments, so CodeRabbit does not apply it.
