@@ -1623,9 +1623,11 @@ How it is used:
   the key file when a book file was left, and a book it made that did not open is `LOCKED` (encrypted) or opened
   again by a second plain setup. *Show recovery key* checks the unwrapped key opens this book
   (`BOOK_KEY_FILE_INVALID` otherwise). The temp folder of imports is emptied at start, whether or not a book opens.
-  Until #273, server mode refuses every secret route, and plain setup, from a client that is not loopback
-  (`SECRET_NEEDS_TLS`), with no HTTPS exception yet; `GET /api/book/state` says so in `secretsAllowed`, and the
-  screens then show that instead of asking for a password.
+  Until #273, server mode refuses every secret route, plain setup and *Lock now* from a client that is not loopback
+  (`SECRET_NEEDS_TLS`), with no HTTPS exception yet: a window that could not unlock again may not lock.
+  `GET /api/book/state` says so in `secretsAllowed`; the screens then show that instead of asking for a password,
+  and wait until it is known. Import news goes over the socket only while the last book state sent is `UNLOCKED`,
+  and a state answer that a newer pushed state overtook is not applied.
 
 #### D18.5 Server mode unlock (Confirmed: unlock in the browser, plus an optional machine key file)
 

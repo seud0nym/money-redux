@@ -32,7 +32,14 @@ function newClient() {
   return client
 }
 
-function renderWith(node: ReactNode, client: QueryClient = newClient()) {
+/** A client whose window the server said may send secrets (standalone, or loopback). */
+function allowedClient(state: 'NO_BOOK' | 'LOCKED' | 'UNLOCKED', encrypted: boolean) {
+  const client = newClient()
+  client.setQueryData(BOOK_STATE_KEY, { state, encrypted, secretsAllowed: true })
+  return client
+}
+
+function renderWith(node: ReactNode, client: QueryClient) {
   render(
     <MantineProvider>
       <I18nextProvider i18n={createI18n('en')}>
@@ -102,13 +109,17 @@ describe('a window that may not send secrets', () => {
 describe('UnlockPage', () => {
   it('unlocks with the password, which the browser is not offered to save', async () => {
     post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
-    const client = renderWith(<UnlockPage />)
+    const client = renderWith(<UnlockPage />, allowedClient('LOCKED', true))
     const input = screen.getByLabelText('Password')
     expect(input).toHaveAttribute('autocomplete', 'new-password')
     await userEvent.type(input, PASSWORD)
     await userEvent.click(screen.getByRole('button', { name: 'Unlock' }))
     await waitFor(() =>
-      expect(client.getQueryData(BOOK_STATE_KEY)).toEqual({ state: 'UNLOCKED', encrypted: true }),
+      expect(client.getQueryData(BOOK_STATE_KEY)).toEqual({
+        state: 'UNLOCKED',
+        encrypted: true,
+        secretsAllowed: true,
+      }),
     )
     expect(post).toHaveBeenCalledWith('/api/book/unlock', { body: { password: PASSWORD } })
     expect(input).toHaveValue('')
@@ -117,7 +128,7 @@ describe('UnlockPage', () => {
   it('shows a wrong password, and a throttle with its seconds, from the catalogue', async () => {
     post.mockResolvedValueOnce(refused('UNLOCK_FAILED'))
     post.mockResolvedValueOnce(refused('UNLOCK_THROTTLED', { retryAfterSeconds: '4' }))
-    const client = renderWith(<UnlockPage />)
+    const client = renderWith(<UnlockPage />, allowedClient('LOCKED', true))
     await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
     await userEvent.click(screen.getByRole('button', { name: 'Unlock' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -134,7 +145,7 @@ describe('UnlockPage', () => {
   it('turns to the recovery key when the key file is missing, and says the book is otherwise lost', async () => {
     post.mockResolvedValueOnce(refused('BOOK_KEY_FILE_MISSING'))
     post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
-    const client = renderWith(<UnlockPage />)
+    const client = renderWith(<UnlockPage />, allowedClient('LOCKED', true))
     await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
     await userEvent.click(screen.getByRole('button', { name: 'Unlock' }))
     expect(
@@ -151,8 +162,27 @@ describe('UnlockPage', () => {
     expect(mutationCacheText(client)).not.toContain(KEY)
   })
 
+  it('keeps a lock that came over the socket while its unlock was answered', async () => {
+    let answer: (value: unknown) => void = () => {}
+    post.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const client = renderWith(<UnlockPage />, allowedClient('LOCKED', true))
+    await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Unlock' }))
+    await waitFor(() => expect(post).toHaveBeenCalled())
+    // The book opened, then another window locked it; the socket's lock arrives first.
+    applyBookStatus(client, { state: 'UNLOCKED', encrypted: true })
+    applyBookStatus(client, { state: 'LOCKED', encrypted: true })
+    answer({ data: { state: 'UNLOCKED', encrypted: true } })
+    await waitFor(() => expect(client.isMutating()).toBe(0))
+    expect(client.getQueryData(BOOK_STATE_KEY)).toEqual({
+      state: 'LOCKED',
+      encrypted: true,
+      secretsAllowed: true,
+    })
+  })
+
   it('offers the recovery key through Forgot password?', async () => {
-    renderWith(<UnlockPage />)
+    renderWith(<UnlockPage />, allowedClient('LOCKED', true))
     await userEvent.click(screen.getByRole('button', { name: 'Forgot password?' }))
     expect(screen.getByLabelText('Recovery key')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Use the password instead' }))
@@ -162,7 +192,7 @@ describe('UnlockPage', () => {
 
 describe('SetupPage', () => {
   it('asks for the password twice and warns, without refusing, when it is short', async () => {
-    renderWith(<SetupPage />)
+    renderWith(<SetupPage />, allowedClient('NO_BOOK', false))
     await userEvent.type(screen.getByLabelText('Password'), 'short')
     expect(screen.getByText(/This password is short/)).toBeInTheDocument()
     await userEvent.type(screen.getByLabelText('Type the password again'), 'shorx')
@@ -187,7 +217,7 @@ describe('SetupPage', () => {
     ) {
       names.push(this.download)
     })
-    const client = renderWith(<SetupPage />)
+    const client = renderWith(<SetupPage />, allowedClient('NO_BOOK', false))
     await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
     await userEvent.type(screen.getByLabelText('Type the password again'), PASSWORD)
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -226,13 +256,17 @@ describe('SetupPage', () => {
       }),
     )
     await waitFor(() =>
-      expect(client.getQueryData(BOOK_STATE_KEY)).toEqual({ state: 'UNLOCKED', encrypted: true }),
+      expect(client.getQueryData(BOOK_STATE_KEY)).toEqual({
+        state: 'UNLOCKED',
+        encrypted: true,
+        secretsAllowed: true,
+      }),
     )
   })
 
   it('makes a plain book only after the confirmation that states the risk', async () => {
     post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: false } })
-    renderWith(<SetupPage />)
+    renderWith(<SetupPage />, allowedClient('NO_BOOK', false))
     await userEvent.click(screen.getByRole('button', { name: 'Continue without a password' }))
     expect(await screen.findByText(/will be able to read your book/)).toBeInTheDocument()
     expect(post).not.toHaveBeenCalled()
@@ -248,9 +282,7 @@ describe('SetupPage', () => {
 describe('SecuritySettings', () => {
   it('shows the recovery key and its hex form after the password is typed again', async () => {
     post.mockResolvedValueOnce({ data: { recoveryKey: KEY, hex: HEX } })
-    const client = newClient()
-    client.setQueryData(BOOK_STATE_KEY, { state: 'UNLOCKED', encrypted: true })
-    renderWith(<SecuritySettings />, client)
+    const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
     await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
     await userEvent.click(screen.getByRole('button', { name: 'Show recovery key' }))
     expect(await screen.findByTestId('recovery-key')).toHaveTextContent(KEY)
@@ -262,9 +294,7 @@ describe('SecuritySettings', () => {
   })
 
   it('offers no recovery key for a plain book', () => {
-    const client = newClient()
-    client.setQueryData(BOOK_STATE_KEY, { state: 'UNLOCKED', encrypted: false })
-    renderWith(<SecuritySettings />, client)
+    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', false))
     expect(screen.getByText(/This book is not encrypted/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Show recovery key' })).toBeNull()
   })

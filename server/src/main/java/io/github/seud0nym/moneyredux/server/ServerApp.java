@@ -139,18 +139,31 @@ public final class ServerApp {
     byte[] index = readIndex();
     Set<WsContext> sockets = ConcurrentHashMap.newKeySet();
     Object bookMessages = new Object();
+    // The book state last sent, under bookMessages: what a new window is sent first, and whether an
+    // import's news may go out. Those two read it here, never from the holder: an import's news
+    // comes from its worker, which a lock waits for while it holds the book's write lock.
+    BookStatus[] shown = {books == null ? null : books.status()};
     if (books != null) {
       // Each book message is the state as it is when sent, under one monitor with a new window's
       // first message: whichever order they race in, the last a window gets is the current state.
       books.onChange(
           status -> {
             synchronized (bookMessages) {
-              broadcast(sockets, BookHandler.BookMessage.of(books.status()), log);
+              shown[0] = books.status();
+              broadcast(sockets, BookHandler.BookMessage.of(shown[0]), log);
             }
           });
       if (books.importsEnabled()) {
+        // Only while the book is open: news of an import that ends as the book locks would put
+        // book data in windows that show the unlock screen.
         books.onImportChange(
-            status -> broadcast(sockets, ImportHandler.ImportMessage.of(status), log));
+            status -> {
+              synchronized (bookMessages) {
+                if (shown[0].state() == BookState.UNLOCKED) {
+                  broadcast(sockets, ImportHandler.ImportMessage.of(status), log);
+                }
+              }
+            });
       }
     }
     return Javalin.create(
@@ -235,7 +248,7 @@ public final class ServerApp {
                         sockets.add(ctx);
                         // The state only: while locked, nothing else goes over the socket.
                         try {
-                          ctx.send(BookHandler.BookMessage.of(books.status()));
+                          ctx.send(BookHandler.BookMessage.of(shown[0]));
                         } catch (RuntimeException e) {
                           log.event(Code.IMPORT_PROGRESS_FAILED).with(Field.EXCEPTION, e).emit();
                         }

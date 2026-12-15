@@ -349,10 +349,15 @@ public final class BookHolder implements AutoCloseable {
       try {
         made = Book.create(file, pending.dataKey(), log);
       } catch (BookException e) {
-        // Logged by Book. If no book was made its wraps go too; if a file was left, the wraps
-        // stay with it, since they may be all that opens it.
+        // Logged by Book. If no book was made its wraps go too. If a file was left, the wraps stay
+        // with it, since they may be all that opens it; and if it is this setup's book (made,
+        // then not reopened), the window turns to the unlock screen for it, as when it does not
+        // open below.
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
           deleteKeyFile();
+        } else if (e.reason() != BookException.Reason.ALREADY_EXISTS) {
+          dropPending();
+          becomeLocked();
         }
         throw internal();
       }
@@ -396,7 +401,12 @@ public final class BookHolder implements AutoCloseable {
         try {
           made = Book.create(file, log);
         } catch (BookException e) {
-          // Logged by Book.
+          // Logged by Book. A file this setup made but did not reopen is its book: a retry opens
+          // it rather than refuse it as one that exists.
+          if (e.reason() != BookException.Reason.ALREADY_EXISTS
+              && Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            madePlain = true;
+          }
           throw internal();
         }
         madePlain = true;

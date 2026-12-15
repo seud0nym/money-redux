@@ -61,7 +61,7 @@ export function SecuritySettings() {
                 {t('book.security.hide')}
               </Button>
             </>
-          ) : data.secretsAllowed === false ? (
+          ) : data.secretsAllowed !== true ? (
             <SecretsBlockedNotice />
           ) : (
             <form onSubmit={submit} noValidate autoComplete="off">

@@ -18,7 +18,7 @@ import { errorText } from '../api/errors'
 import { useUnauthorized } from '../api/session'
 import { useHealth } from '../api/useHealth'
 import { PlainBookNotice } from '../book/PlainBookNotice'
-import { useKnownBookState, useLock } from '../book/useBook'
+import { useKnownBookState, useLock, useSecretsBlocked } from '../book/useBook'
 
 function ThemeToggle() {
   const { t } = useTranslation()
@@ -57,7 +57,9 @@ function LockButton() {
   const { t } = useTranslation()
   const data = useKnownBookState()
   const lock = useLock()
-  if (!data?.encrypted) return null
+  const blocked = useSecretsBlocked()
+  // Not offered where the book could not be unlocked again (server mode, not on the server).
+  if (!data?.encrypted || blocked) return null
   return (
     <Tooltip label={lock.error ? errorText(t, lock.error) : t('book.lock')}>
       <Button

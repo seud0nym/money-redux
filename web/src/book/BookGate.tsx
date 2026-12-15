@@ -58,7 +58,7 @@ export function BookGate({ children }: { children: ReactNode }) {
     [client],
   )
   const unauthorized = useUnauthorized()
-  const { data, isPending, error, refetch } = useBookState()
+  const { data, isPending, isFetching, error, refetch } = useBookState()
 
   if (unauthorized) {
     return (
@@ -69,7 +69,9 @@ export function BookGate({ children }: { children: ReactNode }) {
       </Frame>
     )
   }
-  if (isPending) {
+  // Until the state route says whether this window may send a secret, the screens that ask for one
+  // wait, rather than show a form (or a refusal) that may be wrong.
+  if (isPending || (data?.secretsAllowed === undefined && isFetching)) {
     return (
       <Center h="50vh">
         <Loader aria-label={t('book.loading')} />

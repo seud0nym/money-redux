@@ -105,11 +105,12 @@ export function useKnownBookState(): BookView | undefined {
 }
 
 /**
- * Whether this window must not send a password or key: the server said so (`SECRET_NEEDS_TLS`), and
- * the screens say it instead of asking for one, so a secret never crosses the network to be refused.
+ * Whether this window must not send a password or key: unless the server has said it may, the
+ * screens say so instead of asking for one, so a secret never crosses the network to be refused.
+ * Unknown (a socket message before the state route has answered) counts as not allowed.
  */
 export function useSecretsBlocked(): boolean {
-  return useKnownBookState()?.secretsAllowed === false
+  return useKnownBookState()?.secretsAllowed !== true
 }
 
 /**
@@ -141,14 +142,20 @@ const SECRET_MUTATION = { gcTime: 0 }
  */
 const ALWAYS = { networkMode: 'always' } as const
 
-/** A mutation whose answer is the new book state. */
+/**
+ * A mutation whose answer is the new book state. An answer that a newer state overtook on its way
+ * (a lock from another window, over the socket) is not applied: the newer state stands.
+ */
 function useStateChange<T>(send: (input: T) => Promise<BookStatus>, options = {}) {
   const client = useQueryClient()
   return useMutation({
     ...ALWAYS,
     ...options,
     mutationFn: send,
-    onSuccess: (status) => applyBookStatus(client, status),
+    onMutate: () => pushes.get(client) ?? 0,
+    onSuccess: (status, _input, sent) => {
+      if ((pushes.get(client) ?? 0) === sent) applyBookStatus(client, status)
+    },
   })
 }
 

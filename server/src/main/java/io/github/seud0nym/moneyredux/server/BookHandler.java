@@ -175,19 +175,25 @@ final class BookHandler {
       summary =
           "Lock now: close the book, drop its key, and show the unlock screen in every window",
       description =
-          "Errors: 409 NO_BOOK, BOOK_NOT_ENCRYPTED or BOOK_BUSY (an import is running, or requests"
-              + " did not finish within 30 seconds).",
+          "Only a window that may unlock again may lock: in server mode, until TLS, a client on"
+              + " the LAN is refused, so it cannot leave a book that only the server itself can"
+              + " open. Errors: 403 SECRET_NEEDS_TLS, 409 NO_BOOK, BOOK_NOT_ENCRYPTED or BOOK_BUSY"
+              + " (an import is running, or requests did not finish within 30 seconds).",
       tags = {"Book"},
       responses = {
         @OpenApiResponse(
             status = "200",
             content = {@OpenApiContent(from = BookStatus.class)}),
         @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
             status = "409",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void lock(Context ctx) {
     noStore(ctx);
+    requireSafeForSecrets(ctx);
     ctx.json(holder(ctx).lock());
   }
 

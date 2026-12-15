@@ -841,6 +841,24 @@ class BookApiTest {
   }
 
   @Test
+  void aLanClientInServerModeMayNotLockABookItCouldNotUnlock() throws Exception {
+    Path file = tmp.resolve("lan-lock.sqlite");
+    encryptedBook(file);
+    access = NetworkAccess.parse("127.0.0.0/8,192.168.0.0/16", "127.0.0.1", null);
+    start(Mode.SERVER, file);
+    forwardedFor = "127.0.0.1";
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+
+    forwardedFor = "192.168.1.20";
+    assertError(post("/api/book/lock", null), 403, "SECRET_NEEDS_TLS");
+    assertState(get("/api/book/state"), "UNLOCKED", true);
+
+    // The server itself still may.
+    forwardedFor = "127.0.0.1";
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+  }
+
+  @Test
   void aLoopbackClientInServerModeMaySendSecrets() throws Exception {
     start(Mode.SERVER, tmp.resolve("loopback-secrets.sqlite"));
     Resp r = get("/api/book/state");
