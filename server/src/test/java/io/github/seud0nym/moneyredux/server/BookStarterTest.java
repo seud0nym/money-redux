@@ -11,11 +11,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.BookUnlock;
+import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
+import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.db.Tables;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -27,15 +31,20 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Locale;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Opening the configured book at startup, in server mode. Synthetic data, canary names. */
+/**
+ * Starting the configured book at startup, in server mode: no book, a plain book, an encrypted
+ * book. Synthetic data, canary names.
+ */
 class BookStarterTest {
 
   private static final String CANARY_BOOK_DIR = "CANARY_BOOK_DIR_7c2e";
+  private static final String CANARY_PASSWORD = "CANARY_PASSWORD_4d2e";
 
   @TempDir Path tmp;
 
@@ -58,20 +67,74 @@ class BookStarterTest {
     return logBuffer.toString(StandardCharsets.UTF_8);
   }
 
+  private Path plainBook(String name) {
+    Path file = tmp.resolve(name);
+    Book.create(file, log).close();
+    return file;
+  }
+
+  private Path encryptedBook(String name) {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    Path file = tmp.resolve(name);
+    byte[] dataKey = BookUnlock.newDataKey();
+    Book.create(file, dataKey, log).close();
+    KeyFile.create(dataKey, PasswordKey.utf8Nfc(CANARY_PASSWORD)).write(file, log);
+    return file;
+  }
+
+  // ---- the three states at start ----
+
   @Test
-  void createsTheBookAndItsFolderWhenTheFileIsAbsent() {
-    Path file = tmp.resolve(CANARY_BOOK_DIR).resolve("books.sqlite");
-    BookStarter.openConfigured(config(file), log).close();
-    assertTrue(Files.isRegularFile(file));
-    assertTrue(logged().contains("book.created"));
+  void noBookFileStartsAsNoBookAndMakesNeitherFileNorFolder() {
+    Path dir = tmp.resolve(CANARY_BOOK_DIR);
+    Path file = dir.resolve("books.sqlite");
+    try (BookHolder holder = BookStarter.start(config(file), log)) {
+      assertEquals(new BookStatus(BookState.NO_BOOK, false), holder.status());
+    }
+    assertFalse(Files.exists(file));
+    assertFalse(Files.exists(dir));
+    assertFalse(logged().contains("book.created"));
     assertFalse(logged().contains(CANARY_BOOK_DIR));
   }
 
   @Test
-  void aCreatedBookHasTheSingleLocalUserWithSettingsForTheGivenLocale() {
-    Path file = tmp.resolve("user.sqlite");
-    try (Book book =
-        BookStarter.openConfigured(config(file), log, Locale.forLanguageTag("en-AU"))) {
+  void aPlainBookIsOpenedAndMigratedAndStartsUnlockedAndNotEncrypted() {
+    Path file = plainBook("existing.sqlite");
+    try (BookHolder holder = BookStarter.start(config(file), log)) {
+      assertEquals(new BookStatus(BookState.UNLOCKED, false), holder.status());
+    }
+    assertTrue(logged().contains("book.opened"));
+  }
+
+  @Test
+  void anEncryptedBookStartsLockedAndEncryptedAndIsNotOpened() {
+    Path file = encryptedBook("encrypted.sqlite");
+    logBuffer.reset();
+    try (BookHolder holder = BookStarter.start(config(file), log)) {
+      assertEquals(new BookStatus(BookState.LOCKED, true), holder.status());
+    }
+    assertFalse(logged().contains("book.opened"));
+    assertFalse(logged().contains(CANARY_PASSWORD));
+  }
+
+  @Test
+  void startingAnEncryptedBookLeavesItsFilesUntouched() throws Exception {
+    Path file = encryptedBook("untouched.sqlite");
+    byte[] book = Files.readAllBytes(file);
+    byte[] keys = Files.readAllBytes(KeyFile.pathFor(file));
+    BookStarter.start(config(file), log).close();
+    assertEquals(book.length, Files.readAllBytes(file).length);
+    assertTrue(java.util.Arrays.equals(book, Files.readAllBytes(file)));
+    assertTrue(java.util.Arrays.equals(keys, Files.readAllBytes(KeyFile.pathFor(file))));
+  }
+
+  // ---- a plain book's user ----
+
+  @Test
+  void aPlainBookGetsTheSingleLocalUserWithSettingsForTheGivenLocale() {
+    Path file = plainBook("user.sqlite");
+    BookStarter.start(config(file), log, Locale.forLanguageTag("en-AU")).close();
+    try (Book book = Book.open(file, log)) {
       assertEquals(1, book.dsl().fetchCount(Tables.APP_USER));
       assertEquals("local", book.dsl().fetchValue(Tables.APP_USER.SUBJECT));
       assertEquals("local", book.dsl().fetchValue(Tables.APP_USER.DISPLAY_NAME));
@@ -86,11 +149,11 @@ class BookStarterTest {
   }
 
   @Test
-  void openingTheBookAgainWithAnotherLocaleKeepsOneUserAndUnchangedSettings() {
-    Path file = tmp.resolve("again.sqlite");
-    BookStarter.openConfigured(config(file), log, Locale.forLanguageTag("en-AU")).close();
-    try (Book book =
-        BookStarter.openConfigured(config(file), log, Locale.forLanguageTag("en-US"))) {
+  void startingAPlainBookAgainWithAnotherLocaleKeepsOneUserAndUnchangedSettings() {
+    Path file = plainBook("again.sqlite");
+    BookStarter.start(config(file), log, Locale.forLanguageTag("en-AU")).close();
+    BookStarter.start(config(file), log, Locale.forLanguageTag("en-US")).close();
+    try (Book book = Book.open(file, log)) {
       assertEquals(1, book.dsl().fetchCount(Tables.APP_USER));
       assertEquals(1, book.dsl().fetchCount(Tables.USER_SETTING));
       var s = book.dsl().selectFrom(Tables.USER_SETTING).fetchOne();
@@ -112,7 +175,7 @@ class BookStarterTest {
     BookException e =
         assertThrows(
             BookException.class,
-            () -> BookStarter.openConfigured(config(file), log, Locale.forLanguageTag("en-AU")));
+            () -> BookStarter.start(config(file), log, Locale.forLanguageTag("en-AU")));
     assertEquals(BookException.Reason.USER_SETUP_FAILED, e.reason());
     assertTrue(logged().contains("book.failed"));
     assertTrue(logged().contains("USER_SETUP_FAILED"));
@@ -123,22 +186,28 @@ class BookStarterTest {
     }
   }
 
+  // ---- leftovers and bad files ----
+
   @Test
-  void opensAnExistingBook() {
-    Path file = tmp.resolve("existing.sqlite");
-    Book.create(file, log).close();
-    BookStarter.openConfigured(config(file), log).close();
-    assertTrue(logged().contains("book.opened"));
+  void aLeftoverKeyFileTempBesideAPlainBookIsDeletedAtStart() throws Exception {
+    Path file = plainBook("keys.sqlite");
+    Path leftover = KeyFile.tempPathFor(file);
+    Files.writeString(leftover, "CANARY_LEFTOVER_KEYS_TMP");
+    BookStarter.start(config(file), log).close();
+    assertFalse(Files.exists(leftover));
+    assertFalse(logged().contains("CANARY_LEFTOVER_KEYS_TMP"));
   }
 
   @Test
-  void aLeftoverKeyFileTempBesideAnExistingBookIsDeletedAtStart() throws Exception {
-    Path file = tmp.resolve("keys.sqlite");
-    Book.create(file, log).close();
+  void aLeftoverKeyFileTempBesideALockedBookIsDeletedAtStart() throws Exception {
+    Path file = encryptedBook("lockedkeys.sqlite");
     Path leftover = KeyFile.tempPathFor(file);
     Files.writeString(leftover, "CANARY_LEFTOVER_KEYS_TMP");
-    BookStarter.openConfigured(config(file), log).close();
+    try (BookHolder holder = BookStarter.start(config(file), log)) {
+      assertEquals(BookState.LOCKED, holder.status().state());
+    }
     assertFalse(Files.exists(leftover));
+    assertTrue(Files.exists(KeyFile.pathFor(file)), "the real key file stays");
     assertFalse(logged().contains("CANARY_LEFTOVER_KEYS_TMP"));
   }
 
@@ -146,13 +215,14 @@ class BookStarterTest {
   void aFileThatIsNotABookFailsWithATypedReasonAndNoPathInTheLog() throws Exception {
     Path file = tmp.resolve(CANARY_BOOK_DIR + ".sqlite");
     Files.writeString(file, "not a book");
-    BookException e =
-        assertThrows(BookException.class, () -> BookStarter.openConfigured(config(file), log));
+    BookException e = assertThrows(BookException.class, () -> BookStarter.start(config(file), log));
     assertEquals(BookException.Reason.OPEN_FAILED, e.reason());
     assertTrue(logged().contains("OPEN_FAILED"));
     assertFalse(logged().contains(CANARY_BOOK_DIR));
     assertEquals("not a book", Files.readString(file), "a refused file is left untouched");
   }
+
+  // ---- serving the started book ----
 
   @Test
   void aServerLaunchOverASyntheticBookReturnsTheAccountList() throws Exception {
@@ -174,8 +244,9 @@ class BookStarterTest {
     }
     Config config = config(file);
     WindowTracker tracker = WindowTracker.counting();
-    try (Book book = BookStarter.openConfigured(config, log)) {
-      Javalin app = ServerApp.create(config, log, tracker, null, book, null);
+    try (BookHolder holder = BookStarter.start(config, log)) {
+      Javalin app =
+          ServerApp.create(config, log, tracker, null, holder, Clock.systemDefaultZone(), null);
       app.start(config.host(), 0);
       try {
         HttpResponse<String> r =
@@ -203,6 +274,8 @@ class BookStarterTest {
     }
   }
 
+  // ---- permissions ----
+
   private static boolean posix(Path p) {
     return p.getFileSystem().supportedFileAttributeViews().contains("posix");
   }
@@ -211,27 +284,37 @@ class BookStarterTest {
     return PosixFilePermissions.toString(Files.getPosixFilePermissions(p));
   }
 
+  /** The folders and files are made at setup now, so this goes through the setup route. */
   @Test
-  void aNewBookItsFoldersAndItsSidecarsAreOwnerOnly() throws Exception {
+  void aBookMadeAtSetupItsFoldersAreOwnerOnly() throws Exception {
     assumeTrue(posix(tmp));
     Path dir = tmp.resolve("a").resolve("b");
     Path file = dir.resolve("books.sqlite");
-    try (Book book = BookStarter.openConfigured(config(file), log)) {
-      assertEquals("rw-------", mode(file));
-      assertEquals("rwx------", mode(dir));
-      assertEquals("rwx------", mode(dir.getParent()));
-      // The sidecars exist only while a connection is open, and the book keeps none.
-      try (var c = book.connection();
-          var st = c.createStatement()) {
-        st.execute("select count(*) from app_user");
-        for (String suffix : new String[] {"-wal", "-shm"}) {
-          Path side = dir.resolve("books.sqlite" + suffix);
-          assertTrue(
-              Files.exists(side), "sidecar " + suffix + " exists while a connection is open");
-          assertEquals("rw-------", mode(side));
-        }
+    Config config = config(file);
+    WindowTracker tracker = WindowTracker.counting();
+    try (BookHolder holder = BookStarter.start(config, log)) {
+      Javalin app =
+          ServerApp.create(config, log, tracker, null, holder, Clock.systemDefaultZone(), null);
+      app.start(config.host(), 0);
+      try {
+        HttpResponse<String> r =
+            HttpClient.newHttpClient()
+                .send(
+                    HttpRequest.newBuilder(
+                            URI.create("http://127.0.0.1:" + app.port() + "/api/book/setup/plain"))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"confirmNotEncrypted\":true}"))
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, r.statusCode(), r.body());
+      } finally {
+        app.stop();
+        tracker.close();
       }
     }
+    assertEquals("rw-------", mode(file));
+    assertEquals("rwx------", mode(dir));
+    assertEquals("rwx------", mode(dir.getParent()));
     assertFalse(logged().contains("book.location_shared"));
   }
 
@@ -239,9 +322,10 @@ class BookStarterTest {
   void aSharedBookFolderIsLoggedButNeitherRefusedNorChanged() throws Exception {
     assumeTrue(posix(tmp));
     Path dir = Files.createDirectory(tmp.resolve("shared"));
+    Book.create(dir.resolve("books.sqlite"), log).close();
     var open = PosixFilePermissions.fromString("rwxrwxr-x");
     Files.setPosixFilePermissions(dir, open);
-    BookStarter.openConfigured(config(dir.resolve("books.sqlite")), log).close();
+    BookStarter.start(config(dir.resolve("books.sqlite")), log).close();
     assertTrue(logged().contains("book.location_shared"));
     assertEquals(open, Files.getPosixFilePermissions(dir));
   }
@@ -249,27 +333,27 @@ class BookStarterTest {
   @Test
   void anExistingBookThatOthersCanReadIsLogged() throws Exception {
     assumeTrue(posix(tmp));
-    Path file = tmp.resolve("readable.sqlite");
-    BookStarter.openConfigured(config(file), log).close();
-    Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+    Path file = plainBook("readable.sqlite");
+    Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
+    BookStarter.start(config(file), log).close();
     assertFalse(logged().contains("book.location_shared"));
-    BookStarter.openConfigured(config(file), log).close();
+    Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+    BookStarter.start(config(file), log).close();
     assertTrue(logged().contains("book.location_shared"));
   }
 
   @Test
-  void aKeyFileThatOthersCanReadIsLogged() throws Exception {
+  void aKeyFileThatOthersCanReadIsLoggedForALockedBook() throws Exception {
     assumeTrue(posix(tmp));
-    Path file = tmp.resolve("keyed.sqlite");
-    BookStarter.openConfigured(config(file), log).close();
-    // Only its permissions are looked at: its content does not matter here.
+    Path file = encryptedBook("keyed.sqlite");
+    Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
     Path keys = KeyFile.pathFor(file);
-    Files.writeString(keys, "{}");
     Files.setPosixFilePermissions(keys, PosixFilePermissions.fromString("rw-------"));
-    BookStarter.openConfigured(config(file), log).close();
+    logBuffer.reset();
+    BookStarter.start(config(file), log).close();
     assertFalse(logged().contains("book.location_shared"));
     Files.setPosixFilePermissions(keys, PosixFilePermissions.fromString("rw-r--r--"));
-    BookStarter.openConfigured(config(file), log).close();
+    BookStarter.start(config(file), log).close();
     assertTrue(logged().contains("book.location_shared"));
   }
 
@@ -278,13 +362,48 @@ class BookStarterTest {
     assumeTrue(posix(tmp));
     Path shared = Files.createDirectory(tmp.resolve("realdir"));
     Path real = shared.resolve("real.sqlite");
-    BookStarter.openConfigured(config(real), log).close();
+    Book.create(real, log).close();
     Files.setPosixFilePermissions(shared, PosixFilePermissions.fromString("rwxrwx---"));
     Path privateDir = Files.createDirectory(tmp.resolve("privdir"));
     Files.setPosixFilePermissions(privateDir, PosixFilePermissions.fromString("rwx------"));
     Path link = Files.createSymbolicLink(privateDir.resolve("link.sqlite"), real);
     assertFalse(logged().contains("book.location_shared"));
-    BookStarter.openConfigured(config(link), log).close();
+    BookStarter.start(config(link), log).close();
     assertTrue(logged().contains("book.location_shared"));
+  }
+
+  // ---- review fixes ----
+
+  @Test
+  void aFileThatIsNeitherPlainSqliteNorWholePagesIsNotTakenForAnEncryptedBook() throws Exception {
+    Path file = tmp.resolve("not-a-book.sqlite");
+    // More than the 16-byte header, and not a whole number of pages.
+    Files.writeString(file, "CANARY_NOT_A_BOOK_6b1d ".repeat(10), StandardCharsets.UTF_8);
+    BookException e = assertThrows(BookException.class, () -> BookStarter.start(config(file), log));
+    assertEquals(BookException.Reason.NOT_A_BOOK, e.reason());
+    assertFalse(logged().contains("CANARY_NOT_A_BOOK"));
+  }
+
+  @Test
+  void aLinkWhoseTargetIsMissingIsNotTakenForAVacantPath() throws Exception {
+    Path link = tmp.resolve("dangling.sqlite");
+    try {
+      Files.createSymbolicLink(link, tmp.resolve("missing-target.sqlite"));
+    } catch (UnsupportedOperationException | IOException e) {
+      assumeTrue(false, "symbolic links not available");
+    }
+    assertThrows(BookException.class, () -> BookStarter.start(config(link), log));
+  }
+
+  @Test
+  void aKilledImportsMoneyFileIsSweptAtStartEvenWithNoBookOpen() throws Exception {
+    Path run = tmp.resolve(ImportStarter.TEMP_DIR).resolve("run-killed");
+    Files.createDirectories(run);
+    Path left = Files.writeString(run.resolve("money.mny"), "CANARY_LEFT_MONEY_FILE_2c8a");
+    try (BookHolder holder = BookStarter.start(config(tmp.resolve("none.sqlite")), log)) {
+      assertEquals(new BookStatus(BookState.NO_BOOK, false), holder.status());
+      assertFalse(Files.exists(left), "a killed run's Money file does not wait for a book");
+      assertTrue(Files.isDirectory(holder.spoolDir()));
+    }
   }
 }

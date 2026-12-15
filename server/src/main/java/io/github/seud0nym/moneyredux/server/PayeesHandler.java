@@ -63,7 +63,7 @@ final class PayeesHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void list(Context ctx) {
-    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    DSLContext dsl = ServerApp.dsl(ctx);
     String q = Lists.query(ctx);
     int limit = Lists.limit(ctx);
     boolean includeHidden = Lists.includeHidden(ctx);
@@ -160,7 +160,7 @@ final class PayeesHandler {
     String uid = ctx.pathParam("uid");
     ctx.json(
         new PayeeLast(
-            ctx.appData(ServerApp.DSL)
+            ServerApp.dsl(ctx)
                 .transactionResult(tx -> new TxnStore(tx.dsl()).lastForPayee(uid, account))));
   }
 
@@ -183,7 +183,7 @@ final class PayeesHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void create(Context ctx) {
-    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    DSLContext dsl = ServerApp.dsl(ctx);
     RequestBody body = RequestBody.read(ctx, NEW_PAYEE_FIELDS);
     NewPayee in =
         new NewPayee(body.optionalString("name"), body.optionalString("defaultCategoryUid"));

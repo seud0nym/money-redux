@@ -13,6 +13,7 @@ import {
 import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
+import { SecuritySettings } from '../book/SecuritySettings'
 import { type UserSettings, useSaveSettings, useSettings } from './useSettings'
 
 const FIELDS = ['locale', 'fyStartMonth', 'fyStartDay', 'firstDayOfWeek'] as const
@@ -132,6 +133,7 @@ export function SettingsPage() {
       ) : (
         <Form initial={data} />
       )}
+      <SecuritySettings />
     </Stack>
   )
 }

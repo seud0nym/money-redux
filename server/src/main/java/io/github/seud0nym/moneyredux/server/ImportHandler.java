@@ -92,8 +92,8 @@ final class ImportHandler {
             content = {@OpenApiContent(from = ImportInfo.class)})
       })
   static void info(Context ctx) {
-    ImportService imports = ctx.appData(ServerApp.IMPORTS);
-    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    ImportService imports = ServerApp.imports(ctx);
+    DSLContext dsl = ServerApp.dsl(ctx);
     ImportStatus status = imports.status();
     if (dsl.fetchExists(BOOK)) {
       ctx.json(new ImportInfo(MarkerAccount.standard(), status, false, List.of(), null));
@@ -219,8 +219,8 @@ final class ImportHandler {
     var confirmed =
         new MnyImport.Confirmed(
             "true".equals(ctx.formParam(OWN_FILE_PART)), "true".equals(ctx.formParam(OLDER_PART)));
-    MnyImport.NewBook newBook = newBook(ctx, ctx.appData(ServerApp.DSL));
-    ImportService imports = ctx.appData(ServerApp.IMPORTS);
+    MnyImport.NewBook newBook = newBook(ctx, ServerApp.dsl(ctx));
+    ImportService imports = ServerApp.imports(ctx);
     ImportStatus status;
     try (InputStream in = upload.content()) {
       status =

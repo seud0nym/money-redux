@@ -1,0 +1,13 @@
+package io.github.seud0nym.moneyredux.server;
+
+/** Where the served book stands (docs/schema-design.md D18.4, D18.9). */
+public enum BookState {
+  /** No book file yet: the first screen sets one up. */
+  NO_BOOK,
+  /** An encrypted book, not open: the unlock screen asks for its password. */
+  LOCKED,
+  /** The book is open and its routes are served. */
+  UNLOCKED,
+  /** The book is being copied under a new key (D18.6): its routes wait. */
+  REKEYING
+}

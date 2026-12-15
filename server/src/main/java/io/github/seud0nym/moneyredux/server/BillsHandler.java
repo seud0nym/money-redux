@@ -70,7 +70,7 @@ final class BillsHandler {
   static void list(Context ctx) {
     LocalDate today = LocalDate.now(ctx.appData(ServerApp.CLOCK));
     LocalDate until = untilParam(ctx, today, false);
-    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    DSLContext dsl = ServerApp.dsl(ctx);
     ctx.json(dsl.transactionResult(tx -> list(tx.dsl(), today, until)));
   }
 
@@ -161,7 +161,7 @@ final class BillsHandler {
     LocalDate postedOn = posted == null ? null : LocalDate.parse(body.requiredDate("postedOn"));
     String uid = ctx.pathParam("uid");
     BillResult result =
-        ctx.appData(ServerApp.DSL)
+        ServerApp.dsl(ctx)
             .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, true, postedOn));
     ctx.status(201).json(result);
   }
@@ -200,7 +200,7 @@ final class BillsHandler {
     }
     String uid = ctx.pathParam("uid");
     ctx.json(
-        ctx.appData(ServerApp.DSL)
+        ServerApp.dsl(ctx)
             .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, false, null)));
   }
 

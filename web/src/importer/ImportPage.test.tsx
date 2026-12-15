@@ -6,6 +6,7 @@ import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
+import { onBookLocked } from '../api/session'
 import { createI18n } from '../i18n'
 import { ImportPage } from './ImportPage'
 import { useImportEvents } from './useImport'
@@ -351,6 +352,68 @@ describe('ImportPage', () => {
       await waitFor(() => expect(screen.getByLabelText(/Password/)).toBeEnabled())
       expect(screen.getByText(/not the Money file this book was imported from/)).toBeInTheDocument()
       expect(screen.queryByText('Reading the Money file…')).not.toBeInTheDocument()
+    })
+
+    it('drops a 202 answered after a book state, which may be from a service now gone', async () => {
+      info(idle)
+      const { respond } = await startUpload()
+      const book = (state: string) =>
+        act(() =>
+          FakeSocket.last.onmessage?.({
+            data: JSON.stringify({ type: 'book', state, encrypted: true }),
+          }),
+        )
+      // A book state arrives first (the book opened again, its lock missed): the import service the
+      // upload went to may be gone, so its answer is not taken over the status the window has.
+      await book('UNLOCKED')
+      await respond(running)
+      await waitFor(() => expect(screen.getByLabelText(/Password/)).toBeEnabled())
+      expect(screen.queryByText('Reading the Money file…')).not.toBeInTheDocument()
+    })
+
+    it('asks for the status when a first connection snapshot made it drop the 202', async () => {
+      info(idle)
+      const { respond } = await startUpload()
+      // The socket's first connection: only the book's state, unchanged; every import message
+      // of this run went before it. The server now reports the run.
+      info(running)
+      act(() =>
+        FakeSocket.last.onmessage?.({
+          data: JSON.stringify({ type: 'book', state: 'UNLOCKED', encrypted: true }),
+        }),
+      )
+      await respond(running)
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+      expect(await screen.findByText('Reading the Money file…')).toBeInTheDocument()
+      expect(screen.getByLabelText(/Password/)).toBeDisabled()
+    })
+
+    it('tells the book gate when the upload finds the book locked', async () => {
+      info(idle)
+      const locked = vi.fn()
+      const stop = onBookLocked(locked)
+      try {
+        vi.stubGlobal('WebSocket', FakeSocket)
+        vi.stubGlobal(
+          'fetch',
+          vi.fn().mockResolvedValue({
+            ok: false,
+            status: 423,
+            json: async () => ({ code: 'BOOK_LOCKED', params: {} }),
+          }),
+        )
+        renderPage(true)
+        const user = userEvent.setup()
+        await screen.findByText('Money file')
+        await user.upload(
+          document.querySelector('input[type="file"]') as HTMLInputElement,
+          new File(['x'], 'canary.mny', { type: 'application/octet-stream' }),
+        )
+        await user.click(screen.getByRole('button', { name: 'Import' }))
+        await waitFor(() => expect(locked).toHaveBeenCalledTimes(1))
+      } finally {
+        stop()
+      }
     })
 
     it('still works in the normal order: 202, then progress, then DONE', async () => {

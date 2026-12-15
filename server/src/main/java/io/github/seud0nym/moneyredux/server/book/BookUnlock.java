@@ -111,7 +111,7 @@ public final class BookUnlock {
   }
 
   /** Whether the failure is the cipher's: an encrypted connection refused at open. */
-  private static boolean keyRefused(Throwable t) {
+  static boolean keyRefused(Throwable t) {
     for (int depth = 0; t != null && depth < 16; depth++) {
       if (t instanceof ConnectionFactory.KeyedOpenException k) {
         int code = k.getErrorCode();

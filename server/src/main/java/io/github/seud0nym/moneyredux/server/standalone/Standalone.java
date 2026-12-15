@@ -2,14 +2,12 @@ package io.github.seud0nym.moneyredux.server.standalone;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.ApiException;
+import io.github.seud0nym.moneyredux.server.BookHolder;
 import io.github.seud0nym.moneyredux.server.BookStarter;
 import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
-import io.github.seud0nym.moneyredux.server.ImportStarter;
 import io.github.seud0nym.moneyredux.server.ServerApp;
 import io.github.seud0nym.moneyredux.server.WindowTracker;
-import io.github.seud0nym.moneyredux.server.book.Book;
-import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.javalin.Javalin;
@@ -243,18 +241,22 @@ public final class Standalone {
       started.shutdown();
       throw fail(log, StandaloneException.Reason.PROFILE_RESET_FAILED, e);
     }
-    // The lock is held, so only this instance opens the book. Opened before the window timers
-    // start: a slow open or migration must not count against the first-window allowance, or the
-    // idle shutdown could release the lock while it is still running. It closes (checkpoints) on
-    // shutdown, after the HTTP server stops.
-    Book book;
+    // The lock is held, so only this instance opens the book. Found before the window timers
+    // start: a slow open or migration of a plain book must not count against the first-window
+    // allowance, or the idle shutdown could release the lock while it is still running. An
+    // encrypted book starts locked and opens at unlock, under the window that asks for it; with no
+    // book the window sets one up (D18.4, D18.9). The book closes (checkpoints) on shutdown, after
+    // the HTTP server stops.
+    BookHolder books;
     try {
-      book = BookStarter.openConfigured(config, log);
+      books = BookStarter.start(config, log);
     } catch (RuntimeException e) {
       started.shutdown();
       throw fail(log, StandaloneException.Reason.START_FAILED, e);
     }
-    started.onShutdown(book);
+    started.onShutdown(books);
+    // The window tracker counts the unlock and setup screens' windows too: their sockets connect
+    // while the book is locked, so a slow password does not stop the server.
     WindowTracker windows =
         WindowTracker.withIdleShutdown(timing.grace(), timing.firstConnect(), started::idle);
     started.windows = windows;
@@ -268,12 +270,8 @@ public final class Standalone {
               }
             });
     try {
-      // Closed on shutdown after the HTTP server stops, and before the book (newest first).
-      ImportService imports = ImportStarter.open(config, book, log);
-      started.onShutdown(imports);
       Javalin app =
-          ServerApp.create(
-              config, log, windows, guard, book, Clock.systemDefaultZone(), imports, extra);
+          ServerApp.create(config, log, windows, guard, books, Clock.systemDefaultZone(), extra);
       started.app = app;
       app.start(config.host(), config.port());
     } catch (RuntimeException e) {

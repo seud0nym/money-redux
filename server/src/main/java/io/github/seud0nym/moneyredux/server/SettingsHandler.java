@@ -69,7 +69,7 @@ final class SettingsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void get(Context ctx) {
-    ctx.json(read(ctx.appData(ServerApp.DSL)));
+    ctx.json(read(ServerApp.dsl(ctx)));
   }
 
   @OpenApi(
@@ -97,7 +97,7 @@ final class SettingsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void put(Context ctx) {
-    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    DSLContext dsl = ServerApp.dsl(ctx);
     RequestBody body = RequestBody.read(ctx, FIELDS);
     String locale = locale(body.requiredString("locale"));
     int month = (int) inRange(body.requiredLong("fyStartMonth"), 1, 12, "fyStartMonth");

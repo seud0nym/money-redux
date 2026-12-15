@@ -278,6 +278,82 @@ public final class Book implements AutoCloseable {
     }
   }
 
+  /** The first 16 bytes of every plain SQLite file. An encrypted one begins with its salt. */
+  private static final byte[] PLAIN_HEADER =
+      "SQLite format 3\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
+  /**
+   * Whether the book file is encrypted, decided by the file itself (docs/schema-design.md D18.6): a
+   * plain SQLite file begins with {@code SQLite format 3\0}; an encrypted one does not. A file
+   * shorter than that header is not called encrypted: {@link #open} then reports what it is.
+   *
+   * @throws BookException {@code NOT_FOUND} if there is no regular file, {@code OPEN_FAILED} if it
+   *     cannot be read, {@code NOT_A_BOOK} if it is neither plain SQLite nor the size of any
+   *     database
+   */
+  public static boolean encryptedOnDisk(Path file) {
+    if (!Files.isRegularFile(file)) {
+      throw new BookException(BookException.Reason.NOT_FOUND, null);
+    }
+    byte[] head = new byte[PLAIN_HEADER.length];
+    int read = 0;
+    try (var in = Files.newInputStream(file)) {
+      while (read < head.length) {
+        int n = in.read(head, read, head.length - read);
+        if (n < 0) {
+          break;
+        }
+        read += n;
+      }
+    } catch (IOException | RuntimeException e) {
+      throw new BookException(BookException.Reason.OPEN_FAILED, e);
+    }
+    if (read < head.length || java.util.Arrays.equals(head, PLAIN_HEADER)) {
+      return false;
+    }
+    // Without the key an encrypted file cannot be told from any other: only its shape can be
+    // checked. An SQLCipher book, like any SQLite file, is a whole number of pages, each a power of
+    // two of at least 512 bytes, so any other size is not a book at all.
+    long size;
+    try {
+      size = Files.size(file);
+    } catch (IOException | RuntimeException e) {
+      throw new BookException(BookException.Reason.OPEN_FAILED, e);
+    }
+    if (size % MIN_PAGE_BYTES != 0) {
+      throw new BookException(BookException.Reason.NOT_A_BOOK, null);
+    }
+    return true;
+  }
+
+  /** SQLite's smallest page; every database file is a whole number of pages. */
+  private static final int MIN_PAGE_BYTES = 512;
+
+  /**
+   * Whether {@code dataKey} opens the encrypted book {@code file}: a read-only connection with it
+   * reads the schema. For a key unwrapped from the key file while the book is open, to make sure
+   * that key file is this book's. The key is only read.
+   *
+   * @throws BookException {@code OPEN_FAILED} for any failure other than the key being refused
+   */
+  public static boolean keyOpens(Path file, byte[] dataKey) {
+    DataSource readOnly = null;
+    try {
+      readOnly = ConnectionFactory.readOnlyForFile(file, dataKey);
+      DSL.using(readOnly, SQLDialect.SQLITE).fetchValue("select count(*) from sqlite_master");
+      return true;
+    } catch (RuntimeException e) {
+      if (BookUnlock.keyRefused(e)) {
+        return false;
+      }
+      throw new BookException(BookException.Reason.OPEN_FAILED, e);
+    } finally {
+      if (readOnly != null) {
+        ConnectionFactory.forget(readOnly);
+      }
+    }
+  }
+
   /**
    * Opens an existing book and brings it up to the current schema. Never creates a file.
    *

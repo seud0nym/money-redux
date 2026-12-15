@@ -53,6 +53,16 @@ class ServerModeExitTest {
 
   /** Starts server mode on a free loopback port and waits until it has started. */
   private void startServer(String... jvmOptions) throws Exception {
+    // The server no longer makes a book at start (setup does): give it a plain one to open.
+    Path book = dataDir().resolve("book.sqlite");
+    if (!java.nio.file.Files.exists(book)) {
+      java.nio.file.Files.createDirectories(dataDir());
+      io.github.seud0nym.moneyredux.server.book.Book.create(
+              book,
+              io.github.seud0nym.moneyredux.common.log.Log.consoleOnly(
+                  new java.io.PrintStream(java.io.OutputStream.nullOutputStream())))
+          .close();
+    }
     Path java = Path.of(System.getProperty("java.home"), "bin", "java");
     List<String> command = new ArrayList<>();
     command.add(java.toString());

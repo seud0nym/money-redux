@@ -1,0 +1,120 @@
+import {
+  Alert,
+  Button,
+  Center,
+  Container,
+  Group,
+  Image,
+  Loader,
+  Stack,
+  Text,
+  useComputedColorScheme,
+} from '@mantine/core'
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import logoDark from '@brand/logo-dark.svg'
+import logoLight from '@brand/logo-light.svg'
+import { errorText } from '../api/errors'
+import { onBookLocked, useUnauthorized } from '../api/session'
+import { useImportEvents } from '../importer/useImport'
+import { SetupPage } from './SetupPage'
+import { UnlockPage } from './UnlockPage'
+import { BOOK_STATE_KEY, useBookState } from './useBook'
+
+/** The unlock and setup screens' frame: the logo, no navigation, no book data. */
+function Frame({ children }: { children: ReactNode }) {
+  const { t } = useTranslation()
+  const scheme = useComputedColorScheme('light')
+  return (
+    <Container size="sm" py="xl">
+      <Stack gap="xl">
+        <Image
+          src={scheme === 'dark' ? logoDark : logoLight}
+          alt={t('app.logoAlt')}
+          h={40}
+          w="auto"
+          fit="contain"
+          style={{ alignSelf: 'flex-start' }}
+        />
+        {children}
+      </Stack>
+    </Container>
+  )
+}
+
+/**
+ * Shows the screen the book's state calls for (docs/schema-design.md D18.4, D18.9): setup when there
+ * is no book, the unlock screen while it is locked, and the app only once it is unlocked. It holds
+ * the app's WebSocket in every state, so the standalone server counts this window, and the state
+ * follows changes made in any window (Lock now, an unlock elsewhere).
+ */
+export function BookGate({ children }: { children: ReactNode }) {
+  const { t } = useTranslation()
+  const client = useQueryClient()
+  useImportEvents()
+  useEffect(
+    () => onBookLocked(() => void client.invalidateQueries({ queryKey: BOOK_STATE_KEY })),
+    [client],
+  )
+  const unauthorized = useUnauthorized()
+  const { data, isPending, isFetching, error, refetch } = useBookState()
+
+  if (unauthorized) {
+    return (
+      <Frame>
+        <Alert color="red" role="alert">
+          {t('errors.UNAUTHORIZED')}
+        </Alert>
+      </Frame>
+    )
+  }
+  // Until the state route says whether this window may send a secret, the screens that ask for one
+  // wait, rather than show a form (or a refusal) that may be wrong.
+  if (isPending || (data?.secretsAllowed === undefined && isFetching)) {
+    return (
+      <Center h="50vh">
+        <Loader aria-label={t('book.loading')} />
+      </Center>
+    )
+  }
+  if (error || !data) {
+    return (
+      <Frame>
+        <Alert color="red" title={t('book.stateFailed')}>
+          <Group gap="sm">
+            <Text>{errorText(t, error)}</Text>
+            <Button variant="subtle" size="compact-sm" onClick={() => void refetch()}>
+              {t('book.retry')}
+            </Button>
+          </Group>
+        </Alert>
+      </Frame>
+    )
+  }
+  switch (data.state) {
+    case 'NO_BOOK':
+      return (
+        <Frame>
+          <SetupPage />
+        </Frame>
+      )
+    case 'LOCKED':
+      return (
+        <Frame>
+          <UnlockPage />
+        </Frame>
+      )
+    case 'REKEYING':
+      return (
+        <Frame>
+          <Group>
+            <Loader size="sm" />
+            <Text>{t('book.rekeying')}</Text>
+          </Group>
+        </Frame>
+      )
+    default:
+      return <>{children}</>
+  }
+}

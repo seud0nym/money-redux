@@ -48,6 +48,10 @@ public enum Field implements LogField {
   /** The name of a check view of the app schema. */
   CHECK(FieldKind.IDENT),
   MS(FieldKind.NUM),
+  /** Consecutive failed unlocks from one client. */
+  FAILURES(FieldKind.NUM),
+  /** How long a throttled unlock must wait, in seconds. */
+  SECONDS(FieldKind.NUM),
   /** Argon2Timing: which derivation, from 1 (the first in a fresh JVM). */
   RUN(FieldKind.NUM),
   /** Argon2Timing: the derivation's parameters. */

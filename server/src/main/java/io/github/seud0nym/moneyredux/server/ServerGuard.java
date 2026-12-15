@@ -42,6 +42,12 @@ final class ServerGuard {
   private static final String XFP = "X-Forwarded-Proto";
   private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
 
+  /**
+   * The request attribute holding the client's address as these rules determined it (the forwarded
+   * client behind a trusted proxy): for the unlock throttle and the secrets rule.
+   */
+  static final String CLIENT_ATTR = "moneyredux.client";
+
   private final NetworkAccess access;
 
   ServerGuard(NetworkAccess access) {
@@ -62,6 +68,7 @@ final class ServerGuard {
     if (client == null || !NetworkAccess.anyContains(access.allowedNetworks(), client)) {
       throw refused(ErrorCode.CLIENT_NOT_ALLOWED);
     }
+    ctx.attribute(CLIENT_ATTR, client);
     String authority = ctx.header("Host");
     if (!hostAllowed(authority, access.allowedHosts())) {
       throw refused(ErrorCode.HOST_NOT_ALLOWED);

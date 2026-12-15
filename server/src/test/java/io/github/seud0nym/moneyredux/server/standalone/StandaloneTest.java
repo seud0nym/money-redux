@@ -4,12 +4,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.ImportStarter;
 import io.github.seud0nym.moneyredux.server.Mode;
 import io.github.seud0nym.moneyredux.server.ServerApp;
+import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.BookUnlock;
+import io.github.seud0nym.moneyredux.server.book.Cipher;
+import io.github.seud0nym.moneyredux.server.book.KeyFile;
+import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -200,18 +206,88 @@ class StandaloneTest {
   // ---- the book ----
 
   @Test
-  void aLaunchCreatesTheBookAndServesTheAccountListFromIt() throws Exception {
+  void aLaunchWithNoBookFileCreatesNoFileAndReportsNoBook() throws Exception {
     Probe p = new Probe();
     Standalone.Started s = launchStarted(p);
     String cookie = openLaunchUrl(p.urls.get(0));
-    assertTrue(Files.isRegularFile(config().bookFile()));
-    HttpResponse<String> r = get("http://127.0.0.1:" + s.port() + "/api/accounts", cookie);
-    assertEquals(200, r.statusCode());
-    assertTrue(r.body().contains("\"accounts\":[]"), "an empty new book lists no accounts");
+    assertFalse(Files.exists(config().bookFile()), "no book is made at launch");
+    HttpResponse<String> state = get("http://127.0.0.1:" + s.port() + "/api/book/state", cookie);
+    assertEquals(200, state.statusCode());
+    assertTrue(state.body().contains("\"state\":\"NO_BOOK\""), state.body());
+    assertTrue(state.body().contains("\"encrypted\":false"), state.body());
+    assertEquals(423, get("http://127.0.0.1:" + s.port() + "/api/accounts", cookie).statusCode());
+    assertFalse(Files.exists(config().bookFile()));
+  }
+
+  private static final String CANARY_PASSWORD = "CANARY_PASSWORD_4d2e";
+
+  private void makeEncryptedBook() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    byte[] dataKey = BookUnlock.newDataKey();
+    Book.create(config().bookFile(), dataKey, log()).close();
+    KeyFile.create(dataKey, PasswordKey.utf8Nfc(CANARY_PASSWORD)).write(config().bookFile(), log());
+  }
+
+  /** A plain book, as a setup without a password makes it: opened at launch, unlocked. */
+  private void makePlainBook() throws Exception {
+    Book.create(config().bookFile(), log()).close();
+  }
+
+  private HttpResponse<String> postJson(String url, String cookie, String body) throws Exception {
+    return http.send(
+        HttpRequest.newBuilder(URI.create(url))
+            .header("Cookie", cookie)
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .build(),
+        HttpResponse.BodyHandlers.ofString());
+  }
+
+  @Test
+  void aLaunchOverAnEncryptedBookStartsLockedAndASlowUnlockDoesNotStopTheServer() throws Exception {
+    makeEncryptedBook();
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    String base = "http://127.0.0.1:" + s.port();
+    String cookie = openLaunchUrl(p.urls.get(0));
+    HttpResponse<String> state = get(base + "/api/book/state", cookie);
+    assertTrue(state.body().contains("\"state\":\"LOCKED\""), state.body());
+    assertTrue(state.body().contains("\"encrypted\":true"), state.body());
+    assertEquals(423, get(base + "/api/accounts", cookie).statusCode());
+
+    // The window connects while the book is locked and stays open past the grace period (300 ms):
+    // a slow unlock must not let the idle shutdown stop the server.
+    connect(s.port(), cookie);
+    Thread.sleep(1000);
+    assertFalse(refusesConnections(s.port()), "the server is still up");
+    assertTrue(p.exits.isEmpty());
+
+    HttpResponse<String> unlocked =
+        postJson(base + "/api/book/unlock", cookie, "{\"password\":\"" + CANARY_PASSWORD + "\"}");
+    assertEquals(200, unlocked.statusCode(), unlocked.body());
+    assertEquals(200, get(base + "/api/accounts", cookie).statusCode());
+    assertFalse(buffer.toString(StandardCharsets.UTF_8).contains(CANARY_PASSWORD));
+  }
+
+  @Test
+  void aSecondLaunchWhileLockedOpensAWindowWhoseCookieSeesStateLocked() throws Exception {
+    makeEncryptedBook();
+    Probe first = new Probe();
+    Standalone.Started s = launchStarted(first);
+    Probe second = new Probe();
+    Standalone.Launch l =
+        Standalone.launch(config(), log(), second.opener, TIMING, second.exits::add, null);
+    assertInstanceOf(Standalone.Reused.class, l);
+    assertEquals(1, second.urls.size());
+    String cookie = openLaunchUrl(second.urls.get(0));
+    HttpResponse<String> state = get("http://127.0.0.1:" + s.port() + "/api/book/state", cookie);
+    assertEquals(200, state.statusCode());
+    assertTrue(state.body().contains("\"state\":\"LOCKED\""), state.body());
   }
 
   @Test
   void aLaunchRegistersTheImportRoutesAndMakesItsTempFolderUnderTheDataFolder() throws Exception {
+    makePlainBook();
     Probe p = new Probe();
     Standalone.Started s = launchStarted(p);
     String cookie = openLaunchUrl(p.urls.get(0));
@@ -222,6 +298,7 @@ class StandaloneTest {
 
   @Test
   void shutdownClosesTheBookSoItsLogIsCheckpointed() throws Exception {
+    makePlainBook();
     Standalone.Started s = launchStarted(new Probe());
     assertTrue(s.shutdown());
     assertTrue(buffer.toString(StandardCharsets.UTF_8).contains("book.closed"));

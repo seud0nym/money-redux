@@ -23,31 +23,68 @@ public final class ImportStarter {
   private ImportStarter() {}
 
   /**
+   * Makes the service for an open book. A service is made each time a book is opened (at start or
+   * at unlock), and each one empties the temp folder: nothing in it outlives the book it was for.
+   *
    * @throws IllegalStateException if the book file is inside the temp folder: the service empties
    *     that folder at start, so it would delete the book
    * @throws UncheckedIOException if the folders cannot be resolved
    */
   public static ImportService open(Config config, Book book, Log log) {
+    check(config);
+    try {
+      return new ImportService(book, new MnyExtractor(config.logDir()), tempRoot(config), log);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /**
+   * Refuses a book file the temp folder's cleanup could delete: one written inside the folder, in a
+   * folder that is inside it, or a link whose target is. Parts that do not exist yet (before setup
+   * makes the book) are checked when they do, by {@link #open}.
+   *
+   * @throws IllegalStateException if the book file is inside the temp folder
+   * @throws UncheckedIOException if the folders cannot be resolved
+   */
+  static void check(Config config) {
     try {
       // The service empties the resolved temp folder, deleting a link in it without following it.
-      // So the book is refused if the cleanup could delete the configured path (it is written
-      // inside the folder, or its own folder is) or the file it names (the target is inside).
       Path given = config.dataDir().resolve(TEMP_DIR);
-      Path temp = Files.createDirectories(given).toRealPath();
+      Path temp = tempRoot(config);
       Path configured = config.bookFile().toAbsolutePath();
+      Path parent = configured.getParent();
       boolean inside =
           // Not normalized: removing ".." before following a link can name another folder. The
           // resolved checks below cover the folders actually reached.
           configured.startsWith(given.toAbsolutePath())
               || configured.startsWith(temp)
-              || configured.getParent().toRealPath().startsWith(temp)
-              || configured.toRealPath().startsWith(temp);
+              || (parent != null && Files.exists(parent) && parent.toRealPath().startsWith(temp))
+              || (Files.exists(configured) && configured.toRealPath().startsWith(temp));
       if (inside) {
         throw new IllegalStateException("book file inside the import temp folder");
       }
-      return new ImportService(book, new MnyExtractor(config.logDir()), temp, log);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /**
+   * Empties the temp folder of what a killed run left (a Money file, staging), whether or not a
+   * book opens now, and returns the folder an upload too big for memory is spooled to, made so the
+   * HTTP server can be pointed at it before any book is open. Call after {@link #check}.
+   *
+   * @throws UncheckedIOException if it cannot be made
+   */
+  static Path spoolDir(Config config, Log log) {
+    try {
+      return ImportService.prepareRoot(tempRoot(config), log);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  private static Path tempRoot(Config config) throws IOException {
+    return Files.createDirectories(config.dataDir().resolve(TEMP_DIR)).toRealPath();
   }
 }

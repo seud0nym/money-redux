@@ -51,6 +51,17 @@ public enum Code implements LogCode {
    */
   BOOK_UNLOCK_FAILED(
       "book.unlock_failed", Level.WARN, EnumSet.of(BOOK_KEY_REASON), EnumSet.of(EXCEPTION)),
+  /** The book was unlocked: opened with its data key, migrated, and given its user (D18.4). */
+  BOOK_UNLOCKED("book.unlocked", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** The book was locked: closed, and its data key zeroed (D18.4). */
+  BOOK_LOCKED("book.locked", Level.INFO, EnumSet.noneOf(Field.class)),
+  /**
+   * Follows each {@code book.unlock_failed} that counts against the client (a wrong password or
+   * recovery key): the client's consecutive failures so far (D18.8).
+   */
+  BOOK_UNLOCK_FAILURES("book.unlock_failures", Level.WARN, EnumSet.of(FAILURES)),
+  /** An unlock was refused unheard: the client, or every client, must wait (D18.8). */
+  BOOK_UNLOCK_THROTTLED("book.unlock_throttled", Level.WARN, EnumSet.of(SECONDS)),
   /**
    * The book's key file could not be written (the one before it, if any, is unchanged), or it was
    * written but the folder's fsync failed: the reason says which.

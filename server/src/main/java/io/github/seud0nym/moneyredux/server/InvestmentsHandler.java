@@ -79,7 +79,7 @@ final class InvestmentsHandler {
       })
   static void list(Context ctx) {
     // One read transaction: in WAL mode it reads one snapshot, so the parts agree.
-    ctx.json(ctx.appData(ServerApp.DSL).transactionResult(tx -> read(tx.dsl())));
+    ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> read(tx.dsl())));
   }
 
   private static InvestmentList read(DSLContext dsl) {
@@ -419,7 +419,7 @@ final class InvestmentsHandler {
     }
     String uid = ctx.pathParam("uid");
     ctx.json(
-        ctx.appData(ServerApp.DSL)
+        ServerApp.dsl(ctx)
             .transactionResult(
                 tx -> {
                   DSLContext dsl = tx.dsl();
@@ -486,7 +486,7 @@ final class InvestmentsHandler {
     }
     String uid = ctx.pathParam("uid");
     ValuationItem created =
-        ctx.appData(ServerApp.DSL)
+        ServerApp.dsl(ctx)
             .transactionResult(
                 tx -> {
                   DSLContext dsl = tx.dsl();

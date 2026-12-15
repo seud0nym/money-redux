@@ -186,7 +186,21 @@
       "line": "Line {{line}}: {{field}}",
       "lineOnly": "Line {{line}}",
       "other": "A field"
-    }
+    },
+    "BOOK_LOCKED": "The book is locked. Unlock it to continue.",
+    "UNLOCK_FAILED": "That is not the book's password or recovery key.",
+    "UNLOCK_THROTTLED": "Too many wrong attempts. Wait {{seconds}} seconds, then try again.",
+    "SECRET_NEEDS_TLS": "This connection is not encrypted, so the server does not take a password, a recovery key or the choice to have none over it. Do this in the app on the server itself.",
+    "BOOK_KEY_FILE_MISSING": "The book's key file is missing, so its password cannot open it. Unlock it with the recovery key.",
+    "BOOK_KEY_FILE_INVALID": "The book's key file cannot be used: it is damaged or belongs to another book. Unlock it with the recovery key.",
+    "RECOVERY_KEY_INVALID": "That recovery key is not complete or has a typing error. Check each group of four.",
+    "RECOVERY_NOT_CONFIRMED": "That is not the recovery key's last group. Check the key you saved.",
+    "SETUP_NOT_STARTED": "The setup was interrupted. Choose the password again.",
+    "NO_BOOK": "There is no book yet. Reload the page to set one up.",
+    "BOOK_NOT_ENCRYPTED": "This book is not encrypted.",
+    "BOOK_BUSY": "The book cannot be locked while an import or another change is running. Try again in a moment.",
+    "INVALID_REQUEST": "The request was not understood. Try again.",
+    "SHUTTING_DOWN": "The app is closing. Open it again."
   },
   "settings": {
     "title": "Settings",
@@ -432,5 +446,65 @@
   "pageError": {
     "failed": "This page could not be loaded. Check your connection and try again.",
     "reload": "Reload"
+  },
+  "book": {
+    "loading": "Opening the book",
+    "stateFailed": "The app could not find out whether the book is open.",
+    "retry": "Try again",
+    "rekeying": "The book is being re-encrypted. This takes a few seconds.",
+    "lost": "With neither the password nor the recovery key, the book is lost. No one can open it, the project included.",
+    "lock": "Lock now",
+    "unlock": {
+      "title": "Unlock your book",
+      "intro": "Your book is encrypted. Enter its password to open it.",
+      "password": "Password",
+      "submit": "Unlock",
+      "forgot": "Forgot password?",
+      "recoveryTitle": "Unlock with the recovery key",
+      "recoveryIntro": "Enter the recovery key you saved when the book was made: 14 groups of four characters.",
+      "recoveryKey": "Recovery key",
+      "usePassword": "Use the password instead"
+    },
+    "setup": {
+      "title": "Set up your book",
+      "intro": "Your book will be encrypted with a password, so that anyone who copies your files, your backups or your disk cannot read it.",
+      "password": "Password",
+      "confirm": "Type the password again",
+      "mismatch": "The passwords do not match.",
+      "weak": "This password is short. One of 12 characters or more is much harder to guess.",
+      "continue": "Continue",
+      "plain": "Continue without a password",
+      "plainTitle": "Make a book that is not encrypted?",
+      "plainRisk": "Anyone who can read your files, your backups or your disk will be able to read your book.",
+      "plainConfirm": "Make it without a password",
+      "cancel": "Cancel",
+      "keyTitle": "Save your recovery key",
+      "keyIntro": "If you forget your password, this key is the only other way to open your book. Save it somewhere safe, away from this computer: write it down, print it, or save it to a USB drive.",
+      "lastGroup": "To confirm you have saved it, type the key's last group of four characters",
+      "finish": "Make the book",
+      "back": "Choose another password"
+    },
+    "recovery": {
+      "label": "Recovery key",
+      "download": "Download as a text file",
+      "fileIntro": "Money Redux recovery key. Keep it safe: anyone who has it can open the book.",
+      "hexLabel": "Open the book in another program",
+      "hexHint": "SQLCipher and DB Browser for SQLite take the key in this form."
+    },
+    "notice": {
+      "plain": "This book is not encrypted. Anyone who can read your files, your backups or your disk can read it.",
+      "encrypt": "Encrypt",
+      "dismiss": "Hide until the app is next opened"
+    },
+    "security": {
+      "title": "Security",
+      "encrypted": "This book is encrypted.",
+      "encryptNotYet": "Encrypting an existing book is not available yet.",
+      "showTitle": "Show recovery key",
+      "showIntro": "Type the book's password again to see its recovery key.",
+      "password": "Password",
+      "show": "Show recovery key",
+      "hide": "Hide"
+    }
   }
 }

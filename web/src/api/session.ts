@@ -33,3 +33,20 @@ export function useUnauthorized() {
     () => unauthorized,
   )
 }
+
+/**
+ * A book route answered 423: the book was locked (from another window, or the server restarted
+ * locked). The book gate listens and asks the server for the book's state again.
+ */
+const lockedListeners = new Set<() => void>()
+
+export function markBookLocked() {
+  lockedListeners.forEach((l) => l())
+}
+
+export function onBookLocked(listener: () => void): () => void {
+  lockedListeners.add(listener)
+  return () => {
+    lockedListeners.delete(listener)
+  }
+}

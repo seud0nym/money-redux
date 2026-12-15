@@ -1608,6 +1608,26 @@ How it is used:
 - **A second launch** finds the running instance through the lock file, as today, and opens a window, which shows
   whatever state the server is in: unlocked (no password asked again: the launch code already proves it is the
   same OS user) or locked (the unlock screen). The lock file holds no key material.
+- *Built (#272)* in `server/.../server`: `BookHolder` holds the book's state and the open book, and gates every
+  book route behind a read lock (a lock or an unlock takes the write lock, so a book is never closed under a
+  request); `BookHandler` serves the state, unlock, lock, setup and recovery-key routes; `BookStarter` starts
+  `NO_BOOK` (no directory entry at the path; a link to nothing is not vacant), `LOCKED` (the file's first 16 bytes
+  are not SQLite's plain header and its size is a whole number of 512-byte pages; any other size is `NOT_A_BOOK`) or
+  `UNLOCKED` (a plain book, opened as before). The secret routes read their JSON with a streaming parser into
+  `char[]` (`SecretBody`, reading at most 8 KiB from the request), so the password and a typed recovery key are not
+  a `String` there and are zeroed after use. The exception is a password not already in NFC: `PasswordKey.utf8Nfc`
+  normalises it through a `String`, which cannot be zeroed (D18.2). *Lock now* waits for running requests (up to
+  30 s, else `BOOK_BUSY`) and refuses while an import runs (`BOOK_BUSY`); the new state reaches every window even
+  if closing the book reports an error. The socket's state message is `{"type":"book","state":…,"encrypted":…}`,
+  sent in order with a new window's first message. Setup never writes a key file while a book file exists, keeps
+  the key file when a book file was left, and a book it made that did not open is `LOCKED` (encrypted) or opened
+  again by a second plain setup. *Show recovery key* checks the unwrapped key opens this book
+  (`BOOK_KEY_FILE_INVALID` otherwise). The temp folder of imports is emptied at start, whether or not a book opens.
+  Until #273, server mode refuses every secret route, plain setup and *Lock now* from a client that is not loopback
+  (`SECRET_NEEDS_TLS`), with no HTTPS exception yet: a window that could not unlock again may not lock.
+  `GET /api/book/state` says so in `secretsAllowed`; the screens then show that instead of asking for a password,
+  and wait until it is known. Import news goes over the socket only while the last book state sent is `UNLOCKED`,
+  and a state answer that a newer pushed state overtook is not applied.
 
 #### D18.5 Server mode unlock (Confirmed: unlock in the browser, plus an optional machine key file)
 
@@ -1787,6 +1807,11 @@ Earlier exports keep the wraps they were made with (D11, D13); the app says so.
 - **Password rules:** at least 1 character. Under 12 characters, the screen shows a strength warning but does not
   refuse, because a Money password carried over (D18.10) must be accepted as it is. *Recommended; confirm in
   review.*
+- *Built (#272):* `UnlockThrottle`, per client (at most 1,024 clients remembered, the oldest dropped). A malformed
+  recovery key (`RECOVERY_KEY_INVALID`) and a missing or invalid key file do not count as failures. Each counted
+  failure logs `book.unlock_failed` (its reason) and then `book.unlock_failures` (the consecutive count); a
+  throttled attempt logs `book.unlock_throttled` (the wait in seconds). Further codes: `SETUP_NOT_STARTED` (409,
+  confirming a setup that was not begun), `NO_BOOK` (409), `BOOK_BUSY` (409) and `INVALID_REQUEST` (400).
 
 #### D18.9 Default for new books (Confirmed: encrypted, with a confirmed opt-out)
 
@@ -1801,6 +1826,12 @@ Earlier exports keep the wraps they were made with (D11, D13); the app says so.
   for the session.
 - `GET /api/book/state` returns `NO_BOOK`, `LOCKED`, `UNLOCKED` or `REKEYING`, and `encrypted` (true or false), so
   the web knows which screen to show.
+- *Built (#272):* `POST /api/book/setup/key` takes the password and returns the recovery key, keeping the data key
+  and wraps in memory only; `POST /api/book/setup/encrypted` takes the last group typed back (`RECOVERY_NOT_CONFIRMED`
+  if it differs; case, spaces and the look-alikes I, L and O are forgiven) and then writes the key file and makes the
+  book; `POST /api/book/setup/plain` needs `confirmNotEncrypted: true`. The web keeps the recovery key in component
+  state only. The notice's *Encrypt* opens Settings → Security, which says encrypting an existing book is not
+  available yet (D18.6, #274).
 
 #### D18.10 Import from a password-protected Money file (decided by the user: the same password by default)
 

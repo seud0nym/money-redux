@@ -10,6 +10,8 @@ import io.javalin.Javalin;
 import io.javalin.config.JavalinConfig;
 import io.javalin.config.Key;
 import io.javalin.config.SizeUnit;
+import io.javalin.http.Context;
+import io.javalin.http.Handler;
 import io.javalin.http.staticfiles.Location;
 import io.javalin.openapi.plugin.OpenApiPlugin;
 import io.javalin.websocket.WsContext;
@@ -29,11 +31,8 @@ public final class ServerApp {
 
   static final Key<Mode> MODE = new Key<>("moneyredux.mode");
 
-  /** The open book's jOOQ context, for handlers; set only when a book is given. */
-  static final Key<DSLContext> DSL = new Key<>("moneyredux.dsl");
-
-  /** The import service, for handlers; set only when a book and a service are given. */
-  static final Key<ImportService> IMPORTS = new Key<>("moneyredux.imports");
+  /** The book the server serves, in whatever state it is; set only when one is given. */
+  static final Key<BookHolder> BOOKS = new Key<>("moneyredux.books");
 
   /** The clock "today" is read from: the system clock, or a fixed one in tests. */
   static final Key<Clock> CLOCK = new Key<>("moneyredux.clock");
@@ -97,8 +96,7 @@ public final class ServerApp {
 
   /**
    * As above, with the service that imports an uploaded Money file; its routes are registered only
-   * when both a book and a service are given. Each import's progress is sent to every window
-   * connected to {@link #WS_PATH}.
+   * when both a book and a service are given. The book is served as already unlocked.
    */
   public static Javalin create(
       Config config,
@@ -109,14 +107,64 @@ public final class ServerApp {
       Clock clock,
       ImportService imports,
       Consumer<JavalinConfig> extra) {
+    return create(
+        config,
+        log,
+        windows,
+        guard,
+        book == null ? null : BookHolder.of(book, imports),
+        clock,
+        extra);
+  }
+
+  /**
+   * As above, with the book in whatever state it starts in (docs/schema-design.md D18.4): its own
+   * routes ({@link BookHandler}) are served in every state, every other book route only while it is
+   * unlocked (423 {@code BOOK_LOCKED} otherwise). Each change of state, and each import's progress,
+   * is sent to every window connected to {@link #WS_PATH}; a window that connects is sent the
+   * current state. With no holder, no book route is registered.
+   */
+  public static Javalin create(
+      Config config,
+      Log log,
+      WindowTracker windows,
+      Guard guard,
+      BookHolder books,
+      Clock clock,
+      Consumer<JavalinConfig> extra) {
     if ((config.mode() == Mode.STANDALONE) != (guard != null)) {
       // Standalone without its checks would expose the API to every local user and web page.
       throw new IllegalArgumentException("standalone mode needs a guard, server mode none");
     }
     byte[] index = readIndex();
     Set<WsContext> sockets = ConcurrentHashMap.newKeySet();
-    if (book != null && imports != null) {
-      imports.onChange(status -> broadcast(sockets, ImportHandler.ImportMessage.of(status), log));
+    Object bookMessages = new Object();
+    // The book state last sent, under bookMessages: what a new window is sent first, and whether an
+    // import's news may go out. Those two read it here, never from the holder: an import's news
+    // comes from its worker, which a lock waits for while it holds the book's write lock.
+    BookStatus[] shown = {books == null ? null : books.status()};
+    if (books != null) {
+      // Each book message is the state as it is when sent, under one monitor with a new window's
+      // first message: whichever order they race in, the last a window gets is the current state.
+      books.onChange(
+          status -> {
+            synchronized (bookMessages) {
+              shown[0] = books.status();
+              broadcast(sockets, BookHandler.BookMessage.of(shown[0]), log);
+            }
+          });
+      if (books.importsEnabled()) {
+        // Only while the book is open: news of an import that ends as the book locks would put
+        // book data in windows that show the unlock screen.
+        books.onImportChange(
+            status -> {
+              synchronized (bookMessages) {
+                if (shown[0].state() == BookState.UNLOCKED) {
+                  broadcast(sockets, ImportHandler.ImportMessage.of(status), log);
+                }
+              }
+            });
+      }
     }
     return Javalin.create(
         cfg -> {
@@ -127,13 +175,12 @@ public final class ServerApp {
           cfg.registerPlugin(
               new OpenApiPlugin(openApi -> openApi.withDocumentationPath(OPENAPI_PATH)));
 
-          if (book != null && imports != null) {
+          if (books != null && books.importsEnabled()) {
             // An upload larger than memory is spooled here, not to the system temp folder; the
             // server deletes it when the request ends.
-            cfg.jetty.multipartConfig.cacheDirectory(imports.spoolDir().toString());
+            cfg.jetty.multipartConfig.cacheDirectory(books.spoolDir().toString());
             cfg.jetty.multipartConfig.maxFileSize(MAX_UPLOAD_GB, SizeUnit.GB);
             cfg.jetty.multipartConfig.maxTotalRequestSize(MAX_UPLOAD_GB, SizeUnit.GB);
-            cfg.appData(IMPORTS, imports);
           }
 
           if (guard != null) {
@@ -143,36 +190,48 @@ public final class ServerApp {
             new ServerGuard(config.access()).install(cfg);
           }
           cfg.routes.get(HealthHandler.PATH, HealthHandler::get);
-          if (book != null) {
-            cfg.appData(DSL, book.dsl());
-            if (imports != null) {
-              cfg.routes.get(ImportHandler.PATH, ImportHandler::info);
-              cfg.routes.post(ImportHandler.PATH, ImportHandler::start);
+          if (books != null) {
+            cfg.appData(BOOKS, books);
+            cfg.routes.get(BookHandler.STATE_PATH, BookHandler::state);
+            cfg.routes.post(BookHandler.UNLOCK_PATH, BookHandler::unlock);
+            cfg.routes.post(BookHandler.LOCK_PATH, BookHandler::lock);
+            cfg.routes.post(BookHandler.SETUP_KEY_PATH, BookHandler::setupKey);
+            cfg.routes.post(BookHandler.SETUP_ENCRYPTED_PATH, BookHandler::setupEncrypted);
+            cfg.routes.post(BookHandler.SETUP_PLAIN_PATH, BookHandler::setupPlain);
+            cfg.routes.post(BookHandler.RECOVERY_KEY_PATH, BookHandler::recoveryKey);
+            // Every route below reads the book: served only while it is unlocked.
+            if (books.importsEnabled()) {
+              cfg.routes.get(ImportHandler.PATH, open(books, ImportHandler::info));
+              cfg.routes.post(ImportHandler.PATH, open(books, ImportHandler::start));
             }
-            cfg.routes.get(AccountsHandler.LIST_PATH, AccountsHandler::list);
-            cfg.routes.get(AccountsHandler.ITEM_PATH, AccountsHandler::get);
-            cfg.routes.get(SettingsHandler.PATH, SettingsHandler::get);
-            cfg.routes.put(SettingsHandler.PATH, SettingsHandler::put);
-            cfg.routes.get(RegisterHandler.PATH, RegisterHandler::get);
-            cfg.routes.get(BillsHandler.LIST_PATH, BillsHandler::list);
-            cfg.routes.post(BillsHandler.ENTER_PATH, BillsHandler::enter);
-            cfg.routes.post(BillsHandler.SKIP_PATH, BillsHandler::skip);
-            cfg.routes.get(ForecastHandler.PATH, ForecastHandler::get);
-            cfg.routes.get(InvestmentsHandler.LIST_PATH, InvestmentsHandler::list);
-            cfg.routes.post(InvestmentsHandler.PRICES_PATH, InvestmentsHandler::putPrice);
+            cfg.routes.get(AccountsHandler.LIST_PATH, open(books, AccountsHandler::list));
+            cfg.routes.get(AccountsHandler.ITEM_PATH, open(books, AccountsHandler::get));
+            cfg.routes.get(SettingsHandler.PATH, open(books, SettingsHandler::get));
+            cfg.routes.put(SettingsHandler.PATH, open(books, SettingsHandler::put));
+            cfg.routes.get(RegisterHandler.PATH, open(books, RegisterHandler::get));
+            cfg.routes.get(BillsHandler.LIST_PATH, open(books, BillsHandler::list));
+            cfg.routes.post(BillsHandler.ENTER_PATH, open(books, BillsHandler::enter));
+            cfg.routes.post(BillsHandler.SKIP_PATH, open(books, BillsHandler::skip));
+            cfg.routes.get(ForecastHandler.PATH, open(books, ForecastHandler::get));
+            cfg.routes.get(InvestmentsHandler.LIST_PATH, open(books, InvestmentsHandler::list));
             cfg.routes.post(
-                InvestmentsHandler.VALUATIONS_PATH, InvestmentsHandler::createValuation);
-            cfg.routes.get(PayeesHandler.PATH, PayeesHandler::list);
-            cfg.routes.post(PayeesHandler.PATH, PayeesHandler::create);
-            cfg.routes.get(PayeesHandler.LAST_PATH, PayeesHandler::last);
-            cfg.routes.get(CategoriesHandler.PATH, CategoriesHandler::list);
-            cfg.routes.post(CategoriesHandler.PATH, CategoriesHandler::create);
-            cfg.routes.get(ClassificationsHandler.PATH, ClassificationsHandler::list);
-            cfg.routes.get(CurrenciesHandler.PATH, CurrenciesHandler::list);
-            cfg.routes.post(TransactionsHandler.CREATE_PATH, TransactionsHandler::create);
-            cfg.routes.get(TransactionsHandler.ITEM_PATH, TransactionsHandler::get);
-            cfg.routes.put(TransactionsHandler.ITEM_PATH, TransactionsHandler::update);
-            cfg.routes.delete(TransactionsHandler.ITEM_PATH, TransactionsHandler::delete);
+                InvestmentsHandler.PRICES_PATH, open(books, InvestmentsHandler::putPrice));
+            cfg.routes.post(
+                InvestmentsHandler.VALUATIONS_PATH,
+                open(books, InvestmentsHandler::createValuation));
+            cfg.routes.get(PayeesHandler.PATH, open(books, PayeesHandler::list));
+            cfg.routes.post(PayeesHandler.PATH, open(books, PayeesHandler::create));
+            cfg.routes.get(PayeesHandler.LAST_PATH, open(books, PayeesHandler::last));
+            cfg.routes.get(CategoriesHandler.PATH, open(books, CategoriesHandler::list));
+            cfg.routes.post(CategoriesHandler.PATH, open(books, CategoriesHandler::create));
+            cfg.routes.get(ClassificationsHandler.PATH, open(books, ClassificationsHandler::list));
+            cfg.routes.get(CurrenciesHandler.PATH, open(books, CurrenciesHandler::list));
+            cfg.routes.post(
+                TransactionsHandler.CREATE_PATH, open(books, TransactionsHandler::create));
+            cfg.routes.get(TransactionsHandler.ITEM_PATH, open(books, TransactionsHandler::get));
+            cfg.routes.put(TransactionsHandler.ITEM_PATH, open(books, TransactionsHandler::update));
+            cfg.routes.delete(
+                TransactionsHandler.ITEM_PATH, open(books, TransactionsHandler::delete));
           }
           cfg.routes.ws(
               WS_PATH,
@@ -180,8 +239,20 @@ public final class ServerApp {
                 ws.onConnect(
                     ctx -> {
                       ctx.enableAutomaticPings(PING_INTERVAL.toMillis(), TimeUnit.MILLISECONDS);
-                      sockets.add(ctx);
                       windows.opened();
+                      if (books == null) {
+                        sockets.add(ctx);
+                        return;
+                      }
+                      synchronized (bookMessages) {
+                        sockets.add(ctx);
+                        // The state only: while locked, nothing else goes over the socket.
+                        try {
+                          ctx.send(BookHandler.BookMessage.of(shown[0]));
+                        } catch (RuntimeException e) {
+                          log.event(Code.IMPORT_PROGRESS_FAILED).with(Field.EXCEPTION, e).emit();
+                        }
+                      }
                     });
                 ws.onClose(
                     ctx -> {
@@ -223,6 +294,29 @@ public final class ServerApp {
                 });
           }
         });
+  }
+
+  /** A book route: run only while the book is unlocked, with the book held open throughout. */
+  private static Handler open(BookHolder books, Handler handler) {
+    return ctx -> books.serve(ctx, handler);
+  }
+
+  /** The open book's jOOQ context, inside a book route. */
+  static DSLContext dsl(Context ctx) {
+    Book book = ctx.attribute(BookHolder.BOOK_ATTR);
+    if (book == null) {
+      throw new IllegalStateException("not a book route");
+    }
+    return book.dsl();
+  }
+
+  /** The open book's import service, inside an import route. */
+  static ImportService imports(Context ctx) {
+    ImportService service = ctx.attribute(BookHolder.IMPORTS_ATTR);
+    if (service == null) {
+      throw new IllegalStateException("not an import route");
+    }
+    return service;
   }
 
   /** Sends {@code message} to every connected window; one that cannot be reached is dropped. */

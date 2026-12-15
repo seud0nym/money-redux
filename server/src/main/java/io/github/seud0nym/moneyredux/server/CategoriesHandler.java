@@ -63,7 +63,7 @@ final class CategoriesHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void list(Context ctx) {
-    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    DSLContext dsl = ServerApp.dsl(ctx);
     String q = Lists.query(ctx);
     int limit = Lists.limit(ctx);
     boolean includeHidden = Lists.includeHidden(ctx);
@@ -164,7 +164,7 @@ final class CategoriesHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void create(Context ctx) {
-    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    DSLContext dsl = ServerApp.dsl(ctx);
     RequestBody body = RequestBody.read(ctx, NEW_CATEGORY_FIELDS);
     NewCategory in =
         new NewCategory(
