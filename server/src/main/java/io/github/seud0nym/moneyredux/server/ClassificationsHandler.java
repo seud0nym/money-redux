@@ -54,7 +54,7 @@ final class ClassificationsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void list(Context ctx) {
-    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    DSLContext dsl = ServerApp.dsl(ctx);
     String q = Lists.query(ctx);
     String needle = q == null ? null : q.toLowerCase(Locale.ROOT);
     boolean includeHidden = Lists.includeHidden(ctx);

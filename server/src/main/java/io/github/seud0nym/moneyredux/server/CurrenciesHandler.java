@@ -34,7 +34,7 @@ final class CurrenciesHandler {
             content = {@OpenApiContent(from = CurrencyList.class)})
       })
   static void list(Context ctx) {
-    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    DSLContext dsl = ServerApp.dsl(ctx);
     List<CurrencyItem> out =
         dsl.select(CURRENCY.CODE, CURRENCY.MINOR_UNITS, CURRENCY.IS_HISTORIC, CURRENCY.IS_ENABLED)
             .from(CURRENCY)

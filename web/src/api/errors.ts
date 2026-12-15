@@ -61,8 +61,13 @@ export function errorText(t: TFunction, err: unknown): string {
     /^[A-Z_]+$/.test(err.code) &&
     t(`errors.${err.code}`, { defaultValue: '' })
   ) {
-    // Only the field is shown: a parameter the UI does not know might carry a value.
-    return t(`errors.${err.code}`, { field: fieldName(t, err.params.field) })
+    // Only the field and a whole number of seconds are shown: a parameter the UI does not know
+    // might carry a value.
+    const seconds = err.params.retryAfterSeconds
+    return t(`errors.${err.code}`, {
+      field: fieldName(t, err.params.field),
+      seconds: seconds && /^\d{1,6}$/.test(seconds) ? Number(seconds) : '',
+    })
   }
   return t('errors.UNKNOWN')
 }

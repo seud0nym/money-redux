@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.imports.Extractor;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.imports.StagingSamples;
@@ -51,7 +52,7 @@ import org.junit.jupiter.api.io.TempDir;
 /**
  * The first import into a new book: GET /api/import offers the base currencies, POST /api/import
  * takes the base currency and book name and makes the book in the import's transaction. The book is
- * made by {@link BookStarter#openConfigured} and has no {@code book} row until the import.
+ * made empty, as setup makes it ({@link BookHolder}), and has no {@code book} row until the import.
  * Synthetic data, canary strings.
  */
 class ImportNewBookApiTest {
@@ -121,7 +122,10 @@ class ImportNewBookApiTest {
             tmp.resolve("logs"),
             tmp.resolve("bookdir").resolve("books.sqlite"),
             Duration.ofSeconds(15));
-    book = BookStarter.openConfigured(c, log, Locale.forLanguageTag("en-AU"));
+    // As a plain setup makes it: the schema and the local user, no book row.
+    Files.createDirectories(c.bookFile().getParent());
+    book = Book.create(c.bookFile(), log);
+    Users.ensure(book.dsl(), Users.LOCAL, Users.LOCAL, Locale.forLanguageTag("en-AU").toLanguageTag());
     stagingTemplate =
         StagingSamples.minimal(
             Files.createDirectories(tmp.resolve("staging-template")), "template.sqlite");

@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
 import { isUnauthorized, markUnauthorized } from '../api/session'
+import { applyBookStatus, type BookStatus } from '../book/useBook'
 
 export type ImportInfo = components['schemas']['ImportInfo']
 export type ImportStatus = components['schemas']['ImportStatus']
@@ -144,10 +145,20 @@ export function useImportEvents() {
         wasConnected = true
       }
       socket.onmessage = (event) => {
-        let message: { type?: string; status?: ImportStatus }
+        let message: {
+          type?: string
+          status?: ImportStatus
+          state?: BookStatus['state']
+          encrypted?: boolean
+        }
         try {
           message = JSON.parse(String(event.data))
         } catch {
+          return
+        }
+        // The book's state: sent on connect and on each change; the only message while locked.
+        if (message.type === 'book' && message.state && typeof message.encrypted === 'boolean') {
+          applyBookStatus(client, { state: message.state, encrypted: message.encrypted })
           return
         }
         if (message.type !== 'import' || !message.status) return

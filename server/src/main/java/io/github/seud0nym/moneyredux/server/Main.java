@@ -1,9 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
-import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
-import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.github.seud0nym.moneyredux.server.standalone.AppWindow;
@@ -79,28 +77,28 @@ public final class Main {
       // Before the book is opened from the folder.
       log.event(Code.SERVER_DATA_DIR_SHARED).emit();
     }
-    Book book;
+    // No book: the first window sets one up. Encrypted: it starts locked, and a window unlocks it
+    // (D18.4, D18.5). Plain: opened now, as before.
+    BookHolder books;
     try {
-      book = BookStarter.openConfigured(config, log);
-    } catch (BookException e) {
-      // Already logged with its reason.
+      books = BookStarter.start(config, log);
+    } catch (RuntimeException e) {
+      // A book failure is already logged with its reason.
+      if (!(e instanceof BookException)) {
+        log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      }
       System.exit(1); // lint-allow-console
       return;
     }
-    ImportService imports = null;
     ServerShutdown shutdown;
     CountDownLatch stop;
     try {
       WindowTracker windows = WindowTracker.counting();
-      imports = ImportStarter.open(config, book, log);
       Javalin app =
-          ServerApp.create(
-              config, log, windows, null, book, Clock.systemDefaultZone(), imports, null);
+          ServerApp.create(config, log, windows, null, books, Clock.systemDefaultZone(), null);
       app.start(config.host(), config.port());
-      ImportService service = imports;
       // In this order: no new requests, then no windows or imports, then the book's checkpoint.
-      shutdown =
-          new ServerShutdown(log, List.of(app::stop, windows::close, service::close, book::close));
+      shutdown = new ServerShutdown(log, List.of(app::stop, windows::close, books::close));
       // Before announcing the start: a stop from then on must run the shutdown.
       stop = takeStopSignals(shutdown::run, log);
       log.event(Code.SERVER_STARTED)
@@ -110,17 +108,10 @@ public final class Main {
       log.event(Code.SERVER_NO_LOGIN).emit();
     } catch (RuntimeException e) {
       log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
-      if (imports != null) {
-        try {
-          imports.close();
-        } catch (RuntimeException ignored) {
-          // Logged by the service; the book is still closed below.
-        }
-      }
       try {
-        book.close();
-      } catch (BookException ignored) {
-        // Logged by Book.
+        books.close();
+      } catch (RuntimeException ignored) {
+        // Logged by the book or the import service.
       }
       System.exit(1); // lint-allow-console
       return;

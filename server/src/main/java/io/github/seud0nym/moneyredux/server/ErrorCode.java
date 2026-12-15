@@ -80,5 +80,47 @@ public enum ErrorCode {
    * already. Nothing ran.
    */
   BOOK_EXISTS,
+  /**
+   * A book route while the book is not open: it is locked, being re-keyed, or not made yet
+   * (docs/schema-design.md D18.4). HTTP 423.
+   */
+  BOOK_LOCKED,
+  /** Unlock, or show the recovery key: the password or the recovery key is wrong. HTTP 401. */
+  UNLOCK_FAILED,
+  /** Too many failed unlocks: parameter {@code retryAfterSeconds} only (D18.8). HTTP 429. */
+  UNLOCK_THROTTLED,
+  /**
+   * Server mode: a route that carries a password or a key, from a client that is not loopback
+   * (D18.5). HTTP 403.
+   */
+  SECRET_NEEDS_TLS,
+  /** The book is encrypted but has no key file: unlock with the recovery key. HTTP 409. */
+  BOOK_KEY_FILE_MISSING,
+  /**
+   * The key file cannot be read, or belongs to another book (or the book is damaged): unlock with
+   * the recovery key. HTTP 409.
+   */
+  BOOK_KEY_FILE_INVALID,
+  /** A typed recovery key is malformed: its length, a character or its checksum. HTTP 400. */
+  RECOVERY_KEY_INVALID,
+  /** Setup: the recovery key's last group typed back does not match. HTTP 400. */
+  RECOVERY_NOT_CONFIRMED,
+  /** Setup: the recovery key was not made first, or the server restarted since. HTTP 409. */
+  SETUP_NOT_STARTED,
+  /** There is no book yet: set one up first. HTTP 409. */
+  NO_BOOK,
+  /** The book is not encrypted, so it cannot be locked and has no recovery key. HTTP 409. */
+  BOOK_NOT_ENCRYPTED,
+  /**
+   * The book cannot be locked now: an import is running, or requests did not finish in time. HTTP
+   * 409.
+   */
+  BOOK_BUSY,
+  /**
+   * A route that carries a secret refused its request: not JSON, a missing or unknown field, or a
+   * value of the wrong kind. No detail, because the parser's message could quote the secret. HTTP
+   * 400.
+   */
+  INVALID_REQUEST,
   INTERNAL_ERROR
 }

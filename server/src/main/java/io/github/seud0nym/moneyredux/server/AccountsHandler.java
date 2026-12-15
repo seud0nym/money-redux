@@ -39,7 +39,7 @@ final class AccountsHandler {
             content = {@OpenApiContent(from = AccountList.class)})
       })
   static void list(Context ctx) {
-    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    DSLContext dsl = ServerApp.dsl(ctx);
     List<AccountGroupItem> groups =
         dsl.select(ACCOUNT_GROUP.UID, ACCOUNT_GROUP.NAME, ACCOUNT_GROUP.SORT_ORDER)
             .from(ACCOUNT_GROUP)
@@ -99,7 +99,7 @@ final class AccountsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void get(Context ctx) {
-    DSLContext dsl = ctx.appData(ServerApp.DSL);
+    DSLContext dsl = ServerApp.dsl(ctx);
     // The secret number column is never selected.
     Record r =
         dsl.select(

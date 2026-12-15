@@ -113,7 +113,7 @@ final class RegisterHandler {
     // One read transaction: in WAL mode it reads one snapshot, so the start balance and the rows
     // agree even if another request commits in between. Each page still reads afresh.
     ctx.json(
-        ctx.appData(ServerApp.DSL)
+        ServerApp.dsl(ctx)
             .transactionResult(tx -> read(tx.dsl(), uid, from, to, cursor, direction, limit)));
   }
 

@@ -6,6 +6,7 @@ import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.Users;
+import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
@@ -14,45 +15,104 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
- * Opens the configured book at startup, or creates it when the file does not exist yet, and makes
- * sure it has its user.
+ * Finds the configured book at startup (docs/schema-design.md D18.4, D18.9) and returns the {@link
+ * BookHolder} that serves it. It never makes a book: with no file the server starts in {@code
+ * NO_BOOK}, and setup makes it, encrypted from its first byte or plain. A plain book is opened at
+ * once and given its user; an encrypted one starts {@code LOCKED} and is opened at unlock.
  */
 public final class BookStarter {
 
   private BookStarter() {}
 
-  /** {@link #openConfigured(Config, Log, Locale)} with this machine's default locale. */
-  public static Book openConfigured(Config config, Log log) {
-    return openConfigured(config, log, Locale.getDefault());
+  /** {@link #start(Config, Log, Locale)} with this machine's default locale. */
+  public static BookHolder start(Config config, Log log) {
+    return start(config, log, Locale.getDefault());
   }
 
   /**
-   * Opens {@link Config#bookFile()}, or creates it (and its folder) if absent, then ensures the
-   * {@link Users#LOCAL} user and its settings (decision D17: v0.1 has no login, so every book has
-   * that one user). Failures are logged with their reason, never a path or message.
+   * Looks at {@link Config#bookFile()}: absent, the holder is {@code NO_BOOK}; encrypted, {@code
+   * LOCKED}; plain, it is opened, migrated and given the {@link Users#LOCAL} user (decision D17),
+   * then {@code UNLOCKED}. Failures are logged with their reason, never a path or message.
    *
-   * @param locale the defaults for the user's settings if this call makes them; an existing user's
-   *     settings are left as they are
-   * @throws BookException the reason it could not be opened, created or given its user
+   * @param locale the defaults for the user's settings when they are made (now, or at unlock or
+   *     setup); an existing user's settings are left as they are
+   * @throws BookException the reason a plain book could not be opened or given its user, or the
+   *     file could not be read
+   * @throws IllegalStateException if the book file would be inside the import temp folder
    */
-  public static Book openConfigured(Config config, Log log, Locale locale) {
-    Book book = open(config, log);
+  public static BookHolder start(Config config, Log log, Locale locale) {
+    Path file = config.bookFile();
+    // A key file's temporary copy, left by a write that did not finish (D18.2).
+    KeyFile.deleteLeftover(file, log);
+    // Before anything is opened or made: the import service empties that folder.
+    ImportStarter.check(config);
+    Path spool = ImportStarter.spoolDir(config);
+    Function<Book, ImportService> imports = b -> ImportStarter.open(config, b, log);
+    if (!Files.exists(file)) {
+      warnIfShared(file, log);
+      return new BookHolder(
+          file, log, locale, imports, spool, new UnlockThrottle(), BookState.NO_BOOK, false, null);
+    }
+    warnIfShared(file, log);
+    boolean encrypted;
+    try {
+      encrypted = Book.encryptedOnDisk(file);
+    } catch (BookException e) {
+      throw failed(log, e);
+    }
+    if (encrypted) {
+      return new BookHolder(
+          file, log, locale, imports, spool, new UnlockThrottle(), BookState.LOCKED, true, null);
+    }
+    Book book = Book.open(file, log);
     try {
       Users.ensure(book.dsl(), Users.LOCAL, Users.LOCAL, locale.toLanguageTag());
-      return book;
-    } catch (BookException e) {
-      log.event(Code.BOOK_FAILED)
-          .with(Field.BOOK_REASON, e.reason())
-          .with(Field.EXCEPTION, e)
-          .emit();
+      return new BookHolder(
+          file, log, locale, imports, spool, new UnlockThrottle(), BookState.UNLOCKED, false, book);
+    } catch (RuntimeException e) {
+      if (e instanceof BookException b) {
+        failed(log, b);
+      }
       try {
         book.close();
       } catch (BookException closing) {
-        // Logged by Book; the user failure is the one reported.
+        // Logged by Book; the first failure is the one reported.
       }
       throw e;
+    }
+  }
+
+  private static BookException failed(Log log, BookException e) {
+    log.event(Code.BOOK_FAILED).with(Field.BOOK_REASON, e.reason()).with(Field.EXCEPTION, e).emit();
+    return e;
+  }
+
+  /**
+   * Before setup makes the book: its folder, owner-only from the moment it exists if it is made
+   * here, or reported if group or others can write to an existing one. A failure is not reported
+   * here: making the book fails on the same path and logs it with its reason.
+   */
+  static void prepareFolder(Path file, Log log) {
+    try {
+      Path parent = file.toAbsolutePath().getParent();
+      if (parent == null) {
+        return;
+      }
+      if (Files.isDirectory(parent)) {
+        // Not ours to change: only reported.
+        warnIfShared(file, log);
+      } else if (posix(parent)) {
+        // Every folder made for the book is owner-only from the moment it exists.
+        OwnerOnly.createDirectories(parent);
+      } else {
+        // Windows: the inherited ACL applies; no ACL is rewritten.
+        Files.createDirectories(parent);
+      }
+    } catch (IOException | RuntimeException e) {
+      // Reported by the create that follows.
     }
   }
 
@@ -60,14 +120,14 @@ public final class BookStarter {
    * Logs {@code book.location_shared} if group or others can write to the book's folder (they could
    * replace the book or its WAL) or read the book file or its key file (D18.2). Nothing is changed
    * or refused: the folder may be a shared location the user chose. Skipped where there are no
-   * POSIX permissions.
+   * POSIX permissions, and for a folder that does not exist yet.
    */
   private static void warnIfShared(Path file, Log log) {
     try {
       Path abs = file.toAbsolutePath();
       Path parent = abs.getParent();
       boolean shared = false;
-      if (parent != null && posix(parent)) {
+      if (parent != null && Files.isDirectory(parent) && posix(parent)) {
         Set<PosixFilePermission> dir = Files.getPosixFilePermissions(parent);
         shared |= dir.contains(PosixFilePermission.GROUP_WRITE);
         shared |= dir.contains(PosixFilePermission.OTHERS_WRITE);
@@ -99,35 +159,5 @@ public final class BookStarter {
 
   private static boolean posix(Path p) {
     return p.getFileSystem().supportedFileAttributeViews().contains("posix");
-  }
-
-  private static Book open(Config config, Log log) {
-    Path file = config.bookFile();
-    // A key file's temporary copy, left by a write that did not finish (D18.2).
-    KeyFile.deleteLeftover(file, log);
-    if (Files.exists(file)) {
-      warnIfShared(file, log);
-      return Book.open(file, log);
-    }
-    try {
-      Path parent = file.toAbsolutePath().getParent();
-      if (parent != null) {
-        if (Files.isDirectory(parent)) {
-          // Not ours to change: only reported.
-          warnIfShared(file, log);
-        } else {
-          // Every folder made for the book is owner-only from the moment it exists.
-          if (posix(parent)) {
-            OwnerOnly.createDirectories(parent);
-          } else {
-            // Windows: the inherited ACL applies; no ACL is rewritten.
-            Files.createDirectories(parent);
-          }
-        }
-      }
-    } catch (IOException | RuntimeException e) {
-      // Not reported here: Book.create fails on the same path and logs it with its reason.
-    }
-    return Book.create(file, log);
   }
 }

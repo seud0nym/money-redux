@@ -57,7 +57,7 @@ final class TransactionsHandler {
     TxnInput in = TxnInputParser.parse(ctx, true);
     String accountUid = ctx.pathParam("uid");
     TxnDetail out =
-        ctx.appData(ServerApp.DSL)
+        ServerApp.dsl(ctx)
             .transactionResult(tx -> new TxnStore(tx.dsl()).create(accountUid, in));
     ctx.status(201).json(out);
   }
@@ -79,7 +79,7 @@ final class TransactionsHandler {
       })
   static void get(Context ctx) {
     String uid = ctx.pathParam("uid");
-    ctx.json(ctx.appData(ServerApp.DSL).transactionResult(tx -> new TxnStore(tx.dsl()).get(uid)));
+    ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> new TxnStore(tx.dsl()).get(uid)));
   }
 
   @OpenApi(
@@ -123,7 +123,7 @@ final class TransactionsHandler {
     long version = version(ctx);
     String uid = ctx.pathParam("uid");
     ctx.json(
-        ctx.appData(ServerApp.DSL)
+        ServerApp.dsl(ctx)
             .transactionResult(tx -> new TxnStore(tx.dsl()).update(uid, version, in)));
   }
 
@@ -156,7 +156,7 @@ final class TransactionsHandler {
   static void delete(Context ctx) {
     long version = version(ctx);
     String uid = ctx.pathParam("uid");
-    ctx.appData(ServerApp.DSL).transaction(tx -> new TxnStore(tx.dsl()).delete(uid, version));
+    ServerApp.dsl(ctx).transaction(tx -> new TxnStore(tx.dsl()).delete(uid, version));
     ctx.status(204);
   }
 

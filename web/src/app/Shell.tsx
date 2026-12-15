@@ -3,6 +3,7 @@ import {
   AppShell,
   Alert,
   Badge,
+  Button,
   Group,
   Image,
   Tooltip,
@@ -13,9 +14,11 @@ import { useTranslation } from 'react-i18next'
 import { NavLink, Outlet } from 'react-router-dom'
 import logoDark from '@brand/logo-dark.svg'
 import logoLight from '@brand/logo-light.svg'
+import { errorText } from '../api/errors'
 import { useUnauthorized } from '../api/session'
 import { useHealth } from '../api/useHealth'
-import { useImportEvents } from '../importer/useImport'
+import { PlainBookNotice } from '../book/PlainBookNotice'
+import { useKnownBookState, useLock } from '../book/useBook'
 
 function ThemeToggle() {
   const { t } = useTranslation()
@@ -49,9 +52,29 @@ function HealthBadge() {
   )
 }
 
+/** Lock now: shown for an encrypted book; closes it and shows the unlock screen in every window. */
+function LockButton() {
+  const { t } = useTranslation()
+  const data = useKnownBookState()
+  const lock = useLock()
+  if (!data?.encrypted) return null
+  return (
+    <Tooltip label={lock.error ? errorText(t, lock.error) : t('book.lock')}>
+      <Button
+        variant="default"
+        size="sm"
+        loading={lock.isPending}
+        color={lock.error ? 'red' : undefined}
+        onClick={() => lock.mutate()}
+      >
+        {t('book.lock')}
+      </Button>
+    </Tooltip>
+  )
+}
+
 export function Shell() {
   const { t } = useTranslation()
-  useImportEvents()
   const unauthorized = useUnauthorized()
   const scheme = useComputedColorScheme('light')
   return (
@@ -78,6 +101,7 @@ export function Shell() {
           </Group>
           <Group gap="sm" wrap="nowrap">
             <HealthBadge />
+            <LockButton />
             <ThemeToggle />
           </Group>
         </Group>
@@ -88,6 +112,7 @@ export function Shell() {
             {t('errors.UNAUTHORIZED')}
           </Alert>
         )}
+        <PlainBookNotice />
         <Outlet />
       </AppShell.Main>
     </AppShell>

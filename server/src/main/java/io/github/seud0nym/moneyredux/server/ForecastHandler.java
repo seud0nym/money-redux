@@ -73,7 +73,7 @@ final class ForecastHandler {
     }
     // One read transaction: one snapshot for the balance, the transactions and the schedules.
     ctx.json(
-        ctx.appData(ServerApp.DSL)
+        ServerApp.dsl(ctx)
             .transactionResult(tx -> forecast(tx.dsl(), accountUid, today, until)));
   }
 

@@ -278,6 +278,38 @@ public final class Book implements AutoCloseable {
     }
   }
 
+  /** The first 16 bytes of every plain SQLite file. An encrypted one begins with its salt. */
+  private static final byte[] PLAIN_HEADER =
+      "SQLite format 3\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
+  /**
+   * Whether the book file is encrypted, decided by the file itself (docs/schema-design.md D18.6): a
+   * plain SQLite file begins with {@code SQLite format 3\0}; an encrypted one does not. A file
+   * shorter than that header is not called encrypted: {@link #open} then reports what it is.
+   *
+   * @throws BookException {@code NOT_FOUND} if there is no regular file, {@code OPEN_FAILED} if it
+   *     cannot be read
+   */
+  public static boolean encryptedOnDisk(Path file) {
+    if (!Files.isRegularFile(file)) {
+      throw new BookException(BookException.Reason.NOT_FOUND, null);
+    }
+    byte[] head = new byte[PLAIN_HEADER.length];
+    int read = 0;
+    try (var in = Files.newInputStream(file)) {
+      while (read < head.length) {
+        int n = in.read(head, read, head.length - read);
+        if (n < 0) {
+          break;
+        }
+        read += n;
+      }
+    } catch (IOException | RuntimeException e) {
+      throw new BookException(BookException.Reason.OPEN_FAILED, e);
+    }
+    return read == head.length && !java.util.Arrays.equals(head, PLAIN_HEADER);
+  }
+
   /**
    * Opens an existing book and brings it up to the current schema. Never creates a file.
    *
