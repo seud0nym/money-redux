@@ -143,8 +143,9 @@ const SECRET_MUTATION = { gcTime: 0 }
 const ALWAYS = { networkMode: 'always' } as const
 
 /**
- * A mutation whose answer is the new book state. An answer that a newer state overtook on its way
- * (a lock from another window, over the socket) is not applied: the newer state stands.
+ * A mutation whose answer is the new book state. When another state arrived while it was on its way
+ * (over the socket), which came last is unknown: the answer is not applied, and the state is fetched
+ * from the server, whose answer stands (and drops the book data if the book is closed).
  */
 function useStateChange<T>(send: (input: T) => Promise<BookStatus>, options = {}) {
   const client = useQueryClient()
@@ -155,6 +156,7 @@ function useStateChange<T>(send: (input: T) => Promise<BookStatus>, options = {}
     onMutate: () => pushes.get(client) ?? 0,
     onSuccess: (status, _input, sent) => {
       if ((pushes.get(client) ?? 0) === sent) applyBookStatus(client, status)
+      else void client.invalidateQueries({ queryKey: BOOK_STATE_KEY })
     },
   })
 }

@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { I18nextProvider } from 'react-i18next'
@@ -10,7 +10,14 @@ import { createI18n } from '../i18n'
 import { SecuritySettings } from './SecuritySettings'
 import { SetupPage } from './SetupPage'
 import { UnlockPage } from './UnlockPage'
-import { applyBookStatus, BOOK_STATE_KEY, RECOVERY_KEY_FILE, Secret, useBookState } from './useBook'
+import {
+  applyBookStatus,
+  BOOK_STATE_KEY,
+  RECOVERY_KEY_FILE,
+  Secret,
+  useBookState,
+  useLock,
+} from './useBook'
 
 // Synthetic values only: canary password and a made-up recovery key.
 const PASSWORD = 'CANARY_PASSWORD_9c1e'
@@ -350,6 +357,28 @@ describe('useBookState', () => {
       ),
     })
     await waitFor(() => expect(result.current.data?.state).toBe('LOCKED'))
+    expect(client.getQueryData(['accounts'])).toBeUndefined()
+  })
+
+  it('asks the server when a lock was answered after another state came, and drops the data', async () => {
+    const client = allowedClient('UNLOCKED', true)
+    client.setQueryData(['accounts'], { canary: 'CANARY_PAYEE_8d2b' })
+    get.mockResolvedValue({ data: { state: 'UNLOCKED', encrypted: true, secretsAllowed: true } })
+    let answer: (value: unknown) => void = () => {}
+    post.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const { result } = renderHook(() => ({ state: useBookState(), lock: useLock() }), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    })
+    await waitFor(() => expect(result.current.state.isFetching).toBe(false))
+    act(() => result.current.lock.mutate())
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/api/book/lock'))
+    // A reconnect's snapshot, from before the lock; then the socket drops before it says locked.
+    act(() => applyBookStatus(client, { state: 'UNLOCKED', encrypted: true }))
+    get.mockResolvedValue({ data: { state: 'LOCKED', encrypted: true, secretsAllowed: true } })
+    answer({ data: { state: 'LOCKED', encrypted: true } })
+    await waitFor(() => expect(result.current.state.data?.state).toBe('LOCKED'))
     expect(client.getQueryData(['accounts'])).toBeUndefined()
   })
 
