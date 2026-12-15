@@ -18,6 +18,9 @@ const KEY = ['import']
  */
 let socketMessages = 0
 
+/** How many of those were book states. */
+let bookMessages = 0
+
 /**
  * Waits before the app's WebSocket is opened again after it closes: doubling from the first to the
  * last, then held there. The server's shutdown grace is 10 to 30 s (default 15 s) and a window that
@@ -103,13 +106,18 @@ export function useStartImport() {
       return body as ImportStatus
     },
     // The status carries no run id, so note how many import messages the socket has delivered.
-    onMutate: () => ({ messages: socketMessages }),
+    onMutate: () => ({ messages: socketMessages, books: bookMessages }),
     onSuccess: (status, _request, context) => {
-      // A message that arrived since the upload started describes this run and is newer than this
-      // response, which may be a run that has already finished: keep it. A refetch is not counted:
-      // one that started mid-upload can still describe the previous run (the poll corrects a stale
-      // RUNNING).
-      if (socketMessages !== context?.messages) return
+      // A message that arrived since the upload started may be newer than this response, so the
+      // response is not applied. An import message describes this run (which may have finished):
+      // keep it. A book state may mean the service the upload went to has gone, but says nothing of
+      // the import (a first connection's snapshot, the run's own messages missed): fetch the status,
+      // now that the server has taken the upload. A refetch is not counted: one that started
+      // mid-upload can still describe the previous run (the poll corrects a stale RUNNING).
+      if (socketMessages !== context?.messages) {
+        if (bookMessages !== context?.books) void client.invalidateQueries({ queryKey: KEY })
+        return
+      }
       client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
     },
   })
@@ -165,6 +173,7 @@ export function useImportEvents() {
         // The book's state: sent on connect and on each change; the only message while locked.
         if (message.type === 'book' && message.state && typeof message.encrypted === 'boolean') {
           socketMessages++
+          bookMessages++
           applyBookStatus(client, { state: message.state, encrypted: message.encrypted })
           return
         }

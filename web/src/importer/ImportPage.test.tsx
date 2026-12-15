@@ -371,6 +371,23 @@ describe('ImportPage', () => {
       expect(screen.queryByText('Reading the Money file…')).not.toBeInTheDocument()
     })
 
+    it('asks for the status when a first connection snapshot made it drop the 202', async () => {
+      info(idle)
+      const { respond } = await startUpload()
+      // The socket's first connection: only the book's state, unchanged; every import message
+      // of this run went before it. The server now reports the run.
+      info(running)
+      act(() =>
+        FakeSocket.last.onmessage?.({
+          data: JSON.stringify({ type: 'book', state: 'UNLOCKED', encrypted: true }),
+        }),
+      )
+      await respond(running)
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+      expect(await screen.findByText('Reading the Money file…')).toBeInTheDocument()
+      expect(screen.getByLabelText(/Password/)).toBeDisabled()
+    })
+
     it('tells the book gate when the upload finds the book locked', async () => {
       info(idle)
       const locked = vi.fn()
