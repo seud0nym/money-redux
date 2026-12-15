@@ -39,22 +39,29 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
       and comments outside the diff there), `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/comments` and
       `.../issues/<pr>/comments`, from CodeRabbit, Codex (if the user has triggered it) or anyone else. In a
       cloud session, `gh api repos/{owner}/{repo}/pulls/<pr>/ccr/review_threads` lists the unresolved threads.
-   3. If nothing new needs an answer, stop. The PR is clean only if CodeRabbit's check on the head is
-      `completed success`; otherwise report the head as awaiting CodeRabbit's review.
+   3. If nothing new needs an answer, stop. If CodeRabbit's check on the head is not `completed success`,
+      report the head as awaiting CodeRabbit's review. Call the PR clean only if that check succeeded and no
+      accepted findings remain open.
    4. Decide each comment: fix it (inside the issue's scope) or decline it with a reason. Decline comments outside
       the issue's scope (create a follow-up issue for each, step 9, and link it in the reply), and edge cases the code or command cannot reach
-      (say why). Resolve a thread where the session can (in a cloud session,
+      (say why). Resolve declined threads and threads from other reviewers as described below, where the
+      session can (in a cloud session,
       `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/comments/<comment id>/resolve`).
       - **CodeRabbit's comments: CodeRabbit fixes them, not you** (see `CLAUDE.md`, "CodeRabbit review comments").
         First reply to and resolve every CodeRabbit thread you decline, because Fix comments applies every
         unresolved one. If any CodeRabbit thread is left to fix, post
         `gh api repos/{owner}/{repo}/issues/<pr>/comments -f body="@coderabbitai fix comments"`, then wait without
         pushing (check every minute or two, up to 15 minutes) until the PR's head SHA changes or CodeRabbit replies
-        that it applied no fixes. Then `git pull`, and reply to each fixed thread that CodeRabbit's commit fixed it.
+        that it applied no fixes. If CodeRabbit pushes a fix commit, `git pull` and check it against each accepted
+        finding. Only after confirming a thread's fix in the pulled commit, reply with the fix and resolve the
+        thread where the session can. If CodeRabbit reports no fixes or the wait expires, follow the fallback
+        and reporting rules in `CLAUDE.md`. For a permitted manual fix, reply and resolve only once the fix
+        is confirmed on the PR.
         CodeRabbit findings outside review threads (nitpicks and outside-diff comments in the review body) go in the
         report (step 10), not into code. Fix them yourself only in the cases `CLAUDE.md` names.
-      - **Everyone else's comments** (Codex, people): make the fixes yourself, after CodeRabbit's commit is pulled.
-        Reply to each, fixed or declined, saying what was done, and resolve its thread.
+      - **Everyone else's comments** (Codex, people): make the fixes yourself after the CodeRabbit wait and after
+        pulling any CodeRabbit fix commit.
+        Reply to each, fixed or declined, saying what was done, and resolve its thread where the session can.
       If anything changed (CodeRabbit's commit or yours), re-run step 5's checks on the result, fix what they
       report, and push your fixes as one commit.
    5. If nothing was pushed by you or CodeRabbit, stop: there is no new commit to review. Otherwise start the next
@@ -81,6 +88,7 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
    - Not for trivia you can fix inside the issue's scope, and not for vague hunches: only things you can state with
      acceptance criteria. Never put real data or file names in an issue.
 10. **Report** in a few lines: the PR link, what changed, the check results, the review comments (by reviewer) and
-    what was done about each (for CodeRabbit: which it fixed, which you declined, and any nitpicks left for the user), whether the fix commit is still awaiting review, and the follow-up issues created
+    what was done about each (including every accepted finding that remains open and why, plus any CodeRabbit
+    nitpicks left for the user), whether the fix commit is still awaiting review, and the follow-up issues created
     (number and title), marking any that look needed for this issue's milestone. Then stop; the user reviews and
     merges.
