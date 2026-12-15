@@ -90,9 +90,40 @@ Importer: `java -jar importer/mny/target/importer-mny.jar extract --money <file.
   (loans, forecasts, holdings), the register grid and anything ambiguous; `model:sonnet` for well-specified
   endpoints, screens and tests.
 - CodeRabbit reviews every PR (`/issue` posts the comment that triggers it); Codex reviews when the user triggers
-  it. Address their comments or explain why not.
+  it. CodeRabbit fixes its own findings (see below); address the other reviewers' comments or explain why not.
 - Record each newly verified Money fact in `importer/mny/docs/money-notes.md`, marked as verified on a real file
   or a synthetic sample.
+
+## CodeRabbit review comments
+
+CodeRabbit reviews every PR and fixes its own findings with its Fix comments feature. Hand them back to it; do not
+fix them yourself.
+
+- Never edit code to address a review comment from `coderabbitai`, except in the fallback cases below.
+- Keep accepted CodeRabbit threads open until the fix for each is confirmed: Fix comments skips resolved threads.
+- To decline a CodeRabbit comment (out of scope, or wrong), reply with the reason and resolve its thread *before*
+  triggering Fix comments, so CodeRabbit does not apply it.
+- Trigger the fixes with one PR comment (REST, which works in local and cloud sessions):
+  `gh api repos/{owner}/{repo}/issues/<pr>/comments -f body="@coderabbitai fix comments"`.
+  To fix a single finding, post the same text as a reply in that review thread instead.
+- Then wait, without pushing to the branch, until CodeRabbit either pushes its fix commit (the PR's head SHA changes)
+  or replies that it applied no fixes; check every minute or two, for up to 15 minutes.
+  - If CodeRabbit pushes a fix commit, pull it and verify which accepted findings it fixes. Reply to each
+    confirmed thread and resolve it where the session can. Run the build and tests and report the result.
+    If its commit breaks the build, say so; CodeRabbit delivers its fixes even when its own verification fails.
+  - If CodeRabbit replies that it applied no fixes, use the fallback below if the reply establishes that Fix
+    comments cannot run for one of the listed reasons. Otherwise leave the affected threads open, report the
+    reply, and ask the user how to proceed. Do not retry automatically.
+  - If 15 minutes pass with no fix commit or reply, leave the affected threads open, report the timeout, and
+    ask the user how to proceed. Do not retry automatically or treat the timeout as permission to fix them yourself.
+  In every case, report each accepted finding that remains open and why.
+- Never post `@coderabbitai autofix`: without `stacked pr` it turns on continuous, billed Autofix.
+- CodeRabbit findings that are not in review threads (nitpicks and outside-diff comments in the review body) are not
+  covered by Fix comments: list them in your report for the user instead of fixing them.
+- Fix the code yourself only when Fix comments cannot run (the PR has merge conflicts: post
+  `@coderabbitai resolve merge conflict` first; the PR is from a fork; CodeRabbit says Fix comments is disabled or
+  rate-limited) or the user asks you to, and say which applied.
+- Comments from human reviewers and other bots, and CI failures, are handled as usual.
 
 ## Status
 
