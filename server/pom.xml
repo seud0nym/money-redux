@@ -130,7 +130,7 @@
       <properties>
         <sqlite.driver.groupId>org.xerial</sqlite.driver.groupId>
         <sqlite.driver.artifactId>sqlite-jdbc</sqlite.driver.artifactId>
-        <sqlite.driver.version>${sqlite-jdbc.version}</sqlite.driver.version>
+        <sqlite.driver.version>3.55.0.0</sqlite.driver.version>
         <sqlite.cipher.expected>false</sqlite.cipher.expected>
       </properties>
     </profile>
