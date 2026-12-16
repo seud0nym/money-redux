@@ -47,7 +47,7 @@
     <jackcess.version>5.0.4</jackcess.version>
     <jackcess-encrypt.version>5.0.2</jackcess-encrypt.version>
     <!-- The version jackcess-encrypt brings in, pinned for the server's direct use (Argon2id). -->
-    <bouncycastle.version>1.86</bouncycastle.version>
+    <bouncycastle.version>1.87</bouncycastle.version>
     <javalin.version>7.3.0</javalin.version>
     <slf4j.version>2.0.20</slf4j.version>
     <!-- xerial's driver: the importer's, and the server's fallback (the sqlite-xerial profile in server/pom.xml). -->
