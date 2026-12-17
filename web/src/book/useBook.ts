@@ -253,3 +253,120 @@ export function downloadRecoveryKey(text: string) {
   link.remove()
   URL.revokeObjectURL(url)
 }
+
+/**
+ * Encrypt this book, step 1: the password chosen; answers the recovery key, which the caller copies
+ * into component state and then resets the mutation, as for {@link useBeginSetup}.
+ */
+export function useBeginEncrypt() {
+  return useMutation({
+    ...ALWAYS,
+    ...SECRET_MUTATION,
+    mutationFn: async (password: Secret) => {
+      const { data, error } = await api.POST('/api/book/encrypt/key', {
+        body: { password: password.take() },
+      })
+      if (error || !data?.recoveryKey) throw apiError(error)
+      return data.recoveryKey
+    },
+  })
+}
+
+/**
+ * Encrypt this book, step 2: the recovery key's last group typed back; the book is encrypted. The
+ * group is part of the key, so the mutation is forgotten as soon as nothing shows it.
+ */
+export function useFinishEncrypt() {
+  return useStateChange(async (lastGroup: string) => {
+    const { data, error } = await api.POST('/api/book/encrypt', { body: { lastGroup } })
+    if (error || !data) throw apiError(error)
+    setRekeyDone('encrypted')
+    return data
+  }, SECRET_MUTATION)
+}
+
+/**
+ * Replace the recovery key, step 1: the password typed again; answers the new recovery key, which
+ * the caller copies into component state and then resets the mutation.
+ */
+export function useBeginRotate() {
+  return useMutation({
+    ...ALWAYS,
+    ...SECRET_MUTATION,
+    mutationFn: async (password: Secret) => {
+      const { data, error } = await api.POST('/api/book/rotate/key', {
+        body: { password: password.take() },
+      })
+      if (error || !data?.recoveryKey) throw apiError(error)
+      return data.recoveryKey
+    },
+  })
+}
+
+/** Replace the recovery key, step 2: the new key's last group typed back; the book is re-encrypted. */
+export function useFinishRotate() {
+  return useStateChange(async (lastGroup: string) => {
+    const { data, error } = await api.POST('/api/book/rotate', { body: { lastGroup } })
+    if (error || !data) throw apiError(error)
+    setRekeyDone('rotated')
+    return data
+  }, SECRET_MUTATION)
+}
+
+/** Remove the book's encryption: the password typed again, once the warning is confirmed. */
+export function useRemoveEncryption() {
+  return useStateChange(async (password: Secret) => {
+    const { data, error } = await api.POST('/api/book/decrypt', {
+      body: { password: password.take(), confirmNotEncrypted: true },
+    })
+    if (error || !data) throw apiError(error)
+    setRekeyDone('decrypted')
+    return data
+  }, SECRET_MUTATION)
+}
+
+/** Change the book password, with the current password or the recovery key. */
+export function useChangePassword() {
+  return useStateChange(
+    async (input: ({ password: Secret } | { recoveryKey: Secret }) & { newPassword: Secret }) => {
+      const current =
+        'password' in input
+          ? { password: input.password.take() }
+          : { recoveryKey: input.recoveryKey.take() }
+      const { data, error } = await api.POST('/api/book/password', {
+        body: { ...current, newPassword: input.newPassword.take() },
+      })
+      if (error || !data) throw apiError(error)
+      setRekeyDone('passwordChanged')
+      return data
+    },
+    SECRET_MUTATION,
+  )
+}
+
+/** A change to the book's encryption that has just finished, for the screen to report. */
+export type RekeyDone = 'encrypted' | 'decrypted' | 'rotated' | 'passwordChanged'
+
+let rekeyDone: RekeyDone | null = null
+const rekeyDoneListeners = new Set<() => void>()
+
+/**
+ * Records a finished change, so Settings can report it. Set by the mutation itself, not the form
+ * that started it: the window shows the re-keying screen while the book is copied, which unmounts
+ * that form. Not a secret; kept until dismissed or the page is reloaded.
+ */
+export function setRekeyDone(done: RekeyDone | null) {
+  rekeyDone = done
+  rekeyDoneListeners.forEach((l) => l())
+}
+
+/** The change {@link setRekeyDone} last recorded, or null. */
+export function useRekeyDone(): RekeyDone | null {
+  return useSyncExternalStore(
+    (onChange) => {
+      rekeyDoneListeners.add(onChange)
+      return () => rekeyDoneListeners.delete(onChange)
+    },
+    () => rekeyDone,
+  )
+}

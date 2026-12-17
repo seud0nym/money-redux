@@ -2,14 +2,16 @@ import { Alert, Button, Group, PasswordInput, Stack, Text, Title } from '@mantin
 import { useEffect, useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
+import { EncryptBook, EncryptedBookActions, RekeyDoneNotice } from './EncryptionSettings'
 import { RecoveryKeyView } from './RecoveryKeyView'
 import { SecretsBlockedNotice } from './SecretsBlockedNotice'
 import { Secret, useKnownBookState, useShowRecoveryKey } from './useBook'
 
 /**
  * Settings → Security: for an encrypted book, *Show recovery key* after the password is typed again
- * (also in hex, for other programs); for a plain book, the notice. The key is held in this component's
- * state only, and dropped by *Hide* or by leaving the page.
+ * (also in hex, for other programs), then changing the password, replacing the recovery key and
+ * removing encryption; for a plain book, the notice and *Encrypt this book* (D18.6). The key is held
+ * in this component's state only, and dropped by *Hide* or by leaving the page.
  */
 export function SecuritySettings() {
   const { t } = useTranslation()
@@ -44,10 +46,11 @@ export function SecuritySettings() {
   return (
     <Stack gap="md" maw={560} id="security">
       <Title order={2}>{t('book.security.title')}</Title>
+      <RekeyDoneNotice />
       {!data.encrypted ? (
         <>
           <Text>{t('book.notice.plain')}</Text>
-          <Text size="sm">{t('book.security.encryptNotYet')}</Text>
+          {data.secretsAllowed !== true ? <SecretsBlockedNotice /> : <EncryptBook />}
         </>
       ) : (
         <>
@@ -88,6 +91,7 @@ export function SecuritySettings() {
               </Stack>
             </form>
           )}
+          {data.secretsAllowed === true && <EncryptedBookActions />}
         </>
       )}
     </Stack>

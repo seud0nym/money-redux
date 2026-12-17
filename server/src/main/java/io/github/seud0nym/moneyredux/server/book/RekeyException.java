@@ -1,0 +1,77 @@
+package io.github.seud0nym.moneyredux.server.book;
+
+import io.github.seud0nym.moneyredux.common.log.FailureWrapper;
+
+/**
+ * Encrypting a book, removing its encryption or rotating its data key failed (docs/schema-design.md
+ * D18.6). Carries a reason and, for logging, the class names of the underlying exception: never a
+ * message, a path, or any key material. The re-key SQL holds the key, so a driver's message is
+ * never kept.
+ *
+ * <p>Up to the book's rename the old book and key file are unchanged and the copy is gone ({@link
+ * #bookReplaced()} is false). After it, the change has happened, whatever the reason says.
+ */
+public final class RekeyException extends RuntimeException implements FailureWrapper {
+
+  private static final long serialVersionUID = 1L;
+
+  public enum Reason {
+    /** The copy could not be made. The old book is unchanged. */
+    COPY_FAILED,
+    /**
+     * The copy failed its check: {@code integrity_check}, a table's row count, a {@code v_chk_*}
+     * view, the schema, or {@code book_key_wrap}; or it left a {@code -wal}. The old book is
+     * unchanged.
+     */
+    VERIFY_FAILED,
+    /**
+     * The old book holds D11's account-number wraps, which this build cannot wrap again (D18.2).
+     * The old book is unchanged.
+     */
+    ACCOUNT_KEY_UNSUPPORTED,
+    /**
+     * A step of the swap before the book's rename failed: the old book's write-ahead log was not
+     * empty, the new key file could not be written, or the rename itself failed. The old book is
+     * unchanged.
+     */
+    SWAP_FAILED,
+    /**
+     * The book was replaced, but its key file was not: {@code <book>.keys.new} is left for the next
+     * start to finish (or, removing encryption, the old key file to set aside). The new data key
+     * opens the book meanwhile.
+     */
+    KEY_FILE_PENDING,
+    /**
+     * Every step was done, but a folder's fsync after a rename failed, so the change may not
+     * survive a power cut.
+     */
+    SYNC_FAILED
+  }
+
+  private final Reason reason;
+  private final transient Throwable original;
+
+  RekeyException(Reason reason, Throwable original) {
+    super(null, null, false, false);
+    this.reason = reason;
+    this.original = original;
+  }
+
+  RekeyException(Reason reason) {
+    this(reason, null);
+  }
+
+  public Reason reason() {
+    return reason;
+  }
+
+  /** Whether the book file was replaced: the change has happened, and the new key opens it. */
+  public boolean bookReplaced() {
+    return reason == Reason.KEY_FILE_PENDING || reason == Reason.SYNC_FAILED;
+  }
+
+  @Override
+  public Throwable original() {
+    return original;
+  }
+}

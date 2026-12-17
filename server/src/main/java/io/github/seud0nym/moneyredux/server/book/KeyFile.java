@@ -308,15 +308,7 @@ public final class KeyFile {
       }
       try (WritableByteChannel channel = OwnerOnly.createAndOpen(temp)) {
         made = true;
-        ByteBuffer buffer = ByteBuffer.wrap(json);
-        while (buffer.hasRemaining()) {
-          channel.write(buffer);
-        }
-        if (!(channel instanceof FileChannel file)) {
-          // Cannot be made durable: fail rather than rename a file that may not be on disk.
-          throw new IOException();
-        }
-        file.force(true);
+        writeDurably(channel, json);
       }
       Files.move(
           temp,
@@ -353,6 +345,54 @@ public final class KeyFile {
   }
 
   /**
+   * Writes this key file as {@code file}, which must not exist (a file or link there fails the
+   * write): owner-only, fsynced, then its folder fsynced where the platform allows. For a re-key's
+   * {@code <book>.keys.new} (D18.6 step 5.1), which is renamed over the key file only after the
+   * book itself is replaced. On failure a file this call made is deleted.
+   *
+   * @throws IOException the file could not be written in full and made durable
+   */
+  void writeNew(Path file) throws IOException {
+    byte[] json = toJson();
+    try {
+      if (json.length > MAX_FILE_BYTES) {
+        throw new IOException();
+      }
+      boolean made = false;
+      try (WritableByteChannel channel = OwnerOnly.createAndOpen(file)) {
+        made = true;
+        writeDurably(channel, json);
+      } catch (IOException | RuntimeException e) {
+        // Only a file this call made: one already there is not ours.
+        if (made) {
+          try {
+            Files.deleteIfExists(file);
+          } catch (IOException | RuntimeException suppressed) {
+            e.addSuppressed(suppressed);
+          }
+        }
+        throw e;
+      }
+      syncFolder(file);
+    } finally {
+      Arrays.fill(json, (byte) 0);
+    }
+  }
+
+  /** Writes {@code bytes} to a new file's channel and fsyncs it. */
+  private static void writeDurably(WritableByteChannel channel, byte[] bytes) throws IOException {
+    ByteBuffer buffer = ByteBuffer.wrap(bytes);
+    while (buffer.hasRemaining()) {
+      channel.write(buffer);
+    }
+    if (!(channel instanceof FileChannel fc)) {
+      // Cannot be made durable: fail rather than rename a file that may not be on disk.
+      throw new IOException();
+    }
+    fc.force(true);
+  }
+
+  /**
    * Deletes a key file's temporary copy that a write left when it did not finish; called at start,
    * before the book is opened. Only what {@link #write} could have left is deleted: a regular file,
    * not a link, no larger than a key file may be. Anything else at that name is left alone and
@@ -383,7 +423,7 @@ public final class KeyFile {
    * if the folder is one). Only where folders can be opened, which is POSIX: elsewhere (Windows) it
    * is skipped, and on POSIX a failure is thrown.
    */
-  private static void syncFolder(Path bookFile) throws IOException {
+  static void syncFolder(Path bookFile) throws IOException {
     Path folder = bookFile.toAbsolutePath().getParent();
     if (folder == null || !folder.getFileSystem().supportedFileAttributeViews().contains("posix")) {
       return;

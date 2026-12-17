@@ -79,6 +79,72 @@ final class ConnectionFactory {
   }
 
   /**
+   * One connection to a re-key's copy, for its check and nothing else (docs/schema-design.md D18.6
+   * step 4): in journal mode {@code DELETE}, so the copy never gets a write-ahead log; temporary
+   * storage in memory; never creating the file. The caller closes it.
+   *
+   * @param dataKey the copy's key, or null for a plain copy; only read
+   */
+  static Connection forCheck(Path file, byte[] dataKey) throws SQLException {
+    SQLiteConfig config = new SQLiteConfig();
+    config.setJournalMode(SQLiteConfig.JournalMode.DELETE);
+    config.setTempStore(SQLiteConfig.TempStore.MEMORY);
+    config.resetOpenMode(SQLiteOpenMode.CREATE);
+    DataSource ds = source(file, config, dataKey);
+    try {
+      return ds.getConnection();
+    } finally {
+      // The connection is open: the key is needed by no other.
+      forget(ds);
+    }
+  }
+
+  /**
+   * Copies the book at {@code source} into the empty file {@code target}, through a read-only
+   * connection, with {@code VACUUM INTO} (D18.1, D18.6 step 3): encrypted with {@code targetKey}
+   * (SQLCipher 4, raw key), or plain when it is null. The copy is left in journal mode {@code
+   * DELETE}.
+   *
+   * <p>The statement's text holds the target's key, so it runs on a plain JDBC {@code Statement}
+   * here and nowhere else, and is never logged. Any failure becomes a {@link KeyedSqlException}
+   * with the SQLite result code only: a driver's message could quote the statement.
+   *
+   * @param sourceKey the source's key, or null for a plain book; only read
+   * @param targetKey the copy's key, or null for a plain copy; only read
+   */
+  static void vacuumInto(Path source, byte[] sourceKey, Path target, byte[] targetKey)
+      throws KeyedSqlException {
+    if (targetKey != null && targetKey.length != DATA_KEY_BYTES) {
+      throw new IllegalArgumentException("data key must be " + DATA_KEY_BYTES + " bytes");
+    }
+    DataSource readOnly = readOnlyForFile(source, sourceKey);
+    StringBuilder sql = new StringBuilder("vacuum into '");
+    try (Connection c = readOnly.getConnection();
+        Statement st = c.createStatement()) {
+      // A URI filename, so the target's cipher and key are its parameters: the path is
+      // percent-encoded as file:///... on every OS, and a quote in it doubled for the literal.
+      sql.append(("file://" + target.toAbsolutePath().toUri().getRawPath()).replace("'", "''"));
+      if (targetKey == null) {
+        // An empty key: a plain copy, whatever the source's cipher.
+        sql.append("?key=");
+      } else {
+        sql.append("?cipher=").append(CIPHER).append("&legacy=").append(CIPHER_LEGACY);
+        sql.append("&key=x%27").append(HexFormat.of().formatHex(targetKey)).append("%27");
+      }
+      sql.append('\'');
+      st.execute(sql.toString());
+    } catch (SQLException e) {
+      throw new KeyedSqlException(e.getErrorCode());
+    } catch (RuntimeException e) {
+      throw new KeyedSqlException(0);
+    } finally {
+      // The statement's text, like the driver's key setting, is a String that cannot be zeroed
+      // (D18.1's limit); it is dropped here and never kept.
+      forget(readOnly);
+    }
+  }
+
+  /**
    * The driver reads {@code ?} as the start of URL parameters, so such a path cannot be opened
    * exactly.
    */
@@ -210,6 +276,18 @@ final class ConnectionFactory {
     private static final long serialVersionUID = 1L;
 
     KeyedOpenException(int sqliteCode) {
+      super(null, null, sqliteCode);
+    }
+  }
+
+  /**
+   * A statement that holds a key failed: the re-key's {@code VACUUM INTO}. Carries the SQLite
+   * result code and nothing else, for the same reason as {@link KeyedOpenException}.
+   */
+  static final class KeyedSqlException extends SQLException {
+    private static final long serialVersionUID = 1L;
+
+    KeyedSqlException(int sqliteCode) {
       super(null, null, sqliteCode);
     }
   }

@@ -195,12 +195,14 @@
     "BOOK_KEY_FILE_INVALID": "The book's key file cannot be used: it is damaged or belongs to another book. Unlock it with the recovery key.",
     "RECOVERY_KEY_INVALID": "That recovery key is not complete or has a typing error. Check each group of four.",
     "RECOVERY_NOT_CONFIRMED": "That is not the recovery key's last group. Check the key you saved.",
-    "SETUP_NOT_STARTED": "The setup was interrupted. Choose the password again.",
+    "SETUP_NOT_STARTED": "This was interrupted: the app restarted or the book was locked. Start again from the password.",
     "NO_BOOK": "There is no book yet. Reload the page to set one up.",
     "BOOK_NOT_ENCRYPTED": "This book is not encrypted.",
-    "BOOK_BUSY": "The book cannot be locked while an import or another change is running. Try again in a moment.",
+    "BOOK_BUSY": "The book cannot be locked or its encryption changed while an import or another change is running. Try again in a moment.",
     "INVALID_REQUEST": "The request was not understood. Try again.",
-    "SHUTTING_DOWN": "The app is closing. Open it again."
+    "SHUTTING_DOWN": "The app is closing. Open it again.",
+    "BOOK_ENCRYPTED": "This book is already encrypted.",
+    "BOOK_REKEY_FAILED": "The book's encryption could not be changed. The book is as it was, and still open."
   },
   "settings": {
     "title": "Settings",
@@ -499,12 +501,45 @@
     "security": {
       "title": "Security",
       "encrypted": "This book is encrypted.",
-      "encryptNotYet": "Encrypting an existing book is not available yet.",
       "showTitle": "Show recovery key",
       "showIntro": "Type the book's password again to see its recovery key.",
       "password": "Password",
       "show": "Show recovery key",
-      "hide": "Hide"
+      "hide": "Hide",
+      "encryptTitle": "Encrypt this book",
+      "encryptIntro": "Choose a password. The book is then copied into a new, encrypted file, checked, and put in place of this one. That takes a few seconds, while the book cannot be used.",
+      "encryptContinue": "Continue",
+      "encryptFinish": "Encrypt the book",
+      "residueTitle": "What stays on the disk",
+      "residue": "The unencrypted book will be gone from its folder, but its contents, and those of its old journal and log files, may remain on the disk until they are overwritten. No app can wipe them from an SSD or from a copy-on-write file system, and this app does not try.",
+      "residueBackups": "Backups and copies of the book made before now are still unencrypted. Full-disk encryption protects what remains on the disk; replace your old backups with new ones.",
+      "currentPassword": "Current password",
+      "useRecoveryKey": "Use the recovery key instead",
+      "useCurrentPassword": "Use the current password instead",
+      "newPassword": "New password",
+      "newPasswordAgain": "Type the new password again",
+      "changeTitle": "Change password",
+      "changeIntro": "Only the key file that the password opens is replaced; the book itself is not changed. Backups made before keep the password they were made with.",
+      "changeSubmit": "Change password",
+      "rotateTitle": "Replace recovery key",
+      "rotateIntro": "If someone else may have seen your recovery key, replace it. The book is re-encrypted with a new key, which takes a few seconds, and the old recovery key no longer opens it.",
+      "rotateContinue": "Get a new recovery key",
+      "rotateOldKey": "Backups made before now still open with the old recovery key.",
+      "rotateFinish": "Replace the key",
+      "removeTitle": "Remove encryption",
+      "removeIntro": "Other programs can then read the book without a key. So can anyone who can read your files, your backups or your disk.",
+      "removeRiskTitle": "Before you remove encryption",
+      "removeRisk": "Removing encryption writes the book's contents to the disk in plain form from its first step.",
+      "removeBeforeSwap": "If it fails or is interrupted before the plain book takes the encrypted one's place, the encrypted book stays in use, but the abandoned plain copy's contents may remain on the disk until they are overwritten.",
+      "removeAfterSwap": "Once the plain book has taken its place, the removal is complete, even if the app stops before it finishes.",
+      "removeUnderstood": "I understand that the book will not be encrypted",
+      "removeSubmit": "Remove encryption",
+      "done": {
+        "encrypted": "The book is now encrypted.",
+        "rotated": "The recovery key is replaced. The old one no longer opens this book.",
+        "decrypted": "The book is no longer encrypted.",
+        "passwordChanged": "The password is changed."
+      }
     }
   }
 }

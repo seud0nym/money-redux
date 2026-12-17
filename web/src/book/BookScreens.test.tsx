@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { I18nextProvider } from 'react-i18next'
@@ -15,6 +15,7 @@ import {
   BOOK_STATE_KEY,
   RECOVERY_KEY_FILE,
   Secret,
+  setRekeyDone,
   useBookState,
   useLock,
 } from './useBook'
@@ -72,6 +73,12 @@ function mutationCacheText(client: QueryClient) {
   )
 }
 
+/** Starts again with a fresh page, for a second look in one test. */
+function cleanupAndRender(node: ReactNode, client: QueryClient) {
+  cleanup()
+  renderWith(node, client)
+}
+
 const refused = (code: string, params: Record<string, string> = {}) => ({
   data: undefined,
   error: { code, params },
@@ -80,6 +87,7 @@ const refused = (code: string, params: Record<string, string> = {}) => ({
 beforeEach(() => {
   post.mockReset()
   get.mockReset()
+  setRekeyDone(null)
 })
 
 /** A client whose window the server said may not send secrets (server mode, plain HTTP, LAN). */
@@ -304,6 +312,164 @@ describe('SecuritySettings', () => {
     renderWith(<SecuritySettings />, allowedClient('UNLOCKED', false))
     expect(screen.getByText(/This book is not encrypted/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Show recovery key' })).toBeNull()
+  })
+})
+
+describe('SecuritySettings: changing the encryption (D18.6)', () => {
+  const NEW_PASSWORD = 'CANARY_NEW_PASSWORD_4b7f'
+
+  it('encrypts a plain book after the recovery key is confirmed, and says what stays on the disk', async () => {
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+    post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
+    const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', false))
+    // Before anything is sent: the old plain copy may remain, and earlier backups are unencrypted.
+    expect(screen.getByText(/may remain on the disk/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Backups and copies of the book made before now are still unencrypted/),
+    ).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('Type the password again'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(post).toHaveBeenCalledWith('/api/book/encrypt/key', { body: { password: PASSWORD } })
+    expect(await screen.findByTestId('recovery-key')).toHaveTextContent(KEY)
+    expect(mutationCacheText(client)).not.toContain(KEY)
+    expect(mutationCacheText(client)).not.toContain(PASSWORD)
+
+    await userEvent.type(screen.getByLabelText(/last group of four/), 'z9y8')
+    await userEvent.click(screen.getByRole('button', { name: 'Encrypt the book' }))
+    await waitFor(() =>
+      expect(post).toHaveBeenLastCalledWith('/api/book/encrypt', { body: { lastGroup: 'z9y8' } }),
+    )
+    await waitFor(() =>
+      expect(client.getQueryData(BOOK_STATE_KEY)).toEqual({
+        state: 'UNLOCKED',
+        encrypted: true,
+        secretsAllowed: true,
+      }),
+    )
+    expect(await screen.findByText('The book is now encrypted.')).toBeInTheDocument()
+  })
+
+  it('shows a failed encryption from the catalogue, and the book as it was', async () => {
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+    post.mockResolvedValueOnce(refused('BOOK_REKEY_FAILED'))
+    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', false))
+    await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('Type the password again'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await userEvent.type(await screen.findByLabelText(/last group of four/), 'z9y8')
+    await userEvent.click(screen.getByRole('button', { name: 'Encrypt the book' }))
+    expect(await screen.findByText(/The book is as it was/)).toBeInTheDocument()
+  })
+
+  it('changes the password with the current one, or with the recovery key', async () => {
+    post.mockResolvedValue({ data: { state: 'UNLOCKED', encrypted: true } })
+    const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
+    expect(screen.getByText(/the book itself is not changed/)).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('New password'), NEW_PASSWORD)
+    await userEvent.type(screen.getByLabelText('Type the new password again'), NEW_PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/api/book/password', {
+        body: { password: PASSWORD, newPassword: NEW_PASSWORD },
+      }),
+    )
+    expect(await screen.findByText('The password is changed.')).toBeInTheDocument()
+    for (const secret of [PASSWORD, NEW_PASSWORD]) {
+      expect(mutationCacheText(client)).not.toContain(secret)
+    }
+
+    await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Use the recovery key instead' }))
+    await userEvent.type(screen.getByLabelText('Recovery key'), KEY)
+    await userEvent.type(screen.getByLabelText('New password'), NEW_PASSWORD)
+    await userEvent.type(screen.getByLabelText('Type the new password again'), NEW_PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
+    await waitFor(() =>
+      expect(post).toHaveBeenLastCalledWith('/api/book/password', {
+        body: { recoveryKey: KEY, newPassword: NEW_PASSWORD },
+      }),
+    )
+    expect(mutationCacheText(client)).not.toContain(KEY)
+  })
+
+  it('does not send a new password typed differently twice', async () => {
+    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
+    await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('New password'), NEW_PASSWORD)
+    await userEvent.type(screen.getByLabelText('Type the new password again'), 'other')
+    await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
+    expect(screen.getByText('The passwords do not match.')).toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('replaces the recovery key once the new one is confirmed', async () => {
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+    post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
+    const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    await userEvent.click(screen.getByRole('button', { name: 'Replace recovery key' }))
+    await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Get a new recovery key' }))
+    expect(post).toHaveBeenCalledWith('/api/book/rotate/key', { body: { password: PASSWORD } })
+    expect(await screen.findByTestId('recovery-key')).toHaveTextContent(KEY)
+    expect(screen.getByText(/still open with the old recovery key/)).toBeInTheDocument()
+    expect(mutationCacheText(client)).not.toContain(KEY)
+    await userEvent.type(screen.getByLabelText(/last group of four/), 'Z9Y8')
+    await userEvent.click(screen.getByRole('button', { name: 'Replace the key' }))
+    await waitFor(() =>
+      expect(post).toHaveBeenLastCalledWith('/api/book/rotate', { body: { lastGroup: 'Z9Y8' } }),
+    )
+    expect(await screen.findByText(/The recovery key is replaced/)).toBeInTheDocument()
+  })
+
+  it('removes encryption only once the warning is confirmed, and says when plain data reaches the disk', async () => {
+    post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: false } })
+    const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove encryption' }))
+    expect(screen.getByText(/in plain form from its first step/)).toBeInTheDocument()
+    expect(screen.getByText(/the encrypted book stays in use/)).toBeInTheDocument()
+    expect(screen.getByText(/the removal is complete/)).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
+    const submit = screen.getByRole('button', { name: 'Remove encryption' })
+    expect(submit).toBeDisabled()
+    await userEvent.click(screen.getByLabelText(/will not be encrypted/))
+    await userEvent.click(submit)
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/api/book/decrypt', {
+        body: { password: PASSWORD, confirmNotEncrypted: true },
+      }),
+    )
+    await waitFor(() =>
+      expect(client.getQueryData(BOOK_STATE_KEY)).toEqual({
+        state: 'UNLOCKED',
+        encrypted: false,
+        secretsAllowed: true,
+      }),
+    )
+    expect(mutationCacheText(client)).not.toContain(PASSWORD)
+  })
+
+  it('claims no wipe anywhere on the page', async () => {
+    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove encryption' }))
+    const encrypted = document.body.textContent ?? ''
+    cleanupAndRender(<SecuritySettings />, allowedClient('UNLOCKED', false))
+    const plain = document.body.textContent ?? ''
+    for (const text of [encrypted, plain]) {
+      expect(text).not.toMatch(/(securely|safely) (deleted|erased|wiped)|has been (wiped|erased)/i)
+    }
+  })
+
+  it('offers no change to a window that may not send secrets', () => {
+    renderWith(<SecuritySettings />, blockedClient('UNLOCKED', false))
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
+    cleanupAndRender(<SecuritySettings />, blockedClient('UNLOCKED', true))
+    for (const name of ['Change password', 'Replace recovery key', 'Remove encryption']) {
+      expect(screen.queryByRole('button', { name })).toBeNull()
+    }
   })
 })
 

@@ -514,12 +514,25 @@ public final class Book implements AutoCloseable {
    */
   private void createCopyTarget(Path target) {
     try {
-      createPrivately(target);
+      createCopyFile(target);
     } catch (FileAlreadyExistsException e) {
       throw fail(log, new BookException(BookException.Reason.ALREADY_EXISTS, e));
     } catch (IOException | RuntimeException e) {
       throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
     }
+  }
+
+  /**
+   * Makes a new, empty file for a copy of the whole book: owner-only where the file system has
+   * POSIX permissions, or the copy is refused and the file removed; elsewhere (Windows) the
+   * folder's inherited permissions apply, as for a new book. For {@link #copyTo} and a re-key's
+   * copy ({@link Rekey}).
+   *
+   * @throws FileAlreadyExistsException if something is at the path; it is left untouched
+   * @throws IOException if the file cannot be made, or made owner-only
+   */
+  static void createCopyFile(Path target) throws IOException {
+    createPrivately(target);
     if (!target.getFileSystem().supportedFileAttributeViews().contains("posix")) {
       return;
     }
@@ -534,8 +547,12 @@ public final class Book implements AutoCloseable {
         throw new IOException();
       }
     } catch (IOException | RuntimeException e) {
-      deleteLogged(target, log);
-      throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
+      try {
+        Files.deleteIfExists(target);
+      } catch (IOException | RuntimeException suppressed) {
+        e.addSuppressed(suppressed);
+      }
+      throw e;
     }
   }
 

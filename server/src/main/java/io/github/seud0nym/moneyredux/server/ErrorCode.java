@@ -105,15 +105,28 @@ public enum ErrorCode {
   RECOVERY_KEY_INVALID,
   /** Setup: the recovery key's last group typed back does not match. HTTP 400. */
   RECOVERY_NOT_CONFIRMED,
-  /** Setup: the recovery key was not made first, or the server restarted since. HTTP 409. */
+  /**
+   * Setup, encrypt or replace the recovery key: the recovery key was not made first, or the server
+   * restarted (or the book was locked) since. HTTP 409.
+   */
   SETUP_NOT_STARTED,
   /** There is no book yet: set one up first. HTTP 409. */
   NO_BOOK,
-  /** The book is not encrypted, so it cannot be locked and has no recovery key. HTTP 409. */
-  BOOK_NOT_ENCRYPTED,
   /**
-   * The book cannot be locked now: an import is running, or requests did not finish in time. HTTP
-   * 409.
+   * The book is not encrypted, so it cannot be locked, has no recovery key or password to change,
+   * and its encryption cannot be removed. HTTP 409.
+   */
+  BOOK_NOT_ENCRYPTED,
+  /** Encrypt this book: it is encrypted already. HTTP 409. */
+  BOOK_ENCRYPTED,
+  /**
+   * Encrypting the book, removing its encryption or replacing its key failed; the old book is in
+   * use, unchanged (docs/schema-design.md D18.6). HTTP 500.
+   */
+  BOOK_REKEY_FAILED,
+  /**
+   * The book cannot be locked or re-keyed now: an import is running, or requests did not finish in
+   * time. HTTP 409.
    */
   BOOK_BUSY,
   /**

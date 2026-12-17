@@ -17,7 +17,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The book's state, unlock, lock and setup (docs/schema-design.md D18.3, D18.4, D18.8, D18.9).
+ * The book's state, unlock, lock and setup, and encrypting, re-keying, removing the encryption of
+ * and changing the password of the book (docs/schema-design.md D18.3, D18.4, D18.6, D18.8, D18.9).
  * These routes are served in every state; every other book route waits for {@code UNLOCKED}.
  *
  * <p>The routes that carry a password or a key read their body with {@link SecretBody}: any failure
@@ -35,6 +36,12 @@ final class BookHandler {
   static final String SETUP_ENCRYPTED_PATH = "/api/book/setup/encrypted";
   static final String SETUP_PLAIN_PATH = "/api/book/setup/plain";
   static final String RECOVERY_KEY_PATH = "/api/book/recovery-key";
+  static final String ENCRYPT_KEY_PATH = "/api/book/encrypt/key";
+  static final String ENCRYPT_PATH = "/api/book/encrypt";
+  static final String ROTATE_KEY_PATH = "/api/book/rotate/key";
+  static final String ROTATE_PATH = "/api/book/rotate";
+  static final String DECRYPT_PATH = "/api/book/decrypt";
+  static final String PASSWORD_PATH = "/api/book/password";
 
   /** Every route of this handler starts with it. */
   static final String PREFIX = "/api/book/";
@@ -46,6 +53,7 @@ final class BookHandler {
   private static final String RECOVERY_KEY = "recoveryKey";
   private static final String LAST_GROUP = "lastGroup";
   private static final String CONFIRM_PLAIN = "confirmNotEncrypted";
+  private static final String NEW_PASSWORD = "newPassword";
 
   private BookHandler() {}
 
@@ -68,6 +76,16 @@ final class BookHandler {
 
   /** Request of {@code POST /api/book/setup/plain}: must be true. */
   public record ConfirmPlain(boolean confirmNotEncrypted) {}
+
+  /** Request of {@code POST /api/book/decrypt}: the password, and the risk confirmed (true). */
+  public record RemoveEncryption(String password, boolean confirmNotEncrypted) {}
+
+  /**
+   * Request of {@code POST /api/book/password}: the current password or the recovery key (exactly
+   * one), and the new password.
+   */
+  public record ChangePassword(
+      @OpenApiNullable String password, @OpenApiNullable String recoveryKey, String newPassword) {}
 
   /** Response of {@code POST /api/book/setup/key}: in 14 groups of four joined by {@code -}. */
   public record NewRecoveryKey(String recoveryKey) {}
@@ -378,7 +396,334 @@ final class BookHandler {
     }
   }
 
+  @OpenApi(
+      path = ENCRYPT_KEY_PATH,
+      methods = HttpMethod.POST,
+      operationId = "beginEncryptBook",
+      summary = "Encrypt this book, step 1: choose its password and get the recovery key",
+      description =
+          "Only for an open book that is not encrypted. The key is shown once here; step 2"
+              + " encrypts the book once its last group is typed back. Errors: 400"
+              + " INVALID_REQUEST, 403 SECRET_NEEDS_TLS, 409 BOOK_ENCRYPTED or NO_BOOK, 423"
+              + " BOOK_LOCKED.",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = PasswordRequest.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = NewRecoveryKey.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void encryptKey(Context ctx) {
+    noStore(ctx);
+    requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(PASSWORD))) {
+      byte[] bytes = PasswordKey.utf8Nfc(CharBuffer.wrap(body.requiredString(PASSWORD)));
+      char[] key;
+      try {
+        key = holder(ctx).beginEncrypt(bytes);
+      } finally {
+        Arrays.fill(bytes, (byte) 0);
+      }
+      writeKey(ctx, key);
+    }
+  }
+
+  @OpenApi(
+      path = ENCRYPT_PATH,
+      methods = HttpMethod.POST,
+      operationId = "encryptBook",
+      summary = "Encrypt this book, step 2: confirm the recovery key and encrypt the book",
+      description =
+          "The book is copied into an encrypted file, checked and swapped in; meanwhile its state"
+              + " is REKEYING. Errors: 400 INVALID_REQUEST or RECOVERY_NOT_CONFIRMED, 403"
+              + " SECRET_NEEDS_TLS, 409 SETUP_NOT_STARTED, BOOK_ENCRYPTED, NO_BOOK or BOOK_BUSY"
+              + " (an import is running), 423 BOOK_LOCKED, 500 BOOK_REKEY_FAILED (the book is"
+              + " unchanged).",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = ConfirmRecoveryKey.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = BookStatus.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "500",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void encrypt(Context ctx) {
+    noStore(ctx);
+    requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(LAST_GROUP))) {
+      ctx.json(holder(ctx).finishEncrypt(body.requiredString(LAST_GROUP)));
+    }
+  }
+
+  @OpenApi(
+      path = ROTATE_KEY_PATH,
+      methods = HttpMethod.POST,
+      operationId = "beginRotateBookKey",
+      summary = "Replace the recovery key, step 1: type the password again and get the new key",
+      description =
+          "The book stays as it is until step 2. Errors: 400 INVALID_REQUEST, 401 UNLOCK_FAILED,"
+              + " 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED, NO_BOOK, BOOK_KEY_FILE_MISSING or"
+              + " BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED, 429 UNLOCK_THROTTLED.",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = PasswordRequest.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = NewRecoveryKey.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void rotateKey(Context ctx) {
+    noStore(ctx);
+    requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(PASSWORD))) {
+      byte[] bytes = PasswordKey.utf8Nfc(CharBuffer.wrap(body.requiredString(PASSWORD)));
+      char[] key;
+      try {
+        key = holder(ctx).beginRotate(bytes, clientKey(ctx), exempt(ctx));
+      } finally {
+        Arrays.fill(bytes, (byte) 0);
+      }
+      writeKey(ctx, key);
+    }
+  }
+
+  @OpenApi(
+      path = ROTATE_PATH,
+      methods = HttpMethod.POST,
+      operationId = "rotateBookKey",
+      summary = "Replace the recovery key, step 2: confirm the new key and re-encrypt the book",
+      description =
+          "The book is copied under the new key, checked and swapped in; meanwhile its state is"
+              + " REKEYING. The old recovery key no longer opens it. Errors: 400 INVALID_REQUEST or"
+              + " RECOVERY_NOT_CONFIRMED, 403 SECRET_NEEDS_TLS, 409 SETUP_NOT_STARTED,"
+              + " BOOK_NOT_ENCRYPTED, NO_BOOK or BOOK_BUSY, 423 BOOK_LOCKED, 500 BOOK_REKEY_FAILED"
+              + " (the book is unchanged).",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = ConfirmRecoveryKey.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = BookStatus.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "500",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void rotate(Context ctx) {
+    noStore(ctx);
+    requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(LAST_GROUP))) {
+      ctx.json(holder(ctx).finishRotate(body.requiredString(LAST_GROUP)));
+    }
+  }
+
+  @OpenApi(
+      path = DECRYPT_PATH,
+      methods = HttpMethod.POST,
+      operationId = "removeBookEncryption",
+      summary = "Remove the book's encryption, after the password is typed again",
+      description =
+          "confirmNotEncrypted must be true: the user has confirmed the warning. The book is"
+              + " copied into a plain file, checked and swapped in, and the key file is deleted"
+              + " last; meanwhile its state is REKEYING. Errors: 400 INVALID_REQUEST, 401"
+              + " UNLOCK_FAILED, 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED, NO_BOOK,"
+              + " BOOK_KEY_FILE_MISSING, BOOK_KEY_FILE_INVALID or BOOK_BUSY, 423 BOOK_LOCKED, 429"
+              + " UNLOCK_THROTTLED, 500 BOOK_REKEY_FAILED (the book is unchanged).",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = RemoveEncryption.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = BookStatus.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "500",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void decrypt(Context ctx) {
+    noStore(ctx);
+    requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(PASSWORD, CONFIRM_PLAIN))) {
+      char[] password = body.requiredString(PASSWORD);
+      if (!Boolean.TRUE.equals(body.bool(CONFIRM_PLAIN))) {
+        throw SecretBody.invalid();
+      }
+      byte[] bytes = PasswordKey.utf8Nfc(CharBuffer.wrap(password));
+      try {
+        ctx.json(holder(ctx).removeEncryption(bytes, clientKey(ctx), exempt(ctx)));
+      } finally {
+        Arrays.fill(bytes, (byte) 0);
+      }
+    }
+  }
+
+  @OpenApi(
+      path = PASSWORD_PATH,
+      methods = HttpMethod.POST,
+      operationId = "changeBookPassword",
+      summary = "Change the book password, with the current password or the recovery key",
+      description =
+          "Exactly one of password and recoveryKey, and newPassword. The key file is replaced;"
+              + " the book is not touched. Errors: 400 INVALID_REQUEST or RECOVERY_KEY_INVALID, 401"
+              + " UNLOCK_FAILED, 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED, NO_BOOK,"
+              + " BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID (use the recovery key), 423"
+              + " BOOK_LOCKED, 429 UNLOCK_THROTTLED.",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = ChangePassword.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = BookStatus.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void changePassword(Context ctx) {
+    noStore(ctx);
+    requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(PASSWORD, RECOVERY_KEY, NEW_PASSWORD))) {
+      char[] password = body.string(PASSWORD);
+      char[] recovery = body.string(RECOVERY_KEY);
+      char[] newPassword = body.requiredString(NEW_PASSWORD);
+      // A field given as anything but a string (true, say) is not absent: it is invalid.
+      if ((password == null && body.has(PASSWORD))
+          || (recovery == null && body.has(RECOVERY_KEY))
+          || (password == null) == (recovery == null)
+          || (password != null && password.length == 0)
+          || (recovery != null && recovery.length == 0)
+          || newPassword.length == 0) {
+        throw SecretBody.invalid();
+      }
+      byte[] current = password == null ? null : PasswordKey.utf8Nfc(CharBuffer.wrap(password));
+      byte[] fresh = null;
+      try {
+        fresh = PasswordKey.utf8Nfc(CharBuffer.wrap(newPassword));
+        ctx.json(holder(ctx).changePassword(current, recovery, fresh, clientKey(ctx), exempt(ctx)));
+      } finally {
+        if (current != null) {
+          Arrays.fill(current, (byte) 0);
+        }
+        if (fresh != null) {
+          Arrays.fill(fresh, (byte) 0);
+        }
+      }
+    }
+  }
+
   // ---- shared ----------------------------------------------------------------------------------
+
+  /** A new recovery key, as {@link NewRecoveryKey}; the characters are zeroed. */
+  private static void writeKey(Context ctx, char[] key) {
+    try {
+      writeSecretJson(ctx, new String[] {RECOVERY_KEY}, new char[][] {key});
+    } finally {
+      Arrays.fill(key, '\0');
+    }
+  }
 
   private static BookHolder holder(Context ctx) {
     return ctx.appData(ServerApp.BOOKS);
