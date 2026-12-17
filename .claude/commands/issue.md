@@ -49,14 +49,16 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
       `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/comments/<comment id>/resolve`).
       - **CodeRabbit's comments: CodeRabbit fixes them, not you** (see `CLAUDE.md`, "CodeRabbit review comments").
         First reply to and resolve every CodeRabbit thread you decline, because Fix comments applies every
-        unresolved one. If any CodeRabbit thread is left to fix, post
+        unresolved one. If any CodeRabbit thread is left to fix, and CodeRabbit has not already replied on this PR
+        that CI follow-ups are enabled, post
         `gh api repos/{owner}/{repo}/issues/<pr>/comments -f body="@coderabbitai fix comments"`, then wait without
         pushing (check every minute or two, up to 15 minutes) until the PR's head SHA changes or CodeRabbit replies
         that it applied no fixes. If CodeRabbit pushes a fix commit, `git pull` and check it against each accepted
         finding. Only after confirming a thread's fix in the pulled commit, reply with the fix and resolve the
         thread where the session can. If CodeRabbit replies that CI follow-ups are enabled, reports no fixes,
-        or the wait expires, follow the rules in `CLAUDE.md`. For a permitted manual fix, reply and resolve only
-        once the fix is confirmed on the PR.
+        or the wait expires, follow the rules in `CLAUDE.md`. Once that CI follow-ups reply has come, later rounds
+        do not post Fix comments either: the CodeRabbit threads stay open and go in the report, until the user says
+        otherwise. For a permitted manual fix, reply and resolve only once the fix is confirmed on the PR.
         CodeRabbit findings outside review threads (nitpicks and outside-diff comments in the review body) go in the
         report (step 10), not into code. Fix them yourself only in the cases `CLAUDE.md` names.
       - **Everyone else's comments** (Codex, people): make the fixes yourself after the CodeRabbit wait and after

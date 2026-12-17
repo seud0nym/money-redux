@@ -115,7 +115,8 @@ fix them yourself.
     wait for the current task to stop first"), Fix comments cannot run, and no PR comment is known to clear it:
     `@coderabbitai pause` stops only reviews, and `@coderabbitai autofix stop` did not help either (tried on
     PR #321). Do not post either for it, and do not retry. Leave the affected threads open, report the reply, and
-    ask the user how to proceed. It is not one of the fallback cases below.
+    ask the user how to proceed. It is not one of the fallback cases below. The block holds for the rest of the PR:
+    do not post Fix comments on it again, in later review rounds either, until the user says otherwise.
   - If CodeRabbit replies that it applied no fixes, use the fallback below if the reply establishes that Fix
     comments cannot run for one of the listed reasons. Otherwise leave the affected threads open, report the
     reply, and ask the user how to proceed. Do not retry automatically.
