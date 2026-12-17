@@ -461,6 +461,19 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
     expect(mutationCacheText(client)).not.toContain(PASSWORD)
   })
 
+  it('hides a recovery key shown before the key was replaced', async () => {
+    const SHOWN = 'CANARY_OLD_KEY_3d5f'
+    post.mockResolvedValueOnce({ data: { recoveryKey: SHOWN, hex: 'CANARY_OLD_HEX_3d5f' } })
+    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Show recovery key' }))
+    expect(await screen.findByTestId('recovery-key')).toHaveTextContent(SHOWN)
+    // As the rotation's own request records it, even when this page missed the re-keying screen.
+    act(() => setRekeyDone('rotated'))
+    expect(document.body.textContent).not.toContain(SHOWN)
+    expect(screen.getByRole('button', { name: 'Show recovery key' })).toBeInTheDocument()
+  })
+
   it('claims no wipe anywhere on the page', async () => {
     renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
     await userEvent.click(screen.getByRole('button', { name: 'Remove encryption' }))

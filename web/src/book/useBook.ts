@@ -356,6 +356,8 @@ function reportRekey(
 }
 
 let rekeyDone: RekeyDone | null = null
+/** Counts the changes after which a recovery key shown earlier no longer opens the book. */
+let keyGeneration = 0
 const rekeyDoneListeners = new Set<() => void>()
 
 /**
@@ -364,17 +366,28 @@ const rekeyDoneListeners = new Set<() => void>()
  * that form. Not a secret; kept until dismissed or the page is reloaded.
  */
 export function setRekeyDone(done: RekeyDone | null) {
+  if (done === 'rotated' || done === 'decrypted') keyGeneration++
   rekeyDone = done
   rekeyDoneListeners.forEach((l) => l())
 }
 
 /** The change {@link setRekeyDone} last recorded, or null. */
 export function useRekeyDone(): RekeyDone | null {
-  return useSyncExternalStore(
-    (onChange) => {
-      rekeyDoneListeners.add(onChange)
-      return () => rekeyDoneListeners.delete(onChange)
-    },
-    () => rekeyDone,
-  )
+  return useSyncExternalStore(subscribeRekeyDone, () => rekeyDone)
+}
+
+/**
+ * Goes up each time the recovery key is replaced or encryption removed: a key shown under an
+ * earlier value no longer opens the book, even if the page missed the re-keying screen and stayed
+ * mounted.
+ */
+export function useKeyGeneration(): number {
+  return useSyncExternalStore(subscribeRekeyDone, () => keyGeneration)
+}
+
+function subscribeRekeyDone(onChange: () => void) {
+  rekeyDoneListeners.add(onChange)
+  return () => {
+    rekeyDoneListeners.delete(onChange)
+  }
 }

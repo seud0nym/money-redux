@@ -5,7 +5,7 @@ import { errorText } from '../api/errors'
 import { EncryptBook, EncryptedBookActions, RekeyDoneNotice } from './EncryptionSettings'
 import { RecoveryKeyView } from './RecoveryKeyView'
 import { SecretsBlockedNotice } from './SecretsBlockedNotice'
-import { Secret, useKnownBookState, useShowRecoveryKey } from './useBook'
+import { Secret, useKeyGeneration, useKnownBookState, useShowRecoveryKey } from './useBook'
 
 /**
  * Settings → Security: for an encrypted book, *Show recovery key* after the password is typed again
@@ -18,8 +18,13 @@ export function SecuritySettings() {
   const data = useKnownBookState()
   const show = useShowRecoveryKey()
   const [password, setPassword] = useState('')
-  const [shown, setShown] = useState<{ recoveryKey: string; hex: string } | null>(null)
+  const [shown, setShown] = useState<{
+    recoveryKey: string
+    hex: string
+    generation: number
+  } | null>(null)
   const ready = data?.state === 'UNLOCKED'
+  const generation = useKeyGeneration()
 
   // The plain-book notice's Encrypt action leads here.
   useEffect(() => {
@@ -29,13 +34,15 @@ export function SecuritySettings() {
   }, [ready])
 
   if (!data || !ready) return null
+  // A key shown before the recovery key was replaced, or encryption removed, no longer opens it.
+  const current = shown?.generation === generation ? shown : null
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!password) return
     show.mutate(new Secret(password), {
       onSuccess: (keys) => {
-        setShown(keys)
+        setShown({ ...keys, generation })
         // The key now lives only in this component's state, not in the mutation cache.
         show.reset()
       },
@@ -56,9 +63,9 @@ export function SecuritySettings() {
         <>
           <Text>{t('book.security.encrypted')}</Text>
           <Title order={3}>{t('book.security.showTitle')}</Title>
-          {shown ? (
+          {current ? (
             <>
-              <RecoveryKeyView recoveryKey={shown.recoveryKey} hex={shown.hex} />
+              <RecoveryKeyView recoveryKey={current.recoveryKey} hex={current.hex} />
               <Text size="sm">{t('book.lost')}</Text>
               <Button variant="default" w="fit-content" onClick={() => setShown(null)}>
                 {t('book.security.hide')}
