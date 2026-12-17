@@ -1,0 +1,526 @@
+package io.github.seud0nym.moneyredux.server.book;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.log.Code;
+import io.github.seud0nym.moneyredux.server.log.Field;
+import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.function.Consumer;
+import javax.sql.DataSource;
+
+/**
+ * Encrypts a plain book, removes a book's encryption, or rotates its data key, by copying the book
+ * into a new file, verifying the copy and swapping it in (docs/schema-design.md D18.6). Also the
+ * crash recovery at start that leaves a book that opens, whichever step a crash came after.
+ *
+ * <p>The book must be closed: every connection closed, its write-ahead log checkpointed. The caller
+ * owns the keys it passes in and zeroes them.
+ */
+public final class Rekey {
+
+  /** The steps after which a crash is simulated in the tests; {@link #run} reports each. */
+  public enum Step {
+    /** {@code <book>.rekey} is written (D18.6 step 3). */
+    COPIED,
+    /** The copy passed its check, and every connection to it is closed (step 4). */
+    VERIFIED,
+    /** {@code <book>.keys.new} is written (step 5.1); not when removing encryption. */
+    NEW_KEY_FILE_WRITTEN,
+    /** {@code <book>.rekey} is renamed over the book (step 5.2). */
+    BOOK_REPLACED,
+    /** {@code <book>.keys.new} is renamed over the key file, or the key file deleted (step 5.3). */
+    KEY_FILE_REPLACED
+  }
+
+  /** What {@link #recover} found and did at start. */
+  public enum Recovery {
+    /** Nothing was left by a re-key. */
+    NOTHING,
+    /**
+     * {@code <book>.rekey} was there (a crash before the book's rename): it, its sidecars and any
+     * {@code <book>.keys.new} are deleted. The old book and key file are in use, unchanged.
+     */
+    COPY_DELETED,
+    /**
+     * No copy, but {@code <book>.keys.new} beside an encrypted book (a crash between the book's
+     * rename and the key file's): it is renamed over the key file.
+     */
+    KEY_FILE_FINISHED,
+    /**
+     * A plain book with a key file (removing encryption, a crash after the book's rename), or a
+     * {@code <book>.keys.new} beside a plain book: set aside as {@code <book>.keys.unused}, never
+     * deleted.
+     */
+    KEY_FILE_SET_ASIDE
+  }
+
+  private Rekey() {}
+
+  /** Where the copy is made: {@code <book file name>.rekey}, beside the book. */
+  public static Path copyPathFor(Path bookFile) {
+    return bookFile.resolveSibling(bookFile.getFileName() + ".rekey");
+  }
+
+  /** Where a re-key writes the new key file before renaming it over the old one. */
+  public static Path newKeyFilePathFor(Path bookFile) {
+    return bookFile.resolveSibling(bookFile.getFileName() + ".keys.new");
+  }
+
+  /** Where a key file that no longer belongs to the book is set aside: never deleted. */
+  public static Path unusedKeyFilePathFor(Path bookFile) {
+    return bookFile.resolveSibling(bookFile.getFileName() + ".keys.unused");
+  }
+
+  /**
+   * Encrypts a plain book with {@code newKey}, whose wraps are {@code newKeys}.
+   *
+   * @throws RekeyException with its reason; logged as {@code book.rekey_failed}
+   */
+  public static void encrypt(Path bookFile, byte[] newKey, KeyFile newKeys, Log log) {
+    run(bookFile, null, newKey, newKeys, log, step -> {});
+  }
+
+  /**
+   * Re-encrypts an encrypted book under a new data key, whose wraps are {@code newKeys}.
+   *
+   * @throws RekeyException with its reason; logged as {@code book.rekey_failed}
+   */
+  public static void rotate(Path bookFile, byte[] oldKey, byte[] newKey, KeyFile newKeys, Log log) {
+    run(bookFile, oldKey, newKey, newKeys, log, step -> {});
+  }
+
+  /**
+   * Removes an encrypted book's encryption, and deletes its key file last.
+   *
+   * @throws RekeyException with its reason; logged as {@code book.rekey_failed}
+   */
+  public static void decrypt(Path bookFile, byte[] oldKey, Log log) {
+    run(bookFile, oldKey, null, null, log, step -> {});
+  }
+
+  /**
+   * The re-key, with {@code after} told of each {@link Step} as it is done. A test simulates a
+   * crash by throwing an {@link Error} from it: nothing is then cleaned up, as after a real crash.
+   *
+   * @param oldKey null for a plain book
+   * @param newKey null to remove encryption
+   * @param newKeys the new key's wraps; null exactly when {@code newKey} is
+   */
+  static void run(
+      Path bookFile, byte[] oldKey, byte[] newKey, KeyFile newKeys, Log log, Consumer<Step> after) {
+    if ((newKey == null) != (newKeys == null) || (oldKey == null && newKey == null)) {
+      throw new IllegalArgumentException("a re-key changes a key, with its wraps");
+    }
+    if (Files.isSymbolicLink(bookFile)) {
+      throw fail(log, new RekeyException(RekeyException.Reason.COPY_FAILED));
+    }
+    Path copy = copyPathFor(bookFile);
+    Path keysNew = newKeyFilePathFor(bookFile);
+
+    // Finish any earlier rollback before reusing its marker. A pending promotion without a
+    // marker belongs to the live book and must be recovered before another re-key can start.
+    try {
+      if (Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) {
+        rollback(copy, keysNew);
+      }
+      if (!Files.notExists(keysNew, LinkOption.NOFOLLOW_LINKS)) {
+        throw new IOException();
+      }
+      removeCopySidecars(copy);
+    } catch (IOException | RuntimeException e) {
+      throw fail(log, new RekeyException(RekeyException.Reason.COPY_FAILED, e));
+    }
+
+    // Before anything is written: D11's account-number wraps would have to be wrapped again
+    // inside the copy (D18.2), which needs D11's own code.
+    try {
+      if (holdsAccountKey(bookFile, oldKey)) {
+        throw fail(log, new RekeyException(RekeyException.Reason.ACCOUNT_KEY_UNSUPPORTED));
+      }
+    } catch (SQLException | RuntimeException e) {
+      if (e instanceof RekeyException r) {
+        throw r;
+      }
+      throw fail(log, new RekeyException(RekeyException.Reason.COPY_FAILED, e));
+    }
+
+    // Step 3: the copy, owner-only before its first byte, through a read-only connection.
+    try {
+      Book.createRekeyFile(copy);
+      ConnectionFactory.vacuumInto(bookFile, oldKey, copy, newKey);
+    } catch (IOException | SQLException | RuntimeException e) {
+      if (!(e instanceof FileAlreadyExistsException)) {
+        removeCopy(copy, log);
+      }
+      throw fail(log, new RekeyException(RekeyException.Reason.COPY_FAILED, e));
+    }
+    after.accept(Step.COPIED);
+
+    // Step 4: the copy's check, against the old book.
+    try {
+      verify(bookFile, oldKey, copy, newKey);
+    } catch (SQLException | RuntimeException e) {
+      removeCopy(copy, log);
+      RekeyException r =
+          e instanceof RekeyException k
+              ? k
+              : new RekeyException(RekeyException.Reason.VERIFY_FAILED, e);
+      throw fail(log, r);
+    }
+    after.accept(Step.VERIFIED);
+
+    // Step 5: the swap. Up to the book's rename, any failure leaves the old book as it was.
+    boolean keyWriteAttempted = false;
+    try {
+      requireNoWal(bookFile);
+      force(copy);
+      if (newKeys != null) {
+        keyWriteAttempted = true;
+        newKeys.writeNew(keysNew);
+      }
+    } catch (IOException | RuntimeException e) {
+      rollbackLogged(copy, keysNew, keyWriteAttempted, log);
+      throw fail(log, new RekeyException(RekeyException.Reason.SWAP_FAILED, e));
+    }
+    if (newKeys != null) {
+      after.accept(Step.NEW_KEY_FILE_WRITTEN);
+    }
+    try {
+      Files.move(
+          copy, bookFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } catch (IOException | RuntimeException e) {
+      rollbackLogged(copy, keysNew, keyWriteAttempted, log);
+      throw fail(log, new RekeyException(RekeyException.Reason.SWAP_FAILED, e));
+    }
+    // From here the change has happened: the new key opens the book.
+    boolean synced = syncFolder(bookFile, log);
+    after.accept(Step.BOOK_REPLACED);
+    try {
+      if (newKeys != null) {
+        Files.move(
+            keysNew,
+            KeyFile.pathFor(bookFile),
+            StandardCopyOption.ATOMIC_MOVE,
+            StandardCopyOption.REPLACE_EXISTING);
+      } else {
+        Files.deleteIfExists(KeyFile.pathFor(bookFile));
+      }
+    } catch (IOException | RuntimeException e) {
+      throw fail(log, new RekeyException(RekeyException.Reason.KEY_FILE_PENDING, e));
+    }
+    synced &= syncFolder(bookFile, log);
+    after.accept(Step.KEY_FILE_REPLACED);
+    if (!synced) {
+      throw fail(log, new RekeyException(RekeyException.Reason.SYNC_FAILED));
+    }
+  }
+
+  /**
+   * Crash recovery at start, before the book is looked at (D18.6): decided by what a re-key left
+   * and by the book file itself. Failures are logged, not thrown.
+   */
+  public static Recovery recover(Path bookFile, Log log) {
+    Path copy = copyPathFor(bookFile);
+    Path keysNew = newKeyFilePathFor(bookFile);
+    Recovery done;
+    try {
+      if (Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) {
+        rollback(copy, keysNew);
+        done = Recovery.COPY_DELETED;
+      } else if (Files.exists(keysNew, LinkOption.NOFOLLOW_LINKS)) {
+        if (encrypted(bookFile)) {
+          // Between the book's rename and the key file's: finish the last step.
+          Files.move(
+              keysNew,
+              KeyFile.pathFor(bookFile),
+              StandardCopyOption.ATOMIC_MOVE,
+              StandardCopyOption.REPLACE_EXISTING);
+          KeyFile.syncFolder(bookFile);
+          done = Recovery.KEY_FILE_FINISHED;
+        } else {
+          setAside(keysNew, bookFile, log);
+          done = Recovery.KEY_FILE_SET_ASIDE;
+        }
+      } else if (Files.exists(KeyFile.pathFor(bookFile), LinkOption.NOFOLLOW_LINKS)
+          && Files.isRegularFile(bookFile, LinkOption.NOFOLLOW_LINKS)
+          && !encrypted(bookFile)) {
+        // Removing encryption, after the book's rename: the removal is complete.
+        setAside(KeyFile.pathFor(bookFile), bookFile, log);
+        done = Recovery.KEY_FILE_SET_ASIDE;
+      } else {
+        return Recovery.NOTHING;
+      }
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+      return Recovery.NOTHING;
+    }
+    log.event(Code.BOOK_REKEY_RECOVERED).with(Field.REKEY_RECOVERY, done).emit();
+    return done;
+  }
+
+  // ---- inside ----------------------------------------------------------------------------------
+
+  /** The names D11's account-number key and its wraps are kept under, inside the book. */
+  private static final List<String> ACCOUNT_KEY_TABLES = List.of("book_key", "book_key_wrap");
+
+  /** The table whose rows a re-key changes on purpose (D18.2); compared on its own. */
+  private static final String WRAP_TABLE = "book_key_wrap";
+
+  /** Whether the book has D11's account-number key: a row in either of its tables. */
+  private static boolean holdsAccountKey(Path bookFile, byte[] key) throws SQLException {
+    DataSource readOnly = ConnectionFactory.readOnlyForFile(bookFile, key);
+    try (Connection c = readOnly.getConnection()) {
+      for (String table : ACCOUNT_KEY_TABLES) {
+        if (tableExists(c, table) && count(c, table) > 0) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      ConnectionFactory.forget(readOnly);
+    }
+  }
+
+  /**
+   * Step 4: the copy is encrypted as asked, passes {@code integrity_check}, is in journal mode
+   * {@code DELETE}, and holds what the old book holds: the same schema, every table's row count and
+   * every {@code v_chk_*} view's rows. {@code book_key_wrap} holds no rows, since a book with D11's
+   * key was refused before the copy. Every connection to the copy is then closed, and it must have
+   * left no {@code -wal}.
+   */
+  private static void verify(Path bookFile, byte[] oldKey, Path copy, byte[] newKey)
+      throws SQLException {
+    if (encrypted(copy) != (newKey != null)) {
+      // A driver without the cipher writes a plain copy whatever the URI asks.
+      throw new RekeyException(RekeyException.Reason.VERIFY_FAILED);
+    }
+    DataSource readOnly = ConnectionFactory.readOnlyForFile(bookFile, oldKey);
+    try (Connection now = ConnectionFactory.forCheck(copy, newKey);
+        Connection was = readOnly.getConnection()) {
+      if (!List.of(List.of("ok")).equals(rows(now, "pragma integrity_check"))
+          || !"delete".equalsIgnoreCase(single(now, "pragma journal_mode"))) {
+        throw new RekeyException(RekeyException.Reason.VERIFY_FAILED);
+      }
+      String schema = "select type, name, tbl_name, sql from sqlite_master order by type, name";
+      List<List<String>> tables = rows(was, schema);
+      if (!tables.equals(rows(now, schema))) {
+        throw new RekeyException(RekeyException.Reason.VERIFY_FAILED);
+      }
+      for (List<String> entry : tables) {
+        String type = entry.get(0);
+        String name = entry.get(1);
+        boolean same;
+        if ("table".equals(type) && WRAP_TABLE.equals(name)) {
+          same = count(now, name) == 0;
+        } else if ("table".equals(type)) {
+          same = count(was, name) == count(now, name);
+        } else if ("view".equals(type) && name.startsWith("v_chk_")) {
+          String all = "select * from " + quote(name);
+          same = sorted(rows(was, all)).equals(sorted(rows(now, all)));
+        } else {
+          same = true;
+        }
+        if (!same) {
+          throw new RekeyException(RekeyException.Reason.VERIFY_FAILED);
+        }
+      }
+    } finally {
+      ConnectionFactory.forget(readOnly);
+    }
+    if (Files.exists(sidecar(copy, "-wal"), LinkOption.NOFOLLOW_LINKS)) {
+      throw new RekeyException(RekeyException.Reason.VERIFY_FAILED);
+    }
+  }
+
+  /**
+   * The closed book must have nothing in a write-ahead log: the copy was made from the main file,
+   * and a log left beside the book would be replayed into the new one. An empty log and the index
+   * of a closed book are removed.
+   */
+  private static void requireNoWal(Path bookFile) throws IOException {
+    Path wal = sidecar(bookFile, "-wal");
+    if (Files.exists(wal, LinkOption.NOFOLLOW_LINKS)) {
+      if (!Files.isRegularFile(wal, LinkOption.NOFOLLOW_LINKS) || Files.size(wal) != 0) {
+        throw new IOException();
+      }
+      Files.delete(wal);
+    }
+    Files.deleteIfExists(sidecar(bookFile, "-shm"));
+  }
+
+  /** Makes the copy's bytes durable before it takes the book's name. */
+  private static void force(Path file) throws IOException {
+    try (FileChannel channel = FileChannel.open(file, StandardOpenOption.WRITE)) {
+      channel.force(true);
+    }
+  }
+
+  /** The folder's fsync after a rename; a failure is logged and reported, not thrown. */
+  private static boolean syncFolder(Path bookFile, Log log) {
+    try {
+      KeyFile.syncFolder(bookFile);
+      return true;
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+      return false;
+    }
+  }
+
+  /**
+   * Renames a key file that no longer belongs to the book to {@code <book>.keys.unused}, or the
+   * first {@code .unused.<n>} free: never over another, and never deleted.
+   */
+  private static void setAside(Path keys, Path bookFile, Log log) throws IOException {
+    Path target = unusedKeyFilePathFor(bookFile);
+    for (int n = 2; Files.exists(target, LinkOption.NOFOLLOW_LINKS); n++) {
+      if (n > 1_000) {
+        throw new IOException();
+      }
+      target = bookFile.resolveSibling(unusedKeyFilePathFor(bookFile).getFileName() + "." + n);
+    }
+    // Without REPLACE_EXISTING: a file that appeared at the name meanwhile is not replaced.
+    Files.move(keys, target);
+    log.event(Code.BOOK_KEY_FILE_UNUSED).emit();
+  }
+
+  /** Whether the file is encrypted, as {@link Book#encryptedOnDisk} decides it. */
+  private static boolean encrypted(Path file) {
+    return Book.encryptedOnDisk(file);
+  }
+
+  private static void rollbackLogged(Path copy, Path keysNew, boolean keyWriteAttempted, Log log) {
+    try {
+      if (!keyWriteAttempted && Files.notExists(keysNew, LinkOption.NOFOLLOW_LINKS)) {
+        // This run confirmed the name was absent before staging and never wrote it.
+        removeCopy(copy, log);
+      } else {
+        rollback(copy, keysNew);
+      }
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+  }
+
+  /**
+   * Undoes an attempt that stopped before the book's rename: {@code .keys.new} goes first, and the
+   * copy, which tells a start that the book was not replaced, only once that deletion is durable.
+   * The folder is synced as {@link KeyFile#syncFolder} does it: on POSIX, where a failure keeps the
+   * copy; elsewhere (Windows) a folder cannot be opened, and the step is skipped, as for every
+   * other rename here.
+   */
+  private static void rollback(Path copy, Path keysNew) throws IOException {
+    Files.deleteIfExists(keysNew);
+    // Even if the name is already absent, a previous rollback may not have synced its deletion.
+    KeyFile.syncFolder(keysNew);
+    removeCopySidecars(copy);
+    Files.deleteIfExists(copy);
+  }
+
+  /** Removes the copy and its sidecars; failures are logged, not thrown. */
+  private static void removeCopy(Path copy, Log log) {
+    try {
+      removeCopySidecars(copy);
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+    deleteLogged(copy, log);
+  }
+
+  private static void removeCopySidecars(Path copy) throws IOException {
+    for (String suffix : new String[] {"-wal", "-shm", "-journal"}) {
+      Files.deleteIfExists(sidecar(copy, suffix));
+    }
+  }
+
+  private static void deleteLogged(Path file, Log log) {
+    try {
+      Files.deleteIfExists(file);
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+  }
+
+  private static Path sidecar(Path file, String suffix) {
+    return file.resolveSibling(file.getFileName() + suffix);
+  }
+
+  private static boolean tableExists(Connection c, String table) throws SQLException {
+    return !rows(
+            c, "select name from sqlite_master where type = 'table' and name = " + literal(table))
+        .isEmpty();
+  }
+
+  private static long count(Connection c, String table) throws SQLException {
+    return Long.parseLong(single(c, "select count(*) from " + quote(table)));
+  }
+
+  private static String single(Connection c, String sql) throws SQLException {
+    List<List<String>> rows = rows(c, sql);
+    if (rows.size() != 1 || rows.get(0).size() != 1) {
+      throw new SQLException();
+    }
+    return rows.get(0).get(0);
+  }
+
+  /**
+   * Every row, each value as text: blobs in hex, null as null. Compared in memory only, never
+   * logged. Raw SQL on a plain {@code Statement}: the schema's names are not jOOQ's to know.
+   */
+  private static List<List<String>> rows(Connection c, String sql) throws SQLException {
+    List<List<String>> out = new ArrayList<>();
+    try (Statement st = c.createStatement();
+        ResultSet rs = st.executeQuery(sql)) {
+      ResultSetMetaData meta = rs.getMetaData();
+      int n = meta.getColumnCount();
+      while (rs.next()) {
+        List<String> row = new ArrayList<>(n);
+        for (int i = 1; i <= n; i++) {
+          Object v = rs.getObject(i);
+          row.add(
+              v instanceof byte[] b
+                  ? HexFormat.of().formatHex(b)
+                  : v == null ? null : v.toString());
+        }
+        out.add(row);
+      }
+    }
+    return out;
+  }
+
+  private static List<List<String>> sorted(List<List<String>> rows) {
+    List<List<String>> copy = new ArrayList<>(rows);
+    copy.sort((a, b) -> Arrays.toString(a.toArray()).compareTo(Arrays.toString(b.toArray())));
+    return copy;
+  }
+
+  private static String quote(String name) {
+    return '"' + name.replace("\"", "\"\"") + '"';
+  }
+
+  private static String literal(String s) {
+    return "'" + s.replace("'", "''") + "'";
+  }
+
+  private static RekeyException fail(Log log, RekeyException e) {
+    log.event(Code.BOOK_REKEY_FAILED)
+        .with(Field.REKEY_REASON, e.reason())
+        .with(Field.EXCEPTION, e)
+        .emit();
+    return e;
+  }
+}

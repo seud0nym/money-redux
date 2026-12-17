@@ -1741,6 +1741,47 @@ atomically: written to `<book>.keys.tmp`, fsynced, then renamed over `<book>.key
 which only a re-key writes. A leftover `<book>.keys.tmp` at start is deleted. The book is not touched.
 Earlier exports keep the wraps they were made with (D11, D13); the app says so.
 
+*Built (#274)* in `server/.../book/Rekey` (the copy, check, swap and crash recovery) and `BookHolder` (the state and
+the routes), with Settings → Security in the web:
+- **Routes.** Encrypting and replacing the recovery key take two steps, like setup: `POST /api/book/encrypt/key` (the
+  new password) or `POST /api/book/rotate/key` (the password typed again) returns the new recovery key, keeping the
+  new data key and its wraps in memory only; `POST /api/book/encrypt` or `POST /api/book/rotate` takes its last group
+  typed back (`RECOVERY_NOT_CONFIRMED`; `SETUP_NOT_STARTED` if nothing is pending, which a lock or a restart drops)
+  and runs the re-key. `POST /api/book/decrypt` takes the password and `confirmNotEncrypted: true`.
+  `POST /api/book/password` takes the current password or the recovery key, and the new password. The routes that
+  take the password are throttled like an unlock. A running import refuses a re-key with 409 `BOOK_BUSY` (the code
+  *Lock now* already uses), and the confirmed key stays pending so it can be tried again.
+- **The re-key.** The book's WAL is checkpointed while it is still open (a failure there changes nothing), the
+  state becomes `REKEYING` and every window is told, the book is closed, and `Rekey` runs. `<book>.rekey` is made
+  owner-only and empty, and `VACUUM INTO` fills it through a read-only connection (`ConnectionFactory.vacuumInto`,
+  where the statement with the key is built and run, its errors reduced to the SQLite code). The check opens the copy
+  in journal mode `DELETE` (`ConnectionFactory.forCheck`) and requires: the file encrypted or plain as asked (a
+  driver without the cipher writes a plain copy whatever the URI says), `integrity_check` `ok`, journal mode
+  `delete`, `sqlite_master` identical, every table's row count and every `v_chk_*` view's rows (as a multiset)
+  equal, `book_key_wrap` empty, and no `<book>.rekey-wal` once the copy is closed. Before the swap the closed book
+  must have no WAL content (a log left beside it would be replayed into the new file); an empty `-wal` and the `-shm`
+  are removed, and the copy is fsynced.
+- **D11's account-number key.** D11's tables are not built yet. A book with a row in `book_key` or `book_key_wrap` is
+  refused before any copy is made (`ACCOUNT_KEY_UNSUPPORTED`, reported as `BOOK_REKEY_FAILED`), rather than copied
+  without its wraps replaced; a book without them passes with `book_key_wrap` empty, or absent, before and after.
+  Replacing the wraps inside the copy is left to D11's build.
+- **Failures.** Up to the book's rename, the copy and any `.keys.new` are deleted, the old book is opened again with
+  its old key, and the answer is 500 `BOOK_REKEY_FAILED`; `book.rekey_failed` logs the reason
+  (`RekeyException.Reason`). If the key file's rename (or deletion) fails after the book's rename, the book is opened
+  with its new key, the answer is 500 `INTERNAL_ERROR`, and the next start finishes the key file. A failed folder
+  fsync after a rename is logged; the change stands.
+- **Rotation makes a new key file** with the password's wrap only: a machine wrap (D18.5) cannot be made again
+  without the machine key, so it is made again afterwards. Changing the password with the recovery key also makes
+  the key file afresh, since the old one may be missing or another book's.
+- **Crash recovery** is `Rekey.recover`, the first thing `BookStarter` does, with the four cases above
+  (`book.rekey_recovered` with what it did). A key file set aside goes to `<book>.keys.unused`, or
+  `.keys.unused.<n>` if that name is taken. `RekeyTest` simulates a crash after each step of each change, and
+  `BookStarterRekeyTest` starts the server after one.
+- **The screens** say before encrypting that the old plain copy and its journal and WAL may remain on the disk until
+  overwritten, that no app can wipe an SSD or a copy-on-write file system (the app does not try), and that earlier
+  backups are unencrypted; and after it, the same. Removing encryption needs a checkbox and the password, under the
+  warning of step 6 and the paragraph above.
+
 #### D18.7 Everything else that holds the data
 
 | Where | Exposure | Design |
@@ -1830,8 +1871,7 @@ Earlier exports keep the wraps they were made with (D11, D13); the app says so.
   and wraps in memory only; `POST /api/book/setup/encrypted` takes the last group typed back (`RECOVERY_NOT_CONFIRMED`
   if it differs; case, spaces and the look-alikes I, L and O are forgiven) and then writes the key file and makes the
   book; `POST /api/book/setup/plain` needs `confirmNotEncrypted: true`. The web keeps the recovery key in component
-  state only. The notice's *Encrypt* opens Settings → Security, which says encrypting an existing book is not
-  available yet (D18.6, #274).
+  state only. The notice's *Encrypt* opens Settings → Security, where *Encrypt this book* follows D18.6 (#274).
 
 #### D18.10 Import from a password-protected Money file (decided by the user: the same password by default)
 

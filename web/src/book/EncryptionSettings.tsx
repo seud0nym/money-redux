@@ -1,0 +1,513 @@
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Group,
+  PasswordInput,
+  Stack,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core'
+import { useState, type ReactNode, type SyntheticEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+import { ApiError, errorText } from '../api/errors'
+import { RecoveryKeyView } from './RecoveryKeyView'
+import {
+  Secret,
+  setRekeyDone,
+  STRONG_PASSWORD_LENGTH,
+  useBeginEncrypt,
+  useBeginRotate,
+  useChangePassword,
+  useFinishEncrypt,
+  useFinishRotate,
+  useRekeyDone,
+  useRemoveEncryption,
+} from './useBook'
+
+/*
+ * Settings → Security's changes to the book's encryption (docs/schema-design.md D18.6): encrypt a
+ * plain book, change the password, replace the recovery key, remove encryption. The book is copied,
+ * checked and swapped in by the server; meanwhile every window shows the re-keying screen. Passwords
+ * and recovery keys are held in component state only, and a mutation's secret goes in a Secret box.
+ */
+
+/** Two password fields, with the short-password warning that never refuses (D18.8). */
+function NewPassword({
+  password,
+  again,
+  onPassword,
+  onAgain,
+  tried,
+  labels,
+}: {
+  password: string
+  again: string
+  onPassword: (v: string) => void
+  onAgain: (v: string) => void
+  tried: boolean
+  labels: { password: string; again: string }
+}) {
+  const { t } = useTranslation()
+  const weak = password.length > 0 && [...password].length < STRONG_PASSWORD_LENGTH
+  const mismatch = (again.length > 0 || tried) && password !== again
+  return (
+    <>
+      <PasswordInput
+        label={labels.password}
+        value={password}
+        onChange={(e) => onPassword(e.currentTarget.value)}
+        // The browser must not offer to save it (#250).
+        autoComplete="new-password"
+        description={weak ? t('book.setup.weak') : undefined}
+        maw={320}
+      />
+      <PasswordInput
+        label={labels.again}
+        value={again}
+        onChange={(e) => onAgain(e.currentTarget.value)}
+        autoComplete="new-password"
+        error={mismatch ? t('book.setup.mismatch') : undefined}
+        maw={320}
+      />
+    </>
+  )
+}
+
+/** The current password, never offered for saving. */
+function CurrentPassword({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { t } = useTranslation()
+  return (
+    <PasswordInput
+      label={t('book.security.currentPassword')}
+      value={value}
+      onChange={(e) => onChange(e.currentTarget.value)}
+      autoComplete="new-password"
+      maw={320}
+    />
+  )
+}
+
+/** The new recovery key, and its last group typed back to confirm it has been saved. */
+function ConfirmNewKey({
+  recoveryKey,
+  submitLabel,
+  pending,
+  error,
+  onConfirm,
+  onBack,
+  children,
+}: {
+  recoveryKey: string
+  submitLabel: string
+  pending: boolean
+  error: unknown
+  onConfirm: (lastGroup: string) => void
+  onBack: () => void
+  children?: ReactNode
+}) {
+  const { t } = useTranslation()
+  const [lastGroup, setLastGroup] = useState('')
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault()
+    if (!lastGroup.trim()) return
+    onConfirm(lastGroup.trim())
+  }
+  return (
+    <form onSubmit={submit} noValidate autoComplete="off">
+      <Stack gap="sm">
+        <Text>{t('book.setup.keyIntro')}</Text>
+        <RecoveryKeyView recoveryKey={recoveryKey} />
+        <Text size="sm">{t('book.lost')}</Text>
+        {children}
+        {error ? (
+          <Alert color="red" role="alert">
+            {errorText(t, error)}
+          </Alert>
+        ) : null}
+        <TextInput
+          label={t('book.setup.lastGroup')}
+          value={lastGroup}
+          onChange={(e) => setLastGroup(e.currentTarget.value)}
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={9}
+          w={220}
+        />
+        <Group>
+          <Button type="submit" loading={pending} disabled={!lastGroup.trim()}>
+            {submitLabel}
+          </Button>
+          <Button variant="subtle" onClick={onBack} disabled={pending}>
+            {t('book.setup.cancel')}
+          </Button>
+        </Group>
+      </Stack>
+    </form>
+  )
+}
+
+/** What is left on the disk after the plain book is replaced; no wipe is claimed (D18.6 step 6). */
+function ResidueWarning() {
+  const { t } = useTranslation()
+  return (
+    <Alert color="yellow" title={t('book.security.residueTitle')}>
+      <Stack gap="xs">
+        <Text size="sm">{t('book.security.residue')}</Text>
+        <Text size="sm">{t('book.security.residueBackups')}</Text>
+      </Stack>
+    </Alert>
+  )
+}
+
+/** The persistent notice reports re-key failures, including when the form has unmounted. */
+function rekeyFormError(error: unknown) {
+  return error instanceof ApiError && error.code === 'BOOK_REKEY_FAILED' ? null : error
+}
+
+/** The change that just finished, reported after the re-keying screen gave the app back. */
+export function RekeyDoneNotice() {
+  const { t } = useTranslation()
+  const done = useRekeyDone()
+  if (!done) return null
+  return (
+    <Alert
+      color={done === 'failed' ? 'red' : done === 'decrypted' ? 'yellow' : 'green'}
+      role={done === 'failed' ? 'alert' : 'status'}
+      withCloseButton
+      closeButtonLabel={t('book.security.hide')}
+      onClose={() => setRekeyDone(null)}
+    >
+      <Stack gap="xs">
+        <Text size="sm">
+          {done === 'failed' ? t('errors.BOOK_REKEY_FAILED') : t(`book.security.done.${done}`)}
+        </Text>
+        {done === 'encrypted' && (
+          <>
+            <Text size="sm">{t('book.security.residue')}</Text>
+            <Text size="sm">{t('book.security.residueBackups')}</Text>
+          </>
+        )}
+      </Stack>
+    </Alert>
+  )
+}
+
+/** Encrypt this book: a password, then the recovery key, then the copy (plain books only). */
+export function EncryptBook() {
+  const { t } = useTranslation()
+  const begin = useBeginEncrypt()
+  const finish = useFinishEncrypt()
+  const [password, setPassword] = useState('')
+  const [again, setAgain] = useState('')
+  const [tried, setTried] = useState(false)
+  const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault()
+    setTried(true)
+    if (!password || password !== again) return
+    begin.mutate(new Secret(password), {
+      onSuccess: (key) => {
+        setPassword('')
+        setAgain('')
+        setTried(false)
+        setRecoveryKey(key)
+        // The key now lives only in this component's state, not in the mutation cache.
+        begin.reset()
+      },
+    })
+  }
+
+  return (
+    <Stack gap="sm">
+      <Title order={3}>{t('book.security.encryptTitle')}</Title>
+      {recoveryKey ? (
+        <ConfirmNewKey
+          recoveryKey={recoveryKey}
+          submitLabel={t('book.security.encryptFinish')}
+          pending={finish.isPending}
+          error={rekeyFormError(finish.error)}
+          onConfirm={(lastGroup) => finish.mutate(lastGroup)}
+          onBack={() => {
+            setRecoveryKey(null)
+            finish.reset()
+          }}
+        >
+          <ResidueWarning />
+        </ConfirmNewKey>
+      ) : (
+        <form onSubmit={submit} noValidate autoComplete="off">
+          <Stack gap="sm">
+            <Text size="sm">{t('book.security.encryptIntro')}</Text>
+            <ResidueWarning />
+            {begin.error ? (
+              <Alert color="red" role="alert">
+                {errorText(t, begin.error)}
+              </Alert>
+            ) : null}
+            <NewPassword
+              password={password}
+              again={again}
+              onPassword={setPassword}
+              onAgain={setAgain}
+              tried={tried}
+              labels={{ password: t('book.setup.password'), again: t('book.setup.confirm') }}
+            />
+            <Group>
+              <Button type="submit" loading={begin.isPending} disabled={!password}>
+                {t('book.security.encryptContinue')}
+              </Button>
+            </Group>
+          </Stack>
+        </form>
+      )}
+    </Stack>
+  )
+}
+
+type Open = 'password' | 'rotate' | 'decrypt' | null
+
+/**
+ * For an encrypted book: change the password, replace the recovery key, remove encryption. One form
+ * is open at a time.
+ */
+export function EncryptedBookActions() {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState<Open>(null)
+  const toggle = (which: Open) => setOpen((now) => (now === which ? null : which))
+  const close = () => setOpen(null)
+  return (
+    <Stack gap="md">
+      <Stack gap="sm">
+        <Title order={3}>{t('book.security.changeTitle')}</Title>
+        {open === 'password' ? (
+          <ChangePassword onDone={close} />
+        ) : (
+          <Button variant="default" w="fit-content" onClick={() => toggle('password')}>
+            {t('book.security.changeTitle')}
+          </Button>
+        )}
+      </Stack>
+      <Stack gap="sm">
+        <Title order={3}>{t('book.security.rotateTitle')}</Title>
+        <Text size="sm">{t('book.security.rotateIntro')}</Text>
+        {open === 'rotate' ? (
+          <ReplaceRecoveryKey onDone={close} />
+        ) : (
+          <Button variant="default" w="fit-content" onClick={() => toggle('rotate')}>
+            {t('book.security.rotateTitle')}
+          </Button>
+        )}
+      </Stack>
+      <Stack gap="sm">
+        <Title order={3}>{t('book.security.removeTitle')}</Title>
+        <Text size="sm">{t('book.security.removeIntro')}</Text>
+        {open === 'decrypt' ? (
+          <RemoveEncryption onDone={close} />
+        ) : (
+          <Button variant="default" color="red" w="fit-content" onClick={() => toggle('decrypt')}>
+            {t('book.security.removeTitle')}
+          </Button>
+        )}
+      </Stack>
+    </Stack>
+  )
+}
+
+/** Change password: the current one (or the recovery key), then the new one twice. */
+function ChangePassword({ onDone }: { onDone: () => void }) {
+  const { t } = useTranslation()
+  const change = useChangePassword()
+  const [withKey, setWithKey] = useState(false)
+  const [current, setCurrent] = useState('')
+  const [password, setPassword] = useState('')
+  const [again, setAgain] = useState('')
+  const [tried, setTried] = useState(false)
+
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault()
+    setTried(true)
+    const credential = withKey ? current.trim() : current
+    if (!credential || !password || password !== again) return
+    const secret = new Secret(credential)
+    change.mutate(
+      {
+        ...(withKey ? { recoveryKey: secret } : { password: secret }),
+        newPassword: new Secret(password),
+      },
+      {
+        onSuccess: onDone,
+        onSettled: () => {
+          setCurrent('')
+          setPassword('')
+          setAgain('')
+          setTried(false)
+        },
+      },
+    )
+  }
+
+  return (
+    <form onSubmit={submit} noValidate autoComplete="off">
+      <Stack gap="sm">
+        <Text size="sm">{t('book.security.changeIntro')}</Text>
+        {change.error ? (
+          <Alert color="red" role="alert">
+            {errorText(t, change.error)}
+          </Alert>
+        ) : null}
+        {withKey ? (
+          <TextInput
+            label={t('book.unlock.recoveryKey')}
+            value={current}
+            onChange={(e) => setCurrent(e.currentTarget.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        ) : (
+          <CurrentPassword value={current} onChange={setCurrent} />
+        )}
+        <Button
+          variant="subtle"
+          size="compact-sm"
+          w="fit-content"
+          onClick={() => {
+            setWithKey((k) => !k)
+            setCurrent('')
+          }}
+        >
+          {withKey ? t('book.security.useCurrentPassword') : t('book.security.useRecoveryKey')}
+        </Button>
+        <NewPassword
+          password={password}
+          again={again}
+          onPassword={setPassword}
+          onAgain={setAgain}
+          tried={tried}
+          labels={{
+            password: t('book.security.newPassword'),
+            again: t('book.security.newPasswordAgain'),
+          }}
+        />
+        <Group>
+          <Button type="submit" loading={change.isPending} disabled={!current || !password}>
+            {t('book.security.changeSubmit')}
+          </Button>
+          <Button variant="subtle" onClick={onDone} disabled={change.isPending}>
+            {t('book.setup.cancel')}
+          </Button>
+        </Group>
+      </Stack>
+    </form>
+  )
+}
+
+/** Replace the recovery key: the password typed again, then the new key confirmed. */
+function ReplaceRecoveryKey({ onDone }: { onDone: () => void }) {
+  const { t } = useTranslation()
+  const begin = useBeginRotate()
+  const finish = useFinishRotate()
+  const [password, setPassword] = useState('')
+  const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault()
+    if (!password) return
+    begin.mutate(new Secret(password), {
+      onSuccess: (key) => {
+        setRecoveryKey(key)
+        begin.reset()
+      },
+      onSettled: () => setPassword(''),
+    })
+  }
+
+  if (recoveryKey) {
+    return (
+      <ConfirmNewKey
+        recoveryKey={recoveryKey}
+        submitLabel={t('book.security.rotateFinish')}
+        pending={finish.isPending}
+        error={rekeyFormError(finish.error)}
+        onConfirm={(lastGroup) => finish.mutate(lastGroup)}
+        onBack={onDone}
+      >
+        <Text size="sm">{t('book.security.rotateOldKey')}</Text>
+      </ConfirmNewKey>
+    )
+  }
+  return (
+    <form onSubmit={submit} noValidate autoComplete="off">
+      <Stack gap="sm">
+        {begin.error ? (
+          <Alert color="red" role="alert">
+            {errorText(t, begin.error)}
+          </Alert>
+        ) : null}
+        <CurrentPassword value={password} onChange={setPassword} />
+        <Group>
+          <Button type="submit" loading={begin.isPending} disabled={!password}>
+            {t('book.security.rotateContinue')}
+          </Button>
+          <Button variant="subtle" onClick={onDone} disabled={begin.isPending}>
+            {t('book.setup.cancel')}
+          </Button>
+        </Group>
+      </Stack>
+    </form>
+  )
+}
+
+/** Remove encryption: the warning confirmed, and the password typed again. */
+function RemoveEncryption({ onDone }: { onDone: () => void }) {
+  const { t } = useTranslation()
+  const remove = useRemoveEncryption()
+  const [password, setPassword] = useState('')
+  const [understood, setUnderstood] = useState(false)
+
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault()
+    if (!password || !understood) return
+    remove.mutate(new Secret(password), { onSettled: () => setPassword('') })
+  }
+
+  return (
+    <form onSubmit={submit} noValidate autoComplete="off">
+      <Stack gap="sm">
+        <Alert color="yellow" title={t('book.security.removeRiskTitle')}>
+          <Stack gap="xs">
+            <Text size="sm">{t('book.security.removeRisk')}</Text>
+            <Text size="sm">{t('book.security.removeBeforeSwap')}</Text>
+            <Text size="sm">{t('book.security.removeAfterSwap')}</Text>
+          </Stack>
+        </Alert>
+        {rekeyFormError(remove.error) ? (
+          <Alert color="red" role="alert">
+            {errorText(t, remove.error)}
+          </Alert>
+        ) : null}
+        <Checkbox
+          label={t('book.security.removeUnderstood')}
+          checked={understood}
+          onChange={(e) => setUnderstood(e.currentTarget.checked)}
+        />
+        <CurrentPassword value={password} onChange={setPassword} />
+        <Group>
+          <Button
+            type="submit"
+            color="red"
+            loading={remove.isPending}
+            disabled={!password || !understood}
+          >
+            {t('book.security.removeSubmit')}
+          </Button>
+          <Button variant="subtle" onClick={onDone} disabled={remove.isPending}>
+            {t('book.setup.cancel')}
+          </Button>
+        </Group>
+      </Stack>
+    </form>
+  )
+}

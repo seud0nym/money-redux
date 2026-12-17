@@ -7,6 +7,8 @@ import io.github.seud0nym.moneyredux.server.book.BookKeyException;
 import io.github.seud0nym.moneyredux.server.book.BookUnlock;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.RecoveryKey;
+import io.github.seud0nym.moneyredux.server.book.Rekey;
+import io.github.seud0nym.moneyredux.server.book.RekeyException;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.imports.ImportStatus;
@@ -85,6 +87,27 @@ public final class BookHolder implements AutoCloseable {
 
   /** Guarded by attempts: a plain setup made the book, which has not opened yet. */
   private boolean madePlain;
+
+  /** Guarded by attempts: an encrypt or a rotation whose new recovery key is not yet confirmed. */
+  private PendingRekey rekeyPending;
+
+  /**
+   * The second step of encrypting or rotating: the current data key (null for a plain book), the
+   * new one, its wraps, and the new recovery key's last group to type.
+   */
+  private record PendingRekey(
+      boolean rotate, byte[] oldKey, byte[] newKey, KeyFile keys, char[] lastGroup) {
+    void zero() {
+      if (oldKey != null) {
+        Arrays.fill(oldKey, (byte) 0);
+      }
+      Arrays.fill(newKey, (byte) 0);
+      Arrays.fill(lastGroup, '\0');
+    }
+  }
+
+  /** A data key unwrapped from the key file, checked to open this book, with that key file. */
+  private record Unwrapped(KeyFile keys, byte[] dataKey) {}
 
   /** The second step of an encrypted setup: the new data key, its wraps and the group to type. */
   private record PendingSetup(byte[] dataKey, KeyFile keys, char[] lastGroup) {
@@ -205,6 +228,9 @@ public final class BookHolder implements AutoCloseable {
    *     BOOK_LOCKED} while re-keying, 429 {@code UNLOCK_THROTTLED}, 500 {@code INTERNAL_ERROR}
    */
   BookStatus unlock(byte[] password, char[] recoveryKey, String client, boolean exempt) {
+    if (state == BookState.REKEYING) {
+      throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+    }
     attempts.lock();
     try {
       switch (state) {
@@ -258,6 +284,7 @@ public final class BookHolder implements AutoCloseable {
       if (now != BookState.UNLOCKED) {
         return status();
       }
+      dropRekeyPending();
       Lock write = rw.writeLock();
       try {
         if (!write.tryLock(LOCK_WAIT_SECONDS, TimeUnit.SECONDS)) {
@@ -430,52 +457,452 @@ public final class BookHolder implements AutoCloseable {
    *     BOOK_LOCKED}, 429 {@code UNLOCK_THROTTLED}
    */
   char[][] recoveryKey(byte[] password, String client, boolean exempt) {
+    if (state == BookState.REKEYING) {
+      throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+    }
     attempts.lock();
     try {
-      switch (state) {
-        case NO_BOOK -> throw conflict(ErrorCode.NO_BOOK);
-        case LOCKED, REKEYING -> throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
-        case UNLOCKED -> {}
-      }
+      requireOpen();
       if (!encrypted) {
         throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
       }
       throttle(client, exempt);
-      byte[] dataKey;
+      byte[] dataKey = unwrapChecked(password, client, exempt).dataKey();
       try {
-        dataKey = KeyFile.read(file, log).unwrap(KeyFile.PASSWORD, password);
-      } catch (BookKeyException e) {
-        if (e.reason() == BookKeyException.Reason.UNLOCK_FAILED) {
-          log.event(Code.BOOK_UNLOCK_FAILED).with(Field.BOOK_KEY_REASON, e.reason()).emit();
-        }
-        throw refused(e.reason(), client, exempt);
-      }
-      try {
-        throttle.succeeded(client);
-        // The key file could be another book's, paired with this one by a restore, with the same
-        // password: its key would not open this book, so it must not be shown as this book's.
-        boolean ours;
-        try {
-          ours = Book.keyOpens(file, dataKey);
-        } catch (BookException e) {
-          log.event(Code.BOOK_FAILED)
-              .with(Field.BOOK_REASON, e.reason())
-              .with(Field.EXCEPTION, e)
-              .emit();
-          throw internal();
-        }
-        if (!ours) {
-          log.event(Code.BOOK_UNLOCK_FAILED)
-              .with(Field.BOOK_KEY_REASON, BookKeyException.Reason.BOOK_KEY_FILE_INVALID)
-              .emit();
-          throw conflict(ErrorCode.BOOK_KEY_FILE_INVALID);
-        }
         return new char[][] {RecoveryKey.format(dataKey), RecoveryKey.hex(dataKey)};
       } finally {
         Arrays.fill(dataKey, (byte) 0);
       }
     } finally {
       attempts.unlock();
+    }
+  }
+
+  // ---- encrypt, rotate, remove encryption, change password (D18.6) -----------------------------
+
+  /**
+   * Encrypt this book, step 1: makes a new data key and wraps it with {@code password}, holds both
+   * until {@link #finishEncrypt}, and returns the recovery key in its grouped form, which the
+   * caller zeroes. A change already pending is replaced.
+   *
+   * @throws ApiException 409 {@code BOOK_ENCRYPTED} or {@code NO_BOOK}, 423 {@code BOOK_LOCKED}
+   */
+  char[] beginEncrypt(byte[] password) {
+    attempts.lock();
+    try {
+      requireOpen();
+      if (encrypted) {
+        throw conflict(ErrorCode.BOOK_ENCRYPTED);
+      }
+      dropRekeyPending();
+      byte[] newKey = BookUnlock.newDataKey();
+      try {
+        return pendRekey(false, null, newKey, KeyFile.create(newKey, password));
+      } catch (RuntimeException e) {
+        Arrays.fill(newKey, (byte) 0);
+        throw e;
+      }
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
+   * Encrypt this book, step 2: once the recovery key's last group is typed back, copies the book
+   * into an encrypted file, verifies it and swaps it in (state {@code REKEYING} meanwhile), then
+   * opens it.
+   *
+   * @throws ApiException 400 {@code RECOVERY_NOT_CONFIRMED} (the change stays pending), 409 {@code
+   *     SETUP_NOT_STARTED}, {@code BOOK_ENCRYPTED}, {@code NO_BOOK} or {@code BOOK_BUSY} (an import
+   *     is running), 423 {@code BOOK_LOCKED}, 500 {@code BOOK_REKEY_FAILED} (the old book is open,
+   *     unchanged) or {@code INTERNAL_ERROR}
+   */
+  BookStatus finishEncrypt(char[] lastGroup) {
+    return finishRekey(false, lastGroup);
+  }
+
+  /**
+   * Replace the recovery key, step 1: the password typed again unwraps the current data key; a new
+   * data key is made and wrapped with the same password, and held with the current one until {@link
+   * #finishRotate}. Returns the new recovery key, which the caller zeroes. Throttled like an
+   * unlock.
+   *
+   * @throws ApiException 401 {@code UNLOCK_FAILED}, 409 {@code BOOK_NOT_ENCRYPTED}, {@code
+   *     NO_BOOK}, {@code BOOK_KEY_FILE_MISSING} or {@code BOOK_KEY_FILE_INVALID}, 423 {@code
+   *     BOOK_LOCKED}, 429 {@code UNLOCK_THROTTLED}
+   */
+  char[] beginRotate(byte[] password, String client, boolean exempt) {
+    attempts.lock();
+    try {
+      requireOpen();
+      if (!encrypted) {
+        throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
+      }
+      dropRekeyPending();
+      throttle(client, exempt);
+      byte[] oldKey = unwrapChecked(password, client, exempt).dataKey();
+      byte[] newKey = null;
+      try {
+        newKey = BookUnlock.newDataKey();
+        // A new key file: its wraps are bound to the new key. Only the password's wrap is made
+        // again; a machine key, which the server does not hold, is made again after (D18.5).
+        return pendRekey(true, oldKey, newKey, KeyFile.create(newKey, password));
+      } catch (RuntimeException e) {
+        Arrays.fill(oldKey, (byte) 0);
+        if (newKey != null) {
+          Arrays.fill(newKey, (byte) 0);
+        }
+        throw e;
+      }
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
+   * Replace the recovery key, step 2: once the new key's last group is typed back, re-encrypts the
+   * book under it, as {@link #finishEncrypt} does.
+   *
+   * @throws ApiException as {@link #finishEncrypt}, with {@code BOOK_NOT_ENCRYPTED} for {@code
+   *     BOOK_ENCRYPTED}
+   */
+  BookStatus finishRotate(char[] lastGroup) {
+    return finishRekey(true, lastGroup);
+  }
+
+  /**
+   * Removes the book's encryption: the password typed again unwraps the data key, the book is
+   * copied into a plain file, verified and swapped in, and the key file is deleted last. Throttled
+   * like an unlock.
+   *
+   * @throws ApiException 401 {@code UNLOCK_FAILED}, 409 {@code BOOK_NOT_ENCRYPTED}, {@code
+   *     NO_BOOK}, {@code BOOK_KEY_FILE_MISSING}, {@code BOOK_KEY_FILE_INVALID} or {@code
+   *     BOOK_BUSY}, 423 {@code BOOK_LOCKED}, 429 {@code UNLOCK_THROTTLED}, 500 {@code
+   *     BOOK_REKEY_FAILED} or {@code INTERNAL_ERROR}
+   */
+  BookStatus removeEncryption(byte[] password, String client, boolean exempt) {
+    attempts.lock();
+    try {
+      requireOpen();
+      if (!encrypted) {
+        throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
+      }
+      dropRekeyPending();
+      throttle(client, exempt);
+      byte[] oldKey = unwrapChecked(password, client, exempt).dataKey();
+      try {
+        return rekey(oldKey, null, null, Code.BOOK_DECRYPTED);
+      } finally {
+        Arrays.fill(oldKey, (byte) 0);
+      }
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
+   * Changes the book password: the current password, or when it is null the typed recovery key,
+   * gives the data key; the new password wraps it with a new salt; and the key file is replaced
+   * through {@code <book>.keys.tmp}. The book is not touched. With the recovery key the key file is
+   * made afresh, with the password's wrap only. Throttled like an unlock.
+   *
+   * @throws ApiException 400 {@code RECOVERY_KEY_INVALID}, 401 {@code UNLOCK_FAILED}, 409 {@code
+   *     BOOK_NOT_ENCRYPTED}, {@code NO_BOOK}, {@code BOOK_KEY_FILE_MISSING} or {@code
+   *     BOOK_KEY_FILE_INVALID} (with the password: use the recovery key), 423 {@code BOOK_LOCKED},
+   *     429 {@code UNLOCK_THROTTLED}, 500 {@code INTERNAL_ERROR}
+   */
+  BookStatus changePassword(
+      byte[] currentPassword,
+      char[] recoveryKey,
+      byte[] newPassword,
+      String client,
+      boolean exempt) {
+    attempts.lock();
+    try {
+      requireOpen();
+      if (!encrypted) {
+        throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
+      }
+      if (file == null
+          || !Files.notExists(Rekey.newKeyFilePathFor(file), LinkOption.NOFOLLOW_LINKS)) {
+        // Startup recovery could otherwise replace the password wraps written here.
+        throw internal();
+      }
+      // A rotation's pending wraps were made with the password that is being replaced.
+      dropRekeyPending();
+      throttle(client, exempt);
+      KeyFile keys;
+      byte[] dataKey;
+      if (currentPassword != null) {
+        Unwrapped found = unwrapChecked(currentPassword, client, exempt);
+        dataKey = found.dataKey();
+        keys = found.keys();
+      } else {
+        dataKey = recoveryKeyOpening(recoveryKey, client, exempt);
+        // The key file may be missing or another book's: made afresh, the password's wrap only.
+        keys = null;
+      }
+      try {
+        KeyFile changed =
+            keys == null
+                ? KeyFile.create(dataKey, newPassword)
+                : keys.withPasswordWrap(KeyFile.PASSWORD, newPassword, dataKey);
+        try {
+          changed.write(file, log);
+        } catch (BookKeyException e) {
+          // Logged by KeyFile. A failed fsync after the rename leaves the new key file in place.
+          if (e.reason() != BookKeyException.Reason.BOOK_KEY_FILE_SYNC_FAILED) {
+            throw internal();
+          }
+        }
+      } finally {
+        Arrays.fill(dataKey, (byte) 0);
+      }
+      log.event(Code.BOOK_PASSWORD_CHANGED).emit();
+      return status();
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  // ---- re-key, inside --------------------------------------------------------------------------
+
+  /** Holds a new data key and its wraps until its recovery key is confirmed; returns the key. */
+  private char[] pendRekey(boolean rotate, byte[] oldKey, byte[] newKey, KeyFile keys) {
+    char[] formatted = RecoveryKey.format(newKey);
+    char[] last = Arrays.copyOfRange(formatted, formatted.length - 4, formatted.length);
+    rekeyPending = new PendingRekey(rotate, oldKey, newKey, keys, last);
+    return formatted;
+  }
+
+  /** Step 2 of encrypting or rotating: the last group typed back, then the re-key. */
+  private BookStatus finishRekey(boolean rotate, char[] lastGroup) {
+    attempts.lock();
+    try {
+      requireOpen();
+      if (rotate != encrypted) {
+        throw conflict(rotate ? ErrorCode.BOOK_NOT_ENCRYPTED : ErrorCode.BOOK_ENCRYPTED);
+      }
+      PendingRekey p = rekeyPending;
+      if (p == null || p.rotate() != rotate) {
+        throw conflict(ErrorCode.SETUP_NOT_STARTED);
+      }
+      if (!sameGroup(lastGroup, p.lastGroup())) {
+        throw new ApiException(400, ErrorCode.RECOVERY_NOT_CONFIRMED, Map.of());
+      }
+      BookStatus done;
+      try {
+        done =
+            rekey(
+                p.oldKey(),
+                p.newKey(),
+                p.keys(),
+                rotate ? Code.BOOK_KEY_ROTATED : Code.BOOK_ENCRYPTED);
+      } catch (ApiException e) {
+        // Busy: nothing was tried, so the confirmed key can be used again in a moment.
+        if (e.code() != ErrorCode.BOOK_BUSY) {
+          dropRekeyPending();
+        }
+        throw e;
+      }
+      dropRekeyPending();
+      return done;
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
+   * The re-key itself (D18.6), under {@link #attempts}: the book enters {@code REKEYING} (new
+   * requests get 423; a running import refuses it with 409 {@code BOOK_BUSY}), its write-ahead log
+   * is checkpointed and every connection closed; {@link Rekey} copies, verifies and swaps; then the
+   * book is opened again, with the new key if the swap happened and the old one if not.
+   *
+   * @param oldKey null for a plain book; only read
+   * @param newKey null to remove encryption; only read
+   * @param done the event logged once the book is replaced
+   */
+  private BookStatus rekey(byte[] oldKey, byte[] newKey, KeyFile newKeys, Code done) {
+    if (file == null) {
+      throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
+    }
+    boolean wasEncrypted = oldKey != null;
+    Lock write = rw.writeLock();
+    try {
+      if (!write.tryLock(LOCK_WAIT_SECONDS, TimeUnit.SECONDS)) {
+        throw conflict(ErrorCode.BOOK_BUSY);
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw conflict(ErrorCode.BOOK_BUSY);
+    }
+    boolean closedBook = false;
+    boolean closeFailed = false;
+    try {
+      if (state != BookState.UNLOCKED || book == null) {
+        throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+      }
+      if (imports != null && ImportStatus.RUNNING.equals(imports.status().state())) {
+        throw conflict(ErrorCode.BOOK_BUSY);
+      }
+      try {
+        // A checkpoint that cannot finish fails here, with the book still open and unchanged.
+        book.checkpoint();
+      } catch (BookException e) {
+        // Logged by Book.
+        throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
+      }
+      state = BookState.REKEYING;
+      closedBook = true;
+      closeOpenBook();
+    } catch (BookException e) {
+      // Closing failed (logged by Book): the book is reopened below, unchanged.
+      closeFailed = true;
+    } finally {
+      write.unlock();
+      if (closedBook) {
+        notifyListeners(status());
+      }
+    }
+    if (closeFailed) {
+      reopen(oldKey, wasEncrypted);
+      throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
+    }
+
+    RekeyException failed = null;
+    try {
+      if (newKey == null) {
+        Rekey.decrypt(file, oldKey, log);
+      } else if (oldKey == null) {
+        Rekey.encrypt(file, newKey, newKeys, log);
+      } else {
+        Rekey.rotate(file, oldKey, newKey, newKeys, log);
+      }
+    } catch (RekeyException e) {
+      // Logged by Rekey with its reason.
+      failed = e;
+    }
+    boolean replaced = failed == null || failed.bookReplaced();
+    if (!replaced) {
+      reopen(oldKey, wasEncrypted);
+      throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
+    }
+    reopen(newKey, newKey != null);
+    log.event(done).emit();
+    if (failed != null && failed.reason() == RekeyException.Reason.KEY_FILE_PENDING) {
+      // The book is open with its new key; the next start finishes the key file.
+      throw internal();
+    }
+    return status();
+  }
+
+  /**
+   * Opens the book again after a re-key and serves it. If it does not open, the window shows the
+   * unlock screen, and the error is reported.
+   */
+  private void reopen(byte[] key, boolean isEncrypted) {
+    Book opened;
+    try {
+      opened = Book.open(file, key, log);
+    } catch (BookException e) {
+      // Logged by Book.
+      becomeLocked(isEncrypted);
+      throw internal();
+    }
+    try {
+      publish(opened, isEncrypted);
+    } catch (RuntimeException e) {
+      becomeLocked(isEncrypted);
+      throw e;
+    }
+  }
+
+  /**
+   * Under attempts, after the throttle's check: the data key from the key file with the password,
+   * checked to open this book (the key file could be another book's, paired with this one by a
+   * restore, with the same password). The caller zeroes the key.
+   */
+  private Unwrapped unwrapChecked(byte[] password, String client, boolean exempt) {
+    KeyFile keys;
+    byte[] dataKey;
+    try {
+      keys = KeyFile.read(file, log);
+      dataKey = keys.unwrap(KeyFile.PASSWORD, password);
+    } catch (BookKeyException e) {
+      if (e.reason() == BookKeyException.Reason.UNLOCK_FAILED) {
+        log.event(Code.BOOK_UNLOCK_FAILED).with(Field.BOOK_KEY_REASON, e.reason()).emit();
+      }
+      throw refused(e.reason(), client, exempt);
+    }
+    try {
+      throttle.succeeded(client);
+      if (!opensThisBook(dataKey)) {
+        log.event(Code.BOOK_UNLOCK_FAILED)
+            .with(Field.BOOK_KEY_REASON, BookKeyException.Reason.BOOK_KEY_FILE_INVALID)
+            .emit();
+        throw conflict(ErrorCode.BOOK_KEY_FILE_INVALID);
+      }
+      return new Unwrapped(keys, dataKey);
+    } catch (RuntimeException e) {
+      Arrays.fill(dataKey, (byte) 0);
+      throw e;
+    }
+  }
+
+  /**
+   * Under attempts, after the throttle's check: the data key a typed recovery key gives, checked to
+   * open this book. A malformed one does not count as a failure; a wrong one does. The caller
+   * zeroes the key.
+   */
+  private byte[] recoveryKeyOpening(char[] recoveryKey, String client, boolean exempt) {
+    byte[] dataKey;
+    try {
+      dataKey = RecoveryKey.parse(CharBuffer.wrap(recoveryKey));
+    } catch (BookKeyException e) {
+      log.event(Code.BOOK_UNLOCK_FAILED).with(Field.BOOK_KEY_REASON, e.reason()).emit();
+      throw refused(e.reason(), client, exempt);
+    }
+    try {
+      if (!opensThisBook(dataKey)) {
+        log.event(Code.BOOK_UNLOCK_FAILED)
+            .with(Field.BOOK_KEY_REASON, BookKeyException.Reason.UNLOCK_FAILED)
+            .emit();
+        throw refused(BookKeyException.Reason.UNLOCK_FAILED, client, exempt);
+      }
+      throttle.succeeded(client);
+      return dataKey;
+    } catch (RuntimeException e) {
+      Arrays.fill(dataKey, (byte) 0);
+      throw e;
+    }
+  }
+
+  private boolean opensThisBook(byte[] dataKey) {
+    try {
+      return Book.keyOpens(file, dataKey);
+    } catch (BookException e) {
+      log.event(Code.BOOK_FAILED)
+          .with(Field.BOOK_REASON, e.reason())
+          .with(Field.EXCEPTION, e)
+          .emit();
+      throw internal();
+    }
+  }
+
+  /** An open book: 409 {@code NO_BOOK} without one, 423 while locked or re-keying. */
+  private void requireOpen() {
+    switch (state) {
+      case NO_BOOK -> throw conflict(ErrorCode.NO_BOOK);
+      case LOCKED, REKEYING -> throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+      case UNLOCKED -> {}
+    }
+  }
+
+  // Under attempts.
+  private void dropRekeyPending() {
+    if (rekeyPending != null) {
+      rekeyPending.zero();
+      rekeyPending = null;
     }
   }
 
@@ -490,6 +917,7 @@ public final class BookHolder implements AutoCloseable {
     attempts.lock();
     try {
       dropPending();
+      dropRekeyPending();
     } finally {
       attempts.unlock();
     }
@@ -634,13 +1062,21 @@ public final class BookHolder implements AutoCloseable {
 
   /** After a setup made an encrypted book that did not open: show the unlock screen for it. */
   private void becomeLocked() {
+    becomeLocked(true);
+  }
+
+  /**
+   * After a book that did not open: show the unlock screen. A plain book that did not reopen after
+   * a failed re-key is opened by the next start.
+   */
+  private void becomeLocked(boolean isEncrypted) {
     rw.writeLock().lock();
     try {
       if (closed) {
         return;
       }
       state = BookState.LOCKED;
-      encrypted = true;
+      encrypted = isEncrypted;
     } finally {
       rw.writeLock().unlock();
     }

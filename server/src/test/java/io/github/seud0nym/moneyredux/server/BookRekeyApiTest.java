@@ -1,0 +1,601 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.BookUnlock;
+import io.github.seud0nym.moneyredux.server.book.Cipher;
+import io.github.seud0nym.moneyredux.server.book.KeyFile;
+import io.github.seud0nym.moneyredux.server.book.PasswordKey;
+import io.github.seud0nym.moneyredux.server.book.RecoveryKey;
+import io.github.seud0nym.moneyredux.server.book.Rekey;
+import io.javalin.Javalin;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Encrypting, removing the encryption of, re-keying and changing the password of the book over HTTP
+ * (issue #274; docs/schema-design.md D18.6, D18.8). Written from the acceptance criteria before the
+ * feature. Synthetic data, canary strings: no password, recovery key or key may reach a log. Not
+ * covered: an import running gives 409 BOOK_BUSY, because holding an import RUNNING needs the fake
+ * extractor and staging fixtures private to {@code ImportApiTest}.
+ */
+class BookRekeyApiTest {
+
+  private static final String PASSWORD = "CANARY_PASSWORD_8c3d";
+  private static final String NEW_PASSWORD = "CANARY_NEW_PASSWORD_41ba";
+  private static final String WRONG_PASSWORD = "CANARY_WRONG_PASSWORD_e07f";
+  private static final String CANARY_PAYEE = "CANARY_PAYEE_REKEY_b19e";
+  private static final String CANARY_DIR = "CANARY_REKEY_API_DIR_6a2c";
+  private static final long FROZEN_NANOS = 1_000_000_000_000L;
+  private static final byte[] SQLITE_HEADER = "SQLite format 3\0".getBytes(UTF_8);
+
+  @TempDir Path tmp;
+
+  private final ByteArrayOutputStream logBuffer = new ByteArrayOutputStream();
+  private final Log log = Log.consoleOnly(new PrintStream(logBuffer, true, UTF_8));
+  private final HttpClient http = HttpClient.newHttpClient();
+  private final List<String> secrets = new ArrayList<>();
+  private Path bookFile;
+  private BookHolder holder;
+  private Javalin app;
+  private WindowTracker tracker;
+
+  private record Resp(int status, String body, HttpHeaders headers) {
+    JsonNode json() throws Exception {
+      return new ObjectMapper().readTree(body);
+    }
+  }
+
+  @AfterEach
+  void stop() {
+    stopServer();
+  }
+
+  private void stopServer() {
+    if (app != null) {
+      app.stop();
+      app = null;
+    }
+    if (tracker != null) {
+      tracker.close();
+      tracker = null;
+    }
+    if (holder != null) {
+      holder.close();
+      holder = null;
+    }
+  }
+
+  private void start(Path file) {
+    bookFile = file;
+    restart();
+  }
+
+  private void restart() {
+    stopServer();
+    Config c =
+        new Config(
+            Mode.SERVER,
+            "127.0.0.1",
+            0,
+            tmp,
+            true,
+            tmp.resolve("logs"),
+            bookFile,
+            Duration.ofSeconds(15));
+    holder = BookStarter.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> FROZEN_NANOS));
+    tracker = WindowTracker.counting();
+    app = ServerApp.create(c, log, tracker, null, holder, Clock.systemDefaultZone(), cfg -> {});
+    app.start(c.host(), 0);
+  }
+
+  private String logged() {
+    return logBuffer.toString(UTF_8);
+  }
+
+  // ---- fixtures ----
+
+  /** A plain book with one canary payee. */
+  private Path plainBook(String name) throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve(name);
+    Files.createDirectories(file.getParent());
+    try (Book b = Book.create(file, log);
+        Connection c = b.connection();
+        PreparedStatement ps = c.prepareStatement("insert into payee (uid, name) values (?, ?)")) {
+      ps.setString(1, io.github.seud0nym.moneyredux.server.book.Uid.next());
+      ps.setString(2, CANARY_PAYEE);
+      ps.executeUpdate();
+    }
+    return file;
+  }
+
+  /** An encrypted book with one canary payee and its key file (PASSWORD); returns the data key. */
+  private byte[] encryptedBook(Path file) throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    Files.createDirectories(file.getParent());
+    byte[] key = BookUnlock.newDataKey();
+    try (Book b = Book.create(file, key, log);
+        Connection c = b.connection();
+        PreparedStatement ps = c.prepareStatement("insert into payee (uid, name) values (?, ?)")) {
+      ps.setString(1, io.github.seud0nym.moneyredux.server.book.Uid.next());
+      ps.setString(2, CANARY_PAYEE);
+      ps.executeUpdate();
+    }
+    KeyFile.create(key, PasswordKey.utf8Nfc(PASSWORD)).write(file, log);
+    return key;
+  }
+
+  private static boolean startsLikePlainSqlite(Path file) throws Exception {
+    try (var in = Files.newInputStream(file)) {
+      return Arrays.equals(in.readNBytes(SQLITE_HEADER.length), SQLITE_HEADER);
+    }
+  }
+
+  // ---- http ----
+
+  private Resp post(String path, String body) throws Exception {
+    HttpRequest.Builder b =
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + path));
+    b.header("Content-Type", "application/json");
+    b.POST(
+        body == null
+            ? HttpRequest.BodyPublishers.noBody()
+            : HttpRequest.BodyPublishers.ofString(body));
+    HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+    return new Resp(r.statusCode(), r.body(), r.headers());
+  }
+
+  private Resp get(String path) throws Exception {
+    HttpRequest r =
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + path)).GET().build();
+    HttpResponse<String> resp = http.send(r, HttpResponse.BodyHandlers.ofString());
+    return new Resp(resp.statusCode(), resp.body(), resp.headers());
+  }
+
+  private static String q(String s) {
+    return "\"" + s + "\"";
+  }
+
+  private Resp unlock(String password) throws Exception {
+    return post("/api/book/unlock", "{\"password\":" + q(password) + "}");
+  }
+
+  private Resp unlockWithRecoveryKey(String key) throws Exception {
+    return post("/api/book/unlock", "{\"recoveryKey\":" + q(key) + "}");
+  }
+
+  private Resp beginEncrypt() throws Exception {
+    return post("/api/book/encrypt/key", "{\"password\":" + q(PASSWORD) + "}");
+  }
+
+  private Resp finish(String path, String lastGroup) throws Exception {
+    return post(path, "{\"lastGroup\":" + q(lastGroup) + "}");
+  }
+
+  private Resp beginRotate() throws Exception {
+    return post("/api/book/rotate/key", "{\"password\":" + q(PASSWORD) + "}");
+  }
+
+  private Resp decrypt(String password, String confirm) throws Exception {
+    return post(
+        "/api/book/decrypt",
+        "{\"password\":"
+            + q(password)
+            + (confirm == null ? "" : ",\"confirmNotEncrypted\":" + confirm)
+            + "}");
+  }
+
+  private Resp changePasswordWithPassword(String current, String next) throws Exception {
+    return post(
+        "/api/book/password", "{\"password\":" + q(current) + ",\"newPassword\":" + q(next) + "}");
+  }
+
+  private Resp changePasswordWithRecoveryKey(String recovery, String next) throws Exception {
+    return post(
+        "/api/book/password",
+        "{\"recoveryKey\":" + q(recovery) + ",\"newPassword\":" + q(next) + "}");
+  }
+
+  private static String lastGroup(String recovery) {
+    return recovery.substring(recovery.length() - 4);
+  }
+
+  private static String wrongGroup(String recovery) {
+    String last = lastGroup(recovery);
+    return (last.charAt(0) == 'A' ? 'B' : 'A') + last.substring(1);
+  }
+
+  private void assertError(Resp r, int status, String code) throws Exception {
+    assertEquals(status, r.status(), r.body());
+    assertEquals(code, r.json().get("code").asText());
+    assertNoStore(r);
+  }
+
+  private void assertState(Resp r, String state, boolean encrypted) throws Exception {
+    assertEquals(200, r.status(), r.body());
+    assertEquals(state, r.json().get("state").asText());
+    assertEquals(encrypted, r.json().get("encrypted").asBoolean());
+    assertNoStore(r);
+  }
+
+  private static void assertNoStore(Resp r) {
+    assertEquals("no-store", r.headers().firstValue("Cache-Control").orElse(""));
+  }
+
+  /** A key shown by a route: remembered, and forbidden in the logs. */
+  private String shown(Resp r) throws Exception {
+    assertEquals(200, r.status(), r.body());
+    assertNoStore(r);
+    String recovery = r.json().get("recoveryKey").asText();
+    secrets.add(recovery);
+    secrets.add(recovery.replace("-", ""));
+    secrets.add(HexFormat.of().formatHex(RecoveryKey.parse(recovery)));
+    return recovery;
+  }
+
+  private void assertNothingLogged() {
+    String all = logged();
+    for (String s : List.of(PASSWORD, NEW_PASSWORD, WRONG_PASSWORD, CANARY_PAYEE, CANARY_DIR)) {
+      assertFalse(all.contains(s), "the log holds a canary of length " + s.length());
+    }
+    for (String s : secrets) {
+      assertFalse(all.contains(s), "the log holds a key of length " + s.length());
+    }
+  }
+
+  private void assertServesData() throws Exception {
+    Resp payees = get("/api/payees");
+    assertEquals(200, payees.status(), payees.body());
+    assertTrue(payees.body().contains(CANARY_PAYEE), "the book's data is served");
+    assertEquals(200, get("/api/accounts").status());
+  }
+
+  // ---- encrypt ----
+
+  @Test
+  void encryptFlowAsksForTheLastGroupThenEncryptsAndTheBookKeepsServingItsData() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    Path file = plainBook("plain.sqlite");
+    start(file);
+    assertState(get("/api/book/state"), "UNLOCKED", false);
+
+    String recovery = shown(beginEncrypt());
+    assertTrue(recovery.matches("([0-9A-HJKMNP-TV-Z]{4}-){13}[0-9A-HJKMNP-TV-Z]{4}"));
+    assertTrue(startsLikePlainSqlite(file), "nothing changes until the key is confirmed");
+
+    assertError(finish("/api/book/encrypt", wrongGroup(recovery)), 400, "RECOVERY_NOT_CONFIRMED");
+    assertTrue(startsLikePlainSqlite(file));
+
+    assertState(finish("/api/book/encrypt", lastGroup(recovery)), "UNLOCKED", true);
+    assertFalse(startsLikePlainSqlite(file), "the book file is encrypted");
+    assertTrue(Files.isRegularFile(KeyFile.pathFor(file)));
+    assertFalse(Files.exists(file.resolveSibling(file.getFileName() + ".rekey")));
+    assertFalse(Files.exists(file.resolveSibling(file.getFileName() + ".keys.new")));
+    assertServesData();
+    assertEquals(
+        -1,
+        indexOf(Files.readAllBytes(file), CANARY_PAYEE.getBytes(UTF_8)),
+        "no plain row text in the book");
+
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    // A book route, not one of the book's own: Cache-Control on every route is a later issue.
+    Resp locked = get("/api/accounts");
+    assertEquals(423, locked.status(), locked.body());
+    assertEquals("BOOK_LOCKED", locked.json().get("code").asText());
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    assertServesData();
+
+    restart();
+    assertState(get("/api/book/state"), "LOCKED", true);
+    assertState(unlockWithRecoveryKey(recovery), "UNLOCKED", true);
+    assertServesData();
+    assertNothingLogged();
+  }
+
+  @Test
+  void encryptAcceptsTheRightLastGroupAfterAWrongOneBecauseTheChangeStaysPending()
+      throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    start(plainBook("retry.sqlite"));
+    String recovery = shown(beginEncrypt());
+    assertError(finish("/api/book/encrypt", wrongGroup(recovery)), 400, "RECOVERY_NOT_CONFIRMED");
+    assertState(
+        finish("/api/book/encrypt", lastGroup(recovery).toLowerCase(Locale.ROOT)),
+        "UNLOCKED",
+        true);
+  }
+
+  @Test
+  void theHoldersListenerSeesRekeyingThenUnlockedDuringAnEncrypt() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    start(plainBook("listen.sqlite"));
+    List<BookStatus> seen = new CopyOnWriteArrayList<>();
+    holder.onChange(seen::add);
+    String recovery = shown(beginEncrypt());
+    assertState(finish("/api/book/encrypt", lastGroup(recovery)), "UNLOCKED", true);
+
+    int rekeying = seen.indexOf(new BookStatus(BookState.REKEYING, false));
+    int unlocked = seen.lastIndexOf(new BookStatus(BookState.UNLOCKED, true));
+    assertTrue(rekeying >= 0, "REKEYING is announced: " + seen);
+    assertTrue(unlocked > rekeying, "then UNLOCKED, encrypted: " + seen);
+  }
+
+  @Test
+  void finishWithoutBeginIs409SetupNotStarted() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    Path file = plainBook("nobegin.sqlite");
+    start(file);
+    assertError(finish("/api/book/encrypt", "ABCD"), 409, "SETUP_NOT_STARTED");
+    assertTrue(startsLikePlainSqlite(file));
+
+    Path enc = tmp.resolve(CANARY_DIR).resolve("nobegin-enc.sqlite");
+    encryptedBook(enc);
+    start(enc);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    assertError(finish("/api/book/rotate", "ABCD"), 409, "SETUP_NOT_STARTED");
+  }
+
+  // ---- wrong state ----
+
+  @Test
+  void encryptKeyOnAnEncryptedBookIs409BookEncrypted() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("already.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    assertError(beginEncrypt(), 409, "BOOK_ENCRYPTED");
+  }
+
+  @Test
+  void rotateKeyDecryptAndPasswordOnAPlainBookAre409BookNotEncrypted() throws Exception {
+    start(plainBook("plainstate.sqlite"));
+    assertError(beginRotate(), 409, "BOOK_NOT_ENCRYPTED");
+    assertError(decrypt(PASSWORD, "true"), 409, "BOOK_NOT_ENCRYPTED");
+    assertError(changePasswordWithPassword(PASSWORD, NEW_PASSWORD), 409, "BOOK_NOT_ENCRYPTED");
+    assertTrue(startsLikePlainSqlite(bookFile));
+  }
+
+  @Test
+  void everyRekeyRouteAnswers423BookLockedWhileTheBookIsLocked() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("locked.sqlite");
+    byte[] key = encryptedBook(file);
+    start(file);
+    assertState(get("/api/book/state"), "LOCKED", true);
+    String recovery = new String(RecoveryKey.format(key));
+    secrets.add(recovery);
+    assertError(beginEncrypt(), 423, "BOOK_LOCKED");
+    assertError(finish("/api/book/encrypt", "ABCD"), 423, "BOOK_LOCKED");
+    assertError(beginRotate(), 423, "BOOK_LOCKED");
+    assertError(finish("/api/book/rotate", "ABCD"), 423, "BOOK_LOCKED");
+    assertError(decrypt(PASSWORD, "true"), 423, "BOOK_LOCKED");
+    assertError(changePasswordWithPassword(PASSWORD, NEW_PASSWORD), 423, "BOOK_LOCKED");
+    assertError(changePasswordWithRecoveryKey(recovery, NEW_PASSWORD), 423, "BOOK_LOCKED");
+    assertState(get("/api/book/state"), "LOCKED", true);
+  }
+
+  // ---- rotate ----
+
+  @Test
+  void rotateFlowReplacesTheRecoveryKeySoTheOldOneNoLongerUnlocks() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("rotate.sqlite");
+    byte[] oldKey = encryptedBook(file);
+    String oldRecovery = new String(RecoveryKey.format(oldKey));
+    secrets.add(oldRecovery);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+
+    assertError(
+        post("/api/book/rotate/key", "{\"password\":" + q(WRONG_PASSWORD) + "}"),
+        401,
+        "UNLOCK_FAILED");
+    String newRecovery = shown(beginRotate());
+    assertTrue(!newRecovery.equals(oldRecovery));
+    assertError(finish("/api/book/rotate", wrongGroup(newRecovery)), 400, "RECOVERY_NOT_CONFIRMED");
+    assertState(finish("/api/book/rotate", lastGroup(newRecovery)), "UNLOCKED", true);
+    assertServesData();
+    assertTrue(Book.encryptedOnDisk(file));
+    assertFalse(Book.keyOpens(file, oldKey), "the old key no longer opens the book");
+
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertError(unlockWithRecoveryKey(oldRecovery), 401, "UNLOCK_FAILED");
+    assertState(unlockWithRecoveryKey(newRecovery), "UNLOCKED", true);
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    assertServesData();
+    assertNothingLogged();
+  }
+
+  // ---- decrypt ----
+
+  @Test
+  void decryptNeedsConfirmNotEncryptedToBeTrue() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("unconfirmed.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    assertError(decrypt(PASSWORD, null), 400, "INVALID_REQUEST");
+    assertError(decrypt(PASSWORD, "false"), 400, "INVALID_REQUEST");
+    assertTrue(Files.exists(KeyFile.pathFor(file)));
+    assertFalse(startsLikePlainSqlite(file));
+    assertFalse(logged().contains(PASSWORD));
+  }
+
+  @Test
+  void decryptWithAWrongPasswordIs401UnlockFailedAndTheBookStaysEncrypted() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("wrongdec.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    assertError(decrypt(WRONG_PASSWORD, "true"), 401, "UNLOCK_FAILED");
+    assertFalse(startsLikePlainSqlite(file));
+    assertTrue(Files.exists(KeyFile.pathFor(file)));
+    assertServesData();
+  }
+
+  @Test
+  void decryptRemovesTheEncryptionAndTheKeyFileAndTheBookKeepsServingItsData() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("decrypt.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+
+    assertState(decrypt(PASSWORD, "true"), "UNLOCKED", false);
+    assertTrue(startsLikePlainSqlite(file), "the book file is plain");
+    assertFalse(Files.exists(KeyFile.pathFor(file)), "the key file is gone");
+    assertFalse(Files.exists(file.resolveSibling(file.getFileName() + ".rekey")));
+    assertServesData();
+
+    restart();
+    assertState(get("/api/book/state"), "UNLOCKED", false);
+    assertServesData();
+    assertNothingLogged();
+  }
+
+  // ---- change password ----
+
+  @Test
+  void changePasswordWithTheCurrentPasswordReplacesTheKeyFileAndNeverTouchesTheBook()
+      throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pw.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    byte[] bookBefore = Files.readAllBytes(file);
+    byte[] keysBefore = Files.readAllBytes(KeyFile.pathFor(file));
+
+    assertError(changePasswordWithPassword(WRONG_PASSWORD, NEW_PASSWORD), 401, "UNLOCK_FAILED");
+    assertArrayEquals(keysBefore, Files.readAllBytes(KeyFile.pathFor(file)));
+
+    assertState(changePasswordWithPassword(PASSWORD, NEW_PASSWORD), "UNLOCKED", true);
+
+    assertArrayEquals(bookBefore, Files.readAllBytes(file), "the book is not touched");
+    assertFalse(Arrays.equals(keysBefore, Files.readAllBytes(KeyFile.pathFor(file))));
+    assertFalse(Files.exists(KeyFile.tempPathFor(file)), "no .keys.tmp is left");
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertError(unlock(PASSWORD), 401, "UNLOCK_FAILED");
+    assertState(unlock(NEW_PASSWORD), "UNLOCKED", true);
+    assertServesData();
+    assertNothingLogged();
+  }
+
+  @Test
+  void changePasswordRefusesToOverwriteKeyWrapsWhilePromotionIsPending() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pending.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    Path keys = KeyFile.pathFor(file);
+    byte[] before = Files.readAllBytes(keys);
+    Path pending = Rekey.newKeyFilePathFor(file);
+    Files.copy(keys, pending);
+
+    assertError(changePasswordWithPassword(PASSWORD, NEW_PASSWORD), 500, "INTERNAL_ERROR");
+
+    assertArrayEquals(before, Files.readAllBytes(keys));
+    assertArrayEquals(before, Files.readAllBytes(pending));
+    assertServesData();
+  }
+
+  @Test
+  void changePasswordWithTheRecoveryKeyWorksAndTheOldPasswordStopsWorking() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pwrecovery.sqlite");
+    byte[] key = encryptedBook(file);
+    String recovery = new String(RecoveryKey.format(key));
+    secrets.add(recovery);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    byte[] bookBefore = Files.readAllBytes(file);
+
+    assertState(changePasswordWithRecoveryKey(recovery, NEW_PASSWORD), "UNLOCKED", true);
+
+    assertArrayEquals(bookBefore, Files.readAllBytes(file), "the book is not touched");
+    assertFalse(Files.exists(KeyFile.tempPathFor(file)));
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertError(unlock(PASSWORD), 401, "UNLOCK_FAILED");
+    assertState(unlock(NEW_PASSWORD), "UNLOCKED", true);
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertState(unlockWithRecoveryKey(recovery), "UNLOCKED", true);
+    assertNothingLogged();
+  }
+
+  @Test
+  void changePasswordWithAMalformedRecoveryKeyIs400RecoveryKeyInvalid() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pwbad.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    assertError(
+        changePasswordWithRecoveryKey("CANARY-NOT-A-KEY", NEW_PASSWORD),
+        400,
+        "RECOVERY_KEY_INVALID");
+    assertFalse(logged().contains("CANARY-NOT-A-KEY"));
+  }
+
+  // ---- every response, every log ----
+
+  @Test
+  void everyRekeyRouteSendsCacheControlNoStoreOnSuccessAndOnFailure() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("nostore.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    List<Resp> responses = new ArrayList<>();
+    responses.add(beginEncrypt()); // 409
+    responses.add(finish("/api/book/encrypt", "ABCD")); // 409
+    Resp rotateKey = beginRotate(); // 200
+    String recovery = shown(rotateKey);
+    responses.add(rotateKey);
+    responses.add(finish("/api/book/rotate", wrongGroup(recovery))); // 400
+    responses.add(finish("/api/book/rotate", lastGroup(recovery))); // 200
+    responses.add(changePasswordWithPassword(WRONG_PASSWORD, NEW_PASSWORD)); // 401
+    responses.add(changePasswordWithPassword(PASSWORD, NEW_PASSWORD)); // 200
+    responses.add(decrypt(NEW_PASSWORD, null)); // 400
+    responses.add(decrypt(NEW_PASSWORD, "true")); // 200
+    for (Resp r : responses) {
+      assertNoStore(r);
+    }
+    assertNothingLogged();
+  }
+
+  private static int indexOf(byte[] hay, byte[] needle) {
+    outer:
+    for (int i = 0; i + needle.length <= hay.length; i++) {
+      for (int j = 0; j < needle.length; j++) {
+        if (hay[i + j] != needle[j]) {
+          continue outer;
+        }
+      }
+      return i;
+    }
+    return -1;
+  }
+}

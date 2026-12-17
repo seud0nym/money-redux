@@ -5,6 +5,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
+import io.github.seud0nym.moneyredux.server.book.Rekey;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.log.Code;
@@ -51,6 +52,8 @@ public final class BookStarter {
   /** {@link #start(Config, Log, Locale)} with the given unlock throttle: for tests with a clock. */
   static BookHolder start(Config config, Log log, Locale locale, UnlockThrottle throttle) {
     Path file = config.bookFile();
+    // What a re-key interrupted by a crash left: removed, or finished, so the book opens (D18.6).
+    Rekey.recover(file, log);
     // A key file's temporary copy, left by a write that did not finish (D18.2).
     KeyFile.deleteLeftover(file, log);
     // Before anything is opened or made: the import service empties that folder.

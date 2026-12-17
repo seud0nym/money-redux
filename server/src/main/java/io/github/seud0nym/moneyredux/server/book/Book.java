@@ -11,11 +11,18 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -23,6 +30,7 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -514,28 +522,134 @@ public final class Book implements AutoCloseable {
    */
   private void createCopyTarget(Path target) {
     try {
-      createPrivately(target);
+      createCopyFile(target);
     } catch (FileAlreadyExistsException e) {
       throw fail(log, new BookException(BookException.Reason.ALREADY_EXISTS, e));
     } catch (IOException | RuntimeException e) {
       throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
     }
+  }
+
+  /**
+   * Makes a new, empty file for a copy of the whole book: owner-only where the file system has
+   * POSIX permissions, or the copy is refused and the file removed; elsewhere (Windows) the
+   * folder's inherited permissions apply, as for a new book. For {@link #copyTo}.
+   *
+   * @throws FileAlreadyExistsException if something is at the path; it is left untouched
+   * @throws IOException if the file cannot be made, or made owner-only
+   */
+  private static void createCopyFile(Path target) throws IOException {
+    createPrivately(target);
     if (!target.getFileSystem().supportedFileAttributeViews().contains("posix")) {
       return;
     }
-    Set<PosixFilePermission> ownerOnly =
-        EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
-    try {
-      // createPrivately falls back to the umask where it cannot restrict; a copy may not.
-      if (!Files.getPosixFilePermissions(target, LinkOption.NOFOLLOW_LINKS).equals(ownerOnly)) {
-        Files.setPosixFilePermissions(target, ownerOnly);
+    restrictCopyFile(target);
+  }
+
+  /** Creates an empty staging file and verifies owner-only access before SQLite can write it. */
+  static void createRekeyFile(Path target) throws IOException {
+    var fs = target.getFileSystem();
+    if (fs.supportedFileAttributeViews().contains("posix")) {
+      Files.createFile(target, PosixFilePermissions.asFileAttribute(COPY_PERMISSIONS));
+      restrictCopyFile(target);
+      return;
+    }
+    if (!fs.supportedFileAttributeViews().contains("acl")) {
+      throw new IOException();
+    }
+    var owner =
+        fs.getUserPrincipalLookupService().lookupPrincipalByName(System.getProperty("user.name"));
+    List<AclEntry> acl =
+        List.of(
+            AclEntry.newBuilder()
+                .setType(AclEntryType.ALLOW)
+                .setPrincipal(owner)
+                .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+                .build());
+    // Windows can combine the initial ACL with inherited entries. Keep this empty file
+    // exclusive until its ACL has been set and verified.
+    boolean created = false;
+    try (var channel =
+        Files.newByteChannel(
+            target,
+            Set.of(
+                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE,
+                windowsShareOption("NOSHARE_READ"),
+                windowsShareOption("NOSHARE_WRITE"),
+                windowsShareOption("NOSHARE_DELETE")),
+            new FileAttribute<List<AclEntry>>() {
+              @Override
+              public String name() {
+                return "acl:acl";
+              }
+
+              @Override
+              public List<AclEntry> value() {
+                return acl;
+              }
+            })) {
+      created = true;
+      if (channel.size() != 0) {
+        throw new IOException();
       }
-      if (!Files.getPosixFilePermissions(target, LinkOption.NOFOLLOW_LINKS).equals(ownerOnly)) {
+      AclFileAttributeView view =
+          Files.getFileAttributeView(target, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+      if (view == null) {
+        throw new IOException();
+      }
+      if (!owner.equals(view.getOwner())) {
+        view.setOwner(owner);
+      }
+      if (!acl.equals(view.getAcl())) {
+        view.setAcl(acl);
+      }
+      if (!owner.equals(view.getOwner()) || !acl.equals(view.getAcl())) {
         throw new IOException();
       }
     } catch (IOException | RuntimeException e) {
-      deleteLogged(target, log);
-      throw fail(log, new BookException(BookException.Reason.COPY_FAILED, e));
+      if (created) {
+        removeFailedCopy(target, e);
+      }
+      throw e;
+    }
+  }
+
+  // The Windows provider exposes these options outside standard NIO. Refuse staging if the
+  // runtime cannot supply them.
+  private static OpenOption windowsShareOption(String name) throws IOException {
+    try {
+      return (OpenOption)
+          Class.forName("com.sun.nio.file.ExtendedOpenOption").getField(name).get(null);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      throw new IOException(e);
+    }
+  }
+
+  private static final Set<PosixFilePermission> COPY_PERMISSIONS =
+      Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
+
+  private static void restrictCopyFile(Path target) throws IOException {
+    try {
+      if (!Files.getPosixFilePermissions(target, LinkOption.NOFOLLOW_LINKS)
+          .equals(COPY_PERMISSIONS)) {
+        Files.setPosixFilePermissions(target, COPY_PERMISSIONS);
+      }
+      if (!Files.getPosixFilePermissions(target, LinkOption.NOFOLLOW_LINKS)
+          .equals(COPY_PERMISSIONS)) {
+        throw new IOException();
+      }
+    } catch (IOException | RuntimeException e) {
+      removeFailedCopy(target, e);
+      throw e;
+    }
+  }
+
+  private static void removeFailedCopy(Path target, Exception failure) {
+    try {
+      Files.deleteIfExists(target);
+    } catch (IOException | RuntimeException suppressed) {
+      failure.addSuppressed(suppressed);
     }
   }
 

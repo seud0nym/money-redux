@@ -199,6 +199,12 @@ public final class ServerApp {
             cfg.routes.post(BookHandler.SETUP_ENCRYPTED_PATH, BookHandler::setupEncrypted);
             cfg.routes.post(BookHandler.SETUP_PLAIN_PATH, BookHandler::setupPlain);
             cfg.routes.post(BookHandler.RECOVERY_KEY_PATH, BookHandler::recoveryKey);
+            cfg.routes.post(BookHandler.ENCRYPT_KEY_PATH, BookHandler::encryptKey);
+            cfg.routes.post(BookHandler.ENCRYPT_PATH, BookHandler::encrypt);
+            cfg.routes.post(BookHandler.ROTATE_KEY_PATH, BookHandler::rotateKey);
+            cfg.routes.post(BookHandler.ROTATE_PATH, BookHandler::rotate);
+            cfg.routes.post(BookHandler.DECRYPT_PATH, BookHandler::decrypt);
+            cfg.routes.post(BookHandler.PASSWORD_PATH, BookHandler::changePassword);
             // Every route below reads the book: served only while it is unlocked.
             if (books.importsEnabled()) {
               cfg.routes.get(ImportHandler.PATH, open(books, ImportHandler::info));

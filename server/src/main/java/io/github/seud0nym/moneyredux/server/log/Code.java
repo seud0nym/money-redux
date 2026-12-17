@@ -68,6 +68,27 @@ public enum Code implements LogCode {
    */
   BOOK_KEY_FILE_FAILED(
       "book.key_file_failed", Level.ERROR, EnumSet.of(BOOK_KEY_REASON), EnumSet.of(EXCEPTION)),
+  /** A plain book was encrypted: copied, verified and swapped in (D18.6). */
+  BOOK_ENCRYPTED("book.encrypted", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** An encrypted book's encryption was removed, and its key file deleted (D18.6). */
+  BOOK_DECRYPTED("book.decrypted", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** The book was re-encrypted under a new data key: a new recovery key (D18.6). */
+  BOOK_KEY_ROTATED("book.key_rotated", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** The book password's wrap was replaced in the key file; the book was not touched (D18.6). */
+  BOOK_PASSWORD_CHANGED("book.password_changed", Level.INFO, EnumSet.noneOf(Field.class)),
+  /**
+   * Encrypting, removing encryption or rotating failed, at the step the reason names (D18.6). Up to
+   * the book's rename the old book is in use, unchanged.
+   */
+  BOOK_REKEY_FAILED(
+      "book.rekey_failed", Level.ERROR, EnumSet.of(REKEY_REASON), EnumSet.of(EXCEPTION)),
+  /** At start, what a re-key interrupted by a crash left was cleaned up or finished (D18.6). */
+  BOOK_REKEY_RECOVERED("book.rekey_recovered", Level.WARN, EnumSet.of(REKEY_RECOVERY)),
+  /**
+   * At start, a key file that no longer belongs to the book was renamed to {@code
+   * <book>.keys.unused}, never deleted (D18.6).
+   */
+  BOOK_KEY_FILE_UNUSED("book.key_file_unused", Level.WARN, EnumSet.noneOf(Field.class)),
   /** A key file's temporary copy, left by a write that did not finish, was deleted at start. */
   BOOK_KEY_FILE_LEFTOVER_DELETED(
       "book.key_file_leftover_deleted", Level.WARN, EnumSet.noneOf(Field.class)),
