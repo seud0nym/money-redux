@@ -416,14 +416,17 @@ public final class Rekey {
     }
   }
 
+  /**
+   * Undoes an attempt that stopped before the book's rename: {@code .keys.new} goes first, and the
+   * copy, which tells a start that the book was not replaced, only once that deletion is durable.
+   * The folder is synced as {@link KeyFile#syncFolder} does it: on POSIX, where a failure keeps the
+   * copy; elsewhere (Windows) a folder cannot be opened, and the step is skipped, as for every
+   * other rename here.
+   */
   private static void rollback(Path copy, Path keysNew) throws IOException {
     Files.deleteIfExists(keysNew);
     // Even if the name is already absent, a previous rollback may not have synced its deletion.
-    // Keep the marker if the provider cannot force directory changes.
-    try (FileChannel dir =
-        FileChannel.open(keysNew.toAbsolutePath().getParent(), StandardOpenOption.READ)) {
-      dir.force(true);
-    }
+    KeyFile.syncFolder(keysNew);
     removeCopySidecars(copy);
     Files.deleteIfExists(copy);
   }

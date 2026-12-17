@@ -669,21 +669,15 @@ class RekeyTest {
     RekeyCrash.runAndCrashAfter(
         file, oldKey, newKey, newKey == null ? null : keysFor(newKey, NEW_PASSWORD), log, step);
 
-    boolean canSyncFolder = RekeyCrash.canSyncDirectory(file.getParent());
     Recovery recovery = Rekey.recover(file, log);
 
     boolean beforeSwap =
         step == Step.COPIED || step == Step.VERIFIED || step == Step.NEW_KEY_FILE_WRITTEN;
     if (beforeSwap) {
       assertArrayEquals(oldBook, bytes(file), "the old book is in use, unchanged");
-      if (canSyncFolder) {
-        assertEquals(Recovery.COPY_DELETED, recovery);
-        assertNoRekeyResidue(file);
-      } else {
-        assertEquals(Recovery.NOTHING, recovery);
-        assertTrue(Files.exists(Rekey.copyPathFor(file)), "keep the marker without a folder sync");
-        assertFalse(Files.exists(Rekey.newKeyFilePathFor(file)));
-      }
+      // On every platform: a start that cannot clear the copy would block every later re-key.
+      assertEquals(Recovery.COPY_DELETED, recovery);
+      assertNoRekeyResidue(file);
       if (op == Op.ENCRYPT) {
         assertFalse(Files.exists(KeyFile.pathFor(file)));
         assertEquals(rows, countsPlain(file));
