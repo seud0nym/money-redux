@@ -111,6 +111,12 @@ fix them yourself.
   - If CodeRabbit pushes a fix commit, pull it and verify which accepted findings it fixes. Reply to each
     confirmed thread and resolve it where the session can. Run the build and tests and report the result.
     If its commit breaks the build, say so; CodeRabbit delivers its fixes even when its own verification fails.
+  - If CodeRabbit replies that CI follow-ups are enabled for the PR ("To use Fix comments, pause CI follow-ups and
+    wait for the current task to stop first"), it has not refused: only one CodeRabbit task runs at a time. Post
+    `@coderabbitai pause` as a PR comment, then wait until no CodeRabbit task is running (its check on the head is
+    not in progress; check every minute or two, for up to 15 minutes), and post `@coderabbitai fix comments` once
+    more and wait as above. Once its fix commit is in, or that wait ends, post `@coderabbitai resume` so it reviews
+    later pushes again. If the same reply comes back, treat it as a reply that it applied no fixes (next point).
   - If CodeRabbit replies that it applied no fixes, use the fallback below if the reply establishes that Fix
     comments cannot run for one of the listed reasons. Otherwise leave the affected threads open, report the
     reply, and ask the user how to proceed. Do not retry automatically.

@@ -54,9 +54,10 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
         pushing (check every minute or two, up to 15 minutes) until the PR's head SHA changes or CodeRabbit replies
         that it applied no fixes. If CodeRabbit pushes a fix commit, `git pull` and check it against each accepted
         finding. Only after confirming a thread's fix in the pulled commit, reply with the fix and resolve the
-        thread where the session can. If CodeRabbit reports no fixes or the wait expires, follow the fallback
-        and reporting rules in `CLAUDE.md`. For a permitted manual fix, reply and resolve only once the fix
-        is confirmed on the PR.
+        thread where the session can. If CodeRabbit replies that CI follow-ups are enabled, pause them and
+        trigger the fixes again as `CLAUDE.md` describes. If CodeRabbit reports no fixes or the wait expires, follow
+        the fallback and reporting rules in `CLAUDE.md`. For a permitted manual fix, reply and resolve only once the
+        fix is confirmed on the PR.
         CodeRabbit findings outside review threads (nitpicks and outside-diff comments in the review body) go in the
         report (step 10), not into code. Fix them yourself only in the cases `CLAUDE.md` names.
       - **Everyone else's comments** (Codex, people): make the fixes yourself after the CodeRabbit wait and after
