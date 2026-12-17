@@ -57,7 +57,7 @@ class BookStarterRekeyTest {
   }
 
   @Test
-  void aLeftoverCopyBesideAPlainBookIsDeletedAtStartAndTheBookOpensUnlocked() throws Exception {
+  void aPlainBookOpensUnlockedAndStartupRemovesTheCopyOnlyWhenRollbackIsDurable() throws Exception {
     Path file = Files.createDirectory(tmp.resolve(CANARY_DIR)).resolve("book.sqlite");
     Book.create(file, log).close();
     Path copy = Rekey.copyPathFor(file);
@@ -69,8 +69,9 @@ class BookStarterRekeyTest {
       assertEquals(new BookStatus(BookState.UNLOCKED, false), holder.status());
     }
 
-    assertFalse(Files.exists(copy), "the copy is deleted");
-    assertFalse(Files.exists(copyWal), "its -wal is deleted");
+    boolean canSyncFolder = RekeyCrash.canSyncDirectory(file.getParent());
+    assertEquals(!canSyncFolder, Files.exists(copy), "retain the marker if rollback cannot sync");
+    assertEquals(!canSyncFolder, Files.exists(copyWal), "remove sidecars with the marker");
     assertFalse(logBuffer.toString(UTF_8).contains(CANARY_DIR));
     assertFalse(logBuffer.toString(UTF_8).contains("CANARY_HALF_WRITTEN_COPY"));
   }

@@ -17,6 +17,7 @@ import {
   Secret,
   setRekeyDone,
   useBookState,
+  useKnownBookState,
   useLock,
 } from './useBook'
 
@@ -350,15 +351,23 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
     expect(await screen.findByText('The book is now encrypted.')).toBeInTheDocument()
   })
 
-  it('shows a failed encryption from the catalogue, and the book as it was', async () => {
+  it('reports a failed encryption after Settings remounts', async () => {
     post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
-    post.mockResolvedValueOnce(refused('BOOK_REKEY_FAILED'))
-    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', false))
+    let answer: (value: unknown) => void = () => {}
+    post.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    function GatedSettings() {
+      return useKnownBookState()?.state === 'UNLOCKED' ? <SecuritySettings /> : null
+    }
+    const client = renderWith(<GatedSettings />, allowedClient('UNLOCKED', false))
     await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
     await userEvent.type(screen.getByLabelText('Type the password again'), PASSWORD)
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
     await userEvent.type(await screen.findByLabelText(/last group of four/), 'z9y8')
     await userEvent.click(screen.getByRole('button', { name: 'Encrypt the book' }))
+    act(() => applyBookStatus(client, { state: 'REKEYING', encrypted: false }))
+    expect(screen.queryByRole('button', { name: 'Encrypt the book' })).not.toBeInTheDocument()
+    await act(async () => answer(refused('BOOK_REKEY_FAILED')))
+    act(() => applyBookStatus(client, { state: 'UNLOCKED', encrypted: false }))
     expect(await screen.findByText(/The book is as it was/)).toBeInTheDocument()
   })
 
@@ -367,13 +376,13 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
     const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
     await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
     expect(screen.getByText(/the book itself is not changed/)).toBeInTheDocument()
-    await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('Current password'), '   ')
     await userEvent.type(screen.getByLabelText('New password'), NEW_PASSWORD)
     await userEvent.type(screen.getByLabelText('Type the new password again'), NEW_PASSWORD)
     await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith('/api/book/password', {
-        body: { password: PASSWORD, newPassword: NEW_PASSWORD },
+        body: { password: '   ', newPassword: NEW_PASSWORD },
       }),
     )
     expect(await screen.findByText('The password is changed.')).toBeInTheDocument()

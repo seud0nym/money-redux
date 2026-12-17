@@ -228,6 +228,9 @@ public final class BookHolder implements AutoCloseable {
    *     BOOK_LOCKED} while re-keying, 429 {@code UNLOCK_THROTTLED}, 500 {@code INTERNAL_ERROR}
    */
   BookStatus unlock(byte[] password, char[] recoveryKey, String client, boolean exempt) {
+    if (state == BookState.REKEYING) {
+      throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+    }
     attempts.lock();
     try {
       switch (state) {
@@ -454,6 +457,9 @@ public final class BookHolder implements AutoCloseable {
    *     BOOK_LOCKED}, 429 {@code UNLOCK_THROTTLED}
    */
   char[][] recoveryKey(byte[] password, String client, boolean exempt) {
+    if (state == BookState.REKEYING) {
+      throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+    }
     attempts.lock();
     try {
       requireOpen();
@@ -617,6 +623,11 @@ public final class BookHolder implements AutoCloseable {
       if (!encrypted) {
         throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
       }
+      if (file == null
+          || !Files.notExists(Rekey.newKeyFilePathFor(file), LinkOption.NOFOLLOW_LINKS)) {
+        // Startup recovery could otherwise replace the password wraps written here.
+        throw internal();
+      }
       // A rotation's pending wraps were made with the password that is being replaced.
       dropRekeyPending();
       throttle(client, exempt);
@@ -712,6 +723,9 @@ public final class BookHolder implements AutoCloseable {
    * @param done the event logged once the book is replaced
    */
   private BookStatus rekey(byte[] oldKey, byte[] newKey, KeyFile newKeys, Code done) {
+    if (file == null) {
+      throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
+    }
     boolean wasEncrypted = oldKey != null;
     Lock write = rw.writeLock();
     try {

@@ -11,7 +11,7 @@ import {
 } from '@mantine/core'
 import { useState, type ReactNode, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { errorText } from '../api/errors'
+import { ApiError, errorText } from '../api/errors'
 import { RecoveryKeyView } from './RecoveryKeyView'
 import {
   Secret,
@@ -161,6 +161,11 @@ function ResidueWarning() {
   )
 }
 
+/** The persistent notice reports re-key failures, including when the form has unmounted. */
+function rekeyFormError(error: unknown) {
+  return error instanceof ApiError && error.code === 'BOOK_REKEY_FAILED' ? null : error
+}
+
 /** The change that just finished, reported after the re-keying screen gave the app back. */
 export function RekeyDoneNotice() {
   const { t } = useTranslation()
@@ -168,14 +173,16 @@ export function RekeyDoneNotice() {
   if (!done) return null
   return (
     <Alert
-      color={done === 'decrypted' ? 'yellow' : 'green'}
-      role="status"
+      color={done === 'failed' ? 'red' : done === 'decrypted' ? 'yellow' : 'green'}
+      role={done === 'failed' ? 'alert' : 'status'}
       withCloseButton
       closeButtonLabel={t('book.security.hide')}
       onClose={() => setRekeyDone(null)}
     >
       <Stack gap="xs">
-        <Text size="sm">{t(`book.security.done.${done}`)}</Text>
+        <Text size="sm">
+          {done === 'failed' ? t('errors.BOOK_REKEY_FAILED') : t(`book.security.done.${done}`)}
+        </Text>
         {done === 'encrypted' && (
           <>
             <Text size="sm">{t('book.security.residue')}</Text>
@@ -221,7 +228,7 @@ export function EncryptBook() {
           recoveryKey={recoveryKey}
           submitLabel={t('book.security.encryptFinish')}
           pending={finish.isPending}
-          error={finish.error}
+          error={rekeyFormError(finish.error)}
           onConfirm={(lastGroup) => finish.mutate(lastGroup)}
           onBack={() => {
             setRecoveryKey(null)
@@ -322,8 +329,9 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
     setTried(true)
-    if (!current.trim() || !password || password !== again) return
-    const secret = new Secret(withKey ? current.trim() : current)
+    const credential = withKey ? current.trim() : current
+    if (!credential || !password || password !== again) return
+    const secret = new Secret(credential)
     change.mutate(
       {
         ...(withKey ? { recoveryKey: secret } : { password: secret }),
@@ -422,7 +430,7 @@ function ReplaceRecoveryKey({ onDone }: { onDone: () => void }) {
         recoveryKey={recoveryKey}
         submitLabel={t('book.security.rotateFinish')}
         pending={finish.isPending}
-        error={finish.error}
+        error={rekeyFormError(finish.error)}
         onConfirm={(lastGroup) => finish.mutate(lastGroup)}
         onBack={onDone}
       >
@@ -475,7 +483,7 @@ function RemoveEncryption({ onDone }: { onDone: () => void }) {
             <Text size="sm">{t('book.security.removeAfterSwap')}</Text>
           </Stack>
         </Alert>
-        {remove.error ? (
+        {rekeyFormError(remove.error) ? (
           <Alert color="red" role="alert">
             {errorText(t, remove.error)}
           </Alert>

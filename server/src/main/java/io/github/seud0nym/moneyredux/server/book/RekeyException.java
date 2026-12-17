@@ -8,8 +8,9 @@ import io.github.seud0nym.moneyredux.common.log.FailureWrapper;
  * message, a path, or any key material. The re-key SQL holds the key, so a driver's message is
  * never kept.
  *
- * <p>Up to the book's rename the old book and key file are unchanged and the copy is gone ({@link
- * #bookReplaced()} is false). After it, the change has happened, whatever the reason says.
+ * <p>Up to the book's rename the old book and key file are unchanged ({@link #bookReplaced()} is
+ * false). The copy may remain as a marker if rollback could not finish. After it, the change has
+ * happened, whatever the reason says.
  */
 public final class RekeyException extends RuntimeException implements FailureWrapper {
 

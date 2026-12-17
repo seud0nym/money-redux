@@ -16,6 +16,7 @@ import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import io.github.seud0nym.moneyredux.server.book.RecoveryKey;
+import io.github.seud0nym.moneyredux.server.book.Rekey;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -504,6 +505,24 @@ class BookRekeyApiTest {
     assertState(unlock(NEW_PASSWORD), "UNLOCKED", true);
     assertServesData();
     assertNothingLogged();
+  }
+
+  @Test
+  void changePasswordRefusesToOverwriteKeyWrapsWhilePromotionIsPending() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pending.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    Path keys = KeyFile.pathFor(file);
+    byte[] before = Files.readAllBytes(keys);
+    Path pending = Rekey.newKeyFilePathFor(file);
+    Files.copy(keys, pending);
+
+    assertError(changePasswordWithPassword(PASSWORD, NEW_PASSWORD), 500, "INTERNAL_ERROR");
+
+    assertArrayEquals(before, Files.readAllBytes(keys));
+    assertArrayEquals(before, Files.readAllBytes(pending));
+    assertServesData();
   }
 
   @Test

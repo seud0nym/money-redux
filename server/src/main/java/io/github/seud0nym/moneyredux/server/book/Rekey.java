@@ -126,7 +126,25 @@ public final class Rekey {
     if ((newKey == null) != (newKeys == null) || (oldKey == null && newKey == null)) {
       throw new IllegalArgumentException("a re-key changes a key, with its wraps");
     }
+    if (Files.isSymbolicLink(bookFile)) {
+      throw fail(log, new RekeyException(RekeyException.Reason.COPY_FAILED));
+    }
     Path copy = copyPathFor(bookFile);
+    Path keysNew = newKeyFilePathFor(bookFile);
+
+    // Finish any earlier rollback before reusing its marker. A pending promotion without a
+    // marker belongs to the live book and must be recovered before another re-key can start.
+    try {
+      if (Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) {
+        rollback(copy, keysNew);
+      }
+      if (!Files.notExists(keysNew, LinkOption.NOFOLLOW_LINKS)) {
+        throw new IOException();
+      }
+      removeCopySidecars(copy);
+    } catch (IOException | RuntimeException e) {
+      throw fail(log, new RekeyException(RekeyException.Reason.COPY_FAILED, e));
+    }
 
     // Before anything is written: D11's account-number wraps would have to be wrapped again
     // inside the copy (D18.2), which needs D11's own code.
@@ -143,9 +161,7 @@ public final class Rekey {
 
     // Step 3: the copy, owner-only before its first byte, through a read-only connection.
     try {
-      // Only a re-key makes these names: a leftover is an earlier attempt's, never the book.
-      removeCopy(copy, log);
-      Book.createCopyFile(copy);
+      Book.createRekeyFile(copy);
       ConnectionFactory.vacuumInto(bookFile, oldKey, copy, newKey);
     } catch (IOException | SQLException | RuntimeException e) {
       if (!(e instanceof FileAlreadyExistsException)) {
@@ -169,18 +185,16 @@ public final class Rekey {
     after.accept(Step.VERIFIED);
 
     // Step 5: the swap. Up to the book's rename, any failure leaves the old book as it was.
-    Path keysNew = newKeyFilePathFor(bookFile);
+    boolean keyWriteAttempted = false;
     try {
       requireNoWal(bookFile);
       force(copy);
       if (newKeys != null) {
-        // Only a re-key writes this name, and a start finishes or removes what one left.
-        Files.deleteIfExists(keysNew);
+        keyWriteAttempted = true;
         newKeys.writeNew(keysNew);
       }
     } catch (IOException | RuntimeException e) {
-      deleteLogged(keysNew, log);
-      removeCopy(copy, log);
+      rollbackLogged(copy, keysNew, keyWriteAttempted, log);
       throw fail(log, new RekeyException(RekeyException.Reason.SWAP_FAILED, e));
     }
     if (newKeys != null) {
@@ -190,8 +204,7 @@ public final class Rekey {
       Files.move(
           copy, bookFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     } catch (IOException | RuntimeException e) {
-      deleteLogged(keysNew, log);
-      removeCopy(copy, log);
+      rollbackLogged(copy, keysNew, keyWriteAttempted, log);
       throw fail(log, new RekeyException(RekeyException.Reason.SWAP_FAILED, e));
     }
     // From here the change has happened: the new key opens the book.
@@ -227,11 +240,7 @@ public final class Rekey {
     Recovery done;
     try {
       if (Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) {
-        // The crash came before the book's rename. The new key file goes first: if this stops
-        // halfway, the copy is still there and the next start does the same again.
-        Files.deleteIfExists(keysNew);
-        removeCopySidecars(copy);
-        Files.deleteIfExists(copy);
+        rollback(copy, keysNew);
         done = Recovery.COPY_DELETED;
       } else if (Files.exists(keysNew, LinkOption.NOFOLLOW_LINKS)) {
         if (encrypted(bookFile)) {
@@ -392,6 +401,31 @@ public final class Rekey {
   /** Whether the file is encrypted, as {@link Book#encryptedOnDisk} decides it. */
   private static boolean encrypted(Path file) {
     return Book.encryptedOnDisk(file);
+  }
+
+  private static void rollbackLogged(Path copy, Path keysNew, boolean keyWriteAttempted, Log log) {
+    try {
+      if (!keyWriteAttempted && Files.notExists(keysNew, LinkOption.NOFOLLOW_LINKS)) {
+        // This run confirmed the name was absent before staging and never wrote it.
+        removeCopy(copy, log);
+      } else {
+        rollback(copy, keysNew);
+      }
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+  }
+
+  private static void rollback(Path copy, Path keysNew) throws IOException {
+    Files.deleteIfExists(keysNew);
+    // Even if the name is already absent, a previous rollback may not have synced its deletion.
+    // Keep the marker if the provider cannot force directory changes.
+    try (FileChannel dir =
+        FileChannel.open(keysNew.toAbsolutePath().getParent(), StandardOpenOption.READ)) {
+      dir.force(true);
+    }
+    removeCopySidecars(copy);
+    Files.deleteIfExists(copy);
   }
 
   /** Removes the copy and its sidecars; failures are logged, not thrown. */

@@ -279,9 +279,7 @@ export function useBeginEncrypt() {
 export function useFinishEncrypt() {
   return useStateChange(async (lastGroup: string) => {
     const { data, error } = await api.POST('/api/book/encrypt', { body: { lastGroup } })
-    if (error || !data) throw apiError(error)
-    setRekeyDone('encrypted')
-    return data
+    return reportRekey(data, error, 'encrypted')
   }, SECRET_MUTATION)
 }
 
@@ -307,9 +305,7 @@ export function useBeginRotate() {
 export function useFinishRotate() {
   return useStateChange(async (lastGroup: string) => {
     const { data, error } = await api.POST('/api/book/rotate', { body: { lastGroup } })
-    if (error || !data) throw apiError(error)
-    setRekeyDone('rotated')
-    return data
+    return reportRekey(data, error, 'rotated')
   }, SECRET_MUTATION)
 }
 
@@ -319,9 +315,7 @@ export function useRemoveEncryption() {
     const { data, error } = await api.POST('/api/book/decrypt', {
       body: { password: password.take(), confirmNotEncrypted: true },
     })
-    if (error || !data) throw apiError(error)
-    setRekeyDone('decrypted')
-    return data
+    return reportRekey(data, error, 'decrypted')
   }, SECRET_MUTATION)
 }
 
@@ -345,7 +339,21 @@ export function useChangePassword() {
 }
 
 /** A change to the book's encryption that has just finished, for the screen to report. */
-export type RekeyDone = 'encrypted' | 'decrypted' | 'rotated' | 'passwordChanged'
+export type RekeyDone = 'encrypted' | 'decrypted' | 'rotated' | 'passwordChanged' | 'failed'
+
+function reportRekey(
+  data: BookStatus | undefined,
+  error: unknown,
+  done: 'encrypted' | 'decrypted' | 'rotated',
+): BookStatus {
+  if (error || !data) {
+    const failure = apiError(error)
+    if (failure.code === 'BOOK_REKEY_FAILED') setRekeyDone('failed')
+    throw failure
+  }
+  setRekeyDone(done)
+  return data
+}
 
 let rekeyDone: RekeyDone | null = null
 const rekeyDoneListeners = new Set<() => void>()

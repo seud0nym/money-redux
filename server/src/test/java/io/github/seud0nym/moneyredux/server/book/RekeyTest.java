@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server.book;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -447,6 +448,62 @@ class RekeyTest {
   // ---- failures before the swap ----------------------------------------------------------------
 
   @Test
+  void rekeyRefusesASymlinkWithoutReplacingItOrChangingItsTarget() throws Exception {
+    assumeTrue(file.getFileSystem().supportedFileAttributeViews().contains("posix"), "needs POSIX");
+    makePlain(file);
+    Path link = file.resolveSibling("link.db");
+    Files.createSymbolicLink(link, file.getFileName());
+    Snapshot before = Snapshot.of(file);
+    byte[] newKey = BookUnlock.newDataKey();
+
+    assertEquals(
+        Reason.COPY_FAILED,
+        attempt(() -> Rekey.encrypt(link, newKey, keysFor(newKey, PASSWORD), log)).reason());
+    assertTrue(Files.isSymbolicLink(link));
+    before.assertUnchanged(file);
+    assertNoRekeyResidue(link);
+  }
+
+  @Test
+  void unfinishedRollbackKeepsTheMarkerOnFailureAndOnRetry() throws Exception {
+    makePlain(file);
+    Snapshot before = Snapshot.of(file);
+    byte[] newKey = BookUnlock.newDataKey();
+    KeyFile keys = keysFor(newKey, PASSWORD);
+    Path copy = Rekey.copyPathFor(file);
+    Path keysNew = Rekey.newKeyFilePathFor(file);
+    Path entry = keysNew.resolve("blocks-deletion");
+
+    RekeyException failure =
+        attempt(
+            () ->
+                Rekey.run(
+                    file,
+                    null,
+                    newKey,
+                    keys,
+                    log,
+                    step -> {
+                      if (step == Step.VERIFIED) {
+                        assertDoesNotThrow(
+                            () -> {
+                              Files.createDirectory(keysNew);
+                              Files.createFile(entry);
+                            });
+                      }
+                    }));
+    assertEquals(Reason.SWAP_FAILED, failure.reason());
+    assertTrue(Files.exists(copy));
+
+    assertEquals(Recovery.NOTHING, Rekey.recover(file, log));
+    assertTrue(Files.exists(copy));
+    assertEquals(
+        Reason.COPY_FAILED, attempt(() -> Rekey.encrypt(file, newKey, keys, log)).reason());
+    assertTrue(Files.exists(copy));
+    before.assertUnchanged(file);
+  }
+
+  @Test
   void aNonEmptyWalBesideTheClosedBookFailsBeforeTheSwapAndLeavesTheOldBookAndNoCopy()
       throws Exception {
     makePlain(file);
@@ -612,14 +669,21 @@ class RekeyTest {
     RekeyCrash.runAndCrashAfter(
         file, oldKey, newKey, newKey == null ? null : keysFor(newKey, NEW_PASSWORD), log, step);
 
+    boolean canSyncFolder = RekeyCrash.canSyncDirectory(file.getParent());
     Recovery recovery = Rekey.recover(file, log);
 
     boolean beforeSwap =
         step == Step.COPIED || step == Step.VERIFIED || step == Step.NEW_KEY_FILE_WRITTEN;
     if (beforeSwap) {
-      assertEquals(Recovery.COPY_DELETED, recovery);
       assertArrayEquals(oldBook, bytes(file), "the old book is in use, unchanged");
-      assertNoRekeyResidue(file);
+      if (canSyncFolder) {
+        assertEquals(Recovery.COPY_DELETED, recovery);
+        assertNoRekeyResidue(file);
+      } else {
+        assertEquals(Recovery.NOTHING, recovery);
+        assertTrue(Files.exists(Rekey.copyPathFor(file)), "keep the marker without a folder sync");
+        assertFalse(Files.exists(Rekey.newKeyFilePathFor(file)));
+      }
       if (op == Op.ENCRYPT) {
         assertFalse(Files.exists(KeyFile.pathFor(file)));
         assertEquals(rows, countsPlain(file));
@@ -653,7 +717,7 @@ class RekeyTest {
         assertNewBookOpens(op, oldKey, newKey, rows);
       }
     }
-    assertEquals(Recovery.NOTHING, Rekey.recover(file, log), "recovery is done once");
+    assertEquals(Recovery.NOTHING, Rekey.recover(file, log));
   }
 
   private void assertNewBookOpens(Op op, byte[] oldKey, byte[] newKey, Map<String, Long> rows) {
@@ -702,18 +766,11 @@ class RekeyTest {
     byte[] earlier = "CANARY_EARLIER_UNUSED_KEY_FILE".getBytes(UTF_8);
     Files.write(Rekey.unusedKeyFilePathFor(file), earlier);
 
-    Rekey.recover(file, log);
-
+    assertEquals(Recovery.KEY_FILE_SET_ASIDE, Rekey.recover(file, log));
+    assertFalse(Files.exists(KeyFile.pathFor(file)));
     assertArrayEquals(earlier, bytes(Rekey.unusedKeyFilePathFor(file)), "the earlier one is kept");
-    boolean keptSomewhere = false;
-    try (var files = Files.list(file.getParent())) {
-      for (Path p : (Iterable<Path>) files::iterator) {
-        if (Files.isRegularFile(p) && Arrays.equals(keyFileBytes, bytes(p))) {
-          keptSomewhere = true;
-        }
-      }
-    }
-    assertTrue(keptSomewhere, "the stale key file is not deleted");
+    assertArrayEquals(
+        keyFileBytes, bytes(file.resolveSibling(file.getFileName() + ".keys.unused.2")));
     assertFalse(Book.encryptedOnDisk(file));
   }
 
