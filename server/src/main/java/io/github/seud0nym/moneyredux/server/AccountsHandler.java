@@ -132,12 +132,12 @@ final class AccountsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void create(Context ctx) {
-    AccountInput in = AccountStore.parse(ctx);
+    AccountStore.Parsed in = AccountStore.parse(ctx);
     AccountDetail out =
         ServerApp.dsl(ctx)
             .transactionResult(
                 tx -> {
-                  String uid = new AccountStore(tx.dsl()).create(in);
+                  String uid = new AccountStore(tx.dsl()).create(in.input(), in.groupSet());
                   return detail(tx.dsl(), uid);
                 });
     ServerApp.changed(ctx, ChangeMessage.ACCOUNT, out.uid(), ChangeMessage.CREATED);
@@ -181,7 +181,7 @@ final class AccountsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void update(Context ctx) {
-    AccountInput in = AccountStore.parse(ctx);
+    AccountInput in = AccountStore.parse(ctx).input();
     long version = TransactionsHandler.version(ctx);
     String uid = ctx.pathParam("uid");
     AccountDetail out =

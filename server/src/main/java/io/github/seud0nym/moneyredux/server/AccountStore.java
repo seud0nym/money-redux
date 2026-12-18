@@ -62,8 +62,15 @@ final class AccountStore {
     this.dsl = dsl;
   }
 
+  /**
+   * A parsed body. {@code groupSet}: {@code groupUid} was sent, so a create without it takes its
+   * kind's default group and one with {@code null} has none. Kept out of {@link AccountInput}
+   * because that record is the published request body.
+   */
+  record Parsed(AccountInput input, boolean groupSet) {}
+
   /** Reads and checks the body of a create or an update. */
-  static AccountInput parse(io.javalin.http.Context ctx) {
+  static Parsed parse(io.javalin.http.Context ctx) {
     RequestBody b = RequestBody.read(ctx, FIELDS);
     String last4 = b.optionalString("accountNumberLast4");
     if (last4 != null && last4.length() > 4) {
@@ -93,36 +100,37 @@ final class AccountStore {
     if (closedOn != null && !RegisterHandler.isDate(closedOn)) {
       throw RequestBody.badRequest("closedOn");
     }
-    return new AccountInput(
-        Lists.name(b.optionalString("name")),
-        kind,
-        b.requiredString("currencyCode"),
-        b.optionalString("groupUid"),
-        b.has("groupUid"),
-        b.optionalString("institutionUid"),
-        b.requiredDate("openedOn"),
-        closedOn,
-        b.optionalString("relatedAccountUid"),
-        b.optionalBoolean("favourite"),
-        b.optionalBoolean("includeInForecast"),
-        b.optionalLong("sortOrder"),
-        last4,
-        credit,
-        minimum,
-        dueDay,
-        b.optionalLong("annualRateE6"),
-        b.optionalString("loyaltyProgramUid"),
-        notes);
+    AccountInput in =
+        new AccountInput(
+            Lists.name(b.optionalString("name")),
+            kind,
+            b.requiredString("currencyCode"),
+            b.optionalString("groupUid"),
+            b.optionalString("institutionUid"),
+            b.requiredDate("openedOn"),
+            closedOn,
+            b.optionalString("relatedAccountUid"),
+            b.optionalBoolean("favourite"),
+            b.optionalBoolean("includeInForecast"),
+            b.optionalLong("sortOrder"),
+            last4,
+            credit,
+            minimum,
+            dueDay,
+            b.optionalLong("annualRateE6"),
+            b.optionalString("loyaltyProgramUid"),
+            notes);
+    return new Parsed(in, b.has("groupUid"));
   }
 
   /** Makes an account; returns its uid. */
-  String create(AccountInput in) {
+  String create(AccountInput in, boolean groupSet) {
     lockForWrite();
     checkKindRules(in);
     checkDates(in);
     requireCurrency(in.currencyCode());
     Long groupId =
-        in.groupSet()
+        groupSet
             ? ref(ACCOUNT_GROUP, ACCOUNT_GROUP.ID, ACCOUNT_GROUP.UID, in.groupUid(), "groupUid")
             : dsl.select(ACCOUNT_KIND_DEFAULT.ACCOUNT_GROUP_ID)
                 .from(ACCOUNT_KIND_DEFAULT)

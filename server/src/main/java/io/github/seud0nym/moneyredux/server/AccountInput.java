@@ -6,16 +6,12 @@ package io.github.seud0nym.moneyredux.server;
  * currencyCode} are required so that a change can be refused; neither can change once they are set
  * ({@code kind}) or the account has a transaction ({@code currencyCode}). The full account number
  * is not editable here.
- *
- * @param groupSet whether {@code groupUid} was sent: a new account without it takes its kind's
- *     default group, one with {@code null} has none
  */
 record AccountInput(
     String name,
     String kind,
     String currencyCode,
     String groupUid,
-    boolean groupSet,
     String institutionUid,
     String openedOn,
     String closedOn,
