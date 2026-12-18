@@ -458,16 +458,27 @@ final class ScheduleWriter {
 
   /**
    * Deletes the exceptions on or after the next date that the rule no longer gives there (a date
-   * off the rule, past the end date or past the maximum). Earlier ones are history and stay.
+   * off the rule, past the end date or past the maximum). Earlier ones, and ones on a date already
+   * entered, are history and stay.
    */
   private void dropUnreachableExceptions(
       ScheduleRecord s, Recurrence rule, LocalDate next, ScheduleInput in) {
+    Set<LocalDate> entered =
+        dsl.selectDistinct(TXN.SCHEDULE_OCCURRENCE_ON)
+            .from(TXN)
+            .where(TXN.SCHEDULE_ID.eq(s.getId()))
+            .and(TXN.SCHEDULE_OCCURRENCE_ON.ge(next.toString()))
+            .fetchSet(r -> LocalDate.parse(r.value1()));
     List<LocalDate> later =
-        dsl.select(SCHEDULE_EXCEPTION.OCCURRENCE_ON)
+        dsl
+            .select(SCHEDULE_EXCEPTION.OCCURRENCE_ON)
             .from(SCHEDULE_EXCEPTION)
             .where(SCHEDULE_EXCEPTION.SCHEDULE_ID.eq(s.getId()))
             .and(SCHEDULE_EXCEPTION.OCCURRENCE_ON.ge(next.toString()))
-            .fetch(r -> LocalDate.parse(r.value1()));
+            .fetch(r -> LocalDate.parse(r.value1()))
+            .stream()
+            .filter(d -> !entered.contains(d))
+            .toList();
     if (later.isEmpty()) {
       return;
     }
@@ -475,12 +486,6 @@ final class ScheduleWriter {
     // Only the exceptions' own dates are kept, however many rule dates lie between them.
     Set<LocalDate> wanted = new HashSet<>(later);
     Set<LocalDate> reached = new HashSet<>();
-    Set<LocalDate> entered =
-        dsl.selectDistinct(TXN.SCHEDULE_OCCURRENCE_ON)
-            .from(TXN)
-            .where(TXN.SCHEDULE_ID.eq(s.getId()))
-            .and(TXN.SCHEDULE_OCCURRENCE_ON.ge(next.toString()))
-            .fetchSet(r -> LocalDate.parse(r.value1()));
     Iterator<LocalDate> dates =
         Occurrences.comingDates(plan(rule, next, in, s.getOccurrencesDone(), entered));
     while (dates.hasNext() && reached.size() < wanted.size()) {
@@ -514,7 +519,9 @@ final class ScheduleWriter {
       return;
     }
     for (Map.Entry<LocalDate, Occurrences.Change> e : plan.changes().entrySet()) {
-      if (e.getValue().amountCents() == null || e.getKey().isBefore(plan.nextDueOn())) {
+      if (e.getValue().amountCents() == null
+          || e.getKey().isBefore(plan.nextDueOn())
+          || plan.enteredDates().contains(e.getKey())) {
         continue;
       }
       Occurrences.Occurrence o = Occurrences.entry(plan, e.getKey(), ScheduleStore.booked(dsl));

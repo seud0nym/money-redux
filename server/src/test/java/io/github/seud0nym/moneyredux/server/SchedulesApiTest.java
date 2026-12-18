@@ -952,6 +952,23 @@ class SchedulesApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void aChangedAmountAlreadyEnteredDoesNotBlockNewLinesAfterARewind() throws Exception {
+    JsonNode d = create(monthly(-10_000).put("nextDueOn", "2025-02-15"));
+    String uid = d.get("uid").asText();
+    put(exAt(uid, "2025-02-15", version(d)), changeBody(null, -5_000L), 200);
+    post("/api/bills/" + uid + "/enter", body("2025-02-15", null), 201);
+    ObjectNode two = inputOf(detail(uid), false).put("nextDueOn", "2025-01-15");
+    two.putArray("lines").add(lineNode(-4_000, null, null)).add(lineNode(-6_000, null, null));
+
+    JsonNode after = put(at(uid, version(detail(uid))), two, 200);
+
+    assertEquals(2, after.get("lines").size());
+    assertEquals(List.of("2025-02-15"), texts(after.get("exceptions"), "occurrenceOn"));
+    assertEquals(
+        List.of("2025-01-15", "2025-03-15"), texts(bills("?until=2025-03-31"), "occurrenceOn"));
+  }
+
+  @Test
   void aPutThatChangesNothingKeepsTheVersion() throws Exception {
     JsonNode d = create(monthly(-100).put("memo", "CANARY_MEMO"));
     String uid = d.get("uid").asText();
