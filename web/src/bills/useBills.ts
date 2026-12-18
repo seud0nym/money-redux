@@ -21,18 +21,19 @@ export function useBills(until?: string) {
   })
 }
 
-/** One account's projected daily balance from today to `until`. */
+/** One account's projected daily balance from today to `until`: its line of a forecast of it alone. */
 export function useForecast(accountUid: string | null, until: string) {
   return useQuery({
     queryKey: ['forecast', accountUid, until],
     enabled: accountUid !== null,
     queryFn: async ({ signal }): Promise<Forecast> => {
       const { data, error } = await api.GET('/api/forecast', {
-        params: { query: { account: accountUid ?? '', until } },
+        params: { query: { account: accountUid ? [accountUid] : [], until } },
         signal,
       })
-      if (error || !data) throw apiError(error)
-      return data
+      const line = data?.accounts?.[0]
+      if (error || !line) throw apiError(error)
+      return line
     },
   })
 }
