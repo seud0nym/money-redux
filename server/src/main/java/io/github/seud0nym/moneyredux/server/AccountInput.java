@@ -10,7 +10,7 @@ import io.javalin.openapi.OpenApiNullable;
  * is not editable here.
  */
 record AccountInput(
-    @OpenApiNullable String name,
+    String name,
     String kind,
     String currencyCode,
     @OpenApiNullable String groupUid,
