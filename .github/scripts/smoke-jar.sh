@@ -8,6 +8,24 @@ if [[ ! "$version" =~ ^money-redux\ [^[:space:]]+\ \([0-9a-f]{7},\ [0-9]{4}-[0-9
   echo "FAIL: the jar did not report its version and commit"
   exit 1
 fi
+manifest_version="$(unzip -p "$jar" META-INF/MANIFEST.MF | sed -n 's/^Implementation-Version: //p' | tr -d '\r')"
+if [[ -z "$manifest_version" || "$version" != "money-redux $manifest_version ("* ]]; then
+  echo "FAIL: the jar's version option does not match its manifest"
+  exit 1
+fi
+metadata="$(unzip -p "$jar" git.properties)"
+actual_keys="$(printf '%s\n' "$metadata" | sed -n '/^[^#]/s/=.*//p' | sort)"
+expected_keys="$(printf '%s\n' git.build.time git.commit.id.abbrev git.commit.id.full git.commit.time git.dirty | sort)"
+if [[ "$actual_keys" != "$expected_keys" ]]; then
+  echo "FAIL: the jar contains unexpected build metadata"
+  exit 1
+fi
+full_commit="$(printf '%s\n' "$metadata" | sed -n 's/^git.commit.id.full=//p')"
+short_commit="$(printf '%s\n' "$metadata" | sed -n 's/^git.commit.id.abbrev=//p')"
+if [[ ! "$full_commit" =~ ^[0-9a-f]{40}$ || "$short_commit" != "${full_commit:0:7}" ]]; then
+  echo "FAIL: the jar's commit metadata is incomplete"
+  exit 1
+fi
 work="$(mktemp -d)"
 java -jar "$jar" --mode=server --host=127.0.0.1 --port=0 \
   --data-dir="$work/data" --log-dir="$work/logs" >"$work/server-output" 2>&1 &
