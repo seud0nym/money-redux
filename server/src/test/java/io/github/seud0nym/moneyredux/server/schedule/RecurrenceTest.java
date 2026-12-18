@@ -395,4 +395,13 @@ class RecurrenceTest {
     Recurrence r = rule(Frequency.YEARLY, 5000, null, null, "9000-01-01");
     assertNull(r.firstOnOrAfter(d("9000-01-02")));
   }
+
+  @Test
+  void firstOnOrAfterTheStartNeedsNoStepEvenWithTheLargestInterval() {
+    for (Frequency f : List.of(Frequency.DAILY, Frequency.WEEKLY, Frequency.YEARLY)) {
+      Recurrence r = new Recurrence(f, Long.MAX_VALUE, null, null, d("2025-01-15"));
+      assertEquals(d("2025-01-15"), r.firstOnOrAfter(d("2025-01-15")), f.name());
+      assertNull(r.firstOnOrAfter(d("2025-01-16")), f.name());
+    }
+  }
 }

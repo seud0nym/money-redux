@@ -36,8 +36,10 @@ import org.jooq.impl.DSL;
 /**
  * Creates, edits, ends and deletes schedules, and changes one occurrence, inside the caller's
  * database transaction: every method either completes or throws, and every check comes before the
- * first write, so a refused request writes nothing. Rules: docs/schema-design.md, section 3.6 and
- * D6; the shape and the rules that need no book are {@link ScheduleInputParser}'s.
+ * first write but one (an edit's changed amounts are checked against the lines as written, and the
+ * caller's rollback undoes the write), so a refused request writes nothing. Rules:
+ * docs/schema-design.md, section 3.6 and D6; the shape and the rules that need no book are {@link
+ * ScheduleInputParser}'s.
  *
  * <p>Concurrency is optimistic, as for transactions ({@link TxnStore}). A schedule's version is a
  * digest of its row, its lines and its exceptions ({@link #version}), so it moves whenever any of
@@ -152,6 +154,7 @@ final class ScheduleWriter {
     }
     writeLines(s.getId(), old, lines);
     dropUnreachableExceptions(s, rule, next, in);
+    requireEnterableChanges(s.getUid());
     return detail(s);
   }
 
@@ -469,14 +472,18 @@ final class ScheduleWriter {
       return;
     }
     LocalDate last = later.stream().max(LocalDate::compareTo).orElseThrow();
+    // Only the exceptions' own dates are kept, however many rule dates lie between them.
+    Set<LocalDate> wanted = new HashSet<>(later);
     Set<LocalDate> reached = new HashSet<>();
     Iterator<LocalDate> dates = Occurrences.ruleDates(plan(rule, next, in, s.getOccurrencesDone()));
-    while (dates.hasNext()) {
+    while (dates.hasNext() && reached.size() < wanted.size()) {
       LocalDate d = dates.next();
       if (d.isAfter(last)) {
         break;
       }
-      reached.add(d);
+      if (wanted.contains(d)) {
+        reached.add(d);
+      }
     }
     List<String> gone =
         later.stream().filter(d -> !reached.contains(d)).map(LocalDate::toString).toList();
@@ -485,6 +492,28 @@ final class ScheduleWriter {
           .where(SCHEDULE_EXCEPTION.SCHEDULE_ID.eq(s.getId()))
           .and(SCHEDULE_EXCEPTION.OCCURRENCE_ON.in(gone))
           .execute();
+    }
+  }
+
+  /**
+   * Refuses an edit that leaves a coming occurrence with a changed amount that the new lines cannot
+   * take (more than one line, and no loan principal to take the difference): that occurrence could
+   * no longer be entered. Read from the rows just written, with the loader the bills use, so it
+   * judges exactly as entry will; the caller's rollback undoes the write.
+   */
+  private void requireEnterableChanges(String uid) {
+    Occurrences.Plan plan = ScheduleStore.byUid(dsl, uid).plan();
+    if (plan.nextDueOn() == null) {
+      return;
+    }
+    for (Map.Entry<LocalDate, Occurrences.Change> e : plan.changes().entrySet()) {
+      if (e.getValue().amountCents() == null || e.getKey().isBefore(plan.nextDueOn())) {
+        continue;
+      }
+      Occurrences.Occurrence o = Occurrences.entry(plan, e.getKey(), ScheduleStore.booked(dsl));
+      if (o != null && !o.linesMatch()) {
+        throw new ApiException(400, ErrorCode.SPLITS_DO_NOT_SUM, Map.of("field", "lines"));
+      }
     }
   }
 

@@ -163,17 +163,21 @@ public record Recurrence(
         return startOn.isBefore(floor) ? null : startOn;
       }
       case DAILY, WEEKLY -> {
-        long step = frequency == Frequency.DAILY ? n : Math.multiplyExact(n, 7);
+        // A step too long for a long has only its first date: the start.
+        long step = frequency == Frequency.DAILY ? n : saturatingMultiply(n, 7);
         long days = ChronoUnit.DAYS.between(startOn, floor);
         long periods = Math.ceilDiv(days, step);
-        return startOn.plusDays(Math.multiplyExact(periods, step));
+        // The start needs no arithmetic; a later date past the long range throws, so none.
+        return periods == 0 ? startOn : startOn.plusDays(Math.multiplyExact(periods, step));
       }
       default -> {
         YearMonth first = YearMonth.from(startOn);
-        long monthsPerPeriod = frequency == Frequency.YEARLY ? Math.multiplyExact(n, 12) : n;
+        // The start's period is read before any later one, so an interval past the long range
+        // still gives the dates in it.
+        long monthsPerPeriod = frequency == Frequency.YEARLY ? saturatingMultiply(n, 12) : n;
         long k = ChronoUnit.MONTHS.between(first, YearMonth.from(floor)) / monthsPerPeriod;
         // The period holding the floor, or the one after it (its days may all be before it).
-        for (long i = Math.max(0, k - 1); i <= k + 1; i++) {
+        for (long i = k; i <= k + 1; i++) {
           YearMonth month = first.plusMonths(Math.multiplyExact(i, monthsPerPeriod));
           for (LocalDate d : daysIn(month)) {
             if (!d.isBefore(floor)) {
@@ -184,6 +188,10 @@ public record Recurrence(
         throw new IllegalStateException("no rule date in two periods");
       }
     }
+  }
+
+  private static long saturatingMultiply(long a, long b) {
+    return a > Long.MAX_VALUE / b ? Long.MAX_VALUE : a * b;
   }
 
   /** The rule's dates in one month of a month-based rule, earliest first. */

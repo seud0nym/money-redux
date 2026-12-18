@@ -933,6 +933,25 @@ class SchedulesApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void anEditWhoseLinesCannotTakeAChangedAmountIsSplitsDoNotSumAndWritesNothing() throws Exception {
+    JsonNode d = create(monthly(-10_000));
+    String uid = d.get("uid").asText();
+    JsonNode withChange = put(exAt(uid, "2025-02-15", version(d)), changeBody(null, -5_000L), 200);
+    ObjectNode two = inputOf(withChange, false);
+    two.putArray("lines").add(lineNode(-4_000, null, null)).add(lineNode(-6_000, null, null));
+
+    refuseUpdate(uid, two, 400, "SPLITS_DO_NOT_SUM", "lines");
+
+    // A changed date alone needs nothing from the lines.
+    JsonNode undone = delete(exAt(uid, "2025-02-15", version(withChange)), 200);
+    JsonNode moved =
+        put(exAt(uid, "2025-02-15", version(undone)), changeBody("2025-02-17", null), 200);
+    ObjectNode again = inputOf(moved, false);
+    again.putArray("lines").add(lineNode(-4_000, null, null)).add(lineNode(-6_000, null, null));
+    assertEquals(2, put(at(uid, version(moved)), again, 200).get("lines").size());
+  }
+
+  @Test
   void aPutThatChangesNothingKeepsTheVersion() throws Exception {
     JsonNode d = create(monthly(-100).put("memo", "CANARY_MEMO"));
     String uid = d.get("uid").asText();
