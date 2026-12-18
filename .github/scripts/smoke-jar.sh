@@ -3,6 +3,11 @@
 # answer. Prints pass or fail only: never the server's output.
 set -u
 jar="${1:?usage: smoke-jar.sh <jar>}"
+version="$(java -jar "$jar" --version 2>/dev/null)"
+if [[ ! "$version" =~ ^money-redux\ [^[:space:]]+\ \([0-9a-f]{7},\ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\)$ ]]; then
+  echo "FAIL: the jar did not report its version and commit"
+  exit 1
+fi
 work="$(mktemp -d)"
 java -jar "$jar" --mode=server --host=127.0.0.1 --port=0 \
   --data-dir="$work/data" --log-dir="$work/logs" >"$work/server-output" 2>&1 &

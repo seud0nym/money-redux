@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.standalone.Guard;
 import io.javalin.Javalin;
@@ -74,6 +76,28 @@ class AboutApiTest {
       assertFalse(response.body().contains("file:"));
       assertFalse(response.body().contains("/"));
       assertFalse(response.body().contains("\\"));
+
+      HttpResponse<String> openApi =
+          HttpClient.newHttpClient()
+              .send(
+                  HttpRequest.newBuilder(
+                          URI.create("http://127.0.0.1:" + app.port() + "/api/openapi.json"))
+                      .header("Cookie", Guard.cookieName(app.port()) + "=" + guard.token())
+                      .GET()
+                      .build(),
+                  HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, openApi.statusCode());
+      JsonNode schemaVersion =
+          new ObjectMapper()
+              .readTree(openApi.body())
+              .get("components")
+              .get("schemas")
+              .get("About")
+              .get("properties")
+              .get("schemaVersion");
+      assertTrue(schemaVersion.get("type").isArray());
+      assertEquals("integer", schemaVersion.get("type").get(0).asText());
+      assertEquals("null", schemaVersion.get("type").get(1).asText());
     } finally {
       app.stop();
       windows.close();

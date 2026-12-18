@@ -1,5 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
+import io.javalin.openapi.OpenApiNullable;
+
 /** Build and runtime details returned by {@code GET /api/about}. */
 public record About(
     String version,
@@ -9,6 +11,6 @@ public record About(
     String buildTime,
     boolean dirty,
     String mode,
-    Integer schemaVersion,
+    @OpenApiNullable Integer schemaVersion,
     String sqliteVersion,
     String javaVersion) {}
