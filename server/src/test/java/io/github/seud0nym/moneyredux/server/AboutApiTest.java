@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.standalone.Guard;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
@@ -21,6 +22,13 @@ import java.time.Duration;
 import org.junit.jupiter.api.Test;
 
 class AboutApiTest {
+
+  @Test
+  void schemaVersionReadsFlywayHistoryThroughJooq() {
+    try (Book book = Book.inMemory(Log.consoleOnly(System.err))) {
+      assertTrue(BookHolder.of(book, null).schemaVersion() > 0);
+    }
+  }
 
   @Test
   void aboutReturnsBuildAndRuntimeFieldsWithoutPrivateLocationDetails() throws Exception {

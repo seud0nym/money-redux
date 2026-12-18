@@ -13,6 +13,8 @@ import java.util.HexFormat;
 import java.util.Properties;
 import java.util.logging.Logger;
 import javax.sql.DataSource;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
 import org.sqlite.JDBC;
 import org.sqlite.SQLiteConfig;
 import org.sqlite.SQLiteDataSource;
@@ -168,13 +170,9 @@ final class ConnectionFactory {
   }
 
   static String sqliteVersion() throws SQLException {
-    try (Connection connection = inMemory();
-        Statement statement = connection.createStatement();
-        ResultSet result = statement.executeQuery("select sqlite_version()")) {
-      if (!result.next()) {
-        throw new SQLException("SQLite version unavailable");
-      }
-      return result.getString(1);
+    try (Connection connection = inMemory()) {
+      return DSL.using(connection, SQLDialect.SQLITE)
+          .fetchValue(DSL.function("sqlite_version", String.class));
     }
   }
 
