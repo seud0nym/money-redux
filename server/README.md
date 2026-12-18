@@ -269,6 +269,42 @@ HTTP by the integration tests (`TransactionsApiTest`).
   latest entered; standard, not void, no investment cash), or `{"transaction": null}`, for entry to copy its category
   and amount.
 
+## Schedules
+
+`POST /api/schedules` creates a scheduled bill, deposit or transfer; `GET`, `PUT` and `DELETE /api/schedules/{uid}`
+read, replace and delete one; `POST /api/schedules/{uid}/end` ends one; `PUT` and `DELETE
+/api/schedules/{uid}/exceptions/{occurrenceOn}` change one occurrence and undo that (`SchedulesHandler`, rules in
+`ScheduleWriter`, shape in `ScheduleInputParser`). Each request is one database transaction: a refused request writes
+nothing. `GET /api/bills`, entering and skipping bills, and the forecast read the result (`ScheduleStore`).
+
+- Every rule of schema design 3.6 is checked and refused with a code: the enums, `estimateCount` exactly for
+  `average`, `intervalCount >= 1`, month days 1 to 31 or -1 (`monthDay` only on monthly, semi-monthly and yearly
+  rules, `monthDay2` only on semi-monthly ones and not the same day), `maxOccurrences >= 1`, one or more lines that
+  sum to the amount (`SPLITS_DO_NOT_SUM`), not both a category and a transfer on a line, no transfer to the
+  schedule's own account (`TRANSFER_SAME_ACCOUNT`). A schedule as sent must have an occurrence to come
+  (`SCHEDULE_NO_OCCURRENCE`); no other order is enforced between its dates, as Money lets users move the next date.
+- `card_spending` and `loan` amounts are worked out from other data (Money's planner spending, the loan's terms), so
+  a schedule keeps them only as imported: it may switch from them to `fixed` or `average`, never to them
+  (`SCHEDULE_METHOD_NOT_ALLOWED`), and `loan` needs its principal line. A `PUT` keeps the lines it names by `uid`;
+  a kept line keeps its loan part while its category and transfer account are unchanged.
+- The next due date: on create, `nextDueOn` or the rule's first date on or after `startOn`. On a `PUT`, `nextDueOn`
+  when given; otherwise the stored date while the rule (frequency, interval, days, start) is unchanged, and the new
+  rule's first date on or after the stored one when it changes (`Recurrence.firstOnOrAfter`). Exceptions on or after
+  the next date that the new rule no longer gives are deleted.
+- Ending sets `is_active` 0 and clears `next_due_on`, keeping the schedule, its lines and its history; an ended
+  schedule is not changed any more (`SCHEDULE_ENDED`). Delete is refused once a transaction was entered from the
+  schedule (`SCHEDULE_HAS_ENTRIES`): end it instead.
+- An exception skips one coming rule date (`NOT_AN_OCCURRENCE` for any other date), or moves it, changes its amount,
+  or both. A new amount must fit the lines: one line, or a loan payment whose principal takes the difference
+  (`SPLITS_DO_NOT_SUM` on `amountCents` otherwise), so the occurrence can still be entered.
+- Concurrency is optimistic, as for transactions: every write to an existing schedule sends `?version=` from the
+  detail read, and a different version is refused with `STALE` (409). The version is a digest of the schedule's row,
+  lines and exceptions (53 bits, so a JavaScript number holds it), so it moves on any change by any writer, entering
+  or skipping a bill included, with no column of its own; a write that changes nothing keeps it.
+- Each change is sent to every window on `/api/ws` while the book is open: `{"type":"change","entity":"schedule",
+  "uid":"...","action":"created"|"updated"|"deleted"}` (`ChangeMessage`), also after a bill is entered or skipped. It
+  names the row only.
+
 ## Web UI
 
 Files under `/web` on the classpath are served, and any other non-API path returns `/web/index.html` (the

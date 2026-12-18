@@ -163,6 +163,7 @@ final class BillsHandler {
     BillResult result =
         ServerApp.dsl(ctx)
             .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, true, postedOn));
+    ServerApp.changed(ctx, ChangeMessage.SCHEDULE, uid, ChangeMessage.UPDATED);
     ctx.status(201).json(result);
   }
 
@@ -199,9 +200,11 @@ final class BillsHandler {
       body.requiredDate("postedOn");
     }
     String uid = ctx.pathParam("uid");
-    ctx.json(
+    BillResult result =
         ServerApp.dsl(ctx)
-            .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, false, null)));
+            .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, false, null));
+    ServerApp.changed(ctx, ChangeMessage.SCHEDULE, uid, ChangeMessage.UPDATED);
+    ctx.json(result);
   }
 
   /**

@@ -1,0 +1,24 @@
+package io.github.seud0nym.moneyredux.server;
+
+/**
+ * What goes over the WebSocket to every window when a request changes data, so other windows can
+ * read it again: {@code {"type":"change","entity":"schedule","uid":"...","action":"updated"}}. It
+ * names the row only, never its content.
+ *
+ * @param entity what changed: {@code schedule}
+ * @param action {@code created}, {@code updated} or {@code deleted}
+ */
+public record ChangeMessage(String type, String entity, String uid, String action) {
+
+  /** The WebSocket message type. */
+  static final String WS_TYPE = "change";
+
+  static final String SCHEDULE = "schedule";
+  static final String CREATED = "created";
+  static final String UPDATED = "updated";
+  static final String DELETED = "deleted";
+
+  static ChangeMessage of(String entity, String uid, String action) {
+    return new ChangeMessage(WS_TYPE, entity, uid, action);
+  }
+}

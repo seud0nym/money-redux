@@ -41,11 +41,12 @@ public final class ScheduleStore {
   private ScheduleStore() {}
 
   /**
-   * One split line with what the API shows of it. {@code id} is null for the single uncategorised
-   * line of a schedule with no stored lines.
+   * One split line with what the API shows of it. {@code id} and {@code uid} are null for the
+   * single uncategorised line of a schedule with no stored lines.
    */
   public record LineInfo(
       Long id,
+      String uid,
       long lineNo,
       long amountCents,
       Long categoryId,
@@ -192,7 +193,8 @@ public final class ScheduleStore {
           stored.isEmpty()
               ? List.of(
                   new LineInfo(
-                      null, 0, amount, null, null, List.of(), null, null, null, null, null, null))
+                      null, null, 0, amount, null, null, List.of(), null, null, null, null, null,
+                      null))
               : stored;
       out.add(
           new Loaded(
@@ -226,6 +228,7 @@ public final class ScheduleStore {
     Map<Long, List<LineInfo>> out = new HashMap<>();
     dsl.select(
             SCHEDULE_SPLIT.ID,
+            SCHEDULE_SPLIT.UID,
             SCHEDULE_SPLIT.SCHEDULE_ID,
             SCHEDULE_SPLIT.LINE_NO,
             SCHEDULE_SPLIT.AMOUNT_CENTS,
@@ -265,6 +268,7 @@ public final class ScheduleStore {
                   .add(
                       new LineInfo(
                           r.get(SCHEDULE_SPLIT.ID),
+                          r.get(SCHEDULE_SPLIT.UID),
                           r.get(SCHEDULE_SPLIT.LINE_NO),
                           r.get(SCHEDULE_SPLIT.AMOUNT_CENTS),
                           r.get(SCHEDULE_SPLIT.CATEGORY_ID),

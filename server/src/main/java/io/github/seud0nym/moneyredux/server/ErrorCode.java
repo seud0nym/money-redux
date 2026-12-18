@@ -37,6 +37,25 @@ public enum ErrorCode {
   BILL_SPLITS_MISMATCH,
   /** Bills: a transfer line goes to an account in another currency. */
   BILL_TRANSFER_CURRENCY,
+  /** Schedules: the schedule has ended; it is kept for history and can no longer be changed. */
+  SCHEDULE_ENDED,
+  /**
+   * Schedules: a transaction was entered from the schedule, so it cannot be deleted; end it
+   * instead.
+   */
+  SCHEDULE_HAS_ENTRIES,
+  /**
+   * Schedules: the schedule as sent has no occurrence to come (its next date is after its end date,
+   * or every occurrence is done); end it instead.
+   */
+  SCHEDULE_NO_OCCURRENCE,
+  /**
+   * Schedules: {@code card_spending} or {@code loan}, which are worked out from other data, on a
+   * schedule that does not have it already, or {@code loan} without its principal line.
+   */
+  SCHEDULE_METHOD_NOT_ALLOWED,
+  /** Schedules: the date in {@code field} is not one of the schedule's coming rule dates. */
+  NOT_AN_OCCURRENCE,
   /** The change would duplicate something that must be unique, such as a category name. */
   CONFLICT,
   /** A request body that is not {@code application/json}. */

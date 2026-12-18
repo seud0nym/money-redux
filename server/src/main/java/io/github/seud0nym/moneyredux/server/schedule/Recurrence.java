@@ -3,6 +3,8 @@ package io.github.seud0nym.moneyredux.server.schedule;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 
 /**
  * One schedule's rule (docs/schema-design.md, D6): a base frequency every {@code intervalCount}
@@ -83,6 +85,28 @@ public record Recurrence(
   }
 
   private LocalDate semiMonthly(LocalDate on, long n) {
+    int[] days = semiMonthlyDays();
+    int d1 = days[0];
+    int d2 = days[1];
+    YearMonth month = YearMonth.from(on);
+    LocalDate a = day(month, d1);
+    LocalDate b = day(month, d2);
+    LocalDate early = a.isAfter(b) ? b : a;
+    LocalDate late = a.isAfter(b) ? a : b;
+    if (early.isAfter(on)) {
+      return early;
+    }
+    if (late.isAfter(on)) {
+      return late;
+    }
+    YearMonth later = month.plusMonths(n);
+    LocalDate c = day(later, d1);
+    LocalDate d = day(later, d2);
+    return c.isAfter(d) ? d : c;
+  }
+
+  /** The two days of a semi-monthly rule, as stored or derived from the start. */
+  private int[] semiMonthlyDays() {
     int d1;
     int d2;
     if (monthDay == null) {
@@ -103,21 +127,69 @@ public record Recurrence(
         d2 = d1 >= 15 || d1 == LAST_DAY ? LAST_DAY : d1 + 15;
       }
     }
-    YearMonth month = YearMonth.from(on);
-    LocalDate a = day(month, d1);
-    LocalDate b = day(month, d2);
-    LocalDate early = a.isAfter(b) ? b : a;
-    LocalDate late = a.isAfter(b) ? a : b;
-    if (early.isAfter(on)) {
-      return early;
+    return new int[] {d1, d2};
+  }
+
+  /**
+   * The first date the rule gives on or after {@code from}, counted from {@code startOn}: the
+   * rule's days in the start's period and in every {@code intervalCount}-th period after it, never
+   * before {@code startOn}. A one-off schedule's only date is {@code startOn}. Null when there is
+   * no such date by {@link #LAST_DATE}. Used when a schedule's rule changes, to find its next date.
+   */
+  public LocalDate firstOnOrAfter(LocalDate from) {
+    LocalDate floor = from.isBefore(startOn) ? startOn : from;
+    LocalDate out;
+    try {
+      out = firstFrom(floor);
+    } catch (DateTimeException | ArithmeticException e) {
+      return null;
     }
-    if (late.isAfter(on)) {
-      return late;
+    return out == null || out.isAfter(LAST_DATE) ? null : out;
+  }
+
+  private LocalDate firstFrom(LocalDate floor) {
+    long n = intervalCount;
+    switch (frequency) {
+      case ONCE -> {
+        return startOn.isBefore(floor) ? null : startOn;
+      }
+      case DAILY, WEEKLY -> {
+        long step = frequency == Frequency.DAILY ? n : Math.multiplyExact(n, 7);
+        long days = ChronoUnit.DAYS.between(startOn, floor);
+        long periods = Math.ceilDiv(days, step);
+        return startOn.plusDays(Math.multiplyExact(periods, step));
+      }
+      default -> {
+        YearMonth first = YearMonth.from(startOn);
+        long monthsPerPeriod = frequency == Frequency.YEARLY ? Math.multiplyExact(n, 12) : n;
+        long k = ChronoUnit.MONTHS.between(first, YearMonth.from(floor)) / monthsPerPeriod;
+        // The period holding the floor, or the one after it (its days may all be before it).
+        for (long i = Math.max(0, k - 1); i <= k + 1; i++) {
+          YearMonth month = first.plusMonths(Math.multiplyExact(i, monthsPerPeriod));
+          for (LocalDate d : daysIn(month)) {
+            if (!d.isBefore(floor)) {
+              return d;
+            }
+          }
+        }
+        throw new IllegalStateException("no rule date in two periods");
+      }
     }
-    YearMonth later = month.plusMonths(n);
-    LocalDate c = day(later, d1);
-    LocalDate d = day(later, d2);
-    return c.isAfter(d) ? d : c;
+  }
+
+  /** The rule's dates in one month of a month-based rule, earliest first. */
+  private List<LocalDate> daysIn(YearMonth month) {
+    return switch (frequency) {
+      case MONTHLY -> List.of(day(month, monthDay != null ? monthDay : startOn.getDayOfMonth()));
+      case YEARLY -> List.of(day(month, monthDay != null ? monthDay : startOn.getDayOfMonth()));
+      case SEMI_MONTHLY -> {
+        int[] days = semiMonthlyDays();
+        LocalDate a = day(month, days[0]);
+        LocalDate b = day(month, days[1]);
+        yield a.isAfter(b) ? List.of(b, a) : List.of(a, b);
+      }
+      default -> throw new IllegalStateException("not a month-based rule");
+    };
   }
 
   /** The anchor day in a month: -1, or a day past the month's end, is the last day. */
