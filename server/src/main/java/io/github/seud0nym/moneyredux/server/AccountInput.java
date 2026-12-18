@@ -1,5 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
+import io.javalin.openapi.OpenApiNullable;
+
 /**
  * The body of {@code POST /api/accounts} and {@code PUT /api/accounts/{uid}}. A {@code PUT}
  * replaces every editable field: a nullable field left out is cleared. {@code kind} and {@code
@@ -8,24 +10,24 @@ package io.github.seud0nym.moneyredux.server;
  * is not editable here.
  */
 record AccountInput(
-    String name,
+    @OpenApiNullable String name,
     String kind,
     String currencyCode,
-    String groupUid,
-    String institutionUid,
+    @OpenApiNullable String groupUid,
+    @OpenApiNullable String institutionUid,
     String openedOn,
-    String closedOn,
-    String relatedAccountUid,
-    Boolean favourite,
-    Boolean includeInForecast,
-    Long sortOrder,
-    String accountNumberLast4,
-    Long creditLimitCents,
-    Long minimumPaymentCents,
-    Long paymentDueDay,
-    Long annualRateE6,
-    String loyaltyProgramUid,
-    String notes) {
+    @OpenApiNullable String closedOn,
+    @OpenApiNullable String relatedAccountUid,
+    @OpenApiNullable Boolean favourite,
+    @OpenApiNullable Boolean includeInForecast,
+    @OpenApiNullable Long sortOrder,
+    @OpenApiNullable String accountNumberLast4,
+    @OpenApiNullable Long creditLimitCents,
+    @OpenApiNullable Long minimumPaymentCents,
+    @OpenApiNullable Long paymentDueDay,
+    @OpenApiNullable Long annualRateE6,
+    @OpenApiNullable String loyaltyProgramUid,
+    @OpenApiNullable String notes) {
   /** Never prints the name, notes or number: a logged request must not leak them. */
   @Override
   public String toString() {
