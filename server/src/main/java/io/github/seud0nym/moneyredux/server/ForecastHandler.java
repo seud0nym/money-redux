@@ -164,7 +164,7 @@ final class ForecastHandler {
       DSLContext dsl, List<Member> members, LocalDate today, LocalDate until) {
     String base = dsl.select(BOOK.BASE_CURRENCY_CODE).from(BOOK).fetchOne(BOOK.BASE_CURRENCY_CODE);
     if (base == null) {
-      throw new IllegalStateException("book has no base currency");
+      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
     }
     List<ScheduleStore.Loaded> schedules = ScheduleStore.active(dsl);
     // Projected once, together: a loan payment's split counts every schedule's movements into the

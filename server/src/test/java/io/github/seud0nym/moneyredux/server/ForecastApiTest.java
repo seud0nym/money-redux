@@ -729,6 +729,14 @@ class ForecastApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void aMissingBookIsNotFound() throws Exception {
+    exec("delete from book");
+
+    JsonNode e = get("/api/forecast?until=2025-02-01", 404);
+    assertEquals("NOT_FOUND", e.get("code").asText());
+  }
+
+  @Test
   void anUnknownAccountIsNotFound() throws Exception {
     JsonNode e =
         get("/api/forecast?account=00000000-0000-7000-8000-000000000000&until=2025-02-01", 404);
