@@ -41,11 +41,12 @@ public final class ScheduleStore {
   private ScheduleStore() {}
 
   /**
-   * One split line with what the API shows of it. {@code id} is null for the single uncategorised
-   * line of a schedule with no stored lines.
+   * One split line with what the API shows of it. {@code id} and {@code uid} are null for the
+   * single uncategorised line of a schedule with no stored lines.
    */
   public record LineInfo(
       Long id,
+      String uid,
       long lineNo,
       long amountCents,
       Long categoryId,
@@ -132,6 +133,7 @@ public final class ScheduleStore {
     Map<Long, List<LineInfo>> lines = lines(dsl, ids);
     Map<Long, Map<LocalDate, Occurrences.Change>> changes = changes(dsl, ids);
     Map<Long, Occurrences.Loan> loans = loans(dsl, lines);
+    Map<Long, Set<LocalDate>> entered = enteredDates(dsl, which);
 
     List<Loaded> out = new ArrayList<>(heads.size());
     for (Record r : heads) {
@@ -187,12 +189,14 @@ public final class ScheduleStore {
                               enterable && l.transferAccountId() != null))
                   .toList(),
               changes.getOrDefault(id, Map.of()),
-              loan);
+              loan,
+              entered.getOrDefault(id, Set.of()));
       List<LineInfo> shown =
           stored.isEmpty()
               ? List.of(
                   new LineInfo(
-                      null, 0, amount, null, null, List.of(), null, null, null, null, null, null))
+                      null, null, 0, amount, null, null, List.of(), null, null, null, null, null,
+                      null))
               : stored;
       out.add(
           new Loaded(
@@ -218,6 +222,23 @@ public final class ScheduleStore {
     return out;
   }
 
+  private static Map<Long, Set<LocalDate>> enteredDates(DSLContext dsl, Condition schedules) {
+    Map<Long, Set<LocalDate>> entered = new HashMap<>();
+    dsl.selectDistinct(TXN.SCHEDULE_ID, TXN.SCHEDULE_OCCURRENCE_ON)
+        .from(SCHEDULE)
+        .join(TXN)
+        .on(TXN.SCHEDULE_ID.eq(SCHEDULE.ID))
+        .and(TXN.SCHEDULE_OCCURRENCE_ON.ge(SCHEDULE.NEXT_DUE_ON))
+        .where(schedules)
+        .fetch()
+        .forEach(
+            r ->
+                entered
+                    .computeIfAbsent(r.value1(), id -> new HashSet<>())
+                    .add(LocalDate.parse(r.value2())));
+    return entered;
+  }
+
   private static Map<Long, List<LineInfo>> lines(DSLContext dsl, List<Long> scheduleIds) {
     Category c0 = CATEGORY.as("c0");
     Category c1 = CATEGORY.as("c1");
@@ -226,6 +247,7 @@ public final class ScheduleStore {
     Map<Long, List<LineInfo>> out = new HashMap<>();
     dsl.select(
             SCHEDULE_SPLIT.ID,
+            SCHEDULE_SPLIT.UID,
             SCHEDULE_SPLIT.SCHEDULE_ID,
             SCHEDULE_SPLIT.LINE_NO,
             SCHEDULE_SPLIT.AMOUNT_CENTS,
@@ -265,6 +287,7 @@ public final class ScheduleStore {
                   .add(
                       new LineInfo(
                           r.get(SCHEDULE_SPLIT.ID),
+                          r.get(SCHEDULE_SPLIT.UID),
                           r.get(SCHEDULE_SPLIT.LINE_NO),
                           r.get(SCHEDULE_SPLIT.AMOUNT_CENTS),
                           r.get(SCHEDULE_SPLIT.CATEGORY_ID),

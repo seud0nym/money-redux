@@ -160,7 +160,7 @@ final class TransactionsHandler {
   }
 
   /** The required {@code version} query parameter: a whole number. */
-  private static long version(Context ctx) {
+  static long version(Context ctx) {
     String v = ctx.queryParam(VERSION);
     if (v != null) {
       try {

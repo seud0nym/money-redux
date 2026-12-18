@@ -163,6 +163,7 @@ final class BillsHandler {
     BillResult result =
         ServerApp.dsl(ctx)
             .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, true, postedOn));
+    ServerApp.changed(ctx, ChangeMessage.SCHEDULE, uid, ChangeMessage.UPDATED);
     ctx.status(201).json(result);
   }
 
@@ -199,9 +200,11 @@ final class BillsHandler {
       body.requiredDate("postedOn");
     }
     String uid = ctx.pathParam("uid");
-    ctx.json(
+    BillResult result =
         ServerApp.dsl(ctx)
-            .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, false, null)));
+            .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, false, null));
+    ServerApp.changed(ctx, ChangeMessage.SCHEDULE, uid, ChangeMessage.UPDATED);
+    ctx.json(result);
   }
 
   /**
@@ -236,9 +239,13 @@ final class BillsHandler {
       if (!o.linesMatch()) {
         throw conflict(ErrorCode.BILL_SPLITS_MISMATCH);
       }
-      for (ScheduleStore.LineInfo l : s.lines()) {
+      for (int i = 0; i < s.lines().size(); i++) {
+        ScheduleStore.LineInfo l = s.lines().get(i);
         if (l.transferAccountId() == null) {
           continue;
+        }
+        if (o.lineAmounts().get(i) == Long.MIN_VALUE) {
+          throw badRequest("lines[" + i + "].amountCents");
         }
         if (l.transferAccountId().equals(s.accountId())) {
           throw conflict(ErrorCode.TRANSFER_SAME_ACCOUNT);

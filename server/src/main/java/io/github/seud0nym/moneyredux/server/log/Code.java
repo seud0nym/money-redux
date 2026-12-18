@@ -144,6 +144,9 @@ public enum Code implements LogCode {
   /** A progress message could not be sent to a window. */
   IMPORT_PROGRESS_FAILED(
       "import.progress_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
+  /** A data change message could not be sent to a window, which is dropped. */
+  CHANGE_BROADCAST_FAILED(
+      "change.broadcast_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
   REQUEST_FAILED(
       "request.failed", Level.ERROR, EnumSet.of(STATUS, ERROR_CODE), EnumSet.of(EXCEPTION));
 

@@ -312,4 +312,96 @@ class RecurrenceTest {
     Recurrence r = rule(Frequency.YEARLY, 1, null, null, "2025-12-31");
     assertEquals(d("2026-12-31"), r.next(d("2025-12-31")));
   }
+
+  // ---- firstOnOrAfter ---------------------------------------------------------------------------
+
+  @Test
+  void firstOnOrAfterBeforeTheStartIsTheStart() {
+    Recurrence r = rule(Frequency.WEEKLY, 2, null, null, "2025-01-15");
+    assertEquals(d("2025-01-15"), r.firstOnOrAfter(d("2024-06-01")));
+  }
+
+  @Test
+  void firstOnOrAfterDailyAndWeeklyStepFromTheStart() {
+    assertEquals(
+        d("2025-01-18"),
+        rule(Frequency.DAILY, 3, null, null, "2025-01-15").firstOnOrAfter(d("2025-01-17")));
+    assertEquals(
+        d("2025-02-19"),
+        rule(Frequency.WEEKLY, 1, null, null, "2025-01-15").firstOnOrAfter(d("2025-02-15")));
+    assertEquals(
+        d("2025-02-12"),
+        rule(Frequency.WEEKLY, 2, null, null, "2025-01-15").firstOnOrAfter(d("2025-02-12")));
+  }
+
+  @Test
+  void firstOnOrAfterMonthlyUsesTheDayInTheStartsMonthWhenNotBeforeTheStart() {
+    Recurrence r = rule(Frequency.MONTHLY, 1, 20, null, "2025-01-15");
+    assertEquals(d("2025-01-20"), r.firstOnOrAfter(d("2025-01-15")));
+    assertEquals(d("2025-02-20"), r.firstOnOrAfter(d("2025-02-15")));
+    assertEquals(d("2025-02-20"), r.firstOnOrAfter(d("2025-02-20")));
+    // A day before the start in the start's month is not a date of the rule.
+    Recurrence late = rule(Frequency.MONTHLY, 1, 10, null, "2025-01-15");
+    assertEquals(d("2025-02-10"), late.firstOnOrAfter(d("2025-01-15")));
+  }
+
+  @Test
+  void firstOnOrAfterMonthlyKeepsTheIntervalAndTheLastDay() {
+    Recurrence quarterly = rule(Frequency.MONTHLY, 3, -1, null, "2025-01-31");
+    assertEquals(d("2025-04-30"), quarterly.firstOnOrAfter(d("2025-02-01")));
+    assertEquals(d("2025-07-31"), quarterly.firstOnOrAfter(d("2025-05-01")));
+  }
+
+  @Test
+  void firstOnOrAfterSemiMonthlyTakesTheEarlierOfThePairNotBeforeTheFloor() {
+    Recurrence r = rule(Frequency.SEMI_MONTHLY, 1, 1, 16, "2025-01-01");
+    assertEquals(d("2025-01-16"), r.firstOnOrAfter(d("2025-01-02")));
+    assertEquals(d("2025-02-01"), r.firstOnOrAfter(d("2025-01-17")));
+    Recurrence derived = rule(Frequency.SEMI_MONTHLY, 1, null, null, "2025-01-15");
+    assertEquals(d("2025-01-31"), derived.firstOnOrAfter(d("2025-01-16")));
+  }
+
+  @Test
+  void firstOnOrAfterYearlyStaysInTheStartsMonth() {
+    Recurrence r = rule(Frequency.YEARLY, 1, null, null, "2024-02-29");
+    assertEquals(d("2025-02-28"), r.firstOnOrAfter(d("2024-03-01")));
+    assertEquals(
+        d("2028-02-29"),
+        rule(Frequency.YEARLY, 4, null, null, "2024-02-29").firstOnOrAfter(d("2024-03-01")));
+    Recurrence day = rule(Frequency.YEARLY, 1, 1, null, "2025-06-20");
+    assertEquals(d("2026-06-01"), day.firstOnOrAfter(d("2025-06-20")));
+  }
+
+  @Test
+  void firstOnOrAfterAgreesWithNext() {
+    Recurrence r = rule(Frequency.SEMI_MONTHLY, 2, 5, 25, "2025-01-05");
+    LocalDate on = d("2025-01-05");
+    for (int i = 0; i < 12; i++) {
+      assertEquals(on, r.firstOnOrAfter(on));
+      assertEquals(r.next(on), r.firstOnOrAfter(on.plusDays(1)));
+      on = r.next(on);
+    }
+  }
+
+  @Test
+  void firstOnOrAfterOnceIsTheStartOrNothing() {
+    Recurrence r = rule(Frequency.ONCE, 1, null, null, "2025-03-01");
+    assertEquals(d("2025-03-01"), r.firstOnOrAfter(d("2025-02-01")));
+    assertNull(r.firstOnOrAfter(d("2025-03-02")));
+  }
+
+  @Test
+  void firstOnOrAfterPastTheLastDateIsNull() {
+    Recurrence r = rule(Frequency.YEARLY, 5000, null, null, "9000-01-01");
+    assertNull(r.firstOnOrAfter(d("9000-01-02")));
+  }
+
+  @Test
+  void firstOnOrAfterTheStartNeedsNoStepEvenWithTheLargestInterval() {
+    for (Frequency f : List.of(Frequency.DAILY, Frequency.WEEKLY, Frequency.YEARLY)) {
+      Recurrence r = new Recurrence(f, Long.MAX_VALUE, null, null, d("2025-01-15"));
+      assertEquals(d("2025-01-15"), r.firstOnOrAfter(d("2025-01-15")), f.name());
+      assertNull(r.firstOnOrAfter(d("2025-01-16")), f.name());
+    }
+  }
 }

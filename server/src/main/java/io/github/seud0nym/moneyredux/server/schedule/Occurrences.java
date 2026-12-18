@@ -82,6 +82,7 @@ public final class Occurrences {
    * @param lines the split lines; empty: one uncategorised line of the whole amount
    * @param changes exceptions by rule date
    * @param loan the loan of a loan payment schedule, or null
+   * @param enteredDates rule dates already linked to transactions
    */
   public record Plan(
       Recurrence rule,
@@ -92,12 +93,37 @@ public final class Occurrences {
       long amountCents,
       List<Line> lines,
       Map<LocalDate, Change> changes,
-      Loan loan) {
+      Loan loan,
+      Set<LocalDate> enteredDates) {
+
+    public Plan(
+        Recurrence rule,
+        LocalDate nextDueOn,
+        LocalDate endOn,
+        Long maxOccurrences,
+        long occurrencesDone,
+        long amountCents,
+        List<Line> lines,
+        Map<LocalDate, Change> changes,
+        Loan loan) {
+      this(
+          rule,
+          nextDueOn,
+          endOn,
+          maxOccurrences,
+          occurrencesDone,
+          amountCents,
+          lines,
+          changes,
+          loan,
+          Set.of());
+    }
 
     public Plan {
       lines =
           lines.isEmpty() ? List.of(new Line(amountCents, null, null, false)) : List.copyOf(lines);
       changes = Map.copyOf(changes);
+      enteredDates = Set.copyOf(enteredDates);
     }
   }
 
@@ -129,15 +155,33 @@ public final class Occurrences {
 
   /**
    * The rule dates from {@code nextDueOn}, ending after {@code endOn}, at {@code maxOccurrences},
-   * or after the one date of a schedule that happens once.
+   * or after the one date of a schedule that happens once. Import checks use the stored rule
+   * without filtering dates already linked to transactions.
    */
   public static Iterator<LocalDate> ruleDates(Plan p) {
+    return ruleDates(p, Set.of());
+  }
+
+  /**
+   * The occurrences still to come: the rule dates as {@link #ruleDates(Plan)}, passing over the
+   * plan's dates already linked to transactions, which use no occurrence. Bills, the forecast and
+   * the schedule editor all count by these.
+   */
+  public static Iterator<LocalDate> comingDates(Plan p) {
+    return ruleDates(p, p.enteredDates());
+  }
+
+  private static Iterator<LocalDate> ruleDates(Plan p, Set<LocalDate> enteredDates) {
     return new Iterator<>() {
       private LocalDate current = p.nextDueOn();
       private long done = p.occurrencesDone();
 
       @Override
       public boolean hasNext() {
+        // An override can rewind the rule; already entered dates do not use another occurrence.
+        while (current != null && enteredDates.contains(current)) {
+          current = following(current);
+        }
         if (current == null) {
           return false;
         }
@@ -153,14 +197,18 @@ public final class Occurrences {
           throw new NoSuchElementException();
         }
         LocalDate out = current;
-        LocalDate after = p.rule().next(out);
-        if (after != null && !after.isAfter(out)) {
+        current = following(out);
+        done++;
+        return out;
+      }
+
+      private LocalDate following(LocalDate on) {
+        LocalDate after = p.rule().next(on);
+        if (after != null && !after.isAfter(on)) {
           // A rule that does not move forward would never end.
           throw new IllegalStateException("schedule rule did not advance");
         }
-        current = after;
-        done++;
-        return out;
+        return after;
       }
     };
   }
@@ -231,7 +279,7 @@ public final class Occurrences {
    * only, no amounts, so nothing about the amounts can stop a skip.
    */
   public static Advance advance(Plan p) {
-    Iterator<LocalDate> dates = ruleDates(p);
+    Iterator<LocalDate> dates = comingDates(p);
     long passed = 0;
     LocalDate first = null;
     while (dates.hasNext()) {
@@ -321,7 +369,7 @@ public final class Occurrences {
       }
     }
     List<Work> out = new ArrayList<>();
-    Iterator<LocalDate> dates = ruleDates(p);
+    Iterator<LocalDate> dates = comingDates(p);
     while (dates.hasNext()) {
       LocalDate on = dates.next();
       if (on.isAfter(limit)) {
@@ -337,7 +385,7 @@ public final class Occurrences {
 
   /** A plan's first occurrence, or null when every remaining one is skipped. */
   private static Work first(Plan p, int index) {
-    Iterator<LocalDate> dates = ruleDates(p);
+    Iterator<LocalDate> dates = comingDates(p);
     while (dates.hasNext()) {
       Work w = at(p, index, dates.next());
       if (w != null) {

@@ -37,6 +37,9 @@ public final class ServerApp {
   /** The clock "today" is read from: the system clock, or a fixed one in tests. */
   static final Key<Clock> CLOCK = new Key<>("moneyredux.clock");
 
+  /** Sends a {@link ChangeMessage} to every window while the book is open. */
+  static final Key<Consumer<ChangeMessage>> CHANGES = new Key<>("moneyredux.changes");
+
   /** Where the built web UI sits on the classpath. */
   static final String WEB_ROOT = "/web";
 
@@ -166,11 +169,22 @@ public final class ServerApp {
             });
       }
     }
+    // A data change goes out only while the book is open, as an import's news does: a window that
+    // shows the unlock screen holds no book data to refresh.
+    Consumer<ChangeMessage> changes =
+        message -> {
+          synchronized (bookMessages) {
+            if (shown[0] != null && shown[0].state() == BookState.UNLOCKED) {
+              broadcast(sockets, message, log, Code.CHANGE_BROADCAST_FAILED);
+            }
+          }
+        };
     return Javalin.create(
         cfg -> {
           cfg.startup.showJavalinBanner = false;
           cfg.appData(MODE, config.mode());
           cfg.appData(CLOCK, clock);
+          cfg.appData(CHANGES, changes);
 
           cfg.registerPlugin(
               new OpenApiPlugin(openApi -> openApi.withDocumentationPath(OPENAPI_PATH)));
@@ -218,6 +232,15 @@ public final class ServerApp {
             cfg.routes.get(BillsHandler.LIST_PATH, open(books, BillsHandler::list));
             cfg.routes.post(BillsHandler.ENTER_PATH, open(books, BillsHandler::enter));
             cfg.routes.post(BillsHandler.SKIP_PATH, open(books, BillsHandler::skip));
+            cfg.routes.post(SchedulesHandler.LIST_PATH, open(books, SchedulesHandler::create));
+            cfg.routes.get(SchedulesHandler.ITEM_PATH, open(books, SchedulesHandler::get));
+            cfg.routes.put(SchedulesHandler.ITEM_PATH, open(books, SchedulesHandler::update));
+            cfg.routes.delete(SchedulesHandler.ITEM_PATH, open(books, SchedulesHandler::delete));
+            cfg.routes.post(SchedulesHandler.END_PATH, open(books, SchedulesHandler::end));
+            cfg.routes.put(
+                SchedulesHandler.EXCEPTION_PATH, open(books, SchedulesHandler::putException));
+            cfg.routes.delete(
+                SchedulesHandler.EXCEPTION_PATH, open(books, SchedulesHandler::deleteException));
             cfg.routes.get(ForecastHandler.PATH, open(books, ForecastHandler::get));
             cfg.routes.get(InvestmentsHandler.LIST_PATH, open(books, InvestmentsHandler::list));
             cfg.routes.post(
@@ -316,6 +339,11 @@ public final class ServerApp {
     return book.dsl();
   }
 
+  /** Tells every window that a request changed a row; call once the change is committed. */
+  static void changed(Context ctx, String entity, String uid, String action) {
+    ctx.appData(CHANGES).accept(ChangeMessage.of(entity, uid, action));
+  }
+
   /** The open book's import service, inside an import route. */
   static ImportService imports(Context ctx) {
     ImportService service = ctx.attribute(BookHolder.IMPORTS_ATTR);
@@ -327,12 +355,17 @@ public final class ServerApp {
 
   /** Sends {@code message} to every connected window; one that cannot be reached is dropped. */
   private static void broadcast(Set<WsContext> sockets, Object message, Log log) {
+    broadcast(sockets, message, log, Code.IMPORT_PROGRESS_FAILED);
+  }
+
+  /** As above, logging a window that cannot be reached under {@code failed}. */
+  private static void broadcast(Set<WsContext> sockets, Object message, Log log, Code failed) {
     for (WsContext ctx : sockets) {
       try {
         ctx.send(message);
       } catch (RuntimeException e) {
         sockets.remove(ctx);
-        log.event(Code.IMPORT_PROGRESS_FAILED).with(Field.EXCEPTION, e).emit();
+        log.event(failed).with(Field.EXCEPTION, e).emit();
       }
     }
   }
