@@ -1,7 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
-import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.common.log.Ident;
+import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;

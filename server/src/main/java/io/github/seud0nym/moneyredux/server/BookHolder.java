@@ -182,9 +182,9 @@ public final class BookHolder implements AutoCloseable {
       }
       Object version =
           book.dsl()
-          .fetchValue(
-              "select max(cast(version as integer))"
-                  + " from flyway_schema_history where success = true");
+              .fetchValue(
+                  "select max(cast(version as integer))"
+                      + " from flyway_schema_history where success = true");
       return version instanceof Number number ? number.intValue() : null;
     } finally {
       rw.readLock().unlock();

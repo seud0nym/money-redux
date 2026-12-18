@@ -23,7 +23,9 @@ final class AboutHandler {
       summary = "Build and runtime details",
       tags = {"System"},
       responses = {
-        @OpenApiResponse(status = "200", content = {@OpenApiContent(from = About.class)})
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = About.class)})
       })
   static void get(Context ctx) throws SQLException {
     Mode mode = ctx.appData(ServerApp.MODE);

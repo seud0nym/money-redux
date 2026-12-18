@@ -189,9 +189,7 @@ public final class ServerApp {
           cfg.appData(MODE, config.mode());
           cfg.appData(CLOCK, clock);
           cfg.appData(CHANGES, changes);
-          cfg.appData(
-              ABOUT_SCHEMA_VERSION,
-              () -> books == null ? null : books.schemaVersion());
+          cfg.appData(ABOUT_SCHEMA_VERSION, () -> books == null ? null : books.schemaVersion());
 
           cfg.registerPlugin(
               new OpenApiPlugin(openApi -> openApi.withDocumentationPath(OPENAPI_PATH)));
