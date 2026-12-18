@@ -252,6 +252,15 @@ HTTP by the integration tests (`TransactionsApiTest`).
   one window cannot save old values over a change saved from another. An update that changes anything, its lines
   included, moves on the version of the transaction and of the other side of each of its transfers, so an edit to
   either side makes an editor of the other side stale; an update that changes nothing keeps the version.
+- Accounts are written with `POST /api/accounts` and `PUT /api/accounts/{uid}?version=` (the `version` on the account
+  detail is its `updated_at_ms`, which the `account_updated` trigger moves on every change; a different one is
+  `STALE`, 409). A `PUT` replaces every editable field; `kind` and `currencyCode` are sent and cannot change
+  (`ACCOUNT_KIND_FIXED`; `ACCOUNT_CURRENCY_LOCKED` once there is a transaction). Closing is setting `closedOn`,
+  reopening is clearing it. Every rule of the `account` table is refused with a code and `field` (and `kind`):
+  `ACCOUNT_FIELD_NOT_ALLOWED` (card fields on a non-card, a rate on a loan or investment, a related account on a
+  non-investment), `ACCOUNT_CLOSED_BEFORE_OPENED`, `ACCOUNT_RELATED_SELF`, `UNKNOWN_REFERENCE`, `CONFLICT` (name).
+  Changes are announced as `{"entity":"account",...}`. A re-import still replaces an edited imported account with
+  Money's values and counts it in `replaced_app_edits` (D15); the columns Money does not hold stay the app's.
 - A create is made safe to retry by sending the new transaction's `uid` in the body: a lowercase UUIDv7 made by the
   client (else `BAD_REQUEST` on `uid`; the server makes one when none is sent; a `PUT` refuses it). If a transaction
   already has that uid, nothing has changed it since it was made (its version is still 0), and the request would write

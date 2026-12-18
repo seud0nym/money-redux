@@ -225,7 +225,9 @@ public final class ServerApp {
               cfg.routes.post(ImportHandler.PATH, open(books, ImportHandler::start));
             }
             cfg.routes.get(AccountsHandler.LIST_PATH, open(books, AccountsHandler::list));
+            cfg.routes.post(AccountsHandler.LIST_PATH, open(books, AccountsHandler::create));
             cfg.routes.get(AccountsHandler.ITEM_PATH, open(books, AccountsHandler::get));
+            cfg.routes.put(AccountsHandler.ITEM_PATH, open(books, AccountsHandler::update));
             cfg.routes.get(SettingsHandler.PATH, open(books, SettingsHandler::get));
             cfg.routes.put(SettingsHandler.PATH, open(books, SettingsHandler::put));
             cfg.routes.get(RegisterHandler.PATH, open(books, RegisterHandler::get));

@@ -94,6 +94,19 @@ public enum ErrorCode {
    * and the entry has changed since.
    */
   UID_IN_USE,
+  /** Accounts: {@code kind} cannot change once the account exists. */
+  ACCOUNT_KIND_FIXED,
+  /** Accounts: {@code currencyCode} cannot change once the account has a transaction. */
+  ACCOUNT_CURRENCY_LOCKED,
+  /**
+   * Accounts: the field in {@code field} does not apply to this kind of account ({@code kind}),
+   * such as a credit limit on a bank account.
+   */
+  ACCOUNT_FIELD_NOT_ALLOWED,
+  /** Accounts: {@code closedOn} is before {@code openedOn}. */
+  ACCOUNT_CLOSED_BEFORE_OPENED,
+  /** Accounts: the related account is the account itself. */
+  ACCOUNT_RELATED_SELF,
   /**
    * Import: the details of a new book (base currency, name) were sent, but the book has been made
    * already. Nothing ran.

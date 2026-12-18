@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server;
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.INSTITUTION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.LOYALTY_PROGRAM;
 import static io.github.seud0nym.moneyredux.server.db.Tables.V_ACCOUNT_BALANCE;
 
 import io.javalin.http.Context;
@@ -10,6 +11,7 @@ import io.javalin.openapi.HttpMethod;
 import io.javalin.openapi.OpenApi;
 import io.javalin.openapi.OpenApiContent;
 import io.javalin.openapi.OpenApiParam;
+import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
 import java.util.List;
 import java.util.Map;
@@ -17,8 +19,11 @@ import org.jooq.DSLContext;
 import org.jooq.Record;
 
 /**
- * {@code GET /api/accounts} and {@code GET /api/accounts/{uid}}. Balances come from the {@code
- * v_account_balance} view: sums of integer cents in SQL, no arithmetic here.
+ * {@code GET /api/accounts}, {@code GET /api/accounts/{uid}}, {@code POST /api/accounts} and {@code
+ * PUT /api/accounts/{uid}}. A {@code PUT} sends the {@code version} read ({@link
+ * AccountDetail#version()}) and a different one is refused with {@code STALE}; closing an account
+ * is setting {@code closedOn}, reopening is clearing it. Rules: {@link AccountStore}. Balances come
+ * from the {@code v_account_balance} view: sums of integer cents in SQL, no arithmetic here.
  */
 final class AccountsHandler {
 
@@ -99,7 +104,100 @@ final class AccountsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void get(Context ctx) {
-    DSLContext dsl = ServerApp.dsl(ctx);
+    ctx.json(detail(ServerApp.dsl(ctx), ctx.pathParam("uid")));
+  }
+
+  @OpenApi(
+      path = LIST_PATH,
+      methods = HttpMethod.POST,
+      operationId = "createAccount",
+      summary = "Create an account; one without a group takes its kind's default group",
+      tags = {"Accounts"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = AccountInput.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "201",
+            content = {@OpenApiContent(from = AccountDetail.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void create(Context ctx) {
+    AccountInput in = AccountStore.parse(ctx);
+    AccountDetail out =
+        ServerApp.dsl(ctx)
+            .transactionResult(
+                tx -> {
+                  String uid = new AccountStore(tx.dsl()).create(in);
+                  return detail(tx.dsl(), uid);
+                });
+    ServerApp.changed(ctx, ChangeMessage.ACCOUNT, out.uid(), ChangeMessage.CREATED);
+    ctx.status(201).json(out);
+  }
+
+  @OpenApi(
+      path = ITEM_PATH,
+      methods = HttpMethod.PUT,
+      operationId = "updateAccount",
+      summary =
+          "Replace an account's editable fields; set closedOn to close it, clear it to reopen",
+      tags = {"Accounts"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      queryParams = {
+        @OpenApiParam(
+            name = TransactionsHandler.VERSION,
+            type = Long.class,
+            required = true,
+            description = "The version read; a stale one is refused with STALE")
+      },
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = AccountInput.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = AccountDetail.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void update(Context ctx) {
+    AccountInput in = AccountStore.parse(ctx);
+    long version = TransactionsHandler.version(ctx);
+    String uid = ctx.pathParam("uid");
+    AccountDetail out =
+        ServerApp.dsl(ctx)
+            .transactionResult(
+                tx -> {
+                  new AccountStore(tx.dsl()).update(uid, version, in);
+                  return detail(tx.dsl(), uid);
+                });
+    ServerApp.changed(ctx, ChangeMessage.ACCOUNT, uid, ChangeMessage.UPDATED);
+    ctx.json(out);
+  }
+
+  /** One account's detail; 404 when there is none. */
+  static AccountDetail detail(DSLContext dsl, String uid) {
+    var related = ACCOUNT.as("related");
     // The secret number column is never selected.
     Record r =
         dsl.select(
@@ -120,7 +218,13 @@ final class AccountsHandler {
                 ACCOUNT.CREDIT_LIMIT_CENTS,
                 ACCOUNT.MINIMUM_PAYMENT_CENTS,
                 ACCOUNT.PAYMENT_DUE_DAY,
-                ACCOUNT.NOTES)
+                ACCOUNT.NOTES,
+                ACCOUNT.UPDATED_AT_MS,
+                related.UID,
+                ACCOUNT.INCLUDE_IN_FORECAST,
+                ACCOUNT.SORT_ORDER,
+                ACCOUNT.ANNUAL_RATE_E6,
+                LOYALTY_PROGRAM.UID)
             .from(ACCOUNT)
             .join(V_ACCOUNT_BALANCE)
             .on(V_ACCOUNT_BALANCE.ACCOUNT_ID.eq(ACCOUNT.ID))
@@ -128,31 +232,40 @@ final class AccountsHandler {
             .on(ACCOUNT_GROUP.ID.eq(ACCOUNT.ACCOUNT_GROUP_ID))
             .leftJoin(INSTITUTION)
             .on(INSTITUTION.ID.eq(ACCOUNT.INSTITUTION_ID))
-            .where(ACCOUNT.UID.eq(ctx.pathParam("uid")))
+            .leftJoin(related)
+            .on(related.ID.eq(ACCOUNT.RELATED_ACCOUNT_ID))
+            .leftJoin(LOYALTY_PROGRAM)
+            .on(LOYALTY_PROGRAM.ID.eq(ACCOUNT.LOYALTY_PROGRAM_ID))
+            .where(ACCOUNT.UID.eq(uid))
             .fetchOne();
     if (r == null) {
       throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
     }
-    ctx.json(
-        new AccountDetail(
-            r.get(ACCOUNT.UID),
-            r.get(ACCOUNT.NAME),
-            r.get(ACCOUNT.KIND),
-            r.get(ACCOUNT_GROUP.UID),
-            r.get(ACCOUNT.CURRENCY_CODE),
-            r.get(V_ACCOUNT_BALANCE.BALANCE_CENTS),
-            r.get(V_ACCOUNT_BALANCE.CLEARED_BALANCE_CENTS),
-            r.get(V_ACCOUNT_BALANCE.RECONCILED_BALANCE_CENTS),
-            r.get(ACCOUNT.CLOSED_ON) != null,
-            r.get(ACCOUNT.CLOSED_ON),
-            r.get(ACCOUNT.OPENED_ON),
-            r.get(ACCOUNT.IS_FAVOURITE) == 1,
-            r.get(INSTITUTION.UID),
-            r.get(INSTITUTION.NAME),
-            r.get(ACCOUNT.ACCOUNT_NUMBER_LAST4),
-            r.get(ACCOUNT.CREDIT_LIMIT_CENTS),
-            r.get(ACCOUNT.MINIMUM_PAYMENT_CENTS),
-            r.get(ACCOUNT.PAYMENT_DUE_DAY),
-            r.get(ACCOUNT.NOTES)));
+    return new AccountDetail(
+        r.get(ACCOUNT.UID),
+        r.get(ACCOUNT.NAME),
+        r.get(ACCOUNT.KIND),
+        r.get(ACCOUNT_GROUP.UID),
+        r.get(ACCOUNT.CURRENCY_CODE),
+        r.get(V_ACCOUNT_BALANCE.BALANCE_CENTS),
+        r.get(V_ACCOUNT_BALANCE.CLEARED_BALANCE_CENTS),
+        r.get(V_ACCOUNT_BALANCE.RECONCILED_BALANCE_CENTS),
+        r.get(ACCOUNT.CLOSED_ON) != null,
+        r.get(ACCOUNT.CLOSED_ON),
+        r.get(ACCOUNT.OPENED_ON),
+        r.get(ACCOUNT.IS_FAVOURITE) == 1,
+        r.get(INSTITUTION.UID),
+        r.get(INSTITUTION.NAME),
+        r.get(ACCOUNT.ACCOUNT_NUMBER_LAST4),
+        r.get(ACCOUNT.CREDIT_LIMIT_CENTS),
+        r.get(ACCOUNT.MINIMUM_PAYMENT_CENTS),
+        r.get(ACCOUNT.PAYMENT_DUE_DAY),
+        r.get(ACCOUNT.NOTES),
+        r.get(ACCOUNT.UPDATED_AT_MS),
+        r.get(related.UID),
+        r.get(ACCOUNT.INCLUDE_IN_FORECAST) == 1,
+        r.get(ACCOUNT.SORT_ORDER),
+        r.get(ACCOUNT.ANNUAL_RATE_E6),
+        r.get(LOYALTY_PROGRAM.UID));
   }
 }

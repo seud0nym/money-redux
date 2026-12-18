@@ -67,6 +67,11 @@ final class RequestBody {
     return new RequestBody(m, path);
   }
 
+  /** Whether the property is present, even as null. */
+  boolean has(String field) {
+    return map.containsKey(field);
+  }
+
   /** A string, or null when absent or null. */
   String optionalString(String field) {
     Object v = map.get(field);

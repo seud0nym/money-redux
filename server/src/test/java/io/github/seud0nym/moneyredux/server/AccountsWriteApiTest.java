@@ -1,0 +1,506 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.javalin.Javalin;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Create, update, close and reopen accounts. Synthetic data, canary strings. */
+class AccountsWriteApiTest {
+
+  @TempDir Path tmp;
+
+  private final ByteArrayOutputStream logBuffer = new ByteArrayOutputStream();
+  private final HttpClient http = HttpClient.newHttpClient();
+  private final ObjectMapper json = new ObjectMapper();
+  private Book book;
+  private Connection conn;
+  private WindowTracker tracker;
+  private Javalin app;
+
+  @BeforeEach
+  void start() throws Exception {
+    Log log = Log.consoleOnly(new PrintStream(logBuffer, true, StandardCharsets.UTF_8));
+    book = Book.create(tmp.resolve("x.db"), log);
+    conn = book.connection();
+    tracker = WindowTracker.counting();
+    Config c =
+        new Config(
+            Mode.SERVER,
+            "127.0.0.1",
+            0,
+            Path.of("canary-data-dir"),
+            true,
+            Path.of("canary-data-dir").resolve("logs"),
+            Duration.ofSeconds(15));
+    app = ServerApp.create(c, log, tracker, null, book, null);
+    app.start(c.host(), c.port());
+  }
+
+  @AfterEach
+  void stop() throws Exception {
+    app.stop();
+    tracker.close();
+    conn.close();
+    book.close();
+  }
+
+  private void exec(String sql, Object... params) throws SQLException {
+    try (PreparedStatement ps = conn.prepareStatement(sql)) {
+      for (int i = 0; i < params.length; i++) {
+        ps.setObject(i + 1, params[i]);
+      }
+      ps.executeUpdate();
+    }
+  }
+
+  private long id(String table, String uid) throws SQLException {
+    try (PreparedStatement ps =
+        conn.prepareStatement("select id from " + table + " where uid = ?")) {
+      ps.setString(1, uid);
+      try (ResultSet rs = ps.executeQuery()) {
+        rs.next();
+        return rs.getLong(1);
+      }
+    }
+  }
+
+  private String group(String name, int sort) throws SQLException {
+    String uid = Uid.next();
+    exec("insert into account_group(uid, name, sort_order) values (?, ?, ?)", uid, name, sort);
+    return uid;
+  }
+
+  private String account(String name, String kind, Long groupId, String closedOn, int sort)
+      throws SQLException {
+    exec(
+        "insert or ignore into currency(code, minor_units, is_historic, is_enabled)"
+            + " values ('AUD', 2, 0, 1)");
+    String uid = Uid.next();
+    exec(
+        "insert into account(uid, name, kind, account_group_id, currency_code, opened_on, closed_on,"
+            + " is_value_only, is_favourite, include_in_forecast, sort_order)"
+            + " values (?, ?, ?, ?, 'AUD', '2020-01-01', ?, 0, 0, 1, ?)",
+        uid,
+        name,
+        kind,
+        groupId,
+        closedOn,
+        sort);
+    return uid;
+  }
+
+  private void txn(String accountUid, long cents, String cleared, int isVoid) throws SQLException {
+    long accountId = id("account", accountUid);
+    exec(
+        "insert into txn(uid, account_id, posted_on, kind, amount_cents, cleared_state, is_void)"
+            + " values (?, ?, '2024-01-01', 'standard', ?, ?, ?)",
+        Uid.next(),
+        accountId,
+        cents,
+        cleared,
+        isVoid);
+  }
+
+  private record Reply(int status, JsonNode body) {
+    String code() {
+      return body.get("code").asText();
+    }
+
+    String param(String name) {
+      return body.get("params").get(name).asText();
+    }
+  }
+
+  private Reply send(String method, String path, String body) throws Exception {
+    HttpRequest.Builder b =
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + path))
+            .header("Content-Type", "application/json")
+            .method(method, HttpRequest.BodyPublishers.ofString(body));
+    HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+    String logged = logBuffer.toString(StandardCharsets.UTF_8);
+    assertFalse(logged.contains("CANARY"), "log must not contain a canary");
+    if (r.statusCode() >= 400) {
+      assertFalse(r.body().contains("CANARY"), "an error must not echo a value");
+    }
+    return new Reply(r.statusCode(), r.body().isEmpty() ? null : json.readTree(r.body()));
+  }
+
+  private Reply create(String body) throws Exception {
+    return send("POST", "/api/accounts", body);
+  }
+
+  private Reply put(String uid, long version, String body) throws Exception {
+    return send("PUT", "/api/accounts/" + uid + "?version=" + version, body);
+  }
+
+  /** A body with the required fields and {@code extra} (JSON members, leading comma included). */
+  private static String body(String name, String kind, String extra) {
+    return "{\"name\":\""
+        + name
+        + "\",\"kind\":\""
+        + kind
+        + "\",\"currencyCode\":\"AUD\",\"openedOn\":\"2020-01-01\",\"favourite\":false,"
+        + "\"includeInForecast\":true,\"sortOrder\":0"
+        + extra
+        + "}";
+  }
+
+  private void currency() throws SQLException {
+    exec(
+        "insert or ignore into currency(code, minor_units, is_historic, is_enabled)"
+            + " values ('AUD', 2, 0, 1)");
+    exec(
+        "insert or ignore into currency(code, minor_units, is_historic, is_enabled)"
+            + " values ('NZD', 2, 0, 1)");
+  }
+
+  private String created(String name, String kind, String extra) throws Exception {
+    currency();
+    Reply r = create(body(name, kind, extra));
+    assertEquals(201, r.status(), String.valueOf(r.body()));
+    return r.body().get("uid").asText();
+  }
+
+  private void txn(String accountUid) throws SQLException {
+    exec(
+        "insert into txn(uid, account_id, posted_on, kind, amount_cents, cleared_state, is_void)"
+            + " values (?, ?, '2024-01-01', 'standard', 100, 'uncleared', 0)",
+        Uid.next(),
+        id("account", accountUid));
+  }
+
+  @Test
+  void createMakesAnAccountWithDefaultsAndItsKindsGroup() throws Exception {
+    currency();
+    String g = Uid.next();
+    exec("insert into account_group(uid, name, sort_order) values (?, 'CANARY_G', 1)", g);
+    exec(
+        "insert into account_kind_default(kind, account_group_id) values ('bank', ?)",
+        id("account_group", g));
+
+    Reply r =
+        create(
+            "{\"name\":\"CANARY_NEW\",\"kind\":\"bank\",\"currencyCode\":\"AUD\","
+                + "\"openedOn\":\"2021-02-03\",\"notes\":\"CANARY_NOTE\"}");
+
+    assertEquals(201, r.status());
+    assertEquals("CANARY_NEW", r.body().get("name").asText());
+    assertEquals(g, r.body().get("groupUid").asText());
+    assertTrue(r.body().get("includeInForecast").asBoolean());
+    assertFalse(r.body().get("favourite").asBoolean());
+    assertEquals(0, r.body().get("balanceCents").asLong());
+    assertTrue(r.body().get("version").asLong() > 0);
+    Reply got = send("GET", "/api/accounts/" + r.body().get("uid").asText(), "");
+    assertEquals("CANARY_NOTE", got.body().get("notes").asText());
+  }
+
+  @Test
+  void createWithNullGroupHasNoGroupAndAssetsAreNotForecast() throws Exception {
+    currency();
+    Reply r =
+        create(
+            "{\"name\":\"CANARY_A\",\"kind\":\"asset\",\"currencyCode\":\"AUD\","
+                + "\"openedOn\":\"2021-02-03\",\"groupUid\":null}");
+    assertEquals(201, r.status());
+    assertTrue(r.body().get("groupUid").isNull());
+    assertFalse(r.body().get("includeInForecast").asBoolean());
+  }
+
+  @Test
+  void updateReplacesEveryEditableFieldAndMovesTheVersion() throws Exception {
+    String card = created("CANARY_CARD", "credit_card", "");
+    String g = Uid.next();
+    exec("insert into account_group(uid, name, sort_order) values (?, 'CANARY_G', 1)", g);
+    String inst = Uid.next();
+    exec("insert into institution(uid, name) values (?, 'CANARY_BANK')", inst);
+    String prog = Uid.next();
+    exec("insert into loyalty_program(uid, name, unit) values (?, 'CANARY_PROG', 'points')", prog);
+    long v = send("GET", "/api/accounts/" + card, "").body().get("version").asLong();
+
+    Reply r =
+        put(
+            card,
+            v,
+            body(
+                "CANARY_RENAMED",
+                "credit_card",
+                ",\"groupUid\":\""
+                    + g
+                    + "\",\"institutionUid\":\""
+                    + inst
+                    + "\""
+                    + ",\"closedOn\":\"2022-01-01\",\"accountNumberLast4\":\"1234\""
+                    + ",\"creditLimitCents\":500000,\"minimumPaymentCents\":2500"
+                    + ",\"paymentDueDay\":-1,\"annualRateE6\":19990000"
+                    + ",\"loyaltyProgramUid\":\""
+                    + prog
+                    + "\",\"notes\":\"CANARY_N2\""));
+
+    assertEquals(200, r.status(), String.valueOf(r.body()));
+    JsonNode b = r.body();
+    assertEquals("CANARY_RENAMED", b.get("name").asText());
+    assertEquals(g, b.get("groupUid").asText());
+    assertEquals(inst, b.get("institutionUid").asText());
+    assertEquals("2022-01-01", b.get("closedOn").asText());
+    assertTrue(b.get("closed").asBoolean());
+    assertEquals("1234", b.get("accountNumberLast4").asText());
+    assertEquals(500000, b.get("creditLimitCents").asLong());
+    assertEquals(2500, b.get("minimumPaymentCents").asLong());
+    assertEquals(-1, b.get("paymentDueDay").asLong());
+    assertEquals(19990000, b.get("annualRateE6").asLong());
+    assertEquals(prog, b.get("loyaltyProgramUid").asText());
+    assertTrue(b.get("version").asLong() > v);
+  }
+
+  @Test
+  void closingKeepsHistoryAndReopeningClearsTheDate() throws Exception {
+    String a = created("CANARY_A", "bank", "");
+    txn(a);
+    long v = send("GET", "/api/accounts/" + a, "").body().get("version").asLong();
+
+    Reply closed = put(a, v, body("CANARY_A", "bank", ",\"closedOn\":\"2023-01-01\""));
+    assertEquals(200, closed.status());
+    assertTrue(closed.body().get("closed").asBoolean());
+    assertEquals(100, closed.body().get("balanceCents").asLong());
+
+    Reply reopened = put(a, closed.body().get("version").asLong(), body("CANARY_A", "bank", ""));
+    assertEquals(200, reopened.status());
+    assertFalse(reopened.body().get("closed").asBoolean());
+    assertNull(reopened.body().get("closedOn").textValue());
+  }
+
+  @Test
+  void aStaleVersionIsRefusedAndNothingIsWritten() throws Exception {
+    String a = created("CANARY_A", "bank", "");
+    long v = send("GET", "/api/accounts/" + a, "").body().get("version").asLong();
+    assertEquals(200, put(a, v, body("CANARY_B", "bank", "")).status());
+
+    Reply stale = put(a, v, body("CANARY_C", "bank", ""));
+
+    assertEquals(409, stale.status());
+    assertEquals("STALE", stale.code());
+    assertEquals("CANARY_B", send("GET", "/api/accounts/" + a, "").body().get("name").asText());
+  }
+
+  @Test
+  void updateNeedsAVersionAndAKnownAccount() throws Exception {
+    String a = created("CANARY_A", "bank", "");
+    Reply none = send("PUT", "/api/accounts/" + a, body("CANARY_A", "bank", ""));
+    assertEquals(400, none.status());
+    assertEquals("version", none.param("field"));
+    assertEquals(404, put(Uid.next(), 1, body("CANARY_A", "bank", "")).status());
+  }
+
+  @Test
+  void kindCannotChange() throws Exception {
+    String a = created("CANARY_A", "bank", "");
+    long v = send("GET", "/api/accounts/" + a, "").body().get("version").asLong();
+    Reply r = put(a, v, body("CANARY_A", "cash", ""));
+    assertEquals(400, r.status());
+    assertEquals("ACCOUNT_KIND_FIXED", r.code());
+  }
+
+  @Test
+  void currencyCannotChangeOnceThereIsATransaction() throws Exception {
+    String empty = created("CANARY_E", "bank", "");
+    String used = created("CANARY_U", "bank", "");
+    txn(used);
+    String nzd = body("CANARY_U", "bank", "").replace("\"AUD\"", "\"NZD\"");
+    long vu = send("GET", "/api/accounts/" + used, "").body().get("version").asLong();
+    Reply refused = put(used, vu, nzd);
+    assertEquals(400, refused.status());
+    assertEquals("ACCOUNT_CURRENCY_LOCKED", refused.code());
+
+    long ve = send("GET", "/api/accounts/" + empty, "").body().get("version").asLong();
+    Reply ok = put(empty, ve, body("CANARY_E", "bank", "").replace("\"AUD\"", "\"NZD\""));
+    assertEquals(200, ok.status());
+    assertEquals("NZD", ok.body().get("currency").asText());
+  }
+
+  @Test
+  void cardOnlyAndKindRestrictedFieldsAreRefusedWithTheirKind() throws Exception {
+    currency();
+    String[][] cases = {
+      {"bank", ",\"creditLimitCents\":1", "creditLimitCents"},
+      {"bank", ",\"minimumPaymentCents\":1", "minimumPaymentCents"},
+      {"cash", ",\"paymentDueDay\":5", "paymentDueDay"},
+      {"loan", ",\"annualRateE6\":1", "annualRateE6"},
+      {"investment", ",\"annualRateE6\":1", "annualRateE6"},
+      {"bank", ",\"relatedAccountUid\":\"" + Uid.next() + "\"", "relatedAccountUid"},
+    };
+    for (String[] c : cases) {
+      Reply r = create(body("CANARY_" + c[2] + c[0], c[0], c[1]));
+      assertEquals(400, r.status(), c[2]);
+      assertEquals("ACCOUNT_FIELD_NOT_ALLOWED", r.code());
+      assertEquals(c[2], r.param("field"));
+      assertEquals(c[0], r.param("kind"));
+    }
+  }
+
+  @Test
+  void fieldValuesAreChecked() throws Exception {
+    currency();
+    String[][] cases = {
+      {",\"paymentDueDay\":0", "paymentDueDay", "credit_card"},
+      {",\"paymentDueDay\":32", "paymentDueDay", "credit_card"},
+      {",\"creditLimitCents\":-1", "creditLimitCents", "credit_card"},
+      {",\"minimumPaymentCents\":-1", "minimumPaymentCents", "credit_card"},
+      {",\"accountNumberLast4\":\"12345\"", "accountNumberLast4", "bank"},
+      {",\"closedOn\":\"2020-02-30\"", "closedOn", "bank"},
+      {",\"creditLimitCents\":1.5", "creditLimitCents", "credit_card"},
+    };
+    for (String[] c : cases) {
+      Reply r = create(body("CANARY_V", c[2], c[0]));
+      assertEquals(400, r.status(), c[0]);
+      assertEquals("BAD_REQUEST", r.code());
+      assertEquals(c[1], r.param("field"));
+    }
+    assertEquals(400, create(body("CANARY_V", "savings", "")).status());
+    assertEquals(400, create(body("   ", "bank", "")).status());
+    assertEquals(400, create(body("CANARY_V", "bank", "").replace("\"AUD\"", "\"ZZZ\"")).status());
+  }
+
+  @Test
+  void closedBeforeOpenedIsRefused() throws Exception {
+    currency();
+    Reply r = create(body("CANARY_D", "bank", ",\"closedOn\":\"2019-12-31\""));
+    assertEquals(400, r.status());
+    assertEquals("ACCOUNT_CLOSED_BEFORE_OPENED", r.code());
+    // On the opening day is allowed.
+    assertEquals(201, create(body("CANARY_D", "bank", ",\"closedOn\":\"2020-01-01\"")).status());
+  }
+
+  @Test
+  void relatedAccountMustExistAndCannotBeTheAccountItself() throws Exception {
+    String cash = created("CANARY_CASH", "bank", "");
+    String inv = created("CANARY_INV", "investment", ",\"relatedAccountUid\":\"" + cash + "\"");
+    assertEquals(
+        cash, send("GET", "/api/accounts/" + inv, "").body().get("relatedAccountUid").asText());
+
+    long v = send("GET", "/api/accounts/" + inv, "").body().get("version").asLong();
+    Reply self =
+        put(inv, v, body("CANARY_INV", "investment", ",\"relatedAccountUid\":\"" + inv + "\""));
+    assertEquals(400, self.status());
+    assertEquals("ACCOUNT_RELATED_SELF", self.code());
+
+    Reply unknown =
+        put(
+            inv,
+            v,
+            body("CANARY_INV", "investment", ",\"relatedAccountUid\":\"" + Uid.next() + "\""));
+    assertEquals(400, unknown.status());
+    assertEquals("UNKNOWN_REFERENCE", unknown.code());
+    assertEquals("relatedAccountUid", unknown.param("field"));
+  }
+
+  @Test
+  void unknownGroupInstitutionAndProgramAreRefused() throws Exception {
+    currency();
+    for (String f : new String[] {"groupUid", "institutionUid", "loyaltyProgramUid"}) {
+      Reply r = create(body("CANARY_X", "credit_card", ",\"" + f + "\":\"" + Uid.next() + "\""));
+      assertEquals(400, r.status(), f);
+      assertEquals("UNKNOWN_REFERENCE", r.code());
+      assertEquals(f, r.param("field"));
+    }
+  }
+
+  @Test
+  void aDuplicateNameIsAConflictOnCreateAndUpdate() throws Exception {
+    created("CANARY_ONE", "bank", "");
+    String two = created("CANARY_TWO", "bank", "");
+    Reply dup = create(body("canary_one", "bank", ""));
+    assertEquals(409, dup.status());
+    assertEquals("CONFLICT", dup.code());
+    long v = send("GET", "/api/accounts/" + two, "").body().get("version").asLong();
+    assertEquals(409, put(two, v, body("CANARY_ONE", "bank", "")).status());
+    // Keeping its own name is not a clash.
+    assertEquals(200, put(two, v, body("CANARY_TWO", "bank", ",\"notes\":\"x\"")).status());
+  }
+
+  @Test
+  void unknownPropertiesAndBadBodiesAreRefused() throws Exception {
+    currency();
+    assertEquals(
+        400, create(body("CANARY_P", "bank", ",\"accountNumberSecret\":\"CANARY_S\"")).status());
+    assertEquals(400, create("[]").status());
+    HttpRequest r =
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + "/api/accounts"))
+            .header("Content-Type", "text/plain")
+            .POST(HttpRequest.BodyPublishers.ofString(body("CANARY_P", "bank", "")))
+            .build();
+    assertEquals(415, http.send(r, HttpResponse.BodyHandlers.ofString()).statusCode());
+  }
+
+  @Test
+  void aWriteRollsBackAsAWholeWhenARuleFails() throws Exception {
+    String a = created("CANARY_A", "bank", "");
+    long v = send("GET", "/api/accounts/" + a, "").body().get("version").asLong();
+    Reply r = put(a, v, body("CANARY_CHANGED", "bank", ",\"closedOn\":\"2019-01-01\""));
+    assertEquals(400, r.status());
+    Reply after = send("GET", "/api/accounts/" + a, "");
+    assertEquals("CANARY_A", after.body().get("name").asText());
+    assertEquals(v, after.body().get("version").asLong());
+  }
+
+  @Test
+  void changesAreAnnouncedToOtherWindows() throws Exception {
+    List<String> seen = new CopyOnWriteArrayList<>();
+    HttpClient ws = HttpClient.newHttpClient();
+    ws.newWebSocketBuilder()
+        .buildAsync(
+            URI.create("ws://127.0.0.1:" + app.port() + "/api/ws"),
+            new WebSocket.Listener() {
+              @Override
+              public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
+                seen.add(data.toString());
+                w.request(1);
+                return null;
+              }
+            })
+        .get(5, TimeUnit.SECONDS)
+        .request(1);
+    String a = created("CANARY_W", "bank", "");
+    long v = send("GET", "/api/accounts/" + a, "").body().get("version").asLong();
+    put(a, v, body("CANARY_W2", "bank", ""));
+    long deadline = System.currentTimeMillis() + 5_000;
+    while (seen.stream().filter(m -> m.contains("\"entity\":\"account\"")).count() < 2
+        && System.currentTimeMillis() < deadline) {
+      Thread.sleep(50);
+    }
+    List<String> account = seen.stream().filter(m -> m.contains("\"entity\":\"account\"")).toList();
+    assertEquals(2, account.size(), seen.toString());
+    assertTrue(account.get(0).contains("\"action\":\"created\"") && account.get(0).contains(a));
+    assertTrue(account.get(1).contains("\"action\":\"updated\""));
+    assertFalse(account.toString().contains("CANARY"));
+  }
+}
