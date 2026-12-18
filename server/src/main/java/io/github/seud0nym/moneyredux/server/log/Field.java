@@ -25,6 +25,8 @@ import java.util.Locale;
  */
 public enum Field implements LogField {
   MODE(Mode.class),
+  VERSION(FieldKind.IDENT),
+  COMMIT_SHORT(FieldKind.IDENT),
   PORT(FieldKind.NUM),
   STATUS(FieldKind.NUM),
   ERROR_CODE(ErrorCode.class),

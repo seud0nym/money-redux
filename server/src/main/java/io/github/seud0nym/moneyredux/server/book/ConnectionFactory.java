@@ -167,6 +167,17 @@ final class ConnectionFactory {
     return ds.getConnection();
   }
 
+  static String sqliteVersion() throws SQLException {
+    try (Connection connection = inMemory();
+        Statement statement = connection.createStatement();
+        ResultSet result = statement.executeQuery("select sqlite_version()")) {
+      if (!result.next()) {
+        throw new SQLException("SQLite version unavailable");
+      }
+      return result.getString(1);
+    }
+  }
+
   /**
    * @param create whether the file may be created: false for {@code open}, which never creates
    */

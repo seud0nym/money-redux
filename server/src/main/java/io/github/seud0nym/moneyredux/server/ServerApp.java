@@ -24,6 +24,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import org.jooq.DSLContext;
 
 /** Builds the Javalin app: API routes, OpenAPI description, error mapping and the web UI. */
@@ -33,6 +34,9 @@ public final class ServerApp {
 
   /** The book the server serves, in whatever state it is; set only when one is given. */
   static final Key<BookHolder> BOOKS = new Key<>("moneyredux.books");
+
+  static final Key<Supplier<Integer>> ABOUT_SCHEMA_VERSION =
+      new Key<>("moneyredux.aboutSchemaVersion");
 
   /** The clock "today" is read from: the system clock, or a fixed one in tests. */
   static final Key<Clock> CLOCK = new Key<>("moneyredux.clock");
@@ -185,6 +189,9 @@ public final class ServerApp {
           cfg.appData(MODE, config.mode());
           cfg.appData(CLOCK, clock);
           cfg.appData(CHANGES, changes);
+          cfg.appData(
+              ABOUT_SCHEMA_VERSION,
+              () -> books == null ? null : books.schemaVersion());
 
           cfg.registerPlugin(
               new OpenApiPlugin(openApi -> openApi.withDocumentationPath(OPENAPI_PATH)));
@@ -204,6 +211,7 @@ public final class ServerApp {
             new ServerGuard(config.access()).install(cfg);
           }
           cfg.routes.get(HealthHandler.PATH, HealthHandler::get);
+          cfg.routes.get(AboutHandler.PATH, AboutHandler::get);
           if (books != null) {
             cfg.appData(BOOKS, books);
             cfg.routes.get(BookHandler.STATE_PATH, BookHandler::state);

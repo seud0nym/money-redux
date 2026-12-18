@@ -6,6 +6,12 @@ used for change notifications and standalone shutdown, and the built web UI.
 Built so far (foundation F2): configuration, `GET /api/health`, the OpenAPI description at `/api/openapi.json`,
 the shared error body and the web UI file serving, the book file (F4, below) and the standalone lifecycle (F3, below).
 
+`GET /api/about` reports the packaged version, full and short commit ids, commit and build times, the build's dirty
+flag, operating mode, current book schema version (null when no book is open), SQLite version and Java runtime
+version. It contains no file paths or machine or user names. Run `java -jar server/target/money-redux.jar --version`
+to print the version, short commit and commit date and exit without starting the server or opening a book. Source
+archives without Git metadata report the commit fields as `unknown`.
+
 ## Run
 
 The entry point is `io.github.seud0nym.moneyredux.server.Main`. From the repository root, `mvn verify -pl server -am` builds `server/target/money-redux.jar`, a shaded jar holding the

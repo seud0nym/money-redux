@@ -173,6 +173,24 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
+  /** The current Flyway version, or null when no book is open. */
+  public Integer schemaVersion() {
+    rw.readLock().lock();
+    try {
+      if (state != BookState.UNLOCKED || book == null) {
+        return null;
+      }
+      Object version =
+          book.dsl()
+          .fetchValue(
+              "select max(cast(version as integer))"
+                  + " from flyway_schema_history where success = true");
+      return version instanceof Number number ? number.intValue() : null;
+    } finally {
+      rw.readLock().unlock();
+    }
+  }
+
   /** Whether the import routes are served (once the book is unlocked). */
   boolean importsEnabled() {
     return importsFor != null;
