@@ -29,7 +29,7 @@ data · 8 later features · 9 open questions.
 | Enums | `TEXT` with a `CHECK (x IN (...))`. Labels are i18n keys in the web app, never stored text. SQLite cannot alter a `CHECK`, so a new value means a table rebuild: values known to be coming are listed now |
 | Names | `COLLATE NOCASE` on names users search or must keep unique |
 | Import refs | `mny_id INTEGER UNIQUE` (nullable) on tables imported from Money: the Money handle (`hacct`, `htrn`...). Never used as a key or join in app code |
-| Deletes | Hard delete, recorded in `deleted_row` by trigger. "Hidden" and "closed" are states, not deletes (D7). Anything history refers to (payee, category, classification value, security, account) is `RESTRICT`: hide it, or merge it into another first |
+| Deletes | Hard delete, recorded in `deleted_row` by trigger. "Hidden" and "closed" are states, not deletes (D7). Anything history refers to (payee, category, classification value, security, account) is `RESTRICT`: hide it (close it, for an account: D19), or merge it into another first |
 | `ON DELETE` | `RESTRICT` where history would be lost, `CASCADE` only for children owned by the deleted row (a transaction's splits), `SET NULL` for references that are not history (a default category) |
 
 "Std" in a table below means the four standard columns: `id`, `uid`, `created_at_ms`, `updated_at_ms`. Link
@@ -1996,6 +1996,26 @@ Opened from this design, in the v0.2 milestone, and linked from issue #265:
     docs on core dumps.
 
 D11's account-number encryption (with the `book` holder) stays with D11's own build work.
+
+### D19. No hidden flag on accounts (issue #80)
+
+Payees, categories, classification values and securities have `is_hidden`; `account` has only
+`closed_on`. Issue #30 asked for "closed and hidden flags" in `GET /api/accounts`, so the question was whether an
+account needs a hidden state of its own.
+
+Money has none to import: its `ACCT` table has `fClosed` and `fFavorite` but no `fHidden` column, unlike `FI`, `CAT`,
+`PAY` and `SEC` (money-notes, verified on the synthetic sample). An account Money no longer shows is a closed one.
+
+| Option | For | Against |
+|---|---|---|
+| **A. No hidden flag: closed is the account's "out of the way" state** | One state, the one Money has; closing already keeps history and drops the account out of pickers (3.2) | An open account cannot be tucked away without closing it |
+| B. App-only `account.is_hidden` | Hide an open account (a dormant one still holding a balance) without a closing date | A second state with no Money source (every import writes 0); the account list, pickers, totals and forecasts must each decide what hidden means beside closed |
+
+**Decided: A.** An account is open or closed. Closed accounts keep their history, stay in the account list (shown or
+not by the list's own filter) and drop out of pickers; they are what "hide it" means for an account in section 1's
+delete rule. `AccountSummary` and `AccountDetail` carry `closed` and `closedOn`, and no `hidden`; #30's acceptance
+criterion is amended to match. If hiding an open account is wanted later, it is a new migration and a new decision,
+not a change to this one.
 
 ## 5. MoneyRedux review
 
