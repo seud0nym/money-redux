@@ -49,9 +49,9 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
       `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/comments/<comment id>/resolve`).
       - **All comments** (CodeRabbit, Codex, people): make the fixes yourself, inside the issue's scope.
         Reply to declined comments with the reason and resolve their threads where the session can.
-        Apply the same fix-or-decline decision to other CodeRabbit findings in the review body, including a requested
-        manual fix inside the issue's scope. CodeRabbit nitpicks and outside-diff comments go in the report (step 10),
-        not into code.
+        Apply the same fix-or-decline decision to other CodeRabbit findings in the review body (nitpicks and
+        outside-diff comments), including a fix the user requests inside the issue's scope. Fix the ones you accept;
+        the ones you decline go in the report (step 10), not into code.
       If anything changed, re-run step 5's checks on the result, fix what they report, and push your fixes as one
       commit. Only after the checks pass and the push succeeds, confirm each fix is on the PR, then reply describing
       the fix and resolve its thread where the session can. If checks, push, or confirmation fail, leave the affected
