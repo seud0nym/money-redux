@@ -59,8 +59,11 @@ using structure only (see `privacy-and-logging.md`).
   de-duplicate deterministically and log how many collisions it handled.
 
 - Accounts Money no longer shows (matured or sold investments, possibly deleted) are still ACCT rows with their full
-  history. The extractor stages them like any other account. Whether ACCT has a hidden or deleted flag beyond
-  `fClosed` is **(unverified)**; the loader may want one to decide what to show in Actual.
+  history. The extractor stages them like any other account.
+- `ACCT` has no hidden column. **Verified on the synthetic sample (2026-12-18, issue #80):** its columns include
+  `fClosed` and `fFavorite` but no `fHidden` (which `FI`, `CAT`, `PAY` and `SEC` have). `fClosed` is set on 1 of the
+  34 sample accounts. `grfFlags` is 512 on one open account and 0 on the rest; its bits' meaning is **(unverified)**,
+  and nothing reads it. So the app's account has no hidden flag (schema design D19): closed is the only such state.
 - The extractor checks these columns exist with the expected types before transforming (`stage.column_missing`
   otherwise), and logs a count per `at` code (`stage.account_kind`) so the code mapping can be checked against Money.
 
