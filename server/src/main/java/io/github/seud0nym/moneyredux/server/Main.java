@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.log.Code;
@@ -28,6 +29,19 @@ public final class Main {
 
   public static void main(String[] args) {
     Log.silenceLibraryLogging();
+
+    if (args.length == 1 && args[0].equals("--version")) {
+      BuildInfo build = BuildInfo.current();
+      System.out.println( // lint-allow-console
+          "money-redux "
+              + build.version()
+              + " ("
+              + build.commitShort()
+              + ", "
+              + build.commitTime()
+              + ")");
+      return;
+    }
 
     Config config;
     try {
@@ -104,6 +118,8 @@ public final class Main {
       log.event(Code.SERVER_STARTED)
           .with(Field.MODE, config.mode())
           .with(Field.PORT, app.port())
+          .with(Field.VERSION, Ident.of(BuildInfo.current().version(), 1))
+          .with(Field.COMMIT_SHORT, Ident.of(BuildInfo.current().commitShort(), 2))
           .emit();
       log.event(Code.SERVER_NO_LOGIN).emit();
     } catch (RuntimeException e) {

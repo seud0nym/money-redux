@@ -1,9 +1,11 @@
 package io.github.seud0nym.moneyredux.server.standalone;
 
+import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.ApiException;
 import io.github.seud0nym.moneyredux.server.BookHolder;
 import io.github.seud0nym.moneyredux.server.BookStarter;
+import io.github.seud0nym.moneyredux.server.BuildInfo;
 import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
 import io.github.seud0nym.moneyredux.server.ServerApp;
@@ -285,7 +287,13 @@ public final class Standalone {
       started.shutdown();
       throw fail(log, StandaloneException.Reason.LOCK_FAILED, e);
     }
-    log.event(Code.SERVER_STARTED).with(Field.MODE, config.mode()).with(Field.PORT, port).emit();
+    BuildInfo build = BuildInfo.current();
+    log.event(Code.SERVER_STARTED)
+        .with(Field.MODE, config.mode())
+        .with(Field.PORT, port)
+        .with(Field.VERSION, Ident.of(build.version(), 1))
+        .with(Field.COMMIT_SHORT, Ident.of(build.commitShort(), 2))
+        .emit();
     // A window that fails to open is logged; with no window the server stops after firstConnect.
     // A browser removed since canOpen counts as such a failure: a second launch may already have
     // been given a launch code, and its window keeps its allowance to connect.

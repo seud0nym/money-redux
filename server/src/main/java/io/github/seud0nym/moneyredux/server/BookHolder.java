@@ -32,6 +32,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import org.jooq.impl.DSL;
 
 /**
  * The book the server serves, and its state (docs/schema-design.md D18.4, D18.9): no book yet,
@@ -168,6 +169,26 @@ public final class BookHolder implements AutoCloseable {
     rw.readLock().lock();
     try {
       return new BookStatus(state, encrypted);
+    } finally {
+      rw.readLock().unlock();
+    }
+  }
+
+  /** The current Flyway version, or null when no book is open. */
+  public Integer schemaVersion() {
+    rw.readLock().lock();
+    try {
+      if (state != BookState.UNLOCKED || book == null) {
+        return null;
+      }
+      var history = DSL.table(DSL.name("flyway_schema_history"));
+      var version = DSL.field(DSL.name("version"), String.class);
+      var success = DSL.field(DSL.name("success"), Boolean.class);
+      return book.dsl()
+          .select(DSL.max(version.cast(Integer.class)))
+          .from(history)
+          .where(success.isTrue())
+          .fetchOne(0, Integer.class);
     } finally {
       rw.readLock().unlock();
     }

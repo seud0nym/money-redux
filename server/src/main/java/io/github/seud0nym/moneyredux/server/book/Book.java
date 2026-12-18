@@ -53,6 +53,11 @@ import org.jooq.tools.jdbc.SingleConnectionDataSource;
  */
 public final class Book implements AutoCloseable {
 
+  /** SQLite library version supplied by the configured JDBC driver. */
+  public static String sqliteVersion() throws SQLException {
+    return ConnectionFactory.sqliteVersion();
+  }
+
   static final String MIGRATIONS = "classpath:db/migration";
 
   /**
