@@ -239,9 +239,13 @@ final class BillsHandler {
       if (!o.linesMatch()) {
         throw conflict(ErrorCode.BILL_SPLITS_MISMATCH);
       }
-      for (ScheduleStore.LineInfo l : s.lines()) {
+      for (int i = 0; i < s.lines().size(); i++) {
+        ScheduleStore.LineInfo l = s.lines().get(i);
         if (l.transferAccountId() == null) {
           continue;
+        }
+        if (o.lineAmounts().get(i) == Long.MIN_VALUE) {
+          throw badRequest("lines[" + i + "].amountCents");
         }
         if (l.transferAccountId().equals(s.accountId())) {
           throw conflict(ErrorCode.TRANSFER_SAME_ACCOUNT);

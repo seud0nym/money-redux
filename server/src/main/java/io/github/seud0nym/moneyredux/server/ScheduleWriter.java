@@ -134,6 +134,10 @@ final class ScheduleWriter {
     LocalDate next;
     if (in.nextDueOn() != null) {
       next = LocalDate.parse(in.nextDueOn());
+      if (dsl.fetchExists(
+          TXN, TXN.SCHEDULE_ID.eq(s.getId()).and(TXN.SCHEDULE_OCCURRENCE_ON.eq(in.nextDueOn())))) {
+        throw RequestBody.badRequest("nextDueOn");
+      }
     } else if (sameRule(s, in)) {
       next = date(s.getNextDueOn());
     } else {
@@ -206,11 +210,18 @@ final class ScheduleWriter {
               plan.amountCents(),
               plan.lines(),
               changes,
-              plan.loan());
+              plan.loan(),
+              plan.enteredDates());
       Occurrences.Occurrence o =
           Occurrences.entry(changed, occurrenceOn, ScheduleStore.booked(dsl));
       if (o == null || !o.linesMatch()) {
         throw new ApiException(400, ErrorCode.SPLITS_DO_NOT_SUM, Map.of("field", "amountCents"));
+      }
+      for (int i = 0; i < plan.lines().size(); i++) {
+        if (plan.lines().get(i).transferAccountId() != null
+            && o.lineAmounts().get(i) == Long.MIN_VALUE) {
+          throw RequestBody.badRequest("amountCents");
+        }
       }
     }
     // Plain statements: the table is WITHOUT ROWID, which a record's insert cannot read back.
@@ -355,6 +366,9 @@ final class ScheduleWriter {
       }
       Long transferId = null;
       if (l.transferAccountUid() != null) {
+        if (l.amountCents() == Long.MIN_VALUE) {
+          throw RequestBody.badRequest(at(i) + ".amountCents");
+        }
         String field = at(i) + ".transferAccountUid";
         transferId = accountId(l.transferAccountUid(), field);
         if (transferId.equals(accountId)) {

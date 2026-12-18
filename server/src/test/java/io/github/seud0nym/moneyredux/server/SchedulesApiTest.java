@@ -491,6 +491,16 @@ class SchedulesApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void semiMonthlySelectorsMustDifferAfterDefaultsButBeforeClamping() throws Exception {
+    ObjectNode in = input(chq, -100, "semi_monthly", "2025-02-28");
+    refuseCreate(in.deepCopy().put("monthDay2", 13), 400, "BAD_REQUEST", "monthDay2");
+    refuseCreate(in.deepCopy().put("monthDay", -1), 400, "BAD_REQUEST", "monthDay2");
+
+    JsonNode d = create(in.put("monthDay", 31).put("monthDay2", -1));
+    assertEquals("2025-02-28", d.get("nextDueOn").asText());
+  }
+
+  @Test
   void lastDayOfMonthAndSemiMonthlyRulesAreAccepted() throws Exception {
     JsonNode a = create(input(chq, -100, "monthly", "2025-01-31").put("monthDay", -1));
     JsonNode b =
@@ -1179,6 +1189,28 @@ class SchedulesApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void rewindingToAnUnbookedDatePassesOverAnEnteredOccurrence() throws Exception {
+    JsonNode d = create(monthly(-100).put("nextDueOn", "2025-02-15").put("maxOccurrences", 3));
+    String uid = d.get("uid").asText();
+    String enter = "/api/bills/" + uid + "/enter";
+    post(enter, body("2025-02-15", null), 201);
+    JsonNode after = detail(uid);
+
+    refuseUpdate(
+        uid, inputOf(after, false).put("nextDueOn", "2025-02-15"), 400, "BAD_REQUEST", "nextDueOn");
+    put(at(uid, version(after)), inputOf(after, false).put("nextDueOn", "2025-01-15"), 200);
+
+    assertEquals(
+        List.of("2025-01-15", "2025-03-15"), texts(bills("?until=2025-03-31"), "occurrenceOn"));
+    JsonNode entered = post(enter, body("2025-01-15", null), 201);
+    assertEquals("2025-03-15", entered.get("nextDueOn").asText());
+    assertError(post(enter, body("2025-02-15", null), 409), "BILL_NOT_DUE", null);
+    post(enter, body("2025-03-15", null), 201);
+    assertEquals(3, detail(uid).get("occurrencesDone").asInt());
+    assertEquals(3, count("txn"));
+  }
+
+  @Test
   void skippingABillMovesTheVersion() throws Exception {
     JsonNode d = create(input(chq, -100, "monthly", "2025-01-05"));
     String uid = d.get("uid").asText();
@@ -1553,6 +1585,25 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     assertError(put(path, changeBody("soon", null), 400), "BAD_REQUEST", "movedToOn");
 
     assertEquals(before, snapshot());
+  }
+
+  @Test
+  void transferAmountsMustHaveARepresentableOppositeSide() throws Exception {
+    ObjectNode invalid = monthly(Long.MIN_VALUE);
+    invalid.putArray("lines").add(lineNode(Long.MIN_VALUE, null, sav));
+    refuseCreate(invalid, 400, "BAD_REQUEST", "lines[0].amountCents");
+
+    ObjectNode valid = monthly(-100);
+    valid.putArray("lines").add(lineNode(-100, null, sav));
+    JsonNode d = create(valid);
+    String uid = d.get("uid").asText();
+    refuseUpdate(uid, invalid, 400, "BAD_REQUEST", "lines[0].amountCents");
+
+    String path = exAt(uid, "2025-01-15", version(d));
+    assertError(put(path, changeBody(null, Long.MIN_VALUE), 400), "BAD_REQUEST", "amountCents");
+    assertEquals(0, detail(uid).get("exceptions").size());
+    put(path, changeBody(null, -150L), 200);
+    post("/api/bills/" + uid + "/enter", body("2025-01-15", null), 201);
   }
 
   @Test

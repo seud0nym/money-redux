@@ -133,6 +133,7 @@ public final class ScheduleStore {
     Map<Long, List<LineInfo>> lines = lines(dsl, ids);
     Map<Long, Map<LocalDate, Occurrences.Change>> changes = changes(dsl, ids);
     Map<Long, Occurrences.Loan> loans = loans(dsl, lines);
+    Map<Long, Set<LocalDate>> entered = enteredDates(dsl, which);
 
     List<Loaded> out = new ArrayList<>(heads.size());
     for (Record r : heads) {
@@ -188,7 +189,8 @@ public final class ScheduleStore {
                               enterable && l.transferAccountId() != null))
                   .toList(),
               changes.getOrDefault(id, Map.of()),
-              loan);
+              loan,
+              entered.getOrDefault(id, Set.of()));
       List<LineInfo> shown =
           stored.isEmpty()
               ? List.of(
@@ -218,6 +220,23 @@ public final class ScheduleStore {
               plan));
     }
     return out;
+  }
+
+  private static Map<Long, Set<LocalDate>> enteredDates(DSLContext dsl, Condition schedules) {
+    Map<Long, Set<LocalDate>> entered = new HashMap<>();
+    dsl.selectDistinct(TXN.SCHEDULE_ID, TXN.SCHEDULE_OCCURRENCE_ON)
+        .from(SCHEDULE)
+        .join(TXN)
+        .on(TXN.SCHEDULE_ID.eq(SCHEDULE.ID))
+        .and(TXN.SCHEDULE_OCCURRENCE_ON.ge(SCHEDULE.NEXT_DUE_ON))
+        .where(schedules)
+        .fetch()
+        .forEach(
+            r ->
+                entered
+                    .computeIfAbsent(r.value1(), id -> new HashSet<>())
+                    .add(LocalDate.parse(r.value2())));
+    return entered;
   }
 
   private static Map<Long, List<LineInfo>> lines(DSLContext dsl, List<Long> scheduleIds) {

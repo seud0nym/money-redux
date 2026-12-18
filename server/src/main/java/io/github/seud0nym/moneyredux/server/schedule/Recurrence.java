@@ -105,6 +105,15 @@ public record Recurrence(
     return c.isAfter(d) ? d : c;
   }
 
+  /** Whether a semi-monthly rule selects the same day twice, before calendar clamping. */
+  public boolean hasDuplicateSemiMonthlyDays() {
+    if (frequency != Frequency.SEMI_MONTHLY) {
+      return false;
+    }
+    int[] days = semiMonthlyDays();
+    return days[0] == days[1];
+  }
+
   /** The two days of a semi-monthly rule, as stored or derived from the start. */
   private int[] semiMonthlyDays() {
     int d1;

@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server;
 import io.github.seud0nym.moneyredux.server.schedule.Frequency;
 import io.github.seud0nym.moneyredux.server.schedule.Recurrence;
 import io.javalin.http.Context;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -91,11 +92,17 @@ final class ScheduleInputParser {
         && frequency != Frequency.YEARLY) {
       throw badRequest("monthDay");
     }
-    if (monthDay2 != null && (frequency != Frequency.SEMI_MONTHLY || monthDay2.equals(monthDay))) {
+    if (monthDay2 != null && frequency != Frequency.SEMI_MONTHLY) {
       throw badRequest("monthDay2");
     }
 
     String startOn = body.requiredDate("startOn");
+    long intervalCount = interval == null ? 1L : interval;
+    if (frequency == Frequency.SEMI_MONTHLY
+        && new Recurrence(frequency, intervalCount, monthDay, monthDay2, LocalDate.parse(startOn))
+            .hasDuplicateSemiMonthlyDays()) {
+      throw badRequest("monthDay2");
+    }
     String nextDueOn = optionalDate(body, "nextDueOn");
     String endOn = optionalDate(body, "endOn");
     Long maxOccurrences = body.optionalLong("maxOccurrences");
@@ -134,7 +141,7 @@ final class ScheduleInputParser {
         amountMethod,
         estimateCount,
         frequency.dbValue(),
-        interval == null ? 1L : interval,
+        intervalCount,
         monthDay,
         monthDay2,
         startOn,
