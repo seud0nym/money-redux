@@ -475,7 +475,14 @@ final class ScheduleWriter {
     // Only the exceptions' own dates are kept, however many rule dates lie between them.
     Set<LocalDate> wanted = new HashSet<>(later);
     Set<LocalDate> reached = new HashSet<>();
-    Iterator<LocalDate> dates = Occurrences.ruleDates(plan(rule, next, in, s.getOccurrencesDone()));
+    Set<LocalDate> entered =
+        dsl.selectDistinct(TXN.SCHEDULE_OCCURRENCE_ON)
+            .from(TXN)
+            .where(TXN.SCHEDULE_ID.eq(s.getId()))
+            .and(TXN.SCHEDULE_OCCURRENCE_ON.ge(next.toString()))
+            .fetchSet(r -> LocalDate.parse(r.value1()));
+    Iterator<LocalDate> dates =
+        Occurrences.comingDates(plan(rule, next, in, s.getOccurrencesDone(), entered));
     while (dates.hasNext() && reached.size() < wanted.size()) {
       LocalDate d = dates.next();
       if (d.isAfter(last)) {
@@ -519,7 +526,7 @@ final class ScheduleWriter {
 
   /** The dates-only plan of a schedule as sent, for its rule dates. */
   private static Occurrences.Plan plan(
-      Recurrence rule, LocalDate next, ScheduleInput in, long done) {
+      Recurrence rule, LocalDate next, ScheduleInput in, long done, Set<LocalDate> entered) {
     return new Occurrences.Plan(
         rule,
         next,
@@ -529,7 +536,8 @@ final class ScheduleWriter {
         in.amountCents(),
         List.of(),
         Map.of(),
-        null);
+        null,
+        entered);
   }
 
   /**
@@ -545,9 +553,9 @@ final class ScheduleWriter {
     }
   }
 
-  /** Whether {@code on} is one of the plan's coming rule dates. */
+  /** Whether {@code on} is one of the plan's coming occurrences, as the bills count them. */
   private static boolean isRuleDate(Occurrences.Plan plan, LocalDate on) {
-    Iterator<LocalDate> dates = Occurrences.ruleDates(plan);
+    Iterator<LocalDate> dates = Occurrences.comingDates(plan);
     while (dates.hasNext()) {
       LocalDate d = dates.next();
       if (!d.isBefore(on)) {

@@ -1230,6 +1230,27 @@ class SchedulesApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void aRewindPastAnEnteredOccurrenceKeepsTheChangeOnTheLastOccurrence() throws Exception {
+    JsonNode d = create(monthly(-100).put("nextDueOn", "2025-02-15").put("maxOccurrences", 3));
+    String uid = d.get("uid").asText();
+    post("/api/bills/" + uid + "/enter", body("2025-02-15", null), 201);
+    JsonNode changed =
+        put(exAt(uid, "2025-03-15", version(detail(uid))), changeBody(null, -250L), 200);
+
+    JsonNode after =
+        put(at(uid, version(changed)), inputOf(changed, false).put("nextDueOn", "2025-01-15"), 200);
+
+    assertEquals(List.of("2025-03-15"), texts(after.get("exceptions"), "occurrenceOn"));
+    assertEquals(
+        List.of("2025-01-15", "2025-03-15"), texts(bills("?until=2025-03-31"), "occurrenceOn"));
+    put(exAt(uid, "2025-03-15", version(after)), changeBody(null, -300L), 200);
+    assertError(
+        send("PUT", exAt(uid, "2025-02-15", version(detail(uid))), skipBody().toString(), 400),
+        "NOT_AN_OCCURRENCE",
+        "occurrenceOn");
+  }
+
+  @Test
   void skippingABillMovesTheVersion() throws Exception {
     JsonNode d = create(input(chq, -100, "monthly", "2025-01-05"));
     String uid = d.get("uid").asText();

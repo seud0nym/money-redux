@@ -162,6 +162,15 @@ public final class Occurrences {
     return ruleDates(p, Set.of());
   }
 
+  /**
+   * The occurrences still to come: the rule dates as {@link #ruleDates(Plan)}, passing over the
+   * plan's dates already linked to transactions, which use no occurrence. Bills, the forecast and
+   * the schedule editor all count by these.
+   */
+  public static Iterator<LocalDate> comingDates(Plan p) {
+    return ruleDates(p, p.enteredDates());
+  }
+
   private static Iterator<LocalDate> ruleDates(Plan p, Set<LocalDate> enteredDates) {
     return new Iterator<>() {
       private LocalDate current = p.nextDueOn();
@@ -270,7 +279,7 @@ public final class Occurrences {
    * only, no amounts, so nothing about the amounts can stop a skip.
    */
   public static Advance advance(Plan p) {
-    Iterator<LocalDate> dates = ruleDates(p, p.enteredDates());
+    Iterator<LocalDate> dates = comingDates(p);
     long passed = 0;
     LocalDate first = null;
     while (dates.hasNext()) {
@@ -360,7 +369,7 @@ public final class Occurrences {
       }
     }
     List<Work> out = new ArrayList<>();
-    Iterator<LocalDate> dates = ruleDates(p, p.enteredDates());
+    Iterator<LocalDate> dates = comingDates(p);
     while (dates.hasNext()) {
       LocalDate on = dates.next();
       if (on.isAfter(limit)) {
@@ -376,7 +385,7 @@ public final class Occurrences {
 
   /** A plan's first occurrence, or null when every remaining one is skipped. */
   private static Work first(Plan p, int index) {
-    Iterator<LocalDate> dates = ruleDates(p, p.enteredDates());
+    Iterator<LocalDate> dates = comingDates(p);
     while (dates.hasNext()) {
       Work w = at(p, index, dates.next());
       if (w != null) {
