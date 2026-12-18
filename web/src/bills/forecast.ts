@@ -1,6 +1,7 @@
 import type { components } from '../api/schema'
 
-export type Forecast = components['schemas']['Forecast']
+/** One account's line of a forecast. */
+export type Forecast = components['schemas']['ForecastAccount']
 
 /**
  * The days the balance bottoms out on: each day lower than the last different balance before it

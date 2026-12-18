@@ -51,7 +51,12 @@ abstract class ScheduleApiTestBase {
     "CANARY_LOAN",
     "CANARY_USD",
     "CANARY_OTHER",
-    "CANARY_LINE"
+    "CANARY_LINE",
+    "CANARY_CARD",
+    "CANARY_GROUP",
+    "CANARY_CLOSED",
+    "CANARY_HIDDEN",
+    "CANARY_WALLET"
   };
 
   @TempDir Path tmp;

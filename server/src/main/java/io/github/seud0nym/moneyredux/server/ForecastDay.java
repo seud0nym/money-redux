@@ -3,7 +3,7 @@ package io.github.seud0nym.moneyredux.server;
 import java.util.List;
 
 /**
- * One day of a {@link Forecast}.
+ * One day of a {@link ForecastAccount}.
  *
  * @param on {@code YYYY-MM-DD}
  * @param balanceCents the projected balance at the end of the day

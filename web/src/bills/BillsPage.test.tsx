@@ -53,11 +53,11 @@ const accounts = {
   ],
 }
 
+// The forecast's line for the account asked for.
 const forecast = {
   accountUid: 'a-1',
   currency: 'USD',
-  fromOn: '2030-01-01',
-  untilOn: '2030-01-03',
+  inTotal: true,
   startBalanceCents: 100000,
   endBalanceCents: 250000,
   omittedTransfers: 2,
@@ -66,6 +66,20 @@ const forecast = {
     { on: '2030-01-02', balanceCents: 40000, items: [] },
     { on: '2030-01-03', balanceCents: 250000, items: [] },
   ],
+  lowPoints: [{ on: '2030-01-02', balanceCents: 40000 }],
+}
+
+const forecastResponse = {
+  currency: 'USD',
+  fromOn: '2030-01-01',
+  untilOn: '2030-01-03',
+  startBalanceCents: 100000,
+  endBalanceCents: 250000,
+  omittedTransfers: 2,
+  omittedAccounts: 0,
+  days: forecast.days.map(({ on, balanceCents }) => ({ on, balanceCents })),
+  lowPoints: forecast.lowPoints,
+  accounts: [forecast],
 }
 
 const get = vi.fn()
@@ -107,7 +121,7 @@ beforeEach(() => {
         ? { data: { bills }, error: undefined }
         : path === '/api/accounts'
           ? { data: accounts, error: undefined }
-          : { data: forecast, error: undefined },
+          : { data: forecastResponse, error: undefined },
     ),
   )
 })
@@ -167,7 +181,7 @@ describe('bills list', () => {
           ? { data: { bills: [] }, error: undefined }
           : path === '/api/accounts'
             ? { data: accounts, error: undefined }
-            : { data: forecast, error: undefined },
+            : { data: forecastResponse, error: undefined },
       ),
     )
     renderPage()
@@ -184,7 +198,7 @@ describe('forecast', () => {
     )
     expect(screen.getByText(/2 transfers from schedules/)).toBeInTheDocument()
     const call = get.mock.calls.find(([p]) => p === '/api/forecast')
-    expect(call?.[1].params.query.account).toBe('a-1')
+    expect(call?.[1].params.query.account).toEqual(['a-1'])
     expect(call?.[1].params.query.until).toMatch(/^\d{4}-\d{2}-\d{2}$/)
   })
 
@@ -201,7 +215,9 @@ describe('forecast', () => {
     await userEvent.click(saver)
     await waitFor(() =>
       expect(
-        get.mock.calls.some(([p, o]) => p === '/api/forecast' && o.params.query.account === 'a-2'),
+        get.mock.calls.some(
+          ([p, o]) => p === '/api/forecast' && o.params.query.account?.[0] === 'a-2',
+        ),
       ).toBe(true),
     )
   })
