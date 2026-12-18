@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
 import io.javalin.openapi.OpenApiNullable;
+import io.javalin.openapi.OpenApiRequired;
 
 /**
  * The body of {@code POST /api/accounts} and {@code PUT /api/accounts/{uid}}. A {@code PUT}
@@ -10,12 +11,12 @@ import io.javalin.openapi.OpenApiNullable;
  * is not editable here.
  */
 record AccountInput(
-    String name,
-    String kind,
-    String currencyCode,
+    @OpenApiRequired String name,
+    @OpenApiRequired String kind,
+    @OpenApiRequired String currencyCode,
     @OpenApiNullable String groupUid,
     @OpenApiNullable String institutionUid,
-    String openedOn,
+    @OpenApiRequired String openedOn,
     @OpenApiNullable String closedOn,
     @OpenApiNullable String relatedAccountUid,
     @OpenApiNullable Boolean favourite,
