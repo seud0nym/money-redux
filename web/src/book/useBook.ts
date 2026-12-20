@@ -1,4 +1,10 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  type QueryClient,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
@@ -405,6 +411,28 @@ function subscribeRekeyDone(onChange: () => void) {
 /** The query key of whether the book has a machine key: book data, dropped when the book closes. */
 export const MACHINE_KEY_KEY = ['machine-key']
 
+/** The mutation key of making or revoking the machine key. */
+const MACHINE_KEY_MUTATION = ['machine-key-change']
+
+/**
+ * Whether a machine key is being made or revoked in this window. Re-keying, removing encryption and
+ * changing the password wait for it, and it waits for them ({@link useBookChangeBusy}): a re-key
+ * drops the machine wrap, so the two must not overlap, or a key could be shown for a book it no
+ * longer opens.
+ */
+export function useMachineKeyBusy(): boolean {
+  return useIsMutating({ mutationKey: MACHINE_KEY_MUTATION }) > 0
+}
+
+/** Whether a change to the book's keys other than the machine key is running in this window. */
+export function useBookChangeBusy(): boolean {
+  return (
+    useIsMutating({
+      predicate: (m) => m.options.mutationKey?.[0] !== MACHINE_KEY_MUTATION[0],
+    }) > 0
+  )
+}
+
 /** The name the machine key's text download always has. */
 export const MACHINE_KEY_FILE = 'money-redux-machine-key.txt'
 
@@ -430,6 +458,7 @@ export function useMakeMachineKey() {
   const client = useQueryClient()
   return useMutation({
     ...ALWAYS,
+    mutationKey: MACHINE_KEY_MUTATION,
     ...SECRET_MUTATION,
     mutationFn: async (password: Secret) => {
       const { data, error } = await api.POST('/api/book/machine-key', {
@@ -449,6 +478,7 @@ export function useRevokeMachineKey() {
   const client = useQueryClient()
   return useMutation({
     ...ALWAYS,
+    mutationKey: MACHINE_KEY_MUTATION,
     ...SECRET_MUTATION,
     mutationFn: async (password: Secret) => {
       const { data, error } = await api.POST('/api/book/machine-key/revoke', {

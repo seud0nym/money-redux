@@ -1,5 +1,5 @@
 import { Alert, Button, Code, Group, PasswordInput, Stack, Text, Title } from '@mantine/core'
-import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import {
@@ -7,6 +7,7 @@ import {
   Secret,
   useMachineKey,
   useMakeMachineKey,
+  useBookChangeBusy,
   useKeyGeneration,
   useRevokeMachineKey,
 } from './useBook'
@@ -28,12 +29,9 @@ export function MachineKeySettings() {
   const [password, setPassword] = useState('')
   const [kept, setShown] = useState<{ key: string; generation: number } | null>(null)
   const generation = useKeyGeneration()
-  // The generation when an answer arrives, not when its request was sent: the server runs a make
-  // after a rotation it waited for, so a key that comes back after one is for the new book.
-  const latestGeneration = useRef(generation)
-  useEffect(() => {
-    latestGeneration.current = generation
-  }, [generation])
+  // A re-key, removing encryption or a password change running in this window: making or revoking
+  // waits for it, and it waits for these, so a key is never shown for a book it no longer opens.
+  const otherChangeBusy = useBookChangeBusy()
   // A key shown before the recovery key was replaced or encryption removed, or one whose wrap has
   // since gone (a password changed with the recovery key), no longer opens the book.
   const shown = kept && kept.generation === generation && present.data !== false ? kept.key : null
@@ -47,11 +45,11 @@ export function MachineKeySettings() {
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
-    if (!password) return
+    if (!password || otherChangeBusy) return
     if (open === 'make') {
       make.mutate(new Secret(password), {
         onSuccess: (key) => {
-          setShown({ key, generation: latestGeneration.current })
+          setShown({ key, generation })
           setOpen(null)
           // The key now lives only in this component's state, not in the mutation cache.
           make.reset()
@@ -127,7 +125,7 @@ export function MachineKeySettings() {
                 type="submit"
                 color={open === 'revoke' ? 'red' : undefined}
                 loading={pending}
-                disabled={!password}
+                disabled={!password || otherChangeBusy}
               >
                 {open === 'make'
                   ? present.data

@@ -565,7 +565,7 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     await waitFor(() => expect(screen.queryByTestId('machine-key')).toBeNull())
   })
 
-  it('shows a key that arrives after a rotation it waited for', async () => {
+  it('lets no re-key or password change start while a machine key is being made', async () => {
     get.mockResolvedValue({ data: { present: false } })
     let answer: (value: unknown) => void = () => {}
     post.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
@@ -573,10 +573,14 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Make a machine key' }))
     await userEvent.type(screen.getByLabelText('Book password'), PASSWORD)
     await userEvent.click(screen.getByRole('button', { name: 'Make a machine key' }))
-    // The server ran this make after a rotation, so the key is for the re-keyed book.
-    act(() => setRekeyDone('rotated'))
+    // A re-key drops the machine wrap: it must not run under a key that is on its way.
+    await userEvent.click(screen.getByRole('button', { name: 'Remove encryption' }))
+    await userEvent.click(screen.getByLabelText('I understand that the book will not be encrypted'))
+    await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
+    expect(screen.getByRole('button', { name: 'Remove encryption' })).toBeDisabled()
     act(() => answer({ data: { machineKey: MACHINE_KEY } }))
     expect(await screen.findByTestId('machine-key')).toHaveTextContent(MACHINE_KEY)
+    expect(screen.getByRole('button', { name: 'Remove encryption' })).toBeEnabled()
   })
 
   it('is not offered to a window that may not send secrets', () => {
