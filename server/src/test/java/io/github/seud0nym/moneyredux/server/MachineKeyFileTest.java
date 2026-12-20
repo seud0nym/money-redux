@@ -138,6 +138,30 @@ class MachineKeyFileTest {
   }
 
   @Test
+  void aFileBesideTheRealBookIsRefusedWhenTheBookFileIsALink() throws Exception {
+    // The book file in the books folder is a link to a book elsewhere: the real book's folder is
+    // protected too, so a backup of it cannot carry the key that opens the book.
+    Path realBooks = Files.createDirectories(root.resolve("real-books"));
+    Path realBook = Files.writeString(realBooks.resolve("book.sqlite"), "synthetic");
+    Files.createSymbolicLink(bookFolder.resolve("book.sqlite"), realBook);
+    Path f = keyFile(realBooks, "rw-------");
+    assertEquals(ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR, refused(f).reason());
+  }
+
+  @Test
+  void aDotDotAfterAFolderLinkIsCheckedAsTheFileThatOpeningItReaches() throws Exception {
+    // outside/link -> data/sub, so outside/link/../book.key opens data/book.key, not
+    // outside/book.key: the check must look at the file that is read.
+    Path sub = Files.createDirectories(data.resolve("sub"));
+    keyFile(data, "rw-------");
+    keyFile(outside, "rw-------");
+    Path link = outside.resolve("link");
+    Files.createSymbolicLink(link, sub);
+    Path configured = Path.of(link + "/../book.key");
+    assertEquals(ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR, refused(configured).reason());
+  }
+
+  @Test
   void aSymlinkFromOutsideToAFileOutsideIsAccepted() throws Exception {
     assumeTrue(posix());
     Path real = keyFile(outside, "rw-------");

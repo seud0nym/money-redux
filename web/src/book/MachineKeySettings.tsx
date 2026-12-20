@@ -7,6 +7,7 @@ import {
   Secret,
   useMachineKey,
   useMakeMachineKey,
+  useKeyGeneration,
   useRevokeMachineKey,
 } from './useBook'
 
@@ -25,7 +26,11 @@ export function MachineKeySettings() {
   const revoke = useRevokeMachineKey()
   const [open, setOpen] = useState<Open>(null)
   const [password, setPassword] = useState('')
-  const [shown, setShown] = useState<string | null>(null)
+  const [kept, setShown] = useState<{ key: string; generation: number } | null>(null)
+  const generation = useKeyGeneration()
+  // A key shown before the recovery key was replaced or encryption removed, or one whose wrap has
+  // since gone (a password changed with the recovery key), no longer opens the book.
+  const shown = kept && kept.generation === generation && present.data !== false ? kept.key : null
 
   const close = () => {
     setOpen(null)
@@ -40,7 +45,7 @@ export function MachineKeySettings() {
     if (open === 'make') {
       make.mutate(new Secret(password), {
         onSuccess: (key) => {
-          setShown(key)
+          setShown({ key, generation })
           setOpen(null)
           // The key now lives only in this component's state, not in the mutation cache.
           make.reset()
@@ -130,7 +135,8 @@ export function MachineKeySettings() {
             </Group>
           </Stack>
         </form>
-      ) : (
+      ) : present.data === undefined ? null : (
+        // Offered only once it is known whether a key exists, so replacing one is never a surprise.
         <Group>
           <Button variant="default" onClick={() => setOpen('make')}>
             {present.data ? t('book.machineKey.replace') : t('book.machineKey.make')}

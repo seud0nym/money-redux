@@ -17,9 +17,9 @@ import java.util.Set;
  *
  * <ul>
  *   <li>It must be a regular file (a link to one is followed), else {@code BOOK_KEY_FILE_UNUSABLE}.
- *   <li>It must not be inside the data folder or the book's folder, as given or once links are
- *       followed: a backup of one would then carry both the book and the key that opens it ({@code
- *       BOOK_KEY_FILE_IN_DATA_DIR}).
+ *   <li>It must not be inside the data folder or the book's folder (the real book's too, when the
+ *       book file is a link), as given or once links are followed: a backup of one would then carry
+ *       both the book and the key that opens it ({@code BOOK_KEY_FILE_IN_DATA_DIR}).
  *   <li>Group or others must not be able to write to it ({@code BOOK_KEY_FILE_NOT_PRIVATE}): they
  *       could replace it.
  *   <li>Group or others being able to read it is logged ({@code server.book_key_file_readable}),
@@ -43,13 +43,16 @@ final class MachineKeyFile {
     if (given == null) {
       return;
     }
-    Path file = given.toAbsolutePath().normalize();
+    // The file the server will open: links followed before any "..", as opening it does. Only the
+    // lexical form below is normalised, and only to compare it with the folders.
+    Path abs = given.toAbsolutePath();
+    Path file = abs.normalize();
     Path real;
     try {
-      if (!Files.isRegularFile(file)) {
+      if (!Files.isRegularFile(abs)) {
         throw refused(ConfigException.Reason.BOOK_KEY_FILE_UNUSABLE);
       }
-      real = file.toRealPath();
+      real = abs.toRealPath();
     } catch (IOException | RuntimeException e) {
       throw refused(ConfigException.Reason.BOOK_KEY_FILE_UNUSABLE);
     }
@@ -78,12 +81,22 @@ final class MachineKeyFile {
   }
 
   /**
-   * The data folder and the book's folder, each as given and, where it exists, with links followed.
+   * The data folder and the book's folder, each as given and, where it exists, with links followed;
+   * and, when the book file itself is a link, the folder of the real book.
    */
   private static List<Path> protectedFolders(Config config) {
     List<Path> folders = new ArrayList<>();
     Path data = config.dataDir().toAbsolutePath().normalize();
-    Path bookFolder = config.bookFile().toAbsolutePath().normalize().getParent();
+    Path book = config.bookFile().toAbsolutePath();
+    Path bookFolder = book.normalize().getParent();
+    try {
+      Path realBookFolder = book.toRealPath().getParent();
+      if (realBookFolder != null) {
+        folders.add(realBookFolder);
+      }
+    } catch (IOException | RuntimeException e) {
+      // No book yet: its folder as given is checked below.
+    }
     for (Path folder : new Path[] {data, bookFolder}) {
       if (folder == null) {
         continue;

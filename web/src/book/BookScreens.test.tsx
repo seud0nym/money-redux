@@ -542,6 +542,29 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     expect(screen.queryByTestId('machine-key')).toBeNull()
   })
 
+  it('offers no machine key until it is known whether the book has one', async () => {
+    get.mockResolvedValue(refused('INTERNAL_ERROR'))
+    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    expect(
+      await screen.findByText(/could not find out whether the book has a machine key/),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Make a machine key' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Replace the machine key' })).toBeNull()
+  })
+
+  it('stops showing a new key once the book no longer has it', async () => {
+    get.mockResolvedValue({ data: { present: false } })
+    post.mockResolvedValueOnce({ data: { machineKey: MACHINE_KEY } })
+    const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    await userEvent.click(await screen.findByRole('button', { name: 'Make a machine key' }))
+    await userEvent.type(screen.getByLabelText('Book password'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Make a machine key' }))
+    expect(await screen.findByTestId('machine-key')).toHaveTextContent(MACHINE_KEY)
+    // A password changed with the recovery key makes the key file afresh, without the machine wrap.
+    act(() => client.setQueryData(['machine-key'], false))
+    await waitFor(() => expect(screen.queryByTestId('machine-key')).toBeNull())
+  })
+
   it('is not offered to a window that may not send secrets', () => {
     renderWith(<SecuritySettings />, blockedClient('UNLOCKED', true))
     expect(screen.queryByRole('button', { name: 'Make a machine key' })).toBeNull()

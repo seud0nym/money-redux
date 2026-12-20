@@ -324,8 +324,12 @@ export function useRemoveEncryption() {
   }, SECRET_MUTATION)
 }
 
-/** Change the book password, with the current password or the recovery key. */
+/**
+ * Change the book password, with the current password or the recovery key. With the recovery key
+ * the key file is made afresh, without a machine key's wrap, so whether there is one is read again.
+ */
 export function useChangePassword() {
+  const client = useQueryClient()
   return useStateChange(
     async (input: ({ password: Secret } | { recoveryKey: Secret }) & { newPassword: Secret }) => {
       const current =
@@ -337,6 +341,7 @@ export function useChangePassword() {
       })
       if (error || !data) throw apiError(error)
       setRekeyDone('passwordChanged')
+      void client.invalidateQueries({ queryKey: MACHINE_KEY_KEY })
       return data
     },
     SECRET_MUTATION,
@@ -433,6 +438,8 @@ export function useMakeMachineKey() {
       if (error || !data?.machineKey) throw apiError(error)
       return data.machineKey
     },
+    // A status read still on its way must not overwrite what this change sets.
+    onMutate: () => client.cancelQueries({ queryKey: MACHINE_KEY_KEY }),
     onSuccess: () => client.setQueryData(MACHINE_KEY_KEY, true),
   })
 }
@@ -450,6 +457,7 @@ export function useRevokeMachineKey() {
       if (error || !data) throw apiError(error)
       return data.present
     },
+    onMutate: () => client.cancelQueries({ queryKey: MACHINE_KEY_KEY }),
     onSuccess: (present) => client.setQueryData(MACHINE_KEY_KEY, present),
   })
 }
