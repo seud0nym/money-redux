@@ -151,7 +151,9 @@ class MachineKeyFileTest {
   @Test
   void aDotDotAfterAFolderLinkIsCheckedAsTheFileThatOpeningItReaches() throws Exception {
     // outside/link -> data/sub, so outside/link/../book.key opens data/book.key, not
-    // outside/book.key: the check must look at the file that is read.
+    // outside/book.key: the check must look at the file that is read. POSIX only: Windows itself
+    // removes ".." before following links, so there both read the same file anyway.
+    assumeTrue(posix());
     Path sub = Files.createDirectories(data.resolve("sub"));
     keyFile(data, "rw-------");
     keyFile(outside, "rw-------");

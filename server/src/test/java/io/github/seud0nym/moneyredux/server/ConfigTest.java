@@ -658,23 +658,34 @@ class ConfigTest {
     assertNull(load(SERVER, Map.of()).bookKeyFile());
   }
 
+  /**
+   * An absolute path on this platform ({@code C:\\...} on Windows), and its text with {@code /}.
+   */
+  private Path absolute(String relative) {
+    return work.getRoot().resolve(relative);
+  }
+
+  private static String text(Path p) {
+    // Forward slashes: a properties file reads a backslash as an escape, and Windows accepts both.
+    return p.toString().replace('\\', '/');
+  }
+
   @Test
   void bookKeyFileTakesFlagVariableAndPropertiesFileInThatOrder() throws Exception {
-    Path file = props("key.properties", "book-key-file=/srv/canary-keys/from-file.key\n");
+    Path fromFile = absolute("srv/canary-keys/from-file.key");
+    Path fromEnv = absolute("srv/canary-keys/from-env.key");
+    Path fromFlag = absolute("srv/canary-keys/from-flag.key");
+    Path file = props("key.properties", "book-key-file=" + text(fromFile) + "\n");
+    assertEquals(fromFile, load(serverWith("--config=" + file), Map.of()).bookKeyFile());
     assertEquals(
-        Path.of("/srv/canary-keys/from-file.key"),
-        load(serverWith("--config=" + file), Map.of()).bookKeyFile());
-    assertEquals(
-        Path.of("/srv/canary-keys/from-env.key"),
-        load(
-                serverWith("--config=" + file),
-                Map.of("MONEYREDUX_BOOK_KEY_FILE", "/srv/canary-keys/from-env.key"))
+        fromEnv,
+        load(serverWith("--config=" + file), Map.of("MONEYREDUX_BOOK_KEY_FILE", text(fromEnv)))
             .bookKeyFile());
     assertEquals(
-        Path.of("/srv/canary-keys/from-flag.key"),
+        fromFlag,
         load(
-                serverWith("--config=" + file, "--book-key-file=/srv/canary-keys/from-flag.key"),
-                Map.of("MONEYREDUX_BOOK_KEY_FILE", "/srv/canary-keys/from-env.key"))
+                serverWith("--config=" + file, "--book-key-file=" + text(fromFlag)),
+                Map.of("MONEYREDUX_BOOK_KEY_FILE", text(fromEnv)))
             .bookKeyFile());
   }
 
@@ -694,9 +705,9 @@ class ConfigTest {
 
   @Test
   void anAbsoluteBookKeyFileIsKept() throws Exception {
+    Path secret = absolute("run/secrets/canary.key");
     assertEquals(
-        Path.of("/run/secrets/canary.key"),
-        load(serverWith("--book-key-file=/run/secrets/canary.key"), Map.of()).bookKeyFile());
+        secret, load(serverWith("--book-key-file=" + text(secret)), Map.of()).bookKeyFile());
   }
 
   @Test
