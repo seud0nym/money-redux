@@ -21,8 +21,8 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
    with the PR template completed and `Closes #$ARGUMENTS`. Use the REST API, which works in local and cloud
    sessions alike: `gh api repos/{owner}/{repo}/pulls -f title=... -f head=<branch> -f base=main -f body=...`.
 7. **Wait for Greptile to reach 5/5.** Greptile reviews every push by itself; do not trigger it. CodeRabbit allows
-   only one review an hour, so it is requested once, in step 8, after Greptile is satisfied. Repeat this round, at
-   most 4 times:
+   only one review an hour across all the user's repos, so it is requested once, in step 8, after Greptile is
+   satisfied. Repeat this round, at most 4 times:
    1. Note the PR's head commit (`gh api repos/{owner}/{repo}/pulls/<pr> --jq .head.sha`). Wait up to 15 minutes,
       checking every minute or two, until Greptile's check on that commit has finished:
       `gh api repos/{owner}/{repo}/commits/<head>/check-runs --jq '.check_runs[] | select(.name == "Greptile Review") | "\(.status) \(.conclusion)"'`.
@@ -45,7 +45,8 @@ Work issue #$ARGUMENTS end to end. One issue, one branch, one small PR.
    `coderabbitai[bot]` in `.../reviews` whose `commit_id` is the head, or its check on the head
    (`select(.name == "CodeRabbit")`) at `completed success` (a clean review may post nothing). Its check can stay
    in progress after the review is posted, so the review itself is enough. If CodeRabbit answers that it is
-   rate-limited, or nothing arrives within the wait, do not retry: report the PR as awaiting CodeRabbit's review
+   rate-limited (the limit is shared with other repos and PRs, so this can happen on a first request), or nothing
+   arrives within the wait, do not retry: report the PR as awaiting CodeRabbit's review
    and let the user re-request it.
 9. **Answer the reviews, until there are none left.** Repeat this round, at most 4 times:
    1. Collect what is new since the last round: the review bodies from `.../reviews` (CodeRabbit puts nitpicks

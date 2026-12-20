@@ -89,9 +89,9 @@ Importer: `java -jar importer/mny/target/importer-mny.jar extract --money <file.
 - **Model choice** follows the issue's label: `model:opus` for the data model, import mapping, money arithmetic
   (loans, forecasts, holdings), the register grid and anything ambiguous; `model:sonnet` for well-specified
   endpoints, screens and tests.
-- Greptile reviews every push. CodeRabbit allows one review an hour, so `/issue` requests it once per PR, after
-  Greptile shows 5/5, and never re-requests it after fix commits (Greptile reviews those). Codex reviews when the
-  user triggers it. Address each reviewer's comments or explain why not.
+- Greptile reviews every push. CodeRabbit allows one review an hour across all repos, so `/issue` requests it once
+  per PR, after Greptile shows 5/5, and never re-requests it after fix commits (Greptile reviews those). Codex
+  reviews when the user triggers it. Address each reviewer's comments or explain why not.
 - Record each newly verified Money fact in `importer/mny/docs/money-notes.md`, marked as verified on a real file
   or a synthetic sample.
 
