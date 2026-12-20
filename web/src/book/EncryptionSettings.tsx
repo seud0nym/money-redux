@@ -24,6 +24,7 @@ import {
   useFinishRotate,
   useRekeyDone,
   useMachineKeyBusy,
+  useStageKeyChange,
   useRemoveEncryption,
 } from './useBook'
 
@@ -418,6 +419,8 @@ function ReplaceRecoveryKey({ onDone }: { onDone: () => void }) {
   const finish = useFinishRotate()
   const [password, setPassword] = useState('')
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+  // Until it is confirmed or this form is left, a machine key must not be made or revoked.
+  useStageKeyChange(recoveryKey !== null)
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()

@@ -17,6 +17,8 @@ import {
   Secret,
   setRekeyDone,
   useBookState,
+  useChangePassword,
+  useFinishRotate,
   useKnownBookState,
   useLock,
 } from './useBook'
@@ -596,6 +598,64 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Make a machine key' }))
     await userEvent.type(screen.getByLabelText('Book password'), PASSWORD)
     expect(screen.getByRole('button', { name: 'Make a machine key' })).toBeEnabled()
+  })
+
+  it('makes or revokes no machine key while a new recovery key waits to be confirmed', async () => {
+    get.mockResolvedValue({ data: { present: true } })
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    await userEvent.click(screen.getByRole('button', { name: 'Replace recovery key' }))
+    await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Get a new recovery key' }))
+    expect(await screen.findByTestId('recovery-key')).toHaveTextContent(KEY)
+    // The server would drop the staged key: it must be confirmed or cancelled first.
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke the machine key' }))
+    await userEvent.type(screen.getByLabelText('Book password'), PASSWORD)
+    expect(screen.getByTestId('machine-key-wait')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Revoke the machine key' })).toBeDisabled()
+    await userEvent.click(screen.getAllByRole('button', { name: 'Cancel' })[0])
+    await waitFor(() => expect(screen.queryByTestId('recovery-key')).toBeNull())
+    expect(screen.queryByTestId('machine-key-wait')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Revoke the machine key' })).toBeEnabled()
+  })
+
+  it('records at once that a finished rotation dropped the machine key', async () => {
+    const client = allowedClient('UNLOCKED', true)
+    client.setQueryData(['machine-key'], true)
+    post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
+    const { result } = renderHook(() => useFinishRotate(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    })
+    await act(() => result.current.mutateAsync('Z9Y8'))
+    expect(client.getQueryData(['machine-key'])).toBe(false)
+  })
+
+  it('records at once that a password changed with the recovery key dropped the machine key, and not with the password', async () => {
+    const NEW_PASSWORD = 'CANARY_NEW_PASSWORD_4b7f'
+    const client = allowedClient('UNLOCKED', true)
+    client.setQueryData(['machine-key'], true)
+    post.mockResolvedValue({ data: { state: 'UNLOCKED', encrypted: true } })
+    const { result } = renderHook(() => useChangePassword(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    })
+    await act(() =>
+      result.current.mutateAsync({
+        password: new Secret(PASSWORD),
+        newPassword: new Secret(NEW_PASSWORD),
+      }),
+    )
+    expect(client.getQueryData(['machine-key'])).toBe(true)
+    await act(() =>
+      result.current.mutateAsync({
+        recoveryKey: new Secret(KEY),
+        newPassword: new Secret(NEW_PASSWORD),
+      }),
+    )
+    expect(client.getQueryData(['machine-key'])).toBe(false)
   })
 
   it('is not offered to a window that may not send secrets', () => {

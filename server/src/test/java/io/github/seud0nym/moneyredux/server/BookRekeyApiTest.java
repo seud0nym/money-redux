@@ -434,6 +434,42 @@ class BookRekeyApiTest {
     assertNothingLogged();
   }
 
+  @Test
+  void aRefusedMachineKeyRequestLeavesAnotherWindowsPendingRotation() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("rotate-machine-refused.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+
+    String newRecovery = shown(beginRotate());
+    String wrong = "{\"password\":" + q(WRONG_PASSWORD) + "}";
+    assertError(post(BookHandler.MACHINE_KEY_PATH, wrong), 401, "UNLOCK_FAILED");
+    assertError(post(BookHandler.MACHINE_KEY_REVOKE_PATH, wrong), 401, "UNLOCK_FAILED");
+    // A revoke with nothing to revoke writes nothing, so it leaves the rotation too.
+    Resp revoked = post(BookHandler.MACHINE_KEY_REVOKE_PATH, "{\"password\":" + q(PASSWORD) + "}");
+    assertEquals(200, revoked.status(), revoked.body());
+    assertState(finish("/api/book/rotate", lastGroup(newRecovery)), "UNLOCKED", true);
+    assertNothingLogged();
+  }
+
+  @Test
+  void aMachineKeyMadeDuringAPendingRotationDropsTheRotation() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("rotate-machine-made.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+
+    String newRecovery = shown(beginRotate());
+    Resp made = post(BookHandler.MACHINE_KEY_PATH, "{\"password\":" + q(PASSWORD) + "}");
+    assertEquals(200, made.status(), made.body());
+    String machineKey = made.json().get("machineKey").asText();
+    secrets.add(machineKey);
+    secrets.add(machineKey.replace("-", ""));
+    // The pending wraps would not carry the new machine key, so the rotation must start again.
+    assertError(finish("/api/book/rotate", lastGroup(newRecovery)), 409, "SETUP_NOT_STARTED");
+    assertNothingLogged();
+  }
+
   // ---- decrypt ----
 
   @Test

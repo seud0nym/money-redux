@@ -8,6 +8,7 @@ import {
   useMachineKey,
   useMakeMachineKey,
   useBookChangeBusy,
+  useKeyChangeStaged,
   useKeyGeneration,
   useRevokeMachineKey,
 } from './useBook'
@@ -31,9 +32,14 @@ export function MachineKeySettings() {
   const generation = useKeyGeneration()
   // A re-key, removing encryption or a password change running in this window: making or revoking
   // waits for it, and it waits for these, so a key is never shown for a book it no longer opens.
-  const otherChangeBusy = useBookChangeBusy()
-  // A key shown before the recovery key was replaced or encryption removed, or one whose wrap has
-  // since gone (a password changed with the recovery key), no longer opens the book.
+  const keyChangeBusy = useBookChangeBusy()
+  // A new recovery key shown and not yet confirmed: making or revoking would drop it on the server.
+  const rotationStaged = useKeyChangeStaged()
+  const otherChangeBusy = keyChangeBusy || rotationStaged
+  // A key whose wrap has gone (a rotation, or a password changed with the recovery key) is
+  // forgotten, so it cannot come back if another key is made later in another window.
+  if (kept && present.data === false) setShown(null)
+  // A key shown before the recovery key was replaced or encryption removed no longer opens the book.
   const shown = kept && kept.generation === generation && present.data !== false ? kept.key : null
 
   const close = () => {
@@ -110,6 +116,11 @@ export function MachineKeySettings() {
             {error ? (
               <Alert color="red" role="alert">
                 {errorText(t, error)}
+              </Alert>
+            ) : null}
+            {rotationStaged ? (
+              <Alert color="yellow" data-testid="machine-key-wait">
+                {t('book.machineKey.waitForRotate')}
               </Alert>
             ) : null}
             <PasswordInput

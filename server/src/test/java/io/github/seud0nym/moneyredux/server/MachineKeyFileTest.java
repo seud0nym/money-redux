@@ -45,11 +45,15 @@ class MachineKeyFileTest {
   }
 
   private Config config(Path keyFile) {
+    return config(data, keyFile);
+  }
+
+  private Config config(Path dataDir, Path keyFile) {
     return new Config(
         Mode.SERVER,
         "127.0.0.1",
         0,
-        data,
+        dataDir,
         true,
         data.resolve("logs"),
         bookFolder.resolve("book.sqlite"),
@@ -161,6 +165,32 @@ class MachineKeyFileTest {
     Files.createSymbolicLink(link, sub);
     Path configured = Path.of(link + "/../book.key");
     assertEquals(ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR, refused(configured).reason());
+  }
+
+  @Test
+  void aDotDotAfterALinkInTheDataFolderSettingProtectsTheFolderItReaches() throws Exception {
+    // entry/link -> data/sub, so a data folder of entry/link/.. is data itself, not entry: links
+    // are followed before "..", and a key file in data is refused. POSIX only, as above.
+    assumeTrue(posix());
+    Path sub = Files.createDirectories(data.resolve("sub"));
+    Path entry = Files.createDirectories(root.resolve("entry"));
+    Path link = entry.resolve("link");
+    Files.createSymbolicLink(link, sub);
+    Path f = keyFile(data, "rw-------");
+    Path dataDir = Path.of(link + "/..");
+    ConfigException e =
+        assertThrows(ConfigException.class, () -> MachineKeyFile.check(config(dataDir, f), log));
+    assertEquals(ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR, e.reason());
+  }
+
+  @Test
+  void aFileWhereTheImportTempFolderLinkLeadsIsRefused() throws Exception {
+    // Every start empties the import temp folder wherever its link leads, so a key file there
+    // would be deleted before it is read.
+    Path elsewhere = Files.createDirectories(root.resolve("import-elsewhere"));
+    Files.createSymbolicLink(data.resolve(ImportStarter.TEMP_DIR), elsewhere);
+    Path f = keyFile(elsewhere, "rw-------");
+    assertEquals(ConfigException.Reason.BOOK_KEY_FILE_IN_DATA_DIR, refused(f).reason());
   }
 
   @Test

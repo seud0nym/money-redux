@@ -19,7 +19,8 @@ import java.util.Set;
  *   <li>It must be a regular file (a link to one is followed), else {@code BOOK_KEY_FILE_UNUSABLE}.
  *   <li>It must not be inside the data folder or the book's folder (the real book's too, when the
  *       book file is a link), as given or once links are followed: a backup of one would then carry
- *       both the book and the key that opens it ({@code BOOK_KEY_FILE_IN_DATA_DIR}).
+ *       both the book and the key that opens it ({@code BOOK_KEY_FILE_IN_DATA_DIR}). Nor inside the
+ *       import temp folder, which every start empties, wherever its link leads.
  *   <li>Group or others must not be able to write to it ({@code BOOK_KEY_FILE_NOT_PRIVATE}): they
  *       could replace it.
  *   <li>Group or others being able to read it is logged ({@code server.book_key_file_readable}),
@@ -81,34 +82,38 @@ final class MachineKeyFile {
   }
 
   /**
-   * The data folder and the book's folder, each as given and, where it exists, with links followed;
-   * and, when the book file itself is a link, the folder of the real book.
+   * The data folder, the book's folder and the import temp folder that every start empties: each as
+   * given, once normalised, and, where it exists, with links followed. Links are followed on the
+   * path as given, before any "..", as opening it does: normalising first could name another
+   * folder. When the book file itself is a link, the folder of the real book too.
    */
   private static List<Path> protectedFolders(Config config) {
     List<Path> folders = new ArrayList<>();
-    Path data = config.dataDir().toAbsolutePath().normalize();
+    Path data = config.dataDir().toAbsolutePath();
     Path book = config.bookFile().toAbsolutePath();
-    Path bookFolder = book.normalize().getParent();
-    try {
-      Path realBookFolder = book.toRealPath().getParent();
-      if (realBookFolder != null) {
-        folders.add(realBookFolder);
-      }
-    } catch (IOException | RuntimeException e) {
-      // No book yet: its folder as given is checked below.
-    }
-    for (Path folder : new Path[] {data, bookFolder}) {
+    addReal(folders, book, true);
+    Path[] given = {data, book.getParent(), data.resolve(ImportStarter.TEMP_DIR)};
+    for (Path folder : given) {
       if (folder == null) {
         continue;
       }
-      folders.add(folder);
-      try {
-        folders.add(folder.toRealPath());
-      } catch (IOException | RuntimeException e) {
-        // Not there yet: nothing can be inside it once links are followed.
-      }
+      folders.add(folder.normalize());
+      addReal(folders, folder, false);
     }
     return folders;
+  }
+
+  /** Adds the path with links followed (its parent if {@code parent}), if it exists. */
+  private static void addReal(List<Path> folders, Path path, boolean parent) {
+    try {
+      Path real = path.toRealPath();
+      Path folder = parent ? real.getParent() : real;
+      if (folder != null) {
+        folders.add(folder);
+      }
+    } catch (IOException | RuntimeException e) {
+      // Not there yet: nothing can be inside it once links are followed.
+    }
   }
 
   private static ConfigException refused(ConfigException.Reason reason) {

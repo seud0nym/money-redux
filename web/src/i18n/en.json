@@ -630,7 +630,8 @@
       "shownOnce": "This key is shown only once. Save it now: the download holds the key alone, ready to be the machine key file.",
       "download": "Download as a text file",
       "done": "Done",
-      "password": "Book password"
+      "password": "Book password",
+      "waitForRotate": "Finish or cancel replacing the recovery key first: making or revoking a machine key now would cancel it."
     }
   }
 }

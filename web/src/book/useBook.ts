@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
@@ -323,9 +323,14 @@ export function useBeginRotate() {
 
 /** Replace the recovery key, step 2: the new key's last group typed back; the book is re-encrypted. */
 export function useFinishRotate() {
+  const client = useQueryClient()
   return useStateChange(async (lastGroup: string) => {
     const { data, error } = await api.POST('/api/book/rotate', { body: { lastGroup } })
-    return reportRekey(data, error, 'rotated')
+    const status = reportRekey(data, error, 'rotated')
+    // The new key file holds the password's wrap only. Set here, not left to the socket's status,
+    // which this window may miss.
+    machineWrapDropped(client)
+    return status
   }, KEY_CHANGE)
 }
 
@@ -341,7 +346,7 @@ export function useRemoveEncryption() {
 
 /**
  * Change the book password, with the current password or the recovery key. With the recovery key
- * the key file is made afresh, without a machine key's wrap, so whether there is one is read again.
+ * the key file is made afresh, without a machine key's wrap; with the password it keeps it.
  */
 export function useChangePassword() {
   const client = useQueryClient()
@@ -356,7 +361,7 @@ export function useChangePassword() {
       })
       if (error || !data) throw apiError(error)
       setRekeyDone('passwordChanged')
-      void client.invalidateQueries({ queryKey: MACHINE_KEY_KEY })
+      if (!('password' in input)) machineWrapDropped(client)
       return data
     },
     KEY_CHANGE,
@@ -419,6 +424,48 @@ function subscribeRekeyDone(onChange: () => void) {
 
 /** The query key of whether the book has a machine key: book data, dropped when the book closes. */
 export const MACHINE_KEY_KEY = ['machine-key']
+
+/**
+ * Records that a change this window made has removed the machine wrap: at once, so a key shown
+ * earlier is hidden without waiting for a status read, and a read still on its way cannot undo it.
+ */
+function machineWrapDropped(client: QueryClient) {
+  void client.cancelQueries({ queryKey: MACHINE_KEY_KEY })
+  client.setQueryData(MACHINE_KEY_KEY, false)
+}
+
+let keyChangesStaged = 0
+const stagedListeners = new Set<() => void>()
+
+function setStaged(change: number) {
+  keyChangesStaged += change
+  stagedListeners.forEach((l) => l())
+}
+
+/**
+ * Marks a new recovery key as shown and waiting to be confirmed while `staged` is true and
+ * the caller is mounted. Making or revoking a machine key meanwhile would drop it on the server.
+ */
+export function useStageKeyChange(staged: boolean) {
+  useEffect(() => {
+    if (!staged) return
+    setStaged(1)
+    return () => setStaged(-1)
+  }, [staged])
+}
+
+/** Whether a new recovery key in this window is waiting to be confirmed ({@link useStageKeyChange}). */
+export function useKeyChangeStaged(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      stagedListeners.add(onChange)
+      return () => {
+        stagedListeners.delete(onChange)
+      }
+    },
+    () => keyChangesStaged > 0,
+  )
+}
 
 /** The mutation key of making or revoking the machine key. */
 const MACHINE_KEY_MUTATION = ['machine-key-change']
