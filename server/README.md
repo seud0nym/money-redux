@@ -36,6 +36,8 @@ Order: flags (`--key=value`), then `MONEYREDUX_*` environment variables, then `m
 | Trusted proxies | `--trusted-proxies` | `MONEYREDUX_TRUSTED_PROXIES` | `trusted-proxies` | none; server only |
 | Allowed host names | `--allowed-hosts` | `MONEYREDUX_ALLOWED_HOSTS` | `allowed-hosts` | none; server only |
 | Allow a shared data folder | `--allow-shared-data-dir` | `MONEYREDUX_ALLOW_SHARED_DATA_DIR` | | `false`; `true` accepts a configured data folder that group or others can write to; server only, and never read from the properties file |
+| Allow plain secrets | `--allow-plain-secrets` | `MONEYREDUX_ALLOW_PLAIN_SECRETS` | | `false`; `true` lets any admitted client send and receive passwords and keys over plain HTTP; server only, and never read from the properties file |
+| Machine key file | `--book-key-file` | `MONEYREDUX_BOOK_KEY_FILE` | `book-key-file` | none; the file holding the machine key that unlocks an encrypted book at start; a relative path is taken from the working folder; server only |
 
 A bad setting stops the server with a reason code and the setting's name, never its value.
 
@@ -101,12 +103,64 @@ does not come from the household network:
   with no `Origin` (curl, a script: browsers always send one here) is accepted unless `Sec-Fetch-Site` says it
   crosses origins.
 
+- **Trusted proxies on the same host only.** The app serves plain HTTP and cannot see whether the hop from a
+  proxy to it is protected, and it takes a trusted proxy's `X-Forwarded-Proto: https` as proof that passwords and
+  keys travel encrypted (Secrets over TLS, below). So list in `trusted-proxies` only a proxy on the same host as the
+  app: loopback, or a container network on that host. A proxy on another machine must reach the app over a protected
+  link, such as a VPN or TLS between the two machines; providing it is the operator's job. A proxy on the same host
+  that adds no forwarding header at all makes every request look like loopback, so list it too.
+
 The two network settings are comma-separated IP addresses or CIDR ranges; setting `allowed-networks` replaces the
 default list. Names are never looked up. The default admits any private address, not only the household's: if a
 guest, IoT or other private network can reach the server, set `allowed-networks` to the household's own ranges
 (for example `192.168.1.0/24,127.0.0.1`), or keep the port reachable from the household network only. Widening `allowed-networks` beyond the household's own addresses (for
 example `0.0.0.0/0`) serves your books to whoever can reach the port. At every start the server logs the warning
 `server.no_login`.
+
+## Secrets over TLS
+
+Decision: `docs/schema-design.md` D18.5. In server mode a password or a key must not cross the network in clear,
+in a request or in a response. Every route that carries one (unlock, setup, encrypt, remove encryption, change
+password, replace the recovery key, *Show recovery key*, the machine key, and *Lock now*, which only a window that
+could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:
+
+- the client is loopback (the app on the server itself), or
+- the request came through a proxy listed in `trusted-proxies` that sent exactly one `X-Forwarded-Proto`, `https`.
+  From any other peer `X-Forwarded-Proto` is ignored, so a LAN client cannot claim it.
+
+`GET /api/book/state` says in `secretsAllowed` whether this client may send one, and the screens say so instead of
+asking for a password. The opt-out `allow-plain-secrets=true` lets every admitted client send them over plain HTTP.
+It is taken only from the flag or the environment, never from `money-redux.properties`, and while it is set the
+server logs the warning `server.plain_secrets_allowed` at every start.
+
+`BOOK_KEY_FILE_MISSING` and `BOOK_KEY_FILE_INVALID` (the book's `.keys` file is missing, or damaged or another
+book's) reach only a loopback client; any other client is told `UNLOCK_FAILED`, and the log has the real reason.
+
+## Machine key file
+
+Decision: `docs/schema-design.md` D18.5. Optional, for a server that restarts unattended. An encrypted book starts
+locked, and someone unlocks it in the browser; with a machine key file the server unlocks it by itself at start.
+
+1. Unlock the book, then in *Settings → Security → Machine key* make a machine key (the password is typed again).
+   It is 32 random bytes with its own wrap in the book's key file, shown once, as 14 groups of four characters.
+   Making another replaces it; *Revoke* removes its wrap, and the server then starts locked.
+2. Save it to a file, alone (the download is exactly that), outside the data folder and outside the book's folder,
+   readable by the server's user and writable by no one else. In a container, mount it as a secret.
+3. Set `book-key-file` to that file's path (flag, `MONEYREDUX_BOOK_KEY_FILE` or `money-redux.properties`).
+
+Before the file is read, the server checks it, and stops with `config.invalid` (`book-key-file`, never the path) if:
+it is missing or not a regular file (`BOOK_KEY_FILE_UNUSABLE`); it is inside the data folder or the book's folder,
+as given or with links followed, where a backup of one would carry both (`BOOK_KEY_FILE_IN_DATA_DIR`); or group or
+others can write to it (`BOOK_KEY_FILE_NOT_PRIVATE`). If group or others can read it, it logs the warning
+`server.book_key_file_readable` and goes on: Docker and Kubernetes mount secrets readable by all, and the container
+has one user. Where there are no POSIX permissions (Windows) the permission checks are skipped. If the file's
+contents do not unlock the book (a damaged file, or a key that was revoked or replaced), the server logs
+`book.unlock_failed` and starts locked; browser unlock still works. The key is read into a byte array and zeroed
+after use; it is never in a flag or the environment, which show up in `docker inspect` and process listings.
+
+**What it protects.** A stolen backup or a stolen book file on its own: neither holds the machine key. **What it does
+not.** A stolen server, or a copy of its disk, with the key file on it: whoever has both can open the book, as the
+server does. Keep the key file off backups of the data folder.
 
 ## Standalone lifecycle
 

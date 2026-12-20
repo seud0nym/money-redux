@@ -3,6 +3,7 @@ import { useEffect, useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import { EncryptBook, EncryptedBookActions, RekeyDoneNotice } from './EncryptionSettings'
+import { MachineKeySettings } from './MachineKeySettings'
 import { RecoveryKeyView } from './RecoveryKeyView'
 import { SecretsBlockedNotice } from './SecretsBlockedNotice'
 import { Secret, useKeyGeneration, useKnownBookState, useShowRecoveryKey } from './useBook'
@@ -10,7 +11,8 @@ import { Secret, useKeyGeneration, useKnownBookState, useShowRecoveryKey } from 
 /**
  * Settings → Security: for an encrypted book, *Show recovery key* after the password is typed again
  * (also in hex, for other programs), then changing the password, replacing the recovery key and
- * removing encryption; for a plain book, the notice and *Encrypt this book* (D18.6). The key is held
+ * removing encryption, and the machine key (D18.5); for a plain book, the notice and *Encrypt this
+ * book* (D18.6). The key is held
  * in this component's state only, and dropped by *Hide* or by leaving the page.
  */
 export function SecuritySettings() {
@@ -98,7 +100,12 @@ export function SecuritySettings() {
               </Stack>
             </form>
           )}
-          {data.secretsAllowed === true && <EncryptedBookActions />}
+          {data.secretsAllowed === true && (
+            <>
+              <EncryptedBookActions />
+              <MachineKeySettings />
+            </>
+          )}
         </>
       )}
     </Stack>

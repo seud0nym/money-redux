@@ -1,7 +1,9 @@
 package io.github.seud0nym.moneyredux.server;
 
 import io.github.seud0nym.moneyredux.server.book.PasswordKey;
+import io.javalin.config.JavalinConfig;
 import io.javalin.http.Context;
+import io.javalin.http.Handler;
 import io.javalin.openapi.HttpMethod;
 import io.javalin.openapi.OpenApi;
 import io.javalin.openapi.OpenApiContent;
@@ -23,9 +25,12 @@ import java.util.Set;
  *
  * <p>The routes that carry a password or a key read their body with {@link SecretBody}: any failure
  * is 400 {@code INVALID_REQUEST} with no detail, and nothing of it is logged. In server mode they
- * are refused (403 {@code SECRET_NEEDS_TLS}) to a client that is not loopback, until TLS is handled
- * (D18.5). Every response here is sent {@code Cache-Control: no-store}; the recovery key travels
- * only in a {@code POST} response body, written from characters that are then zeroed.
+ * are refused (403 {@code SECRET_NEEDS_TLS}) unless the client is loopback, the request came
+ * through a trusted proxy that reports HTTPS, or the operator set {@code allow-plain-secrets}
+ * (D18.5). Every response here is sent {@code Cache-Control: no-store}; the recovery key and the
+ * machine key travel only in a {@code POST} response body, written from characters that are then
+ * zeroed. In server mode, {@code BOOK_KEY_FILE_MISSING} and {@code BOOK_KEY_FILE_INVALID} reach
+ * only a loopback client: any other gets 401 {@code UNLOCK_FAILED}, and the log has the reason.
  */
 final class BookHandler {
 
@@ -42,6 +47,8 @@ final class BookHandler {
   static final String ROTATE_PATH = "/api/book/rotate";
   static final String DECRYPT_PATH = "/api/book/decrypt";
   static final String PASSWORD_PATH = "/api/book/password";
+  static final String MACHINE_KEY_PATH = "/api/book/machine-key";
+  static final String MACHINE_KEY_REVOKE_PATH = "/api/book/machine-key/revoke";
 
   /** Every route of this handler starts with it. */
   static final String PREFIX = "/api/book/";
@@ -54,8 +61,49 @@ final class BookHandler {
   private static final String LAST_GROUP = "lastGroup";
   private static final String CONFIRM_PLAIN = "confirmNotEncrypted";
   private static final String NEW_PASSWORD = "newPassword";
+  private static final String MACHINE_KEY = "machineKey";
 
   private BookHandler() {}
+
+  /** Registers every route of this handler. */
+  static void install(JavalinConfig cfg) {
+    cfg.routes.get(STATE_PATH, masked(BookHandler::state));
+    cfg.routes.post(UNLOCK_PATH, masked(BookHandler::unlock));
+    cfg.routes.post(LOCK_PATH, masked(BookHandler::lock));
+    cfg.routes.post(SETUP_KEY_PATH, masked(BookHandler::setupKey));
+    cfg.routes.post(SETUP_ENCRYPTED_PATH, masked(BookHandler::setupEncrypted));
+    cfg.routes.post(SETUP_PLAIN_PATH, masked(BookHandler::setupPlain));
+    cfg.routes.post(RECOVERY_KEY_PATH, masked(BookHandler::recoveryKey));
+    cfg.routes.post(ENCRYPT_KEY_PATH, masked(BookHandler::encryptKey));
+    cfg.routes.post(ENCRYPT_PATH, masked(BookHandler::encrypt));
+    cfg.routes.post(ROTATE_KEY_PATH, masked(BookHandler::rotateKey));
+    cfg.routes.post(ROTATE_PATH, masked(BookHandler::rotate));
+    cfg.routes.post(DECRYPT_PATH, masked(BookHandler::decrypt));
+    cfg.routes.post(PASSWORD_PATH, masked(BookHandler::changePassword));
+    cfg.routes.get(MACHINE_KEY_PATH, masked(BookHandler::machineKeyState));
+    cfg.routes.post(MACHINE_KEY_PATH, masked(BookHandler::makeMachineKey));
+    cfg.routes.post(MACHINE_KEY_REVOKE_PATH, masked(BookHandler::revokeMachineKey));
+  }
+
+  /**
+   * A route whose {@code BOOK_KEY_FILE_MISSING} and {@code BOOK_KEY_FILE_INVALID} reach a client
+   * that is not loopback, in server mode, as 401 {@code UNLOCK_FAILED} (D18.8): what is wrong with
+   * the server's files is the operator's to know, and the log says it.
+   */
+  private static Handler masked(Handler handler) {
+    return ctx -> {
+      try {
+        handler.handle(ctx);
+      } catch (ApiException e) {
+        if ((e.code() == ErrorCode.BOOK_KEY_FILE_MISSING
+                || e.code() == ErrorCode.BOOK_KEY_FILE_INVALID)
+            && !exempt(ctx)) {
+          throw new ApiException(401, ErrorCode.UNLOCK_FAILED, Map.of());
+        }
+        throw e;
+      }
+    };
+  }
 
   /** What goes over the WebSocket when the state changes, and when a window connects. */
   public record BookMessage(String type, BookState state, boolean encrypted) {
@@ -92,6 +140,15 @@ final class BookHandler {
 
   /** Response of {@code POST /api/book/recovery-key}: grouped, and as 64 hex digits. */
   public record RecoveryKeyShown(String recoveryKey, String hex) {}
+
+  /**
+   * Response of {@code POST /api/book/machine-key}: the new machine key, in 14 groups of four
+   * joined by {@code -}, for the file that {@code book-key-file} names. Shown once.
+   */
+  public record NewMachineKey(String machineKey) {}
+
+  /** Response of {@code GET /api/book/machine-key} and of revoking it. */
+  public record MachineKeyState(boolean present) {}
 
   /**
    * Response of {@code GET /api/book/state}: the book's status, and whether this client may send a
@@ -193,10 +250,10 @@ final class BookHandler {
       summary =
           "Lock now: close the book, drop its key, and show the unlock screen in every window",
       description =
-          "Only a window that may unlock again may lock: in server mode, until TLS, a client on"
-              + " the LAN is refused, so it cannot leave a book that only the server itself can"
-              + " open. Errors: 403 SECRET_NEEDS_TLS, 409 NO_BOOK, BOOK_NOT_ENCRYPTED or BOOK_BUSY"
-              + " (an import is running, or requests did not finish within 30 seconds).",
+          "Only a window that may unlock again may lock: in server mode, a client that may not"
+              + " send a password (SECRET_NEEDS_TLS) is refused, so it cannot leave a book it could"
+              + " not open. Errors: 403 SECRET_NEEDS_TLS, 409 NO_BOOK, BOOK_NOT_ENCRYPTED or"
+              + " BOOK_BUSY (an import is running, or requests did not finish within 30 seconds).",
       tags = {"Book"},
       responses = {
         @OpenApiResponse(
@@ -304,9 +361,9 @@ final class BookHandler {
       summary = "Setup without a password: make a book that is not encrypted",
       description =
           "confirmNotEncrypted must be true: the user has confirmed the risk. In server mode, like"
-              + " the encrypted setup, only from the server itself: whether the book is encrypted is"
-              + " the operator's decision. Errors: 400 INVALID_REQUEST, 403 SECRET_NEEDS_TLS, 409"
-              + " BOOK_EXISTS.",
+              + " the encrypted setup, only from a client that may send a password: one that could"
+              + " not would otherwise be left with only this choice. Errors: 400 INVALID_REQUEST,"
+              + " 403 SECRET_NEEDS_TLS, 409 BOOK_EXISTS.",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -714,6 +771,149 @@ final class BookHandler {
     }
   }
 
+  // ---- machine key (D18.5) ---------------------------------------------------------------------
+
+  @OpenApi(
+      path = MACHINE_KEY_PATH,
+      methods = HttpMethod.GET,
+      operationId = "getMachineKey",
+      summary = "Whether the book has a machine key, which unlocks it at start in server mode",
+      description =
+          "Errors: 401 UNLOCK_FAILED (server mode, a client that is not loopback, for a key file"
+              + " that is missing or invalid), 409 BOOK_NOT_ENCRYPTED, NO_BOOK,"
+              + " BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED.",
+      tags = {"Book"},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = MachineKeyState.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void machineKeyState(Context ctx) {
+    noStore(ctx);
+    ctx.json(new MachineKeyState(holder(ctx).hasMachineKey()));
+  }
+
+  @OpenApi(
+      path = MACHINE_KEY_PATH,
+      methods = HttpMethod.POST,
+      operationId = "makeMachineKey",
+      summary = "Make a machine key, after the password is typed again, and show it once",
+      description =
+          "32 random bytes with their own wrap in the key file, replacing any machine key the book"
+              + " had. Saved to the file that book-key-file names, it unlocks the book when the"
+              + " server starts. It is never kept by the server and cannot be shown again. Errors:"
+              + " 400 INVALID_REQUEST, 401 UNLOCK_FAILED, 403 SECRET_NEEDS_TLS, 409"
+              + " BOOK_NOT_ENCRYPTED, NO_BOOK, BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID, 423"
+              + " BOOK_LOCKED, 429 UNLOCK_THROTTLED.",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = PasswordRequest.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = NewMachineKey.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void makeMachineKey(Context ctx) {
+    noStore(ctx);
+    requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(PASSWORD))) {
+      byte[] bytes = PasswordKey.utf8Nfc(CharBuffer.wrap(body.requiredString(PASSWORD)));
+      char[] key;
+      try {
+        key = holder(ctx).makeMachineKey(bytes, clientKey(ctx), exempt(ctx));
+      } finally {
+        Arrays.fill(bytes, (byte) 0);
+      }
+      try {
+        writeSecretJson(ctx, new String[] {MACHINE_KEY}, new char[][] {key});
+      } finally {
+        Arrays.fill(key, '\0');
+      }
+    }
+  }
+
+  @OpenApi(
+      path = MACHINE_KEY_REVOKE_PATH,
+      methods = HttpMethod.POST,
+      operationId = "revokeMachineKey",
+      summary = "Revoke the machine key, after the password is typed again",
+      description =
+          "Its wrap is removed from the key file, so it no longer unlocks the book; the server then"
+              + " starts locked. Without a machine key, nothing changes. Errors: 400"
+              + " INVALID_REQUEST, 401 UNLOCK_FAILED, 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED,"
+              + " NO_BOOK, BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED, 429"
+              + " UNLOCK_THROTTLED.",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = PasswordRequest.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = MachineKeyState.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void revokeMachineKey(Context ctx) {
+    noStore(ctx);
+    requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(PASSWORD))) {
+      byte[] bytes = PasswordKey.utf8Nfc(CharBuffer.wrap(body.requiredString(PASSWORD)));
+      try {
+        holder(ctx).revokeMachineKey(bytes, clientKey(ctx), exempt(ctx));
+      } finally {
+        Arrays.fill(bytes, (byte) 0);
+      }
+      ctx.json(new MachineKeyState(false));
+    }
+  }
+
   // ---- shared ----------------------------------------------------------------------------------
 
   /** A new recovery key, as {@link NewRecoveryKey}; the characters are zeroed. */
@@ -755,8 +955,9 @@ final class BookHandler {
   }
 
   /**
-   * Server mode: a password or key must not cross the network in clear. Until TLS is recognised
-   * (D18.5, a later build issue), only loopback clients may send or receive one.
+   * Server mode: a password or key must not cross the network in clear (D18.5). Only a loopback
+   * client, or one whose request came through a trusted proxy that reports HTTPS, may send or
+   * receive one, unless the operator set {@code allow-plain-secrets}.
    */
   private static void requireSafeForSecrets(Context ctx) {
     if (!safeForSecrets(ctx)) {
@@ -764,13 +965,21 @@ final class BookHandler {
     }
   }
 
-  /** Whether this client may send or receive a password or key: the rule above, as a question. */
-  private static boolean safeForSecrets(Context ctx) {
-    if (ctx.appData(ServerApp.MODE) != Mode.SERVER) {
+  /**
+   * Whether this client may send or receive a password or key: the rule above, as a question. The
+   * client and whether a trusted proxy reported HTTPS are as {@link ServerGuard} determined them;
+   * {@code X-Forwarded-Proto} from any other peer is ignored.
+   */
+  static boolean safeForSecrets(Context ctx) {
+    if (ctx.appData(ServerApp.MODE) != Mode.SERVER
+        || Boolean.TRUE.equals(ctx.appData(ServerApp.PLAIN_SECRETS))) {
       return true;
     }
     InetAddress c = client(ctx);
-    return c != null && c.isLoopbackAddress();
+    if (c != null && c.isLoopbackAddress()) {
+      return true;
+    }
+    return Boolean.TRUE.equals(ctx.attribute(ServerGuard.HTTPS_ATTR));
   }
 
   /**

@@ -15,7 +15,10 @@ public enum ConfigKey {
   ALLOWED_HOSTS("allowed-hosts", "--allowed-hosts", "MONEYREDUX_ALLOWED_HOSTS"),
   OPEN_WINDOW("open-window", "--open-window", "MONEYREDUX_OPEN_WINDOW"),
   ALLOW_SHARED_DATA_DIR(
-      "allow-shared-data-dir", "--allow-shared-data-dir", "MONEYREDUX_ALLOW_SHARED_DATA_DIR");
+      "allow-shared-data-dir", "--allow-shared-data-dir", "MONEYREDUX_ALLOW_SHARED_DATA_DIR"),
+  ALLOW_PLAIN_SECRETS(
+      "allow-plain-secrets", "--allow-plain-secrets", "MONEYREDUX_ALLOW_PLAIN_SECRETS"),
+  BOOK_KEY_FILE("book-key-file", "--book-key-file", "MONEYREDUX_BOOK_KEY_FILE");
 
   private final String property;
   private final String flag;

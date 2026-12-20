@@ -58,7 +58,7 @@ function LockButton() {
   const data = useKnownBookState()
   const lock = useLock()
   const blocked = useSecretsBlocked()
-  // Not offered where the book could not be unlocked again (server mode, not on the server).
+  // Not offered where the book could not be unlocked again (server mode, plain HTTP from the LAN).
   if (!data?.encrypted || blocked) return null
   return (
     <Tooltip label={lock.error ? errorText(t, lock.error) : t('book.lock')}>

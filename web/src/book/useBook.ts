@@ -244,10 +244,15 @@ export function useShowRecoveryKey() {
  * `Blob` under the fixed name {@link RECOVERY_KEY_FILE}. Nothing is sent or stored.
  */
 export function downloadRecoveryKey(text: string) {
+  saveText(text, RECOVERY_KEY_FILE)
+}
+
+/** Saves text as a file, made in the browser as a `Blob`: nothing is sent or stored. */
+function saveText(text: string, name: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
   const link = document.createElement('a')
   link.href = url
-  link.download = RECOVERY_KEY_FILE
+  link.download = name
   document.body.appendChild(link)
   link.click()
   link.remove()
@@ -390,4 +395,66 @@ function subscribeRekeyDone(onChange: () => void) {
   return () => {
     rekeyDoneListeners.delete(onChange)
   }
+}
+
+/** The query key of whether the book has a machine key: book data, dropped when the book closes. */
+export const MACHINE_KEY_KEY = ['machine-key']
+
+/** The name the machine key's text download always has. */
+export const MACHINE_KEY_FILE = 'money-redux-machine-key.txt'
+
+/** Whether the unlocked, encrypted book has a machine key (D18.5). */
+export function useMachineKey() {
+  return useQuery({
+    ...ALWAYS,
+    queryKey: MACHINE_KEY_KEY,
+    queryFn: async () => {
+      const { data, error } = await api.GET('/api/book/machine-key')
+      if (error || !data) throw apiError(error)
+      return data.present
+    },
+  })
+}
+
+/**
+ * Make a machine key: the password typed again; answers the new key, which the caller copies into
+ * component state and then resets the mutation, as for {@link useBeginSetup}. It replaces any
+ * machine key the book had.
+ */
+export function useMakeMachineKey() {
+  const client = useQueryClient()
+  return useMutation({
+    ...ALWAYS,
+    ...SECRET_MUTATION,
+    mutationFn: async (password: Secret) => {
+      const { data, error } = await api.POST('/api/book/machine-key', {
+        body: { password: password.take() },
+      })
+      if (error || !data?.machineKey) throw apiError(error)
+      return data.machineKey
+    },
+    onSuccess: () => client.setQueryData(MACHINE_KEY_KEY, true),
+  })
+}
+
+/** Revoke the machine key: the password typed again; the server then starts locked. */
+export function useRevokeMachineKey() {
+  const client = useQueryClient()
+  return useMutation({
+    ...ALWAYS,
+    ...SECRET_MUTATION,
+    mutationFn: async (password: Secret) => {
+      const { data, error } = await api.POST('/api/book/machine-key/revoke', {
+        body: { password: password.take() },
+      })
+      if (error || !data) throw apiError(error)
+      return data.present
+    },
+    onSuccess: (present) => client.setQueryData(MACHINE_KEY_KEY, present),
+  })
+}
+
+/** Saves the machine key as a text file, made in the browser, under {@link MACHINE_KEY_FILE}. */
+export function downloadMachineKey(text: string) {
+  saveText(text, MACHINE_KEY_FILE)
 }

@@ -605,4 +605,112 @@ class ConfigTest {
         java.time.Duration.ofSeconds(28),
         load(new String[] {"--config=" + file, "--shutdown-grace=28"}, env).shutdownGrace());
   }
+
+  // ---- allow-plain-secrets ----
+
+  @Test
+  void allowPlainSecretsDefaultsToFalse() throws Exception {
+    assertFalse(load(SERVER, Map.of()).allowPlainSecrets());
+    assertFalse(load(NO_ARGS, Map.of()).allowPlainSecrets());
+  }
+
+  @Test
+  void allowPlainSecretsTakesFlagAndVariableAndTheFlagWins() throws Exception {
+    assertTrue(load(serverWith("--allow-plain-secrets=true"), Map.of()).allowPlainSecrets());
+    assertTrue(load(SERVER, Map.of("MONEYREDUX_ALLOW_PLAIN_SECRETS", "true")).allowPlainSecrets());
+    assertFalse(
+        load(
+                serverWith("--allow-plain-secrets=false"),
+                Map.of("MONEYREDUX_ALLOW_PLAIN_SECRETS", "true"))
+            .allowPlainSecrets());
+  }
+
+  @Test
+  void allowPlainSecretsIsNeverTakenFromThePropertiesFile() throws Exception {
+    Path file = props("plain.properties", "allow-plain-secrets=true\n");
+    assertFalse(load(serverWith("--config=" + file), Map.of()).allowPlainSecrets());
+    Path bad = props("plain-bad.properties", "allow-plain-secrets=canary-maybe\n");
+    assertFalse(load(serverWith("--config=" + bad), Map.of()).allowPlainSecrets());
+    // A flag still wins over what the file says, and the file's value is not even read.
+    assertTrue(
+        load(serverWith("--config=" + file, "--allow-plain-secrets=true"), Map.of())
+            .allowPlainSecrets());
+  }
+
+  @Test
+  void allowPlainSecretsIsAlwaysFalseInStandaloneMode() throws Exception {
+    assertFalse(load(new String[] {"--allow-plain-secrets=true"}, Map.of()).allowPlainSecrets());
+    assertFalse(
+        load(NO_ARGS, Map.of("MONEYREDUX_ALLOW_PLAIN_SECRETS", "true")).allowPlainSecrets());
+  }
+
+  @Test
+  void allowPlainSecretsRejectsAValueThatIsNotABooleanNamingTheSettingOnly() {
+    ConfigException e = loadFails(serverWith("--allow-plain-secrets=canary-maybe"), Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.ALLOW_PLAIN_SECRETS, e.key());
+  }
+
+  // ---- book-key-file ----
+
+  @Test
+  void bookKeyFileDefaultsToNull() throws Exception {
+    assertNull(load(SERVER, Map.of()).bookKeyFile());
+  }
+
+  @Test
+  void bookKeyFileTakesFlagVariableAndPropertiesFileInThatOrder() throws Exception {
+    Path file = props("key.properties", "book-key-file=/srv/canary-keys/from-file.key\n");
+    assertEquals(
+        Path.of("/srv/canary-keys/from-file.key"),
+        load(serverWith("--config=" + file), Map.of()).bookKeyFile());
+    assertEquals(
+        Path.of("/srv/canary-keys/from-env.key"),
+        load(
+                serverWith("--config=" + file),
+                Map.of("MONEYREDUX_BOOK_KEY_FILE", "/srv/canary-keys/from-env.key"))
+            .bookKeyFile());
+    assertEquals(
+        Path.of("/srv/canary-keys/from-flag.key"),
+        load(
+                serverWith("--config=" + file, "--book-key-file=/srv/canary-keys/from-flag.key"),
+                Map.of("MONEYREDUX_BOOK_KEY_FILE", "/srv/canary-keys/from-env.key"))
+            .bookKeyFile());
+  }
+
+  @Test
+  void aRelativeBookKeyFileIsTakenFromTheWorkingFolder() throws Exception {
+    assertEquals(
+        work.resolve("keys/book.key"),
+        load(serverWith("--book-key-file=keys/book.key"), Map.of()).bookKeyFile());
+  }
+
+  @Test
+  void aRelativeBookKeyFileIsNotTakenFromTheDataFolder() throws Exception {
+    Config c =
+        load(serverWith("--data-dir=/srv/canary-data", "--book-key-file=book.key"), Map.of());
+    assertEquals(work.resolve("book.key"), c.bookKeyFile());
+  }
+
+  @Test
+  void anAbsoluteBookKeyFileIsKept() throws Exception {
+    assertEquals(
+        Path.of("/run/secrets/canary.key"),
+        load(serverWith("--book-key-file=/run/secrets/canary.key"), Map.of()).bookKeyFile());
+  }
+
+  @Test
+  void bookKeyFileIsAlwaysNullInStandaloneMode() throws Exception {
+    assertNull(load(new String[] {"--book-key-file=/srv/canary.key"}, Map.of()).bookKeyFile());
+    assertNull(load(NO_ARGS, Map.of("MONEYREDUX_BOOK_KEY_FILE", "/srv/canary.key")).bookKeyFile());
+    Path file = props("standalone.properties", "book-key-file=/srv/canary.key\n");
+    assertNull(load(new String[] {"--config=" + file}, Map.of()).bookKeyFile());
+  }
+
+  @Test
+  void aBookKeyFileThatIsNotAValidPathNamesTheSettingNotTheValue() {
+    ConfigException e = loadFails(serverWith("--book-key-file=bad\u0000canary"), Map.of());
+    assertEquals(ConfigKey.BOOK_KEY_FILE, e.key());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+  }
 }

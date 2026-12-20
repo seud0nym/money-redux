@@ -33,6 +33,10 @@ class ServerModeExitTest {
 
   private Process child;
   private Thread reader;
+
+  /** Further server arguments for the next start. */
+  private final List<String> appArgs = new ArrayList<>();
+
   private final StringBuilder output = new StringBuilder();
 
   @AfterEach
@@ -53,6 +57,12 @@ class ServerModeExitTest {
 
   /** Starts server mode on a free loopback port and waits until it has started. */
   private void startServer(String... jvmOptions) throws Exception {
+    launch(jvmOptions);
+    awaitOutput("event=server.started");
+  }
+
+  /** Starts server mode on a free loopback port, without waiting. */
+  private void launch(String... jvmOptions) throws Exception {
     // The server no longer makes a book at start (setup does): give it a plain one to open.
     Path book = dataDir().resolve("book.sqlite");
     if (!java.nio.file.Files.exists(book)) {
@@ -73,6 +83,7 @@ class ServerModeExitTest {
     command.add("--host=127.0.0.1");
     command.add("--port=0");
     command.add("--data-dir=" + dataDir());
+    command.addAll(appArgs);
     ProcessBuilder pb = new ProcessBuilder(command).redirectErrorStream(true);
     // In the environment, not on the command line, which is short on Windows.
     pb.environment().put("CLASSPATH", System.getProperty("java.class.path"));
@@ -94,7 +105,6 @@ class ServerModeExitTest {
             });
     reader.setDaemon(true);
     reader.start();
-    awaitOutput("event=server.started");
   }
 
   private String output() {
@@ -159,5 +169,33 @@ class ServerModeExitTest {
     startServer("-Xrs");
 
     awaitOutput("event=server.stop_signals_unhandled");
+  }
+
+  @Test
+  void allowPlainSecretsLogsAWarningAtStart() throws Exception {
+    appArgs.add("--allow-plain-secrets=true");
+    startServer();
+
+    String out = output();
+    assertTrue(out.contains("event=server.plain_secrets_allowed"), out);
+    assertEquals(0, stop(), this::output);
+  }
+
+  @Test
+  void aMachineKeyFileInsideTheDataFolderStopsTheStartWithConfigInvalid() throws Exception {
+    Path keyFile = dataDir().resolve("machine.key");
+    java.nio.file.Files.createDirectories(dataDir());
+    java.nio.file.Files.writeString(keyFile, "not a key, never read\n");
+    appArgs.add("--book-key-file=" + keyFile);
+    launch();
+
+    assertTrue(child.waitFor(WAIT_SECONDS, TimeUnit.SECONDS), () -> "never exited:\n" + output());
+    reader.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+    assertEquals(2, child.exitValue(), this::output);
+    String out = output();
+    assertTrue(out.contains("event=config.invalid"), out);
+    assertTrue(out.contains("BOOK_KEY_FILE_IN_DATA_DIR"), out);
+    assertFalse(out.contains("event=server.started"), out);
+    assertFalse(out.contains("machine.key"), out);
   }
 }

@@ -17,7 +17,16 @@ public final class ConfigException extends Exception implements FailureWrapper {
     /** Group or others can write to the configured data folder. */
     DATA_DIR_NOT_PRIVATE,
     /** The data folder could not be created, restricted or checked. */
-    DATA_DIR_UNUSABLE
+    DATA_DIR_UNUSABLE,
+    /**
+     * The machine key file ({@code book-key-file}) is inside the data folder or the book's folder,
+     * where a backup of one would carry both.
+     */
+    BOOK_KEY_FILE_IN_DATA_DIR,
+    /** Group or others can write to the machine key file. */
+    BOOK_KEY_FILE_NOT_PRIVATE,
+    /** The machine key file is missing, is not a regular file, or cannot be checked. */
+    BOOK_KEY_FILE_UNUSABLE
   }
 
   private final Reason reason;
