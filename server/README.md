@@ -267,6 +267,14 @@ HTTP by the integration tests (`TransactionsApiTest`).
   non-investment), `ACCOUNT_CLOSED_BEFORE_OPENED`, `ACCOUNT_RELATED_SELF`, `UNKNOWN_REFERENCE`, `CONFLICT` (name).
   Changes are announced as `{"entity":"account",...}`. A re-import still replaces an edited imported account with
   Money's values and counts it in `replaced_app_edits` (D15); the columns Money does not hold stay the app's.
+- Securities are written with `POST /api/securities`, `PUT /api/securities/{uid}?version=` and `DELETE
+  /api/securities/{uid}?version=`; `GET /api/securities` lists them (hidden and closed included) with their
+  `version` (the `updated_at_ms` the `security_updated` trigger moves). A `PUT` replaces every editable field.
+  `currencyCode` cannot change once the security has a price or a transaction (`SECURITY_CURRENCY_LOCKED`).
+  History refers to securities, so they are hidden or closed with `hidden` and `closed`; `DELETE` works only for one
+  with no price, split, transaction or lot (`SECURITY_IN_USE`, 409). `currencyLocked` and `hasHistory` on the
+  detail say which. Other refusals: `BAD_REQUEST` (name, kind, dates, lengths), `UNKNOWN_REFERENCE` (currency),
+  `STALE`. Changes are announced as `{"entity":"security",...}`.
 - A create is made safe to retry by sending the new transaction's `uid` in the body: a lowercase UUIDv7 made by the
   client (else `BAD_REQUEST` on `uid`; the server makes one when none is sent; a `PUT` refuses it). If a transaction
   already has that uid, nothing has changed it since it was made (its version is still 0), and the request would write

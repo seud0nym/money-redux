@@ -256,6 +256,11 @@ public final class ServerApp {
             cfg.routes.post(
                 InvestmentsHandler.VALUATIONS_PATH,
                 open(books, InvestmentsHandler::createValuation));
+            cfg.routes.get(SecuritiesHandler.LIST_PATH, open(books, SecuritiesHandler::list));
+            cfg.routes.post(SecuritiesHandler.LIST_PATH, open(books, SecuritiesHandler::create));
+            cfg.routes.get(SecuritiesHandler.ITEM_PATH, open(books, SecuritiesHandler::get));
+            cfg.routes.put(SecuritiesHandler.ITEM_PATH, open(books, SecuritiesHandler::update));
+            cfg.routes.delete(SecuritiesHandler.ITEM_PATH, open(books, SecuritiesHandler::delete));
             cfg.routes.get(PayeesHandler.PATH, open(books, PayeesHandler::list));
             cfg.routes.post(PayeesHandler.PATH, open(books, PayeesHandler::create));
             cfg.routes.get(PayeesHandler.LAST_PATH, open(books, PayeesHandler::last));

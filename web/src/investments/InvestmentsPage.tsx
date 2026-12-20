@@ -22,6 +22,7 @@ import { newUid } from '../lib/uid'
 import { formatMoney } from '../lib/money'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { formatScaled } from '../lib/scaled'
+import { SecuritiesSection } from './SecuritiesSection'
 import {
   useCreateValuation,
   useInvestments,
@@ -390,6 +391,7 @@ export function InvestmentsPage() {
       {shown.map((a) => (
         <AccountSection key={a.uid} account={a} units={units.data} locale={locale} />
       ))}
+      <SecuritiesSection />
     </Stack>
   )
 }
