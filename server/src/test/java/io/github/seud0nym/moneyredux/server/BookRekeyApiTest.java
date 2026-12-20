@@ -453,6 +453,23 @@ class BookRekeyApiTest {
   }
 
   @Test
+  void aMachineKeyWhoseKeyFileCannotBeWrittenLeavesAPendingRotation() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("rotate-machine-unwritten.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+
+    String newRecovery = shown(beginRotate());
+    // A folder where the key file's temp file goes: the write fails before the rename.
+    Path blocker = Files.createDirectory(file.resolveSibling(file.getFileName() + ".keys.tmp"));
+    Resp made = post(BookHandler.MACHINE_KEY_PATH, "{\"password\":" + q(PASSWORD) + "}");
+    assertEquals(500, made.status(), made.body());
+    Files.delete(blocker);
+    assertState(finish("/api/book/rotate", lastGroup(newRecovery)), "UNLOCKED", true);
+    assertNothingLogged();
+  }
+
+  @Test
   void aMachineKeyMadeDuringAPendingRotationDropsTheRotation() throws Exception {
     Path file = tmp.resolve(CANARY_DIR).resolve("rotate-machine-made.sqlite");
     encryptedBook(file);

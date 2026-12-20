@@ -763,10 +763,10 @@ public final class BookHolder implements AutoCloseable {
       Unwrapped found = beginKeyFileChange(password, client, exempt);
       byte[] machineKey = MachineKey.create();
       try {
-        // A rotation's pending wraps would not carry the new key: it is dropped, but only now that
-        // the password has been checked, so a refused request leaves another window's rotation.
-        dropRekeyPending();
         writeKeyFile(found.keys().withMachineWrap(machineKey, found.dataKey()));
+        // A rotation's pending wraps would not carry the new key: it is dropped, but only once the
+        // key file is written, so a refused request or a failed write leaves it.
+        dropRekeyPending();
         log.event(Code.BOOK_MACHINE_KEY_MADE).emit();
         return MachineKey.format(machineKey);
       } finally {
@@ -791,8 +791,8 @@ public final class BookHolder implements AutoCloseable {
       Unwrapped found = beginKeyFileChange(password, client, exempt);
       try {
         if (found.keys().holders().contains(KeyFile.MACHINE)) {
-          dropRekeyPending();
           writeKeyFile(found.keys().without(KeyFile.MACHINE));
+          dropRekeyPending();
           log.event(Code.BOOK_MACHINE_KEY_REVOKED).emit();
         }
       } finally {
@@ -807,7 +807,7 @@ public final class BookHolder implements AutoCloseable {
   /**
    * Under attempts: the checks before a change to the key file that leaves the book alone, then the
    * data key from the password, checked to open this book. The caller zeroes the key, and drops a
-   * pending rotation only once it writes: a refused or throttled request leaves it in place.
+   * pending rotation only once it has written: a refused request or a failed write leaves it.
    */
   private Unwrapped beginKeyFileChange(byte[] password, String client, boolean exempt) {
     requireOpen();
