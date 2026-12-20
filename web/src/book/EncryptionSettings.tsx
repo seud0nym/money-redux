@@ -419,8 +419,9 @@ function ReplaceRecoveryKey({ onDone }: { onDone: () => void }) {
   const finish = useFinishRotate()
   const [password, setPassword] = useState('')
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
-  // Until it is confirmed or this form is left, a machine key must not be made or revoked.
-  useStageKeyChange(recoveryKey !== null)
+  // Until it is confirmed or this form is left, a machine key must not be made or revoked. The
+  // form can stay mounted after the confirmation, if this window missed the re-keying screen.
+  useStageKeyChange(recoveryKey !== null && !finish.isSuccess)
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
