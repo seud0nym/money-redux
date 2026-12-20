@@ -108,6 +108,15 @@ public enum ErrorCode {
   /** Accounts: the related account is the account itself. */
   ACCOUNT_RELATED_SELF,
   /**
+   * Securities: {@code currencyCode} cannot change once the security has a price or a transaction.
+   */
+  SECURITY_CURRENCY_LOCKED,
+  /**
+   * Securities: the security has a price, a split, a transaction or a lot, so it cannot be deleted;
+   * hide or close it instead.
+   */
+  SECURITY_IN_USE,
+  /**
    * Import: the details of a new book (base currency, name) were sent, but the book has been made
    * already. Nothing ran.
    */

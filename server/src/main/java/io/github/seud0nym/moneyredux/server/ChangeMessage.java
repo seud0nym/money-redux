@@ -5,7 +5,7 @@ package io.github.seud0nym.moneyredux.server;
  * read it again: {@code {"type":"change","entity":"schedule","uid":"...","action":"updated"}}. It
  * names the row only, never its content.
  *
- * @param entity what changed: {@code schedule} or {@code account}
+ * @param entity what changed: {@code schedule}, {@code account} or {@code security}
  * @param action {@code created}, {@code updated} or {@code deleted}
  */
 public record ChangeMessage(String type, String entity, String uid, String action) {
@@ -15,6 +15,7 @@ public record ChangeMessage(String type, String entity, String uid, String actio
 
   static final String SCHEDULE = "schedule";
   static final String ACCOUNT = "account";
+  static final String SECURITY = "security";
   static final String CREATED = "created";
   static final String UPDATED = "updated";
   static final String DELETED = "deleted";

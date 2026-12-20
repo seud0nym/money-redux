@@ -26,3 +26,22 @@ export function useMinorUnits() {
     select: toLookup,
   })
 }
+
+/** The codes of the currencies in the book that can be chosen (enabled ones), by code. */
+export function useCurrencyCodes() {
+  return useQuery({
+    queryKey: CURRENCIES_KEY,
+    staleTime: Infinity,
+    queryFn: async () => {
+      const { data, error } = await api.GET('/api/currencies')
+      if (error || !data) throw new Error('currencies')
+      return data
+    },
+    select: (data: CurrencyList) =>
+      (data.currencies ?? [])
+        .filter((c) => c.enabled)
+        .map((c) => c.code ?? '')
+        .filter((c) => c)
+        .sort(),
+  })
+}
