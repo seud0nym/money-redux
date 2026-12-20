@@ -1,5 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
+import io.javalin.openapi.OpenApiNullable;
+
 /**
  * One security as the securities screen edits it.
  *
@@ -11,15 +13,15 @@ package io.github.seud0nym.moneyredux.server;
 public record SecurityDetail(
     String uid,
     String name,
-    String symbol,
-    String exchange,
+    @OpenApiNullable String symbol,
+    @OpenApiNullable String exchange,
     String kind,
     String currencyCode,
     boolean hidden,
     boolean closed,
     boolean taxExempt,
-    String maturityOn,
-    String notes,
+    @OpenApiNullable String maturityOn,
+    @OpenApiNullable String notes,
     long version,
     boolean currencyLocked,
     boolean hasHistory) {}

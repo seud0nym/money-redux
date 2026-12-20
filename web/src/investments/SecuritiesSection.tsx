@@ -202,7 +202,7 @@ function DeleteConfirm({ security, onClose }: { security: Security; onClose: () 
 /** The securities: a list with new, edit and delete (only for one with no history; others are hidden or closed). */
 export function SecuritiesSection() {
   const { t } = useTranslation()
-  const { data, isPending, isError } = useSecurities()
+  const { data, isPending, isError, isFetching } = useSecurities()
   const [editing, setEditing] = useState<Security | 'new' | null>(null)
   const [deleting, setDeleting] = useState<Security | null>(null)
   const [showAll, setShowAll] = useState(false)
@@ -265,6 +265,8 @@ export function SecuritiesSection() {
                       variant="subtle"
                       size="compact-sm"
                       aria-label={t('securities.editNamed', { name: s.name })}
+                      // Not while the list is being read again: the row may be out of date.
+                      disabled={isFetching}
                       onClick={() => setEditing(s)}
                     >
                       {t('securities.edit')}
@@ -275,6 +277,7 @@ export function SecuritiesSection() {
                         color="red"
                         size="compact-sm"
                         aria-label={t('securities.deleteNamed', { name: s.name })}
+                        disabled={isFetching}
                         onClick={() => setDeleting(s)}
                       >
                         {t('securities.delete')}
