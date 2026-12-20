@@ -565,6 +565,20 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     await waitFor(() => expect(screen.queryByTestId('machine-key')).toBeNull())
   })
 
+  it('shows a key that arrives after a rotation it waited for', async () => {
+    get.mockResolvedValue({ data: { present: false } })
+    let answer: (value: unknown) => void = () => {}
+    post.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    await userEvent.click(await screen.findByRole('button', { name: 'Make a machine key' }))
+    await userEvent.type(screen.getByLabelText('Book password'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Make a machine key' }))
+    // The server ran this make after a rotation, so the key is for the re-keyed book.
+    act(() => setRekeyDone('rotated'))
+    act(() => answer({ data: { machineKey: MACHINE_KEY } }))
+    expect(await screen.findByTestId('machine-key')).toHaveTextContent(MACHINE_KEY)
+  })
+
   it('is not offered to a window that may not send secrets', () => {
     renderWith(<SecuritySettings />, blockedClient('UNLOCKED', true))
     expect(screen.queryByRole('button', { name: 'Make a machine key' })).toBeNull()

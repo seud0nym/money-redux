@@ -1,5 +1,5 @@
 import { Alert, Button, Code, Group, PasswordInput, Stack, Text, Title } from '@mantine/core'
-import { useState, type SyntheticEvent } from 'react'
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import {
@@ -28,6 +28,12 @@ export function MachineKeySettings() {
   const [password, setPassword] = useState('')
   const [kept, setShown] = useState<{ key: string; generation: number } | null>(null)
   const generation = useKeyGeneration()
+  // The generation when an answer arrives, not when its request was sent: the server runs a make
+  // after a rotation it waited for, so a key that comes back after one is for the new book.
+  const latestGeneration = useRef(generation)
+  useEffect(() => {
+    latestGeneration.current = generation
+  }, [generation])
   // A key shown before the recovery key was replaced or encryption removed, or one whose wrap has
   // since gone (a password changed with the recovery key), no longer opens the book.
   const shown = kept && kept.generation === generation && present.data !== false ? kept.key : null
@@ -45,7 +51,7 @@ export function MachineKeySettings() {
     if (open === 'make') {
       make.mutate(new Secret(password), {
         onSuccess: (key) => {
-          setShown({ key, generation })
+          setShown({ key, generation: latestGeneration.current })
           setOpen(null)
           // The key now lives only in this component's state, not in the mutation cache.
           make.reset()
