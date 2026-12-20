@@ -143,6 +143,15 @@ export class Secret {
 const SECRET_MUTATION = { gcTime: 0 }
 
 /**
+ * The mutation key of the changes that can drop or replace the machine wrap: a re-key, removing
+ * encryption, a password change.
+ */
+const KEY_CHANGE_MUTATION = ['book-key-change']
+
+/** Options of a mutation that re-keys the book or replaces its key file. */
+const KEY_CHANGE = { ...SECRET_MUTATION, mutationKey: KEY_CHANGE_MUTATION }
+
+/**
  * The server is local or on the LAN, so a request goes even when the browser thinks it is offline:
  * otherwise a mutation would wait, holding its secret, for a network it does not need.
  */
@@ -291,7 +300,7 @@ export function useFinishEncrypt() {
   return useStateChange(async (lastGroup: string) => {
     const { data, error } = await api.POST('/api/book/encrypt', { body: { lastGroup } })
     return reportRekey(data, error, 'encrypted')
-  }, SECRET_MUTATION)
+  }, KEY_CHANGE)
 }
 
 /**
@@ -317,7 +326,7 @@ export function useFinishRotate() {
   return useStateChange(async (lastGroup: string) => {
     const { data, error } = await api.POST('/api/book/rotate', { body: { lastGroup } })
     return reportRekey(data, error, 'rotated')
-  }, SECRET_MUTATION)
+  }, KEY_CHANGE)
 }
 
 /** Remove the book's encryption: the password typed again, once the warning is confirmed. */
@@ -327,7 +336,7 @@ export function useRemoveEncryption() {
       body: { password: password.take(), confirmNotEncrypted: true },
     })
     return reportRekey(data, error, 'decrypted')
-  }, SECRET_MUTATION)
+  }, KEY_CHANGE)
 }
 
 /**
@@ -350,7 +359,7 @@ export function useChangePassword() {
       void client.invalidateQueries({ queryKey: MACHINE_KEY_KEY })
       return data
     },
-    SECRET_MUTATION,
+    KEY_CHANGE,
   )
 }
 
@@ -424,13 +433,12 @@ export function useMachineKeyBusy(): boolean {
   return useIsMutating({ mutationKey: MACHINE_KEY_MUTATION }) > 0
 }
 
-/** Whether a change to the book's keys other than the machine key is running in this window. */
+/**
+ * Whether a re-key, the removal of encryption or a password change is running in this window: the
+ * changes that can drop the machine wrap. Other saves do not count.
+ */
 export function useBookChangeBusy(): boolean {
-  return (
-    useIsMutating({
-      predicate: (m) => m.options.mutationKey?.[0] !== MACHINE_KEY_MUTATION[0],
-    }) > 0
-  )
+  return useIsMutating({ mutationKey: KEY_CHANGE_MUTATION }) > 0
 }
 
 /** The name the machine key's text download always has. */

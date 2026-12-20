@@ -583,6 +583,21 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     expect(screen.getByRole('button', { name: 'Remove encryption' })).toBeEnabled()
   })
 
+  it('is not held up by a save that is not a change to the book keys', async () => {
+    get.mockResolvedValue({ data: { present: false } })
+    post.mockReturnValueOnce(new Promise(() => {}))
+    const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    const { result } = renderHook(() => useLock(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    })
+    act(() => result.current.mutate())
+    await userEvent.click(await screen.findByRole('button', { name: 'Make a machine key' }))
+    await userEvent.type(screen.getByLabelText('Book password'), PASSWORD)
+    expect(screen.getByRole('button', { name: 'Make a machine key' })).toBeEnabled()
+  })
+
   it('is not offered to a window that may not send secrets', () => {
     renderWith(<SecuritySettings />, blockedClient('UNLOCKED', true))
     expect(screen.queryByRole('button', { name: 'Make a machine key' })).toBeNull()
