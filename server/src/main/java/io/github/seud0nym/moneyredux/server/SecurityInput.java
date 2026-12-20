@@ -5,8 +5,9 @@ import io.javalin.openapi.OpenApiRequired;
 
 /**
  * The body of {@code POST /api/securities} and {@code PUT /api/securities/{uid}}. A {@code PUT}
- * replaces every editable field: a nullable field left out is cleared. {@code currencyCode} is
- * required so that a change can be refused once the security has a price or a transaction.
+ * replaces every editable field: a nullable field left out is cleared (a flag left out is false).
+ * {@code currencyCode} is required so that a change can be refused once the security has a price or
+ * a transaction.
  */
 record SecurityInput(
     @OpenApiRequired String name,

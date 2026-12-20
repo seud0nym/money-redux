@@ -152,6 +152,8 @@ describe('securities section', () => {
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save security' }))
     expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+    // The list is read again, so the next editor opens on the current version.
+    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(1))
   })
 
   it('deletes an unused security after confirmation', async () => {

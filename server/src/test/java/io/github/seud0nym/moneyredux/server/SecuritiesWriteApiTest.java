@@ -217,6 +217,24 @@ class SecuritiesWriteApiTest {
   }
 
   @Test
+  void flagsLeftOutAreFalse() throws Exception {
+    String uid = created("CANARY_A");
+    put(
+        uid,
+        version(uid),
+        body("CANARY_A", "share", "AUD", "").replace("\"hidden\":false", "\"hidden\":true"));
+    Reply r =
+        put(
+            uid,
+            version(uid),
+            "{\"name\":\"CANARY_A\",\"kind\":\"share\",\"currencyCode\":\"AUD\"}");
+    assertEquals(200, r.status(), String.valueOf(r.body()));
+    assertFalse(r.body().get("hidden").asBoolean());
+    assertFalse(r.body().get("closed").asBoolean());
+    assertFalse(r.body().get("taxExempt").asBoolean());
+  }
+
+  @Test
   void hideAndCloseAreEdits() throws Exception {
     String uid = created("CANARY_A");
     Reply r =

@@ -126,15 +126,6 @@ final class SecurityStore {
             400, ErrorCode.SECURITY_CURRENCY_LOCKED, Map.of("field", "currencyCode"));
       }
     }
-    if (in.hidden() == null) {
-      throw RequestBody.badRequest("hidden");
-    }
-    if (in.closed() == null) {
-      throw RequestBody.badRequest("closed");
-    }
-    if (in.taxExempt() == null) {
-      throw RequestBody.badRequest("taxExempt");
-    }
     dsl.update(SECURITY)
         .set(SECURITY.NAME, in.name())
         .set(SECURITY.SYMBOL, in.symbol())

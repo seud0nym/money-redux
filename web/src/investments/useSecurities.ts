@@ -77,6 +77,8 @@ export function useSaveSecurity() {
       return data
     },
     onSuccess: refresh,
+    // A refused save (a stale version above all) reads the list again, so reopening starts from the current row.
+    onError: refresh,
   })
 }
 
@@ -91,5 +93,7 @@ export function useDeleteSecurity() {
       if (error) throw apiError(error)
     },
     onSuccess: refresh,
+    // A refused save (a stale version above all) reads the list again, so reopening starts from the current row.
+    onError: refresh,
   })
 }
