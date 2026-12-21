@@ -23,6 +23,7 @@ import { useFormatLocale } from '../settings/FormatSettings'
 import {
   DEFAULT_GROUP,
   KINDS,
+  PAYMENT_RULES,
   draftFromAccount,
   newDraft,
   sectionsFor,
@@ -176,7 +177,7 @@ function AccountForm({
     field: keyof AccountDraft & string,
     label: string,
     flag: string[],
-    extra: { inputMode?: 'decimal' | 'numeric'; type?: string } = {},
+    extra: { inputMode?: 'decimal'; type?: string; description?: string } = {},
   ) => (
     <TextInput
       label={label}
@@ -268,9 +269,23 @@ function AccountForm({
                   ['minimumPaymentCents'],
                   { inputMode: 'decimal' },
                 )}
-                {text('paymentDueDay', t('errors.field.paymentDueDay'), ['paymentDueDay'], {
-                  inputMode: 'numeric',
+                {text('statementDay', t('errors.field.statementDay'), ['statementDay'], {
+                  description: t('accounts.form.dayHint'),
                 })}
+                {text('paymentDueDay', t('errors.field.paymentDueDay'), ['paymentDueDay'], {
+                  description: t('accounts.form.dayHint'),
+                })}
+                <NativeSelect
+                  label={t('errors.field.paymentRule')}
+                  description={t('accounts.form.paymentRuleHint')}
+                  value={draft.paymentRule}
+                  error={has('paymentRule')}
+                  onChange={(e) => set('paymentRule', e.currentTarget.value)}
+                  data={PAYMENT_RULES.map((r) => ({
+                    value: r,
+                    label: t(`accounts.form.paymentRuleName.${r || 'bill'}`),
+                  }))}
+                />
               </Stack>
             </fieldset>
           )}

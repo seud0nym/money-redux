@@ -126,6 +126,49 @@ describe('kind-dependent fields', () => {
     expect(body).not.toHaveProperty('groupUid')
   })
 
+  it('sends how a card is paid, and refuses the statement balance without a closing day', async () => {
+    post.mockResolvedValue({ data: { ...detail, uid: 'a-new' }, error: undefined })
+    renderAt('/accounts/new')
+    await userEvent.type(await screen.findByLabelText('Name'), 'Canary Card')
+    await userEvent.selectOptions(screen.getByLabelText('Kind'), 'credit_card')
+    const rule = screen.getByLabelText('Payment amount')
+    expect(rule).toHaveDisplayValue('As the bill says')
+    await userEvent.selectOptions(rule, 'Statement balance')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(screen.getByLabelText('Statement closing day')).toHaveAttribute('aria-invalid', 'true')
+    expect(post).not.toHaveBeenCalled()
+    await userEvent.type(screen.getByLabelText('Statement closing day'), '-1')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByTestId('list-page')
+    expect(post.mock.calls[0][1].body).toMatchObject({
+      statementDay: -1,
+      paymentRule: 'statement_balance',
+    })
+  })
+
+  it('keeps the statement day and payment rule of a card it edits', async () => {
+    const card = {
+      ...detail,
+      kind: 'credit_card',
+      statementDay: 20,
+      paymentRule: 'statement_balance',
+    }
+    get.mockImplementation(async (path: string) =>
+      path === '/api/accounts'
+        ? { data: list, error: undefined }
+        : { data: structuredClone(card), error: undefined },
+    )
+    put.mockResolvedValue({ data: card, error: undefined })
+    renderAt('/accounts/a-1/edit')
+    expect(await screen.findByLabelText('Statement closing day')).toHaveValue('20')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByTestId('list-page')
+    expect(put.mock.calls[0][1].body).toMatchObject({
+      statementDay: 20,
+      paymentRule: 'statement_balance',
+    })
+  })
+
   it('sends no group when "No group" is chosen, and the kind default for forecasting', async () => {
     post.mockResolvedValue({ data: detail, error: undefined })
     renderAt('/accounts/new')

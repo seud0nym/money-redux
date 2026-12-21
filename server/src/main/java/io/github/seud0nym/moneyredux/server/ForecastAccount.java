@@ -12,6 +12,8 @@ import java.util.List;
  * @param endBalanceCents the balance at the end of the forecast's last day
  * @param omittedTransfers transfers into this account from schedules in another currency, or with
  *     no account, that are left out: one for each occurrence
+ * @param paymentMissing an open credit card set to be paid its statement balance that no active
+ *     schedule pays, so its debt is not paid off here
  * @param days every day of the forecast, in order
  * @param lowPoints the days the balance bottoms out on: each day lower than the last different
  *     balance before it and the next different balance after it (a flat stretch counts once, on its
@@ -25,5 +27,6 @@ public record ForecastAccount(
     long startBalanceCents,
     long endBalanceCents,
     long omittedTransfers,
+    boolean paymentMissing,
     List<ForecastDay> days,
     List<ForecastBalance> lowPoints) {}

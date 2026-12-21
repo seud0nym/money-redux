@@ -203,20 +203,9 @@ final class ScheduleWriter {
       // The lines must take the new amount, or the occurrence could never be entered.
       Map<LocalDate, Occurrences.Change> changes = new HashMap<>(plan.changes());
       changes.put(occurrenceOn, new Occurrences.Change(false, movedTo, in.amountCents()));
-      Occurrences.Plan changed =
-          new Occurrences.Plan(
-              plan.rule(),
-              plan.nextDueOn(),
-              plan.endOn(),
-              plan.maxOccurrences(),
-              plan.occurrencesDone(),
-              plan.amountCents(),
-              plan.lines(),
-              changes,
-              plan.loan(),
-              plan.enteredDates());
+      Occurrences.Plan changed = plan.withChanges(changes);
       Occurrences.Occurrence o =
-          Occurrences.entry(changed, occurrenceOn, ScheduleStore.booked(dsl));
+          Occurrences.entry(changed, occurrenceOn, ScheduleStore.booked(dsl), LocalDate.MIN);
       if (o == null || !o.linesMatch()) {
         throw new ApiException(400, ErrorCode.SPLITS_DO_NOT_SUM, Map.of("field", "amountCents"));
       }
@@ -524,7 +513,8 @@ final class ScheduleWriter {
           || plan.enteredDates().contains(e.getKey())) {
         continue;
       }
-      Occurrences.Occurrence o = Occurrences.entry(plan, e.getKey(), ScheduleStore.booked(dsl));
+      Occurrences.Occurrence o =
+          Occurrences.entry(plan, e.getKey(), ScheduleStore.booked(dsl), LocalDate.MIN);
       if (o != null && !o.linesMatch()) {
         throw new ApiException(400, ErrorCode.SPLITS_DO_NOT_SUM, Map.of("field", "lines"));
       }
@@ -544,7 +534,9 @@ final class ScheduleWriter {
         List.of(),
         Map.of(),
         null,
-        entered);
+        entered,
+        null,
+        List.of());
   }
 
   /**

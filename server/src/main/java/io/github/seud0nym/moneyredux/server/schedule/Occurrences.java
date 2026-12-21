@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server.schedule;
 
 import java.math.BigInteger;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -12,6 +13,7 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.NoSuchElementException;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * The coming occurrences of a book's schedules: rule dates from {@code next_due_on}, one-off
@@ -25,6 +27,12 @@ import java.util.Set;
  * balance before D alone: a movement that is only projected has not happened, and may yet be
  * skipped. So the entry gives the split the preview showed unless an earlier movement into the loan
  * is still to be entered.
+ *
+ * <p>Card policy (docs/schema-design.md, D20): a bill that pays a card with the {@code
+ * statement_balance} rule pays the debt at the end of the latest closing date before its due date,
+ * less everything credited to the card since, up to the later of today and the due date; never less
+ * than zero. In a projection the card's movements are the booked ones and every projected one,
+ * taken in due-date order as for loans; entering a payment uses the booked ones alone.
  */
 public final class Occurrences {
 
@@ -65,11 +73,27 @@ public final class Occurrences {
    */
   public record Loan(long accountId, boolean manual, NavigableMap<LocalDate, Long> ratesE6) {}
 
-  /** A loan account's booked balance: the sum of its non-void transactions dated before a day. */
-  @FunctionalInterface
+  /**
+   * One card a schedule pays the statement balance of.
+   *
+   * @param accountId the card
+   * @param statementDay the day its statement closes: 1 to 31, or -1 for the last day
+   * @param line the index of the transfer line that pays it
+   * @param fromCard the schedule is the card's own, its line a transfer from the paying account
+   */
+  public record CardPayment(long accountId, int statementDay, int line, boolean fromCard) {}
+
+  /** The booked transactions the amounts are worked out from; void ones are not counted. */
   public interface BookedBalance {
+    /** The sum of an account's transactions dated before a day. */
     long before(long accountId, LocalDate on);
+
+    /** An account's transactions dated on or after a day. */
+    List<Movement> from(long accountId, LocalDate on);
   }
+
+  /** A booked change to an account's balance. */
+  public record Movement(LocalDate on, long amountCents) {}
 
   /**
    * A schedule, as far as its occurrences go.
@@ -83,6 +107,8 @@ public final class Occurrences {
    * @param changes exceptions by rule date
    * @param loan the loan of a loan payment schedule, or null
    * @param enteredDates rule dates already linked to transactions
+   * @param accountId the schedule's own account, or null
+   * @param cardPayments the cards it pays the statement balance of; empty for most schedules
    */
   public record Plan(
       Recurrence rule,
@@ -94,19 +120,21 @@ public final class Occurrences {
       List<Line> lines,
       Map<LocalDate, Change> changes,
       Loan loan,
-      Set<LocalDate> enteredDates) {
+      Set<LocalDate> enteredDates,
+      Long accountId,
+      List<CardPayment> cardPayments) {
 
-    public Plan(
-        Recurrence rule,
-        LocalDate nextDueOn,
-        LocalDate endOn,
-        Long maxOccurrences,
-        long occurrencesDone,
-        long amountCents,
-        List<Line> lines,
-        Map<LocalDate, Change> changes,
-        Loan loan) {
-      this(
+    public Plan {
+      lines =
+          lines.isEmpty() ? List.of(new Line(amountCents, null, null, false)) : List.copyOf(lines);
+      changes = Map.copyOf(changes);
+      enteredDates = Set.copyOf(enteredDates);
+      cardPayments = List.copyOf(cardPayments);
+    }
+
+    /** The same plan with other exceptions. */
+    public Plan withChanges(Map<LocalDate, Change> other) {
+      return new Plan(
           rule,
           nextDueOn,
           endOn,
@@ -114,16 +142,11 @@ public final class Occurrences {
           occurrencesDone,
           amountCents,
           lines,
-          changes,
+          other,
           loan,
-          Set.of());
-    }
-
-    public Plan {
-      lines =
-          lines.isEmpty() ? List.of(new Line(amountCents, null, null, false)) : List.copyOf(lines);
-      changes = Map.copyOf(changes);
-      enteredDates = Set.copyOf(enteredDates);
+          enteredDates,
+          accountId,
+          cardPayments);
     }
   }
 
@@ -216,10 +239,11 @@ public final class Occurrences {
   /**
    * The occurrences of each plan, in rule order, in the order of {@code plans}: those due on or
    * before {@code until}; with {@code until} null, each plan's first occurrence only (none when
-   * every remaining one is skipped).
+   * every remaining one is skipped). An overdue card payment counts what was credited to the card
+   * up to {@code today}.
    */
   public static List<List<Occurrence>> project(
-      List<Plan> plans, LocalDate until, BookedBalance booked) {
+      List<Plan> plans, LocalDate until, BookedBalance booked, LocalDate today) {
     List<List<Work>> work = new ArrayList<>(plans.size());
     if (until != null) {
       for (int i = 0; i < plans.size(); i++) {
@@ -227,16 +251,23 @@ public final class Occurrences {
       }
     } else {
       // Each plan's first occurrence. A loan payment's first split counts movements into its loan
-      // before it, so plans that move money into such a loan are read up to the latest of those
-      // first payments.
+      // before it, and a card payment the card's, so plans that move money in such an account are
+      // read up to the latest of those first payments.
       List<Work> firsts = new ArrayList<>(plans.size());
       LocalDate horizon = null;
-      Set<Long> computedLoans = new HashSet<>();
+      Set<Long> computed = new HashSet<>();
       for (int i = 0; i < plans.size(); i++) {
         Work f = first(plans.get(i), i);
         firsts.add(f);
-        if (f != null && isComputed(plans.get(i))) {
-          computedLoans.add(plans.get(i).loan().accountId());
+        if (f == null) {
+          continue;
+        }
+        Plan p = plans.get(i);
+        if (isComputed(p)) {
+          computed.add(p.loan().accountId());
+        }
+        p.cardPayments().forEach(c -> computed.add(c.accountId()));
+        if (isComputed(p) || !p.cardPayments().isEmpty()) {
           if (horizon == null || f.due.isAfter(horizon)) {
             horizon = f.due;
           }
@@ -245,7 +276,7 @@ public final class Occurrences {
       for (int i = 0; i < plans.size(); i++) {
         Work f = firsts.get(i);
         List<Work> w = new ArrayList<>();
-        if (f != null && horizon != null && movesInto(plans.get(i), computedLoans)) {
+        if (f != null && horizon != null && moves(plans.get(i), computed)) {
           w.addAll(upTo(plans.get(i), i, horizon));
           if (w.stream().noneMatch(x -> x.on.equals(f.on))) {
             w.add(f);
@@ -255,7 +286,7 @@ public final class Occurrences {
         }
         work.add(w);
       }
-      splitLoans(plans, work, booked);
+      workOut(plans, work, booked, today);
       List<List<Occurrence>> out = new ArrayList<>(plans.size());
       for (int i = 0; i < plans.size(); i++) {
         Work f = firsts.get(i);
@@ -266,7 +297,7 @@ public final class Occurrences {
       }
       return out;
     }
-    splitLoans(plans, work, booked);
+    workOut(plans, work, booked, today);
     List<List<Occurrence>> out = new ArrayList<>(plans.size());
     for (List<Work> w : work) {
       out.add(w.stream().map(Work::done).toList());
@@ -301,11 +332,12 @@ public final class Occurrences {
   }
 
   /**
-   * The occurrence on a rule date as it is entered: a computed loan payment is split from the
-   * booked balance before its due date alone, without projected movements. Null when the date is
-   * skipped.
+   * The occurrence on a rule date as it is entered: a computed loan payment is split, and a card's
+   * statement balance worked out, from booked transactions alone, without projected movements. Null
+   * when the date is skipped.
    */
-  public static Occurrence entry(Plan p, LocalDate occurrenceOn, BookedBalance booked) {
+  public static Occurrence entry(
+      Plan p, LocalDate occurrenceOn, BookedBalance booked, LocalDate today) {
     Work w = at(p, 0, occurrenceOn);
     if (w == null) {
       return null;
@@ -313,25 +345,36 @@ public final class Occurrences {
     if (isComputed(p)) {
       splitPayment(p, w, BigInteger.valueOf(booked.before(p.loan().accountId(), w.due)));
     }
+    if (paysCards(p, w)) {
+      payCards(p, w, cards(List.of(p), List.of(w), booked), today);
+    }
     return w.done();
   }
 
-  // ---- occurrences before loan splits ---------------------------------------------------------
+  // ---- occurrences before loan splits and card payments ----------------------------------------
 
-  /** An occurrence being worked out: its line amounts change when a loan split is applied. */
+  /**
+   * An occurrence being worked out: its amounts change when a loan split or a card payment is
+   * applied.
+   */
   private static final class Work {
     final int plan;
     final LocalDate on;
     final LocalDate due;
-    final long amount;
+    long amount;
     final long[] amounts;
 
-    Work(int plan, LocalDate on, LocalDate due, long amount, long[] amounts) {
+    /** The user changed this occurrence's amount: it is not worked out. */
+    final boolean amountChanged;
+
+    Work(
+        int plan, LocalDate on, LocalDate due, long amount, long[] amounts, boolean amountChanged) {
       this.plan = plan;
       this.on = on;
       this.due = due;
       this.amount = amount;
       this.amounts = amounts;
+      this.amountChanged = amountChanged;
     }
 
     /**
@@ -395,13 +438,16 @@ public final class Occurrences {
     return null;
   }
 
-  /** The occurrence on a rule date, before any loan split; null when it is skipped. */
+  /**
+   * The occurrence on a rule date, before any loan split or card payment; null when it is skipped.
+   */
   private static Work at(Plan p, int index, LocalDate on) {
     Change c = p.changes().get(on);
     if (c != null && c.skip()) {
       return null;
     }
-    long amount = c != null && c.amountCents() != null ? c.amountCents() : p.amountCents();
+    boolean changed = c != null && c.amountCents() != null;
+    long amount = changed ? c.amountCents() : p.amountCents();
     long[] amounts = new long[p.lines().size()];
     for (int i = 0; i < amounts.length; i++) {
       amounts[i] = p.lines().get(i).amountCents();
@@ -422,7 +468,7 @@ public final class Occurrences {
         }
       }
     }
-    return new Work(index, on, dueOn(p, on), amount, amounts);
+    return new Work(index, on, dueOn(p, on), amount, amounts, changed);
   }
 
   /** The date the occurrence on a rule date is due: the rule date, or the date it was moved to. */
@@ -475,7 +521,11 @@ public final class Occurrences {
     return p.loan() != null && !p.loan().manual() && principalLine(p) >= 0 && interestLine(p) >= 0;
   }
 
-  private static boolean movesInto(Plan p, Set<Long> accounts) {
+  /** The plan's occurrences change the balance of one of the accounts. */
+  private static boolean moves(Plan p, Set<Long> accounts) {
+    if (p.accountId() != null && accounts.contains(p.accountId())) {
+      return true;
+    }
     for (Line l : p.lines()) {
       if (l.transferAccountId() != null && accounts.contains(l.transferAccountId())) {
         return true;
@@ -485,24 +535,29 @@ public final class Occurrences {
   }
 
   /**
-   * Works out loan payments in due-date order. Each uses the booked balance before its due date
-   * plus the projected movements into its loan before that date; every occurrence that can be
-   * entered and transfers into a loan account then adds its movement there.
+   * Works out loan and card payments in due-date order. A loan payment uses the booked balance
+   * before its due date plus the projected movements into its loan before that date; every
+   * occurrence that can be entered and transfers into a loan account then adds its movement there.
+   * A card payment uses the card's booked and projected movements ({@link CardAccount}).
    */
-  private static void splitLoans(List<Plan> plans, List<List<Work>> work, BookedBalance booked) {
+  private static void workOut(
+      List<Plan> plans, List<List<Work>> work, BookedBalance booked, LocalDate today) {
     Set<Long> loanAccounts = new HashSet<>();
     for (Plan p : plans) {
       if (p.loan() != null) {
         loanAccounts.add(p.loan().accountId());
       }
     }
-    if (loanAccounts.isEmpty()) {
-      return;
-    }
     List<Work> all = new ArrayList<>();
     work.forEach(all::addAll);
+    Map<Long, CardAccount> cards = cards(plans, all, booked);
+    if (loanAccounts.isEmpty() && cards.isEmpty()) {
+      return;
+    }
+    // On one day, card payments come last: they count what else is credited to the card that day.
     all.sort(
         Comparator.comparing((Work w) -> w.due)
+            .thenComparing(w -> paysCards(plans.get(w.plan), w))
             .thenComparingInt(w -> w.plan)
             .thenComparing(w -> w.on));
     Movements movements = new Movements();
@@ -517,16 +572,31 @@ public final class Occurrences {
                 .computeIfAbsent(w.due, d -> booked.before(account, d));
         splitPayment(p, w, BigInteger.valueOf(bookedBefore).add(movements.before(account, w.due)));
       }
-      if (!w.matches()) {
-        // Entry refuses an occurrence whose lines do not add up, so it moves no money.
-        continue;
+      if (paysCards(p, w)) {
+        payCards(p, w, cards, today);
       }
+      CardAccount own = p.accountId() == null ? null : cards.get(p.accountId());
+      if (own != null) {
+        own.add(w.due, BigInteger.valueOf(w.amount));
+      }
+      // Entry refuses an occurrence whose lines do not add up, so it moves no money into a loan.
+      // The
+      // forecast still shows it on a card's line, so a statement counts it.
+      boolean matches = w.matches();
       for (int k = 0; k < w.amounts.length; k++) {
         Line line = p.lines().get(k);
         Long to = line.transferAccountId();
-        if (line.movesMoney() && to != null && loanAccounts.contains(to)) {
-          // The loan side receives the other side of the line.
-          movements.add(to, w.due, BigInteger.valueOf(w.amounts[k]).negate());
+        if (!line.movesMoney() || to == null) {
+          continue;
+        }
+        // The other account receives the other side of the line.
+        BigInteger received = BigInteger.valueOf(w.amounts[k]).negate();
+        if (matches && loanAccounts.contains(to)) {
+          movements.add(to, w.due, received);
+        }
+        CardAccount card = cards.get(to);
+        if (card != null) {
+          card.add(w.due, received);
         }
       }
     }
@@ -595,5 +665,106 @@ public final class Occurrences {
     }
     w.amounts[interest] = signed.longValueExact();
     w.amounts[principal] = rest.longValueExact();
+  }
+
+  // ---- card payments --------------------------------------------------------------------------
+
+  /** The occurrence's amount is worked out from the statement of a card it pays. */
+  private static boolean paysCards(Plan p, Work w) {
+    return !p.cardPayments().isEmpty() && !w.amountChanged;
+  }
+
+  /** The cards the occurrences pay, each read from the closing date of its first payment. */
+  private static Map<Long, CardAccount> cards(
+      List<Plan> plans, List<Work> work, BookedBalance booked) {
+    Map<Long, LocalDate> firstClosing = new HashMap<>();
+    for (Work w : work) {
+      Plan p = plans.get(w.plan);
+      if (paysCards(p, w)) {
+        for (CardPayment c : p.cardPayments()) {
+          firstClosing.merge(
+              c.accountId(),
+              closingBefore(w.due, c.statementDay()),
+              (a, b) -> a.isBefore(b) ? a : b);
+        }
+      }
+    }
+    Map<Long, CardAccount> out = new HashMap<>();
+    firstClosing.forEach(
+        (account, closing) -> {
+          LocalDate after = closing.plusDays(1);
+          CardAccount card = new CardAccount(BigInteger.valueOf(booked.before(account, after)));
+          booked
+              .from(account, after)
+              .forEach(m -> card.add(m.on(), BigInteger.valueOf(m.amountCents())));
+          out.put(account, card);
+        });
+    return out;
+  }
+
+  /** Sets the occurrence's card lines, and with them its amount, to what each card is owed. */
+  private static void payCards(Plan p, Work w, Map<Long, CardAccount> cards, LocalDate today) {
+    LocalDate creditedTo = w.due.isBefore(today) ? today : w.due;
+    BigInteger total = BigInteger.valueOf(w.amount);
+    for (CardPayment c : p.cardPayments()) {
+      BigInteger owed =
+          cards.get(c.accountId()).owed(closingBefore(w.due, c.statementDay()), creditedTo);
+      BigInteger line = c.fromCard() ? owed : owed.negate();
+      total = total.add(line).subtract(BigInteger.valueOf(w.amounts[c.line()]));
+      w.amounts[c.line()] = line.longValueExact();
+    }
+    w.amount = total.longValueExact();
+  }
+
+  /**
+   * The latest date a statement closes before {@code on}. A month shorter than the closing day
+   * closes on its last day, as does every month for -1.
+   */
+  static LocalDate closingBefore(LocalDate on, int statementDay) {
+    LocalDate closing = closingIn(YearMonth.from(on), statementDay);
+    return closing.isBefore(on)
+        ? closing
+        : closingIn(YearMonth.from(on).minusMonths(1), statementDay);
+  }
+
+  private static LocalDate closingIn(YearMonth month, int statementDay) {
+    int last = month.lengthOfMonth();
+    return month.atDay(statementDay == -1 ? last : Math.min(statementDay, last));
+  }
+
+  /**
+   * A card's movements, booked and projected. Payments must be asked for in due-date order, so that
+   * closing dates never go back. Exact: the totals need not fit in a long.
+   */
+  private static final class CardAccount {
+    private BigInteger balance;
+    private final TreeMap<LocalDate, BigInteger> toCome = new TreeMap<>();
+    private final TreeMap<LocalDate, BigInteger> credits = new TreeMap<>();
+
+    /**
+     * @param balance the booked balance before the movements that are added
+     */
+    CardAccount(BigInteger balance) {
+      this.balance = balance;
+    }
+
+    void add(LocalDate on, BigInteger amount) {
+      toCome.merge(on, amount, BigInteger::add);
+      if (amount.signum() > 0) {
+        credits.merge(on, amount, BigInteger::add);
+      }
+    }
+
+    /** The debt at the end of {@code closing} less the credits after it, to {@code creditedTo}. */
+    BigInteger owed(LocalDate closing, LocalDate creditedTo) {
+      while (!toCome.isEmpty() && !toCome.firstKey().isAfter(closing)) {
+        balance = balance.add(toCome.pollFirstEntry().getValue());
+      }
+      BigInteger owed = balance.negate();
+      for (BigInteger credit : credits.subMap(closing, false, creditedTo, true).values()) {
+        owed = owed.subtract(credit);
+      }
+      return owed.max(BigInteger.ZERO);
+    }
   }
 }

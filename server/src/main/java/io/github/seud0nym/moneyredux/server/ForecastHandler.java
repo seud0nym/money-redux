@@ -170,7 +170,9 @@ final class ForecastHandler {
     // Projected once, together: a loan payment's split counts every schedule's movements into the
     // loan.
     List<List<Occurrences.Occurrence>> projected =
-        Occurrences.project(ScheduleStore.plans(schedules), until, ScheduleStore.booked(dsl));
+        Occurrences.project(
+            ScheduleStore.plans(schedules), until, ScheduleStore.booked(dsl), today);
+    Set<Long> unpaidCards = unpaidCards(dsl, schedules);
 
     List<ForecastAccount> lines = new ArrayList<>(members.size());
     long[] total = new long[Math.toIntExact(ChronoUnit.DAYS.between(today, until) + 1)];
@@ -180,7 +182,8 @@ final class ForecastHandler {
     for (Member m : members) {
       // Without exchange rates in the book, an account in another currency cannot be added in.
       boolean inTotal = m.currency().equals(base);
-      ForecastAccount line = line(dsl, m, inTotal, schedules, projected, today, until);
+      ForecastAccount line =
+          line(dsl, m, inTotal, unpaidCards.contains(m.id()), schedules, projected, today, until);
       lines.add(line);
       if (!inTotal) {
         omittedAccounts++;
@@ -209,11 +212,23 @@ final class ForecastHandler {
         lines);
   }
 
+  /** The cards to be paid their statement balance that no active schedule pays. */
+  private static Set<Long> unpaidCards(DSLContext dsl, List<ScheduleStore.Loaded> schedules) {
+    Set<Long> out = new HashSet<>(ScheduleStore.statementBalanceCards(dsl).keySet());
+    for (ScheduleStore.Loaded s : schedules) {
+      if (Occurrences.comingDates(s.plan()).hasNext()) {
+        s.plan().cardPayments().forEach(c -> out.remove(c.accountId()));
+      }
+    }
+    return out;
+  }
+
   /** One account's line, from its transactions and the projected schedules. */
   private static ForecastAccount line(
       DSLContext dsl,
       Member m,
       boolean inTotal,
+      boolean paymentMissing,
       List<ScheduleStore.Loaded> schedules,
       List<List<Occurrences.Occurrence>> projected,
       LocalDate today,
@@ -298,7 +313,15 @@ final class ForecastHandler {
       balances.add(new ForecastBalance(day.toString(), balance));
     }
     return new ForecastAccount(
-        m.uid(), m.currency(), inTotal, start, balance, omitted, days, lowPoints(balances));
+        m.uid(),
+        m.currency(),
+        inTotal,
+        start,
+        balance,
+        omitted,
+        paymentMissing,
+        days,
+        lowPoints(balances));
   }
 
   /**

@@ -503,4 +503,96 @@ class AccountsWriteApiTest {
     assertTrue(account.get(1).contains("\"action\":\"updated\""));
     assertFalse(account.toString().contains("CANARY"));
   }
+
+  // ---- statement day and payment rule (issue #260) ---------------------------------------------
+
+  private static final String RULE = ",\"paymentRule\":\"statement_balance\"";
+
+  private JsonNode account(String uid) throws Exception {
+    return send("GET", "/api/accounts/" + uid, "").body();
+  }
+
+  private static void assertBad(Reply r, String field, String sent) {
+    assertEquals(400, r.status(), sent);
+    assertEquals("BAD_REQUEST", r.code(), sent);
+    assertEquals(field, r.param("field"), sent);
+  }
+
+  @Test
+  void aCardKeepsItsStatementDayAndPaymentRule() throws Exception {
+    for (int day : new int[] {1, 31, -1}) {
+      String uid = created("CANARY_CARD" + day, "credit_card", ",\"statementDay\":" + day + RULE);
+      assertEquals(day, account(uid).get("statementDay").asInt());
+      assertEquals("statement_balance", account(uid).get("paymentRule").asText());
+    }
+    String dayOnly = created("CANARY_DAY", "credit_card", ",\"statementDay\":15");
+    assertEquals(15, account(dayOnly).get("statementDay").asInt());
+    assertTrue(account(dayOnly).get("paymentRule").isNull());
+    String neither =
+        created("CANARY_NONE", "credit_card", ",\"statementDay\":null,\"paymentRule\":null");
+    assertTrue(account(neither).get("statementDay").isNull());
+    assertTrue(account(neither).get("paymentRule").isNull());
+  }
+
+  @Test
+  void anUpdateSetsTheStatementFieldsAndLeavingThemOutClearsThem() throws Exception {
+    String a = created("CANARY_CARD", "credit_card", "");
+    Reply set =
+        put(
+            a,
+            account(a).get("version").asLong(),
+            body("CANARY_CARD", "credit_card", ",\"statementDay\":28" + RULE));
+    assertEquals(200, set.status(), String.valueOf(set.body()));
+    assertEquals(28, set.body().get("statementDay").asInt());
+    assertEquals("statement_balance", set.body().get("paymentRule").asText());
+
+    Reply cleared =
+        put(a, set.body().get("version").asLong(), body("CANARY_CARD", "credit_card", ""));
+
+    assertEquals(200, cleared.status(), String.valueOf(cleared.body()));
+    assertTrue(cleared.body().get("statementDay").isNull());
+    assertTrue(cleared.body().get("paymentRule").isNull());
+  }
+
+  @Test
+  void statementFieldsAreRefusedOnAccountsThatAreNotCards() throws Exception {
+    currency();
+    String[][] cases = {{",\"statementDay\":5", "statementDay"}, {RULE, "paymentRule"}};
+    for (String kind : new String[] {"bank", "cash", "asset", "liability", "loan", "investment"}) {
+      for (String[] c : cases) {
+        Reply r = create(body("CANARY_" + kind, kind, c[0]));
+        assertEquals(400, r.status(), kind + c[1]);
+        assertEquals("ACCOUNT_FIELD_NOT_ALLOWED", r.code());
+        assertEquals(c[1], r.param("field"));
+        assertEquals(kind, r.param("kind"));
+      }
+    }
+    String a = created("CANARY_A", "bank", "");
+    Reply update =
+        put(a, account(a).get("version").asLong(), body("CANARY_A", "bank", cases[0][0]));
+    assertEquals("ACCOUNT_FIELD_NOT_ALLOWED", update.code());
+  }
+
+  @Test
+  void badStatementDaysAndPaymentRulesAreRefusedAndNothingIsWritten() throws Exception {
+    String a = created("CANARY_CARD", "credit_card", "");
+    long v = account(a).get("version").asLong();
+    String[][] cases = {
+      {",\"statementDay\":0", "statementDay"},
+      {",\"statementDay\":32", "statementDay"},
+      {",\"statementDay\":-2", "statementDay"},
+      {",\"statementDay\":1.5", "statementDay"},
+      {",\"statementDay\":5,\"paymentRule\":\"CANARY_RULE\"", "paymentRule"},
+      {",\"statementDay\":5,\"paymentRule\":\"\"", "paymentRule"},
+      // Reserved in the schema, not accepted by the API yet.
+      {",\"statementDay\":5,\"paymentRule\":\"minimum\"", "paymentRule"},
+      // A rule needs a day.
+      {RULE, "statementDay"},
+    };
+    for (String[] c : cases) {
+      assertBad(create(body("CANARY_NEW", "credit_card", c[0])), c[1], c[0]);
+      assertBad(put(a, v, body("CANARY_CARD", "credit_card", c[0])), c[1], c[0]);
+    }
+    assertEquals(v, account(a).get("version").asLong());
+  }
 }

@@ -398,7 +398,8 @@ final class PlanWriter {
       List<Long> lines = stagedLines.getOrDefault(sc.id(), List.of(sc.amountCents()));
       Iterator<LocalDate> dates = Occurrences.ruleDates(l.plan());
       LocalDate next = dates.hasNext() ? dates.next() : null;
-      Occurrences.Occurrence o = next == null ? null : Occurrences.entry(l.plan(), next, booked);
+      Occurrences.Occurrence o =
+          next == null ? null : Occurrences.entry(l.plan(), next, booked, LocalDate.MIN);
       if (o == null && ended(sc)) {
         // Staging marks a schedule ended only once its end date is past; the app ends it sooner.
         c.add(ImportCount.SCHEDULE_ENDED);

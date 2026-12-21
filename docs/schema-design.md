@@ -502,12 +502,14 @@ Download settings (OFX URL, FID) are added with that feature.
 | `credit_limit_cents` | INTEGER | yes | credit card, `>= 0` |
 | `minimum_payment_cents` | INTEGER | yes | credit card, `>= 0` |
 | `payment_due_day` | INTEGER | yes | 1–31 or -1 (last day) |
+| `statement_day` | INTEGER | yes | credit card (V9): the day its statement closes, 1–31 (a shorter month closes on its last day) or -1 (last day) |
+| `payment_rule` | TEXT enum | yes | credit card (V9, D20): what a bill that pays the card pays. Null: the amount on the bill; `statement_balance`; `minimum` (reserved, refused by the API until it is built) |
 | `annual_rate_e6` | INTEGER | yes | informational rate for bank or card accounts; may be negative. Loans use `loan_rate` |
 | `loyalty_program_id` | FK `loyalty_program` SET NULL | yes | the program this card earns into |
 | `notes` | TEXT | yes | |
 | `mny_id` | INTEGER UNIQUE | yes | `hacct` |
 
-`CHECK`: `credit_limit_cents`, `minimum_payment_cents` and `payment_due_day` are null unless `kind = 'credit_card'`; `annual_rate_e6` is null for `loan` and `investment`; `is_value_only` is 0 unless `kind` is `asset` or `investment`.
+`CHECK`: `credit_limit_cents`, `minimum_payment_cents`, `payment_due_day`, `statement_day` and `payment_rule` are null unless `kind = 'credit_card'`; `payment_rule` needs a `statement_day`; `annual_rate_e6` is null for `loan` and `investment`; `is_value_only` is 0 unless `kind` is `asset` or `investment`.
 Last statement date is not stored: it is the latest `statement.statement_on` (D6). Balance is derived (section
 3.4 views). Indexes: `(kind)`, `(related_account_id)`.
 
@@ -844,7 +846,7 @@ Scheduled bills, deposits and transfers (Money's frequency rules).
 | `account_id` | FK `account` CASCADE | yes | null: a reminder with no pay-from account (Money allows it) |
 | `payee_id` | FK `payee` SET NULL | yes | |
 | `memo`, `number` | TEXT | yes | |
-| `amount_cents` | INTEGER | no | next payment, signed for `account_id` |
+| `amount_cents` | INTEGER | no | next payment, signed for `account_id`. Not used for a card line whose card has a payment rule: that is worked out (D20) |
 | `amount_method` | TEXT enum | no | `fixed`, `average` (of the last `estimate_count` payments), `card_spending` (Money's planner spending), `loan` (worked out from `loan`) |
 | `estimate_count` | INTEGER | yes | for `average` |
 | `frequency` | TEXT enum | no | |
@@ -1028,7 +1030,7 @@ because it would split the balance across two tables.
 | Recurrence | `frequency` + `interval_count` + `month_day`/`month_day_2`, as staging. Covers every Money frequency staging accepts | RFC 5545 RRULE text: more general, but harder to validate and to query |
 | Next due | Stored `next_due_on`, advanced when an occurrence is entered or skipped | Always derived from `start_on` and `occurrences_done`: cannot represent Money's moved dates (money-notes: segment rule) |
 | One-off changes | `schedule_exception` | Editing the series (loses the rule) |
-| Estimated amounts | `amount_method` + `estimate_count`; `amount_cents` holds the current figure | Recompute only: the forecast needs a stored figure |
+| Estimated amounts | `amount_method` + `estimate_count`; `amount_cents` holds the current figure (a card with a payment rule overrides it, D20) | Recompute only: the forecast needs a stored figure |
 | Loan payment split | `schedule_split.loan_part`; principal and interest recomputed for each occurrence from `loan` and `loan_rate` with `interest_rule` | Store every future split: wrong as soon as a payment or rate changes |
 | Link to entered rows | `txn.schedule_id` + `schedule_occurrence_on` | — |
 
@@ -1210,7 +1212,7 @@ How it is done (`server/.../imports/Reimport`, issue #27):
 - Every column of an imported row is Money's (references compared by the referred row's key) except the columns
   Money does not hold, which stay the app's: `institution` website, phone and contact; `account` group, forecast
   flag, sort order, value-only flag, account number (`account_number_last4` and `account_number_secret`), minimum
-  payment, due day, rate and loyalty program; `category` expense type, tax flag, hidden flag, role and sort order;
+  payment, due day, statement day, payment rule, rate and loyalty program; `category` expense type, tax flag, hidden flag, role and sort order;
   `payee` default category and notes; `classification_value.is_hidden`; `security` exchange, tax-exempt flag,
   maturity and notes; `txn` external id and schedule link (`schedule_id`, `schedule_occurrence_on`; see below);
   `investment_txn.lot_method` (Money's lot type is not imported); `txn_split` tax flag and expense type;
@@ -2032,6 +2034,41 @@ not by the list's own filter) and drop out of pickers; they are what "hide it" m
 delete rule. `AccountSummary` and `AccountDetail` carry `closed` and `closedOn`, and no `hidden`; #30's acceptance
 criterion is amended to match. If hiding an open account is wanted later, it is a new migration and a new decision,
 not a change to this one.
+
+### D20. Paying a credit card's statement balance (confirmed 2026-12-22, issue #260)
+
+A bill that pays a credit card pays the amount on the bill, so in the forecast the debt of a card the user pays in full
+keeps growing. The question was where "pay in full" is set.
+
+| Option | For | Against |
+|---|---|---|
+| **A. A payment rule on the card (`account.payment_rule`), with its statement day** | Set once, like Money's per-card setting; whichever bill pays the card follows it; a card with the rule and no bill can be reported; two added columns | The bill's own amount is not what is paid; the bill has to say where its amount comes from |
+| B. A new `amount_method` on the payment bill | On the bill that does the paying, like `loan` | A changed `CHECK` rebuilds `schedule` and everything that refers to it; nothing says the card is meant to be paid when it has no bill |
+| C. The rule and a paying account on the card, no bill | No bill needed | Repeats what the bill says; an existing bill for the card would pay it twice; nothing to enter on the Bills page |
+
+**Decided: A.** The rule is a choice, not a yes or no flag, because a card not paid in full can be paid other ways: as the
+bill says (null), the statement balance, or a minimum payment. The minimum (the larger of an amount and a percentage
+of the statement balance) needs card interest in the forecast to be of use, so it is a later issue; its value is in the
+`CHECK` from the start, because adding one later rebuilds the table.
+
+How a payment is worked out, in Java and exactly, by `Occurrences`:
+
+- **Which bills pay a card.** A schedule that can be entered (from an account, every transfer in that account's currency),
+  is not a loan payment, and has exactly one transfer line to the card that does not take money out of it; the
+  schedule's other lines keep their amounts, and its total follows. Or, as Money allows, a schedule of the card itself with one line, a transfer from
+  the paying account. A closed card's rule is not used: its bills pay their own amounts.
+- **Which statement.** The latest closing date before the date the payment is due. A payment due on a closing day
+  pays the statement before it. A moved occurrence uses the date it was moved to.
+- **How much.** The debt at the end of the closing date (the card's booked transactions, and every projected movement
+  due by then), less everything credited to the card after the closing date, up to the later of today and the due
+  date; never less than zero. So after a payment the card owes only what was charged after the closing date, a second
+  bill in the same period does not pay again, and an extra payment or a refund is not paid twice.
+- **An occurrence with a changed amount** pays that amount: the user has said so.
+- **Entering the bill** uses booked transactions alone, like a loan payment (`Occurrences`): a charge that is only
+  projected has not happened.
+
+The bills list shows the same amounts as the forecast. A card with the rule and no active bill that pays it is flagged on
+its line of the forecast (`paymentMissing`), and never paid silently or left unpaid silently.
 
 ## 5. MoneyRedux review
 

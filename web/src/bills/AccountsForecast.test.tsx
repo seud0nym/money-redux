@@ -35,6 +35,7 @@ const line = (uid: string, currency: string, inTotal: boolean, balances: number[
     startBalanceCents: balances[0],
     endBalanceCents: balances[balances.length - 1],
     omittedTransfers: 0,
+    paymentMissing: false,
     days,
     lowPoints: [{ on: '2030-01-02', balanceCents: balances[1] }],
   }
@@ -210,6 +211,24 @@ describe('omitted accounts and low points', () => {
   it('warns of transfers left out of an account outside the total', async () => {
     renderForecast()
     expect(await screen.findByText(/Canary Euro: 3 transfers from schedules/)).toBeInTheDocument()
+  })
+
+  it('says which card is set to pay its statement balance but has no bill that pays it', async () => {
+    const [first, ...rest] = forecastSet.accounts
+    get.mockImplementation((path: string) =>
+      Promise.resolve({
+        data:
+          path === '/api/accounts'
+            ? accounts
+            : { ...forecastSet, accounts: [{ ...first, paymentMissing: true }, ...rest] },
+        error: undefined,
+      }),
+    )
+    renderForecast()
+    expect(
+      await screen.findByText(/^Canary Cheque is set to pay its statement balance/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/^Canary Saver is set to pay/)).not.toBeInTheDocument()
   })
 
   it('lists an account left out of the total, with the reason', async () => {
