@@ -89,9 +89,9 @@ export function forecastOption(forecast: ForecastSet, input: ForecastOptionInput
     tooltip: {
       trigger: 'axis',
       // Rows are built here, from the key, so a label is shown and money is in each line's currency.
-      formatter: (params: { axisValueLabel?: string; seriesName?: string; value?: unknown }[]) =>
+      formatter: (params: { axisValue?: string; seriesName?: string; value?: unknown }[]) =>
         [
-          escapeHtml(date(String(params[0]?.axisValueLabel ?? ''))),
+          escapeHtml(date(String(params[0]?.axisValue ?? ''))),
           ...params.map(
             (p) =>
               `${escapeHtml(labels.get(p.seriesName ?? '') ?? '')}: ${formatters.get(p.seriesName ?? '')?.(Number(p.value)) ?? ''}`,

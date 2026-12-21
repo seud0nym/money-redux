@@ -280,8 +280,8 @@ describe('forecast chart options', () => {
     expect(option.yAxis.minInterval).toBe(1)
     expect(option.yAxis.axisLabel.formatter(123456)).toBe('$1,234.56')
     const tip = option.tooltip.formatter([
-      { axisValueLabel: '2030-01-02', seriesName: 'total', value: 60000 },
-      { axisValueLabel: '2030-01-02', seriesName: 'account:a-4', value: 7000 },
+      { axisValue: '2030-01-02', seriesName: 'total', value: 60000 },
+      { axisValue: '2030-01-02', seriesName: 'account:a-4', value: 7000 },
     ])
     expect(tip).toBe('1/2/30<br/>Total: $600.00<br/>Canary Euro: €70.00')
   })
