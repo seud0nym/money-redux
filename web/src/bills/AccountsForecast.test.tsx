@@ -1,0 +1,227 @@
+import { MantineProvider } from '@mantine/core'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { I18nextProvider } from 'react-i18next'
+import { vi } from 'vitest'
+import { createQueryClient } from '../api/queryClient'
+import { createI18n } from '../i18n'
+import { seedCurrencies, TEST_MINOR_UNITS } from '../test/currencies'
+import { AccountsForecast } from './AccountsForecast'
+import { forecastOption } from './ForecastChart'
+import { readForecastChoice, saveForecastChoice } from './forecastChoice'
+
+// Synthetic data only.
+const accounts = {
+  groups: [],
+  accounts: [
+    { uid: 'a-1', name: 'Canary Cheque', kind: 'bank', currency: 'USD', closed: false },
+    { uid: 'a-2', name: 'Canary Saver', kind: 'bank', currency: 'USD', closed: false },
+    { uid: 'a-3', name: 'Canary Old', kind: 'bank', currency: 'USD', closed: true },
+    { uid: 'a-4', name: 'Canary Euro', kind: 'bank', currency: 'EUR', closed: false },
+  ],
+}
+
+const line = (uid: string, currency: string, inTotal: boolean, balances: number[]) => {
+  const days = balances.map((balanceCents, i) => ({
+    on: `2030-01-0${i + 1}`,
+    balanceCents,
+    items: [],
+  }))
+  return {
+    accountUid: uid,
+    currency,
+    inTotal,
+    startBalanceCents: balances[0],
+    endBalanceCents: balances[balances.length - 1],
+    omittedTransfers: 0,
+    days,
+    lowPoints: [{ on: '2030-01-02', balanceCents: balances[1] }],
+  }
+}
+
+const forecastSet = {
+  currency: 'USD',
+  fromOn: '2030-01-01',
+  untilOn: '2030-01-03',
+  startBalanceCents: 150000,
+  endBalanceCents: 300000,
+  omittedTransfers: 0,
+  omittedAccounts: 1,
+  days: [
+    { on: '2030-01-01', balanceCents: 150000 },
+    { on: '2030-01-02', balanceCents: 60000 },
+    { on: '2030-01-03', balanceCents: 300000 },
+  ],
+  lowPoints: [{ on: '2030-01-02', balanceCents: 60000 }],
+  accounts: [
+    line('a-1', 'USD', true, [100000, 40000, 250000]),
+    line('a-2', 'USD', true, [50000, 20000, 50000]),
+    line('a-4', 'EUR', false, [7000, 7000, 7000]),
+  ],
+}
+
+const get = vi.fn()
+vi.mock('../api/client', () => ({ api: { GET: (...a: unknown[]) => get(...a) } }))
+// jsdom has no layout: the chart is checked through its options below.
+vi.mock('./ForecastChart', async (orig) => ({
+  ...(await orig<typeof import('./ForecastChart')>()),
+  ForecastChart: ({ forecast: f }: { forecast: { accounts?: unknown[] } }) => (
+    <div data-testid="chart" data-lines={(f.accounts ?? []).length} />
+  ),
+}))
+
+function renderForecast() {
+  const client = createQueryClient()
+  seedCurrencies(client)
+  client.setDefaultOptions({ queries: { retry: false } })
+  return render(
+    <MantineProvider env="test">
+      <I18nextProvider i18n={createI18n('en-US')}>
+        <QueryClientProvider client={client}>
+          <AccountsForecast />
+        </QueryClientProvider>
+      </I18nextProvider>
+    </MantineProvider>,
+  )
+}
+
+const forecastCalls = () => get.mock.calls.filter(([p]) => p === '/api/forecast')
+
+beforeEach(() => {
+  localStorage.clear()
+  get.mockReset()
+  get.mockImplementation((path: string) =>
+    Promise.resolve(
+      path === '/api/accounts'
+        ? { data: accounts, error: undefined }
+        : { data: forecastSet, error: undefined },
+    ),
+  )
+})
+
+describe('account picker', () => {
+  it('starts from the default set the server chooses and shows its accounts as picked', async () => {
+    renderForecast()
+    await screen.findByTestId('chart')
+    expect(forecastCalls()[0][1].params.query.account).toEqual([])
+    const section = screen.getByRole('region', { name: 'Forecast' })
+    const picked = Array.from(section.querySelectorAll('.mantine-Pill-root')).map(
+      (el) => el.textContent,
+    )
+    expect(picked).toEqual(['Canary Cheque', 'Canary Saver', 'Canary Euro'])
+  })
+
+  it('offers open accounts only, forecasts the choice and remembers it', async () => {
+    renderForecast()
+    await screen.findByTestId('chart')
+    const section = screen.getByRole('region', { name: 'Forecast' })
+    await userEvent.click(
+      within(section)
+        .getAllByLabelText('Accounts')
+        .find((el) => el.tagName === 'INPUT')!,
+    )
+    expect(screen.queryByRole('option', { name: 'Canary Old' })).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('option', { name: 'Canary Saver' }))
+    await waitFor(() =>
+      expect(
+        forecastCalls().some(([, o]) => {
+          const q = o.params.query.account as string[]
+          return q.includes('a-1') && q.includes('a-4') && !q.includes('a-2')
+        }),
+      ).toBe(true),
+    )
+    expect(readForecastChoice()).toEqual(['a-1', 'a-4'])
+  })
+
+  it('uses the remembered choice, dropping accounts that have closed', async () => {
+    saveForecastChoice(['a-2', 'a-3'])
+    renderForecast()
+    await screen.findByTestId('chart')
+    expect(forecastCalls()[0][1].params.query.account).toEqual(['a-2'])
+  })
+
+  it('ignores a remembered value that is not a list of account uids', () => {
+    localStorage.setItem('money-redux.forecast.accounts', '{"a":1}')
+    expect(readForecastChoice()).toBeNull()
+    localStorage.setItem('money-redux.forecast.accounts', 'not json')
+    expect(readForecastChoice()).toBeNull()
+  })
+})
+
+describe('omitted accounts and low points', () => {
+  it('lists an account left out of the total, with the reason', async () => {
+    renderForecast()
+    const list = await screen.findByRole('list', { name: 'Accounts left out of the total' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1)
+    expect(list).toHaveTextContent(
+      'Canary Euro is in EUR, not USD, so it is left out of the total.',
+    )
+  })
+
+  it('summarises the total and lists its low points, then each account on request', async () => {
+    renderForecast()
+    expect(await screen.findByTestId('forecast-summary')).toHaveTextContent(
+      'Total: $1,500.00 today, $3,000.00 at the end.',
+    )
+    const total = screen.getByRole('list', { name: 'Low points' })
+    expect(total).toHaveTextContent('1/2/30: $600.00')
+    const toggle = screen.getByRole('button', { name: 'Show low points by account' })
+    await userEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'Hide low points by account' })).toBeInTheDocument()
+    const cheque = screen.getByRole('list', { name: 'Low points of Canary Cheque', hidden: true })
+    expect(cheque).toHaveTextContent('1/2/30: $400.00')
+    // The euro account's low point is in its own currency.
+    const euro = screen.getByRole('list', { name: 'Low points of Canary Euro', hidden: true })
+    expect(euro).toHaveTextContent('1/2/30: €70.00')
+  })
+})
+
+describe('forecast chart options', () => {
+  const names = new Map([
+    ['a-1', 'Canary Cheque'],
+    ['a-2', 'Canary Saver'],
+    ['a-4', 'Canary Euro'],
+  ])
+  const option = forecastOption(forecastSet, {
+    names,
+    totalName: 'Total',
+    lowName: 'Low point',
+    digits: TEST_MINOR_UNITS,
+    locale: 'en-US',
+    dark: false,
+  })
+  // The option is plain data: read it loosely.
+  const series = option.series as {
+    name: string
+    data: number[]
+    markPoint?: { data: unknown[] }
+    tooltip: { valueFormatter: (v: unknown) => string }
+  }[]
+
+  it('plots the total and one line per account, named for the account', () => {
+    expect(series.map((s) => s.name)).toEqual([
+      'Total',
+      'Canary Cheque',
+      'Canary Saver',
+      'Canary Euro',
+    ])
+    expect(series[0].data).toEqual([150000, 60000, 300000])
+    expect(series[1].data).toEqual([100000, 40000, 250000])
+    expect(option.xAxis.data).toEqual(['2030-01-01', '2030-01-02', '2030-01-03'])
+  })
+
+  it('marks the total’s low point and starts a line outside the total hidden', () => {
+    expect(series[0].markPoint?.data).toEqual([
+      { name: '2030-01-02', coord: ['2030-01-02', 60000], value: 60000 },
+    ])
+    expect(option.legend.selected).toEqual({ 'Canary Euro': false })
+  })
+
+  it('formats money from integer cents in each line’s own currency', () => {
+    expect(option.yAxis.minInterval).toBe(1)
+    expect(option.yAxis.axisLabel.formatter(123456)).toBe('$1,234.56')
+    expect(series[0].tooltip.valueFormatter(-50)).toBe('-$0.50')
+    expect(series[3].tooltip.valueFormatter(7000)).toBe('€70.00')
+  })
+})

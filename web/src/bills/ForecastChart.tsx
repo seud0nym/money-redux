@@ -1,6 +1,11 @@
 import { useComputedColorScheme } from '@mantine/core'
 import { LineChart } from 'echarts/charts'
-import { GridComponent, MarkPointComponent, TooltipComponent } from 'echarts/components'
+import {
+  GridComponent,
+  LegendComponent,
+  MarkPointComponent,
+  TooltipComponent,
+} from 'echarts/components'
 import * as echarts from 'echarts/core'
 import { SVGRenderer } from 'echarts/renderers'
 import { useEffect, useMemo, useRef } from 'react'
@@ -8,31 +13,63 @@ import { useTranslation } from 'react-i18next'
 import { dateFormatter } from '../lib/date'
 import { formatMoney } from '../lib/money'
 import { useFormatLocale } from '../settings/FormatSettings'
-import { lowPoints, type Forecast } from './forecast'
+import { lowPoints, type ForecastSet } from './forecast'
 
-echarts.use([LineChart, GridComponent, TooltipComponent, MarkPointComponent, SVGRenderer])
+echarts.use([
+  LineChart,
+  GridComponent,
+  LegendComponent,
+  TooltipComponent,
+  MarkPointComponent,
+  SVGRenderer,
+])
+
+/** What the chart's option needs besides the forecast: names, labels and formatting. */
+export interface ForecastOptionInput {
+  /** The name to show for each account uid. */
+  names: ReadonlyMap<string, string>
+  totalName: string
+  lowName: string
+  /** The currency's minor units (see `useMinorUnits`). */
+  digits: (currency: string) => number
+  locale: string | undefined
+  dark: boolean
+}
 
 /**
- * The chart options for a forecast. Balances are plotted as numbers of minor units, which are
- * exact below 2^53; every label and tooltip is formatted from the integer cents with `Intl`.
+ * The chart options for a forecast: a line for the total and one for each account, each toggled
+ * from the legend. An account outside the total's currency starts hidden, as its balances do not
+ * share the total's scale. Balances are plotted as numbers of minor units, which are exact below
+ * 2^53; every label and tooltip is formatted from the integer cents with `Intl`.
  */
-export function forecastOption(
-  forecast: Forecast,
-  seriesName: string,
-  lowName: string,
-  digits: number,
-  locale: string | undefined,
-  dark: boolean,
-) {
+export function forecastOption(forecast: ForecastSet, input: ForecastOptionInput) {
+  const { names, totalName, lowName, digits, locale, dark } = input
   const days = forecast.days ?? []
-  const money = (cents: number) => formatMoney(cents, forecast.currency ?? '', digits, locale)
+  const baseCurrency = forecast.currency ?? ''
+  const moneyIn = (currency: string) => (cents: number) =>
+    formatMoney(cents, currency, digits(currency), locale)
+  const money = moneyIn(baseCurrency)
   const date = dateFormatter(locale)
   const lows = lowPoints(days)
+  const accounts = (forecast.accounts ?? []).map((a) => ({
+    uid: a.accountUid ?? '',
+    // The accounts list always names them; the uid only keeps series names apart if it does not.
+    name: names.get(a.accountUid ?? '') ?? a.accountUid ?? '',
+    currency: a.currency ?? baseCurrency,
+    inTotal: a.inTotal,
+    days: a.days ?? [],
+  }))
   return {
     animation: false,
     textStyle: { color: dark ? '#c9c9c9' : '#444' },
-    grid: { left: 90, right: 24, top: 24, bottom: 32 },
-    tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => money(Number(v)) },
+    legend: {
+      top: 0,
+      type: 'scroll',
+      textStyle: { color: dark ? '#c9c9c9' : '#444' },
+      selected: Object.fromEntries(accounts.filter((a) => !a.inTotal).map((a) => [a.name, false])),
+    },
+    grid: { left: 90, right: 24, top: 40, bottom: 32 },
+    tooltip: { trigger: 'axis' },
     xAxis: {
       type: 'category',
       data: days.map((d) => d.on),
@@ -47,10 +84,12 @@ export function forecastOption(
     },
     series: [
       {
-        name: seriesName,
+        name: totalName,
         type: 'line',
         step: 'end',
         showSymbol: false,
+        lineStyle: { width: 3 },
+        tooltip: { valueFormatter: (v: unknown) => money(Number(v)) },
         data: days.map((d) => d.balanceCents),
         markPoint: {
           symbol: 'circle',
@@ -68,12 +107,27 @@ export function forecastOption(
           })),
         },
       },
+      ...accounts.map((a) => ({
+        name: a.name,
+        type: 'line',
+        step: 'end',
+        showSymbol: false,
+        lineStyle: { width: 1.5 },
+        tooltip: { valueFormatter: (v: unknown) => moneyIn(a.currency)(Number(v)) },
+        data: a.days.map((d) => d.balanceCents),
+      })),
     ],
   }
 }
 
-/** `digits` is the forecast currency's minor units in the book. */
-export function ForecastChart({ forecast, digits }: { forecast: Forecast; digits: number }) {
+export interface ForecastChartProps {
+  forecast: ForecastSet
+  /** The name to show for each account uid. */
+  names: ReadonlyMap<string, string>
+  digits: (currency: string) => number
+}
+
+export function ForecastChart({ forecast, names, digits }: ForecastChartProps) {
   const { t } = useTranslation()
   const dark = useComputedColorScheme('light') === 'dark'
   const host = useRef<HTMLDivElement>(null)
@@ -81,15 +135,15 @@ export function ForecastChart({ forecast, digits }: { forecast: Forecast; digits
   const locale = useFormatLocale()
   const option = useMemo(
     () =>
-      forecastOption(
-        forecast,
-        t('bills.forecast.balance'),
-        t('bills.forecast.low'),
+      forecastOption(forecast, {
+        names,
+        totalName: t('bills.forecast.total'),
+        lowName: t('bills.forecast.low'),
         digits,
         locale,
         dark,
-      ),
-    [forecast, t, digits, locale, dark],
+      }),
+    [forecast, names, t, digits, locale, dark],
   )
 
   useEffect(() => {

@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
@@ -9,7 +9,6 @@ import { createQueryClient } from '../api/queryClient'
 import { seedCurrencies } from '../test/currencies'
 import { createI18n } from '../i18n'
 import { BillsPage } from './BillsPage'
-import { forecastOption } from './ForecastChart'
 
 // Synthetic data only.
 const bill = (over: Record<string, unknown>) => ({
@@ -186,73 +185,5 @@ describe('bills list', () => {
     )
     renderPage()
     expect(await screen.findByText('No scheduled bills.')).toBeInTheDocument()
-  })
-})
-
-describe('forecast', () => {
-  it('forecasts the first open account over 90 days and summarises it', async () => {
-    renderPage()
-    expect(await screen.findByTestId('chart')).toHaveAttribute('data-days', '3')
-    expect(screen.getByTestId('forecast-summary')).toHaveTextContent(
-      'Canary Cheque: $1,000.00 today, $2,500.00 at the end.',
-    )
-    expect(screen.getByText(/2 transfers from schedules/)).toBeInTheDocument()
-    const call = get.mock.calls.find(([p]) => p === '/api/forecast')
-    expect(call?.[1].params.query.account).toEqual(['a-1'])
-    expect(call?.[1].params.query.until).toMatch(/^\d{4}-\d{2}-\d{2}$/)
-  })
-
-  it('offers open accounts only and forecasts the one chosen', async () => {
-    renderPage()
-    await screen.findByTestId('chart')
-    const section = screen.getByRole('region', { name: 'Forecast' })
-    const input = within(section)
-      .getAllByLabelText('Account')
-      .find((el) => el.tagName === 'INPUT')!
-    await userEvent.click(input)
-    const saver = await screen.findByRole('option', { name: 'Canary Saver' })
-    expect(screen.queryByRole('option', { name: 'Canary Old' })).not.toBeInTheDocument()
-    await userEvent.click(saver)
-    await waitFor(() =>
-      expect(
-        get.mock.calls.some(
-          ([p, o]) => p === '/api/forecast' && o.params.query.account?.[0] === 'a-2',
-        ),
-      ).toBe(true),
-    )
-  })
-})
-
-describe('low points', () => {
-  it('lists the low points as text, for those who cannot hover the chart', async () => {
-    renderPage()
-    const list = await screen.findByRole('list', { name: 'Low points' })
-    const items = within(list).getAllByRole('listitem')
-    expect(items).toHaveLength(1)
-    expect(items[0]).toHaveTextContent('1/2/30: $400.00')
-  })
-})
-
-describe('forecast chart options', () => {
-  const option = forecastOption(forecast, 'Balance', 'Low point', 2, 'en-US', false)
-
-  it('plots the balance by day and marks the low point', () => {
-    const series = option.series[0]
-    expect(series.data).toEqual([100000, 40000, 250000])
-    expect(option.xAxis.data).toEqual(['2030-01-01', '2030-01-02', '2030-01-03'])
-    expect(series.markPoint.data).toEqual([
-      { name: '2030-01-02', coord: ['2030-01-02', 40000], value: 40000 },
-    ])
-  })
-
-  it('keeps value-axis ticks to whole cents and localises the pointer date', () => {
-    expect(option.yAxis.minInterval).toBe(1)
-    expect(option.yAxis.axisLabel.formatter(0)).toBe('$0.00')
-    expect(option.xAxis.axisPointer.label.formatter({ value: '2030-01-02' })).toBe('1/2/30')
-  })
-
-  it('formats the axis and tooltip as money from integer cents', () => {
-    expect(option.yAxis.axisLabel.formatter(123456)).toBe('$1,234.56')
-    expect(option.tooltip.valueFormatter(-50)).toBe('-$0.50')
   })
 })
