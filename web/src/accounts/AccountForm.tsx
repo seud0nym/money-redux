@@ -1,0 +1,280 @@
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Group,
+  Loader,
+  NativeSelect,
+  Paper,
+  Stack,
+  Text,
+  Textarea,
+  TextInput,
+  Title,
+} from '@mantine/core'
+import { useState } from 'react'
+import type { FormEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+import { useNavigate, useParams } from 'react-router-dom'
+import { ApiError, apiError, errorText } from '../api/errors'
+import { useCurrencyCodes, useMinorUnits } from '../api/useCurrencies'
+import { today } from '../lib/date'
+import { useFormatLocale } from '../settings/FormatSettings'
+import { KINDS, draftFromAccount, newDraft, sectionsFor, toInput } from './accountDraft'
+import type { AccountDetail, AccountDraft } from './accountDraft'
+import { useAccount, useAccounts, useSaveAccount } from './useAccounts'
+
+/** The account screen: `/accounts/new` creates, `/accounts/:uid/edit` edits, closes and reopens. */
+export function AccountScreen() {
+  const { uid } = useParams()
+  const { t } = useTranslation()
+  const account = useAccount(uid ?? '', { enabled: uid !== undefined })
+  const units = useMinorUnits()
+  const codes = useCurrencyCodes()
+  const list = useAccounts()
+  const locale = useFormatLocale()
+
+  if (units.isError || codes.isError || list.isError || (uid && account.isError)) {
+    return <Alert color="red">{t('accounts.form.loadFailed')}</Alert>
+  }
+  if (units.isPending || codes.isPending || list.isPending || (uid && account.isPending)) {
+    return <Loader aria-label={t('accounts.form.loading')} />
+  }
+  const base = codes.data.includes('USD') ? 'USD' : (codes.data[0] ?? '')
+  const draft = account.data
+    ? draftFromAccount(account.data, units.data(account.data.currency ?? ''), locale)
+    : newDraft(today(), base)
+  return (
+    <AccountForm
+      // A fresh read (after Reload) starts the form over from it.
+      key={`${account.data?.uid}:${account.data?.version}:${account.dataUpdatedAt}`}
+      account={account.data}
+      initial={draft}
+      currencies={codes.data}
+      groups={list.data.groups ?? []}
+      accounts={list.data.accounts ?? []}
+      digits={(currency) => units.data(currency)}
+      locale={locale}
+      onReload={() => void account.refetch()}
+    />
+  )
+}
+
+interface Props {
+  account?: AccountDetail
+  initial: AccountDraft
+  currencies: string[]
+  groups: { uid?: string; name?: string }[]
+  accounts: { uid?: string; name?: string; kind?: string }[]
+  digits: (currency: string) => number
+  locale?: string
+  onReload: () => void
+}
+
+function AccountForm({
+  account,
+  initial,
+  currencies,
+  groups,
+  accounts,
+  digits,
+  locale,
+  onReload,
+}: Props) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const save = useSaveAccount()
+  const [draft, setDraft] = useState(initial)
+  const [error, setError] = useState<unknown>()
+  const editing = account !== undefined
+  const s = sectionsFor(draft.kind)
+  const bad = error instanceof ApiError ? error.params.field : undefined
+  // `creditLimitCents` and `creditLimit` name the same input.
+  const has = (...fields: string[]) => bad !== undefined && fields.includes(bad)
+
+  const set = <K extends keyof AccountDraft>(key: K, value: AccountDraft[K]) =>
+    setDraft((d) => ({ ...d, [key]: value }))
+
+  function submit(next: AccountDraft) {
+    if (save.isPending) return
+    let input
+    try {
+      input = toInput(next, digits(next.currencyCode), locale)
+    } catch (err) {
+      setError(err)
+      return
+    }
+    setError(undefined)
+    save.mutate(
+      { uid: account?.uid, version: account?.version, input },
+      {
+        onSuccess: () => void navigate('/'),
+        onError: (err) => setError(err),
+      },
+    )
+  }
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    submit(draft)
+  }
+
+  const stale = error instanceof ApiError && error.code === 'STALE'
+  const title = editing ? t('accounts.form.editTitle') : t('accounts.form.newTitle')
+  const text = (
+    field: keyof AccountDraft & string,
+    label: string,
+    flag: string[],
+    extra: { inputMode?: 'decimal' | 'numeric'; type?: string } = {},
+  ) => (
+    <TextInput
+      label={label}
+      value={draft[field] as string}
+      error={has(...flag)}
+      onChange={(e) => set(field, e.currentTarget.value as never)}
+      {...extra}
+    />
+  )
+
+  return (
+    <Paper withBorder p="md" maw={640}>
+      <form aria-label={title} onSubmit={onSubmit} noValidate>
+        <Stack>
+          <Title order={1}>{title}</Title>
+          <TextInput
+            label={t('errors.field.name')}
+            value={draft.name}
+            error={has('name')}
+            onChange={(e) => set('name', e.currentTarget.value)}
+          />
+          {editing ? (
+            <TextInput
+              label={t('errors.field.kind')}
+              value={t(`accounts.form.kindName.${draft.kind}`, { defaultValue: draft.kind })}
+              readOnly
+            />
+          ) : (
+            <NativeSelect
+              label={t('errors.field.kind')}
+              value={draft.kind}
+              error={has('kind')}
+              onChange={(e) => set('kind', e.currentTarget.value)}
+              data={KINDS.map((k) => ({ value: k, label: t(`accounts.form.kindName.${k}`) }))}
+            />
+          )}
+          <NativeSelect
+            label={t('errors.field.currencyCode')}
+            value={draft.currencyCode}
+            error={has('currencyCode')}
+            onChange={(e) => set('currencyCode', e.currentTarget.value)}
+            data={[...new Set([draft.currencyCode, ...currencies])].filter((c) => c)}
+          />
+          <NativeSelect
+            label={t('errors.field.groupUid')}
+            value={draft.groupUid}
+            error={has('groupUid')}
+            onChange={(e) => set('groupUid', e.currentTarget.value)}
+            data={[
+              { value: '', label: t('accounts.form.defaultGroup') },
+              ...groups.map((g) => ({ value: g.uid ?? '', label: g.name ?? '' })),
+            ]}
+          />
+          {text('openedOn', t('errors.field.openedOn'), ['openedOn'], { type: 'date' })}
+          {text('closedOn', t('errors.field.closedOn'), ['closedOn'], { type: 'date' })}
+          {text('accountNumberLast4', t('errors.field.accountNumberLast4'), ['accountNumberLast4'])}
+          {s.related && (
+            <NativeSelect
+              label={t('errors.field.relatedAccountUid')}
+              value={draft.relatedAccountUid}
+              error={has('relatedAccountUid')}
+              onChange={(e) => set('relatedAccountUid', e.currentTarget.value)}
+              data={[
+                { value: '', label: t('accounts.form.noRelated') },
+                ...accounts
+                  .filter((a) => a.kind !== 'investment' && a.uid !== account?.uid)
+                  .map((a) => ({ value: a.uid ?? '', label: a.name ?? '' })),
+              ]}
+            />
+          )}
+          {s.card && (
+            <fieldset aria-label={t('accounts.form.cardSection')} style={{ border: 0, padding: 0 }}>
+              <Stack>
+                {text('creditLimit', t('errors.field.creditLimitCents'), ['creditLimitCents'], {
+                  inputMode: 'decimal',
+                })}
+                {text(
+                  'minimumPayment',
+                  t('errors.field.minimumPaymentCents'),
+                  ['minimumPaymentCents'],
+                  { inputMode: 'decimal' },
+                )}
+                {text('paymentDueDay', t('errors.field.paymentDueDay'), ['paymentDueDay'], {
+                  inputMode: 'numeric',
+                })}
+              </Stack>
+            </fieldset>
+          )}
+          {s.rate &&
+            text('annualRate', t('errors.field.annualRateE6'), ['annualRateE6'], {
+              inputMode: 'decimal',
+            })}
+          <Checkbox
+            label={t('errors.field.favourite')}
+            checked={draft.favourite}
+            onChange={(e) => set('favourite', e.currentTarget.checked)}
+          />
+          {s.forecast && (
+            <Checkbox
+              label={t('errors.field.includeInForecast')}
+              checked={draft.includeInForecast}
+              onChange={(e) => set('includeInForecast', e.currentTarget.checked)}
+            />
+          )}
+          <Textarea
+            label={t('errors.field.notes')}
+            value={draft.notes}
+            error={has('notes')}
+            onChange={(e) => set('notes', e.currentTarget.value)}
+          />
+          {error !== undefined && (
+            <Alert color="red">
+              <Group justify="space-between">
+                <Text size="sm">
+                  {stale
+                    ? t('accounts.form.stale')
+                    : errorText(t, error instanceof ApiError ? error : apiError(undefined))}
+                </Text>
+                {stale && (
+                  <Button size="xs" variant="default" onClick={onReload}>
+                    {t('accounts.form.reload')}
+                  </Button>
+                )}
+              </Group>
+            </Alert>
+          )}
+          <Group justify="space-between">
+            <div>
+              {editing && !draft.closedOn && (
+                <Button variant="default" onClick={() => submit({ ...draft, closedOn: today() })}>
+                  {t('accounts.form.close')}
+                </Button>
+              )}
+              {editing && draft.closedOn && (
+                <Button variant="default" onClick={() => submit({ ...draft, closedOn: '' })}>
+                  {t('accounts.form.reopen')}
+                </Button>
+              )}
+            </div>
+            <Group gap="xs">
+              {save.isPending && <Loader size="xs" aria-label={t('accounts.form.saving')} />}
+              <Button variant="default" onClick={() => void navigate(-1)}>
+                {t('accounts.form.cancel')}
+              </Button>
+              <Button type="submit">{t('accounts.form.save')}</Button>
+            </Group>
+          </Group>
+        </Stack>
+      </form>
+    </Paper>
+  )
+}

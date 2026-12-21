@@ -105,6 +105,18 @@ describe('account list', () => {
     )
   })
 
+  it('links to the new-account and edit screens', async () => {
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'New account' })).toHaveAttribute(
+      'href',
+      '/accounts/new',
+    )
+    expect(screen.getByRole('link', { name: 'Edit Canary Cheque' })).toHaveAttribute(
+      'href',
+      '/accounts/a-1/edit',
+    )
+  })
+
   // Issue 210: no amount is shown before the book's minor units arrive, or when they cannot.
   it('shows no balance until the currencies arrive', async () => {
     let arrive: (v: unknown) => void = () => {}

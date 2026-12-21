@@ -4,6 +4,7 @@ import { Suspense, lazy } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import { PageErrorBoundary } from './PageErrorBoundary'
 import { Shell } from './Shell'
+import { AccountScreen } from '../accounts/AccountForm'
 import { AccountsPage } from '../accounts/AccountsPage'
 import { BookGate } from '../book/BookGate'
 import { InvestmentsPage } from '../investments/InvestmentsPage'
@@ -44,6 +45,22 @@ export function App() {
           <Routes>
             <Route element={<Shell />}>
               <Route index element={<AccountsPage />} />
+              <Route
+                path="accounts/new"
+                element={
+                  <AwaitFormatSettings>
+                    <AccountScreen />
+                  </AwaitFormatSettings>
+                }
+              />
+              <Route
+                path="accounts/:uid/edit"
+                element={
+                  <AwaitFormatSettings>
+                    <AccountScreen />
+                  </AwaitFormatSettings>
+                }
+              />
               <Route
                 path="accounts/:uid"
                 element={
