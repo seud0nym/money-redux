@@ -91,6 +91,20 @@ public final class Main {
       // Before the book is opened from the folder.
       log.event(Code.SERVER_DATA_DIR_SHARED).emit();
     }
+    if (config.allowPlainSecrets()) {
+      log.event(Code.SERVER_PLAIN_SECRETS_ALLOWED).emit();
+    }
+    try {
+      // Before the book starts, which reads the machine key file if the book is encrypted.
+      MachineKeyFile.check(config, log);
+    } catch (ConfigException e) {
+      log.event(Code.CONFIG_INVALID)
+          .with(Field.CONFIG_REASON, e.reason())
+          .with(Field.CONFIG_KEY, e.key())
+          .emit();
+      System.exit(2); // lint-allow-console
+      return;
+    }
     // No book: the first window sets one up. Encrypted: it starts locked, and a window unlocks it
     // (D18.4, D18.5). Plain: opened now, as before.
     BookHolder books;

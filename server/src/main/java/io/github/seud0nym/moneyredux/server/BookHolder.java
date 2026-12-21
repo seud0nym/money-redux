@@ -6,6 +6,7 @@ import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.BookKeyException;
 import io.github.seud0nym.moneyredux.server.book.BookUnlock;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
+import io.github.seud0nym.moneyredux.server.book.MachineKey;
 import io.github.seud0nym.moneyredux.server.book.RecoveryKey;
 import io.github.seud0nym.moneyredux.server.book.Rekey;
 import io.github.seud0nym.moneyredux.server.book.RekeyException;
@@ -280,6 +281,40 @@ public final class BookHolder implements AutoCloseable {
       publish(opened, true);
       log.event(Code.BOOK_UNLOCKED).emit();
       return status();
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
+   * At start, in server mode: unlocks a locked book with the machine key (D18.5). If the key does
+   * not open it, the book stays locked, the reason is logged ({@code book.unlock_failed}, by {@link
+   * BookUnlock}, or {@code book.failed} by the book), and browser unlock still works.
+   *
+   * @param machineKey 32 bytes; not changed, the caller zeroes it
+   * @return whether the book is now unlocked
+   */
+  boolean unlockWithMachineKey(byte[] machineKey) {
+    attempts.lock();
+    try {
+      if (state != BookState.LOCKED) {
+        return state == BookState.UNLOCKED;
+      }
+      Book opened;
+      try {
+        opened = BookUnlock.withSecret(file, KeyFile.MACHINE, machineKey, log);
+      } catch (BookException | BookKeyException e) {
+        // Logged with its reason by BookUnlock or Book.
+        return false;
+      }
+      try {
+        publish(opened, true);
+      } catch (ApiException e) {
+        // Logged by publish; the book was closed again.
+        return false;
+      }
+      log.event(Code.BOOK_UNLOCKED).emit();
+      return true;
     } finally {
       attempts.unlock();
     }
@@ -686,6 +721,120 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
+  // ---- machine key (D18.5) ---------------------------------------------------------------------
+
+  /**
+   * Whether the unlocked book's key file has a machine key's wrap.
+   *
+   * @throws ApiException 409 {@code BOOK_NOT_ENCRYPTED}, {@code NO_BOOK}, {@code
+   *     BOOK_KEY_FILE_MISSING} or {@code BOOK_KEY_FILE_INVALID}, 423 {@code BOOK_LOCKED}
+   */
+  boolean hasMachineKey() {
+    attempts.lock();
+    try {
+      requireOpen();
+      if (!encrypted) {
+        throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
+      }
+      try {
+        return KeyFile.read(file, log).holders().contains(KeyFile.MACHINE);
+      } catch (BookKeyException e) {
+        // Logged by KeyFile with its reason; no secret was tried, so nothing is counted.
+        throw keyFileError(e.reason());
+      }
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
+   * Makes a new machine key, after the password is typed again: 32 random bytes whose own {@code
+   * machine} wrap of the data key replaces any the key file had, so an earlier machine key stops
+   * working. Returns the key in its grouped form, which the caller zeroes; it is never kept.
+   * Throttled like an unlock.
+   *
+   * @throws ApiException 401 {@code UNLOCK_FAILED}, 409 {@code BOOK_NOT_ENCRYPTED}, {@code
+   *     NO_BOOK}, {@code BOOK_KEY_FILE_MISSING} or {@code BOOK_KEY_FILE_INVALID}, 423 {@code
+   *     BOOK_LOCKED}, 429 {@code UNLOCK_THROTTLED}, 500 {@code INTERNAL_ERROR}
+   */
+  char[] makeMachineKey(byte[] password, String client, boolean exempt) {
+    attempts.lock();
+    try {
+      Unwrapped found = beginKeyFileChange(password, client, exempt);
+      byte[] machineKey = MachineKey.create();
+      try {
+        writeKeyFile(found.keys().withMachineWrap(machineKey, found.dataKey()));
+        // A rotation's pending wraps would not carry the new key: it is dropped, but only once the
+        // key file is written, so a refused request or a failed write leaves it.
+        dropRekeyPending();
+        log.event(Code.BOOK_MACHINE_KEY_MADE).emit();
+        return MachineKey.format(machineKey);
+      } finally {
+        Arrays.fill(machineKey, (byte) 0);
+        Arrays.fill(found.dataKey(), (byte) 0);
+      }
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
+   * Revokes the machine key, after the password is typed again: its wrap is removed from the key
+   * file, so it no longer unlocks the book. Without one, nothing is written. Throttled like an
+   * unlock.
+   *
+   * @throws ApiException as {@link #makeMachineKey}
+   */
+  BookStatus revokeMachineKey(byte[] password, String client, boolean exempt) {
+    attempts.lock();
+    try {
+      Unwrapped found = beginKeyFileChange(password, client, exempt);
+      try {
+        if (found.keys().holders().contains(KeyFile.MACHINE)) {
+          writeKeyFile(found.keys().without(KeyFile.MACHINE));
+          dropRekeyPending();
+          log.event(Code.BOOK_MACHINE_KEY_REVOKED).emit();
+        }
+      } finally {
+        Arrays.fill(found.dataKey(), (byte) 0);
+      }
+      return status();
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
+   * Under attempts: the checks before a change to the key file that leaves the book alone, then the
+   * data key from the password, checked to open this book. The caller zeroes the key, and drops a
+   * pending rotation only once it has written: a refused request or a failed write leaves it.
+   */
+  private Unwrapped beginKeyFileChange(byte[] password, String client, boolean exempt) {
+    requireOpen();
+    if (!encrypted) {
+      throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
+    }
+    if (file == null
+        || !Files.notExists(Rekey.newKeyFilePathFor(file), LinkOption.NOFOLLOW_LINKS)) {
+      // Startup recovery could otherwise replace the wraps written here.
+      throw internal();
+    }
+    throttle(client, exempt);
+    return unwrapChecked(password, client, exempt);
+  }
+
+  /** Replaces the key file; a failed folder fsync after the rename leaves the new one in place. */
+  private void writeKeyFile(KeyFile keys) {
+    try {
+      keys.write(file, log);
+    } catch (BookKeyException e) {
+      // Logged by KeyFile.
+      if (e.reason() != BookKeyException.Reason.BOOK_KEY_FILE_SYNC_FAILED) {
+        throw internal();
+      }
+    }
+  }
+
   // ---- re-key, inside --------------------------------------------------------------------------
 
   /** Holds a new data key and its wraps until its recovery key is confirmed; returns the key. */
@@ -1048,6 +1197,15 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
+  /** The API error for a key file that could not be read: no secret was tried. */
+  private static ApiException keyFileError(BookKeyException.Reason reason) {
+    return switch (reason) {
+      case BOOK_KEY_FILE_NOT_FOUND -> conflict(ErrorCode.BOOK_KEY_FILE_MISSING);
+      case BOOK_KEY_FILE_INVALID -> conflict(ErrorCode.BOOK_KEY_FILE_INVALID);
+      default -> internal();
+    };
+  }
+
   /** The API error for a key that did not open the book; a wrong secret counts as a failure. */
   private ApiException refused(BookKeyException.Reason reason, String client, boolean exempt) {
     return switch (reason) {
@@ -1059,7 +1217,7 @@ public final class BookHolder implements AutoCloseable {
       case RECOVERY_KEY_INVALID -> new ApiException(400, ErrorCode.RECOVERY_KEY_INVALID, Map.of());
       case BOOK_KEY_FILE_NOT_FOUND -> conflict(ErrorCode.BOOK_KEY_FILE_MISSING);
       case BOOK_KEY_FILE_INVALID -> conflict(ErrorCode.BOOK_KEY_FILE_INVALID);
-      case BOOK_KEY_FILE_WRITE_FAILED, BOOK_KEY_FILE_SYNC_FAILED -> internal();
+      case BOOK_KEY_FILE_WRITE_FAILED, BOOK_KEY_FILE_SYNC_FAILED, MACHINE_KEY_INVALID -> internal();
     };
   }
 

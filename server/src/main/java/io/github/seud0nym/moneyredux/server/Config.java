@@ -29,6 +29,12 @@ import java.util.Set;
  * @param allowSharedDataDir server mode: accept a configured data folder that group or others can
  *     write to (docs/architecture.md, Data folder); only from a flag or the environment, never the
  *     properties file; always false in standalone
+ * @param allowPlainSecrets server mode: let a client that is neither loopback nor behind a trusted
+ *     proxy reporting HTTPS send and receive passwords and keys (docs/schema-design.md D18.5); only
+ *     from a flag or the environment, never the properties file; always false in standalone
+ * @param bookKeyFile server mode: the machine key file that unlocks an encrypted book at start
+ *     (D18.5), or null; a relative setting is taken from the working folder; always null in
+ *     standalone
  */
 public record Config(
     Mode mode,
@@ -41,9 +47,40 @@ public record Config(
     Duration shutdownGrace,
     NetworkAccess access,
     boolean openWindow,
-    boolean allowSharedDataDir) {
+    boolean allowSharedDataDir,
+    boolean allowPlainSecrets,
+    Path bookKeyFile) {
 
   static final String DEFAULT_BOOK_FILE = "book.sqlite";
+
+  /** Without plain secrets or a machine key file. */
+  public Config(
+      Mode mode,
+      String host,
+      int port,
+      Path dataDir,
+      boolean dataDirConfigured,
+      Path logDir,
+      Path bookFile,
+      Duration shutdownGrace,
+      NetworkAccess access,
+      boolean openWindow,
+      boolean allowSharedDataDir) {
+    this(
+        mode,
+        host,
+        port,
+        dataDir,
+        dataDirConfigured,
+        logDir,
+        bookFile,
+        shutdownGrace,
+        access,
+        openWindow,
+        allowSharedDataDir,
+        false,
+        null);
+  }
 
   /** Without the shared data folder opt-out. */
   public Config(
@@ -207,6 +244,14 @@ public record Config(
     // Never from the properties file: it can sit in the folder this opens up (in the container the
     // working folder is the data folder), so whoever can write there could grant it.
     String sharedText = pick(ConfigKey.ALLOW_SHARED_DATA_DIR, flags, fromEnv, new Properties());
+    // Never from the properties file either: whoever can write that file must not be able to let
+    // passwords cross the network in clear.
+    String plainText = pick(ConfigKey.ALLOW_PLAIN_SECRETS, flags, fromEnv, new Properties());
+    String keyFileText = pick(ConfigKey.BOOK_KEY_FILE, flags, fromEnv, props);
+    Path bookKeyFile =
+        mode == Mode.SERVER && keyFileText != null
+            ? workDir.resolve(path(keyFileText, ConfigKey.BOOK_KEY_FILE))
+            : null;
     return new Config(
         mode,
         host.strip(),
@@ -224,7 +269,12 @@ public record Config(
         // Server mode only: standalone has no opt-out, so a value there is ignored.
         mode == Mode.SERVER
             && sharedText != null
-            && parseBoolean(sharedText, ConfigKey.ALLOW_SHARED_DATA_DIR));
+            && parseBoolean(sharedText, ConfigKey.ALLOW_SHARED_DATA_DIR),
+        // Server mode only: standalone is loopback only, where secrets are always allowed.
+        mode == Mode.SERVER
+            && plainText != null
+            && parseBoolean(plainText, ConfigKey.ALLOW_PLAIN_SECRETS),
+        bookKeyFile);
   }
 
   private static Map<ConfigKey, String> parseFlags(String[] args) throws ConfigException {

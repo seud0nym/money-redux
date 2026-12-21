@@ -217,7 +217,7 @@
     "BOOK_LOCKED": "The book is locked. Unlock it to continue.",
     "UNLOCK_FAILED": "That is not the book's password or recovery key.",
     "UNLOCK_THROTTLED": "Too many wrong attempts. Wait {{seconds}} seconds, then try again.",
-    "SECRET_NEEDS_TLS": "This connection is not encrypted, so the server does not take a password, a recovery key or the choice to have none over it. Do this in the app on the server itself.",
+    "SECRET_NEEDS_TLS": "This connection is not encrypted, so the server does not take a password or a key over it, nor the choice to have none. Open the app over HTTPS, through the household's reverse proxy, or in the app on the server itself.",
     "BOOK_KEY_FILE_MISSING": "The book's key file is missing, so its password cannot open it. Unlock it with the recovery key.",
     "BOOK_KEY_FILE_INVALID": "The book's key file cannot be used: it is damaged or belongs to another book. Unlock it with the recovery key.",
     "RECOVERY_KEY_INVALID": "That recovery key is not complete or has a typing error. Check each group of four.",
@@ -612,6 +612,26 @@
         "decrypted": "The book is no longer encrypted.",
         "passwordChanged": "The password is changed."
       }
+    },
+    "machineKey": {
+      "title": "Machine key",
+      "intro": "A machine key lets the server open the book by itself when it starts, without anyone typing the password. Save it in a file outside the server's data folder, and name that file in the server's book-key-file setting.",
+      "protects": "It protects the book when a backup or the book file alone is stolen. It does not protect a stolen server: whoever has the server with the key file on it can open the book.",
+      "present": "This book has a machine key.",
+      "absent": "This book has no machine key.",
+      "stateFailed": "The app could not find out whether the book has a machine key.",
+      "make": "Make a machine key",
+      "makeIntro": "Type the book's password again to make a machine key.",
+      "replace": "Replace the machine key",
+      "replaceIntro": "Type the book's password again to make a new machine key. The one the server has now will no longer open the book.",
+      "revoke": "Revoke the machine key",
+      "revokeIntro": "Type the book's password again. The machine key will no longer open the book, and the server will start locked until someone unlocks it.",
+      "label": "Machine key",
+      "shownOnce": "This key is shown only once. Save it now: the download holds the key alone, ready to be the machine key file.",
+      "download": "Download as a text file",
+      "done": "Done",
+      "password": "Book password",
+      "waitForRotate": "Finish or cancel replacing the recovery key first: making or revoking a machine key now would cancel it."
     }
   }
 }

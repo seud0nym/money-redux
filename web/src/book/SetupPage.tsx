@@ -74,8 +74,8 @@ function ChoosePassword({ onKey }: { onKey: (key: string) => void }) {
 
   const err = begin.error ?? plain.error
   if (blocked) {
-    // In server mode the book's protection is the operator's choice, made on the server itself:
-    // neither a password nor "no password" is taken over this connection.
+    // In server mode over plain HTTP from the LAN, neither a password nor "no password" is taken
+    // over this connection: the choice is made over HTTPS or on the server itself.
     return (
       <Stack gap="md">
         <Text>{t('book.setup.intro')}</Text>

@@ -1,5 +1,11 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSyncExternalStore } from 'react'
+import {
+  type QueryClient,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { useEffect, useSyncExternalStore } from 'react'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
@@ -137,6 +143,15 @@ export class Secret {
 const SECRET_MUTATION = { gcTime: 0 }
 
 /**
+ * The mutation key of the changes that can drop or replace the machine wrap: a re-key, removing
+ * encryption, a password change.
+ */
+const KEY_CHANGE_MUTATION = ['book-key-change']
+
+/** Options of a mutation that re-keys the book or replaces its key file. */
+const KEY_CHANGE = { ...SECRET_MUTATION, mutationKey: KEY_CHANGE_MUTATION }
+
+/**
  * The server is local or on the LAN, so a request goes even when the browser thinks it is offline:
  * otherwise a mutation would wait, holding its secret, for a network it does not need.
  */
@@ -244,10 +259,15 @@ export function useShowRecoveryKey() {
  * `Blob` under the fixed name {@link RECOVERY_KEY_FILE}. Nothing is sent or stored.
  */
 export function downloadRecoveryKey(text: string) {
+  saveText(text, RECOVERY_KEY_FILE)
+}
+
+/** Saves text as a file, made in the browser as a `Blob`: nothing is sent or stored. */
+function saveText(text: string, name: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
   const link = document.createElement('a')
   link.href = url
-  link.download = RECOVERY_KEY_FILE
+  link.download = name
   document.body.appendChild(link)
   link.click()
   link.remove()
@@ -280,7 +300,7 @@ export function useFinishEncrypt() {
   return useStateChange(async (lastGroup: string) => {
     const { data, error } = await api.POST('/api/book/encrypt', { body: { lastGroup } })
     return reportRekey(data, error, 'encrypted')
-  }, SECRET_MUTATION)
+  }, KEY_CHANGE)
 }
 
 /**
@@ -303,10 +323,15 @@ export function useBeginRotate() {
 
 /** Replace the recovery key, step 2: the new key's last group typed back; the book is re-encrypted. */
 export function useFinishRotate() {
+  const client = useQueryClient()
   return useStateChange(async (lastGroup: string) => {
     const { data, error } = await api.POST('/api/book/rotate', { body: { lastGroup } })
-    return reportRekey(data, error, 'rotated')
-  }, SECRET_MUTATION)
+    const status = reportRekey(data, error, 'rotated')
+    // The new key file holds the password's wrap only. Set here, not left to the socket's status,
+    // which this window may miss.
+    machineWrapDropped(client)
+    return status
+  }, KEY_CHANGE)
 }
 
 /** Remove the book's encryption: the password typed again, once the warning is confirmed. */
@@ -316,11 +341,15 @@ export function useRemoveEncryption() {
       body: { password: password.take(), confirmNotEncrypted: true },
     })
     return reportRekey(data, error, 'decrypted')
-  }, SECRET_MUTATION)
+  }, KEY_CHANGE)
 }
 
-/** Change the book password, with the current password or the recovery key. */
+/**
+ * Change the book password, with the current password or the recovery key. With the recovery key
+ * the key file is made afresh, without a machine key's wrap; with the password it keeps it.
+ */
 export function useChangePassword() {
+  const client = useQueryClient()
   return useStateChange(
     async (input: ({ password: Secret } | { recoveryKey: Secret }) & { newPassword: Secret }) => {
       const current =
@@ -332,9 +361,10 @@ export function useChangePassword() {
       })
       if (error || !data) throw apiError(error)
       setRekeyDone('passwordChanged')
+      if (!('password' in input)) machineWrapDropped(client)
       return data
     },
-    SECRET_MUTATION,
+    KEY_CHANGE,
   )
 }
 
@@ -390,4 +420,134 @@ function subscribeRekeyDone(onChange: () => void) {
   return () => {
     rekeyDoneListeners.delete(onChange)
   }
+}
+
+/** The query key of whether the book has a machine key: book data, dropped when the book closes. */
+export const MACHINE_KEY_KEY = ['machine-key']
+
+/**
+ * Records that a change this window made has removed the machine wrap: at once, so a key shown
+ * earlier is hidden without waiting for a status read, and a read still on its way cannot undo it.
+ */
+function machineWrapDropped(client: QueryClient) {
+  void client.cancelQueries({ queryKey: MACHINE_KEY_KEY })
+  client.setQueryData(MACHINE_KEY_KEY, false)
+}
+
+let keyChangesStaged = 0
+const stagedListeners = new Set<() => void>()
+
+function setStaged(change: number) {
+  keyChangesStaged += change
+  stagedListeners.forEach((l) => l())
+}
+
+/**
+ * Marks a new recovery key as shown and waiting to be confirmed while `staged` is true and
+ * the caller is mounted. Making or revoking a machine key meanwhile would drop it on the server.
+ */
+export function useStageKeyChange(staged: boolean) {
+  useEffect(() => {
+    if (!staged) return
+    setStaged(1)
+    return () => setStaged(-1)
+  }, [staged])
+}
+
+/** Whether a new recovery key in this window is waiting to be confirmed ({@link useStageKeyChange}). */
+export function useKeyChangeStaged(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      stagedListeners.add(onChange)
+      return () => {
+        stagedListeners.delete(onChange)
+      }
+    },
+    () => keyChangesStaged > 0,
+  )
+}
+
+/** The mutation key of making or revoking the machine key. */
+const MACHINE_KEY_MUTATION = ['machine-key-change']
+
+/**
+ * Whether a machine key is being made or revoked in this window. Re-keying, removing encryption and
+ * changing the password wait for it, and it waits for them ({@link useBookChangeBusy}): a re-key
+ * drops the machine wrap, so the two must not overlap, or a key could be shown for a book it no
+ * longer opens.
+ */
+export function useMachineKeyBusy(): boolean {
+  return useIsMutating({ mutationKey: MACHINE_KEY_MUTATION }) > 0
+}
+
+/**
+ * Whether a re-key, the removal of encryption or a password change is running in this window: the
+ * changes that can drop the machine wrap. Other saves do not count.
+ */
+export function useBookChangeBusy(): boolean {
+  return useIsMutating({ mutationKey: KEY_CHANGE_MUTATION }) > 0
+}
+
+/** The name the machine key's text download always has. */
+export const MACHINE_KEY_FILE = 'money-redux-machine-key.txt'
+
+/** Whether the unlocked, encrypted book has a machine key (D18.5). */
+export function useMachineKey() {
+  return useQuery({
+    ...ALWAYS,
+    queryKey: MACHINE_KEY_KEY,
+    queryFn: async () => {
+      const { data, error } = await api.GET('/api/book/machine-key')
+      if (error || !data) throw apiError(error)
+      return data.present
+    },
+  })
+}
+
+/**
+ * Make a machine key: the password typed again; answers the new key, which the caller copies into
+ * component state and then resets the mutation, as for {@link useBeginSetup}. It replaces any
+ * machine key the book had.
+ */
+export function useMakeMachineKey() {
+  const client = useQueryClient()
+  return useMutation({
+    ...ALWAYS,
+    mutationKey: MACHINE_KEY_MUTATION,
+    ...SECRET_MUTATION,
+    mutationFn: async (password: Secret) => {
+      const { data, error } = await api.POST('/api/book/machine-key', {
+        body: { password: password.take() },
+      })
+      if (error || !data?.machineKey) throw apiError(error)
+      return data.machineKey
+    },
+    // A status read still on its way must not overwrite what this change sets.
+    onMutate: () => client.cancelQueries({ queryKey: MACHINE_KEY_KEY }),
+    onSuccess: () => client.setQueryData(MACHINE_KEY_KEY, true),
+  })
+}
+
+/** Revoke the machine key: the password typed again; the server then starts locked. */
+export function useRevokeMachineKey() {
+  const client = useQueryClient()
+  return useMutation({
+    ...ALWAYS,
+    mutationKey: MACHINE_KEY_MUTATION,
+    ...SECRET_MUTATION,
+    mutationFn: async (password: Secret) => {
+      const { data, error } = await api.POST('/api/book/machine-key/revoke', {
+        body: { password: password.take() },
+      })
+      if (error || !data) throw apiError(error)
+      return data.present
+    },
+    onMutate: () => client.cancelQueries({ queryKey: MACHINE_KEY_KEY }),
+    onSuccess: (present) => client.setQueryData(MACHINE_KEY_KEY, present),
+  })
+}
+
+/** Saves the machine key as a text file, made in the browser, under {@link MACHINE_KEY_FILE}. */
+export function downloadMachineKey(text: string) {
+  saveText(text, MACHINE_KEY_FILE)
 }

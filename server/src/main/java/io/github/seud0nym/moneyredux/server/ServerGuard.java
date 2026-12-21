@@ -48,6 +48,13 @@ final class ServerGuard {
    */
   static final String CLIENT_ATTR = "moneyredux.client";
 
+  /**
+   * The request attribute that is {@code true} when the request came through a trusted proxy that
+   * reports {@code X-Forwarded-Proto: https} (one value), else {@code false}: for the secrets rule
+   * (docs/schema-design.md D18.5). From any other peer the header is ignored.
+   */
+  static final String HTTPS_ATTR = "moneyredux.https";
+
   private final NetworkAccess access;
 
   ServerGuard(NetworkAccess access) {
@@ -87,13 +94,16 @@ final class ServerGuard {
       }
     }
     String scheme = ctx.req().getScheme();
+    boolean https = false;
     if (viaProxy) {
       // A proxy that adds TLS says so here; the app sees only the plain connection.
       List<String> protos = Collections.list(ctx.req().getHeaders(XFP));
       if (!protos.isEmpty()) {
         scheme = protos.size() == 1 ? protos.getFirst() : null;
+        https = scheme != null && scheme.strip().equalsIgnoreCase("https");
       }
     }
+    ctx.attribute(HTTPS_ATTR, https);
     if ((upgrade || !SAFE_METHODS.contains(ctx.req().getMethod()))
         && !sameOrigin(
             Collections.list(ctx.req().getHeaders("Origin")),

@@ -16,6 +16,18 @@ public enum Code implements LogCode {
    * Server mode with {@code allow-shared-data-dir}: group or others may write to the data folder.
    */
   SERVER_DATA_DIR_SHARED("server.data_dir_shared", Level.WARN, EnumSet.noneOf(Field.class)),
+  /**
+   * Server mode with {@code allow-plain-secrets}: passwords and keys may cross the network in clear
+   * (docs/schema-design.md D18.5).
+   */
+  SERVER_PLAIN_SECRETS_ALLOWED(
+      "server.plain_secrets_allowed", Level.WARN, EnumSet.noneOf(Field.class)),
+  /**
+   * Server mode: group or others can read the machine key file ({@code book-key-file}). Not
+   * refused: Docker and Kubernetes mount secrets readable by all, with one user in the container.
+   */
+  SERVER_BOOK_KEY_FILE_READABLE(
+      "server.book_key_file_readable", Level.WARN, EnumSet.noneOf(Field.class)),
   SERVER_STOPPED("server.stopped", Level.INFO, EnumSet.noneOf(Field.class)),
   SERVER_START_FAILED("server.start_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
   CONFIG_INVALID("config.invalid", Level.ERROR, EnumSet.of(CONFIG_REASON), EnumSet.of(CONFIG_KEY)),
@@ -77,6 +89,10 @@ public enum Code implements LogCode {
   BOOK_KEY_ROTATED("book.key_rotated", Level.INFO, EnumSet.noneOf(Field.class)),
   /** The book password's wrap was replaced in the key file; the book was not touched (D18.6). */
   BOOK_PASSWORD_CHANGED("book.password_changed", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** A machine key was made, with its own wrap in the key file (D18.5), replacing any before it. */
+  BOOK_MACHINE_KEY_MADE("book.machine_key_made", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** The machine key's wrap was removed from the key file: that key no longer unlocks the book. */
+  BOOK_MACHINE_KEY_REVOKED("book.machine_key_revoked", Level.INFO, EnumSet.noneOf(Field.class)),
   /**
    * Encrypting, removing encryption or rotating failed, at the step the reason names (D18.6). Up to
    * the book's rename the old book is in use, unchanged.

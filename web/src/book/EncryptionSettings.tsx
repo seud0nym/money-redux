@@ -23,6 +23,8 @@ import {
   useFinishEncrypt,
   useFinishRotate,
   useRekeyDone,
+  useMachineKeyBusy,
+  useStageKeyChange,
   useRemoveEncryption,
 } from './useBook'
 
@@ -109,9 +111,10 @@ function ConfirmNewKey({
 }) {
   const { t } = useTranslation()
   const [lastGroup, setLastGroup] = useState('')
+  const machineKeyBusy = useMachineKeyBusy()
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
-    if (!lastGroup.trim()) return
+    if (!lastGroup.trim() || machineKeyBusy) return
     onConfirm(lastGroup.trim())
   }
   return (
@@ -136,7 +139,7 @@ function ConfirmNewKey({
           w={220}
         />
         <Group>
-          <Button type="submit" loading={pending} disabled={!lastGroup.trim()}>
+          <Button type="submit" loading={pending} disabled={!lastGroup.trim() || machineKeyBusy}>
             {submitLabel}
           </Button>
           <Button variant="subtle" onClick={onBack} disabled={pending}>
@@ -320,6 +323,7 @@ export function EncryptedBookActions() {
 function ChangePassword({ onDone }: { onDone: () => void }) {
   const { t } = useTranslation()
   const change = useChangePassword()
+  const machineKeyBusy = useMachineKeyBusy()
   const [withKey, setWithKey] = useState(false)
   const [current, setCurrent] = useState('')
   const [password, setPassword] = useState('')
@@ -330,7 +334,7 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
     event.preventDefault()
     setTried(true)
     const credential = withKey ? current.trim() : current
-    if (!credential || !password || password !== again) return
+    if (!credential || !password || password !== again || machineKeyBusy) return
     const secret = new Secret(credential)
     change.mutate(
       {
@@ -392,7 +396,11 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
           }}
         />
         <Group>
-          <Button type="submit" loading={change.isPending} disabled={!current || !password}>
+          <Button
+            type="submit"
+            loading={change.isPending}
+            disabled={!current || !password || machineKeyBusy}
+          >
             {t('book.security.changeSubmit')}
           </Button>
           <Button variant="subtle" onClick={onDone} disabled={change.isPending}>
@@ -411,6 +419,9 @@ function ReplaceRecoveryKey({ onDone }: { onDone: () => void }) {
   const finish = useFinishRotate()
   const [password, setPassword] = useState('')
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+  // Until it is confirmed or this form is left, a machine key must not be made or revoked. The
+  // form can stay mounted after the confirmation, if this window missed the re-keying screen.
+  useStageKeyChange(recoveryKey !== null && !finish.isSuccess)
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
@@ -464,12 +475,13 @@ function ReplaceRecoveryKey({ onDone }: { onDone: () => void }) {
 function RemoveEncryption({ onDone }: { onDone: () => void }) {
   const { t } = useTranslation()
   const remove = useRemoveEncryption()
+  const machineKeyBusy = useMachineKeyBusy()
   const [password, setPassword] = useState('')
   const [understood, setUnderstood] = useState(false)
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
-    if (!password || !understood) return
+    if (!password || !understood || machineKeyBusy) return
     remove.mutate(new Secret(password), { onSettled: () => setPassword('') })
   }
 
@@ -499,7 +511,7 @@ function RemoveEncryption({ onDone }: { onDone: () => void }) {
             type="submit"
             color="red"
             loading={remove.isPending}
-            disabled={!password || !understood}
+            disabled={!password || !understood || machineKeyBusy}
           >
             {t('book.security.removeSubmit')}
           </Button>

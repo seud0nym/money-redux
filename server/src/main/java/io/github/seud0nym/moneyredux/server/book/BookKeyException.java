@@ -32,7 +32,12 @@ public final class BookKeyException extends RuntimeException implements FailureW
      * The new key file is in place, but the folder's fsync after the rename failed, so it may not
      * survive a power cut.
      */
-    BOOK_KEY_FILE_SYNC_FAILED
+    BOOK_KEY_FILE_SYNC_FAILED,
+    /**
+     * The machine key file ({@code book-key-file}, D18.5) does not hold a machine key: it could not
+     * be read, is too large, or its characters or checksum are wrong.
+     */
+    MACHINE_KEY_INVALID
   }
 
   private final Reason reason;

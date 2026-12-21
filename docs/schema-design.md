@@ -1623,8 +1623,8 @@ How it is used:
   the key file when a book file was left, and a book it made that did not open is `LOCKED` (encrypted) or opened
   again by a second plain setup. *Show recovery key* checks the unwrapped key opens this book
   (`BOOK_KEY_FILE_INVALID` otherwise). The temp folder of imports is emptied at start, whether or not a book opens.
-  Until #273, server mode refuses every secret route, plain setup and *Lock now* from a client that is not loopback
-  (`SECRET_NEEDS_TLS`), with no HTTPS exception yet: a window that could not unlock again may not lock.
+  Server mode refuses every secret route, plain setup and *Lock now* from a client that may not send a secret
+  (`SECRET_NEEDS_TLS`, D18.5): a window that could not unlock again may not lock.
   `GET /api/book/state` says so in `secretsAllowed`; the screens then show that instead of asking for a password,
   and wait until it is known. Import news goes over the socket only while the last book state sent is `UNLOCKED`,
   and a state answer that a newer pushed state overtook is not applied.
@@ -1667,6 +1667,22 @@ How it is used:
     in-process, through `MnyExtractor`) is given neither the machine key nor the book password.
   - The docs say plainly what it protects: a stolen backup or book file alone, not a stolen server with the
     secret on it.
+- *Built (#273)* in `server/.../server`: `ServerGuard` marks a request that came through a trusted proxy reporting
+  one `X-Forwarded-Proto`, `https` (any case); `BookHandler` lets a secret route through for a loopback client, such
+  a request, or with `allow-plain-secrets`, and answers every other client 403 `SECRET_NEEDS_TLS`; the same rule
+  gives `secretsAllowed`. The recovery-key claim and the import with a book password are not built yet (#266); they
+  use the same rule. `BOOK_KEY_FILE_MISSING` and `BOOK_KEY_FILE_INVALID` from any book route reach a client that is
+  not loopback as 401 `UNLOCK_FAILED`. *Settings → Security → Machine key*: `GET /api/book/machine-key`
+  (`present`), `POST /api/book/machine-key` (the password typed again; the new key in the body, `no-store`, never
+  kept; any earlier machine wrap replaced) and `POST /api/book/machine-key/revoke` (the password typed again), both
+  throttled like an unlock and logged as `book.machine_key_made` and `book.machine_key_revoked`. The machine key's
+  text is the recovery key's form (`MachineKey`, Crockford base32 with its checksum, whitespace allowed), so a
+  damaged file is caught before an unlock is tried. `MachineKeyFile.check` refuses the file at start
+  (`config.invalid`, exit 2) when it is missing or not a regular file (`BOOK_KEY_FILE_UNUSABLE`, a reason added
+  here), inside the data folder or the book's folder, as given or with links followed
+  (`BOOK_KEY_FILE_IN_DATA_DIR`), or writable by group or others (`BOOK_KEY_FILE_NOT_PRIVATE`), and warns when they
+  can read it. Contents that cannot be read or do not unwrap (`MACHINE_KEY_INVALID`, `UNLOCK_FAILED`) log
+  `book.unlock_failed`, and the server starts locked.
 - **How this fits with sign-in (#126).** Unlocking the book and signing in are separate. #126 decides how users sign
   in. When local accounts arrive, each such user can get their own wrap of the data key, from their own password
   (the D11 "several users" row), so the first sign-in after a restart also unlocks the book. Users who sign in

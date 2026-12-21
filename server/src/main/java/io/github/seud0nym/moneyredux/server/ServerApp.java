@@ -35,6 +35,9 @@ public final class ServerApp {
   /** The book the server serves, in whatever state it is; set only when one is given. */
   static final Key<BookHolder> BOOKS = new Key<>("moneyredux.books");
 
+  /** Server mode's {@code allow-plain-secrets} (docs/schema-design.md D18.5). */
+  static final Key<Boolean> PLAIN_SECRETS = new Key<>("moneyredux.plainSecrets");
+
   static final Key<Supplier<Integer>> ABOUT_SCHEMA_VERSION =
       new Key<>("moneyredux.aboutSchemaVersion");
 
@@ -187,6 +190,7 @@ public final class ServerApp {
         cfg -> {
           cfg.startup.showJavalinBanner = false;
           cfg.appData(MODE, config.mode());
+          cfg.appData(PLAIN_SECRETS, config.allowPlainSecrets());
           cfg.appData(CLOCK, clock);
           cfg.appData(CHANGES, changes);
           cfg.appData(ABOUT_SCHEMA_VERSION, () -> books == null ? null : books.schemaVersion());
@@ -212,19 +216,7 @@ public final class ServerApp {
           cfg.routes.get(AboutHandler.PATH, AboutHandler::get);
           if (books != null) {
             cfg.appData(BOOKS, books);
-            cfg.routes.get(BookHandler.STATE_PATH, BookHandler::state);
-            cfg.routes.post(BookHandler.UNLOCK_PATH, BookHandler::unlock);
-            cfg.routes.post(BookHandler.LOCK_PATH, BookHandler::lock);
-            cfg.routes.post(BookHandler.SETUP_KEY_PATH, BookHandler::setupKey);
-            cfg.routes.post(BookHandler.SETUP_ENCRYPTED_PATH, BookHandler::setupEncrypted);
-            cfg.routes.post(BookHandler.SETUP_PLAIN_PATH, BookHandler::setupPlain);
-            cfg.routes.post(BookHandler.RECOVERY_KEY_PATH, BookHandler::recoveryKey);
-            cfg.routes.post(BookHandler.ENCRYPT_KEY_PATH, BookHandler::encryptKey);
-            cfg.routes.post(BookHandler.ENCRYPT_PATH, BookHandler::encrypt);
-            cfg.routes.post(BookHandler.ROTATE_KEY_PATH, BookHandler::rotateKey);
-            cfg.routes.post(BookHandler.ROTATE_PATH, BookHandler::rotate);
-            cfg.routes.post(BookHandler.DECRYPT_PATH, BookHandler::decrypt);
-            cfg.routes.post(BookHandler.PASSWORD_PATH, BookHandler::changePassword);
+            BookHandler.install(cfg);
             // Every route below reads the book: served only while it is unlocked.
             if (books.importsEnabled()) {
               cfg.routes.get(ImportHandler.PATH, open(books, ImportHandler::info));

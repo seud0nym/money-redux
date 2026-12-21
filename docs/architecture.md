@@ -33,7 +33,7 @@ Moving from standalone to server is a copy of the data file.
 | Server and standalone stop | SIGINT or SIGTERM wakes the main thread, which stops the HTTP server, the windows, imports and the book (its checkpoint), logging any failed step and running the rest, then exits 0, or 1 if a step failed. The signals are taken with `sun.misc.Signal`, through reflection because javac's warning for it cannot be suppressed. Any other JVM shutdown runs the same steps in a hook, with the JVM's own status; a JVM that will not hand the signals over (`-Xrs`) logs `server.stop_signals_unhandled` at start (issues #166 and #225; standalone runs its own shutdown, the same one as an idle stop, and takes the lock file's release with it) | A service manager or container sees a failed shutdown. `System.exit` from a shutdown hook blocks, and `Runtime.halt` skips the other hooks, such as the importer's, which deletes its copy of a Money file |
 | Tooling | Spotless with google-java-format; npm with `.nvmrc`; Prettier and ESLint; Vitest with Testing Library; shared privacy-safe logging in `common/` | One style and one logging API across modules |
 | Test data | Synthetic `.mny` samples may be committed, only under `importer/mny/src/test/resources/synthetic/`, each listed in its README; CI fails on a `.mny` anywhere else | Real end-to-end import tests in CI without any risk to real data |
-| Book encryption | The book file encrypted with SQLCipher 4 through sqlite-jdbc-crypt, by default for new books; its data key is wrapped by an Argon2id password key in a key file beside the book, and the recovery key is the data key itself. The server starts locked and unlocks in the app window or browser, or in server mode from an optional machine key file (schema design D18; the driver and the key at open are built, #270; the rest is designed, not built) | Importing a password-protected Money file must not leave the history less protected than it was in Money; owner-only permissions do not protect a backup or a stolen disk |
+| Book encryption | The book file encrypted with SQLCipher 4 through sqlite-jdbc-crypt, by default for new books; its data key is wrapped by an Argon2id password key in a key file beside the book, and the recovery key is the data key itself. The server starts locked and unlocks in the app window or browser, or in server mode from an optional machine key file (schema design D18; built: the driver and the key at open, #270; the key file and recovery key, #271; standalone unlock and setup, #272; encrypt, remove, rotate and change password, #274; server-mode unlock over TLS and the machine key file, #273) | Importing a password-protected Money file must not leave the history less protected than it was in Money; owner-only permissions do not protect a backup or a stolen disk |
 | Re-import | Re-importing the Money file applies only changes; Money wins for rows that came from it (schema design D15) | Lets a user keep using Money while trying money-redux |
 | Licence | MIT | Simple for users and contributors |
 
@@ -94,6 +94,13 @@ Decided in issue #81, for v0.1.
     - Reads (`GET`) are not checked: a page on another site cannot read the response, as the server sends no CORS
       headers, and JSON writes already need a preflight (`application/json`). Login (after v0.1) needs this check
       for its session cookie too.
+- **Secrets only over TLS or loopback** (schema design D18.5, issue #273). Every route that carries a password or a
+  key answers 403 `SECRET_NEEDS_TLS` unless the client is loopback or the request came through a trusted proxy that
+  reports `X-Forwarded-Proto: https`; from any other peer that header is ignored. The app serves plain HTTP and
+  cannot see the hop from the proxy, so `trusted-proxies` lists only a proxy on the same host (loopback, or a
+  container network on that host); a proxy on another machine needs a protected link to the app (a VPN, or TLS
+  between them), which the operator provides. The opt-out `allow-plain-secrets=true` comes from the flag or the
+  environment only, never the properties file, and logs `server.plain_secrets_allowed` at every start.
 - **Limits.** The app sees only the last hop's address. A NAT, port forward or proxy in front that is not listed as
   trusted, and that hides the client's address without adding a forwarding header, makes outside requests look
   local. The Origin check stops cross-site writes from a browser, not a program on a household device, which can
