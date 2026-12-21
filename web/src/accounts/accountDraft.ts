@@ -51,12 +51,15 @@ export interface AccountDraft {
   sortOrder: number | null
 }
 
+/** Group choice on create: the server puts the account in its kind's default group. */
+export const DEFAULT_GROUP = '__default'
+
 export function newDraft(today: string, currencyCode: string): AccountDraft {
   return {
     name: '',
     kind: 'bank',
     currencyCode,
-    groupUid: '',
+    groupUid: DEFAULT_GROUP,
     openedOn: today,
     closedOn: '',
     relatedAccountUid: '',
@@ -131,7 +134,8 @@ export function toInput(d: AccountDraft, digits: number, locale?: string): Accou
     name: d.name.trim(),
     kind: d.kind,
     currencyCode: d.currencyCode,
-    groupUid: d.groupUid || null,
+    // Left out, not null, so a create takes the kind's default group.
+    ...(d.groupUid === DEFAULT_GROUP ? {} : { groupUid: d.groupUid || null }),
     institutionUid: d.institutionUid,
     openedOn: d.openedOn,
     closedOn: d.closedOn || null,

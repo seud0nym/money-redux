@@ -41,6 +41,7 @@
       "reload": "Reload",
       "stale": "This account was changed elsewhere after it was opened. Reload it to see the change.",
       "defaultGroup": "The kind's default group",
+      "noGroup": "No group",
       "noRelated": "None",
       "cardSection": "Credit card",
       "kindName": {

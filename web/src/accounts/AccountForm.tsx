@@ -20,7 +20,14 @@ import { ApiError, apiError, errorText } from '../api/errors'
 import { useCurrencyCodes, useMinorUnits } from '../api/useCurrencies'
 import { today } from '../lib/date'
 import { useFormatLocale } from '../settings/FormatSettings'
-import { KINDS, draftFromAccount, newDraft, sectionsFor, toInput } from './accountDraft'
+import {
+  DEFAULT_GROUP,
+  KINDS,
+  draftFromAccount,
+  newDraft,
+  sectionsFor,
+  toInput,
+} from './accountDraft'
 import type { AccountDetail, AccountDraft } from './accountDraft'
 import { useAccount, useAccounts, useSaveAccount } from './useAccounts'
 
@@ -33,6 +40,7 @@ export function AccountScreen() {
   const codes = useCurrencyCodes()
   const list = useAccounts()
   const locale = useFormatLocale()
+  const [reloads, setReloads] = useState(0)
 
   if (units.isError || codes.isError || list.isError || (uid && account.isError)) {
     return <Alert color="red">{t('accounts.form.loadFailed')}</Alert>
@@ -47,7 +55,7 @@ export function AccountScreen() {
   return (
     <AccountForm
       // A fresh read (after Reload) starts the form over from it.
-      key={`${account.data?.uid}:${account.data?.version}:${account.dataUpdatedAt}`}
+      key={`${account.data?.uid}:${account.data?.version}:${reloads}`}
       account={account.data}
       initial={draft}
       currencies={codes.data}
@@ -55,7 +63,7 @@ export function AccountScreen() {
       accounts={list.data.accounts ?? []}
       digits={(currency) => units.data(currency)}
       locale={locale}
-      onReload={() => void account.refetch()}
+      onReload={() => void account.refetch().then(() => setReloads((n) => n + 1))}
     />
   )
 }
@@ -158,7 +166,11 @@ function AccountForm({
               label={t('errors.field.kind')}
               value={draft.kind}
               error={has('kind')}
-              onChange={(e) => set('kind', e.currentTarget.value)}
+              onChange={(e) => {
+                const kind = e.currentTarget.value
+                // The kind's default; a hidden choice is never carried over from another kind.
+                setDraft((d) => ({ ...d, kind, includeInForecast: sectionsFor(kind).forecast }))
+              }}
               data={KINDS.map((k) => ({ value: k, label: t(`accounts.form.kindName.${k}`) }))}
             />
           )}
@@ -175,7 +187,12 @@ function AccountForm({
             error={has('groupUid')}
             onChange={(e) => set('groupUid', e.currentTarget.value)}
             data={[
-              { value: '', label: t('accounts.form.defaultGroup') },
+              ...(editing
+                ? [{ value: '', label: t('accounts.form.noGroup') }]
+                : [
+                    { value: DEFAULT_GROUP, label: t('accounts.form.defaultGroup') },
+                    { value: '', label: t('accounts.form.noGroup') },
+                  ]),
               ...groups.map((g) => ({ value: g.uid ?? '', label: g.name ?? '' })),
             ]}
           />
@@ -223,13 +240,13 @@ function AccountForm({
             checked={draft.favourite}
             onChange={(e) => set('favourite', e.currentTarget.checked)}
           />
-          {s.forecast && (
+          {
             <Checkbox
               label={t('errors.field.includeInForecast')}
               checked={draft.includeInForecast}
               onChange={(e) => set('includeInForecast', e.currentTarget.checked)}
             />
-          )}
+          }
           <Textarea
             label={t('errors.field.notes')}
             value={draft.notes}

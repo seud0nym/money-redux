@@ -122,6 +122,20 @@ describe('kind-dependent fields', () => {
       minimumPaymentCents: null,
       relatedAccountUid: null,
     })
+    // The default group is asked for by leaving groupUid out.
+    expect(body).not.toHaveProperty('groupUid')
+  })
+
+  it('sends no group when "No group" is chosen, and the kind default for forecasting', async () => {
+    post.mockResolvedValue({ data: detail, error: undefined })
+    renderAt('/accounts/new')
+    await userEvent.type(await screen.findByLabelText('Name'), 'Canary Loan')
+    await userEvent.selectOptions(screen.getByLabelText('Kind'), 'loan')
+    expect(screen.getByLabelText('Include in forecast')).not.toBeChecked()
+    await userEvent.selectOptions(screen.getByLabelText('Account group'), '')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByTestId('list-page')
+    expect(post.mock.calls[0][1].body).toMatchObject({ groupUid: null, includeInForecast: false })
   })
 })
 
