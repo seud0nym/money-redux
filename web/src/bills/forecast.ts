@@ -3,6 +3,9 @@ import type { components } from '../api/schema'
 /** One account's line of a forecast. */
 export type Forecast = components['schemas']['ForecastAccount']
 
+/** A forecast of a set of accounts: each account's line and their total. */
+export type ForecastSet = components['schemas']['Forecast']
+
 /**
  * The days the balance bottoms out on: each day lower than the last different balance before it
  * and lower than the next different balance after it (a flat stretch counts once, on its first

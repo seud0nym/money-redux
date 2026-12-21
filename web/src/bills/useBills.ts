@@ -1,8 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
-import type { Forecast } from './forecast'
+import type { ForecastSet } from './forecast'
 
 export type Bill = components['schemas']['Bill']
 
@@ -21,19 +21,24 @@ export function useBills(until?: string) {
   })
 }
 
-/** One account's projected daily balance from today to `until`: its line of a forecast of it alone. */
-export function useForecast(accountUid: string | null, until: string) {
+/**
+ * The projected daily balance of the accounts in `accountUids` from today to `until`, each on its
+ * own line, and their total. `null` asks for the default set: every open account included in
+ * forecasts. An empty list asks for nothing, so no request is made.
+ */
+export function useForecast(accountUids: string[] | null, until: string, enabled = true) {
   return useQuery({
-    queryKey: ['forecast', accountUid, until],
-    enabled: accountUid !== null,
-    queryFn: async ({ signal }): Promise<Forecast> => {
+    queryKey: ['forecast', accountUids ?? null, until],
+    // Keep the last forecast while the next loads, so the chart stays mounted and keeps its legend.
+    placeholderData: keepPreviousData,
+    enabled: enabled && (accountUids === null || accountUids.length > 0),
+    queryFn: async ({ signal }): Promise<ForecastSet> => {
       const { data, error } = await api.GET('/api/forecast', {
-        params: { query: { account: accountUid ? [accountUid] : [], until } },
+        params: { query: { account: accountUids ?? [], until } },
         signal,
       })
-      const line = data?.accounts?.[0]
-      if (error || !line) throw apiError(error)
-      return line
+      if (error || !data) throw apiError(error)
+      return data
     },
   })
 }
