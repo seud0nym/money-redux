@@ -214,6 +214,15 @@ describe('remembering the choice', () => {
     expect(saveForecastChoice(['a-1'], localStorage)).toBe(true)
   })
 
+  it('survives a browser that throws on touching localStorage at all', () => {
+    const spy = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    expect(readForecastChoice()).toBeNull()
+    expect(saveForecastChoice(['a-1'])).toBe(false)
+    spy.mockRestore()
+  })
+
   it('tells the user when the choice could not be kept', async () => {
     renderForecast()
     await screen.findByTestId('chart')

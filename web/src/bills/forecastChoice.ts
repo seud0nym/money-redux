@@ -5,11 +5,9 @@ const KEY = 'money-redux.forecast.accounts'
  * any (the default: every open account included in forecasts). Kept in this browser's storage; a
  * value that is not a list of strings is ignored.
  */
-export function readForecastChoice(
-  storage: Pick<Storage, 'getItem'> = localStorage,
-): string[] | null {
+export function readForecastChoice(storage?: Pick<Storage, 'getItem'>): string[] | null {
   try {
-    const parsed: unknown = JSON.parse(storage.getItem(KEY) ?? 'null')
+    const parsed: unknown = JSON.parse((storage ?? localStorage).getItem(KEY) ?? 'null')
     if (Array.isArray(parsed) && parsed.every((u) => typeof u === 'string')) return parsed
   } catch {
     // Unreadable or unavailable storage is the same as no choice.
