@@ -24,6 +24,13 @@ echarts.use([
   SVGRenderer,
 ])
 
+const TOTAL_KEY = 'total'
+const ACCOUNT_KEY = 'account:'
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+}
+
 /** What the chart's option needs besides the forecast: names, labels and formatting. */
 export interface ForecastOptionInput {
   /** The name to show for each account uid. */
@@ -53,12 +60,21 @@ export function forecastOption(forecast: ForecastSet, input: ForecastOptionInput
   const lows = lowPoints(days)
   const accounts = (forecast.accounts ?? []).map((a) => ({
     uid: a.accountUid ?? '',
-    // The accounts list always names them; the uid only keeps series names apart if it does not.
-    name: names.get(a.accountUid ?? '') ?? a.accountUid ?? '',
+    // The series name is a key no account name can equal; labels map it back for display.
+    key: `${ACCOUNT_KEY}${a.accountUid ?? ''}`,
+    label: names.get(a.accountUid ?? '') ?? a.accountUid ?? '',
     currency: a.currency ?? baseCurrency,
     inTotal: a.inTotal,
     days: a.days ?? [],
   }))
+  const labels = new Map([
+    [TOTAL_KEY, totalName],
+    ...accounts.map((a) => [a.key, a.label] as const),
+  ])
+  const formatters = new Map([
+    [TOTAL_KEY, money],
+    ...accounts.map((a) => [a.key, moneyIn(a.currency)] as const),
+  ])
   return {
     animation: false,
     textStyle: { color: dark ? '#c9c9c9' : '#444' },
@@ -66,10 +82,22 @@ export function forecastOption(forecast: ForecastSet, input: ForecastOptionInput
       top: 0,
       type: 'scroll',
       textStyle: { color: dark ? '#c9c9c9' : '#444' },
-      selected: Object.fromEntries(accounts.filter((a) => !a.inTotal).map((a) => [a.name, false])),
+      formatter: (key: string) => labels.get(key) ?? key,
+      selected: Object.fromEntries(accounts.filter((a) => !a.inTotal).map((a) => [a.key, false])),
     },
     grid: { left: 90, right: 24, top: 40, bottom: 32 },
-    tooltip: { trigger: 'axis' },
+    tooltip: {
+      trigger: 'axis',
+      // Rows are built here, from the key, so a label is shown and money is in each line's currency.
+      formatter: (params: { axisValueLabel?: string; seriesName?: string; value?: unknown }[]) =>
+        [
+          escapeHtml(date(String(params[0]?.axisValueLabel ?? ''))),
+          ...params.map(
+            (p) =>
+              `${escapeHtml(labels.get(p.seriesName ?? '') ?? '')}: ${formatters.get(p.seriesName ?? '')?.(Number(p.value)) ?? ''}`,
+          ),
+        ].join('<br/>'),
+    },
     xAxis: {
       type: 'category',
       data: days.map((d) => d.on),
@@ -84,12 +112,11 @@ export function forecastOption(forecast: ForecastSet, input: ForecastOptionInput
     },
     series: [
       {
-        name: totalName,
+        name: TOTAL_KEY,
         type: 'line',
         step: 'end',
         showSymbol: false,
         lineStyle: { width: 3 },
-        tooltip: { valueFormatter: (v: unknown) => money(Number(v)) },
         data: days.map((d) => d.balanceCents),
         markPoint: {
           symbol: 'circle',
@@ -108,12 +135,11 @@ export function forecastOption(forecast: ForecastSet, input: ForecastOptionInput
         },
       },
       ...accounts.map((a) => ({
-        name: a.name,
+        name: a.key,
         type: 'line',
         step: 'end',
         showSymbol: false,
         lineStyle: { width: 1.5 },
-        tooltip: { valueFormatter: (v: unknown) => moneyIn(a.currency)(Number(v)) },
         data: a.days.map((d) => d.balanceCents),
       })),
     ],
@@ -162,7 +188,21 @@ export function ForecastChart({ forecast, names, digits }: ForecastChartProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   useEffect(() => {
-    chart.current?.setOption(option, true)
+    const c = chart.current
+    if (!c) return
+    // New data must not undo what the user switched on or off in the legend.
+    const shown = (
+      c.getOption() as { legend?: { selected?: Record<string, boolean> }[] } | undefined
+    )?.legend?.[0]?.selected
+    c.setOption(
+      shown
+        ? {
+            ...option,
+            legend: { ...option.legend, selected: { ...option.legend.selected, ...shown } },
+          }
+        : option,
+      true,
+    )
   }, [option])
 
   return (

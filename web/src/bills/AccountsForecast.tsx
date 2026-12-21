@@ -11,7 +11,7 @@ import {
   Text,
   Title,
 } from '@mantine/core'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAccounts } from '../accounts/useAccounts'
 import { useMinorUnits } from '../api/useCurrencies'
@@ -58,11 +58,13 @@ export function AccountsForecast() {
   const f = forecast.data
   // Until the forecast answers, the picker shows the choice; the default's accounts come with it.
   const value = chosen ?? (f?.accounts ?? []).map((a) => a.accountUid ?? '')
-  const digits = (currency: string) => (units.data ? units.data(currency) : 0)
+  const lookup = units.data
+  const digits = useCallback((currency: string) => (lookup ? lookup(currency) : 0), [lookup])
+  const [notKept, setNotKept] = useState(false)
 
   const pick = (uids: string[]) => {
     setStored(uids)
-    saveForecastChoice(uids)
+    setNotKept(!saveForecastChoice(uids))
   }
 
   const date = dateFormatter(locale)
@@ -96,6 +98,7 @@ export function AccountsForecast() {
           onChange={(v) => v && setDays(Number(v))}
         />
       </Group>
+      {notKept && <Alert color="yellow">{t('bills.forecast.notRemembered')}</Alert>}
       {accounts.isError && <Alert color="red">{t('accounts.failed')}</Alert>}
       {accounts.data && open.length === 0 && <Text c="dimmed">{t('accounts.empty')}</Text>}
       {chosen !== null && chosen.length === 0 && open.length > 0 && (
@@ -126,11 +129,16 @@ export function AccountsForecast() {
               ))}
             </List>
           )}
-          {f.omittedTransfers > 0 && (
-            <Text c="dimmed" size="sm">
-              {t('bills.forecast.omitted', { count: f.omittedTransfers })}
-            </Text>
-          )}
+          {(f.accounts ?? [])
+            .filter((a) => a.omittedTransfers > 0)
+            .map((a) => (
+              <Text key={a.accountUid} c="dimmed" size="sm">
+                {t('bills.forecast.omitted', {
+                  count: a.omittedTransfers,
+                  account: names.get(a.accountUid ?? '') ?? '',
+                })}
+              </Text>
+            ))}
           <ForecastChart forecast={f} names={names} digits={digits} />
           {lows.length > 0 && (
             <List size="sm" aria-label={t('bills.forecast.lowPoints')}>

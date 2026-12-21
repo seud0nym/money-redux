@@ -17,14 +17,15 @@ export function readForecastChoice(
   return null
 }
 
-/** Remembers the picked accounts. A full or blocked store only loses the memory, not the chart. */
-export function saveForecastChoice(
-  uids: string[],
-  storage: Pick<Storage, 'setItem'> = localStorage,
-): void {
+/**
+ * Remembers the picked accounts. Returns false when the browser would not keep them (storage full
+ * or blocked), so the page can say so; the choice still applies for this visit.
+ */
+export function saveForecastChoice(uids: string[], storage?: Pick<Storage, 'setItem'>): boolean {
   try {
-    storage.setItem(KEY, JSON.stringify(uids))
+    ;(storage ?? localStorage).setItem(KEY, JSON.stringify(uids))
+    return true
   } catch {
-    // The choice still applies for this visit.
+    return false
   }
 }

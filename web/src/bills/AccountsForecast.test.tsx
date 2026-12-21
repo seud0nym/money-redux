@@ -57,7 +57,7 @@ const forecastSet = {
   accounts: [
     line('a-1', 'USD', true, [100000, 40000, 250000]),
     line('a-2', 'USD', true, [50000, 20000, 50000]),
-    line('a-4', 'EUR', false, [7000, 7000, 7000]),
+    { ...line('a-4', 'EUR', false, [7000, 7000, 7000]), omittedTransfers: 3 },
   ],
 }
 
@@ -150,6 +150,11 @@ describe('account picker', () => {
 })
 
 describe('omitted accounts and low points', () => {
+  it('warns of transfers left out of an account outside the total', async () => {
+    renderForecast()
+    expect(await screen.findByText(/Canary Euro: 3 transfers from schedules/)).toBeInTheDocument()
+  })
+
   it('lists an account left out of the total, with the reason', async () => {
     renderForecast()
     const list = await screen.findByRole('list', { name: 'Accounts left out of the total' })
@@ -177,6 +182,39 @@ describe('omitted accounts and low points', () => {
   })
 })
 
+describe('remembering the choice', () => {
+  it('reads and saves without throwing when the browser blocks storage', () => {
+    const blocked = {
+      getItem: () => {
+        throw new Error('blocked')
+      },
+      setItem: () => {
+        throw new Error('blocked')
+      },
+    }
+    expect(readForecastChoice(blocked)).toBeNull()
+    expect(saveForecastChoice(['a-1'], blocked)).toBe(false)
+    expect(saveForecastChoice(['a-1'], localStorage)).toBe(true)
+  })
+
+  it('tells the user when the choice could not be kept', async () => {
+    renderForecast()
+    await screen.findByTestId('chart')
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('full')
+    })
+    const section = screen.getByRole('region', { name: 'Forecast' })
+    await userEvent.click(
+      within(section)
+        .getAllByLabelText('Accounts')
+        .find((el) => el.tagName === 'INPUT')!,
+    )
+    await userEvent.click(await screen.findByRole('option', { name: 'Canary Saver' }))
+    expect(await screen.findByText(/would not keep your choice/)).toBeInTheDocument()
+    spy.mockRestore()
+  })
+})
+
 describe('forecast chart options', () => {
   const names = new Map([
     ['a-1', 'Canary Cheque'],
@@ -196,11 +234,17 @@ describe('forecast chart options', () => {
     name: string
     data: number[]
     markPoint?: { data: unknown[] }
-    tooltip: { valueFormatter: (v: unknown) => string }
   }[]
 
   it('plots the total and one line per account, named for the account', () => {
     expect(series.map((s) => s.name)).toEqual([
+      'total',
+      'account:a-1',
+      'account:a-2',
+      'account:a-4',
+    ])
+    const label = option.legend.formatter
+    expect(series.map((s) => label(s.name))).toEqual([
       'Total',
       'Canary Cheque',
       'Canary Saver',
@@ -215,13 +259,30 @@ describe('forecast chart options', () => {
     expect(series[0].markPoint?.data).toEqual([
       { name: '2030-01-02', coord: ['2030-01-02', 60000], value: 60000 },
     ])
-    expect(option.legend.selected).toEqual({ 'Canary Euro': false })
+    expect(option.legend.selected).toEqual({ 'account:a-4': false })
+  })
+
+  it('keeps an account named Total apart from the total line', () => {
+    const o = forecastOption(forecastSet, {
+      names: new Map([['a-4', 'Total']]),
+      totalName: 'Total',
+      lowName: 'Low point',
+      digits: TEST_MINOR_UNITS,
+      locale: 'en-US',
+      dark: false,
+    })
+    const keys = (o.series as { name: string }[]).map((s) => s.name)
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(o.legend.selected).toEqual({ 'account:a-4': false })
   })
 
   it('formats money from integer cents in each line’s own currency', () => {
     expect(option.yAxis.minInterval).toBe(1)
     expect(option.yAxis.axisLabel.formatter(123456)).toBe('$1,234.56')
-    expect(series[0].tooltip.valueFormatter(-50)).toBe('-$0.50')
-    expect(series[3].tooltip.valueFormatter(7000)).toBe('€70.00')
+    const tip = option.tooltip.formatter([
+      { axisValueLabel: '2030-01-02', seriesName: 'total', value: 60000 },
+      { axisValueLabel: '2030-01-02', seriesName: 'account:a-4', value: 7000 },
+    ])
+    expect(tip).toBe('1/2/30<br/>Total: $600.00<br/>Canary Euro: €70.00')
   })
 })
