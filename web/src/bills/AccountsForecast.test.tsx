@@ -117,6 +117,45 @@ describe('currency metadata', () => {
   })
 })
 
+describe('changing the choice', () => {
+  const open = async () => {
+    const section = screen.getByRole('region', { name: 'Forecast' })
+    await userEvent.click(
+      within(section)
+        .getAllByLabelText('Accounts')
+        .find((el) => el.tagName === 'INPUT')!,
+    )
+  }
+
+  it('shows a loader over the previous forecast while the next one loads', async () => {
+    saveForecastChoice(['a-1'])
+    renderForecast()
+    await screen.findByTestId('chart')
+    get.mockImplementation((path: string) =>
+      path === '/api/forecast'
+        ? new Promise(() => {})
+        : Promise.resolve({ data: accounts, error: undefined }),
+    )
+    await open()
+    await userEvent.click(await screen.findByRole('option', { name: 'Canary Saver' }))
+    expect(await screen.findByLabelText('Loading')).toBeInTheDocument()
+    expect(screen.getByTestId('chart')).toBeInTheDocument()
+  })
+
+  it('shows no forecast once every account is cleared', async () => {
+    saveForecastChoice(['a-1'])
+    renderForecast()
+    await screen.findByTestId('chart')
+    const section = screen.getByRole('region', { name: 'Forecast' })
+    await userEvent.click(section.querySelector('.mantine-Pill-remove')!)
+    expect(
+      await screen.findByText('Pick at least one account to see its forecast.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('chart')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('forecast-summary')).not.toBeInTheDocument()
+  })
+})
+
 describe('account picker', () => {
   it('starts from the default set the server chooses and shows its accounts as picked', async () => {
     renderForecast()
