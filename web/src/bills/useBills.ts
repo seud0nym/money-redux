@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
@@ -29,6 +29,8 @@ export function useBills(until?: string) {
 export function useForecast(accountUids: string[] | null, until: string, enabled = true) {
   return useQuery({
     queryKey: ['forecast', accountUids ?? null, until],
+    // Keep the last forecast while the next loads, so the chart stays mounted and keeps its legend.
+    placeholderData: keepPreviousData,
     enabled: enabled && (accountUids === null || accountUids.length > 0),
     queryFn: async ({ signal }): Promise<ForecastSet> => {
       const { data, error } = await api.GET('/api/forecast', {

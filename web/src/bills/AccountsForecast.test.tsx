@@ -71,9 +71,9 @@ vi.mock('./ForecastChart', async (orig) => ({
   ),
 }))
 
-function renderForecast() {
+function renderForecast(withCurrencies = true) {
   const client = createQueryClient()
-  seedCurrencies(client)
+  if (withCurrencies) seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
     <MantineProvider env="test">
@@ -98,6 +98,23 @@ beforeEach(() => {
         : { data: forecastSet, error: undefined },
     ),
   )
+})
+
+describe('currency metadata', () => {
+  it('shows no amounts until the currencies are known', async () => {
+    get.mockImplementation((path: string) =>
+      path === '/api/currencies'
+        ? new Promise(() => {})
+        : Promise.resolve({
+            data: path === '/api/accounts' ? accounts : forecastSet,
+            error: undefined,
+          }),
+    )
+    renderForecast(false)
+    await waitFor(() => expect(forecastCalls().length).toBeGreaterThan(0))
+    expect(screen.queryByTestId('forecast-summary')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Loading')).toBeInTheDocument()
+  })
 })
 
 describe('account picker', () => {

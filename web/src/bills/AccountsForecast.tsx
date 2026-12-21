@@ -55,7 +55,8 @@ export function AccountsForecast() {
     [stored, accounts.data, openUids],
   )
   const forecast = useForecast(chosen, addDays(today(), days), accounts.isSuccess)
-  const f = forecast.data
+  // Amounts are shown only once the book's minor units are known: a guessed scale misstates money.
+  const f = units.data ? forecast.data : undefined
   // Until the forecast answers, the picker shows the choice; the default's accounts come with it.
   const value = chosen ?? (f?.accounts ?? []).map((a) => a.accountUid ?? '')
   const lookup = units.data
@@ -104,9 +105,10 @@ export function AccountsForecast() {
       {chosen !== null && chosen.length === 0 && open.length > 0 && (
         <Text c="dimmed">{t('bills.forecast.nonePicked')}</Text>
       )}
-      {forecast.isPending && forecast.fetchStatus !== 'idle' && (
+      {((forecast.isPending && forecast.fetchStatus !== 'idle') || units.isPending) && (
         <Loader aria-label={t('bills.loading')} />
       )}
+      {units.isError && <Alert color="red">{t('bills.failed')}</Alert>}
       {forecast.isError && <Alert color="red">{t('bills.forecast.failed')}</Alert>}
       {f && (
         <>
