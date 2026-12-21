@@ -1,4 +1,15 @@
-import { Alert, Anchor, Group, Loader, Stack, Switch, Table, Text, Title } from '@mantine/core'
+import {
+  Alert,
+  Anchor,
+  Button,
+  Group,
+  Loader,
+  Stack,
+  Switch,
+  Table,
+  Text,
+  Title,
+} from '@mantine/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
@@ -53,6 +64,7 @@ function AccountSection({
             <Table.Th>{t('accounts.name')}</Table.Th>
             <Table.Th ta="right">{t('accounts.balance')}</Table.Th>
             <Table.Th ta="right">{t('accounts.cleared')}</Table.Th>
+            <Table.Th />
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -70,6 +82,15 @@ function AccountSection({
               </Table.Td>
               <Table.Td ta="right">{money(a.balanceCents, a.currency ?? '')}</Table.Td>
               <Table.Td ta="right">{money(a.clearedBalanceCents, a.currency ?? '')}</Table.Td>
+              <Table.Td ta="right">
+                <Anchor
+                  component={Link}
+                  to={`/accounts/${a.uid}/edit`}
+                  aria-label={t('accounts.editNamed', { name: a.name })}
+                >
+                  {t('accounts.edit')}
+                </Anchor>
+              </Table.Td>
             </Table.Tr>
           ))}
         </Table.Tbody>
@@ -79,6 +100,7 @@ function AccountSection({
               <Table.Th>{t('accounts.total')}</Table.Th>
               <Table.Th ta="right">{money(sum.balance, currency)}</Table.Th>
               <Table.Th ta="right">{money(sum.cleared, currency)}</Table.Th>
+              <Table.Th />
             </Table.Tr>
           ))}
         </Table.Tfoot>
@@ -120,11 +142,16 @@ export function AccountsPage() {
     <Stack>
       <Group justify="space-between">
         <Title order={1}>{t('accounts.title')}</Title>
-        <Switch
-          label={t('accounts.showClosed')}
-          checked={showClosed}
-          onChange={(e) => setShowClosed(e.currentTarget.checked)}
-        />
+        <Group>
+          <Switch
+            label={t('accounts.showClosed')}
+            checked={showClosed}
+            onChange={(e) => setShowClosed(e.currentTarget.checked)}
+          />
+          <Button component={Link} to="/accounts/new">
+            {t('accounts.new')}
+          </Button>
+        </Group>
       </Group>
       {shown.length === 0 && <Text c="dimmed">{t('accounts.empty')}</Text>}
       {shown.map((s) => (
