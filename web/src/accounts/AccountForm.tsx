@@ -31,39 +31,66 @@ import {
 import type { AccountDetail, AccountDraft } from './accountDraft'
 import { useAccount, useAccounts, useSaveAccount } from './useAccounts'
 
+/** The API field names an input feeds (`creditLimit` is sent as `creditLimitCents`). */
+function fieldKeys(key: string): string[] {
+  const sent: Record<string, string> = {
+    creditLimit: 'creditLimitCents',
+    minimumPayment: 'minimumPaymentCents',
+    annualRate: 'annualRateE6',
+  }
+  return [key, sent[key] ?? key]
+}
+
 /** The account screen: `/accounts/new` creates, `/accounts/:uid/edit` edits, closes and reopens. */
 export function AccountScreen() {
   const { uid } = useParams()
+  // Another account starts a new edit session.
+  return <AccountSession key={uid ?? 'new'} uid={uid} />
+}
+
+function AccountSession({ uid }: { uid?: string }) {
   const { t } = useTranslation()
   const account = useAccount(uid ?? '', { enabled: uid !== undefined })
   const units = useMinorUnits()
   const codes = useCurrencyCodes()
   const list = useAccounts()
   const locale = useFormatLocale()
+  // The account as the edit session read it. A background refresh (such as after a reconnect) must
+  // not replace what the user is typing, and a save sends the version read here: only an explicit
+  // Reload takes a newer one.
+  const [snapshot, setSnapshot] = useState<AccountDetail>()
   const [reloads, setReloads] = useState(0)
+  if (uid && account.data && !snapshot) setSnapshot(account.data)
 
-  if (units.isError || codes.isError || list.isError || (uid && account.isError)) {
+  // An error shows only when there is nothing to show instead: a failed background read keeps the form.
+  const failed = (q: { isError: boolean; data?: unknown }) => q.isError && q.data === undefined
+  if (failed(units) || failed(codes) || failed(list) || (uid && !snapshot && account.isError)) {
     return <Alert color="red">{t('accounts.form.loadFailed')}</Alert>
   }
-  if (units.isPending || codes.isPending || list.isPending || (uid && account.isPending)) {
+  if (!units.data || !codes.data || !list.data || (uid && !snapshot)) {
     return <Loader aria-label={t('accounts.form.loading')} />
   }
   const base = codes.data.includes('USD') ? 'USD' : (codes.data[0] ?? '')
-  const draft = account.data
-    ? draftFromAccount(account.data, units.data(account.data.currency ?? ''), locale)
+  const draft = snapshot
+    ? draftFromAccount(snapshot, units.data(snapshot.currency ?? ''), locale)
     : newDraft(today(), base)
   return (
     <AccountForm
-      // A fresh read (after Reload) starts the form over from it.
-      key={`${account.data?.uid}:${account.data?.version}:${reloads}`}
-      account={account.data}
+      key={`${snapshot?.version}:${reloads}`}
+      account={snapshot}
       initial={draft}
       currencies={codes.data}
       groups={list.data.groups ?? []}
       accounts={list.data.accounts ?? []}
       digits={(currency) => units.data(currency)}
       locale={locale}
-      onReload={() => void account.refetch().then(() => setReloads((n) => n + 1))}
+      onReload={() =>
+        void account.refetch().then((r) => {
+          if (!r.data) return
+          setSnapshot(r.data)
+          setReloads((n) => n + 1)
+        })
+      }
     />
   )
 }
@@ -100,8 +127,15 @@ function AccountForm({
   // `creditLimitCents` and `creditLimit` name the same input.
   const has = (...fields: string[]) => bad !== undefined && fields.includes(bad)
 
-  const set = <K extends keyof AccountDraft>(key: K, value: AccountDraft[K]) =>
+  const set = <K extends keyof AccountDraft>(key: K, value: AccountDraft[K]) => {
     setDraft((d) => ({ ...d, [key]: value }))
+    // A field's own error ends when it changes; others, and STALE, stay until their recovery.
+    setError((e: unknown) =>
+      e instanceof ApiError && e.params.field && fieldKeys(key).includes(e.params.field)
+        ? undefined
+        : e,
+    )
+  }
 
   function submit(next: AccountDraft) {
     if (save.isPending) return

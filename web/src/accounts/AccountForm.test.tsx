@@ -146,6 +146,10 @@ describe('validation and server errors', () => {
     expect(screen.getByText('Name is not valid.')).toBeInTheDocument()
     expect(screen.getByLabelText('Name')).toHaveAttribute('aria-invalid', 'true')
     expect(post).not.toHaveBeenCalled()
+    // Typing in the field clears its error.
+    await userEvent.type(screen.getByLabelText('Name'), 'Canary')
+    expect(screen.queryByText('Name is not valid.')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).not.toHaveAttribute('aria-invalid', 'true')
   })
 
   it('refuses an amount that is not a number', async () => {
@@ -190,6 +194,27 @@ describe('validation and server errors', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Reload' }))
     await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Canary Renamed'))
     expect(screen.queryByText(/changed elsewhere/)).not.toBeInTheDocument()
+  })
+})
+
+describe('background refresh', () => {
+  it('keeps what is typed, and the version read, when the account is read again', async () => {
+    put.mockResolvedValue({ data: detail, error: undefined })
+    const view = renderAt('/accounts/a-1/edit')
+    await userEvent.type(await screen.findByLabelText('Name'), ' edited')
+    // A refresh (such as after a reconnect) brings a newer version.
+    get.mockImplementation(async (path: string) =>
+      path === '/api/accounts'
+        ? { data: list, error: undefined }
+        : { data: { ...detail, name: 'Canary Other', version: 9 }, error: undefined },
+    )
+    window.dispatchEvent(new Event('online'))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.getByLabelText('Name')).toHaveValue('Canary Cheque edited')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByTestId('list-page')
+    expect(put.mock.calls[0][1].params.query.version).toBe(7)
+    view.unmount()
   })
 })
 
