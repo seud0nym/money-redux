@@ -267,6 +267,7 @@ describe('remembering the choice', () => {
     localStorage.setItem('money-redux.forecast.accounts', 'not json')
     renderForecast()
     expect(await screen.findByText(/would not keep or return your choice/)).toBeInTheDocument()
+    await screen.findByTestId('chart')
     expect(forecastCalls()[0][1].params.query.account).toEqual([])
   })
 
