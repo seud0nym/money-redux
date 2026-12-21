@@ -26,6 +26,7 @@ public final class ImportStarter {
    * Makes the service for an open book. A service is made each time a book is opened (at start or
    * at unlock), and each one empties the temp folder: nothing in it outlives the book it was for.
    *
+   * @param book the open book, or null when there is none yet: the service's first run makes it
    * @throws IllegalStateException if the book file is inside the temp folder: the service empties
    *     that folder at start, so it would delete the book
    * @throws UncheckedIOException if the folders cannot be resolved

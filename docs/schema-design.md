@@ -1565,6 +1565,8 @@ How it is used:
     `String`. The token is dropped at the same moment.
   - Claiming and confirming apply only when the import made an encrypted book. With *No password* the book is plain,
     there is no key to claim, and the register opens at once (with the plain-book notice, D18.9).
+  - *Built (#266), D18.10:* one difference. `recoveryKeyPending` is part of the book's state (`GET /api/book/state` and
+    the WebSocket's book message), not of the import's status, because it outlives the run, *Lock now* and a restart.
 - **Where the web keeps it.** In component state only: not in the query cache, not in
   `localStorage`, not in the service worker. The text download is made in the browser from that state (a `Blob`),
   under the fixed name `money-redux-recovery-key.txt`, never the book's name.
@@ -1670,8 +1672,8 @@ How it is used:
 - *Built (#273)* in `server/.../server`: `ServerGuard` marks a request that came through a trusted proxy reporting
   one `X-Forwarded-Proto`, `https` (any case); `BookHandler` lets a secret route through for a loopback client, such
   a request, or with `allow-plain-secrets`, and answers every other client 403 `SECRET_NEEDS_TLS`; the same rule
-  gives `secretsAllowed`. The recovery-key claim and the import with a book password are not built yet (#266); they
-  use the same rule. `BOOK_KEY_FILE_MISSING` and `BOOK_KEY_FILE_INVALID` from any book route reach a client that is
+  gives `secretsAllowed`. The import that makes the book and the recovery key's claim and confirmation (#266) use the
+  same rule. `BOOK_KEY_FILE_MISSING` and `BOOK_KEY_FILE_INVALID` from any book route reach a client that is
   not loopback as 401 `UNLOCK_FAILED`. *Settings → Security → Machine key*: `GET /api/book/machine-key`
   (`present`), `POST /api/book/machine-key` (the password typed again; the new key in the body, `no-store`, never
   kept; any earlier machine wrap replaced) and `POST /api/book/machine-key/revoke` (the password typed again), both
@@ -1869,6 +1871,9 @@ the routes), with Settings → Security in the web:
   failure logs `book.unlock_failed` (its reason) and then `book.unlock_failures` (the consecutive count); a
   throttled attempt logs `book.unlock_throttled` (the wait in seconds). Further codes: `SETUP_NOT_STARTED` (409,
   confirming a setup that was not begun), `NO_BOOK` (409), `BOOK_BUSY` (409) and `INVALID_REQUEST` (400).
+- *Built (#266):* `RECOVERY_CLAIM_INVALID` (409): the claim token is not this book's, or the key was confirmed or the
+  book locked since. `SETUP_NOT_STARTED` also answers a recovery-key confirmation when the key was not shown since
+  the book was opened.
 
 #### D18.9 Default for new books (Confirmed: encrypted, with a confirmed opt-out)
 
@@ -1906,6 +1911,24 @@ the routes), with Settings → Security in the web:
 - The Money password opens the Money file exactly as typed, with no normalisation, because that is what Money
   checks. NFC is applied only when the same characters derive the book's key (D18.2), as for every book password.
   Whether Money itself ignores case in passwords is not verified, so the app does not guess.
+- *Built (#266):* `POST /api/import` is also served with no book. `GET /api/import` then says `chooseProtection`, and the
+  upload takes `protection` (`same`, `other` with `bookPassword`, or `none` with `confirmNotEncrypted=true`); a choice
+  that is not complete is `INVALID_REQUEST`, and one sent for a book that exists is `BOOK_EXISTS`.
+  - The data key and its wraps are made from the chosen password before the upload is answered, as at setup, so the
+    run is not given the book's password. The Money password goes to the run, which needs it to read the file, and is
+    referenced by nothing once the run ends (it is a `String` from the multipart form, so it cannot be zeroed).
+  - The book's file and key file are made only once the staging file is there. A run that fails after that deletes
+    both, so the state is still `NO_BOOK` and the user can try again. While it runs, setup and a second import get
+    `BOOK_BUSY`. If the server is killed in between, the book is left empty (the import is one transaction) and
+    encrypted: the next start asks for its password, and the import can be run again into it.
+  - The response carries `claimToken` (null for a plain book). `POST /api/book/recovery-key/claim` returns the key, and
+    `POST /api/book/recovery-key/confirm` takes its last group. After *Lock now* or a restart the key must first be
+    shown again (*Show recovery key*) before it can be confirmed there.
+  - That the key is not confirmed yet is kept as an empty file beside the book, `<book file>.keys.unsaved`
+    (`RecoveryMark`), because closing the window stops the standalone server and the notice must outlast it. It holds
+    nothing. Confirming the key, unlocking with it, replacing it or removing encryption deletes the file.
+  - Not built: the offer to encrypt an existing plain book with the Money file's password after an import into it.
+    *Settings → Security → Encrypt this book* does the same with the password typed again.
 
 #### D18.11 Performance check
 

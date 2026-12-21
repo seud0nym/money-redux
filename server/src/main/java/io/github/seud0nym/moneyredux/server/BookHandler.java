@@ -41,6 +41,8 @@ final class BookHandler {
   static final String SETUP_ENCRYPTED_PATH = "/api/book/setup/encrypted";
   static final String SETUP_PLAIN_PATH = "/api/book/setup/plain";
   static final String RECOVERY_KEY_PATH = "/api/book/recovery-key";
+  static final String CLAIM_PATH = "/api/book/recovery-key/claim";
+  static final String CONFIRM_PATH = "/api/book/recovery-key/confirm";
   static final String ENCRYPT_KEY_PATH = "/api/book/encrypt/key";
   static final String ENCRYPT_PATH = "/api/book/encrypt";
   static final String ROTATE_KEY_PATH = "/api/book/rotate/key";
@@ -58,6 +60,7 @@ final class BookHandler {
 
   private static final String PASSWORD = "password";
   private static final String RECOVERY_KEY = "recoveryKey";
+  private static final String CLAIM_TOKEN = "claimToken";
   private static final String LAST_GROUP = "lastGroup";
   private static final String CONFIRM_PLAIN = "confirmNotEncrypted";
   private static final String NEW_PASSWORD = "newPassword";
@@ -74,6 +77,8 @@ final class BookHandler {
     cfg.routes.post(SETUP_ENCRYPTED_PATH, masked(BookHandler::setupEncrypted));
     cfg.routes.post(SETUP_PLAIN_PATH, masked(BookHandler::setupPlain));
     cfg.routes.post(RECOVERY_KEY_PATH, masked(BookHandler::recoveryKey));
+    cfg.routes.post(CLAIM_PATH, masked(BookHandler::claimRecoveryKey));
+    cfg.routes.post(CONFIRM_PATH, masked(BookHandler::confirmRecoveryKey));
     cfg.routes.post(ENCRYPT_KEY_PATH, masked(BookHandler::encryptKey));
     cfg.routes.post(ENCRYPT_PATH, masked(BookHandler::encrypt));
     cfg.routes.post(ROTATE_KEY_PATH, masked(BookHandler::rotateKey));
@@ -106,9 +111,11 @@ final class BookHandler {
   }
 
   /** What goes over the WebSocket when the state changes, and when a window connects. */
-  public record BookMessage(String type, BookState state, boolean encrypted) {
+  public record BookMessage(
+      String type, BookState state, boolean encrypted, boolean recoveryKeyPending) {
     static BookMessage of(BookStatus status) {
-      return new BookMessage(WS_TYPE, status.state(), status.encrypted());
+      return new BookMessage(
+          WS_TYPE, status.state(), status.encrypted(), status.recoveryKeyPending());
     }
   }
 
@@ -119,7 +126,10 @@ final class BookHandler {
   /** Request of the routes that take the book password. */
   public record PasswordRequest(String password) {}
 
-  /** Request of {@code POST /api/book/setup/encrypted}. */
+  /** Request of {@code POST /api/book/recovery-key/claim}: the token the import answered. */
+  public record ClaimRecoveryKey(String claimToken) {}
+
+  /** Request of the routes that confirm a recovery key: its last group of four. */
   public record ConfirmRecoveryKey(String lastGroup) {}
 
   /** Request of {@code POST /api/book/setup/plain}: must be true. */
@@ -155,7 +165,8 @@ final class BookHandler {
    * password or recovery key. When it may not ({@code SECRET_NEEDS_TLS}), the screens say so
    * instead of asking for one, so a secret never crosses the network only to be refused.
    */
-  public record BookStateView(BookState state, boolean encrypted, boolean secretsAllowed) {}
+  public record BookStateView(
+      BookState state, boolean encrypted, boolean recoveryKeyPending, boolean secretsAllowed) {}
 
   @OpenApi(
       path = STATE_PATH,
@@ -173,7 +184,8 @@ final class BookHandler {
   static void state(Context ctx) {
     noStore(ctx);
     BookStatus s = holder(ctx).status();
-    ctx.json(new BookStateView(s.state(), s.encrypted(), safeForSecrets(ctx)));
+    ctx.json(
+        new BookStateView(s.state(), s.encrypted(), s.recoveryKeyPending(), safeForSecrets(ctx)));
   }
 
   @OpenApi(
@@ -450,6 +462,84 @@ final class BookHandler {
           Arrays.fill(k, '\0');
         }
       }
+    }
+  }
+
+  @OpenApi(
+      path = CLAIM_PATH,
+      methods = HttpMethod.POST,
+      operationId = "claimRecoveryKey",
+      summary = "Get the recovery key of the book an import made, with the import's claim token",
+      description =
+          "The token is in the import's own answer (POST /api/import). The key may be claimed again"
+              + " until it is confirmed; the confirmation, Lock now or a restart voids the token,"
+              + " and POST /api/book/recovery-key then shows the key. Errors: 400 INVALID_REQUEST,"
+              + " 403 SECRET_NEEDS_TLS, 409 RECOVERY_CLAIM_INVALID.",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = ClaimRecoveryKey.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = NewRecoveryKey.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void claimRecoveryKey(Context ctx) {
+    noStore(ctx);
+    requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(CLAIM_TOKEN))) {
+      writeKey(ctx, holder(ctx).claimRecoveryKey(body.requiredString(CLAIM_TOKEN)));
+    }
+  }
+
+  @OpenApi(
+      path = CONFIRM_PATH,
+      methods = HttpMethod.POST,
+      operationId = "confirmRecoveryKey",
+      summary = "Confirm that the recovery key of the book an import made has been saved",
+      description =
+          "The last group of the key, typed back, after it was claimed or shown. While it is not"
+              + " confirmed the book's state has recoveryKeyPending true. Already confirmed: answers"
+              + " the state. Errors: 400 INVALID_REQUEST or RECOVERY_NOT_CONFIRMED, 403"
+              + " SECRET_NEEDS_TLS, 409 NO_BOOK, BOOK_NOT_ENCRYPTED or SETUP_NOT_STARTED (show the"
+              + " key first), 423 BOOK_LOCKED.",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = ConfirmRecoveryKey.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = BookStatus.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void confirmRecoveryKey(Context ctx) {
+    noStore(ctx);
+    requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(LAST_GROUP))) {
+      ctx.json(holder(ctx).confirmRecoveryKey(body.requiredString(LAST_GROUP)));
     }
   }
 
@@ -959,7 +1049,7 @@ final class BookHandler {
    * client, or one whose request came through a trusted proxy that reports HTTPS, may send or
    * receive one, unless the operator set {@code allow-plain-secrets}.
    */
-  private static void requireSafeForSecrets(Context ctx) {
+  static void requireSafeForSecrets(Context ctx) {
     if (!safeForSecrets(ctx)) {
       throw new ApiException(403, ErrorCode.SECRET_NEEDS_TLS, Map.of());
     }

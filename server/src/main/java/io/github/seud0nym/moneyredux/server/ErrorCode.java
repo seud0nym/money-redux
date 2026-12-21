@@ -147,8 +147,14 @@ public enum ErrorCode {
   /** Setup: the recovery key's last group typed back does not match. HTTP 400. */
   RECOVERY_NOT_CONFIRMED,
   /**
-   * Setup, encrypt or replace the recovery key: the recovery key was not made first, or the server
-   * restarted (or the book was locked) since. HTTP 409.
+   * Claiming the recovery key of a book an import made: the claim token is not this book's, or it
+   * is void, because the key was confirmed or the book was locked since. *Show recovery key* still
+   * shows it. HTTP 409.
+   */
+  RECOVERY_CLAIM_INVALID,
+  /**
+   * Setup, encrypt, replace or confirm the recovery key: the recovery key was not made or shown
+   * first, or the server restarted (or the book was locked) since. HTTP 409.
    */
   SETUP_NOT_STARTED,
   /** There is no book yet: set one up first. HTTP 409. */
@@ -166,8 +172,8 @@ public enum ErrorCode {
    */
   BOOK_REKEY_FAILED,
   /**
-   * The book cannot be locked or re-keyed now: an import is running, or requests did not finish in
-   * time. HTTP 409.
+   * The book cannot be locked, re-keyed or set up now: an import is running, or requests did not
+   * finish in time. HTTP 409.
    */
   BOOK_BUSY,
   /**

@@ -253,10 +253,11 @@
     "BOOK_KEY_FILE_INVALID": "The book's key file cannot be used: it is damaged or belongs to another book. Unlock it with the recovery key.",
     "RECOVERY_KEY_INVALID": "That recovery key is not complete or has a typing error. Check each group of four.",
     "RECOVERY_NOT_CONFIRMED": "That is not the recovery key's last group. Check the key you saved.",
+    "RECOVERY_CLAIM_INVALID": "The recovery key can no longer be shown here. Open Settings, then Security, and choose Show recovery key.",
     "SETUP_NOT_STARTED": "This was interrupted: the app restarted or the book was locked. Start again from the password.",
     "NO_BOOK": "There is no book yet. Reload the page to set one up.",
     "BOOK_NOT_ENCRYPTED": "This book is not encrypted.",
-    "BOOK_BUSY": "The book cannot be locked or its encryption changed while an import or another change is running. Try again in a moment.",
+    "BOOK_BUSY": "An import or another change to the book is running. Try again in a moment.",
     "INVALID_REQUEST": "The request was not understood. Try again.",
     "SHUTTING_DOWN": "The app is closing. Open it again.",
     "BOOK_ENCRYPTED": "This book is already encrypted.",
@@ -290,15 +291,28 @@
     },
     "file": "Money file",
     "password": "Password (if the file has one)",
+    "bookPasswordKept": "This book keeps its own password. The Money file’s password is used only to read the file, so if you have changed it in Money, the book’s password stays as it was.",
     "confirmOwnFile": "This is the same Money file this book was first imported from (only needed if asked)",
     "confirmOlder": "Import this older snapshot of the Money file, saved before the last import (only needed if asked)",
     "start": "Import",
+    "back": "Set up an empty book instead",
     "newBook": {
       "title": "Your new book",
       "intro": "This first import makes your book. Choose its base currency, the currency of your Money file, and give it a name.",
       "baseCurrency": "Base currency",
       "name": "Book name",
       "defaultName": "My finances"
+    },
+    "protection": {
+      "title": "Protect your book",
+      "same": "Use the same password as the Money file",
+      "sameIntro": "Your book will be encrypted, and the Money file’s password will open it.",
+      "other": "Use a different password",
+      "choose": "Use a password",
+      "none": "No password",
+      "password": "Book password",
+      "again": "Type the book password again",
+      "recoveryKey": "When the import has finished, you will be shown a recovery key to save. It opens the book if you forget the password."
     },
     "step": {
       "EXTRACTING": "Reading the Money file…",
@@ -319,6 +333,7 @@
     "synced": "What changed in the book",
     "failedTitle": "The import did not finish",
     "unchanged": "Your book was not changed.",
+    "noBookMade": "No book was made, so you can try again.",
     "mnyId": "(Money id {{id}})",
     "count": {
       "INSTITUTION": "Institutions",
@@ -581,6 +596,8 @@
     "setup": {
       "title": "Set up your book",
       "intro": "Your book will be encrypted with a password, so that anyone who copies your files, your backups or your disk cannot read it.",
+      "importIntro": "Do you have a Microsoft Money file? Import it, and your book is made with everything in it.",
+      "import": "Import from Microsoft Money",
       "password": "Password",
       "confirm": "Type the password again",
       "mismatch": "The passwords do not match.",
@@ -597,6 +614,11 @@
       "finish": "Make the book",
       "back": "Choose another password"
     },
+    "claim": {
+      "intro": "Your book is made, and your Money file is imported.",
+      "loading": "Getting the recovery key",
+      "confirm": "Open my book"
+    },
     "recovery": {
       "label": "Recovery key",
       "download": "Download as a text file",
@@ -607,6 +629,8 @@
     "notice": {
       "plain": "This book is not encrypted. Anyone who can read your files, your backups or your disk can read it.",
       "encrypt": "Encrypt",
+      "recoveryKey": "You have not saved your recovery key. If you forget your password, it is the only other way to open your book.",
+      "saveRecoveryKey": "Save it now",
       "dismiss": "Hide until the app is next opened"
     },
     "security": {
@@ -617,6 +641,7 @@
       "password": "Password",
       "show": "Show recovery key",
       "hide": "Hide",
+      "confirmSaved": "I have saved it",
       "encryptTitle": "Encrypt this book",
       "encryptIntro": "Choose a password. The book is then copied into a new, encrypted file, checked, and put in place of this one. That takes a few seconds, while the book cannot be used.",
       "encryptContinue": "Continue",

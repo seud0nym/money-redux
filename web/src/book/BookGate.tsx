@@ -11,13 +11,15 @@ import {
   useComputedColorScheme,
 } from '@mantine/core'
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import logoDark from '@brand/logo-dark.svg'
 import logoLight from '@brand/logo-light.svg'
 import { errorText } from '../api/errors'
 import { onBookLocked, useUnauthorized } from '../api/session'
 import { useImportEvents } from '../importer/useImport'
+import { ClaimRecoveryKeyPage } from './ClaimRecoveryKeyPage'
 import { SetupPage } from './SetupPage'
 import { UnlockPage } from './UnlockPage'
 import { BOOK_STATE_KEY, useBookState } from './useBook'
@@ -45,7 +47,9 @@ function Frame({ children }: { children: ReactNode }) {
 
 /**
  * Shows the screen the book's state calls for (docs/schema-design.md D18.4, D18.9): setup when there
- * is no book, the unlock screen while it is locked, and the app only once it is unlocked. It holds
+ * is no book, the unlock screen while it is locked, and the app only once it is unlocked. When this
+ * window's import made the book, its recovery key is confirmed first (D18.10); the token that claims
+ * it is held in this component's state only. It holds
  * the app's WebSocket in every state, so the standalone server counts this window, and the state
  * follows changes made in any window (Lock now, an unlock elsewhere).
  */
@@ -59,6 +63,14 @@ export function BookGate({ children }: { children: ReactNode }) {
   )
   const unauthorized = useUnauthorized()
   const { data, isPending, isFetching, error, refetch } = useBookState()
+  const navigate = useNavigate()
+  const [claimToken, setClaimToken] = useState<string | null>(null)
+  const claimed = useCallback(() => setClaimToken(null), [])
+  const importStarted = (token: string | null) => {
+    setClaimToken(token)
+    // Where the app opens once the book is made: the import's result.
+    void navigate('/import', { replace: true })
+  }
 
   if (unauthorized) {
     return (
@@ -96,7 +108,7 @@ export function BookGate({ children }: { children: ReactNode }) {
     case 'NO_BOOK':
       return (
         <Frame>
-          <SetupPage />
+          <SetupPage onImportStarted={importStarted} />
         </Frame>
       )
     case 'LOCKED':
@@ -115,6 +127,13 @@ export function BookGate({ children }: { children: ReactNode }) {
         </Frame>
       )
     default:
+      if (claimToken && data.recoveryKeyPending) {
+        return (
+          <Frame>
+            <ClaimRecoveryKeyPage claimToken={claimToken} onDone={claimed} />
+          </Frame>
+        )
+      }
       return <>{children}</>
   }
 }

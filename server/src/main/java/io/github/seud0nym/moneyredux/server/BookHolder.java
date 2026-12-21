@@ -8,21 +8,28 @@ import io.github.seud0nym.moneyredux.server.book.BookUnlock;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.MachineKey;
 import io.github.seud0nym.moneyredux.server.book.RecoveryKey;
+import io.github.seud0nym.moneyredux.server.book.RecoveryMark;
 import io.github.seud0nym.moneyredux.server.book.Rekey;
 import io.github.seud0nym.moneyredux.server.book.RekeyException;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.imports.ImportStatus;
+import io.github.seud0nym.moneyredux.server.imports.NewBookFile;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.javalin.http.Context;
 import io.javalin.http.Handler;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -47,7 +54,9 @@ import org.jooq.impl.DSL;
  *
  * <p>Secrets: a password arrives as bytes the caller zeroes; a typed recovery key as characters the
  * caller zeroes. Between setup's two steps the new data key and its wraps are held here, and zeroed
- * when setup finishes, starts again, or the server stops. Nothing secret is logged: reasons and
+ * when setup finishes, starts again, or the server stops. An import that makes the book holds the
+ * same ({@link #beginImport}), and keeps the data key, which is the recovery key, until the user
+ * confirms it, the book is locked, or the server stops. Nothing secret is logged: reasons and
  * counts only.
  *
  * <p>Unlock attempts, setup and showing the recovery key run one at a time ({@link #attempts}), so
@@ -82,7 +91,19 @@ public final class BookHolder implements AutoCloseable {
   private volatile boolean encrypted;
   private Book book;
   private ImportService imports;
-  private boolean closed;
+  private volatile boolean closed;
+
+  /**
+   * While there is no book, the service whose run makes it (D18.10); null once there is one. Made
+   * with the holder, not at the first import: a new service empties the folder uploads spool to.
+   */
+  private volatile ImportService newBookImports;
+
+  /**
+   * The user has not confirmed they saved the recovery key of the book an import made. Kept across
+   * a lock and a restart by {@link RecoveryMark}.
+   */
+  private volatile boolean recoveryUnconfirmed;
 
   // Guarded by attempts.
   private PendingSetup pending;
@@ -105,6 +126,26 @@ public final class BookHolder implements AutoCloseable {
       }
       Arrays.fill(newKey, (byte) 0);
       Arrays.fill(lastGroup, '\0');
+    }
+  }
+
+  /** Guarded by attempts: the import that is making the book; setup waits until it ends. */
+  private ImportedBook importing;
+
+  /** Guarded by attempts: the recovery key the window that ran the import may claim. */
+  private PendingClaim claim;
+
+  /**
+   * Guarded by attempts: while the recovery key is unconfirmed, its last group, once it has been
+   * claimed or shown: what {@link #confirmRecoveryKey} compares.
+   */
+  private char[] shownGroup;
+
+  /** The claim token (as sent, in ASCII) and the data key of the book an import made. */
+  private record PendingClaim(byte[] token, byte[] dataKey) {
+    void zero() {
+      Arrays.fill(token, (byte) 0);
+      Arrays.fill(dataKey, (byte) 0);
     }
   }
 
@@ -139,6 +180,10 @@ public final class BookHolder implements AutoCloseable {
     this.encrypted = encrypted;
     if (book != null) {
       attach(book, importsFor == null ? null : importsFor.apply(book));
+      hear(imports);
+    } else if (state == BookState.NO_BOOK && importsFor != null) {
+      newBookImports = importsFor.apply(null);
+      hear(newBookImports);
     }
   }
 
@@ -162,6 +207,7 @@ public final class BookHolder implements AutoCloseable {
             false,
             null);
     h.attach(book, imports);
+    h.hear(imports);
     return h;
   }
 
@@ -169,7 +215,8 @@ public final class BookHolder implements AutoCloseable {
   public BookStatus status() {
     rw.readLock().lock();
     try {
-      return new BookStatus(state, encrypted);
+      return new BookStatus(
+          state, encrypted, state == BookState.UNLOCKED && encrypted && recoveryUnconfirmed);
     } finally {
       rw.readLock().unlock();
     }
@@ -236,6 +283,29 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
+  /**
+   * Runs an import route's handler: as {@link #serve} with an open book, and also while there is no
+   * book, with no {@link #BOOK_ATTR} and the service that makes one.
+   *
+   * @throws ApiException 423 {@code BOOK_LOCKED} while the book is locked or being re-keyed
+   */
+  void serveImport(Context ctx, Handler handler) throws Exception {
+    ImportService making = newBookImports;
+    if (state != BookState.NO_BOOK || making == null) {
+      serve(ctx, handler);
+      return;
+    }
+    // Without the read lock: there is no book to hold open, and starting the import takes attempts,
+    // which a setup that is finishing holds while it waits for the readers to end.
+    ctx.attribute(IMPORTS_ATTR, making);
+    handler.handle(ctx);
+  }
+
+  /** The locale a new book is made with. */
+  Locale locale() {
+    return locale;
+  }
+
   // ---- unlock and lock -------------------------------------------------------------------------
 
   /**
@@ -278,6 +348,10 @@ public final class BookHolder implements AutoCloseable {
         throw internal();
       }
       throttle.succeeded(client);
+      if (password == null) {
+        // Typed in full, so it was saved.
+        RecoveryMark.clear(file, log);
+      }
       publish(opened, true);
       log.event(Code.BOOK_UNLOCKED).emit();
       return status();
@@ -357,6 +431,7 @@ public final class BookHolder implements AutoCloseable {
         }
         state = BookState.LOCKED;
         locked = true;
+        dropClaim();
         closeOpenBook();
       } finally {
         write.unlock();
@@ -445,6 +520,8 @@ public final class BookHolder implements AutoCloseable {
         throw internal();
       }
       dropPending();
+      // Confirmed above; a mark here could only be an earlier book's.
+      RecoveryMark.clear(file, log);
       try {
         publish(made, true);
       } catch (RuntimeException e) {
@@ -502,6 +579,288 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
+  // ---- a book made by an import (D18.10) -------------------------------------------------------
+
+  /**
+   * The book an import is to make, since there is none: its data key is made and wrapped with
+   * {@code password} now (Argon2id), so the password itself is not kept for the run. No file is
+   * made until the run has read the Money file. Until the run ends, setup and another import are
+   * refused. A setup already pending is dropped.
+   *
+   * @param password as {@code PasswordKey.utf8Nfc}, which the caller zeroes; null for a plain book
+   * @return for {@code ImportService.start}, which closes it
+   * @throws ApiException 409 {@code BOOK_EXISTS}, or {@code BOOK_BUSY} while another import makes
+   *     the book
+   */
+  ImportedBook beginImport(byte[] password) {
+    attempts.lock();
+    try {
+      requireNoBook();
+      dropPending();
+      ImportedBook next;
+      if (password == null) {
+        next = new ImportedBook(null, null, null);
+      } else {
+        byte[] dataKey = BookUnlock.newDataKey();
+        try {
+          next = new ImportedBook(dataKey, KeyFile.create(dataKey, password), newClaimToken());
+        } catch (RuntimeException e) {
+          Arrays.fill(dataKey, (byte) 0);
+          throw e;
+        }
+      }
+      importing = next;
+      return next;
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /** 32 random bytes in base64url, as ASCII bytes. */
+  private static byte[] newClaimToken() {
+    byte[] raw = new byte[32];
+    new SecureRandom().nextBytes(raw);
+    try {
+      return Base64.getUrlEncoder().withoutPadding().encode(raw);
+    } finally {
+      Arrays.fill(raw, (byte) 0);
+    }
+  }
+
+  /** See {@link #beginImport}. Its run calls it from the import's own thread. */
+  final class ImportedBook implements NewBookFile {
+    private final byte[] dataKey;
+    private final KeyFile keys;
+    private final byte[] token;
+
+    // Guarded by attempts.
+    private Book made;
+    private boolean kept;
+    private boolean served;
+
+    private ImportedBook(byte[] dataKey, KeyFile keys, byte[] token) {
+      this.dataKey = dataKey;
+      this.keys = keys;
+      this.token = token;
+    }
+
+    /** What the window that started the import claims the recovery key with; null if plain. */
+    String claimToken() {
+      return token == null ? null : new String(token, StandardCharsets.US_ASCII);
+    }
+
+    @Override
+    public Book create() {
+      attempts.lock();
+      try {
+        if (closed) {
+          throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
+        }
+        if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+          // Not made by this server: its key file, if it has one, must not be replaced.
+          throw conflict(ErrorCode.BOOK_EXISTS);
+        }
+        BookStarter.prepareFolder(file, log);
+        if (keys != null) {
+          // The wraps first, as in setup: a book never exists without the file that opens it.
+          try {
+            keys.write(file, log);
+          } catch (BookKeyException e) {
+            // Logged by KeyFile. The file may be in place, if only the folder's fsync failed.
+            deleteKeyFile();
+            throw e;
+          }
+          RecoveryMark.set(file, log);
+        }
+        try {
+          made = Book.create(file, dataKey, log);
+        } catch (RuntimeException | Error e) {
+          // Logged by Book, or by the run.
+          leaveOrDelete(
+              e instanceof BookException b && b.reason() == BookException.Reason.ALREADY_EXISTS);
+          throw e;
+        }
+        Users.ensure(made.dsl(), Users.LOCAL, Users.LOCAL, locale.toLanguageTag());
+        return made;
+      } finally {
+        attempts.unlock();
+      }
+    }
+
+    @Override
+    public void keep() {
+      attempts.lock();
+      try {
+        kept = true;
+        boolean isEncrypted = dataKey != null;
+        rw.writeLock().lock();
+        try {
+          if (closed) {
+            // The server stopped meanwhile: close() closes the book.
+            return;
+          }
+          attach(made, newBookImports);
+          state = BookState.UNLOCKED;
+          encrypted = isEncrypted;
+          recoveryUnconfirmed = isEncrypted;
+          if (isEncrypted) {
+            claim = new PendingClaim(token.clone(), dataKey.clone());
+          }
+          served = true;
+        } finally {
+          rw.writeLock().unlock();
+        }
+      } finally {
+        attempts.unlock();
+      }
+      notifyListeners(status());
+    }
+
+    @Override
+    public void close() {
+      attempts.lock();
+      try {
+        if (made != null && !served) {
+          closeQuietly(made);
+        }
+        if (made != null && !kept) {
+          Book.discard(file, log);
+          leaveOrDelete(false);
+        }
+        if (served) {
+          newBookImports = null;
+        }
+      } finally {
+        if (dataKey != null) {
+          Arrays.fill(dataKey, (byte) 0);
+          Arrays.fill(token, (byte) 0);
+        }
+        if (importing == this) {
+          importing = null;
+        }
+        attempts.unlock();
+      }
+    }
+
+    /**
+     * After a run that kept no book: with no file at its path, its key file goes too. A file that
+     * is there after all keeps the key file, which may be all that opens it, and is treated as
+     * setup treats one: this run's own book, empty, is offered for unlock, or opened by a plain
+     * setup.
+     *
+     * @param another the file is another process's, not one this run made
+     */
+    private void leaveOrDelete(boolean another) {
+      if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+        if (keys != null) {
+          deleteKeyFile();
+          RecoveryMark.clear(file, log);
+        }
+      } else if (!another) {
+        if (keys != null) {
+          becomeLocked();
+        } else {
+          madePlain = true;
+        }
+      }
+    }
+  }
+
+  /**
+   * The recovery key of the book an import made, in its grouped form, which the caller zeroes, for
+   * the window that holds the import's claim token. It may be claimed again until it is confirmed.
+   *
+   * @throws ApiException 409 {@code RECOVERY_CLAIM_INVALID}: another token, or nothing to claim
+   *     (the key was confirmed, or the book locked, since)
+   */
+  char[] claimRecoveryKey(char[] claimToken) {
+    attempts.lock();
+    try {
+      if (claim == null || !sameToken(claimToken, claim.token())) {
+        throw conflict(ErrorCode.RECOVERY_CLAIM_INVALID);
+      }
+      char[] formatted = RecoveryKey.format(claim.dataKey());
+      rememberShown(formatted);
+      return formatted;
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /** Compares in constant time. */
+  private static boolean sameToken(char[] sent, byte[] expected) {
+    ByteBuffer encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(sent));
+    byte[] bytes = new byte[encoded.remaining()];
+    encoded.get(bytes);
+    try {
+      return MessageDigest.isEqual(bytes, expected);
+    } finally {
+      Arrays.fill(bytes, (byte) 0);
+      Arrays.fill(encoded.array(), (byte) 0);
+    }
+  }
+
+  /**
+   * The user has saved the recovery key, which was claimed or shown: its last group typed back. The
+   * claim is then void and the notice goes. Already confirmed: nothing is checked.
+   *
+   * @throws ApiException 400 {@code RECOVERY_NOT_CONFIRMED}, 409 {@code NO_BOOK}, {@code
+   *     BOOK_NOT_ENCRYPTED} or {@code SETUP_NOT_STARTED} (the key was not shown since the book was
+   *     opened), 423 {@code BOOK_LOCKED}
+   */
+  BookStatus confirmRecoveryKey(char[] lastGroup) {
+    attempts.lock();
+    try {
+      requireOpen();
+      if (!encrypted) {
+        throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
+      }
+      if (!recoveryUnconfirmed) {
+        return status();
+      }
+      if (shownGroup == null) {
+        throw conflict(ErrorCode.SETUP_NOT_STARTED);
+      }
+      if (!sameGroup(lastGroup, shownGroup)) {
+        throw new ApiException(400, ErrorCode.RECOVERY_NOT_CONFIRMED, Map.of());
+      }
+      recoveryConfirmed();
+    } finally {
+      attempts.unlock();
+    }
+    notifyListeners(status());
+    return status();
+  }
+
+  // Under attempts.
+  private void rememberShown(char[] formatted) {
+    if (recoveryUnconfirmed) {
+      if (shownGroup != null) {
+        Arrays.fill(shownGroup, '\0');
+      }
+      shownGroup = Arrays.copyOfRange(formatted, formatted.length - 4, formatted.length);
+    }
+  }
+
+  /** Under attempts: the recovery key was confirmed, or replaced by one that was. */
+  private void recoveryConfirmed() {
+    recoveryUnconfirmed = false;
+    dropClaim();
+    RecoveryMark.clear(file, log);
+  }
+
+  /** Under attempts: the key a window could claim is dropped, and its claim token void. */
+  private void dropClaim() {
+    if (claim != null) {
+      claim.zero();
+      claim = null;
+    }
+    if (shownGroup != null) {
+      Arrays.fill(shownGroup, '\0');
+      shownGroup = null;
+    }
+  }
+
   // ---- show the recovery key -------------------------------------------------------------------
 
   /**
@@ -525,7 +884,9 @@ public final class BookHolder implements AutoCloseable {
       throttle(client, exempt);
       byte[] dataKey = unwrapChecked(password, client, exempt).dataKey();
       try {
-        return new char[][] {RecoveryKey.format(dataKey), RecoveryKey.hex(dataKey)};
+        char[] formatted = RecoveryKey.format(dataKey);
+        rememberShown(formatted);
+        return new char[][] {formatted, RecoveryKey.hex(dataKey)};
       } finally {
         Arrays.fill(dataKey, (byte) 0);
       }
@@ -957,6 +1318,8 @@ public final class BookHolder implements AutoCloseable {
       reopen(oldKey, wasEncrypted);
       throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
     }
+    // The new recovery key was confirmed before the re-key, or there is none any more.
+    recoveryConfirmed();
     reopen(newKey, newKey != null);
     log.event(done).emit();
     if (failed != null && failed.reason() == RekeyException.Reason.KEY_FILE_PENDING) {
@@ -1084,22 +1447,39 @@ public final class BookHolder implements AutoCloseable {
    */
   @Override
   public void close() {
+    if (closed) {
+      return;
+    }
+    ImportService making;
     attempts.lock();
     try {
       dropPending();
       dropRekeyPending();
+      making = newBookImports;
     } finally {
       attempts.unlock();
     }
-    rw.writeLock().lock();
     try {
-      if (closed) {
-        return;
+      if (making != null) {
+        // First, and with no lock held: a run that is making the book needs them to finish.
+        making.close();
       }
-      closed = true;
-      closeOpenBook();
     } finally {
-      rw.writeLock().unlock();
+      rw.writeLock().lock();
+      try {
+        if (!closed) {
+          closed = true;
+          closeOpenBook();
+        }
+      } finally {
+        rw.writeLock().unlock();
+        attempts.lock();
+        try {
+          dropClaim();
+        } finally {
+          attempts.unlock();
+        }
+      }
     }
   }
 
@@ -1134,10 +1514,18 @@ public final class BookHolder implements AutoCloseable {
         throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
       }
       attach(opened, service);
+      hear(service);
       state = BookState.UNLOCKED;
       encrypted = isEncrypted;
+      recoveryUnconfirmed = isEncrypted && RecoveryMark.present(file);
     } finally {
       rw.writeLock().unlock();
+    }
+    // The service that would have made the book, if there was none: no run of it is going.
+    ImportService unused = newBookImports;
+    newBookImports = null;
+    if (unused != null) {
+      unused.close();
     }
     notifyListeners(status());
   }
@@ -1145,6 +1533,10 @@ public final class BookHolder implements AutoCloseable {
   private void attach(Book opened, ImportService service) {
     book = opened;
     imports = service;
+  }
+
+  /** Passes a service's news on to {@link #onImportChange}'s listeners; once per service. */
+  private void hear(ImportService service) {
     if (service != null) {
       service.onChange(s -> importListeners.forEach(l -> l.accept(s)));
     }
@@ -1236,6 +1628,10 @@ public final class BookHolder implements AutoCloseable {
   private void requireNoBookState() {
     if (state != BookState.NO_BOOK || closed) {
       throw conflict(ErrorCode.BOOK_EXISTS);
+    }
+    if (importing != null) {
+      // An import is making the book, or will find it cannot (D18.10).
+      throw conflict(ErrorCode.BOOK_BUSY);
     }
   }
 

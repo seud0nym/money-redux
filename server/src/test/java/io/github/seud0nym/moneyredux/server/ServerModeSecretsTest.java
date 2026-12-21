@@ -74,6 +74,8 @@ class ServerModeSecretsTest {
           new Route("POST", "/api/book/rotate/key", PW_BODY),
           new Route("POST", "/api/book/rotate", "{\"lastGroup\":\"CANARY\"}"),
           new Route("POST", "/api/book/recovery-key", PW_BODY),
+          new Route("POST", "/api/book/recovery-key/claim", "{\"claimToken\":\"CANARY\"}"),
+          new Route("POST", "/api/book/recovery-key/confirm", "{\"lastGroup\":\"CANARY\"}"),
           new Route("POST", "/api/book/machine-key", PW_BODY),
           new Route("POST", "/api/book/machine-key/revoke", PW_BODY),
           new Route("POST", "/api/book/lock", null));

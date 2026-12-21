@@ -115,6 +115,12 @@ public enum Code implements LogCode {
    */
   BOOK_CLEANUP_FAILED(
       "book.cleanup_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
+  /**
+   * The mark that a book's recovery key is still to be confirmed could not be written or deleted
+   * (D18.10): the notice about it may be missing, or stay, after the next start.
+   */
+  BOOK_RECOVERY_MARK_FAILED(
+      "book.recovery_mark_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
   /** Argon2Timing started: the parameters, the machine as the JVM sees it, and the run count. */
   BOOK_ARGON2_TIMING_STARTED(
       "book.argon2_timing_started",
