@@ -285,6 +285,17 @@ class CardPaymentTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void aCardWhoseOnlyPaymentIsSkippedIsFlagged() throws Exception {
+    String bank = bank();
+    String card = owingCard();
+    String once = schedule(bank, -STORED, "once", 1, "2025-01-15", "2025-01-15");
+    line(once, 0, -STORED, null, card, null, null);
+    skipException(once, "2025-01-15");
+
+    assertUnpaidAndFlagged(card);
+  }
+
+  @Test
   void aCardWhoseBillHasNoAccountIsFlagged() throws Exception {
     String card = owingCard();
     String reminder = payBill(bank(), card, "2025-01-15");
@@ -461,6 +472,24 @@ class CardPaymentTest extends ScheduleApiTestBase {
     assertEquals(0, balanceOn(f, card, TODAY));
     assertEquals(960_000, balanceOn(f, bank, TODAY));
     assertEquals(0, end(f, card));
+  }
+
+  @Test
+  void anOverduePaymentCountsAnUnenteredRefundDueAfterIt() throws Exception {
+    String bank = bank();
+    String card = card(20);
+    txn(card, "2024-12-10", -50_000);
+    schedule(card, 10_000, "once", 1, "2025-01-08", "2025-01-08");
+    String pay = payBill(bank, card, "2025-01-05");
+
+    // Both count today: 50,000 less the 10,000 refund due on the 8th, however the bills are asked
+    // for.
+    assertEquals(List.of(-40_000L), amounts(pay, null));
+    assertEquals(List.of(-40_000L), amounts(pay, "2025-01-06"));
+    assertEquals(List.of(-40_000L), amounts(pay, "2025-01-31"));
+    JsonNode f = forecast("2025-01-31", bank, card);
+    assertEquals(0, balanceOn(f, card, TODAY));
+    assertEquals(960_000, balanceOn(f, bank, TODAY));
   }
 
   // ---- shapes of the paying schedule -----------------------------------------------------------

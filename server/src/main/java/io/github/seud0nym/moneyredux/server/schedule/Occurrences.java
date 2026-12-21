@@ -246,13 +246,16 @@ public final class Occurrences {
       List<Plan> plans, LocalDate until, BookedBalance booked, LocalDate today) {
     List<List<Work>> work = new ArrayList<>(plans.size());
     if (until != null) {
+      // An overdue card payment counts credits up to today, so they are read even past `until`.
+      boolean paysCard = plans.stream().anyMatch(p -> !p.cardPayments().isEmpty());
+      LocalDate readTo = paysCard && until.isBefore(today) ? today : until;
       for (int i = 0; i < plans.size(); i++) {
-        work.add(upTo(plans.get(i), i, until));
+        work.add(upTo(plans.get(i), i, readTo));
       }
     } else {
       // Each plan's first occurrence. A loan payment's first split counts movements into its loan
       // before it, and a card payment the card's, so plans that move money in such an account are
-      // read up to the latest of those first payments.
+      // read up to the latest of those first payments, and for a card at least to today.
       List<Work> firsts = new ArrayList<>(plans.size());
       LocalDate horizon = null;
       Set<Long> computed = new HashSet<>();
@@ -271,6 +274,9 @@ public final class Occurrences {
           if (horizon == null || f.due.isAfter(horizon)) {
             horizon = f.due;
           }
+        }
+        if (!p.cardPayments().isEmpty() && horizon.isBefore(today)) {
+          horizon = today;
         }
       }
       for (int i = 0; i < plans.size(); i++) {
@@ -300,7 +306,7 @@ public final class Occurrences {
     workOut(plans, work, booked, today);
     List<List<Occurrence>> out = new ArrayList<>(plans.size());
     for (List<Work> w : work) {
-      out.add(w.stream().map(Work::done).toList());
+      out.add(w.stream().filter(x -> !x.due.isAfter(until)).map(Work::done).toList());
     }
     return out;
   }
@@ -554,10 +560,15 @@ public final class Occurrences {
     if (loanAccounts.isEmpty() && cards.isEmpty()) {
       return;
     }
-    // On one day, card payments come last: they count what else is credited to the card that day.
+    // What is not a card payment to work out moves a card by an amount already known, so it is all
+    // added first: an overdue payment counts credits due after it, up to today.
+    for (Work w : all) {
+      if (!paysCards(plans.get(w.plan), w)) {
+        moveCards(plans.get(w.plan), w, cards);
+      }
+    }
     all.sort(
         Comparator.comparing((Work w) -> w.due)
-            .thenComparing(w -> paysCards(plans.get(w.plan), w))
             .thenComparingInt(w -> w.plan)
             .thenComparing(w -> w.on));
     Movements movements = new Movements();
@@ -574,29 +585,18 @@ public final class Occurrences {
       }
       if (paysCards(p, w)) {
         payCards(p, w, cards, today);
+        moveCards(p, w, cards);
       }
-      CardAccount own = p.accountId() == null ? null : cards.get(p.accountId());
-      if (own != null) {
-        own.add(w.due, BigInteger.valueOf(w.amount));
+      if (!w.matches()) {
+        // Entry refuses an occurrence whose lines do not add up, so it moves no money.
+        continue;
       }
-      // Entry refuses an occurrence whose lines do not add up, so it moves no money into a loan.
-      // The
-      // forecast still shows it on a card's line, so a statement counts it.
-      boolean matches = w.matches();
       for (int k = 0; k < w.amounts.length; k++) {
         Line line = p.lines().get(k);
         Long to = line.transferAccountId();
-        if (!line.movesMoney() || to == null) {
-          continue;
-        }
-        // The other account receives the other side of the line.
-        BigInteger received = BigInteger.valueOf(w.amounts[k]).negate();
-        if (matches && loanAccounts.contains(to)) {
-          movements.add(to, w.due, received);
-        }
-        CardAccount card = cards.get(to);
-        if (card != null) {
-          card.add(w.due, received);
+        if (line.movesMoney() && to != null && loanAccounts.contains(to)) {
+          // The loan side receives the other side of the line.
+          movements.add(to, w.due, BigInteger.valueOf(w.amounts[k]).negate());
         }
       }
     }
@@ -700,6 +700,28 @@ public final class Occurrences {
           out.put(account, card);
         });
     return out;
+  }
+
+  /**
+   * Adds the occurrence's movements to the cards it moves, as its own account or by a transfer.
+   * Lines that do not add up count too, as the forecast shows them on the card's line.
+   */
+  private static void moveCards(Plan p, Work w, Map<Long, CardAccount> cards) {
+    CardAccount own = p.accountId() == null ? null : cards.get(p.accountId());
+    if (own != null) {
+      own.add(w.due, BigInteger.valueOf(w.amount));
+    }
+    for (int k = 0; k < w.amounts.length; k++) {
+      Line line = p.lines().get(k);
+      CardAccount card =
+          line.movesMoney() && line.transferAccountId() != null
+              ? cards.get(line.transferAccountId())
+              : null;
+      if (card != null) {
+        // The card receives the other side of the line.
+        card.add(w.due, BigInteger.valueOf(w.amounts[k]).negate());
+      }
+    }
   }
 
   /** Sets the occurrence's card lines, and with them its amount, to what each card is owed. */

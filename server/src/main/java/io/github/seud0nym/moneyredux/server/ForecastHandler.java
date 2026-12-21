@@ -216,7 +216,9 @@ final class ForecastHandler {
   private static Set<Long> unpaidCards(DSLContext dsl, List<ScheduleStore.Loaded> schedules) {
     Set<Long> out = new HashSet<>(ScheduleStore.statementBalanceCards(dsl).keySet());
     for (ScheduleStore.Loaded s : schedules) {
-      if (Occurrences.comingDates(s.plan()).hasNext()) {
+      // A schedule whose remaining occurrences are all skipped pays nothing.
+      if (!s.plan().cardPayments().isEmpty()
+          && Occurrences.advance(s.plan()).occurrenceOn() != null) {
         s.plan().cardPayments().forEach(c -> out.remove(c.accountId()));
       }
     }
