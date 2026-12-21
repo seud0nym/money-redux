@@ -36,7 +36,8 @@ export function AccountsForecast() {
   const locale = useFormatLocale()
   const units = useMinorUnits()
   const accounts = useAccounts()
-  const [stored, setStored] = useState<string[] | null>(readForecastChoice)
+  const [initial] = useState(readForecastChoice)
+  const [stored, setStored] = useState<string[] | null>(initial.choice)
   const [days, setDays] = useState(90)
   const [showByAccount, setShowByAccount] = useState(false)
 
@@ -62,7 +63,7 @@ export function AccountsForecast() {
   const value = chosen ?? (f?.accounts ?? []).map((a) => a.accountUid ?? '')
   const lookup = units.data
   const digits = useCallback((currency: string) => (lookup ? lookup(currency) : 0), [lookup])
-  const [notKept, setNotKept] = useState(false)
+  const [notKept, setNotKept] = useState(initial.failed)
 
   const pick = (uids: string[]) => {
     setStored(uids)

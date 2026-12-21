@@ -187,7 +187,7 @@ describe('account picker', () => {
         }),
       ).toBe(true),
     )
-    expect(readForecastChoice()).toEqual(['a-1', 'a-4'])
+    expect(readForecastChoice().choice).toEqual(['a-1', 'a-4'])
   })
 
   it('uses the remembered choice, dropping accounts that have closed', async () => {
@@ -198,10 +198,11 @@ describe('account picker', () => {
   })
 
   it('ignores a remembered value that is not a list of account uids', () => {
+    expect(readForecastChoice()).toEqual({ choice: null, failed: false })
     localStorage.setItem('money-redux.forecast.accounts', '{"a":1}')
-    expect(readForecastChoice()).toBeNull()
+    expect(readForecastChoice()).toEqual({ choice: null, failed: true })
     localStorage.setItem('money-redux.forecast.accounts', 'not json')
-    expect(readForecastChoice()).toBeNull()
+    expect(readForecastChoice()).toEqual({ choice: null, failed: true })
   })
 })
 
@@ -248,7 +249,7 @@ describe('remembering the choice', () => {
         throw new Error('blocked')
       },
     }
-    expect(readForecastChoice(blocked)).toBeNull()
+    expect(readForecastChoice(blocked)).toEqual({ choice: null, failed: true })
     expect(saveForecastChoice(['a-1'], blocked)).toBe(false)
     expect(saveForecastChoice(['a-1'], localStorage)).toBe(true)
   })
@@ -257,9 +258,16 @@ describe('remembering the choice', () => {
     const spy = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
       throw new Error('blocked')
     })
-    expect(readForecastChoice()).toBeNull()
+    expect(readForecastChoice()).toEqual({ choice: null, failed: true })
     expect(saveForecastChoice(['a-1'])).toBe(false)
     spy.mockRestore()
+  })
+
+  it('tells the user when a remembered choice could not be read', async () => {
+    localStorage.setItem('money-redux.forecast.accounts', 'not json')
+    renderForecast()
+    expect(await screen.findByText(/would not keep or return your choice/)).toBeInTheDocument()
+    expect(forecastCalls()[0][1].params.query.account).toEqual([])
   })
 
   it('tells the user when the choice could not be kept', async () => {
@@ -275,7 +283,7 @@ describe('remembering the choice', () => {
         .find((el) => el.tagName === 'INPUT')!,
     )
     await userEvent.click(await screen.findByRole('option', { name: 'Canary Saver' }))
-    expect(await screen.findByText(/would not keep your choice/)).toBeInTheDocument()
+    expect(await screen.findByText(/would not keep or return your choice/)).toBeInTheDocument()
     spy.mockRestore()
   })
 })
