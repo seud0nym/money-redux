@@ -32,6 +32,7 @@
       "newTitle": "New account",
       "editTitle": "Edit account",
       "loading": "Loading the account",
+      "refreshFailed": "The latest changes could not be read. What you have typed is kept.",
       "loadFailed": "The account could not be loaded.",
       "saving": "Saving the account",
       "save": "Save",

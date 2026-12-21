@@ -74,24 +74,33 @@ function AccountSession({ uid }: { uid?: string }) {
   const draft = snapshot
     ? draftFromAccount(snapshot, units.data(snapshot.currency ?? ''), locale)
     : newDraft(today(), base)
+  // A failed background read keeps the form and says so, without blocking it.
+  const refreshFailed = [units, codes, list, account].some((q) => q.isError)
   return (
-    <AccountForm
-      key={`${snapshot?.version}:${reloads}`}
-      account={snapshot}
-      initial={draft}
-      currencies={codes.data}
-      groups={list.data.groups ?? []}
-      accounts={list.data.accounts ?? []}
-      digits={(currency) => units.data(currency)}
-      locale={locale}
-      onReload={() =>
-        void account.refetch().then((r) => {
-          if (!r.data) return
-          setSnapshot(r.data)
-          setReloads((n) => n + 1)
-        })
-      }
-    />
+    <>
+      {refreshFailed && (
+        <Alert color="yellow" mb="sm">
+          {t('accounts.form.refreshFailed')}
+        </Alert>
+      )}
+      <AccountForm
+        key={`${snapshot?.version}:${reloads}`}
+        account={snapshot}
+        initial={draft}
+        currencies={codes.data}
+        groups={list.data.groups ?? []}
+        accounts={list.data.accounts ?? []}
+        digits={(currency) => units.data(currency)}
+        locale={locale}
+        onReload={() =>
+          void account.refetch().then((r) => {
+            if (!r.data) return
+            setSnapshot(r.data)
+            setReloads((n) => n + 1)
+          })
+        }
+      />
+    </>
   )
 }
 

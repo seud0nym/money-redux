@@ -218,6 +218,34 @@ describe('background refresh', () => {
   })
 })
 
+describe('failed background read', () => {
+  it('keeps the form and typed text, and says the refresh failed', async () => {
+    const client = createQueryClient()
+    seedCurrencies(client)
+    client.setDefaultOptions({ queries: { retry: false } })
+    render(
+      <MantineProvider>
+        <I18nextProvider i18n={createI18n('en-US')}>
+          <QueryClientProvider client={client}>
+            <MemoryRouter initialEntries={['/accounts/a-1/edit']}>
+              <Routes>
+                <Route path="/accounts/:uid/edit" element={<AccountScreen />} />
+              </Routes>
+            </MemoryRouter>
+          </QueryClientProvider>
+        </I18nextProvider>
+      </MantineProvider>,
+    )
+    await userEvent.type(await screen.findByLabelText('Name'), ' edited')
+    get.mockResolvedValue({ data: undefined, error: {} })
+    await client.refetchQueries({ queryKey: ['accounts'] })
+    expect(
+      await screen.findByText('The latest changes could not be read. What you have typed is kept.'),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('Canary Cheque edited')
+  })
+})
+
 describe('close and reopen', () => {
   it('closes an account by setting its closing date, keeping fields it does not edit', async () => {
     put.mockResolvedValue({ data: detail, error: undefined })
