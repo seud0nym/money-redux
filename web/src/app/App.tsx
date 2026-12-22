@@ -2,6 +2,7 @@ import { Loader, MantineProvider, createTheme } from '@mantine/core'
 import '@mantine/core/styles.css'
 import { Suspense, lazy } from 'react'
 import { Route, Routes } from 'react-router-dom'
+import { AboutPage } from '../about/AboutPage'
 import { PageErrorBoundary } from './PageErrorBoundary'
 import { Shell } from './Shell'
 import { AccountScreen } from '../accounts/AccountForm'
@@ -12,7 +13,7 @@ import { ImportPage } from '../importer/ImportPage'
 import { RegisterPage } from '../register/RegisterPage'
 import { AwaitFormatSettings, FormatSettingsProvider } from '../settings/FormatSettings'
 import { SettingsPage } from '../settings/SettingsPage'
-import { AboutPage, NotFoundPage } from './pages'
+import { NotFoundPage } from './pages'
 
 // The forecast chart brings in ECharts, so the bills page loads when it is first opened.
 const BillsPage = lazy(() => import('../bills/BillsPage').then((m) => ({ default: m.BillsPage })))
@@ -89,7 +90,14 @@ export function App() {
               />
               <Route path="import" element={<ImportPage />} />
               <Route path="settings" element={<SettingsPage />} />
-              <Route path="about" element={<AboutPage />} />
+              <Route
+                path="about"
+                element={
+                  <PageErrorBoundary>
+                    <AboutPage />
+                  </PageErrorBoundary>
+                }
+              />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Routes>

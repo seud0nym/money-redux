@@ -67,7 +67,28 @@
   },
   "about": {
     "title": "About",
-    "body": "An open-source personal finance app that keeps your Money history."
+    "body": "An open-source personal finance app that keeps your Money history.",
+    "loading": "Loading the build details",
+    "version": "Version",
+    "commit": "Commit",
+    "commitDate": "Commit date",
+    "buildDate": "Build date",
+    "mode": "Mode",
+    "modes": {
+      "standalone": "Standalone",
+      "server": "Server"
+    },
+    "schema": "Database schema",
+    "sqlite": "SQLite",
+    "java": "Java",
+    "unknown": "Unknown",
+    "dirty": "Built from uncommitted changes",
+    "stale": "This window is out of date: the app has been updated since it was opened. Reload the page.",
+    "copy": "Copy details",
+    "copied": "Copied",
+    "copyFailed": "The details could not be copied. Select and copy the text below.",
+    "source": "Source code",
+    "licence": "MIT License"
   },
   "notFound": {
     "title": "Page not found",
