@@ -60,6 +60,8 @@ export interface AccountDraft {
   institutionUid: string | null
   loyaltyProgramUid: string | null
   sortOrder: number | null
+  // An imported cash account's link to its investment account, which this screen does not show.
+  keptRelatedAccountUid: string | null
 }
 
 /** Group choice on create: the server puts the account in its kind's default group. */
@@ -87,6 +89,7 @@ export function newDraft(today: string, currencyCode: string): AccountDraft {
     institutionUid: null,
     loyaltyProgramUid: null,
     sortOrder: null,
+    keptRelatedAccountUid: null,
   }
 }
 
@@ -114,6 +117,7 @@ export function draftFromAccount(a: AccountDetail, digits: number, locale?: stri
     institutionUid: a.institutionUid ?? null,
     loyaltyProgramUid: a.loyaltyProgramUid ?? null,
     sortOrder: a.sortOrder ?? null,
+    keptRelatedAccountUid: a.relatedAccountUid ?? null,
   }
 }
 
@@ -189,7 +193,7 @@ export function toInput(d: AccountDraft, digits: number, locale?: string): Accou
     institutionUid: d.institutionUid,
     openedOn: d.openedOn,
     closedOn: d.closedOn || null,
-    relatedAccountUid: s.related ? d.relatedAccountUid || null : null,
+    relatedAccountUid: s.related ? d.relatedAccountUid || null : d.keptRelatedAccountUid,
     favourite: d.favourite,
     includeInForecast: d.includeInForecast,
     sortOrder: d.sortOrder,
