@@ -15,9 +15,9 @@ export interface Holding {
 export interface AllocationRows {
   /** Slices of their own, largest first. */
   shown: Holding[]
-  /** The holdings grouped as "Other", largest first, and what they add up to. */
+  /** The holdings grouped as "Other", largest first, and what they add up to, exactly. */
   other: Holding[]
-  otherCents: number
+  otherCents: bigint
   otherShareE6: number | null
 }
 
@@ -41,12 +41,13 @@ export function allocationRows(data: Portfolio): AllocationRows {
     }))
   const all = [...securities, ...cash].filter((h) => h.cents > 0).sort((a, b) => b.cents - a.cents)
   const other = all.slice(OWN_SLICES)
+  const otherCents = other.reduce((sum, h) => sum + BigInt(h.cents), 0n)
+  // Rounded once, half up, from the sum: adding the rounded shares would add their errors.
+  const total = BigInt(data.totalCents ?? 0)
   return {
     shown: all.slice(0, OWN_SLICES),
     other,
-    otherCents: other.reduce((sum, h) => sum + h.cents, 0),
-    otherShareE6: other.some((h) => h.shareE6 === null)
-      ? null
-      : other.reduce((sum, h) => sum + (h.shareE6 ?? 0), 0),
+    otherCents,
+    otherShareE6: total > 0n ? Number((otherCents * 2_000_000n + total) / (2n * total)) : null,
   }
 }

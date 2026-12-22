@@ -233,6 +233,29 @@ describe('investment allocation panel', () => {
     await waitFor(() => notShown(/Canary S07/))
   })
 
+  it("works out Other's share from its sum, not from the rounded shares", async () => {
+    const body = ranked(8)
+    body.totalCents = 2500000
+    body.securities![6] = sec('Canary S07', 624, { shareE6: 250 })
+    body.securities![7] = sec('Canary S08', 624, { shareE6: 250 })
+    body.securities!.slice(0, 6).forEach((s) => (s.marketValueCents = 1000))
+    serve(body)
+    renderPanel()
+    const other = rows(await legend())[6]
+    expect(other).toHaveTextContent('$12.48')
+    expect(other).toHaveTextContent('0%')
+    expect(other).not.toHaveTextContent('0.1%')
+  })
+
+  it('adds up Other to the cent beyond what a float holds', async () => {
+    const body = ranked(8)
+    body.securities!.forEach((s) => (s.marketValueCents = 4503599627370497))
+    body.securities![7].marketValueCents = 4503599627370496
+    serve(body)
+    renderPanel()
+    expect(rows(await legend())[6]).toHaveTextContent('$90,071,992,547,409.93')
+  })
+
   it('leaves a zero cash balance and left-out holdings out of the slices', async () => {
     serve(
       portfolio({

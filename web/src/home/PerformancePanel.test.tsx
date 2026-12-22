@@ -175,6 +175,23 @@ describe('investment performance panel', () => {
     expect(await screen.findByText(text)).toBeInTheDocument()
   })
 
+  it('does not count a short in another currency as of unknown cost', async () => {
+    serve(
+      portfolio([
+        unknown('Canary One'),
+        unknown('Canary Short', {
+          currency: 'EUR',
+          quantityE8: -100000000,
+          leftOut: 'OTHER_CURRENCY',
+        }),
+      ]),
+    )
+    renderPanels()
+    expect(
+      await screen.findByText('1 held security could not be ranked because its cost is not known.'),
+    ).toBeInTheDocument()
+  })
+
   it('has no unknown-cost line when every held cost is known, and links to Investments', async () => {
     renderPanels()
     await screen.findByText('Canary Winner')

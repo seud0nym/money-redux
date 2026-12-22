@@ -42,8 +42,11 @@ function Performance({ data, units }: { data: Portfolio; units: MinorUnits }) {
   const ranked = securities
     .filter((s) => s.gainE6 != null)
     .sort((a, b) => (b.gainE6 ?? 0) - (a.gainE6 ?? 0))
-  // A short position has no cost to know.
-  const unknown = securities.filter((s) => s.costBasisCents == null && s.leftOut !== 'NEGATIVE')
+  // A short position has no cost to know. One in another currency is not marked NEGATIVE, so the
+  // quantity is checked too.
+  const unknown = securities.filter(
+    (s) => s.costBasisCents == null && s.leftOut !== 'NEGATIVE' && (s.quantityE8 ?? 0) >= 0,
+  )
 
   return (
     <>

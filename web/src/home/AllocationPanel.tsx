@@ -68,7 +68,7 @@ function Allocation({ data, units }: { data: Portfolio; units: MinorUnits }) {
   const leftOutId = useId()
 
   const base = data.currency ?? ''
-  const money = (cents: number) => formatMoney(cents, base, units(base), locale)
+  const money = (cents: number | bigint) => formatMoney(cents, base, units(base), locale)
   const number = (n: number) => new Intl.NumberFormat(locale).format(n)
   const { shown, other, otherCents, otherShareE6 } = allocationRows(data)
   const name = (h: Holding) => h.name ?? t('home.allocation.cash')
@@ -78,7 +78,9 @@ function Allocation({ data, units }: { data: Portfolio; units: MinorUnits }) {
   })
   const slices = [
     ...shown.map((h, i) => ({ name: name(h), cents: h.cents, color: colors[i] })),
-    ...(other.length > 0 ? [{ name: otherName, cents: otherCents, color: OTHER_COLOR }] : []),
+    ...(other.length > 0
+      ? [{ name: otherName, cents: Number(otherCents), color: OTHER_COLOR }]
+      : []),
   ]
   // Decorative glyphs, not user-facing text.
   const arrow = open ? '\u25BE' : '\u25B8'
