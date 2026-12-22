@@ -31,7 +31,8 @@ export interface ScheduleDraft {
   accountUid: string
   /**
    * The account's currency when it was chosen: the one the amounts are typed in. A save names it,
-   * and the server refuses it if the account's currency has changed since. Empty with no account.
+   * and the server refuses it if the account's currency has changed since. Empty until an account
+   * is chosen, and kept while none is, so that choosing one again cannot relabel the amounts.
    */
   currency: string
   payeeUid?: string

@@ -132,6 +132,7 @@ export function TargetPicker({
         a.uid !== ctx.accountUid &&
         !a.closed &&
         a.kind !== 'investment' &&
+        (ctx.canTransfer?.(a.uid, ctx.currency) ?? true) &&
         (!needle ||
           (a.name ?? '').toLocaleLowerCase(ctx.locale).includes(needle) ||
           ctx.transferLabel(a.uid).toLocaleLowerCase(ctx.locale).includes(needle)),

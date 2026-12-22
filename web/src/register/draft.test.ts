@@ -139,6 +139,24 @@ describe('the currency of an entry', () => {
     expect(followCurrency(same, ctx)).toBe(same)
   })
 
+  it('drops a transfer that is not possible in the new currency', () => {
+    const line = {
+      ...emptyLine(),
+      target: { kind: 'transfer', accountUid: 'a-2', label: 'x' } as const,
+      targetText: 'x',
+    }
+    const d = { ...filled(), amount: '', lines: [line] }
+    const only = (currency: string) => ({
+      ...now,
+      canTransfer: (_: string, c: string) => c === currency,
+    })
+    expect(followCurrency(d, only('NZD')).lines[0].target).toEqual(line.target)
+    expect(followCurrency(d, only('USD')).lines[0]).toMatchObject({
+      target: { kind: 'none' },
+      targetText: '',
+    })
+  })
+
   it('drops the amount on the other side when the account picked is in another currency', () => {
     const target = { kind: 'transfer', accountUid: 'a-2', label: 'x' } as const
     const typed = { ...emptyLine(), otherAmount: '4.00', otherCurrency: 'AUD' }

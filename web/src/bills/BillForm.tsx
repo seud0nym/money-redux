@@ -23,7 +23,7 @@ import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import type { MinorUnits } from '../lib/currency'
 import { dateFormatter, today } from '../lib/date'
-import { emptyLine, followCurrency, kindOfAmount, NO_TARGET } from '../register/draft'
+import { dropTransfer, emptyLine, followCurrency, kindOfAmount, NO_TARGET } from '../register/draft'
 import type { EntryContext, KindBySign, LineDraft, Target } from '../register/draft'
 import { PayeePicker, TargetPicker } from '../register/pickers'
 import type { AccountSummary } from '../register/pickers'
@@ -131,6 +131,8 @@ function BillForm({
       minorUnits: units,
       // Schedules post no other-currency amount, so no line asks for one.
       currencyOf: () => undefined,
+      canTransfer: (other, currency) =>
+        other !== accountUid && accounts.find((a) => a.uid === other)?.currency === currency,
       transferLabel: (other) =>
         t('register.entry.transferOption', {
           account: accounts.find((a) => a.uid === other)?.name ?? '',
@@ -157,14 +159,13 @@ function BillForm({
   const current = draft.accountUid ? followCurrency(draft, live) : draft
   if (current !== draft) setDraft(current)
   const ctx = draft.currency ? { ...live, currency: draft.currency } : live
-  // A transfer posts no other-currency amount, so only accounts in this currency are offered.
-  const sameCurrency = accounts.filter((a) => a.currency === ctx.currency)
   const usable = (a: AccountSummary) => a.kind !== 'investment' && !a.closed
   const fromAccounts = accounts.filter((a) => usable(a) || a.uid === draft.accountUid)
   const line = draft.lines[0]
   const transferTo = line.target.kind === 'transfer' ? line.target.accountUid : ''
-  const toAccounts = sameCurrency.filter(
-    (a) => (usable(a) && a.uid !== draft.accountUid) || a.uid === transferTo,
+  // A transfer posts no other-currency amount, so only accounts in this currency are offered.
+  const toAccounts = accounts.filter(
+    (a) => ctx.canTransfer?.(a.uid ?? '', ctx.currency) && (usable(a) || a.uid === transferTo),
   )
   const split = draft.type !== 'transfer' && draft.lines.length > 1
   const frequency = draft.frequency
@@ -190,19 +191,23 @@ function BillForm({
   }
 
   function setAccount(accountUid: string) {
-    const currency = contextFor(accountUid).currency
-    // A transfer target in another currency, or the account itself, no longer fits.
-    const fits = (l: LineDraft) =>
-      l.target.kind !== 'transfer' ||
-      (l.target.accountUid !== accountUid &&
-        accounts.find((a) => a.uid === (l.target as { accountUid: string }).accountUid)
-          ?.currency === currency)
-    setDraft((d) => ({
-      ...d,
-      accountUid,
-      currency: accountUid ? currency : '',
-      lines: d.lines.map((l) => (fits(l) ? l : { ...l, target: NO_TARGET, targetText: '' })),
-    }))
+    const next = contextFor(accountUid)
+    setDraft((d) => {
+      // With no account chosen, the amounts keep the currency they were typed in.
+      if (!accountUid) return { ...d, accountUid }
+      // Amounts typed in another currency are not amounts in this account's.
+      const restart = d.currency !== '' && d.currency !== next.currency
+      return {
+        ...d,
+        accountUid,
+        currency: next.currency,
+        amount: restart ? '' : d.amount,
+        lines: d.lines.map((line) => {
+          const l = dropTransfer(line, next)
+          return restart ? { ...l, amount: '' } : l
+        }),
+      }
+    })
   }
 
   // ---- preview ----------------------------------------------------------------------------------
@@ -382,7 +387,7 @@ function BillForm({
                     text={line.targetText}
                     target={line.target}
                     ctx={ctx}
-                    accounts={sameCurrency}
+                    accounts={accounts}
                     newKind={kindOfAmount(draft.amount, ctx, kinds)}
                     onText={(text) =>
                       setLine((l) => ({
@@ -584,8 +589,8 @@ function BillForm({
         amount={draft.amount}
         lines={draft.lines}
         currency={ctx.currency}
-        ctx={live}
-        accounts={sameCurrency}
+        ctx={draft.accountUid ? live : ctx}
+        accounts={accounts}
         kinds={kinds}
         onClose={() => setSplitOpen(false)}
         onDone={({ amount, currency, lines }) => {

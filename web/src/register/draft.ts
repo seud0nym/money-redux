@@ -67,6 +67,8 @@ export interface EntryContext {
   minorUnits: MinorUnits
   /** The currency of another account, for a transfer line. */
   currencyOf: (accountUid: string) => string | undefined
+  /** Whether a line can transfer to an account from one in `currency`; to any account by default. */
+  canTransfer?: (accountUid: string, currency: string) => boolean
   /** A transfer target's label. */
   transferLabel: (accountUid: string) => string
   /** Joins a category's path into its label. */
@@ -134,14 +136,14 @@ export type Amounts = Pick<Draft, 'amount' | 'currency' | 'lines'>
 /**
  * The amounts with the accounts' currencies as they are now, wherever none is typed in the currency
  * held. An amount already typed keeps the currency it was typed in. Clearing the total is how the
- * user starts over in a new currency, so its lines' amounts, typed in the old one, go with it. The
- * same object when nothing changes.
+ * user starts over in a new currency, so its lines' amounts, typed in the old one, go with it, and
+ * so do the transfers no longer possible. The same object when nothing changes.
  */
 export function followCurrency<T extends Amounts>(d: T, ctx: EntryContext): T {
   const restart = d.currency !== ctx.currency && !d.amount.trim()
   let changed = restart
   const lines = d.lines.map((line): LineDraft => {
-    const l = restart && line.amount.trim() ? { ...line, amount: '' } : line
+    const l = restart ? { ...dropTransfer(line, ctx), amount: '' } : line
     if (l.target.kind !== 'transfer' || l.otherAmount.trim()) return l
     const now = ctx.currencyOf(l.target.accountUid)
     if (now === l.otherCurrency) return l
@@ -149,6 +151,14 @@ export function followCurrency<T extends Amounts>(d: T, ctx: EntryContext): T {
     return { ...l, otherCurrency: now }
   })
   return changed ? { ...d, currency: restart ? ctx.currency : d.currency, lines } : d
+}
+
+/** The line without its target, if that is a transfer the context does not allow. */
+export function dropTransfer(l: LineDraft, ctx: EntryContext): LineDraft {
+  return l.target.kind !== 'transfer' ||
+    (ctx.canTransfer?.(l.target.accountUid, ctx.currency) ?? true)
+    ? l
+    : { ...l, target: NO_TARGET, targetText: '' }
 }
 
 /**

@@ -231,6 +231,73 @@ describe('bill editor', () => {
     expect(post.mock.calls.map(([, o]) => o.body.currencyCode)).toEqual(['USD', 'USD', 'EUR'])
   })
 
+  it('offers a split the transfers of the currency it starts over in', async () => {
+    const answer = get.getMockImplementation()!
+    let currency = 'USD'
+    get.mockImplementation((path: string) => {
+      const [cheque, saver] = accounts.accounts
+      const euro = { ...saver, uid: 'a-9', name: 'Canary Euro', currency: 'EUR' }
+      return path === '/api/accounts'
+        ? Promise.resolve({
+            data: { groups: [], accounts: [{ ...cheque, currency }, saver, euro] },
+            error: undefined,
+          })
+        : answer(path)
+    })
+    post.mockResolvedValue({
+      data: undefined,
+      error: { code: 'ACCOUNT_CURRENCY_CHANGED', params: { field: 'currencyCode' } },
+    })
+    screenAt('/bills/new')
+    await userEvent.selectOptions(await screen.findByLabelText('Pay from'), 'a-1')
+    await userEvent.type(screen.getByLabelText('Amount'), '50')
+    currency = 'EUR'
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('currency has changed')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Split' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const target = () => dialog.getByLabelText('Line 1: Category', { selector: 'input' })
+    await userEvent.type(target(), 'canary')
+    expect(
+      await screen.findByRole('option', { name: 'Transfer: Canary Saver' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Transfer: Canary Euro' })).not.toBeInTheDocument()
+
+    await userEvent.clear(dialog.getByLabelText('Total'))
+    await userEvent.click(target())
+    expect(await screen.findByRole('option', { name: 'Transfer: Canary Euro' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Transfer: Canary Saver' })).not.toBeInTheDocument()
+  })
+
+  it('drops the amounts when the account chosen is in another currency', async () => {
+    const answer = get.getMockImplementation()!
+    get.mockImplementation((path: string) =>
+      path === '/api/accounts'
+        ? Promise.resolve({
+            data: {
+              groups: [],
+              accounts: [
+                ...accounts.accounts,
+                { ...accounts.accounts[0], uid: 'a-9', name: 'Canary Euro', currency: 'EUR' },
+              ],
+            },
+            error: undefined,
+          })
+        : answer(path),
+    )
+    screenAt('/bills/new')
+    const from = await screen.findByLabelText('Pay from')
+    await userEvent.selectOptions(from, 'a-1')
+    await userEvent.type(screen.getByLabelText('Amount'), '50')
+    // Another account in the same currency keeps the amount, and so does choosing none.
+    await userEvent.selectOptions(from, 'a-2')
+    await userEvent.selectOptions(from, '')
+    expect(screen.getByLabelText('Amount')).toHaveValue('50')
+    await userEvent.selectOptions(from, 'a-9')
+    expect(screen.getByLabelText('Amount')).toHaveValue('')
+  })
+
   it('sends the currency read with a stored bill, not that of an older account list', async () => {
     detail.currency = 'EUR'
     screenAt('/bills/s-1/edit')
