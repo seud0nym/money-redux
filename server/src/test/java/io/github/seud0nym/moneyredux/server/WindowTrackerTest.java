@@ -27,6 +27,7 @@ class WindowTrackerTest {
 
   private WindowTracker standalone(Duration grace, Duration firstConnect) {
     tracker = WindowTracker.withIdleShutdown(grace, firstConnect, idle::incrementAndGet);
+    tracker.awaitFirstWindow();
     return tracker;
   }
 

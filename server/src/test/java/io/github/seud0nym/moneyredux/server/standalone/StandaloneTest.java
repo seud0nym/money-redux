@@ -721,6 +721,34 @@ class StandaloneTest {
   }
 
   @Test
+  void aServerSlowToStartDoesNotUseUpTheFirstConnectAllowance() throws Exception {
+    // The allowance is for the window to arrive, so it cannot run out before there is a window:
+    // a start slower than it (a busy CI runner) must neither stop the server nor fail the launch.
+    Probe p = new Probe();
+    Standalone.Launch l =
+        Standalone.launch(
+            config(),
+            log(),
+            p.opener,
+            new Standalone.Timing(Duration.ofSeconds(5), Duration.ofMillis(300)),
+            p.exits::add,
+            cfg -> sleep(Duration.ofMillis(900)));
+    started.add(assertInstanceOf(Standalone.Started.class, l));
+    assertEquals(1, p.urls.size(), "the window was opened");
+    await("exit", () -> !p.exits.isEmpty());
+    assertEquals(List.of(0), p.exits);
+  }
+
+  private static void sleep(Duration time) {
+    try {
+      Thread.sleep(time.toMillis());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError("interrupted", e);
+    }
+  }
+
+  @Test
   void theFirstWindowKeepsItsFirstConnectAllowanceAfterTheInitialLaunchCode() throws Exception {
     // The initial launch code must not cut the first window's allowance down to the grace.
     Probe p = new Probe();
