@@ -54,7 +54,7 @@ final class InvestmentsHandler {
 
   private static final Set<String> PRICE_FIELDS = Set.of("asOf", "priceE10", "currencyCode");
   private static final Set<String> VALUATION_FIELDS =
-      Set.of("uid", "postedOn", "valueCents", "memo");
+      Set.of("uid", "postedOn", "valueCents", "currencyCode", "memo");
 
   private InvestmentsHandler() {}
 
@@ -497,6 +497,7 @@ final class InvestmentsHandler {
     RequestBody body = RequestBody.read(ctx, VALUATION_FIELDS);
     String postedOn = body.requiredDate("postedOn");
     long valueCents = body.requiredLong("valueCents");
+    String currencyCode = body.requiredString("currencyCode");
     String memo = body.optionalString("memo");
     String clientUid = body.optionalString("uid");
     if (clientUid != null && !Uid.isValid(clientUid)) {
@@ -517,7 +518,7 @@ final class InvestmentsHandler {
                       .where(DSL.falseCondition())
                       .execute();
                   Record account =
-                      dsl.select(ACCOUNT.ID, ACCOUNT.IS_VALUE_ONLY)
+                      dsl.select(ACCOUNT.ID, ACCOUNT.IS_VALUE_ONLY, ACCOUNT.CURRENCY_CODE)
                           .from(ACCOUNT)
                           .where(ACCOUNT.UID.eq(uid))
                           .fetchOne();
@@ -527,6 +528,8 @@ final class InvestmentsHandler {
                   if (account.get(ACCOUNT.IS_VALUE_ONLY) != 1) {
                     throw new ApiException(409, ErrorCode.NOT_VALUE_ONLY, Map.of());
                   }
+                  AccountStore.requireEntryCurrency(
+                      currencyCode, account.get(ACCOUNT.CURRENCY_CODE), "currencyCode");
                   long accountId = account.get(ACCOUNT.ID);
                   if (clientUid != null) {
                     ValuationItem again =

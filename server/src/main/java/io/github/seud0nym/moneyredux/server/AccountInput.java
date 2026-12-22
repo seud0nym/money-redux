@@ -7,8 +7,8 @@ import io.javalin.openapi.OpenApiRequired;
  * The body of {@code POST /api/accounts} and {@code PUT /api/accounts/{uid}}. A {@code PUT}
  * replaces every editable field: a nullable field left out is cleared. {@code kind} and {@code
  * currencyCode} are required so that a change can be refused; neither can change once they are set
- * ({@code kind}) or the account has a transaction ({@code currencyCode}). The full account number
- * is not editable here.
+ * ({@code kind}), or on an account imported from Money or one a transaction or a schedule refers to
+ * ({@code currencyCode}). The full account number is not editable here.
  *
  * @param statementDay the day a credit card's statement closes: 1 to 31, or -1 for the last day
  * @param paymentRule what a bill that pays the credit card pays: {@code statement_balance} (needs

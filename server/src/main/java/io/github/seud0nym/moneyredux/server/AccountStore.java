@@ -6,6 +6,8 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_KIND_DEFAUL
 import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.INSTITUTION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.LOYALTY_PROGRAM;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 
 import io.github.seud0nym.moneyredux.server.book.Uid;
@@ -218,7 +220,7 @@ final class AccountStore {
     checkDates(in);
     if (!cur.get(ACCOUNT.CURRENCY_CODE).equals(in.currencyCode())) {
       requireCurrency(in.currencyCode());
-      if (dsl.fetchExists(TXN, TXN.ACCOUNT_ID.eq(id))) {
+      if (currencyLocked(dsl, id)) {
         throw new ApiException(
             400, ErrorCode.ACCOUNT_CURRENCY_LOCKED, Map.of("field", "currencyCode"));
       }
@@ -305,6 +307,31 @@ final class AccountStore {
     if (in.closedOn() != null && in.closedOn().compareTo(in.openedOn()) < 0) {
       throw new ApiException(
           400, ErrorCode.ACCOUNT_CLOSED_BEFORE_OPENED, Map.of("field", "closedOn"));
+    }
+  }
+
+  /**
+   * Whether the account's currency can no longer change (docs/schema-design.md, D21): it came from
+   * Money, which is the source of truth for it, or a transaction or a schedule (its own account, or
+   * the other side of a transfer line) already holds amounts in it.
+   */
+  static boolean currencyLocked(DSLContext dsl, long accountId) {
+    return dsl.fetchExists(ACCOUNT, ACCOUNT.ID.eq(accountId).and(ACCOUNT.MNY_ID.isNotNull()))
+        || dsl.fetchExists(TXN, TXN.ACCOUNT_ID.eq(accountId))
+        || dsl.fetchExists(SCHEDULE, SCHEDULE.ACCOUNT_ID.eq(accountId))
+        || dsl.fetchExists(SCHEDULE_SPLIT, SCHEDULE_SPLIT.TRANSFER_ACCOUNT_ID.eq(accountId));
+  }
+
+  /**
+   * Refuses amounts entered in a currency the account is no longer in. The caller holds the write
+   * lock, so the currency cannot change before its write.
+   *
+   * @param field the request field that names the currency the amounts were entered in
+   */
+  static void requireEntryCurrency(String enteredIn, String current, String field) {
+    if (!current.equals(enteredIn)) {
+      throw new ApiException(
+          409, ErrorCode.ACCOUNT_CURRENCY_CHANGED, Map.of("field", field, "currency", current));
     }
   }
 

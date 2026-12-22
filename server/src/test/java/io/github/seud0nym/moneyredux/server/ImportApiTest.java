@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.Seed;
@@ -66,6 +67,7 @@ class ImportApiTest {
     "CANARY_UPLOAD_NAME",
     UPLOAD_CONTENT,
     "CANARY_ACCT_ONE",
+    "CANARY_ACCT_TWO",
     "CANARY_PAYEE_ONE",
     "CANARY_MEMO_ONE",
     "CANARY_INSTITUTION_ONE"
@@ -502,6 +504,80 @@ class ImportApiTest {
     assertTrue(st.get("result").get("checksPassed").asBoolean());
     assertEquals(1, accountCount(), "a re-import does not duplicate rows");
     assertTempRootEmpty();
+  }
+
+  /** Issue 335 (D21): Money is the source of truth for an imported account's currency. */
+  @Test
+  void anEntryInAnImportedAccountKeepsItsCurrencyThroughAReimport() throws Exception {
+    stagingTemplate = StagingSamples.withEmptyAccount(tmp, "two.sqlite");
+    assertEquals(202, postUpload().statusCode());
+    JsonNode first = awaitFinished();
+    assertEquals("DONE", first.get("state").asText(), first.toString());
+    long firstRun = first.get("result").get("importRunId").asLong();
+    String uid =
+        book.dsl()
+            .select(ACCOUNT.UID)
+            .from(ACCOUNT)
+            .where(ACCOUNT.NAME.eq("CANARY_ACCT_TWO"))
+            .fetchSingle(ACCOUNT.UID);
+    JsonNode account = json("GET", "/api/accounts/" + uid, null, 200);
+    assertTrue(account.get("currencyLocked").asBoolean());
+
+    // The account has no transaction, yet its currency cannot be changed.
+    ObjectNode edit = json.createObjectNode().put("currencyCode", "USD");
+    for (String f :
+        List.of("name", "kind", "openedOn", "favourite", "includeInForecast", "sortOrder")) {
+      edit.set(f, account.get(f));
+    }
+    JsonNode refused =
+        json(
+            "PUT",
+            "/api/accounts/" + uid + "?version=" + account.get("version").asLong(),
+            edit,
+            400);
+    assertEquals("ACCOUNT_CURRENCY_LOCKED", refused.get("code").asText());
+
+    ObjectNode entry =
+        json.createObjectNode()
+            .put("postedOn", "2024-02-01")
+            .put("amountCents", -100)
+            .put("currencyCode", "AUD");
+    entry.putArray("splits").addObject().put("amountCents", -100);
+    json("POST", "/api/accounts/" + uid + "/transactions", entry, 201);
+
+    assertEquals(202, postUpload().statusCode());
+    await(
+        "a second finished run",
+        () -> {
+          try {
+            JsonNode s = status();
+            return s.get("state").asText().equals("DONE")
+                && s.get("result").get("importRunId").asLong() != firstRun;
+          } catch (Exception e) {
+            return false;
+          }
+        });
+
+    JsonNode after = json("GET", "/api/accounts/" + uid, null, 200);
+    assertEquals("AUD", after.get("currency").asText());
+    assertEquals(-100, after.get("balanceCents").asLong());
+    assertNoCanaryInLog();
+  }
+
+  private JsonNode json(String method, String path, JsonNode body, int status) throws Exception {
+    HttpRequest.BodyPublisher publisher =
+        body == null
+            ? HttpRequest.BodyPublishers.noBody()
+            : HttpRequest.BodyPublishers.ofString(body.toString());
+    HttpResponse<String> r =
+        http.send(
+            HttpRequest.newBuilder(URI.create(url(path)))
+                .header("Content-Type", "application/json")
+                .method(method, publisher)
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(status, r.statusCode(), "status of " + method + " " + path);
+    return json.readTree(r.body());
   }
 
   // ---- failures --------------------------------------------------------------------------------

@@ -174,13 +174,17 @@ function ValuationForm({
   const create = useCreateValuation()
   const [postedOn, setPostedOn] = useState(today())
   const [value, setValue] = useState('')
+  // A value typed keeps the currency it was typed in, so that the server can refuse it once the
+  // account is in another.
+  const [currency, setCurrency] = useState(account.currency)
+  if (currency !== account.currency && !value.trim()) setCurrency(account.currency)
   const [invalid, setInvalid] = useState(false)
   // One uid per attempt: kept while the same request is sent again (after an error), new once it has
   // been recorded or when the request changes, so a retry cannot make a second valuation.
   const attempt = useRef<{ uid: string; postedOn: string; valueCents: number } | null>(null)
 
   const submit = () => {
-    const valueCents = parseAmount(value, units(account.currency), locale)
+    const valueCents = parseAmount(value, units(currency), locale)
     if (valueCents === null || !postedOn) {
       setInvalid(true)
       return
@@ -191,7 +195,7 @@ function ValuationForm({
       prev && prev.postedOn === postedOn && prev.valueCents === valueCents ? prev.uid : newUid()
     attempt.current = { uid, postedOn, valueCents }
     create.mutate(
-      { accountUid: account.uid, uid, postedOn, valueCents },
+      { accountUid: account.uid, uid, postedOn, valueCents, currencyCode: currency },
       {
         onSuccess: () => {
           attempt.current = null
@@ -218,7 +222,7 @@ function ValuationForm({
           onChange={(e) => setPostedOn(e.currentTarget.value)}
         />
         <TextInput
-          label={t('investments.valuationIn', { currency: account.currency })}
+          label={t('investments.valuationIn', { currency })}
           value={value}
           onChange={(e) => setValue(e.currentTarget.value)}
           error={invalid ? t('investments.valueInvalid') : undefined}

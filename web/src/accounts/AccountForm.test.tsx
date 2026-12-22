@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -24,6 +24,7 @@ const detail = {
   kind: 'bank',
   groupUid: 'g-1',
   currency: 'USD',
+  currencyLocked: false,
   balanceCents: 0,
   clearedBalanceCents: 0,
   reconciledBalanceCents: 0,
@@ -102,6 +103,22 @@ describe('kind-dependent fields', () => {
     const kind = await screen.findByLabelText('Kind')
     expect(kind).toHaveAttribute('readonly')
     expect(screen.getByLabelText('Name')).toHaveValue('Canary Cheque')
+  })
+
+  it('cannot change the currency of an account the server says is fixed, and says why', async () => {
+    renderAt('/accounts/a-1/edit')
+    expect(await screen.findByLabelText('Currency')).toBeEnabled()
+    cleanup()
+    get.mockImplementation(async (path: string) =>
+      path === '/api/accounts'
+        ? { data: list, error: undefined }
+        : { data: { ...detail, currencyLocked: true }, error: undefined },
+    )
+    renderAt('/accounts/a-1/edit')
+    const currency = await screen.findByLabelText('Currency')
+    expect(currency).toBeDisabled()
+    expect(currency).toHaveValue('USD')
+    expect(currency).toHaveAccessibleDescription(/^Fixed: this account came from Microsoft Money/)
   })
 
   it('creates an account, sending amounts as integer minor units, and returns to the list', async () => {

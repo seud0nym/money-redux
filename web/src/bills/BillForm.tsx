@@ -23,7 +23,7 @@ import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import type { MinorUnits } from '../lib/currency'
 import { dateFormatter, today } from '../lib/date'
-import { emptyLine, NO_TARGET } from '../register/draft'
+import { emptyLine, hasNoAmounts, NO_TARGET } from '../register/draft'
 import type { EntryContext, LineDraft, Target } from '../register/draft'
 import { PayeePicker, TargetPicker } from '../register/pickers'
 import type { AccountSummary } from '../register/pickers'
@@ -151,7 +151,13 @@ function BillForm({
   const createPayee = useCreatePayee()
   const busy = save.isPending || end.isPending || createPayee.isPending
 
-  const ctx = contextFor(draft.accountUid)
+  const live = contextFor(draft.accountUid)
+  // As in the register: an amount typed keeps the currency it was typed in, so that the server can
+  // refuse it once the account is in another. The split editor holds its own amounts while open.
+  if (draft.accountUid && !splitOpen && draft.currency !== live.currency && hasNoAmounts(draft)) {
+    setDraft((d) => ({ ...d, currency: live.currency }))
+  }
+  const ctx = draft.currency ? { ...live, currency: draft.currency } : live
   // A transfer posts no other-currency amount, so only accounts in this currency are offered.
   const sameCurrency = accounts.filter((a) => a.currency === ctx.currency)
   const usable = (a: AccountSummary) => a.kind !== 'investment' && !a.closed
@@ -192,6 +198,7 @@ function BillForm({
     setDraft((d) => ({
       ...d,
       accountUid,
+      currency: accountUid ? currency : '',
       lines: d.lines.map((l) => (fits(l) ? l : { ...l, target: NO_TARGET, targetText: '' })),
     }))
   }

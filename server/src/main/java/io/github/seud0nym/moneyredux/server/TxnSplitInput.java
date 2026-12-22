@@ -13,6 +13,9 @@ import io.javalin.openapi.OpenApiNullable;
  *     creates and maintains the other side
  * @param transferAmountCents the amount on the other account's side, in its currency. Optional when
  *     both accounts have the same currency (it is then the negated amount); required otherwise
+ * @param transferCurrencyCode the other account's currency as {@code transferAmountCents} was
+ *     entered in it: given exactly when that is; refused with {@link
+ *     ErrorCode#ACCOUNT_CURRENCY_CHANGED} when that account's currency is now another
  */
 public record TxnSplitInput(
     @OpenApiNullable String uid,
@@ -20,4 +23,5 @@ public record TxnSplitInput(
     @OpenApiNullable String categoryUid,
     @OpenApiNullable String memo,
     @OpenApiNullable String transferAccountUid,
-    @OpenApiNullable Long transferAmountCents) {}
+    @OpenApiNullable Long transferAmountCents,
+    @OpenApiNullable String transferCurrencyCode) {}

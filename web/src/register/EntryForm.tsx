@@ -1,9 +1,17 @@
 import { Alert, Button, Group, Loader, Paper, Stack, Text, TextInput, Title } from '@mantine/core'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
-import { canFill, draftFromTxn, fillFrom, NO_TARGET, needsOtherAmount, toSave } from './draft'
+import {
+  canFill,
+  draftFromTxn,
+  fillFrom,
+  followCurrency,
+  NO_TARGET,
+  needsOtherAmount,
+  toSave,
+} from './draft'
 import type { Draft, EntryContext, LineDraft, Target } from './draft'
 import classes from './Entry.module.css'
 import { PayeePicker, TargetPicker } from './pickers'
@@ -38,7 +46,7 @@ export interface EntryFormProps {
  */
 export function EntryForm({
   initial,
-  ctx,
+  ctx: live,
   accounts,
   onSaved,
   onCancel,
@@ -50,7 +58,13 @@ export function EntryForm({
   const [draft, setDraft] = useState(initial)
   const [error, setError] = useState<unknown>()
   const [splitOpen, setSplitOpen] = useState(false)
-  const save = useSaveTxn(ctx.accountUid)
+  const save = useSaveTxn(live.accountUid)
+  // An amount typed keeps the currency it was typed in, even once the account is in another: the
+  // server then refuses it, rather than taking the number in the new currency. The split editor
+  // holds its own amounts until it is done, so nothing follows while it is open.
+  const current = splitOpen ? draft : followCurrency(draft, live)
+  if (current !== draft) setDraft(current)
+  const ctx = useMemo(() => ({ ...live, currency: draft.currency }), [live, draft.currency])
   const dateRef = useRef<HTMLInputElement>(null)
   // Counts payee picks and changes, so that a payee's last transaction that arrives after
   // another pick or a different name is dropped.

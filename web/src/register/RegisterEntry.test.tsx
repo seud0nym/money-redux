@@ -317,6 +317,7 @@ describe('new entry', () => {
       newPayeeName: 'Canary Newcomer',
       memo: 'Canary note',
       amountCents: -1250,
+      currencyCode: 'USD',
       clearedState: 'uncleared',
     })
     expect(body.splits).toEqual([
@@ -327,6 +328,7 @@ describe('new entry', () => {
         memo: null,
         transferAccountUid: null,
         transferAmountCents: null,
+        transferCurrencyCode: null,
       },
     ])
     // A fresh row for the next entry, on the same date.
@@ -444,6 +446,7 @@ describe('new entry', () => {
       categoryUid: null,
       transferAccountUid: SAVINGS,
       transferAmountCents: null,
+      transferCurrencyCode: null,
     })
   })
 
@@ -470,6 +473,7 @@ describe('new entry', () => {
     expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).splits[0]).toMatchObject({
       transferAccountUid: EURO,
       transferAmountCents: 9250,
+      transferCurrencyCode: 'EUR',
     })
   })
 })

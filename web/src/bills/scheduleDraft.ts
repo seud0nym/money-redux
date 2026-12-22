@@ -29,6 +29,11 @@ export interface ScheduleDraft {
   version?: number
   type: BillType
   accountUid: string
+  /**
+   * The account's currency when it was chosen: the one the amounts are typed in. A save names it,
+   * and the server refuses it if the account's currency has changed since. Empty with no account.
+   */
+  currency: string
   payeeUid?: string
   payeeName?: string
   payeeText: string
@@ -56,6 +61,7 @@ export function newSchedule(startOn: string): ScheduleDraft {
     newUid: newUid(),
     type: 'bill',
     accountUid: '',
+    currency: '',
     payeeText: '',
     number: '',
     memo: '',
@@ -119,6 +125,7 @@ export function draftFromSchedule(s: ScheduleDetail, ctx: EntryContext): Schedul
     version: s.version,
     type,
     accountUid: s.accountUid ?? '',
+    currency: s.accountUid ? ctx.currency : '',
     payeeUid: s.payeeUid ?? undefined,
     payeeName: s.payeeUid ? (s.payeeName ?? '') : undefined,
     payeeText: s.payeeUid ? (s.payeeName ?? '') : '',
@@ -229,6 +236,7 @@ export function toInput(
     memo: d.memo.trim() || null,
     number: d.number.trim() || null,
     amountCents: total,
+    currencyCode: d.currency,
     amountMethod: d.amountMethod,
     estimateCount: d.amountMethod === 'average' ? count(d.estimateCount, 'estimateCount') : null,
     frequency: d.frequency,

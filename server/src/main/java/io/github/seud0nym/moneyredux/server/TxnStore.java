@@ -239,14 +239,14 @@ final class TxnStore {
    * of the key, so the key lasts as long as the transaction and its tombstone do, across restarts.
    */
   TxnDetail create(String accountUid, TxnInput in) {
-    if (in.uid() != null) {
-      // Two copies of one request in flight: the second waits here and then finds the first's.
-      lockForWrite();
-    }
+    // Two copies of one request in flight: the second waits here and then finds the first's. The
+    // lock also keeps the account's currency from changing between its check and the insert.
+    lockForWrite();
     Acct account = account(accountUid);
     if (account == null) {
       throw notFound();
     }
+    AccountStore.requireEntryCurrency(in.currencyCode(), account.currency(), "currencyCode");
     if (in.uid() != null) {
       TxnRecord existing = dsl.fetchOne(TXN, TXN.UID.eq(in.uid()));
       if (existing != null) {
@@ -364,6 +364,7 @@ final class TxnStore {
             .from(ACCOUNT)
             .where(ACCOUNT.ID.eq(t.getAccountId()))
             .fetchSingle(r -> new Acct(r.value1(), r.value2()));
+    AccountStore.requireEntryCurrency(in.currencyCode(), account.currency(), "currencyCode");
     Long payeeId = payeeId(in);
     Map<String, TxnSplitRecord> oldByUid = new HashMap<>();
     old.forEach(s -> oldByUid.put(s.getUid(), s));
@@ -526,6 +527,9 @@ final class TxnStore {
       if (s.transferAmountCents() != null && s.transferAccountUid() == null) {
         throw TxnInputParser.badRequest(at + ".transferAmountCents");
       }
+      if ((s.transferCurrencyCode() != null) != (s.transferAmountCents() != null)) {
+        throw TxnInputParser.badRequest(at + ".transferCurrencyCode");
+      }
       try {
         sum = Math.addExact(sum, s.amountCents());
       } catch (ArithmeticException e) {
@@ -564,6 +568,10 @@ final class TxnStore {
         }
         if (to.id() == account.id()) {
           throw new ApiException(400, ErrorCode.TRANSFER_SAME_ACCOUNT, Map.of("field", field));
+        }
+        if (s.transferCurrencyCode() != null) {
+          AccountStore.requireEntryCurrency(
+              s.transferCurrencyCode(), to.currency(), at + ".transferCurrencyCode");
         }
         otherAmount = otherAmount(s, account, to, at);
       }

@@ -371,7 +371,16 @@ class TransactionsApiTest {
   }
 
   private ObjectNode body(String date, long cents, ObjectNode... lines) {
-    ObjectNode n = json.createObjectNode().put("postedOn", date).put("amountCents", cents);
+    return body("AUD", date, cents, lines);
+  }
+
+  /** Body for a transaction in an account of this currency. */
+  private ObjectNode body(String currency, String date, long cents, ObjectNode... lines) {
+    ObjectNode n =
+        json.createObjectNode()
+            .put("postedOn", date)
+            .put("amountCents", cents)
+            .put("currencyCode", currency);
     ArrayNode splits = n.putArray("splits");
     for (ObjectNode l : lines) {
       splits.add(l);
@@ -735,12 +744,24 @@ class TransactionsApiTest {
     assertError(
         post(
             a,
-            body("2024-03-01", -5_000, transfer(-5_000, usd).put("transferAmountCents", -3_000))),
+            body(
+                "2024-03-01",
+                -5_000,
+                transfer(-5_000, usd)
+                    .put("transferAmountCents", -3_000)
+                    .put("transferCurrencyCode", "USD"))),
         400,
         "TRANSFER_AMOUNT",
         field);
     assertError(
-        post(a, body("2024-03-01", -5_000, transfer(-5_000, usd).put("transferAmountCents", 0))),
+        post(
+            a,
+            body(
+                "2024-03-01",
+                -5_000,
+                transfer(-5_000, usd)
+                    .put("transferAmountCents", 0)
+                    .put("transferCurrencyCode", "USD"))),
         400,
         "TRANSFER_AMOUNT",
         field);
@@ -748,7 +769,13 @@ class TransactionsApiTest {
 
     JsonNode t =
         create(
-            a, body("2024-03-01", -5_000, transfer(-5_000, usd).put("transferAmountCents", 3_300)));
+            a,
+            body(
+                "2024-03-01",
+                -5_000,
+                transfer(-5_000, usd)
+                    .put("transferAmountCents", 3_300)
+                    .put("transferCurrencyCode", "USD")));
     JsonNode s = t.get("splits").get(0);
     assertEquals(3_300, s.get("transferAmountCents").asLong());
     assertEquals(3_300, detail(s.get("transferTxnUid").asText()).get("amountCents").asLong());
@@ -760,10 +787,88 @@ class TransactionsApiTest {
     String a = account("CANARY_CHEQUE", "bank");
     String usd = accountIn("CANARY_USD", "bank", "USD");
 
-    JsonNode t = create(a, body("2024-03-01", 0, transfer(0, usd).put("transferAmountCents", 0)));
+    JsonNode t =
+        create(
+            a,
+            body(
+                "2024-03-01",
+                0,
+                transfer(0, usd).put("transferAmountCents", 0).put("transferCurrencyCode", "USD")));
 
     String other = t.get("splits").get(0).get("transferTxnUid").asText();
     assertEquals(0, detail(other).get("amountCents").asLong());
+  }
+
+  @Test
+  void anEntryMadeInACurrencyTheAccountIsNoLongerInIsRefusedAndWritesNothing() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    accountIn("CANARY_USD", "bank", "USD");
+    ObjectNode entry = simple("2024-03-01", -100).put("newPayeeName", "CANARY_PAYEE");
+    ObjectNode retried = withUid(entry.deepCopy(), Uid.next());
+
+    // Another window changes the empty account's currency between the entry's start and its save.
+    exec("update account set currency_code = 'USD' where uid = ?", a);
+
+    for (ObjectNode in : List.of(entry, retried)) {
+      assertCurrencyChanged(post(a, in), "currencyCode", "USD");
+    }
+    assertEquals(0, txnCount());
+    assertEquals(0, num("select count(*) from payee"));
+
+    create(a, body("USD", "2024-03-01", -100, line(-100)));
+  }
+
+  @Test
+  void anEditMadeInAnotherCurrencyThanTheAccountsIsRefused() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    accountIn("CANARY_USD", "bank", "USD");
+    JsonNode t = create(a, simple("2024-03-01", -100));
+    String uid = t.get("uid").asText();
+
+    assertCurrencyChanged(
+        put(uid, body("USD", "2024-03-01", -200, line(-200))), "currencyCode", "AUD");
+    assertEquals(t, detail(uid));
+  }
+
+  @Test
+  void aTransferAmountMadeInACurrencyTheOtherAccountIsNoLongerInIsRefused() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String usd = accountIn("CANARY_USD", "bank", "USD");
+    accountIn("CANARY_OTHER", "bank", "NZD");
+    ObjectNode in =
+        body(
+            "2024-03-01",
+            -5_000,
+            transfer(-5_000, usd)
+                .put("transferAmountCents", 3_300)
+                .put("transferCurrencyCode", "USD"));
+
+    // To a third currency, and to the entry's own.
+    for (String now : new String[] {"NZD", "AUD"}) {
+      exec("update account set currency_code = ? where uid = ?", now, usd);
+      assertCurrencyChanged(post(a, in), "splits[0].transferCurrencyCode", now);
+    }
+    assertEquals(0, txnCount());
+  }
+
+  @Test
+  void aTransferAmountAndItsCurrencyComeTogether() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String usd = accountIn("CANARY_USD", "bank", "USD");
+    String field = "splits[0].transferCurrencyCode";
+
+    ObjectNode noCurrency = transfer(-5_000, usd).put("transferAmountCents", 3_300);
+    assertError(post(a, body("2024-03-01", -5_000, noCurrency)), 400, "BAD_REQUEST", field);
+    ObjectNode noAmount = transfer(-5_000, usd).put("transferCurrencyCode", "USD");
+    assertError(post(a, body("2024-03-01", -5_000, noAmount)), 400, "BAD_REQUEST", field);
+    assertEquals(0, txnCount());
+  }
+
+  private static void assertCurrencyChanged(Resp r, String field, String now) {
+    assertEquals(409, r.status(), String.valueOf(r.body()));
+    assertEquals("ACCOUNT_CURRENCY_CHANGED", r.body().get("code").asText());
+    assertEquals(field, r.body().get("params").get("field").asText());
+    assertEquals(now, r.body().get("params").get("currency").asText());
   }
 
   @Test
@@ -772,7 +877,14 @@ class TransactionsApiTest {
     String b = account("CANARY_SAVINGS", "bank");
 
     assertError(
-        post(a, body("2024-03-01", -5_000, transfer(-5_000, b).put("transferAmountCents", 4_999))),
+        post(
+            a,
+            body(
+                "2024-03-01",
+                -5_000,
+                transfer(-5_000, b)
+                    .put("transferAmountCents", 4_999)
+                    .put("transferCurrencyCode", "AUD"))),
         400,
         "TRANSFER_AMOUNT",
         "splits[0].transferAmountCents");
@@ -780,7 +892,13 @@ class TransactionsApiTest {
 
     JsonNode t =
         create(
-            a, body("2024-03-01", -5_000, transfer(-5_000, b).put("transferAmountCents", 5_000)));
+            a,
+            body(
+                "2024-03-01",
+                -5_000,
+                transfer(-5_000, b)
+                    .put("transferAmountCents", 5_000)
+                    .put("transferCurrencyCode", "AUD")));
     assertEquals(5_000, t.get("splits").get(0).get("transferAmountCents").asLong());
   }
 
@@ -1152,23 +1270,41 @@ class TransactionsApiTest {
   @Test
   void malformedBodiesAreBadRequestsNamingTheField() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
-    String ok = "{\"postedOn\":\"2024-03-01\",\"amountCents\":-100,";
+    String ok = "{\"postedOn\":\"2024-03-01\",\"amountCents\":-100,\"currencyCode\":\"AUD\",";
     String line = "{\"amountCents\":-100}";
     String[][] cases = {
       {"[]", "body"},
       {"\"text\"", "body"},
       {ok + "\"splits\":[" + line + "],\"extra\":1}", "body"},
       {ok + "\"splits\":[" + line + ",{\"amountCents\":0,\"colour\":1}]}", "splits[1]"},
-      {"{\"postedOn\":\"2024-02-30\",\"amountCents\":-100,\"splits\":[" + line + "]}", "postedOn"},
-      {"{\"postedOn\":\"03/01/2024\",\"amountCents\":-100,\"splits\":[" + line + "]}", "postedOn"},
-      {"{\"amountCents\":-100,\"splits\":[" + line + "]}", "postedOn"},
+      {
+        "{\"postedOn\":\"2024-02-30\",\"amountCents\":-100,\"currencyCode\":\"AUD\",\"splits\":["
+            + line
+            + "]}",
+        "postedOn"
+      },
+      {
+        "{\"postedOn\":\"03/01/2024\",\"amountCents\":-100,\"currencyCode\":\"AUD\",\"splits\":["
+            + line
+            + "]}",
+        "postedOn"
+      },
+      {"{\"amountCents\":-100,\"currencyCode\":\"AUD\",\"splits\":[" + line + "]}", "postedOn"},
       {"{\"postedOn\":\"2024-03-01\",\"splits\":[" + line + "]}", "amountCents"},
       {
-        "{\"postedOn\":\"2024-03-01\",\"amountCents\":-1.5,\"splits\":[" + line + "]}",
+        "{\"postedOn\":\"2024-03-01\",\"amountCents\":-100,\"splits\":[" + line + "]}",
+        "currencyCode"
+      },
+      {
+        "{\"postedOn\":\"2024-03-01\",\"amountCents\":-1.5,\"currencyCode\":\"AUD\",\"splits\":["
+            + line
+            + "]}",
         "amountCents"
       },
       {
-        "{\"postedOn\":\"2024-03-01\",\"amountCents\":\"-100\",\"splits\":[" + line + "]}",
+        "{\"postedOn\":\"2024-03-01\",\"amountCents\":\"-100\",\"currencyCode\":\"AUD\",\"splits\":["
+            + line
+            + "]}",
         "amountCents"
       },
       {ok + "\"clearedState\":\"maybe\",\"splits\":[" + line + "]}", "clearedState"},
@@ -1176,7 +1312,7 @@ class TransactionsApiTest {
       {ok + "\"splits\":[{\"amountCents\":-1.5}]}", "splits[0].amountCents"},
       {ok + "\"splits\":[{\"amountCents\":\"-100\"}]}", "splits[0].amountCents"},
       {ok + "\"splits\":[{}]}", "splits[0].amountCents"},
-      {"{\"postedOn\":\"2024-03-01\",\"amountCents\":-100}", "splits"},
+      {"{\"postedOn\":\"2024-03-01\",\"amountCents\":-100,\"currencyCode\":\"AUD\"}", "splits"},
       {ok + "\"splits\":[]}", "splits"},
       {ok + "\"splits\":{}}", "splits"},
       {ok + "\"splits\":[" + line + "]} CANARY_TRAILING", "body"},
@@ -1348,7 +1484,7 @@ class TransactionsApiTest {
         sendRaw(
             "POST",
             "/api/accounts/" + a + "/transactions",
-            "{\"postedOn\":\"CANARY_MEMO\",\"amountCents\":1,\"splits\":[{\"amountCents\":1}]}");
+            "{\"postedOn\":\"CANARY_MEMO\",\"amountCents\":1,\"currencyCode\":\"AUD\",\"splits\":[{\"amountCents\":1}]}");
     assertError(bad, 400, "BAD_REQUEST", "postedOn");
     assertFalse(bad.body().toString().contains("CANARY"));
   }
@@ -1362,7 +1498,7 @@ class TransactionsApiTest {
         sendRaw(
             "POST",
             path,
-            "{\"postedOn\":\"2024-03-01\",\"amountCents\":\"CANARY_AMOUNT\","
+            "{\"postedOn\":\"2024-03-01\",\"amountCents\":\"CANARY_AMOUNT\",\"currencyCode\":\"AUD\","
                 + "\"splits\":[{\"amountCents\":1}]}"),
         400,
         "BAD_REQUEST",
@@ -1371,7 +1507,7 @@ class TransactionsApiTest {
         sendRaw(
             "POST",
             path,
-            "{\"postedOn\":\"2024-03-01\",\"amountCents\":1,"
+            "{\"postedOn\":\"2024-03-01\",\"amountCents\":1,\"currencyCode\":\"AUD\","
                 + "\"splits\":[{\"amountCents\":1,\"CANARY_PROPERTY\":1}]}"),
         400,
         "BAD_REQUEST",

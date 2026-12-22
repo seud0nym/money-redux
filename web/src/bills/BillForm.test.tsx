@@ -176,8 +176,44 @@ describe('bill editor', () => {
       accountUid: 'a-2',
       payeeUid: 'p-9',
       amountCents: 250000,
+      currencyCode: 'USD',
       lines: [{ uid: null, amountCents: 250000 }],
     })
+  })
+
+  it('keeps the currency an amount was typed in when the account changes to another', async () => {
+    const answer = get.getMockImplementation()!
+    let currency = 'USD'
+    get.mockImplementation((path: string) =>
+      path === '/api/accounts'
+        ? Promise.resolve({
+            data: { groups: [], accounts: accounts.accounts.map((a) => ({ ...a, currency })) },
+            error: undefined,
+          })
+        : answer(path),
+    )
+    post.mockResolvedValue({
+      data: undefined,
+      error: { code: 'ACCOUNT_CURRENCY_CHANGED', params: { field: 'currencyCode' } },
+    })
+    screenAt('/bills/new')
+    await userEvent.selectOptions(await screen.findByLabelText('Pay from'), 'a-1')
+    await userEvent.type(screen.getByLabelText('Amount'), '50')
+    // Another window changes it; the refusal reads the accounts afresh.
+    currency = 'EUR'
+    const reads = () => get.mock.calls.filter(([p]) => p === '/api/accounts').length
+    const before = reads()
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('currency has changed')
+    await waitFor(() => expect(reads()).toBeGreaterThan(before))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    // Typed again, it is in the new currency.
+    await userEvent.clear(screen.getByLabelText('Amount'))
+    await userEvent.type(screen.getByLabelText('Amount'), '60')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3))
+    expect(post.mock.calls.map(([, o]) => o.body.currencyCode)).toEqual(['USD', 'USD', 'EUR'])
   })
 
   it('sends the same uid when a new bill is saved again', async () => {

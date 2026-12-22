@@ -3,6 +3,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { ApiError, apiError } from '../api/errors'
 import type { components } from '../api/schema'
+import { isCurrencyChanged } from '../register/useEntry'
 
 export type ScheduleDetail = components['schemas']['ScheduleDetail']
 export type ScheduleInput = components['schemas']['ScheduleInput']
@@ -65,6 +66,8 @@ export function isStaleSchedule(err: unknown): boolean {
 function refresh(client: QueryClient) {
   void client.invalidateQueries({ queryKey: ['bills'] })
   void client.invalidateQueries({ queryKey: ['forecast'] })
+  // A bill fixes its accounts' currency (`currencyLocked`).
+  void client.invalidateQueries({ queryKey: ['account'] })
 }
 
 /** Creates a schedule, or replaces one at the version read. */
@@ -90,6 +93,10 @@ export function useSaveSchedule() {
       return data
     },
     onSuccess: () => refresh(client),
+    // The form still shows the currency the amount was refused in.
+    onError: (err) => {
+      if (isCurrencyChanged(err)) void client.invalidateQueries({ queryKey: ['accounts'] })
+    },
   })
 }
 

@@ -108,6 +108,11 @@ export function isStale(err: unknown): boolean {
   return err instanceof ApiError && err.code === 'STALE'
 }
 
+/** Whether an amount was refused because its account's currency changed after the entry was started. */
+export function isCurrencyChanged(err: unknown): boolean {
+  return err instanceof ApiError && err.code === 'ACCOUNT_CURRENCY_CHANGED'
+}
+
 /**
  * Whether a new transaction was refused because its uid is taken: an earlier save of the same entry
  * may have been made after all (its answer lost) and the entry changed since, or that transaction
@@ -145,6 +150,8 @@ export function useSaveTxn(accountUid: string) {
       refresh(client)
     },
     onError: (err, { input }) => {
+      // The page still shows the currency the amount was refused in.
+      if (isCurrencyChanged(err)) refresh(client)
       if (!isUidInUse(err)) return
       // The earlier save may have made the transaction (and its new payee): show it.
       if (input.newPayeeName) void client.invalidateQueries({ queryKey: ['payees'] })

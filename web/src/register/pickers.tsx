@@ -137,6 +137,7 @@ export function TargetPicker({
         kind: 'transfer',
         accountUid: a.uid ?? '',
         label: ctx.transferLabel(a.uid ?? ''),
+        currency: ctx.currencyOf(a.uid ?? ''),
       })
     }
     return out
