@@ -29,6 +29,12 @@ export function HomePage() {
     if (!savePanelChoice(next)) setNotKept(true)
   }
 
+  // A column with every panel hidden takes no space.
+  const columns = COLUMNS.map((column, side) => ({
+    side,
+    panels: column.filter((p) => !choice.hidden.includes(p.id)),
+  })).filter((column) => column.panels.length > 0)
+
   return (
     <Stack>
       <Group justify="space-between">
@@ -54,21 +60,19 @@ export function HomePage() {
       </Group>
       {notKept && <Alert color="yellow">{t('home.notRemembered')}</Alert>}
       <SimpleGrid cols={{ base: 1, md: 2 }} style={{ alignItems: 'start' }}>
-        {COLUMNS.map((column) => (
-          <Stack key={column[0].id}>
-            {column
-              .filter((p) => !choice.hidden.includes(p.id))
-              .map(({ id, title, Content }) => (
-                <Panel
-                  key={id}
-                  title={t(title)}
-                  collapsed={choice.collapsed.includes(id)}
-                  onToggle={() => set('collapsed', id, !choice.collapsed.includes(id))}
-                  onHide={() => set('hidden', id, true)}
-                >
-                  <Content />
-                </Panel>
-              ))}
+        {columns.map((column) => (
+          <Stack key={column.side}>
+            {column.panels.map(({ id, title, Content }) => (
+              <Panel
+                key={id}
+                title={t(title)}
+                collapsed={choice.collapsed.includes(id)}
+                onToggle={() => set('collapsed', id, !choice.collapsed.includes(id))}
+                onHide={() => set('hidden', id, true)}
+              >
+                <Content />
+              </Panel>
+            ))}
           </Stack>
         ))}
       </SimpleGrid>

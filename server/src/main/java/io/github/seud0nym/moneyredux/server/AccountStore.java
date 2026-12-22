@@ -10,6 +10,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -79,9 +80,6 @@ final class AccountStore {
       throw RequestBody.badRequest("accountNumberLast4");
     }
     String notes = b.optionalString("notes");
-    if (notes != null && notes.length() > MAX_TEXT) {
-      throw RequestBody.badRequest("notes");
-    }
     String kind = b.requiredString("kind");
     if (!KINDS.contains(kind)) {
       throw RequestBody.badRequest("kind");
@@ -135,7 +133,8 @@ final class AccountStore {
   /** Makes an account; returns its uid. */
   String create(AccountInput in, boolean groupSet) {
     lockForWrite();
-    checkKindRules(in);
+    checkNotes(in.notes());
+    checkKindRules(in, false);
     checkDates(in);
     requireCurrency(in.currencyCode());
     Long groupId =
@@ -187,11 +186,21 @@ final class AccountStore {
     return uid;
   }
 
-  /** Replaces the editable fields if the account is still at {@code version}. */
+  /**
+   * Replaces the editable fields if the account is still at {@code version}. A value an import left
+   * that these rules would refuse (a related account on a cash account, long notes) may be sent
+   * back unchanged, so the rest of such an account can still be changed.
+   */
   void update(String uid, long version, AccountInput in) {
     lockForWrite();
     Record cur =
-        dsl.select(ACCOUNT.ID, ACCOUNT.KIND, ACCOUNT.CURRENCY_CODE, ACCOUNT.UPDATED_AT_MS)
+        dsl.select(
+                ACCOUNT.ID,
+                ACCOUNT.KIND,
+                ACCOUNT.CURRENCY_CODE,
+                ACCOUNT.UPDATED_AT_MS,
+                ACCOUNT.RELATED_ACCOUNT_ID,
+                ACCOUNT.NOTES)
             .from(ACCOUNT)
             .where(ACCOUNT.UID.eq(uid))
             .fetchOne();
@@ -214,7 +223,15 @@ final class AccountStore {
     if (in.sortOrder() == null) {
       throw RequestBody.badRequest("sortOrder");
     }
-    checkKindRules(in);
+    if (!Objects.equals(cur.get(ACCOUNT.NOTES), in.notes())) {
+      checkNotes(in.notes());
+    }
+    Long storedRelated = cur.get(ACCOUNT.RELATED_ACCOUNT_ID);
+    boolean relatedKept =
+        storedRelated != null
+            && dsl.fetchExists(
+                ACCOUNT, ACCOUNT.ID.eq(storedRelated).and(ACCOUNT.UID.eq(in.relatedAccountUid())));
+    checkKindRules(in, relatedKept);
     checkDates(in);
     if (!cur.get(ACCOUNT.CURRENCY_CODE).equals(in.currencyCode())) {
       requireCurrency(in.currencyCode());
@@ -265,8 +282,14 @@ final class AccountStore {
         .execute();
   }
 
+  private static void checkNotes(String notes) {
+    if (notes != null && notes.length() > MAX_TEXT) {
+      throw RequestBody.badRequest("notes");
+    }
+  }
+
   /** The rules that depend on the account's kind. */
-  private static void checkKindRules(AccountInput in) {
+  private static void checkKindRules(AccountInput in, boolean relatedKept) {
     boolean card = in.kind().equals("credit_card");
     if (!card) {
       notAllowed(in.creditLimitCents(), "creditLimitCents", in);
@@ -282,7 +305,7 @@ final class AccountStore {
       // Loans keep their rates in loan_rate; an investment has none.
       notAllowed(in.annualRateE6(), "annualRateE6", in);
     }
-    if (!in.kind().equals("investment")) {
+    if (!in.kind().equals("investment") && !relatedKept) {
       notAllowed(in.relatedAccountUid(), "relatedAccountUid", in);
     }
   }
