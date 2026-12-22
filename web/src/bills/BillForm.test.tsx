@@ -1,0 +1,296 @@
+import { MantineProvider } from '@mantine/core'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { I18nextProvider } from 'react-i18next'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { vi } from 'vitest'
+import { createQueryClient } from '../api/queryClient'
+import { createI18n } from '../i18n'
+import { seedCurrencies } from '../test/currencies'
+import { BillScreen } from './BillForm'
+import { OccurrenceModal } from './OccurrenceModal'
+import type { Bill } from './useBills'
+
+// Synthetic data only.
+const accounts = {
+  groups: [],
+  accounts: [
+    { uid: 'a-1', name: 'Canary Cheque', kind: 'bank', currency: 'USD', closed: false },
+    { uid: 'a-2', name: 'Canary Saver', kind: 'bank', currency: 'USD', closed: false },
+  ],
+}
+
+const schedule = {
+  uid: 's-1',
+  version: 7,
+  active: true,
+  imported: false,
+  hasEntries: false,
+  accountUid: 'a-1',
+  accountName: 'Canary Cheque',
+  currency: 'USD',
+  payeeUid: 'p-1',
+  payeeName: 'Canary Power',
+  amountCents: -10000,
+  amountMethod: 'fixed',
+  frequency: 'monthly',
+  intervalCount: 1,
+  startOn: '2030-01-10',
+  nextDueOn: '2030-02-10',
+  occurrencesDone: 1,
+  autoEnter: false,
+  lines: [
+    { uid: 'l-1', amountCents: -6000, categoryUid: 'c-1', categoryPath: ['Canary Bills'] },
+    { uid: 'l-2', amountCents: -4000, categoryPath: [] },
+  ],
+  exceptions: [] as Record<string, unknown>[],
+}
+
+const get = vi.fn()
+const post = vi.fn()
+const put = vi.fn()
+const del = vi.fn()
+vi.mock('../api/client', () => ({
+  api: {
+    GET: (...a: unknown[]) => get(...a),
+    POST: (...a: unknown[]) => post(...a),
+    PUT: (...a: unknown[]) => put(...a),
+    DELETE: (...a: unknown[]) => del(...a),
+  },
+}))
+
+let detail: typeof schedule & { memo?: string }
+
+function wrap(ui: React.ReactNode, at = '/') {
+  const client = createQueryClient()
+  seedCurrencies(client)
+  client.setDefaultOptions({ queries: { retry: false } })
+  return render(
+    <MantineProvider env="test">
+      <I18nextProvider i18n={createI18n('en-US')}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={[at]}>{ui}</MemoryRouter>
+        </QueryClientProvider>
+      </I18nextProvider>
+    </MantineProvider>,
+  )
+}
+
+const screenAt = (at: string) =>
+  wrap(
+    <Routes>
+      <Route path="/bills/new" element={<BillScreen />} />
+      <Route path="/bills/:uid/edit" element={<BillScreen />} />
+      <Route path="/bills" element={<p data-testid="bills-list" />} />
+    </Routes>,
+    at,
+  )
+
+beforeEach(() => {
+  detail = structuredClone(schedule)
+  for (const m of [get, post, put, del]) m.mockReset()
+  get.mockImplementation((path: string) => {
+    const data =
+      path === '/api/accounts'
+        ? accounts
+        : path === '/api/schedules/{uid}'
+          ? detail
+          : path === '/api/schedule-dates'
+            ? { dates: ['2030-02-10', '2030-03-10'] }
+            : { payees: [], categories: [] }
+    return Promise.resolve({ data, error: undefined })
+  })
+  const ok = () => Promise.resolve({ data: detail, error: undefined })
+  put.mockImplementation(ok)
+  del.mockImplementation(ok)
+})
+
+describe('bill editor', () => {
+  it('previews the rule in words with the dates the server gives', async () => {
+    screenAt('/bills/s-1/edit')
+    const preview = await screen.findByTestId('preview')
+    expect(preview).toHaveTextContent('Every month on day 10')
+    expect(await within(preview).findAllByRole('listitem')).toHaveLength(2)
+    // The stored next date leads the preview while the rule is unchanged.
+    const query = get.mock.calls.find(([p]) => p === '/api/schedule-dates')?.[1].params.query
+    expect(query.nextDueOn).toBe('2030-02-10')
+  })
+
+  it('saves the schedule at the version read, keeping its lines', async () => {
+    screenAt('/bills/s-1/edit')
+    await userEvent.type(await screen.findByLabelText('Memo'), 'canary memo')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByTestId('bills-list')).toBeInTheDocument()
+    const [path, options] = put.mock.calls[0]
+    expect(path).toBe('/api/schedules/{uid}')
+    expect(options.params.query.version).toBe(7)
+    expect(options.body).toMatchObject({
+      payeeUid: 'p-1',
+      memo: 'canary memo',
+      amountCents: -10000,
+      nextDueOn: null,
+      lines: [
+        { uid: 'l-1', amountCents: -6000, categoryUid: 'c-1' },
+        { uid: 'l-2', amountCents: -4000, categoryUid: null },
+      ],
+    })
+  })
+
+  it('will not save split lines that do not add up to the amount', async () => {
+    screenAt('/bills/s-1/edit')
+    const amount = await screen.findByLabelText('Amount')
+    await userEvent.clear(amount)
+    await userEvent.type(amount, '120.00')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('do not add up')
+    expect(put).not.toHaveBeenCalled()
+  })
+
+  it('shows what is left to assign in the split editor', async () => {
+    screenAt('/bills/s-1/edit')
+    await userEvent.click(await screen.findByRole('button', { name: 'Split' }))
+    const dialog = await screen.findByRole('dialog')
+    const total = within(dialog).getByLabelText('Total')
+    await userEvent.clear(total)
+    await userEvent.type(total, '125.00')
+    expect(within(dialog).getByText('Left to assign: $25.00')).toBeInTheDocument()
+  })
+
+  it('creates a deposit, making a payee for a new name', async () => {
+    post.mockImplementation((path: string) =>
+      Promise.resolve({
+        data: path === '/api/payees' ? { uid: 'p-9', name: 'Canary Employer' } : detail,
+        error: undefined,
+      }),
+    )
+    screenAt('/bills/new')
+    await userEvent.selectOptions(await screen.findByLabelText('Type'), 'deposit')
+    await userEvent.selectOptions(screen.getByLabelText('Deposit into'), 'a-2')
+    await userEvent.type(screen.getByLabelText('Payee', { selector: 'input' }), 'Canary Employer')
+    await userEvent.type(screen.getByLabelText('Amount'), '2500')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByTestId('bills-list')).toBeInTheDocument()
+    expect(post.mock.calls.map(([p]) => p)).toEqual(['/api/payees', '/api/schedules'])
+    expect(post.mock.calls[1][1].body).toMatchObject({
+      accountUid: 'a-2',
+      payeeUid: 'p-9',
+      amountCents: 250000,
+      lines: [{ uid: null, amountCents: 250000 }],
+    })
+  })
+
+  it('sends the same uid when a new bill is saved again', async () => {
+    post.mockResolvedValueOnce({ data: undefined, error: { code: 'UNKNOWN', params: {} } })
+    post.mockResolvedValue({ data: detail, error: undefined })
+    screenAt('/bills/new')
+    await userEvent.selectOptions(await screen.findByLabelText('Pay from'), 'a-1')
+    await userEvent.type(screen.getByLabelText('Amount'), '50')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByRole('alert')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    expect(post.mock.calls[0][1].body.uid).toBeTruthy()
+    expect(post.mock.calls[1][1].body.uid).toBe(post.mock.calls[0][1].body.uid)
+  })
+
+  it('says when the preview could not be worked out', async () => {
+    const answer = get.getMockImplementation()!
+    get.mockImplementation((path: string) =>
+      path === '/api/schedule-dates'
+        ? Promise.resolve({
+            data: undefined,
+            error: { code: 'BAD_REQUEST', params: { field: 'monthDay2' } },
+          })
+        : answer(path),
+    )
+    screenAt('/bills/s-1/edit')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Second day is not valid.')
+  })
+
+  it('creates a transfer as money out of one account into another', async () => {
+    post.mockResolvedValue({ data: detail, error: undefined })
+    screenAt('/bills/new')
+    await userEvent.selectOptions(await screen.findByLabelText('Type'), 'transfer')
+    await userEvent.selectOptions(screen.getByLabelText('Pay from'), 'a-1')
+    await userEvent.selectOptions(screen.getByLabelText('Transfer to'), 'a-2')
+    await userEvent.type(screen.getByLabelText('Amount'), '50')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1].body).toMatchObject({
+      amountCents: -5000,
+      lines: [{ transferAccountUid: 'a-2', amountCents: -5000 }],
+    })
+  })
+
+  it('shows a stale save by its code and reads the schedule again on Reload', async () => {
+    put.mockResolvedValue({ data: undefined, error: { code: 'STALE', params: {} } })
+    screenAt('/bills/s-1/edit')
+    await userEvent.click(await screen.findByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere')
+    detail.memo = 'canary newer'
+    await userEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    expect(await screen.findByDisplayValue('canary newer')).toBeInTheDocument()
+  })
+
+  it('ends a bill after confirming', async () => {
+    post.mockResolvedValue({ data: detail, error: undefined })
+    screenAt('/bills/s-1/edit')
+    await userEvent.click(await screen.findByRole('button', { name: 'End bill' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(post).not.toHaveBeenCalled()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'End bill' }))
+    expect(await screen.findByTestId('bills-list')).toBeInTheDocument()
+    expect(post).toHaveBeenCalledWith('/api/schedules/{uid}/end', {
+      params: { path: { uid: 's-1' }, query: { version: 7 } },
+    })
+  })
+})
+
+describe('changing one occurrence', () => {
+  const bill = {
+    scheduleUid: 's-1',
+    occurrenceOn: '2030-02-10',
+    dueOn: '2030-02-10',
+    currency: 'USD',
+    payeeName: 'Canary Power',
+    amountCents: -10000,
+  } as Bill
+  const open = () => {
+    const onClose = vi.fn()
+    wrap(<OccurrenceModal bill={bill} units={() => 2} locale="en-US" onClose={onClose} />)
+    return onClose
+  }
+
+  it('sends the new amount and date for that occurrence only', async () => {
+    const onClose = open()
+    const amount = await screen.findByLabelText('Amount')
+    expect(amount).toHaveValue('100.00')
+    await userEvent.clear(amount)
+    await userEvent.type(amount, '80')
+    const due = screen.getByLabelText('Due')
+    await userEvent.clear(due)
+    await userEvent.type(due, '2030-02-12')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(put).toHaveBeenCalledWith('/api/schedules/{uid}/exceptions/{occurrenceOn}', {
+      params: { path: { uid: 's-1', occurrenceOn: '2030-02-10' }, query: { version: 7 } },
+      body: { action: 'change', movedToOn: '2030-02-12', amountCents: -8000 },
+    })
+  })
+
+  it('writes nothing when nothing was changed', async () => {
+    const onClose = open()
+    await screen.findByLabelText('Amount')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onClose).toHaveBeenCalled()
+    expect(put).not.toHaveBeenCalled()
+  })
+
+  it('undoes a change already made', async () => {
+    detail.exceptions = [{ occurrenceOn: '2030-02-10', action: 'change', amountCents: -8000 }]
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo change' }))
+    await waitFor(() => expect(del).toHaveBeenCalledTimes(1))
+  })
+})
