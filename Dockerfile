@@ -25,4 +25,6 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${MONEYREDUX_PORT:-8080}"]
 
-ENTRYPOINT ["java", "-jar", "/opt/money-redux/money-redux.jar"]
+# -Xms128m is a floor, not a cap: unlocking an encrypted book needs a 128 MiB heap (D18.2), which the default heap
+# misses on a small memory limit. With more memory the heap still grows to the JVM's default. LaunchHeapTest checks it.
+ENTRYPOINT ["java", "-Xms128m", "-jar", "/opt/money-redux/money-redux.jar"]

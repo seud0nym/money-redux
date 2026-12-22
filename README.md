@@ -49,10 +49,14 @@ releases attach it as `money-redux-<tag>.jar` on the GitHub releases page. It ne
 the repository root after a build:
 
 ```
-java -jar server/target/money-redux.jar
+java -Xms128m -jar server/target/money-redux.jar
 ```
 
-For a downloaded release, use its file name instead (`java -jar money-redux-<tag>.jar`).
+For a downloaded release, use its file name instead (`java -Xms128m -jar money-redux-<tag>.jar`).
+
+**Memory.** The server needs a Java heap of at least 128 MiB, or an encrypted book cannot be unlocked. `-Xms128m`
+makes sure of it on a small machine without limiting the heap on a larger one; if you set `-Xmx` yourself, make it
+128 MiB or more. Allow the machine at least 512 MiB of memory.
 
 Double-clicking the jar does the same on a desktop where `.jar` files open with Java. Standalone mode starts the
 server on a free loopback port and opens the app in its own window; closing the window stops the server. For a
@@ -86,6 +90,11 @@ services:
 volumes:
   money-redux-data:
 ```
+
+**Memory.** Give the container at least 512 MiB. Creating and unlocking a new encrypted book takes about 300 MiB,
+and a 256 MiB limit gets the container killed. The image starts Java with `-Xms128m`, the heap needed to unlock an
+encrypted book, and lets it grow with the memory available. If you set `JAVA_TOOL_OPTIONS`, any `-Xmx` must be
+128 MiB or more.
 
 These publish the port on the host's loopback address only, so only that machine is meant to reach it. Docker Engine before 28.0.0 let other hosts on the same local network reach
 loopback-published ports; use 28.0.0 or later, and still keep untrusted hosts off the network. To serve your
