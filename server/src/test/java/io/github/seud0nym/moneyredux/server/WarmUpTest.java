@@ -6,8 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.log.Code;
 import java.io.ByteArrayOutputStream;
-import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -91,6 +91,10 @@ class WarmUpTest {
     }
     assertTrue(finished, what);
     assertEquals(0, p.exitValue(), what);
+    // Some classes load before a query fails to render, so the classes alone do not prove it ran.
+    String logged = Files.readString(dir.resolve("out.txt"), StandardCharsets.UTF_8);
+    assertTrue(logged.contains("book."), "the child's log is captured");
+    assertFalse(logged.contains(Code.SERVER_WARM_UP_FAILED.id()), what);
     return Files.readString(classes, StandardCharsets.UTF_8);
   }
 
@@ -98,7 +102,7 @@ class WarmUpTest {
   static final class Child {
 
     public static void main(String[] args) throws Exception {
-      Log log = Log.consoleOnly(new PrintStream(OutputStream.nullOutputStream()));
+      Log log = Log.consoleOnly(System.out);
       Config config =
           new Config(
               Mode.SERVER,
