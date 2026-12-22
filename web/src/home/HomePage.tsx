@@ -5,11 +5,13 @@ import { BillsPanel } from './BillsPanel'
 import { FavouritesPanel } from './FavouritesPanel'
 import { Panel } from './Panel'
 import { readPanelChoice, savePanelChoice, type PanelChoice } from './panelChoice'
+import { SpendingPanel } from './SpendingPanel'
 
 // In the order of the spec (issue 262), which is the order of a narrow window.
 const PANELS = [
   { id: 'favourites', title: 'home.favourites.title', Content: FavouritesPanel },
   { id: 'bills', title: 'home.bills.title', Content: BillsPanel },
+  { id: 'spending', title: 'home.spending.title', Content: SpendingPanel },
 ]
 
 // A wide window reads down the left column, then the right, so the markup order stays the same.
