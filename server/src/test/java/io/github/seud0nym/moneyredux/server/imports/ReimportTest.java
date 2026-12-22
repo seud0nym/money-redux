@@ -683,6 +683,7 @@ class ReimportTest {
         .set(TXN_CLASSIFICATION.TXN_ID, id(TXN, 1006))
         .set(TXN_CLASSIFICATION.CLASSIFICATION_ID, id(CLASSIFICATION, 1701))
         .set(TXN_CLASSIFICATION.VALUE_ID, id(CLASSIFICATION_VALUE, 601))
+        .set(TXN_CLASSIFICATION.UPDATED_AT_MS, after)
         .execute();
     // Columns Money does not hold are the app's: kept, and not an edit to replace.
     bk.dsl()
