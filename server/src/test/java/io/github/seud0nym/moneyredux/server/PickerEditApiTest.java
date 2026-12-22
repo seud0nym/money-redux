@@ -755,6 +755,15 @@ class PickerEditApiTest {
   }
 
   @Test
+  void categoryMergeWorksBesideASiblingNamedAsTheSourcesUid() throws Exception {
+    String source = expense(null, "CANARY_Source");
+    String target = expense(null, "CANARY_Target");
+    expense(null, source);
+    merge(categoryPath(source), target, 200);
+    assertEquals(0, num("select count(*) from category where uid = ?", source));
+  }
+
+  @Test
   void payeeMergeMovesTheRevisionOfTheOtherSideOfATransfer() throws Exception {
     String source = payee("CANARY_Source");
     String target = payee("CANARY_Target");

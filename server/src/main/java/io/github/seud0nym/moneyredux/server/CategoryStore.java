@@ -111,7 +111,8 @@ final class CategoryStore {
 
     moveReferences(id, intoId);
     // It may share a name with one of its own subcategories, which is about to take its place.
-    dsl.update(CATEGORY).set(CATEGORY.NAME, uid).where(CATEGORY.ID.eq(id)).execute();
+    // The API strips names, so none it saved starts with a tab.
+    dsl.update(CATEGORY).set(CATEGORY.NAME, "\t" + uid).where(CATEGORY.ID.eq(id)).execute();
     dsl.update(CATEGORY)
         .set(CATEGORY.PARENT_ID, intoId)
         .set(CATEGORY.DEPTH, into.get(CATEGORY.DEPTH) + 1)
