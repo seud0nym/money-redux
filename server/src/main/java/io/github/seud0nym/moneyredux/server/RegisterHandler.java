@@ -308,11 +308,17 @@ final class RegisterHandler {
         .where(read);
   }
 
+  /** {@link #rowsQuery}, run. */
+  private static List<? extends Record> rows(
+      DSLContext dsl, Condition condition, int limit, boolean newest) {
+    return rowsQuery(dsl, condition, limit, newest).fetch();
+  }
+
   /**
    * Up to {@code limit} rows that meet the condition: the oldest in register order, or with {@code
    * newest} the newest in reverse register order.
    */
-  private static List<? extends Record> rows(
+  static Select<? extends Record> rowsQuery(
       DSLContext dsl, Condition condition, int limit, boolean newest) {
     List<SortField<?>> order =
         newest
@@ -336,8 +342,7 @@ final class RegisterHandler {
         .on(PAYEE.ID.eq(TXN.PAYEE_ID))
         .where(condition)
         .orderBy(order)
-        .limit(limit)
-        .fetch();
+        .limit(limit);
   }
 
   /**

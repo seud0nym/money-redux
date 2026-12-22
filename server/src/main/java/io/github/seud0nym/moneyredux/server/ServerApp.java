@@ -146,6 +146,9 @@ public final class ServerApp {
       // Standalone without its checks would expose the API to every local user and web page.
       throw new IllegalArgumentException("standalone mode needs a guard, server mode none");
     }
+    if (books != null) {
+      WarmUp.start(log);
+    }
     byte[] index = readIndex();
     Set<WsContext> sockets = ConcurrentHashMap.newKeySet();
     Object bookMessages = new Object();
