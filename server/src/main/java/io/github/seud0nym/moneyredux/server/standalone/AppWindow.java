@@ -57,6 +57,19 @@ public final class AppWindow implements Standalone.WindowOpener {
     }
   }
 
+  /**
+   * The window's browser profile was not made with the current launch settings, so no window was
+   * opened on it. Carries no message and no path.
+   */
+  public static final class ProfileNotPreparedException extends IOException {
+
+    private static final long serialVersionUID = 1L;
+
+    public ProfileNotPreparedException() {
+      super((String) null);
+    }
+  }
+
   /** The program and its arguments. */
   public record Command(Browser browser, List<String> args) {}
 
@@ -98,8 +111,9 @@ public final class AppWindow implements Standalone.WindowOpener {
       Predicate<Path> isExecutable,
       String url,
       Path profilesDir) {
-    String os = osName == null ? "" : osName.toLowerCase(Locale.ROOT);
-    if (os.contains("win")) {
+    Browser browser = browserFor(osName);
+    Path profile = profileOf(browser, profilesDir);
+    if (browser == Browser.EDGE) {
       List<Path> candidates = new ArrayList<>();
       for (String base : EDGE_BASES) {
         String dir = env.get(base);
@@ -110,13 +124,13 @@ public final class AppWindow implements Standalone.WindowOpener {
       candidates.addAll(onPath(env, ";", List.of(EDGE_EXE)));
       for (Path edge : candidates) {
         if (isExecutable.test(edge)) {
-          return Optional.of(appMode(Browser.EDGE, edge, url, profilesDir.resolve("edge")));
+          return Optional.of(appMode(browser, edge, url, profile));
         }
       }
       return Optional.empty();
     }
     List<Path> candidates = new ArrayList<>();
-    if (os.contains("mac")) {
+    if (osName != null && osName.toLowerCase(Locale.ROOT).contains("mac")) {
       for (String app : MAC_CHROMES) {
         addQuietly(candidates, "/Applications", app);
         if (home != null) {
@@ -127,10 +141,21 @@ public final class AppWindow implements Standalone.WindowOpener {
     candidates.addAll(onPath(env, ":", LINUX_CHROMES));
     for (Path chrome : candidates) {
       if (isExecutable.test(chrome)) {
-        return Optional.of(appMode(Browser.CHROME, chrome, url, profilesDir.resolve("chrome")));
+        return Optional.of(appMode(browser, chrome, url, profile));
       }
     }
     return Optional.empty();
+  }
+
+  /** The kind of browser a window uses on this OS, whether or not one is installed. */
+  private static Browser browserFor(String osName) {
+    return osName != null && osName.toLowerCase(Locale.ROOT).contains("win")
+        ? Browser.EDGE
+        : Browser.CHROME;
+  }
+
+  private static Path profileOf(Browser browser, Path profilesDir) {
+    return profilesDir.resolve(browser == Browser.EDGE ? "edge" : "chrome");
   }
 
   private static Command appMode(Browser browser, Path exe, String url, Path profile) {
@@ -187,28 +212,35 @@ public final class AppWindow implements Standalone.WindowOpener {
         p -> Files.isRegularFile(p) && Files.isExecutable(p));
   }
 
-  /** Replaces a stale profile of the browser {@link #open} would use, by the same search. */
+  /**
+   * Replaces a stale profile of the browser this OS's windows use. It does not matter whether that
+   * browser is installed: one installed while the server runs is opened by a second launch, which
+   * must find the profile ready and may not make it ready itself.
+   */
   @Override
   public void prepare() throws IOException {
-    prepare(
-        System.getProperty("os.name"),
-        System.getenv(),
-        Path.of(System.getProperty("user.home")),
-        p -> Files.isRegularFile(p) && Files.isExecutable(p));
+    prepare(System.getProperty("os.name"));
   }
 
-  /** {@link #prepare()} with the browser search of {@link #command}. */
-  void prepare(String osName, Map<String, String> env, Path home, Predicate<Path> isExecutable)
-      throws IOException {
+  /** {@link #prepare()} for the OS {@code osName}. */
+  void prepare(String osName) throws IOException {
     OwnerOnly.directory(profilesDir);
-    Optional<Command> found = command(osName, env, home, isExecutable, "about:blank", profilesDir);
-    if (found.isPresent()) {
-      try {
-        resetStaleProfile(profileOf(found.get()));
-      } catch (IOException e) {
-        throw new ProfileResetException();
-      }
+    try {
+      resetStaleProfile(profileOf(browserFor(osName), profilesDir));
+    } catch (IOException e) {
+      throw new ProfileResetException();
     }
+  }
+
+  /** Whether the profile {@link #open} would use was made with the current launch settings. */
+  @Override
+  public boolean isPrepared() {
+    return isPrepared(System.getProperty("os.name"));
+  }
+
+  /** {@link #isPrepared()} for the OS {@code osName}. */
+  boolean isPrepared(String osName) {
+    return isPrepared(profileOf(browserFor(osName), profilesDir));
   }
 
   /** {@link #canOpen()} with the browser search of {@link #command}. */
@@ -223,6 +255,9 @@ public final class AppWindow implements Standalone.WindowOpener {
    *
    * @throws NoBrowserException when neither Edge nor Chrome or Chromium is found: nothing is
    *     started and no launch page is left
+   * @throws ProfileNotPreparedException when the browser's profile was not made with the current
+   *     launch settings: nothing is started, the profile is left as it is and no launch page is
+   *     left
    */
   @Override
   public Browser open(String url) throws IOException {
@@ -244,17 +279,18 @@ public final class AppWindow implements Standalone.WindowOpener {
     Optional<Command> found =
         command(osName, env, home, isExecutable, page.toUri().toString(), profilesDir);
     if (found.isEmpty()) {
-      try {
-        Files.deleteIfExists(page);
-      } catch (IOException e) {
-        // Left for the next open to remove; the missing browser is what to report.
-      }
+      discard(page);
       throw new NoBrowserException();
     }
     Command command = found.get();
-    // The profile is not reset here: a launch that opens a window on a running instance may share
-    // the profile with a browser still using it. It is reset once, by prepare(), in the launch
-    // that holds the instance lock.
+    // The profile is checked but not reset here: a launch that opens a window on a running instance
+    // may share the profile with a browser still using it. It is reset once, by prepare(), in the
+    // launch that holds the instance lock. It can still be unprepared if that launch was of a build
+    // with other settings, or if the profile was removed since.
+    if (!isPrepared(profileOf(command.browser(), profilesDir))) {
+      discard(page);
+      throw new ProfileNotPreparedException();
+    }
     new ProcessBuilder(command.args())
         .redirectInput(ProcessBuilder.Redirect.from(nullFile()))
         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
@@ -280,14 +316,28 @@ public final class AppWindow implements Standalone.WindowOpener {
 
   static final String SETTINGS_MARKER = "money-redux-launch-settings";
 
-  private static Path profileOf(Command command) {
-    String prefix = "--user-data-dir=";
-    for (String arg : command.args()) {
-      if (arg.startsWith(prefix)) {
-        return Path.of(arg.substring(prefix.length()));
-      }
+  /** Removes the launch page of a window that is not opened after all. */
+  private static void discard(Path page) {
+    try {
+      Files.deleteIfExists(page);
+    } catch (IOException e) {
+      // Left for the next open to remove; why no window opened is what to report.
     }
-    throw new IllegalStateException();
+  }
+
+  /** Whether {@code profile} was made with the current settings; a marker it cannot read is not. */
+  private static boolean isPrepared(Path profile) {
+    try {
+      return hasCurrentMarker(profile);
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  private static boolean hasCurrentMarker(Path profile) throws IOException {
+    Path marker = profile.resolve(SETTINGS_MARKER);
+    return Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)
+        && SETTINGS_VERSION.equals(Files.readString(marker, StandardCharsets.UTF_8).strip());
   }
 
   /**
@@ -298,9 +348,7 @@ public final class AppWindow implements Standalone.WindowOpener {
    * profile.
    */
   static void resetStaleProfile(Path profile) throws IOException {
-    Path marker = profile.resolve(SETTINGS_MARKER);
-    if (Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)
-        && SETTINGS_VERSION.equals(Files.readString(marker, StandardCharsets.UTF_8).strip())) {
+    if (hasCurrentMarker(profile)) {
       return;
     }
     if (Files.exists(profile, LinkOption.NOFOLLOW_LINKS)) {
@@ -308,7 +356,9 @@ public final class AppWindow implements Standalone.WindowOpener {
     }
     OwnerOnly.directory(profile);
     writePreferences(profile);
-    Files.writeString(marker, SETTINGS_VERSION + "\n", StandardCharsets.UTF_8);
+    // Last, so a profile that was only partly made is never taken for a prepared one.
+    Files.writeString(
+        profile.resolve(SETTINGS_MARKER), SETTINGS_VERSION + "\n", StandardCharsets.UTF_8);
   }
 
   /**

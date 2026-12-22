@@ -28,7 +28,13 @@ public final class StandaloneException extends RuntimeException implements Failu
      * The app window's browser profile, made by an earlier launch with other settings, could not be
      * replaced. The window is not opened.
      */
-    PROFILE_RESET_FAILED;
+    PROFILE_RESET_FAILED,
+    /**
+     * The app window's browser profile was not made with this build's launch settings, and a
+     * browser may be using it, so it was left as it is and no window was opened. The next launch
+     * that starts the server makes it again.
+     */
+    PROFILE_NOT_PREPARED;
 
     /**
      * The process exit code: 3 for {@link #NO_BROWSER}, so a launcher can tell it apart, else 1.
