@@ -2061,7 +2061,8 @@ How a payment is worked out, in Java and exactly, by `Occurrences`:
   pays the statement before it. A moved occurrence uses the date it was moved to.
 - **How much.** The debt at the end of the closing date (the card's booked transactions, and every projected movement
   due by then), less everything credited to the card after the closing date, up to the later of today and the due
-  date; never less than zero. So after a payment the card owes only what was charged after the closing date, a second
+  date; never less than zero. A credit already booked counts up to the next closing date, so when two bills pay one
+  statement and the later is entered first, the earlier does not pay it again. So after a payment the card owes only what was charged after the closing date, a second
   bill in the same period does not pay again, and an extra payment or a refund is not paid twice.
 - **An occurrence with a changed amount** pays that amount: the user has said so.
 - **Entering the bill** uses booked transactions alone, like a loan payment (`Occurrences`): a charge that is only

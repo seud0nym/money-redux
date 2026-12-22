@@ -30,9 +30,11 @@ import java.util.TreeMap;
  *
  * <p>Card policy (docs/schema-design.md, D20): a bill that pays a card with the {@code
  * statement_balance} rule pays the debt at the end of the latest closing date before its due date,
- * less everything credited to the card since, up to the later of today and the due date; never less
- * than zero. In a projection the card's movements are the booked ones and every projected one,
- * taken in due-date order as for loans; entering a payment uses the booked ones alone.
+ * less everything credited to the card since, up to the later of today and the due date (a booked
+ * credit: up to the next closing date, if later, so that a payment entered ahead is not made again
+ * by another bill); never less than zero. In a projection the card's movements are the booked ones
+ * and every projected one, taken in due-date order as for loans; entering a payment uses the booked
+ * ones alone.
  */
 public final class Occurrences {
 
@@ -560,12 +562,10 @@ public final class Occurrences {
     if (loanAccounts.isEmpty() && cards.isEmpty()) {
       return;
     }
-    // What is not a card payment to work out moves a card by an amount already known, so it is all
-    // added first: an overdue payment counts credits due after it, up to today.
+    // Every amount already known is added to the cards first: an overdue payment counts credits due
+    // after it, up to today.
     for (Work w : all) {
-      if (!paysCards(plans.get(w.plan), w)) {
-        moveCards(plans.get(w.plan), w, cards);
-      }
+      moveCards(plans.get(w.plan), w, cards, false);
     }
     all.sort(
         Comparator.comparing((Work w) -> w.due)
@@ -585,7 +585,7 @@ public final class Occurrences {
       }
       if (paysCards(p, w)) {
         payCards(p, w, cards, today);
-        moveCards(p, w, cards);
+        moveCards(p, w, cards, true);
       }
       if (!w.matches()) {
         // Entry refuses an occurrence whose lines do not add up, so it moves no money.
@@ -669,6 +669,27 @@ public final class Occurrences {
 
   // ---- card payments --------------------------------------------------------------------------
 
+  /**
+   * The plan has an occurrence to come that pays the card: one worked out, or one whose amount the
+   * user changed that still puts money into the card.
+   */
+  public static boolean paysCard(Plan p, long cardId) {
+    for (CardPayment c : p.cardPayments()) {
+      if (c.accountId() != cardId) {
+        continue;
+      }
+      Iterator<LocalDate> dates = comingDates(p);
+      while (dates.hasNext()) {
+        Work w = at(p, 0, dates.next());
+        if (w != null
+            && (!w.amountChanged || Long.signum(w.amounts[c.line()]) == (c.fromCard() ? 1 : -1))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /** The occurrence's amount is worked out from the statement of a card it pays. */
   private static boolean paysCards(Plan p, Work w) {
     return !p.cardPayments().isEmpty() && !w.amountChanged;
@@ -696,22 +717,29 @@ public final class Occurrences {
           CardAccount card = new CardAccount(BigInteger.valueOf(booked.before(account, after)));
           booked
               .from(account, after)
-              .forEach(m -> card.add(m.on(), BigInteger.valueOf(m.amountCents())));
+              .forEach(m -> card.addBooked(m.on(), BigInteger.valueOf(m.amountCents())));
           out.put(account, card);
         });
     return out;
   }
 
   /**
-   * Adds the occurrence's movements to the cards it moves, as its own account or by a transfer.
-   * Lines that do not add up count too, as the forecast shows them on the card's line.
+   * Adds the occurrence's movements to the cards it moves, as its own account or by a transfer:
+   * those a card payment works out ({@code workedOut}; its card lines, and its total), or the
+   * others, known from the start. Lines that do not add up count too, as the forecast shows them on
+   * the card's line.
    */
-  private static void moveCards(Plan p, Work w, Map<Long, CardAccount> cards) {
+  private static void moveCards(Plan p, Work w, Map<Long, CardAccount> cards, boolean workedOut) {
+    boolean pays = paysCards(p, w);
     CardAccount own = p.accountId() == null ? null : cards.get(p.accountId());
-    if (own != null) {
+    if (own != null && pays == workedOut) {
       own.add(w.due, BigInteger.valueOf(w.amount));
     }
     for (int k = 0; k < w.amounts.length; k++) {
+      int index = k;
+      if ((pays && p.cardPayments().stream().anyMatch(c -> c.line() == index)) != workedOut) {
+        continue;
+      }
       Line line = p.lines().get(k);
       CardAccount card =
           line.movesMoney() && line.transferAccountId() != null
@@ -729,8 +757,13 @@ public final class Occurrences {
     LocalDate creditedTo = w.due.isBefore(today) ? today : w.due;
     BigInteger total = BigInteger.valueOf(w.amount);
     for (CardPayment c : p.cardPayments()) {
+      LocalDate closing = closingBefore(w.due, c.statementDay());
+      LocalDate nextClosing = closingIn(YearMonth.from(closing).plusMonths(1), c.statementDay());
       BigInteger owed =
-          cards.get(c.accountId()).owed(closingBefore(w.due, c.statementDay()), creditedTo);
+          cards
+              .get(c.accountId())
+              .owed(
+                  closing, creditedTo, nextClosing.isAfter(creditedTo) ? nextClosing : creditedTo);
       BigInteger line = c.fromCard() ? owed : owed.negate();
       total = total.add(line).subtract(BigInteger.valueOf(w.amounts[c.line()]));
       w.amounts[c.line()] = line.longValueExact();
@@ -762,6 +795,7 @@ public final class Occurrences {
     private BigInteger balance;
     private final TreeMap<LocalDate, BigInteger> toCome = new TreeMap<>();
     private final TreeMap<LocalDate, BigInteger> credits = new TreeMap<>();
+    private final TreeMap<LocalDate, BigInteger> bookedCredits = new TreeMap<>();
 
     /**
      * @param balance the booked balance before the movements that are added
@@ -770,20 +804,35 @@ public final class Occurrences {
       this.balance = balance;
     }
 
+    /** Adds a projected movement. */
     void add(LocalDate on, BigInteger amount) {
+      add(on, amount, credits);
+    }
+
+    void addBooked(LocalDate on, BigInteger amount) {
+      add(on, amount, bookedCredits);
+    }
+
+    private void add(LocalDate on, BigInteger amount, TreeMap<LocalDate, BigInteger> to) {
       toCome.merge(on, amount, BigInteger::add);
       if (amount.signum() > 0) {
-        credits.merge(on, amount, BigInteger::add);
+        to.merge(on, amount, BigInteger::add);
       }
     }
 
-    /** The debt at the end of {@code closing} less the credits after it, to {@code creditedTo}. */
-    BigInteger owed(LocalDate closing, LocalDate creditedTo) {
+    /**
+     * The debt at the end of {@code closing} less the credits after it: the projected ones to
+     * {@code creditedTo}, and the booked ones to {@code bookedTo}.
+     */
+    BigInteger owed(LocalDate closing, LocalDate creditedTo, LocalDate bookedTo) {
       while (!toCome.isEmpty() && !toCome.firstKey().isAfter(closing)) {
         balance = balance.add(toCome.pollFirstEntry().getValue());
       }
       BigInteger owed = balance.negate();
       for (BigInteger credit : credits.subMap(closing, false, creditedTo, true).values()) {
+        owed = owed.subtract(credit);
+      }
+      for (BigInteger credit : bookedCredits.subMap(closing, false, bookedTo, true).values()) {
         owed = owed.subtract(credit);
       }
       return owed.max(BigInteger.ZERO);

@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -296,6 +297,20 @@ class CardPaymentTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void aCardWhoseOnlyPaymentIsChangedToTakeMoneyOutIsFlagged() throws Exception {
+    String bank = bank();
+    String card = owingCard();
+    String once = schedule(bank, -STORED, "once", 1, "2025-01-15", "2025-01-15");
+    line(once, 0, -STORED, null, card, null, null);
+    changeException(once, "2025-01-15", null, STORED);
+    assertTrue(missing(forecast("2025-02-28", card), card));
+
+    changeException(payBill(bank, card, "2025-01-15"), "2025-01-15", null, STORED);
+    // The second bill's later payments are worked out.
+    assertFalse(missing(forecast("2025-02-28", card), card));
+  }
+
+  @Test
   void aCardWhoseBillHasNoAccountIsFlagged() throws Exception {
     String card = owingCard();
     String reminder = payBill(bank(), card, "2025-01-15");
@@ -492,6 +507,30 @@ class CardPaymentTest extends ScheduleApiTestBase {
     assertEquals(960_000, balanceOn(f, bank, TODAY));
   }
 
+  @Test
+  void anOverduePaymentCountsFixedCreditsOfABillThatAlsoPaysAnotherCard() throws Exception {
+    String bank = bank();
+    String card = card(20);
+    txn(card, "2024-12-10", -50_000);
+    String other = account("CANARY_OTHER_CARD", "credit_card");
+    exec(
+        "update account set statement_day = 20, payment_rule = 'statement_balance' where uid = ?",
+        other);
+    txn(other, "2024-12-11", -2_000);
+    String pay = payBill(bank, card, "2025-01-05");
+    // Two lines to one card are fixed; the line to the other card is worked out.
+    String mixed = schedule(bank, -10_099, "once", 1, "2025-01-08", "2025-01-08");
+    line(mixed, 0, -5_000, null, card, null, null);
+    line(mixed, 1, -5_000, null, card, null, null);
+    line(mixed, 2, -STORED, null, other, null, null);
+
+    assertEquals(List.of(-40_000L), amounts(pay, "2025-01-31"));
+    assertEquals(List.of(-12_000L), amounts(mixed, "2025-01-31"));
+    JsonNode f = forecast("2025-01-31", card, other);
+    assertEquals(0, end(f, card));
+    assertEquals(0, end(f, other));
+  }
+
   // ---- shapes of the paying schedule -----------------------------------------------------------
 
   @Test
@@ -575,6 +614,24 @@ class CardPaymentTest extends ScheduleApiTestBase {
     assertEquals(0, count("v_chk_transfers"));
     // Closing 20 Jan: booked debt is nil, the unentered charge of 3,000 is still projected.
     assertEquals(List.of(-3_000L), amounts(pay, null));
+  }
+
+  @Test
+  void enteringTheLaterOfTwoBillsFirstPaysTheStatementOnce() throws Exception {
+    String bank = bank();
+    String card = card(20);
+    txn(card, "2024-12-10", -50_000);
+    String early = payBill(bank, card, "2025-01-12");
+    String late = payBill(bank, card, "2025-01-15");
+
+    enter(late, "2025-01-15");
+    assertEquals(50_000, entered(card, late));
+
+    // Booked on the 15th, after the early bill is due, but for the same statement.
+    assertEquals(List.of(0L), amounts(early, null));
+    enter(early, "2025-01-12");
+    assertEquals(0, entered(card, early));
+    assertEquals(0, end(forecast("2025-01-31", card), card));
   }
 
   @Test
