@@ -102,6 +102,15 @@ class CardPaymentsTest {
   }
 
   @Test
+  void aClosingDayFebruaryCutShortComesFromTheStatementBefore() {
+    assertEquals(30, day("2026-01-31T00:00:00", "2026-02-28T00:00:00"));
+    assertEquals(29, day("2026-01-30T00:00:00", "2026-02-28T00:00:00"));
+    assertEquals(30, day("2028-01-31T00:00:00", "2028-02-29T00:00:00"));
+    // The one after: 1 to 30 March, from a statement that closed on 28 February.
+    assertEquals(30, day("2026-03-01T00:00:00", "2026-03-30T00:00:00"));
+  }
+
+  @Test
   void cardsAreCountedPerCode() {
     var r =
         cards(

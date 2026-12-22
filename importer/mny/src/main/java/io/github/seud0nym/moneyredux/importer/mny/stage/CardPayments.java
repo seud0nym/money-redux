@@ -86,14 +86,23 @@ public final class CardPayments {
   }
 
   /**
-   * The day a statement ending on {@code end} closes each month. The last day of a month is
-   * ambiguous (28 February: the 28th, or the end of the month?), so the start decides: Money starts
-   * a statement the day after the one before it, so one that starts on the 1st runs to the end of
-   * the month. Without a start, the end of the month is the likelier.
+   * The day a statement ending on {@code end} closes each month. An end that is the last day of its
+   * month is ambiguous: 28 February can be the 28th, the 29th or 30th cut short, or the end of the
+   * month. The statement before it decides, which closed the day before {@code start}: at the end
+   * of its month too, this one closes on the last day; otherwise the later of the two days is the
+   * one no month cut short. Without a start, the end of the month is the likelier.
    */
   private static int closingDay(LocalDate start, LocalDate end) {
-    boolean monthEnd =
-        end.getDayOfMonth() == end.lengthOfMonth() && (start == null || start.getDayOfMonth() == 1);
-    return monthEnd ? LAST_DAY : end.getDayOfMonth();
+    if (!lastOfMonth(end)) {
+      return end.getDayOfMonth();
+    }
+    LocalDate previous = start == null ? null : start.minusDays(1);
+    return previous == null || lastOfMonth(previous)
+        ? LAST_DAY
+        : Math.max(previous.getDayOfMonth(), end.getDayOfMonth());
+  }
+
+  private static boolean lastOfMonth(LocalDate d) {
+    return d.getDayOfMonth() == d.lengthOfMonth();
   }
 }
