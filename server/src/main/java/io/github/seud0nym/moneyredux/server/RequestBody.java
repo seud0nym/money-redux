@@ -127,7 +127,16 @@ final class RequestBody {
    * max} long. The paths of its elements are {@code field[i]}.
    */
   List<RequestBody> objectList(String field, Set<String> allowed, int max) {
-    if (!(map.get(field) instanceof List<?> list) || list.isEmpty() || list.size() > max) {
+    List<RequestBody> out = objects(field, allowed, max);
+    if (out.isEmpty()) {
+      throw badRequest(at(field));
+    }
+    return out;
+  }
+
+  /** As {@link #objectList}, but the array may be empty; it must still be given. */
+  List<RequestBody> objects(String field, Set<String> allowed, int max) {
+    if (!(map.get(field) instanceof List<?> list) || list.size() > max) {
       throw badRequest(at(field));
     }
     List<RequestBody> out = new ArrayList<>(list.size());

@@ -26,16 +26,19 @@ import org.jooq.Record;
 import org.jooq.impl.DSL;
 
 /**
- * {@code GET /api/payees} (list and search), {@code POST /api/payees} (create inline from entry)
- * and {@code GET /api/payees/{uid}/last} (the latest transaction to copy on entry). A search
- * matches the payee's name or any of its aliases' patterns, as text anywhere in them; regex aliases
- * are matched as text, never run. Names starting with the search come first.
+ * {@code GET /api/payees} (list and search), {@code POST /api/payees} (create inline from entry),
+ * {@code GET} and {@code PUT /api/payees/{uid}} and {@code POST /api/payees/{uid}/merge} (rules:
+ * {@link PayeeStore}) and {@code GET /api/payees/{uid}/last} (the latest transaction to copy on
+ * entry). A search matches the payee's name or any of its aliases' patterns, as text anywhere in
+ * them; regex aliases are matched as text, never run. Names starting with the search come first.
  */
 final class PayeesHandler {
 
   private static final Set<String> NEW_PAYEE_FIELDS = Set.of("name", "defaultCategoryUid");
 
   static final String PATH = "/api/payees";
+  static final String ITEM_PATH = "/api/payees/{uid}";
+  static final String MERGE_PATH = "/api/payees/{uid}/merge";
   static final String LAST_PATH = "/api/payees/{uid}/last";
 
   private PayeesHandler() {}
@@ -208,5 +211,128 @@ final class PayeesHandler {
         .execute();
     ctx.status(HttpStatus.CREATED)
         .json(new PayeeItem(uid, name, false, in.defaultCategoryUid(), null));
+  }
+
+  @OpenApi(
+      path = ITEM_PATH,
+      methods = HttpMethod.GET,
+      operationId = "getPayee",
+      summary = "One payee, with the version an edit or merge sends back",
+      tags = {"Payees"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = PayeeDetail.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void get(Context ctx) {
+    String uid = ctx.pathParam("uid");
+    ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> new PayeeStore(tx.dsl()).detail(uid)));
+  }
+
+  @OpenApi(
+      path = ITEM_PATH,
+      methods = HttpMethod.PUT,
+      operationId = "updatePayee",
+      summary = "Replace a payee's editable fields and aliases; hide it with the flag",
+      tags = {"Payees"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      queryParams = {
+        @OpenApiParam(
+            name = TransactionsHandler.VERSION,
+            type = Long.class,
+            required = true,
+            description = "The version read; a stale one is refused with STALE")
+      },
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = PayeeInput.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = PayeeDetail.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void update(Context ctx) {
+    PayeeInput in = PayeeStore.parse(ctx);
+    long version = TransactionsHandler.version(ctx);
+    String uid = ctx.pathParam("uid");
+    PayeeDetail out =
+        ServerApp.dsl(ctx)
+            .transactionResult(
+                tx -> {
+                  PayeeStore store = new PayeeStore(tx.dsl());
+                  store.update(uid, version, in);
+                  return store.detail(uid);
+                });
+    ServerApp.changed(ctx, ChangeMessage.PAYEE, uid, ChangeMessage.UPDATED);
+    ctx.json(out);
+  }
+
+  @OpenApi(
+      path = MERGE_PATH,
+      methods = HttpMethod.POST,
+      operationId = "mergePayee",
+      summary = "Merge this payee into another: its references move, then it is deleted",
+      tags = {"Payees"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      queryParams = {
+        @OpenApiParam(
+            name = TransactionsHandler.VERSION,
+            type = Long.class,
+            required = true,
+            description = "The version read of the payee merged away")
+      },
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = MergeInput.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = PayeeDetail.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void merge(Context ctx) {
+    String intoUid = RequestBody.read(ctx, MergeInput.FIELDS).requiredString("intoUid");
+    long version = TransactionsHandler.version(ctx);
+    String uid = ctx.pathParam("uid");
+    PayeeDetail out =
+        ServerApp.dsl(ctx)
+            .transactionResult(
+                tx -> {
+                  PayeeStore store = new PayeeStore(tx.dsl());
+                  store.merge(uid, version, intoUid);
+                  return store.detail(intoUid);
+                });
+    ServerApp.changed(ctx, ChangeMessage.PAYEE, uid, ChangeMessage.DELETED);
+    ServerApp.changed(ctx, ChangeMessage.PAYEE, intoUid, ChangeMessage.UPDATED);
+    ctx.json(out);
   }
 }

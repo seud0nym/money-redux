@@ -25,14 +25,18 @@ import org.jooq.exception.IntegrityConstraintViolationException;
 
 /**
  * {@code GET /api/categories} (list and search, up to three levels) and {@code POST
- * /api/categories} (create inline from entry). A search matches the category's full path, names
- * joined by a colon, so "food:gro" finds a category named Groceries under Food.
+ * /api/categories} (create inline from entry), {@code GET} and {@code PUT /api/categories/{uid}}
+ * and {@code POST /api/categories/{uid}/merge} (rules: {@link CategoryStore}). A search matches the
+ * category's full path, names joined by a colon, so "food:gro" finds a category named Groceries
+ * under Food.
  */
 final class CategoriesHandler {
 
   private static final Set<String> NEW_CATEGORY_FIELDS = Set.of("name", "parentUid", "kind");
 
   static final String PATH = "/api/categories";
+  static final String ITEM_PATH = "/api/categories/{uid}";
+  static final String MERGE_PATH = "/api/categories/{uid}/merge";
 
   /** The deepest level: depth is 0 to 2. */
   private static final int MAX_DEPTH = 2;
@@ -240,5 +244,128 @@ final class CategoriesHandler {
 
   private static ApiException conflict() {
     return new ApiException(409, ErrorCode.CONFLICT, Map.of("field", "name"));
+  }
+
+  @OpenApi(
+      path = ITEM_PATH,
+      methods = HttpMethod.GET,
+      operationId = "getCategory",
+      summary = "One category, with the version an edit or merge sends back",
+      tags = {"Categories"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = CategoryDetail.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void get(Context ctx) {
+    String uid = ctx.pathParam("uid");
+    ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> new CategoryStore(tx.dsl()).detail(uid)));
+  }
+
+  @OpenApi(
+      path = ITEM_PATH,
+      methods = HttpMethod.PUT,
+      operationId = "updateCategory",
+      summary = "Rename a category, or hide or unhide it",
+      tags = {"Categories"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      queryParams = {
+        @OpenApiParam(
+            name = TransactionsHandler.VERSION,
+            type = Long.class,
+            required = true,
+            description = "The version read; a stale one is refused with STALE")
+      },
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = CategoryInput.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = CategoryDetail.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void update(Context ctx) {
+    CategoryInput in = CategoryStore.parse(ctx);
+    long version = TransactionsHandler.version(ctx);
+    String uid = ctx.pathParam("uid");
+    CategoryDetail out =
+        ServerApp.dsl(ctx)
+            .transactionResult(
+                tx -> {
+                  CategoryStore store = new CategoryStore(tx.dsl());
+                  store.update(uid, version, in);
+                  return store.detail(uid);
+                });
+    ServerApp.changed(ctx, ChangeMessage.CATEGORY, uid, ChangeMessage.UPDATED);
+    ctx.json(out);
+  }
+
+  @OpenApi(
+      path = MERGE_PATH,
+      methods = HttpMethod.POST,
+      operationId = "mergeCategory",
+      summary = "Merge this category into another: its references move, then it is deleted",
+      tags = {"Categories"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      queryParams = {
+        @OpenApiParam(
+            name = TransactionsHandler.VERSION,
+            type = Long.class,
+            required = true,
+            description = "The version read of the category merged away")
+      },
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = MergeInput.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = CategoryDetail.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void merge(Context ctx) {
+    String intoUid = RequestBody.read(ctx, MergeInput.FIELDS).requiredString("intoUid");
+    long version = TransactionsHandler.version(ctx);
+    String uid = ctx.pathParam("uid");
+    CategoryDetail out =
+        ServerApp.dsl(ctx)
+            .transactionResult(
+                tx -> {
+                  CategoryStore store = new CategoryStore(tx.dsl());
+                  store.merge(uid, version, intoUid);
+                  return store.detail(intoUid);
+                });
+    ServerApp.changed(ctx, ChangeMessage.CATEGORY, uid, ChangeMessage.DELETED);
+    ServerApp.changed(ctx, ChangeMessage.CATEGORY, intoUid, ChangeMessage.UPDATED);
+    ctx.json(out);
   }
 }

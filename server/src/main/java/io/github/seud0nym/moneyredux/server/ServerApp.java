@@ -256,6 +256,12 @@ public final class ServerApp {
             cfg.routes.get(PayeesHandler.PATH, open(books, PayeesHandler::list));
             cfg.routes.post(PayeesHandler.PATH, open(books, PayeesHandler::create));
             cfg.routes.get(PayeesHandler.LAST_PATH, open(books, PayeesHandler::last));
+            cfg.routes.get(PayeesHandler.ITEM_PATH, open(books, PayeesHandler::get));
+            cfg.routes.put(PayeesHandler.ITEM_PATH, open(books, PayeesHandler::update));
+            cfg.routes.post(PayeesHandler.MERGE_PATH, open(books, PayeesHandler::merge));
+            cfg.routes.get(CategoriesHandler.ITEM_PATH, open(books, CategoriesHandler::get));
+            cfg.routes.put(CategoriesHandler.ITEM_PATH, open(books, CategoriesHandler::update));
+            cfg.routes.post(CategoriesHandler.MERGE_PATH, open(books, CategoriesHandler::merge));
             cfg.routes.get(CategoriesHandler.PATH, open(books, CategoriesHandler::list));
             cfg.routes.post(CategoriesHandler.PATH, open(books, CategoriesHandler::create));
             cfg.routes.get(ClassificationsHandler.PATH, open(books, ClassificationsHandler::list));

@@ -58,6 +58,15 @@ public enum ErrorCode {
   NOT_AN_OCCURRENCE,
   /** The change would duplicate something that must be unique, such as a category name. */
   CONFLICT,
+  /** Categories: an income category and an expense category cannot be merged. */
+  MERGE_KIND_MISMATCH,
+  /** Categories: merging would move a subcategory below the third level. */
+  MERGE_TOO_DEEP,
+  /**
+   * Categories: both categories have a system role (such as loan interest), and one category holds
+   * only one.
+   */
+  MERGE_ROLE_CONFLICT,
   /** A request body that is not {@code application/json}. */
   UNSUPPORTED_MEDIA_TYPE,
   /** A valuation adjustment for an account that is not value-only (decision D5). */
