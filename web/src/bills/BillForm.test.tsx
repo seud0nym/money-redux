@@ -180,6 +180,34 @@ describe('bill editor', () => {
     })
   })
 
+  it('sends the same uid when a new bill is saved again', async () => {
+    post.mockResolvedValueOnce({ data: undefined, error: { code: 'UNKNOWN', params: {} } })
+    post.mockResolvedValue({ data: detail, error: undefined })
+    screenAt('/bills/new')
+    await userEvent.selectOptions(await screen.findByLabelText('Pay from'), 'a-1')
+    await userEvent.type(screen.getByLabelText('Amount'), '50')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByRole('alert')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    expect(post.mock.calls[0][1].body.uid).toBeTruthy()
+    expect(post.mock.calls[1][1].body.uid).toBe(post.mock.calls[0][1].body.uid)
+  })
+
+  it('says when the preview could not be worked out', async () => {
+    const answer = get.getMockImplementation()!
+    get.mockImplementation((path: string) =>
+      path === '/api/schedule-dates'
+        ? Promise.resolve({
+            data: undefined,
+            error: { code: 'BAD_REQUEST', params: { field: 'monthDay2' } },
+          })
+        : answer(path),
+    )
+    screenAt('/bills/s-1/edit')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Second day is not valid.')
+  })
+
   it('creates a transfer as money out of one account into another', async () => {
     post.mockResolvedValue({ data: detail, error: undefined })
     screenAt('/bills/new')

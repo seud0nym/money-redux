@@ -2,6 +2,7 @@ import { ApiError } from '../api/errors'
 import { emptyLine, isBlankLine, NO_TARGET } from '../register/draft'
 import type { EntryContext, LineDraft, Target } from '../register/draft'
 import { formatAmountInput, parseAmount } from '../lib/amount'
+import { newUid } from '../lib/uid'
 import type { ScheduleDetail, ScheduleInput } from './useSchedule'
 
 export type BillType = 'bill' | 'deposit' | 'transfer'
@@ -20,6 +21,11 @@ export const LAST_DAY = -1
  */
 export interface ScheduleDraft {
   uid?: string
+  /**
+   * For a new schedule: the uid it is created with, made once per entry, so that saving again after
+   * a lost answer finds the one already made instead of making a second.
+   */
+  newUid?: string
   version?: number
   type: BillType
   accountUid: string
@@ -47,6 +53,7 @@ export interface ScheduleDraft {
 
 export function newSchedule(startOn: string): ScheduleDraft {
   return {
+    newUid: newUid(),
     type: 'bill',
     accountUid: '',
     payeeText: '',
@@ -216,6 +223,7 @@ export function toInput(
   // Null keeps the stored next date, or lets a changed rule work out its own.
   const nextDueOn = d.uid && stored && d.nextDueOn !== stored.nextDueOn ? d.nextDueOn || null : null
   return {
+    uid: d.uid ? null : (d.newUid ?? null),
     accountUid: d.accountUid,
     payeeUid,
     memo: d.memo.trim() || null,

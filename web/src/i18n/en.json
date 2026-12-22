@@ -626,6 +626,7 @@
     "change": "Change",
     "editFor": "Edit {{payee}}",
     "changeFor": "Change this occurrence of {{payee}} due {{date}}",
+    "uidInUse": "This bill may already have been saved: check the list before saving it again.",
     "stale": "This bill was changed elsewhere after it was opened. Reload it to see the change.",
     "form": {
       "newTitle": "New bill",

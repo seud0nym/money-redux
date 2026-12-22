@@ -28,6 +28,7 @@ import type { EntryContext, LineDraft, Target } from '../register/draft'
 import { PayeePicker, TargetPicker } from '../register/pickers'
 import type { AccountSummary } from '../register/pickers'
 import { SplitEditor } from '../register/SplitEditor'
+import { isUidInUse } from '../register/useEntry'
 import type { PayeeItem } from '../register/useEntry'
 import { useFormatLocale } from '../settings/FormatSettings'
 import {
@@ -485,6 +486,11 @@ function BillForm({
               checked={draft.autoEnter}
               onChange={(e) => set({ autoEnter: e.currentTarget.checked })}
             />
+            {preview.isError && (
+              <Alert color="red" role="alert">
+                {errorText(t, preview.error)}
+              </Alert>
+            )}
             {interval !== null && draft.startOn && (
               <Stack gap={4} data-testid="preview">
                 <Text fw={500}>
@@ -521,7 +527,11 @@ function BillForm({
               <Alert color="red" role="alert">
                 <Group justify="space-between">
                   <Text size="sm">
-                    {isStaleSchedule(error) ? t('bills.stale') : errorText(t, error)}
+                    {isStaleSchedule(error)
+                      ? t('bills.stale')
+                      : isUidInUse(error)
+                        ? t('bills.uidInUse')
+                        : errorText(t, error)}
                   </Text>
                   {isStaleSchedule(error) && (
                     <Button size="xs" variant="default" onClick={onReload}>

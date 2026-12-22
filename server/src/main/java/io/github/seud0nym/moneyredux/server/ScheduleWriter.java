@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.DELETED_ROW;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_EXCEPTION;
@@ -90,6 +91,17 @@ final class ScheduleWriter {
         || ScheduleInputParser.LOAN.equals(in.amountMethod())) {
       throw methodNotAllowed();
     }
+    if (in.uid() != null) {
+      ScheduleRecord existing = dsl.fetchOne(SCHEDULE, SCHEDULE.UID.eq(in.uid()));
+      if (existing != null) {
+        return replay(existing, in, accountId, payeeId, lines);
+      }
+      if (dsl.fetchExists(
+          DELETED_ROW,
+          DELETED_ROW.TABLE_NAME.eq(SCHEDULE.getName()).and(DELETED_ROW.ROW_KEY.eq(in.uid())))) {
+        throw conflict(ErrorCode.UID_IN_USE);
+      }
+    }
     Recurrence rule = rule(in);
     LocalDate start = LocalDate.parse(in.startOn());
     LocalDate next =
@@ -97,12 +109,46 @@ final class ScheduleWriter {
     requireOccurrence(next, in, 0);
 
     ScheduleRecord s = dsl.newRecord(SCHEDULE);
-    s.setUid(Uid.next());
+    s.setUid(in.uid() != null ? in.uid() : Uid.next());
     fields(s, in, accountId, payeeId, next);
     s.setOccurrencesDone(0L);
     s.setIsActive(1L);
     s.insert();
     writeLines(s.getId(), List.of(), lines);
+    return detail(s);
+  }
+
+  /**
+   * The answer to a create whose uid the schedule {@code s} already has: {@code s} itself when the
+   * request would write it as it is, so nothing is made twice, else {@link ErrorCode#UID_IN_USE}.
+   * Writes nothing.
+   */
+  private ScheduleDetail replay(
+      ScheduleRecord s, ScheduleInput in, Long accountId, Long payeeId, List<Line> lines) {
+    LocalDate next =
+        in.nextDueOn() != null
+            ? LocalDate.parse(in.nextDueOn())
+            : rule(in).firstOnOrAfter(LocalDate.parse(in.startOn()));
+    // Sets the record in memory only: a column the request would change is then marked touched.
+    fields(s, in, accountId, payeeId, next);
+    List<ScheduleSplitRecord> old = linesOf(s.getId());
+    boolean same =
+        !s.touched()
+            && s.getIsActive() == 1L
+            && s.getOccurrencesDone() == 0L
+            && old.size() == lines.size();
+    for (int i = 0; same && i < old.size(); i++) {
+      ScheduleSplitRecord o = old.get(i);
+      Line l = lines.get(i);
+      same =
+          o.getAmountCents() == l.amount()
+              && Objects.equals(o.getCategoryId(), l.categoryId())
+              && Objects.equals(o.getTransferAccountId(), l.transferAccountId())
+              && Objects.equals(o.getMemo(), l.memo());
+    }
+    if (!same) {
+      throw conflict(ErrorCode.UID_IN_USE);
+    }
     return detail(s);
   }
 

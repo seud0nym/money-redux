@@ -162,7 +162,15 @@ function BillsSection({ units, locale }: { units: MinorUnits; locale?: string })
         </Table>
       )}
       <OccurrenceModal
-        bill={changing}
+        // The row as last read, so a reload after a stale save shows where the occurrence is now.
+        bill={
+          changing &&
+          (bills.data?.find(
+            (b) =>
+              b.scheduleUid === changing.scheduleUid && b.occurrenceOn === changing.occurrenceOn,
+          ) ??
+            changing)
+        }
         units={units}
         locale={locale}
         onClose={() => setChanging(undefined)}

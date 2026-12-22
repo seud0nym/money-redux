@@ -1,4 +1,5 @@
 import { Alert, Button, Group, Loader, Modal, Stack, Text, TextInput } from '@mantine/core'
+import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -51,6 +52,7 @@ interface SessionProps {
 function OccurrenceSession(props: SessionProps) {
   const { t } = useTranslation()
   const schedule = useSchedule(props.bill.scheduleUid ?? '')
+  const client = useQueryClient()
   const [snapshot, setSnapshot] = useState<ScheduleDetail>()
   const [reloads, setReloads] = useState(0)
   const [reloading, setReloading] = useState(false)
@@ -59,6 +61,8 @@ function OccurrenceSession(props: SessionProps) {
   async function reload() {
     setReloading(true)
     setSnapshot(undefined)
+    // The occurrence may have been moved too: the list, which gives its date and amount, first.
+    await client.invalidateQueries({ queryKey: ['bills'] })
     await schedule.refetch()
     setReloading(false)
     setReloads((n) => n + 1)
@@ -90,8 +94,10 @@ function OccurrenceForm({
   const digits = currency ? units(currency) : null
   // Typed as a positive number in the schedule's direction, as in the editor.
   const sign = schedule.amountCents > 0 ? 1 : -1
-  const initialAmount =
-    digits === null ? '' : formatAmountInput(bill.amountCents * sign || 0, digits, locale)
+  // Read once: a later read of the list must not change what counts as typed.
+  const [initialAmount] = useState(() =>
+    digits === null ? '' : formatAmountInput(bill.amountCents * sign || 0, digits, locale),
+  )
   const [dueOn, setDueOn] = useState(bill.dueOn ?? occurrenceOn)
   const [amount, setAmount] = useState(initialAmount)
 

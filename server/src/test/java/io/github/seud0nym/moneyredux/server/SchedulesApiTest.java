@@ -361,6 +361,40 @@ class SchedulesApiTest extends ScheduleApiTestBase {
   // ---- create ----------------------------------------------------------------------------------
 
   @Test
+  void createSentAgainWithItsUidMakesNothingNew() throws Exception {
+    ObjectNode in = input(chq, -5_000, "monthly", "2025-01-15").put("uid", Uid.next());
+    JsonNode first = create(in);
+    JsonNode again = create(in);
+
+    assertEquals(in.get("uid").asText(), first.get("uid").asText());
+    assertEquals(first, again);
+    assertEquals(1, count("schedule"));
+    assertEquals(1, count("schedule_split"));
+  }
+
+  @Test
+  void createWithAUidInUseForSomethingElseIsRefused() throws Exception {
+    ObjectNode in = input(chq, -5_000, "monthly", "2025-01-15").put("uid", Uid.next());
+    JsonNode first = create(in);
+    in.put("memo", "CANARY_MEMO");
+
+    assertError(post(SCHEDULES, in.toString(), 409), "UID_IN_USE", null);
+    assertEquals(1, count("schedule"));
+
+    in.remove("memo");
+    delete(at(first.get("uid").asText(), first.get("version").asLong()), 204);
+    assertError(post(SCHEDULES, in.toString(), 409), "UID_IN_USE", null);
+    assertEquals(0, count("schedule"));
+  }
+
+  @Test
+  void createRefusesAUidThatIsNotOne() throws Exception {
+    ObjectNode in = input(chq, -5_000, "monthly", "2025-01-15").put("uid", "CANARY_OTHER");
+
+    assertError(post(SCHEDULES, in.toString(), 400), "BAD_REQUEST", "uid");
+  }
+
+  @Test
   void createMinimalDefaultsNextDueToStartOnAndRulesToDefaults() throws Exception {
     JsonNode d = create(input(chq, -5_000, "monthly", "2025-01-15"));
 
