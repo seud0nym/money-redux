@@ -601,6 +601,144 @@ class ReimportTest {
     assertEquals(0L, r.synced(SyncAction.REPLACED_APP_EDITS));
   }
 
+  // ---- a security's currency (issue #341) ----
+
+  /** {@link #money()} with a second security that Money has no price or activity for. */
+  private StagingFixture moneyWithUnusedSecurity() {
+    return money().security(502, "CANARY_UNUSED_SECURITY");
+  }
+
+  /** Sets an imported security's currency in the app, as an edit since the last import. */
+  private void appCurrency(long mnyId, String code) {
+    assertEquals(
+        1,
+        bk.dsl()
+            .update(SECURITY)
+            .set(SECURITY.CURRENCY_CODE, code)
+            .set(SECURITY.UPDATED_AT_MS, lastFinish() + 1_000)
+            .where(SECURITY.MNY_ID.eq(mnyId))
+            .execute());
+  }
+
+  private void manualPrice(long securityId, String asOf, long priceE10) {
+    bk.dsl()
+        .insertInto(SECURITY_PRICE)
+        .set(SECURITY_PRICE.SECURITY_ID, securityId)
+        .set(SECURITY_PRICE.AS_OF, asOf)
+        .set(SECURITY_PRICE.PRICE_E10, priceE10)
+        .set(SECURITY_PRICE.SOURCE, "manual")
+        .execute();
+  }
+
+  private String currency(long mnyId) {
+    return bk.dsl()
+        .select(SECURITY.CURRENCY_CODE)
+        .from(SECURITY)
+        .where(SECURITY.MNY_ID.eq(mnyId))
+        .fetchOne(SECURITY.CURRENCY_CODE);
+  }
+
+  private List<String> priceDays(long securityId) {
+    return bk.dsl()
+        .select(SECURITY_PRICE.AS_OF)
+        .from(SECURITY_PRICE)
+        .where(SECURITY_PRICE.SECURITY_ID.eq(securityId))
+        .orderBy(SECURITY_PRICE.AS_OF)
+        .fetch(SECURITY_PRICE.AS_OF);
+  }
+
+  @Test
+  void aCurrencyChangedInTheAppGoesBackToMoneysAndThePricesTypedInItGo() {
+    run(moneyWithUnusedSecurity());
+    long changed = id(SECURITY, 502);
+    appCurrency(502, "USD");
+    manualPrice(changed, "2024-04-01", 1_000_000_000_000L);
+    manualPrice(changed, "2024-04-02", 1_010_000_000_000L);
+    // In Money's currency, so these stay: one on another imported security, one on an app security.
+    manualPrice(id(SECURITY, 501), "2024-04-01", 50_000_000_000L);
+    long own =
+        bk.dsl()
+            .insertInto(SECURITY)
+            .set(SECURITY.UID, Uid.next())
+            .set(SECURITY.NAME, "CANARY_APP_SECURITY")
+            .set(SECURITY.KIND, "share")
+            .set(SECURITY.CURRENCY_CODE, "USD")
+            .returning(SECURITY.ID)
+            .fetchOne(SECURITY.ID);
+    manualPrice(own, "2024-04-01", 20_000_000_000L);
+
+    ImportResult r = run(moneyWithUnusedSecurity());
+
+    assertEquals("AUD", currency(502));
+    assertEquals(List.of(), priceDays(changed), "no price is left to be read in Money's currency");
+    assertEquals(1L, r.synced("security", SyncAction.UPDATED));
+    assertEquals(1L, r.synced("security", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(2L, r.synced("security_price", SyncAction.DELETED));
+    assertEquals(2L, r.synced("security_price", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(2L, countsJson(r.importRunId(), "$.tables.security_price.deleted"));
+    assertEquals(3L, countsJson(r.importRunId(), "$.replaced_app_edits"));
+    assertEquals(List.of("2024-03-01", "2024-04-01"), priceDays(id(SECURITY, 501)));
+    assertEquals(List.of("2024-04-01"), priceDays(own));
+
+    ImportResult again = run(moneyWithUnusedSecurity());
+    assertEquals(0L, again.synced(SyncAction.UPDATED));
+    assertEquals(0L, again.synced(SyncAction.DELETED));
+    assertEquals(0L, again.synced(SyncAction.REPLACED_APP_EDITS));
+  }
+
+  @Test
+  void aPriceMoneyAddsReplacesTheOnesTypedInAnotherCurrency() {
+    run(moneyWithUnusedSecurity());
+    long security = id(SECURITY, 502);
+    appCurrency(502, "USD");
+    manualPrice(security, "2024-04-01", 1_000_000_000_000L);
+    manualPrice(security, "2024-04-02", 1_010_000_000_000L);
+
+    // Money now has a price on one of the days.
+    ImportResult r = run(moneyWithUnusedSecurity().price(502, "2024-04-01", 7_000_000));
+
+    assertEquals("AUD", currency(502));
+    var price =
+        bk.dsl()
+            .selectFrom(SECURITY_PRICE)
+            .where(SECURITY_PRICE.SECURITY_ID.eq(security))
+            .fetchSingle();
+    assertEquals("2024-04-01", price.getAsOf());
+    assertEquals(70_000_000_000L, price.getPriceE10());
+    assertEquals("import", price.getSource());
+    assertEquals(1L, r.synced("security_price", SyncAction.INSERTED));
+    assertEquals(2L, r.synced("security_price", SyncAction.DELETED));
+    assertEquals(2L, r.synced("security_price", SyncAction.REPLACED_APP_EDITS), "counted once");
+  }
+
+  @Test
+  void aManualPriceInMoneysCurrencyIsKept() {
+    run(moneyWithUnusedSecurity());
+    manualPrice(id(SECURITY, 502), "2024-04-01", 1_000_000_000_000L);
+
+    // The security changes in Money, but not its currency.
+    ImportResult r =
+        run(moneyWithUnusedSecurity().set("security", 502, "name", "CANARY_RENAMED_SECURITY"));
+
+    assertEquals(1L, r.synced("security", SyncAction.UPDATED));
+    assertEquals(List.of("2024-04-01"), priceDays(id(SECURITY, 502)));
+    assertEquals(0L, r.synced("security_price", SyncAction.DELETED));
+  }
+
+  @Test
+  void aFailedReimportKeepsThePricesAndTheCurrency() {
+    run(moneyWithUnusedSecurity());
+    appCurrency(502, "USD");
+    manualPrice(id(SECURITY, 502), "2024-04-01", 1_000_000_000_000L);
+    appTxn(id(ACCOUNT, 105), null, null, -100);
+
+    // Money drops an account the app still uses, found only after the prices have gone.
+    assertStops(
+        ImportException.Reason.DELETED_ROW_IN_USE,
+        moneyWithUnusedSecurity().exec("delete from account where id = 105"));
+    assertEquals("USD", currency(502));
+  }
+
   // ---- rows made in the app ----
 
   @Test

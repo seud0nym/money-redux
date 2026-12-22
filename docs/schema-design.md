@@ -1224,7 +1224,7 @@ the source of truth for everything that came from it:
 | In both, different in Money | Updated to Money's values |
 | In both, edited in the app since the last import | Replaced by Money's values; counted and reported (`replaced_app_edits`) |
 | In the app, gone from Money | Deleted, or hidden when app-created rows still refer to it (a payee or category); counted |
-| Created in the app (`mny_id` is null) | Never touched |
+| Created in the app (`mny_id` is null) | Never touched, except a price in a currency the re-import replaces (below) |
 
 - Rows are matched only by table and `mny_id`. A re-import of a different Money file (another file's ids) is refused:
   `book` records the source file's identity (the MSISAM salt at header offset 0x72 hashed, never the file name).
@@ -1245,6 +1245,12 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   `lot_disposal` by order within its lot, `investment_txn` and `loan` one per parent. A child row belongs to its
   parent: one the app added to an imported row is replaced like any other edit. A price from elsewhere on a day
   Money also has a price is replaced by Money's (counted as a replaced app edit).
+- A security's currency is Money's (issue #341, decided 2026-12-22): Money is the source of truth, so app data that
+  conflicts with it is what gets fixed. One changed in the app goes back to Money's, and the prices the app holds for
+  that security (any not from Money's price list) are deleted, since they were entered in the other currency and would
+  be misread. Each is counted under `security_price` as deleted and as a replaced app edit, also where Money has a
+  price on the same day. Until staging carries currencies (issues #3 and #104) Money's currency here is the book's base
+  currency, which the import gives every security.
 - Every column of an imported row is Money's (references compared by the referred row's key) except the columns
   Money does not hold, which stay the app's: `institution` website, phone and contact; `account` group, forecast
   flag, sort order, value-only flag, account number (`account_number_last4` and `account_number_secret`), minimum
@@ -1454,10 +1460,14 @@ How it is used:
     Any error while opening an encrypted connection becomes a `KeyedOpenException` with the SQLite result code only
     (26, `SQLITE_NOTADB`, for a wrong key), no message and no cause. Each connection checks `PRAGMA cipher`, so a
     driver without the cipher (xerial's) refuses an encrypted book instead of writing it in plain form.
-  - *Limit, for the user to accept:* the driver keeps the key's hex text, as a Java `String`, in each open
-    connection's config for that connection's life (and in the properties briefly while it opens). Java cannot zero
-    a `String`, so besides the 32 bytes D18.4 names, short-lived copies of the key text are on the heap while
-    connections are open. Avoiding them would mean changing the driver.
+  - *Key text (decided by the user on 2026-12-22, issue #282): blanked once the connection is open.* The driver would
+    keep the key's hex text, as a Java `String`, in each open connection's config for that connection's life. It
+    reads it only while opening, so `ConnectionFactory` overwrites it, through the driver's public API, before the
+    connection is used. `BookEncryptionTest` checks that no `String` the driver holds has the key. *Limit, accepted:*
+    Java cannot zero a `String`, so the text made for each opening, and for a re-key's `VACUUM INTO`, and the
+    driver's byte copies of those statements stay on the heap, unreferenced, until their memory is reused. Avoiding
+    that would mean patching and maintaining the driver, which is not worth it while the key's 32 bytes are in
+    memory anyway (D18.4).
 - **Every book connection sets `PRAGMA temp_store = MEMORY`**, encrypted or not (D18.7). Every connection,
   Flyway's included, already comes from `ConnectionFactory`, so this is one place too.
 - **Claims proved on this driver** (build issue 1, #270), by `BookEncryptionTest` on synthetic data, with
@@ -1640,7 +1650,8 @@ How it is used:
   bytes and the password key, and opens the book.
 - **In memory:** only the data key (32 bytes, in `ConnectionFactory`, which needs it for every new connection). It
   is held until the book closes: at shutdown (the last window closed, plus the grace period), on *Lock now*, or on
-  a signal. It is then zeroed. The password, a typed recovery key and a typed machine key arrive as JSON strings,
+  a signal. It is then zeroed. The key's text, which the driver needs to open a connection, is dropped as soon as
+  the connection is open (D18.1). The password, a typed recovery key and a typed machine key arrive as JSON strings,
   and so cannot be zeroed. None is kept past the request. The server copies each into a byte array that it does
   zero. With *Use the same password* at import (D18.10), the Money password serves both purposes within the import
   request and its run, and neither is kept after that. The book's pooled connections (up to four idle, D18.11)
@@ -2074,6 +2085,21 @@ Run once by the driver build issue, and again before release:
   than the noise. The saving shows where pages must be read again (default cache). A page from a date is a little
   slower: its balance and its row count covered separate ranges, so there was nothing to read twice, and the one
   query tests each row's date in its filters.
+- **Warm-up at start** (issue #283): most of the time of the sidebar balances was not the query. On the perf book the
+  balance query takes about 50 ms; the rest was the fresh JVM loading jOOQ's query classes and every generated table
+  for the first request. `WarmUp` now builds and renders the sidebar's and the register's queries once, on a
+  background thread, while the server starts. It runs nothing and needs no book, so it also works while the book is
+  locked. No table, view or index changed. Measured by alternating `PerfCheck measure` between the old and new code on
+  the same perf books, 20 runs each, 64 MiB cache, median / 95th percentile in ms, sqlite-jdbc-crypt, in a 4-core
+  container (not the ones of the tables above):
+
+  | | before: plain | cipher | after: plain | cipher |
+  |---|---|---|---|---|
+  | sidebar balances | 444 / 600 | 487 / 614 | 142 / 230 | 183 / 228 |
+  | register first page | 163 / 192 | 158 / 179 | 119 / 146 | 113 / 133 |
+
+  Every median is now within the 200 ms bar; the slowest sidebar runs are still a little over it. The other actions
+  did not change beyond the noise.
 
 #### D18.12 Build issues
 

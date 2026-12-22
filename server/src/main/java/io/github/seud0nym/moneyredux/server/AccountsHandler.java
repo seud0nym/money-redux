@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import org.jooq.DSLContext;
 import org.jooq.Record;
+import org.jooq.Select;
 
 /**
  * {@code GET /api/accounts}, {@code GET /api/accounts/{uid}}, {@code POST /api/accounts} and {@code
@@ -46,9 +47,7 @@ final class AccountsHandler {
   static void list(Context ctx) {
     DSLContext dsl = ServerApp.dsl(ctx);
     List<AccountGroupItem> groups =
-        dsl.select(ACCOUNT_GROUP.UID, ACCOUNT_GROUP.NAME, ACCOUNT_GROUP.SORT_ORDER)
-            .from(ACCOUNT_GROUP)
-            .orderBy(ACCOUNT_GROUP.SORT_ORDER, ACCOUNT_GROUP.NAME, ACCOUNT_GROUP.ID)
+        groupsQuery(dsl)
             .fetch(
                 r ->
                     new AccountGroupItem(
@@ -56,22 +55,7 @@ final class AccountsHandler {
                         r.get(ACCOUNT_GROUP.NAME),
                         r.get(ACCOUNT_GROUP.SORT_ORDER)));
     List<AccountSummary> accounts =
-        dsl.select(
-                ACCOUNT.UID,
-                ACCOUNT.NAME,
-                ACCOUNT.KIND,
-                ACCOUNT_GROUP.UID,
-                ACCOUNT.CURRENCY_CODE,
-                V_ACCOUNT_BALANCE.BALANCE_CENTS,
-                V_ACCOUNT_BALANCE.CLEARED_BALANCE_CENTS,
-                ACCOUNT.CLOSED_ON,
-                ACCOUNT.IS_FAVOURITE)
-            .from(ACCOUNT)
-            .join(V_ACCOUNT_BALANCE)
-            .on(V_ACCOUNT_BALANCE.ACCOUNT_ID.eq(ACCOUNT.ID))
-            .leftJoin(ACCOUNT_GROUP)
-            .on(ACCOUNT_GROUP.ID.eq(ACCOUNT.ACCOUNT_GROUP_ID))
-            .orderBy(ACCOUNT.SORT_ORDER, ACCOUNT.NAME, ACCOUNT.ID)
+        accountsQuery(dsl)
             .fetch(
                 r ->
                     new AccountSummary(
@@ -86,6 +70,33 @@ final class AccountsHandler {
                         r.get(ACCOUNT.CLOSED_ON),
                         r.get(ACCOUNT.IS_FAVOURITE) == 1));
     ctx.json(new AccountList(groups, accounts));
+  }
+
+  /** The sidebar's groups, in their order. */
+  static Select<? extends Record> groupsQuery(DSLContext dsl) {
+    return dsl.select(ACCOUNT_GROUP.UID, ACCOUNT_GROUP.NAME, ACCOUNT_GROUP.SORT_ORDER)
+        .from(ACCOUNT_GROUP)
+        .orderBy(ACCOUNT_GROUP.SORT_ORDER, ACCOUNT_GROUP.NAME, ACCOUNT_GROUP.ID);
+  }
+
+  /** The sidebar's accounts with their balances, in their order. */
+  static Select<? extends Record> accountsQuery(DSLContext dsl) {
+    return dsl.select(
+            ACCOUNT.UID,
+            ACCOUNT.NAME,
+            ACCOUNT.KIND,
+            ACCOUNT_GROUP.UID,
+            ACCOUNT.CURRENCY_CODE,
+            V_ACCOUNT_BALANCE.BALANCE_CENTS,
+            V_ACCOUNT_BALANCE.CLEARED_BALANCE_CENTS,
+            ACCOUNT.CLOSED_ON,
+            ACCOUNT.IS_FAVOURITE)
+        .from(ACCOUNT)
+        .join(V_ACCOUNT_BALANCE)
+        .on(V_ACCOUNT_BALANCE.ACCOUNT_ID.eq(ACCOUNT.ID))
+        .leftJoin(ACCOUNT_GROUP)
+        .on(ACCOUNT_GROUP.ID.eq(ACCOUNT.ACCOUNT_GROUP_ID))
+        .orderBy(ACCOUNT.SORT_ORDER, ACCOUNT.NAME, ACCOUNT.ID);
   }
 
   @OpenApi(

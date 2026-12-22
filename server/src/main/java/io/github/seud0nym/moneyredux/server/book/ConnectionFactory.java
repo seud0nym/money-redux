@@ -17,6 +17,7 @@ import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.sqlite.JDBC;
 import org.sqlite.SQLiteConfig;
+import org.sqlite.SQLiteConnection;
 import org.sqlite.SQLiteDataSource;
 import org.sqlite.SQLiteOpenMode;
 
@@ -31,8 +32,9 @@ import org.sqlite.SQLiteOpenMode;
  * key is set through the driver's config, which runs {@code PRAGMA key} as the connection's first
  * statement, on a plain JDBC {@code Statement}: never in the JDBC URL and never through jOOQ. The
  * driver reads its config again for every connection, before any statement of ours can run, so the
- * key cannot be set later by a statement here. A plain book needs no key and opens as it always
- * has, also on xerial's driver (the non-blocking CI job).
+ * key cannot be set later by a statement here. Once the connection is open, the key's text in that
+ * config is overwritten (issue #282). A plain book needs no key and opens as it always has, also on
+ * xerial's driver (the non-blocking CI job).
  */
 final class ConnectionFactory {
 
@@ -336,9 +338,9 @@ final class ConnectionFactory {
    * A data source for an encrypted book. The cipher settings and the key are passed by their
    * property names, not sqlite-jdbc-crypt's own constants, so this compiles on xerial's driver too.
    * The data key is held as bytes and made into the driver's key text afresh for each connection,
-   * so no long-lived object holds it as a {@code String}. Each connection is checked to be
-   * encrypted, so a driver without the cipher (xerial's) fails loudly instead of writing the book
-   * in plain form.
+   * so no long-lived object holds it as a {@code String}: the driver's own copy is overwritten as
+   * soon as the connection is open. Each connection is checked to be encrypted, so a driver without
+   * the cipher (xerial's) fails loudly instead of writing the book in plain form.
    */
   private static final class KeyedDataSource implements DataSource {
 
@@ -390,6 +392,7 @@ final class ConnectionFactory {
       }
       try {
         requireCipher(c);
+        blankKeyText(c);
         return c;
       } catch (SQLFeatureNotSupportedException e) {
         // Ours, with no message: the driver has no cipher.
@@ -402,6 +405,18 @@ final class ConnectionFactory {
         c.close();
         throw new KeyedOpenException(0);
       }
+    }
+
+    /**
+     * Overwrites the key's text in the open connection's config, where the driver would keep it for
+     * the connection's life. The driver reads it only while opening. The pragma is looked up by
+     * name because xerial's driver, which never gets here, has no such constant.
+     */
+    private static void blankKeyText(Connection c) {
+      ((SQLiteConnection) c)
+          .getDatabase()
+          .getConfig()
+          .setPragma(SQLiteConfig.Pragma.valueOf("KEY"), "");
     }
 
     /** The cipher must be in force, or the driver ignored the key and the file is plain. */
