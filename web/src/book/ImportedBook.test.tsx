@@ -226,6 +226,19 @@ describe('a book made by an import (D18.10)', () => {
     expect(screen.getByRole('link', { name: 'About' })).toBeInTheDocument()
   })
 
+  it('leaves the key it showed once the book was locked and unlocked in another window', async () => {
+    renderApp()
+    await startImport()
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+    bookIs({ ...PENDING, stateNumber: 5 })
+    expect(await screen.findByTestId('recovery-key')).toHaveTextContent(KEY)
+    // This window heard of neither. The lock voided the claim, so the key cannot be confirmed here.
+    post.mockResolvedValueOnce(refused('RECOVERY_CLAIM_INVALID'))
+    bookIs({ ...PENDING, stateNumber: 7 })
+    expect(await screen.findByText(/You have not saved your recovery key/)).toBeInTheDocument()
+    expect(screen.queryByTestId('recovery-key')).toBeNull()
+  })
+
   it('opens the app at once for a book with no password', async () => {
     renderApp()
     await startImport({ ...running, claimToken: null })

@@ -74,6 +74,9 @@ export function BookGate({ children }: { children: ReactNode }) {
     void navigate('/import', { replace: true })
   }
 
+  // Another book, after a restore, starts from fresh screens, whatever this window heard of it; so
+  // does a book that was locked and unlocked again, which has another state number.
+  const opening = `${data?.replacements ?? 0}/${data?.stateNumber ?? 0}`
   const loader = (
     <Center h="50vh">
       <Loader aria-label={t('book.loading')} />
@@ -132,7 +135,7 @@ export function BookGate({ children }: { children: ReactNode }) {
       if (outOfReach) return loader
       if (claimToken && data.recoveryKeyPending) {
         return (
-          <Frame>
+          <Frame key={opening}>
             <ClaimRecoveryKeyPage claimToken={claimToken} onDone={claimed} />
           </Frame>
         )
@@ -145,10 +148,6 @@ export function BookGate({ children }: { children: ReactNode }) {
           </Frame>
         )
       }
-      // Another book, after a restore, starts from fresh screens, whatever this window heard of it;
-      // so does a book that was locked and unlocked again, which has another state number.
-      return (
-        <Fragment key={`${data.replacements ?? 0}/${data.stateNumber ?? 0}`}>{children}</Fragment>
-      )
+      return <Fragment key={opening}>{children}</Fragment>
   }
 }
