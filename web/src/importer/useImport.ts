@@ -36,8 +36,8 @@ export function reconnectDelay(attempt: number) {
   return RECONNECT_MS[Math.min(attempt, RECONNECT_MS.length - 1)]
 }
 
-/** The header the upload must carry: a custom header keeps another site's page from posting here. */
-const REQUEST_HEADER = 'X-MoneyRedux-Request'
+/** The header an upload must carry: a custom header keeps another site's page from posting here. */
+export const REQUEST_HEADER = 'X-MoneyRedux-Request'
 
 /** The marker account and the import's state. Fed by {@link useImportEvents}; polls while a run is going. */
 export function useImportInfo() {
@@ -209,6 +209,7 @@ export function useImportEvents() {
           state?: BookStatus['state']
           encrypted?: boolean
           recoveryKeyPending?: boolean
+          replacements?: number
         }
         try {
           message = JSON.parse(String(event.data))
@@ -223,6 +224,7 @@ export function useImportEvents() {
             state: message.state,
             encrypted: message.encrypted,
             recoveryKeyPending: message.recoveryKeyPending,
+            replacements: message.replacements,
           })
           return
         }

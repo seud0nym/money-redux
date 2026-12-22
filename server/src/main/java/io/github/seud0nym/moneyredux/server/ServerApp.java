@@ -65,6 +65,9 @@ public final class ServerApp {
   /** The largest upload accepted, in GB: the file's size is not known beforehand. */
   static final long MAX_UPLOAD_GB = 4;
 
+  /** The largest backup made: a restore's upload, less room for the request's other parts. */
+  static final long MAX_BACKUP_BYTES = MAX_UPLOAD_GB * 1024 * 1024 * 1024 - 1024 * 1024;
+
   private ServerApp() {}
 
   /**
@@ -251,6 +254,7 @@ public final class ServerApp {
                 SchedulesHandler.EXCEPTION_PATH, open(books, SchedulesHandler::deleteException));
             cfg.routes.get(ScheduleDatesHandler.PATH, open(books, ScheduleDatesHandler::get));
             cfg.routes.get(ForecastHandler.PATH, open(books, ForecastHandler::get));
+            cfg.routes.get(SpendingHandler.PATH, open(books, SpendingHandler::get));
             cfg.routes.get(InvestmentsHandler.LIST_PATH, open(books, InvestmentsHandler::list));
             cfg.routes.post(
                 InvestmentsHandler.PRICES_PATH, open(books, InvestmentsHandler::putPrice));

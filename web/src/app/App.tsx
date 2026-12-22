@@ -8,6 +8,7 @@ import { Shell } from './Shell'
 import { AccountScreen } from '../accounts/AccountForm'
 import { AccountsPage } from '../accounts/AccountsPage'
 import { BookGate } from '../book/BookGate'
+import { HomePage } from '../home/HomePage'
 import { InvestmentsPage } from '../investments/InvestmentsPage'
 import { ImportPage } from '../importer/ImportPage'
 import { RegisterPage } from '../register/RegisterPage'
@@ -47,7 +48,8 @@ export function App() {
         <FormatSettingsProvider>
           <Routes>
             <Route element={<Shell />}>
-              <Route index element={<AccountsPage />} />
+              <Route index element={<HomePage />} />
+              <Route path="accounts" element={<AccountsPage />} />
               <Route
                 path="accounts/new"
                 element={

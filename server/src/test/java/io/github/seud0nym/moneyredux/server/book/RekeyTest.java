@@ -644,6 +644,9 @@ class RekeyTest {
         if (op == Op.DECRYPT && step == Step.NEW_KEY_FILE_WRITTEN) {
           continue; // removing encryption writes no new key file
         }
+        if (step == Step.BOOK_LINKED) {
+          continue; // only a restore into an empty place links
+        }
         cases.add(Arguments.of(op, step));
       }
     }

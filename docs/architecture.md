@@ -19,7 +19,8 @@ Moving from standalone to server is a copy of the data file.
 | UI libraries | Mantine (components), TanStack Table and Virtual (register), TanStack Query (API data), Apache ECharts (charts) | Polished defaults and responsive layout; a virtualised register for tens of thousands of rows |
 | Database | SQLite in both modes, `STRICT` tables, WAL mode | One file to back up and move; one engine to test |
 | Data access | jOOQ with code generated from the Flyway migrations, behind a data-access layer | Queries checked at compile time; a later Postgres option stays contained |
-| Portability | Versioned export/import format (zip of JSON) | Backup, no lock-in, the path to any future database |
+| Backup | A full backup is one `age` file with its own password, holding the book's file and, when the book is encrypted, its key file; a restore checks all of it before it replaces a book (schema design D13; built, #277) | One file to keep elsewhere, readable without the app by any `age` tool; a bad backup never costs the live book |
+| Portability | Versioned export/import format (zip of JSON) | No lock-in, the path to any future database |
 | Amounts | Integer cents; quantities and prices as scaled integers | No floating-point money |
 | Money scale | A currency's minor units are the book's `currency.minor_units` (ISO 4217), served by `GET /api/currencies`; the web shows and reads every amount at that scale, never at the digits `Intl` reports (Money scale, below) | `Intl`'s digits are a display custom that differs from ISO for some currencies and between browsers |
 | Money import | `importer/mny`: copy, open read-only, raw archive of every table, target-neutral staging database | Nothing is lost; the staging model is documented and verified |

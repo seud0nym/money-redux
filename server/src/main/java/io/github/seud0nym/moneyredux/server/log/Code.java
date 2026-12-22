@@ -101,6 +101,16 @@ public enum Code implements LogCode {
    */
   BOOK_REKEY_FAILED(
       "book.rekey_failed", Level.ERROR, EnumSet.of(REKEY_REASON), EnumSet.of(EXCEPTION)),
+  /** A full backup of the book was made (D13). */
+  BOOK_BACKED_UP("book.backed_up", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** A backup could not be made; no file is left. */
+  BOOK_BACKUP_FAILED(
+      "book.backup_failed", Level.ERROR, EnumSet.of(BACKUP_REASON), EnumSet.of(EXCEPTION)),
+  /** The book in a backup was checked and put in place (D13). */
+  BOOK_RESTORED("book.restored", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** A backup was not restored, for the reason given; the live book, if any, was not touched. */
+  BOOK_RESTORE_FAILED(
+      "book.restore_failed", Level.WARN, EnumSet.of(BACKUP_REASON), EnumSet.of(EXCEPTION)),
   /** At start, what a re-key interrupted by a crash left was cleaned up or finished (D18.6). */
   BOOK_REKEY_RECOVERED("book.rekey_recovered", Level.WARN, EnumSet.of(REKEY_RECOVERY)),
   /**

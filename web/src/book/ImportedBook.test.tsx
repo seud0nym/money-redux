@@ -88,9 +88,9 @@ function renderApp(path = '/') {
   return client
 }
 
-const NO_BOOK = { state: 'NO_BOOK', encrypted: false, recoveryKeyPending: false }
-const PENDING = { state: 'UNLOCKED', encrypted: true, recoveryKeyPending: true }
-const CONFIRMED = { ...PENDING, recoveryKeyPending: false }
+const NO_BOOK = { state: 'NO_BOOK', encrypted: false, recoveryKeyPending: false, replacements: 0 }
+const PENDING = { state: 'UNLOCKED', encrypted: true, recoveryKeyPending: true, replacements: 0 }
+const CONFIRMED = { ...PENDING, recoveryKeyPending: false, replacements: 0 }
 
 /** The confirm request's answer, after which the server no longer reports the key as pending. */
 const confirmed = async () => {
@@ -229,7 +229,7 @@ describe('a book made by an import (D18.10)', () => {
   it('opens the app at once for a book with no password', async () => {
     renderApp()
     await startImport({ ...running, claimToken: null })
-    bookIs({ state: 'UNLOCKED', encrypted: false, recoveryKeyPending: false })
+    bookIs({ state: 'UNLOCKED', encrypted: false, recoveryKeyPending: false, replacements: 0 })
     importIs(done)
     expect(await screen.findByText('All checks passed.')).toBeInTheDocument()
     expect(post).not.toHaveBeenCalled()

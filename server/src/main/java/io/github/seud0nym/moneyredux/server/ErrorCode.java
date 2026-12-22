@@ -194,9 +194,44 @@ public enum ErrorCode {
    * use, unchanged (docs/schema-design.md D18.6). HTTP 500.
    */
   BOOK_REKEY_FAILED,
+  /** The book could not be backed up; the log says why. HTTP 500. */
+  BACKUP_FAILED,
+  /** The backup would be larger than a restore accepts, so none is made. HTTP 409. */
+  BACKUP_TOO_LARGE,
   /**
-   * The book cannot be locked, re-keyed or set up now: an import is running, or requests did not
-   * finish in time. HTTP 409.
+   * Backup: the encrypted book was opened with its recovery key, so nothing shows that its key
+   * file, and so its password, belongs to it. HTTP 409.
+   */
+  BACKUP_PASSWORD_UNCHECKED,
+  /** Restore: the backup password does not open the backup. HTTP 401. */
+  BACKUP_PASSWORD_WRONG,
+  /** Restore: the file is not a backup of ours, or it is damaged. HTTP 400. */
+  BACKUP_INVALID,
+  /** Restore: a later version of the app made the backup. HTTP 400. */
+  BACKUP_TOO_NEW,
+  /**
+   * Restore: the backup holds an encrypted book, so the book's password or recovery key is needed
+   * as well as the backup password. HTTP 400.
+   */
+  BACKUP_BOOK_SECRET_NEEDED,
+  /**
+   * Restore: the key file in the backup is not its book's, so the book's password cannot open it;
+   * its recovery key can. HTTP 400.
+   */
+  BACKUP_KEY_FILE_INVALID,
+  /**
+   * Restore: the checked book could not be put in place, or its copy could not be written; the book
+   * that was there, if any, is unchanged. HTTP 500.
+   */
+  RESTORE_FAILED,
+  /**
+   * Restore: the backup's book is in place and open, but its key file is not: the next start
+   * finishes it. HTTP 500.
+   */
+  RESTORE_KEY_FILE_PENDING,
+  /**
+   * The book cannot be locked, re-keyed, set up, backed up or restored now: an import is running,
+   * or requests did not finish in time. HTTP 409.
    */
   BOOK_BUSY,
   /**

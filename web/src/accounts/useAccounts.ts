@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
+import { inputFromAccount } from './accountDraft'
 import type { AccountDetail, AccountInput } from './accountDraft'
 
 export function useAccounts() {
@@ -54,5 +55,31 @@ export function useSaveAccount() {
       void client.invalidateQueries({ queryKey: ['account'] })
       void client.invalidateQueries({ queryKey: ['register'] })
     },
+  })
+}
+
+/**
+ * A save replaces the whole account, so this reads it, changes only `favourite` and sends it back at
+ * the version read: a change made elsewhere in between is refused (`STALE`), not overwritten.
+ */
+export function useSetFavourite() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ uid, favourite }: { uid: string; favourite: boolean }) => {
+      const read = await api.GET('/api/accounts/{uid}', { params: { path: { uid } } })
+      if (read.error || !read.data) throw apiError(read.error)
+      const { error, data } = await api.PUT('/api/accounts/{uid}', {
+        params: { path: { uid }, query: { version: read.data.version } },
+        body: { ...inputFromAccount(read.data), favourite },
+      })
+      if (error || !data) throw apiError(error)
+      return data
+    },
+    // Pending until the list is read again, so the star cannot be pressed on an old state.
+    onSettled: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ['accounts'] }),
+        client.invalidateQueries({ queryKey: ['account'] }),
+      ]),
   })
 }

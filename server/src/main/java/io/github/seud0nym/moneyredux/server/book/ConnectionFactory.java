@@ -83,6 +83,37 @@ final class ConnectionFactory {
   }
 
   /**
+   * For the whole check of a copy of a book: nothing is written through it, but it is not opened
+   * read-only, since SQLite then leaves out the {@code CHECK} constraints and {@code
+   * integrity_check} passes rows that break them. It may leave sidecar files beside the copy.
+   *
+   * @param dataKey the copy's key, or null for a plain copy; it is copied
+   */
+  static DataSource checkOf(Path copy, byte[] dataKey) {
+    SQLiteConfig config = new SQLiteConfig();
+    config.setTempStore(SQLiteConfig.TempStore.MEMORY);
+    config.resetOpenMode(SQLiteOpenMode.CREATE);
+    return source(copy, config, dataKey);
+  }
+
+  /**
+   * As {@link #checkOf(Path, byte[])}, with the key {@code like} holds (or none): for a copy of the
+   * book {@code like} is open on. Its own copy of the key is the caller's to {@link #forget}.
+   */
+  static DataSource checkOf(Path copy, DataSource like) {
+    DataSource source = like instanceof PooledDataSource pool ? pool.source() : like;
+    if (!(source instanceof KeyedDataSource keyed)) {
+      return checkOf(copy, (byte[]) null);
+    }
+    byte[] key = keyed.key();
+    try {
+      return checkOf(copy, key);
+    } finally {
+      Arrays.fill(key, (byte) 0);
+    }
+  }
+
+  /**
    * One connection to a re-key's copy, for its check and nothing else (docs/schema-design.md D18.6
    * step 4): in journal mode {@code DELETE}, so the copy never gets a write-ahead log; temporary
    * storage in memory; never creating the file. The caller closes it.
@@ -322,6 +353,13 @@ final class ConnectionFactory {
       this.url = url;
       this.settings = settings;
       this.dataKey = dataKey;
+    }
+
+    synchronized byte[] key() {
+      if (forgotten) {
+        throw new IllegalStateException("the book is closed");
+      }
+      return dataKey.clone();
     }
 
     synchronized void forget() {

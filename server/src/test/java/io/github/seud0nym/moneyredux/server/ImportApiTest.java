@@ -361,6 +361,12 @@ class ImportApiTest {
 
   private void assertTempRootEmpty() throws IOException {
     if (Files.exists(tempRoot)) {
+      // The server deletes an upload's parts as the request completes, which can be just after the
+      // client has the response: wait for that, then check (issue #402).
+      long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+      while (spooled() && System.nanoTime() < deadline) {
+        Thread.onSpinWait();
+      }
       // Only the (empty) spool folder may remain.
       try (Stream<Path> s = Files.walk(tempRoot)) {
         assertEquals(
@@ -368,6 +374,17 @@ class ImportApiTest {
             s.sorted().toList(),
             "the import temp root is left empty");
       }
+    }
+  }
+
+  /** Whether the spool folder holds any part of an upload. */
+  private boolean spooled() throws IOException {
+    Path spool = tempRoot.resolve("spool");
+    if (!Files.exists(spool)) {
+      return false;
+    }
+    try (Stream<Path> s = Files.list(spool)) {
+      return s.findAny().isPresent();
     }
   }
 

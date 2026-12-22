@@ -84,6 +84,8 @@ public final class PerfCheck {
           "registerDeep",
           "forecast1y",
           "forecast5y",
+          "spending30d",
+          "spending1y",
           "checkpoint",
           "vacuumInto",
           "fileCopy",
@@ -461,6 +463,9 @@ public final class PerfCheck {
       String forecast = base + "/api/forecast?account=" + main;
       ms.put("forecast1y", get(http, forecast + "&until=2026-12-31"));
       ms.put("forecast5y", get(http, forecast + "&until=2030-12-31"));
+      // The Home page's default 30 days, then a year.
+      ms.put("spending30d", get(http, base + "/api/spending"));
+      ms.put("spending1y", get(http, base + "/api/spending?from=2025-01-01&to=2025-12-31"));
     } finally {
       app.stop();
       tracker.close();

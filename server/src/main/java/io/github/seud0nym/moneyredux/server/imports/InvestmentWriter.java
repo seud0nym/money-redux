@@ -506,8 +506,8 @@ final class InvestmentWriter {
   /**
    * Each investment account's value, as staging's {@code v_account_value} defines it (verified
    * against Money): its own cash, plus its positive holdings at each security's latest price, plus
-   * the cash of every non-investment account linked to it in either direction. Unknown (null) when
-   * a holding has no price. Quantity times price is exact, rounded half-up once per holding.
+   * the cash of its linked cash accounts ({@link Holdings#linkedCash}). Unknown (null) when a
+   * holding has no price. Quantity times price is exact, rounded half-up once per holding.
    */
   void checkAccountValues() {
     Map<Long, Long> balances =
@@ -565,6 +565,7 @@ final class InvestmentWriter {
         related.put(r.get(ACCOUNT.ID), r.get(ACCOUNT.RELATED_ACCOUNT_ID));
       }
     }
+    Map<Long, Set<Long>> linkedCash = Holdings.linkedCash(kinds, related);
     long wrong = 0;
     Long first = null;
     for (StagedInvestments.AccountValue v : inv.values()) {
@@ -578,14 +579,8 @@ final class InvestmentWriter {
           total = total.add(BigInteger.valueOf(hv));
         }
       }
-      for (Map.Entry<Long, String> e : kinds.entrySet()) {
-        long other = e.getKey();
-        boolean linked =
-            Objects.equals(related.get(account), other)
-                || Objects.equals(related.get(other), account);
-        if (linked && !"investment".equals(e.getValue())) {
-          total = total.add(BigInteger.valueOf(balances.getOrDefault(other, 0L)));
-        }
+      for (Long other : linkedCash.getOrDefault(account, Set.of())) {
+        total = total.add(BigInteger.valueOf(balances.getOrDefault(other, 0L)));
       }
       Long app = unpriced ? null : total.longValueExact();
       if (!Objects.equals(app, v.valueCents())) {

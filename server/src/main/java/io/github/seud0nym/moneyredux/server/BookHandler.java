@@ -4,24 +4,32 @@ import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import io.javalin.config.JavalinConfig;
 import io.javalin.http.Context;
 import io.javalin.http.Handler;
+import io.javalin.http.UploadedFile;
 import io.javalin.openapi.HttpMethod;
 import io.javalin.openapi.OpenApi;
 import io.javalin.openapi.OpenApiContent;
+import io.javalin.openapi.OpenApiContentProperty;
 import io.javalin.openapi.OpenApiNullable;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 
 /**
  * The book's state, unlock, lock and setup, and encrypting, re-keying, removing the encryption of
- * and changing the password of the book (docs/schema-design.md D18.3, D18.4, D18.6, D18.8, D18.9).
- * These routes are served in every state; every other book route waits for {@code UNLOCKED}.
+ * and changing the password of the book (docs/schema-design.md D18.3, D18.4, D18.6, D18.8, D18.9);
+ * and its full backup and restore (D13). These routes are served in every state; every other book
+ * route waits for {@code UNLOCKED}.
  *
  * <p>The routes that carry a password or a key read their body with {@link SecretBody}: any failure
  * is 400 {@code INVALID_REQUEST} with no detail, and nothing of it is logged. In server mode they
@@ -52,6 +60,12 @@ final class BookHandler {
   static final String MACHINE_KEY_PATH = "/api/book/machine-key";
   static final String MACHINE_KEY_REVOKE_PATH = "/api/book/machine-key/revoke";
 
+  static final String BACKUP_PATH = "/api/book/backup";
+  static final String RESTORE_PATH = "/api/book/restore";
+
+  /** The name a backup is downloaded as: never the book's own name. */
+  static final String BACKUP_FILE = "money-redux-backup.age";
+
   /** Every route of this handler starts with it. */
   static final String PREFIX = "/api/book/";
 
@@ -65,6 +79,10 @@ final class BookHandler {
   private static final String CONFIRM_PLAIN = "confirmNotEncrypted";
   private static final String NEW_PASSWORD = "newPassword";
   private static final String MACHINE_KEY = "machineKey";
+
+  private static final String BACKUP_PASSWORD = "backupPassword";
+  private static final String CONFIRM_REPLACE = "confirmReplace";
+  private static final String FILE = "file";
 
   private BookHandler() {}
 
@@ -88,6 +106,8 @@ final class BookHandler {
     cfg.routes.get(MACHINE_KEY_PATH, masked(BookHandler::machineKeyState));
     cfg.routes.post(MACHINE_KEY_PATH, masked(BookHandler::makeMachineKey));
     cfg.routes.post(MACHINE_KEY_REVOKE_PATH, masked(BookHandler::revokeMachineKey));
+    cfg.routes.post(BACKUP_PATH, masked(BookHandler::backup));
+    cfg.routes.post(RESTORE_PATH, BookHandler::restore);
   }
 
   /**
@@ -112,10 +132,18 @@ final class BookHandler {
 
   /** What goes over the WebSocket when the state changes, and when a window connects. */
   public record BookMessage(
-      String type, BookState state, boolean encrypted, boolean recoveryKeyPending) {
+      String type,
+      BookState state,
+      boolean encrypted,
+      boolean recoveryKeyPending,
+      int replacements) {
     static BookMessage of(BookStatus status) {
       return new BookMessage(
-          WS_TYPE, status.state(), status.encrypted(), status.recoveryKeyPending());
+          WS_TYPE,
+          status.state(),
+          status.encrypted(),
+          status.recoveryKeyPending(),
+          status.replacements());
     }
   }
 
@@ -145,6 +173,9 @@ final class BookHandler {
   public record ChangePassword(
       @OpenApiNullable String password, @OpenApiNullable String recoveryKey, String newPassword) {}
 
+  /** Request of {@code POST /api/book/backup}: the password the backup is to be opened with. */
+  public record BackupRequest(String backupPassword) {}
+
   /** Response of {@code POST /api/book/setup/key}: in 14 groups of four joined by {@code -}. */
   public record NewRecoveryKey(String recoveryKey) {}
 
@@ -166,7 +197,11 @@ final class BookHandler {
    * instead of asking for one, so a secret never crosses the network only to be refused.
    */
   public record BookStateView(
-      BookState state, boolean encrypted, boolean recoveryKeyPending, boolean secretsAllowed) {}
+      BookState state,
+      boolean encrypted,
+      boolean recoveryKeyPending,
+      int replacements,
+      boolean secretsAllowed) {}
 
   @OpenApi(
       path = STATE_PATH,
@@ -185,7 +220,12 @@ final class BookHandler {
     noStore(ctx);
     BookStatus s = holder(ctx).status();
     ctx.json(
-        new BookStateView(s.state(), s.encrypted(), s.recoveryKeyPending(), safeForSecrets(ctx)));
+        new BookStateView(
+            s.state(),
+            s.encrypted(),
+            s.recoveryKeyPending(),
+            s.replacements(),
+            safeForSecrets(ctx)));
   }
 
   @OpenApi(
@@ -1001,6 +1041,186 @@ final class BookHandler {
         Arrays.fill(bytes, (byte) 0);
       }
       ctx.json(new MachineKeyState(false));
+    }
+  }
+
+  // ---- backup and restore (D13) ----------------------------------------------------------------
+
+  @OpenApi(
+      path = BACKUP_PATH,
+      methods = HttpMethod.POST,
+      operationId = "backUpBook",
+      summary = "Make a full backup of the book, with its key file, and download it",
+      description =
+          "An age file (age-encryption.org) with the backup password, holding a manifest, the"
+              + " book's file as it is and, for an encrypted book, its key file: restoring it needs"
+              + " the backup password and the book's password or recovery key. Errors: 400"
+              + " INVALID_REQUEST, 401 UNLOCK_FAILED (server mode, a client that is not loopback, for"
+              + " a key file that is missing or invalid), 403 SECRET_NEEDS_TLS, 409 NO_BOOK,"
+              + " BOOK_BUSY (an import is running), BOOK_KEY_FILE_MISSING, BOOK_KEY_FILE_INVALID,"
+              + " BACKUP_PASSWORD_UNCHECKED (the book was opened with its recovery key) or"
+              + " BACKUP_TOO_LARGE (a restore would not accept it), 423 BOOK_LOCKED, 500"
+              + " BACKUP_FAILED.",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = BackupRequest.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {
+              @OpenApiContent(
+                  mimeType = "application/octet-stream",
+                  type = "string",
+                  format = "binary")
+            }),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "500",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void backup(Context ctx) {
+    noStore(ctx);
+    requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(BACKUP_PASSWORD))) {
+      byte[] bytes = PasswordKey.utf8Nfc(CharBuffer.wrap(body.requiredString(BACKUP_PASSWORD)));
+      Path file;
+      try {
+        file = holder(ctx).backup(bytes);
+      } finally {
+        Arrays.fill(bytes, (byte) 0);
+      }
+      // Whole before the first byte is sent, and sent with its length: a download that is cut off
+      // is seen as one by the browser.
+      long size;
+      InputStream in;
+      try {
+        size = Files.size(file);
+        in =
+            Files.newInputStream(file, StandardOpenOption.READ, StandardOpenOption.DELETE_ON_CLOSE);
+      } catch (IOException e) {
+        holder(ctx).discardBackup(file);
+        throw new ApiException(500, ErrorCode.BACKUP_FAILED, Map.of());
+      }
+      ctx.disableCompression();
+      ctx.contentType("application/octet-stream");
+      ctx.header("Content-Disposition", "attachment; filename=\"" + BACKUP_FILE + "\"");
+      ctx.header("Content-Length", Long.toString(size));
+      ctx.result(in);
+    }
+  }
+
+  @OpenApi(
+      path = RESTORE_PATH,
+      methods = HttpMethod.POST,
+      operationId = "restoreBook",
+      summary = "Restore a backup: check all of it, then put its book in place and open it",
+      description =
+          "Multipart: part file (the backup); part backupPassword; for a backup of an encrypted"
+              + " book, one of parts password (the book's, as it was when the backup was made) and"
+              + " recoveryKey; and, when a book is open, part confirmReplace (true): it is replaced."
+              + " While there is no book, the backup's becomes it. Header X-MoneyRedux-Request is"
+              + " required. The open book is only touched once the whole backup has been checked."
+              + " Errors: 400 INVALID_REQUEST, BACKUP_INVALID, BACKUP_TOO_NEW,"
+              + " BACKUP_BOOK_SECRET_NEEDED, BACKUP_KEY_FILE_INVALID (use the recovery key) or"
+              + " RECOVERY_KEY_INVALID, 401 BACKUP_PASSWORD_WRONG or UNLOCK_FAILED (the book's"
+              + " password or recovery key), 403 SECRET_NEEDS_TLS, 409 BOOK_EXISTS (confirmReplace"
+              + " is needed, or a book was made there meanwhile) or BOOK_BUSY, 423"
+              + " BOOK_LOCKED, 500 RESTORE_FAILED (the book is unchanged) or"
+              + " RESTORE_KEY_FILE_PENDING (the backup is restored and open; its key file is"
+              + " finished at the next start).",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              content = {
+                @OpenApiContent(
+                    mimeType = "multipart/form-data",
+                    properties = {
+                      @OpenApiContentProperty(name = "file", type = "string", format = "binary"),
+                      @OpenApiContentProperty(name = "backupPassword", type = "string"),
+                      @OpenApiContentProperty(name = "password", type = "string"),
+                      @OpenApiContentProperty(name = "recoveryKey", type = "string"),
+                      @OpenApiContentProperty(name = "confirmReplace", type = "string")
+                    })
+              }),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = BookStatus.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "500",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void restore(Context ctx) {
+    noStore(ctx);
+    requireSafeForSecrets(ctx);
+    // As for an import's upload: a page on another site cannot send this header.
+    String marker = ctx.header(ImportHandler.REQUEST_HEADER);
+    if (marker == null || marker.isBlank()) {
+      throw SecretBody.invalid();
+    }
+    UploadedFile upload = ImportHandler.uploadedFile(ctx);
+    String backupPassword = ctx.formParam(BACKUP_PASSWORD);
+    String password = ctx.formParam(PASSWORD);
+    String recoveryKey = ctx.formParam(RECOVERY_KEY);
+    if (upload == null
+        || backupPassword == null
+        || backupPassword.isEmpty()
+        || (password != null && (password.isEmpty() || recoveryKey != null))
+        || (recoveryKey != null && recoveryKey.isEmpty())) {
+      throw SecretBody.invalid();
+    }
+    // The form's parts are Strings, which cannot be zeroed; the copies made of them here are.
+    byte[] outer = PasswordKey.utf8Nfc(backupPassword);
+    byte[] inner = password == null ? null : PasswordKey.utf8Nfc(password);
+    char[] typedKey = recoveryKey == null ? null : recoveryKey.toCharArray();
+    try {
+      ctx.json(
+          holder(ctx)
+              .restore(
+                  upload.content(),
+                  outer,
+                  inner,
+                  typedKey,
+                  "true".equals(ctx.formParam(CONFIRM_REPLACE))));
+    } finally {
+      Arrays.fill(outer, (byte) 0);
+      if (inner != null) {
+        Arrays.fill(inner, (byte) 0);
+      }
+      if (typedKey != null) {
+        Arrays.fill(typedKey, '\0');
+      }
     }
   }
 

@@ -18,6 +18,7 @@ import { errorText } from '../api/errors'
 import { useUnauthorized } from '../api/session'
 import { useHealth } from '../api/useHealth'
 import { PlainBookNotice } from '../book/PlainBookNotice'
+import { RestorePendingNotice } from '../book/BackupSettings'
 import { RecoveryKeyNotice } from '../book/RecoveryKeyNotice'
 import { useKnownBookState, useLock, useSecretsBlocked } from '../book/useBook'
 
@@ -95,6 +96,7 @@ export function Shell() {
               <NavLink to="/" end>
                 {t('nav.home')}
               </NavLink>
+              <NavLink to="/accounts">{t('nav.accounts')}</NavLink>
               <NavLink to="/bills">{t('nav.bills')}</NavLink>
               <NavLink to="/investments">{t('nav.investments')}</NavLink>
               <NavLink to="/import">{t('nav.import')}</NavLink>
@@ -117,6 +119,7 @@ export function Shell() {
         )}
         <PlainBookNotice />
         <RecoveryKeyNotice />
+        <RestorePendingNotice />
         <Outlet />
       </AppShell.Main>
     </AppShell>

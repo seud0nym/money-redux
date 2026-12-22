@@ -7,6 +7,7 @@ import io.github.seud0nym.moneyredux.server.ConfigKey;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
 import io.github.seud0nym.moneyredux.server.Mode;
 import io.github.seud0nym.moneyredux.server.book.Argon2Timing;
+import io.github.seud0nym.moneyredux.server.book.BackupException;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.BookKeyException;
 import io.github.seud0nym.moneyredux.server.book.Rekey;
@@ -36,6 +37,7 @@ public enum Field implements LogField {
   BOOK_KEY_REASON(BookKeyException.Reason.class),
   REKEY_REASON(RekeyException.Reason.class),
   REKEY_RECOVERY(Rekey.Recovery.class),
+  BACKUP_REASON(BackupException.Reason.class),
   MIGRATIONS(FieldKind.NUM),
   BROWSER(AppWindow.Browser.class),
   STANDALONE_REASON(StandaloneException.Reason.class),

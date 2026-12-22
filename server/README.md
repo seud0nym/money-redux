@@ -123,7 +123,7 @@ example `0.0.0.0/0`) serves your books to whoever can reach the port. At every s
 Decision: `docs/schema-design.md` D18.5. In server mode a password or a key must not cross the network in clear,
 in a request or in a response. Every route that carries one (unlock, setup, encrypt, remove encryption, change
 password, replace the recovery key, *Show recovery key*, the machine key, the import that makes the book, the claim and
-confirmation of its recovery key, and *Lock now*, which only a window that could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:
+confirmation of its recovery key, backup and restore, and *Lock now*, which only a window that could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:
 
 - the client is loopback (the app on the server itself), or
 - the request came through a proxy listed in `trusted-proxies` that sent exactly one `X-Forwarded-Proto`, `https`.
@@ -162,6 +162,22 @@ after use; it is never in a flag or the environment, which show up in `docker in
 **What it protects.** A stolen backup or a stolen book file on its own: neither holds the machine key. **What it does
 not.** A stolen server, or a copy of its disk, with the key file on it: whoever has both can open the book, as the
 server does. Keep the key file off backups of the data folder.
+
+## Backup and restore
+
+Decision: `docs/schema-design.md` D13. *Settings → Backup* makes one file, `money-redux-backup-<date>.age`, encrypted
+with a backup password. It holds the whole book and, for an encrypted book, its key file. The server keeps no copy.
+
+- **On a new machine:** start the app, choose *Restore from a backup* on the setup screen, and give the file, the
+  backup password, and the book's password or recovery key.
+- **Over the open book:** *Settings → Backup → Restore from a backup*. The open book is replaced, and not kept: make a
+  backup of it first if it may be wanted.
+- **Over a book that is locked for good or damaged:** stop the server, move the book file and its `.keys` file out of
+  the data folder, start the server, and restore as on a new machine.
+- The restored book has the password, recovery key and machine key it had when it was backed up. If the server's
+  machine key file holds a newer one, the next start is locked, until a new machine key is made.
+- Any `age` tool opens the file with the backup password (`age -d`); inside is a zip with `manifest.json`, `book.keys`
+  and `book.db`.
 
 ## Standalone lifecycle
 
@@ -279,7 +295,8 @@ investment activities, tax lots, stock splits and latest prices (`InvestmentsHan
   none.
 - **Market value**: the exact quantity (before its rounding to 10^-8) x latest price, in the security's currency. A
   price dated before a split is put in today's units (divided by `new_units / old_units`), and the price returned is
-  that adjusted one. An account's value adds its own cash and its linked cash account's balance, as Money shows it. A
+  that adjusted one. An account's value adds its own cash and the balances of its linked cash accounts, as Money
+  shows it: every non-investment account linked to it, whichever of the two names the other. A
   value-only account (D5) is valued at its balance, which its valuation adjustments set.
 
 Every product of scaled values is exact (`BigInteger`). Rounding is half-up, once for each figure the API returns

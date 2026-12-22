@@ -11,15 +11,15 @@ import java.util.List;
  * @param valueOnly the account is kept by valuation adjustments (decision D5)
  * @param cashCents the account's own balance, void transactions excluded
  * @param valuedOn value-only accounts: the date of the latest valuation adjustment; else null
- * @param linkedCash the linked cash account, or null
+ * @param linkedCash the linked cash accounts, in account order: every non-investment account linked
+ *     to this one, whichever of the two names the other
  * @param marketValueCents sum of the holdings' market values; null if one is unknown or priced in
  *     another currency
  * @param costBasisCents sum of the holdings' cost bases; null if one is unknown
  * @param unrealisedGainCents market value minus cost basis; null if either is null
  * @param realisedGainCents gains on sales, sold-out holdings included; null if one is unknown
  * @param valueCents value-only accounts: {@code cashCents}; else market value plus cash plus the
- *     linked cash balance, null if the market value is null or the linked account's currency
- *     differs
+ *     linked cash balances, null if the market value is null or a linked account's currency differs
  */
 public record InvestmentAccount(
     String uid,
@@ -29,7 +29,7 @@ public record InvestmentAccount(
     boolean valueOnly,
     long cashCents,
     @OpenApiNullable String valuedOn,
-    @OpenApiNullable LinkedCash linkedCash,
+    List<LinkedCash> linkedCash,
     List<HoldingItem> holdings,
     @OpenApiNullable Long marketValueCents,
     @OpenApiNullable Long costBasisCents,
