@@ -215,19 +215,28 @@ public final class BookHolder implements AutoCloseable {
    * Before anything is made beside a book that does not exist yet: its folder, and the book's lock
    * if the start had no folder to take it in. The caller holds {@code attempts}.
    *
-   * @throws ApiException 409 {@code BOOK_BUSY} if another app holds the book, 500 {@code
-   *     INTERNAL_ERROR} if it cannot be locked
+   * @throws ApiException 409 {@code BOOK_BUSY} if another app holds the book, 409 {@code
+   *     BOOK_EXISTS} if one made it before the lock was taken, 500 {@code INTERNAL_ERROR} if it
+   *     cannot be locked
    */
   private void prepareLockedFolder() {
     BookStarter.prepareFolder(file, log);
     if (fileLock == null) {
+      BookLock lock;
       try {
-        fileLock = BookStarter.lock(file, log);
+        lock = BookStarter.lock(file, log);
       } catch (BookException e) {
         throw e.reason() == BookException.Reason.IN_USE
             ? conflict(ErrorCode.BOOK_BUSY)
             : internal();
       }
+      // Again, under the lock: an app that made the book and left since the caller looked must not
+      // have its key file replaced.
+      if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+        lock.close();
+        throw conflict(ErrorCode.BOOK_EXISTS);
+      }
+      fileLock = lock;
     }
   }
 
@@ -1772,14 +1781,24 @@ public final class BookHolder implements AutoCloseable {
         attempts.lock();
         try {
           dropClaim();
-          // Last: until the book is closed, no other app may clean up beside it.
-          if (fileLock != null) {
-            fileLock.close();
-          }
         } finally {
           attempts.unlock();
         }
       }
+    }
+    // Reached only if everything closed: an import that would not stop, or a book that did not
+    // close, keeps the lock until the process ends.
+    releaseLock();
+  }
+
+  private void releaseLock() {
+    attempts.lock();
+    try {
+      if (fileLock != null) {
+        fileLock.close();
+      }
+    } finally {
+      attempts.unlock();
     }
   }
 

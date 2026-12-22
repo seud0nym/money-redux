@@ -105,16 +105,16 @@ class BookStarterTest {
     Path file = tmp.resolve(CANARY_BOOK_DIR).resolve("CANARY_BOOK_NAME_9d4b.sqlite");
     try (BookHolder holder = BookStarter.start(config(file), log)) {
       Files.createDirectories(file.getParent());
-      try (BookLock other = BookLock.acquire(file)) {
+      try (BookLock other = BookLock.acquire(file, log)) {
         ApiException e = assertThrows(ApiException.class, holder::setupPlain);
         assertEquals(409, e.status());
         assertFalse(Files.exists(file));
       }
       holder.setupPlain();
-      BookException e = assertThrows(BookException.class, () -> BookLock.acquire(file));
+      BookException e = assertThrows(BookException.class, () -> BookLock.acquire(file, log));
       assertEquals(BookException.Reason.IN_USE, e.reason());
     }
-    BookLock.acquire(file).close();
+    BookLock.acquire(file, log).close();
     assertFalse(logged().contains(CANARY_BOOK_DIR));
     assertFalse(logged().contains("CANARY_BOOK_NAME_9d4b"));
   }

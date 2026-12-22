@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.abort;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.BookHolder;
@@ -126,6 +127,30 @@ class BookLockTest {
     assertEquals(BookException.Reason.LOCK_FAILED, e.reason());
     assertFalse(logged().contains(CANARY_BOOK_DIR), "no path in the log");
     assertFalse(logged().contains(CANARY_BOOK_NAME), "no file name in the log");
+  }
+
+  @Test
+  void aLinkToAHeldBookAndTheBookBehindAHeldLinkAreRefused() throws Exception {
+    Path book = plainBook();
+    Path link = tmp.resolve("CANARY_LOCK_LINK_71de.sqlite");
+    try {
+      Files.createSymbolicLink(link, book);
+    } catch (IOException | UnsupportedOperationException e) {
+      abort("links cannot be made here");
+    }
+    for (Path[] pair : new Path[][] {{book, link}, {link, book}}) {
+      try (BookHolder first = BookStarter.start(config(pair[0]), log)) {
+        BookException e =
+            assertThrows(BookException.class, () -> BookStarter.start(config(pair[1]), log));
+
+        assertEquals(BookException.Reason.IN_USE, e.reason());
+      }
+    }
+    BookStarter.start(config(link), log).close();
+    for (String canary :
+        new String[] {CANARY_BOOK_DIR, CANARY_BOOK_NAME, "CANARY_LOCK_LINK_71de"}) {
+      assertFalse(logged().contains(canary), "no path in the log");
+    }
   }
 
   @Test

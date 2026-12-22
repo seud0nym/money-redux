@@ -118,7 +118,9 @@ Decided in issue #164.
   exists. SQLite gives the WAL and SHM sidecars the main file's permissions. Where there are no POSIX permissions
   (Windows) the inherited ACL of the data folder applies, and where permissions cannot be set at all (FAT, exFAT) the book is made with the folder's inherited permissions rather than failing.
 - **One running app per book.** Before start cleans up after an interrupted write, the app takes an OS lock on
-  `<book file name>.in-use` beside the book, and holds it until the book is closed (issue #288). A second process
+  `<book file name>.in-use` beside the book (for a book that is a link, beside the file it leads to as well), and
+  holds it until the book is closed (issue #288); if an import will not stop, or the book does not close, it is
+  held until the process ends. A second process
   on the same book, in either mode, logs `book.failed` with `IN_USE` and exits without touching the first one's
   files; a lock file that cannot be opened or locked stops the start too (`LOCK_FAILED`). The empty file stays,
   and a process that dies holds no lock. If the book's folder does not exist yet, start makes nothing and takes

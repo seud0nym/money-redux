@@ -64,11 +64,12 @@ public final class BookStarter {
     // Refused before anything is written beside the book.
     ImportStarter.check(config);
     // Before any cleanup: what it would remove may be a running app's write in progress. With no
-    // folder there is nothing to remove, and none is made: the holder locks when it makes one.
+    // folder there is no book, and none is made: nothing beside it is touched, even if another app
+    // makes it meanwhile, and the holder locks when it makes the folder.
     Path parent = file.toAbsolutePath().getParent();
     BookLock lock = parent != null && Files.isDirectory(parent) ? lock(file, log) : null;
     try {
-      BookHolder holder = start(config, log, locale, throttle, file);
+      BookHolder holder = start(config, log, locale, throttle, file, lock != null);
       if (lock != null) {
         holder.holdUntilClosed(lock);
       }
@@ -88,23 +89,25 @@ public final class BookStarter {
    */
   static BookLock lock(Path file, Log log) {
     try {
-      return BookLock.acquire(file);
+      return BookLock.acquire(file, log);
     } catch (BookException e) {
       throw failed(log, e);
     }
   }
 
   private static BookHolder start(
-      Config config, Log log, Locale locale, UnlockThrottle throttle, Path file) {
-    // What a re-key interrupted by a crash left: removed, or finished, so the book opens (D18.6).
-    Rekey.recover(file, log);
-    // A key file's temporary copy, left by a write that did not finish (D18.2).
-    KeyFile.deleteLeftover(file, log);
+      Config config, Log log, Locale locale, UnlockThrottle throttle, Path file, boolean haveLock) {
+    if (haveLock) {
+      // What a re-key interrupted by a crash left: removed, or finished, so the book opens (D18.6).
+      Rekey.recover(file, log);
+      // A key file's temporary copy, left by a write that did not finish (D18.2).
+      KeyFile.deleteLeftover(file, log);
+    }
     Path spool = ImportStarter.spoolDir(config, log);
     Function<Book, ImportService> imports = b -> ImportStarter.open(config, b, log);
     // Not following a link: a link whose target is missing is not a vacant path, and setup could
     // not make the book there. Reading it below reports it.
-    if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+    if (!haveLock || !Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
       warnIfShared(file, log);
       return new BookHolder(
           file, log, locale, imports, spool, throttle, BookState.NO_BOOK, false, null);
