@@ -53,6 +53,10 @@ final class PayeesHandler {
         @OpenApiParam(name = "q", description = "Text to find in a name or alias"),
         @OpenApiParam(name = "limit", type = Integer.class, description = "1 to 200, default 50"),
         @OpenApiParam(
+            name = "offset",
+            type = Integer.class,
+            description = "Matches to skip, default 0"),
+        @OpenApiParam(
             name = "includeHidden",
             type = Boolean.class,
             description = "Include hidden payees, default false")
@@ -70,6 +74,7 @@ final class PayeesHandler {
     String q = Lists.query(ctx);
     int limit = Lists.limit(ctx);
     boolean includeHidden = Lists.includeHidden(ctx);
+    int offset = Lists.offset(ctx);
 
     Condition where = DSL.trueCondition();
     if (!includeHidden) {
@@ -102,6 +107,7 @@ final class PayeesHandler {
             .where(where)
             .orderBy(order)
             .limit(limit)
+            .offset(offset)
             .fetch()
             .map(r -> (Record) r);
 

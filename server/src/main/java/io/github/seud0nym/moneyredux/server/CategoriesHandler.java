@@ -55,6 +55,10 @@ final class CategoriesHandler {
         @OpenApiParam(name = "kind", description = "income or expense"),
         @OpenApiParam(name = "limit", type = Integer.class, description = "1 to 200, default 50"),
         @OpenApiParam(
+            name = "offset",
+            type = Integer.class,
+            description = "Matches to skip, default 0"),
+        @OpenApiParam(
             name = "includeHidden",
             type = Boolean.class,
             description = "Include hidden categories, default false")
@@ -72,6 +76,7 @@ final class CategoriesHandler {
     String q = Lists.query(ctx);
     int limit = Lists.limit(ctx);
     boolean includeHidden = Lists.includeHidden(ctx);
+    int offset = Lists.offset(ctx);
     String kind = ctx.queryParam("kind");
     if (kind != null && !kind.equals("income") && !kind.equals("expense")) {
       throw Lists.badRequest("kind");
@@ -128,7 +133,9 @@ final class CategoriesHandler {
                         c.name().toLowerCase(Locale.ROOT).startsWith(needle) ? 0 : 1)
                 .thenComparing(c -> c.name().toLowerCase(Locale.ROOT))
                 .thenComparing(byPath));
-    ctx.json(new CategoryList(items.size() > limit ? items.subList(0, limit) : items));
+    int from = Math.min(offset, items.size());
+    int to = from + Math.min(limit, items.size() - from);
+    ctx.json(new CategoryList(items.subList(from, to)));
   }
 
   private static String joined(List<String> path) {

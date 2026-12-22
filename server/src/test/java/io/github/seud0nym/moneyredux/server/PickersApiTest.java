@@ -249,6 +249,38 @@ class PickersApiTest {
   }
 
   @Test
+  void payeeListOffsetPagesWithoutOverlapAfterFilteringAndOrdering() throws Exception {
+    payee("CANARY_E", 0);
+    payee("CANARY_B", 0);
+    payee("CANARY_D", 0);
+    payee("CANARY_A", 0);
+    payee("CANARY_BB_Hidden", 1);
+    payee("CANARY_C", 0);
+
+    List<String> paged = new ArrayList<>();
+    for (int offset : new int[] {0, 2, 4}) {
+      paged.addAll(names(get("/api/payees?limit=2&offset=" + offset, 200).get("payees"), "name"));
+    }
+    assertEquals(List.of("CANARY_A", "CANARY_B", "CANARY_C", "CANARY_D", "CANARY_E"), paged);
+    assertEquals(0, get("/api/payees?offset=5", 200).get("payees").size());
+
+    // The offset counts matches of the search, in its order: names starting with it first.
+    payee("Z CANARY_A", 0);
+    assertEquals(
+        List.of("Z CANARY_A"),
+        names(get("/api/payees?q=" + enc("canary_a") + "&offset=1", 200).get("payees"), "name"));
+  }
+
+  @Test
+  void payeeListRefusesABadOffset() throws Exception {
+    for (String bad : new String[] {"-1", "abc", "1.5"}) {
+      JsonNode err = get("/api/payees?offset=" + bad, 400);
+      assertEquals("BAD_REQUEST", err.get("code").asText());
+      assertEquals("offset", err.get("params").get("field").asText());
+    }
+  }
+
+  @Test
   void searchTreatsPercentAndUnderscoreAsPlainText() throws Exception {
     payee("CANARY_100% Cotton", 0);
     payee("CANARY_100 Cotton", 0);
@@ -328,6 +360,34 @@ class PickersApiTest {
     assertEquals(
         5, get("/api/categories?q=canary_&includeHidden=true", 200).get("categories").size());
     get("/api/categories?kind=other", 400);
+  }
+
+  @Test
+  void categoryListOffsetPagesWithoutOverlapAfterFilteringAndOrdering() throws Exception {
+    String top = category(null, "CANARY_Food", "expense", 0);
+    category(top, "CANARY_Bread", "expense", 0);
+    category(top, "CANARY_Hidden", "expense", 1);
+    category(null, "CANARY_Auto", "expense", 0);
+    category(null, "CANARY_Pay", "income", 0);
+
+    List<String> paged = new ArrayList<>();
+    for (int offset : new int[] {0, 2}) {
+      paged.addAll(
+          names(
+              get("/api/categories?kind=expense&limit=2&offset=" + offset, 200).get("categories"),
+              "name"));
+    }
+    assertEquals(List.of("CANARY_Auto", "CANARY_Food", "CANARY_Bread"), paged);
+    assertEquals(0, get("/api/categories?offset=99", 200).get("categories").size());
+  }
+
+  @Test
+  void categoryListRefusesABadOffset() throws Exception {
+    for (String bad : new String[] {"-1", "abc", "1.5"}) {
+      JsonNode err = get("/api/categories?offset=" + bad, 400);
+      assertEquals("BAD_REQUEST", err.get("code").asText());
+      assertEquals("offset", err.get("params").get("field").asText());
+    }
   }
 
   private static List<String> pathOf(JsonNode category) {
