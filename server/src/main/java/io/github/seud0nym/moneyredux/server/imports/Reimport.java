@@ -275,8 +275,9 @@ final class Reimport {
                   SECURITY.EXCHANGE, SECURITY.IS_TAX_EXEMPT, SECURITY.MATURITY_ON, SECURITY.NOTES)
               .hidden(SECURITY.IS_HIDDEN)
               .done(),
-          // Prices from Money only: downloaded and typed prices are the app's (but see
-          // removePricesInAnotherCurrency).
+          // Prices from Money only, from its price list or a security's latest transaction. The
+          // app's
+          // own (typed or downloaded) are not matched: AppEntries.removePrices removes them.
           withOwned(
               new Spec(SECURITY_PRICE)
                   .child(
@@ -284,7 +285,7 @@ final class Reimport {
                       SECURITY,
                       (s, r) -> String.valueOf(r.get(SECURITY_PRICE.AS_OF)))
                   .done(),
-              r -> "import".equals(r.get(SECURITY_PRICE.SOURCE))),
+              r -> AppEntries.MONEYS_PRICES.contains(r.get(SECURITY_PRICE.SOURCE))),
           new Spec(TXN)
               .ref(TXN.ACCOUNT_ID, ACCOUNT)
               .ref(TXN.PAYEE_ID, PAYEE)
@@ -760,8 +761,9 @@ final class Reimport {
     for (Spec s : SPECS) {
       clear(s, plans.get(s));
     }
-    // Before Money's prices are written: one on the same day must not be counted twice.
-    removePricesInAnotherCurrency(plans.get(spec(SECURITY)));
+    // Before a security gone from Money is deleted, which would take its prices uncounted.
+    Set<String> moneysPrices = fresh.owned(spec(SECURITY_PRICE)).keySet();
+    app.removePrices((mny, asOf) -> moneysPrices.contains("m" + mny + "#" + asOf));
     // Rows gone from Money that nothing uses go first, so they are not in the way of the writes
     // (a category moved deeper still holding a child Money deleted).
     for (int i = SPECS.size() - 1; i >= 0; i--) {
@@ -1114,7 +1116,7 @@ final class Reimport {
       m.put(TXN.IMPORT_RUN_ID, runId);
     }
     if (s.ownedOnly != null) {
-      // A row from elsewhere in the same place (a downloaded price on the same day): Money wins.
+      // A row from elsewhere in the same place (a price typed on the same day): Money wins.
       Condition same = DSL.noCondition();
       for (TableField<?, ?> k : s.table.getPrimaryKey().getFields()) {
         same = same.and(eq(k, m.get(k)));
@@ -1261,34 +1263,6 @@ final class Reimport {
               ? s.id.eq(real.idOf(s.table, f.key()))
               : s.parentField.eq(real.idOf(s.parent, f.key()));
       db.update(s.table).set(m).where(where).execute();
-    }
-  }
-
-  /**
-   * The app's prices of each imported security whose currency was changed in the app. The security
-   * goes back to Money's currency, in which those prices would be misread (issue #341), so they go
-   * with the edit: counted as deleted and as replaced app edits. Every one was entered in the
-   * currency being replaced, as a security's currency cannot change in the app once it has a price.
-   */
-  private void removePricesInAnotherCurrency(Plan p) {
-    Spec securities = spec(SECURITY);
-    Spec prices = spec(SECURITY_PRICE);
-    for (Map.Entry<String, Row> e : p.updates.entrySet()) {
-      Record was = e.getValue().rec();
-      Record money = fresh.owned(securities).get(e.getKey()).rec();
-      if (was.get(SECURITY.CURRENCY_CODE).equals(money.get(SECURITY.CURRENCY_CODE))) {
-        continue;
-      }
-      // Money's own prices are matched and written like any other row.
-      int removed =
-          db.deleteFrom(SECURITY_PRICE)
-              .where(SECURITY_PRICE.SECURITY_ID.eq(was.get(SECURITY.ID)))
-              .and(SECURITY_PRICE.SOURCE.ne("import"))
-              .execute();
-      for (int i = 0; i < removed; i++) {
-        add(prices, SyncAction.DELETED);
-        add(prices, SyncAction.REPLACED_APP_EDITS);
-      }
     }
   }
 

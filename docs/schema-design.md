@@ -1230,7 +1230,7 @@ memo, would be in the book twice, as nothing can tell the two are one.
 | Made in the app, in an account from Money: a transaction, valuation or schedule | Deleted, once the user confirms how many (`app_removed`; below) |
 | Made in the app: a payee or category that nothing uses | Deleted, confirmed and counted with those |
 | Made in the app: an account, and what is in it; a payee or category in use | Left alone, except a transfer's side whose other side goes |
-| Made in the app: a price in a currency the re-import replaces | Deleted (below) |
+| Made in the app, or downloaded by it: a price of a security from Money | Deleted, confirmed and counted with those (below) |
 
 - Rows are matched only by table and `mny_id`. A re-import of a different Money file (another file's ids) is refused:
   `book` records the source file's identity (the MSISAM salt at header offset 0x72 hashed, never the file name).
@@ -1247,7 +1247,7 @@ How it is done (`server/.../imports/Reimport`, issue #27):
 - Keys: an imported row's `mny_id`; an account's opening balance transaction (D8, no `mny_id`) by its account; a row
   of a child table by its parent's key and its place in the parent: `txn_split` and `schedule_split` by line number,
   `txn_classification` and `split_classification` by classification, `payee_alias` by match type and pattern,
-  `loan_rate` by date, `security_price` by date (only rows with `source = 'import'`), `budget_line_month` by month,
+  `loan_rate` by date, `security_price` by date (only Money's own, `source` `import` or `transaction`), `budget_line_month` by month,
   `lot_disposal` by order within its lot, `investment_txn` and `loan` one per parent. A child row belongs to its
   parent: one the app added to an imported row is replaced like any other edit. A price from elsewhere on a day
   Money also has a price is replaced by Money's (counted as a replaced app edit).
@@ -1266,11 +1266,19 @@ How it is done (`server/.../imports/Reimport`, issue #27):
     and unless it was confirmed is undone (`APP_ENTRIES_NOT_CONFIRMED`, with the count per table). So the user is told
     exactly what goes, and an entry made after they were told is not removed unseen.
 - A security's currency is Money's (issue #341, decided 2026-12-22): Money is the source of truth, so app data that
-  conflicts with it is what gets fixed. One changed in the app goes back to Money's, and the prices the app holds for
-  that security (any not from Money's price list) are deleted, since they were entered in the other currency and would
-  be misread. Each is counted under `security_price` as deleted and as a replaced app edit, also where Money has a
-  price on the same day. Until staging carries currencies (issues #3 and #104) Money's currency here is the book's base
+  conflicts with it is what gets fixed. One changed in the app goes back to Money's. The prices typed in the other
+  currency would be misread; they go as every price made in the app does (next point). Until staging carries currencies (issues #3 and #104) Money's currency here is the book's base
   currency, which the import gives every security.
+- Prices made in the app (issue #403, decided 2026-12-22): a price typed in the app for a security from Money goes, as
+  the entries in Money's accounts do. A price later than Money's latest one would give an investment account another
+  value than Money shows. They are among the rows the user confirms (`app_removed` under `security_price`).
+  - A price typed on a day Money also has one is an edit of Money's price: Money's replaces it, counted as a replaced
+    app edit, with nothing to confirm.
+  - Downloaded prices (`source = 'download'`), once the app has them, are treated the same: removed, counted and
+    confirmed. They can be downloaded again after the re-import.
+  - Prices of a security made only in the app stay.
+  - The price Money takes from a security's latest transaction (`source = 'transaction'`) is Money's like one from its
+    price list, and follows Money (issue #382).
 - Every column of an imported row is Money's (references compared by the referred row's key) except the columns
   Money does not hold, which stay the app's: `institution` website, phone and contact; `account` group, forecast
   flag, sort order, value-only flag, account number (`account_number_last4` and `account_number_secret`), minimum
