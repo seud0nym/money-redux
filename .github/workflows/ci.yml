@@ -157,6 +157,12 @@ jobs:
       # but a test must not share a fixed port or path with another class.
       # A test that hangs fails by name after two minutes (JUnit's default timeout), and the job
       # timeout above stops anything that cannot be interrupted.
+      #
+      # TMP and TEMP: tests make their SQLite books under java.io.tmpdir, which is on the runner's slow system disk by
+      # default. The runner's temp folder is on the same drive as the checkout, which is much faster.
       - name: Build and test the Java modules
         shell: bash
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
         run: mvn -B -ntp verify -Dweb.skip=true -DforkCount=1C -Djunit.jupiter.execution.timeout.default=120s
