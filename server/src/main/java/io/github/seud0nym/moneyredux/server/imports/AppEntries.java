@@ -126,6 +126,7 @@ final class AppEntries {
     var otherTxn = TXN.as("other_txn");
     List<Long> lines = new ArrayList<>();
     Map<Long, Long> takenFrom = new LinkedHashMap<>();
+    Map<Long, Long> linesOf = new LinkedHashMap<>();
     for (Record r :
         db.select(line.ID, line.TXN_ID, line.AMOUNT_CENTS, other.TXN_ID, otherTxn.MNY_ID)
             .from(line)
@@ -142,21 +143,29 @@ final class AppEntries {
           && (r.get(otherTxn.MNY_ID) != null || doomed.contains(r.get(other.TXN_ID)))) {
         lines.add(r.get(line.ID));
         takenFrom.merge(txn, r.get(line.AMOUNT_CENTS), Math::addExact);
+        linesOf.merge(txn, 1L, Long::sum);
       }
     }
     // Imported lines the app made transfers of: the link goes, the rest is put right as an edit.
+    // That can leave the line as Money has it, so nothing later sees a change: the revision an
+    // editor holds is moved here.
     var app = TXN_SPLIT.as("app");
-    db.update(TXN_SPLIT)
-        .setNull(TXN_SPLIT.TRANSFER_SPLIT_ID)
-        .where(
-            TXN_SPLIT.TXN_ID.in(DSL.select(TXN.ID).from(TXN).where(TXN.MNY_ID.isNotNull())),
-            TXN_SPLIT.TRANSFER_SPLIT_ID.in(
-                DSL.select(app.ID)
-                    .from(app)
-                    .join(TXN)
-                    .on(TXN.ID.eq(app.TXN_ID))
-                    .where(madeInApp())))
+    Condition linkedToApp =
+        TXN_SPLIT
+            .TXN_ID
+            .in(DSL.select(TXN.ID).from(TXN).where(TXN.MNY_ID.isNotNull()))
+            .and(
+                TXN_SPLIT.TRANSFER_SPLIT_ID.in(
+                    DSL.select(app.ID)
+                        .from(app)
+                        .join(TXN)
+                        .on(TXN.ID.eq(app.TXN_ID))
+                        .where(madeInApp())));
+    db.update(TXN)
+        .set(TXN.REVISION, TXN.REVISION.plus(1L))
+        .where(TXN.ID.in(DSL.select(TXN_SPLIT.TXN_ID).from(TXN_SPLIT).where(linkedToApp)))
         .execute();
+    db.update(TXN_SPLIT).setNull(TXN_SPLIT.TRANSFER_SPLIT_ID).where(linkedToApp).execute();
     for (int i = 0; i < lines.size(); i += BATCH) {
       db.deleteFrom(TXN_SPLIT)
           .where(TXN_SPLIT.ID.in(lines.subList(i, Math.min(lines.size(), i + BATCH))))
@@ -175,7 +184,7 @@ final class AppEntries {
           .set(TXN.AMOUNT_CENTS, Math.subtractExact(amount, e.getValue()))
           .where(TXN.ID.eq(txn))
           .execute();
-      count(TXN_SPLIT, 1);
+      count(TXN_SPLIT, linesOf.get(txn));
     }
   }
 

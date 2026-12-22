@@ -1048,6 +1048,45 @@ class ReimportTest {
   }
 
   @Test
+  void everyTransferLineTakenOutOfAnAppTransactionIsCounted() {
+    run(money());
+    long shop = appTxn(appAccount("CANARY_APP_ACCOUNT", "cash"), null, id(CATEGORY, 301), -20);
+    for (long i = 1; i <= 2; i++) {
+      long savings = appTxn(id(ACCOUNT, 104), null, null, 40);
+      bk.dsl()
+          .insertInto(TXN_SPLIT)
+          .set(TXN_SPLIT.UID, Uid.next())
+          .set(TXN_SPLIT.TXN_ID, shop)
+          .set(TXN_SPLIT.LINE_NO, i)
+          .set(TXN_SPLIT.AMOUNT_CENTS, -40L)
+          .execute();
+      link(lineId(shop, i), lineId(savings, 0));
+    }
+    bk.dsl().update(TXN).set(TXN.AMOUNT_CENTS, -100L).where(TXN.ID.eq(shop)).execute();
+
+    ImportResult r = runConfirming(4, money());
+
+    assertEquals(2L, r.synced("txn_split", SyncAction.APP_REMOVED));
+    var kept = bk.dsl().selectFrom(TXN).where(TXN.ID.eq(shop)).fetchSingle();
+    assertEquals(-20L, kept.getAmountCents());
+  }
+
+  @Test
+  void undoingATransferMakesAHeldVersionStaleEvenWhenTheLineIsThenMoneys() {
+    // Uncategorised in Money too, so losing the link is all that changes.
+    StagingFixture uncategorised =
+        money().exec("update txn_split set category_id = null where txn_id = 1006");
+    run(uncategorised);
+    appTransferFrom1006(id(ACCOUNT, 104), 1);
+    long held = bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1006L)).fetchSingle().getRevision();
+
+    runConfirming(1, uncategorised);
+
+    var t = bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1006L)).fetchSingle();
+    assertTrue(t.getRevision() > held);
+  }
+
+  @Test
   void payeesAndCategoriesMadeInTheAppGoOnlyWhenNothingUsesThem() {
     run(money());
     long unused = appPayee("CANARY_UNUSED");
