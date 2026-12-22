@@ -28,6 +28,13 @@ public final class BookKeyException extends RuntimeException implements FailureW
     RECOVERY_KEY_INVALID,
     /** The key file could not be written; the one before it, if any, is unchanged. */
     BOOK_KEY_FILE_WRITE_FAILED,
+    /** A first key file was not written: something is already at its name, and is left alone. */
+    BOOK_KEY_FILE_EXISTS,
+    /**
+     * The key file was not replaced: the one in place is missing, cannot be read or has another
+     * {@code file_key_id} than the one the change was made from. It is unchanged.
+     */
+    BOOK_KEY_FILE_CHANGED,
     /**
      * The new key file is in place, but the folder's fsync after the rename failed, so it may not
      * survive a power cut.

@@ -150,7 +150,7 @@ class BookRekeyApiTest {
       ps.setString(2, CANARY_PAYEE);
       ps.executeUpdate();
     }
-    KeyFile.create(key, PasswordKey.utf8Nfc(PASSWORD)).write(file, log);
+    KeyFile.create(key, PasswordKey.utf8Nfc(PASSWORD)).writeFirst(file, log);
     return key;
   }
 
@@ -598,6 +598,40 @@ class BookRekeyApiTest {
     assertState(post("/api/book/lock", null), "LOCKED", true);
     assertState(unlockWithRecoveryKey(recovery), "UNLOCKED", true);
     assertNothingLogged();
+  }
+
+  @Test
+  void changePasswordWithTheRecoveryKeyWorksWithNoKeyFileADamagedOneAndAnotherBooks()
+      throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pwafresh.sqlite");
+    byte[] key = encryptedBook(file);
+    String recovery = new String(RecoveryKey.format(key));
+    secrets.add(recovery);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    Path keys = KeyFile.pathFor(file);
+
+    Files.delete(keys);
+    assertState(changePasswordWithRecoveryKey(recovery, NEW_PASSWORD), "UNLOCKED", true);
+    assertArrayEquals(key, KeyFile.read(file, log).unwrap(KeyFile.PASSWORD, utf8(NEW_PASSWORD)));
+
+    Files.writeString(keys, "CANARY_DAMAGED_KEY_FILE_90ab");
+    assertState(changePasswordWithRecoveryKey(recovery, NEW_PASSWORD), "UNLOCKED", true);
+    assertArrayEquals(key, KeyFile.read(file, log).unwrap(KeyFile.PASSWORD, utf8(NEW_PASSWORD)));
+    assertEquals(
+        "CANARY_DAMAGED_KEY_FILE_90ab", Files.readString(Rekey.unusedKeyFilePathFor(file)));
+
+    KeyFile.create(BookUnlock.newDataKey(), utf8(PASSWORD))
+        .replace(file, KeyFile.read(file, log).fileKeyId(), log);
+    assertState(changePasswordWithRecoveryKey(recovery, NEW_PASSWORD), "UNLOCKED", true);
+    assertArrayEquals(key, KeyFile.read(file, log).unwrap(KeyFile.PASSWORD, utf8(NEW_PASSWORD)));
+
+    assertFalse(logged().contains("CANARY_DAMAGED_KEY_FILE_90ab"));
+    assertNothingLogged();
+  }
+
+  private static byte[] utf8(String password) {
+    return PasswordKey.utf8Nfc(password);
   }
 
   @Test

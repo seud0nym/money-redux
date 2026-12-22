@@ -228,7 +228,8 @@ class StandaloneTest {
     assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     byte[] dataKey = BookUnlock.newDataKey();
     Book.create(config().bookFile(), dataKey, log()).close();
-    KeyFile.create(dataKey, PasswordKey.utf8Nfc(CANARY_PASSWORD)).write(config().bookFile(), log());
+    KeyFile.create(dataKey, PasswordKey.utf8Nfc(CANARY_PASSWORD))
+        .writeFirst(config().bookFile(), log());
   }
 
   /** A plain book, as a setup without a password makes it: opened at launch, unlocked. */

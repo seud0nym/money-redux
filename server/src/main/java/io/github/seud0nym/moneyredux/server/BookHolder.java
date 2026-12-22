@@ -556,7 +556,7 @@ public final class BookHolder implements AutoCloseable {
       prepareLockedFolder();
       try {
         // The wraps first: a book never exists without the file that opens it.
-        pending.keys().write(file, log);
+        writeFirstKeyFile(pending.keys());
       } catch (BookKeyException e) {
         // Logged by KeyFile with its reason.
         throw internal();
@@ -723,13 +723,7 @@ public final class BookHolder implements AutoCloseable {
         prepareLockedFolder();
         if (keys != null) {
           // The wraps first, as in setup: a book never exists without the file that opens it.
-          try {
-            keys.write(file, log);
-          } catch (BookKeyException e) {
-            // Logged by KeyFile. The file may be in place, if only the folder's fsync failed.
-            deleteKeyFile();
-            throw e;
-          }
+          writeFirstKeyFile(keys);
           RecoveryMark.set(file, log);
         }
         tried = true;
@@ -1121,17 +1115,10 @@ public final class BookHolder implements AutoCloseable {
         keys = null;
       }
       try {
-        KeyFile changed =
-            keys == null
-                ? KeyFile.create(dataKey, newPassword)
-                : keys.withPasswordWrap(KeyFile.PASSWORD, newPassword, dataKey);
-        try {
-          changed.write(file, log);
-        } catch (BookKeyException e) {
-          // Logged by KeyFile. A failed fsync after the rename leaves the new key file in place.
-          if (e.reason() != BookKeyException.Reason.BOOK_KEY_FILE_SYNC_FAILED) {
-            throw internal();
-          }
+        if (keys == null) {
+          writeKeyFileAfresh(KeyFile.create(dataKey, newPassword));
+        } else {
+          replaceKeyFile(keys, keys.withPasswordWrap(KeyFile.PASSWORD, newPassword, dataKey));
         }
         keyFileUnchecked = false;
       } finally {
@@ -1186,7 +1173,7 @@ public final class BookHolder implements AutoCloseable {
       Unwrapped found = beginKeyFileChange(password, client, exempt);
       byte[] machineKey = MachineKey.create();
       try {
-        writeKeyFile(found.keys().withMachineWrap(machineKey, found.dataKey()));
+        replaceKeyFile(found.keys(), found.keys().withMachineWrap(machineKey, found.dataKey()));
         // A rotation's pending wraps would not carry the new key: it is dropped, but only once the
         // key file is written, so a refused request or a failed write leaves it.
         dropRekeyPending();
@@ -1214,7 +1201,7 @@ public final class BookHolder implements AutoCloseable {
       Unwrapped found = beginKeyFileChange(password, client, exempt);
       try {
         if (found.keys().holders().contains(KeyFile.MACHINE)) {
-          writeKeyFile(found.keys().without(KeyFile.MACHINE));
+          replaceKeyFile(found.keys(), found.keys().without(KeyFile.MACHINE));
           dropRekeyPending();
           log.event(Code.BOOK_MACHINE_KEY_REVOKED).emit();
         }
@@ -1246,15 +1233,65 @@ public final class BookHolder implements AutoCloseable {
     return unwrapChecked(password, client, exempt);
   }
 
-  /** Replaces the key file; a failed folder fsync after the rename leaves the new one in place. */
-  private void writeKeyFile(KeyFile keys) {
+  /**
+   * Under attempts, with no book: writes the first key file of the one to be made. A key file found
+   * without its book (left by a crash or a moved book) is set aside, as a restore does (D13), never
+   * replaced. On failure none of this write's is left.
+   *
+   * @throws BookKeyException with its reason, already logged
+   */
+  private void writeFirstKeyFile(KeyFile keys) {
+    KeyFile.setAside(file, log);
     try {
-      keys.write(file, log);
+      keys.writeFirst(file, log);
     } catch (BookKeyException e) {
-      // Logged by KeyFile.
-      if (e.reason() != BookKeyException.Reason.BOOK_KEY_FILE_SYNC_FAILED) {
-        throw internal();
+      // In place, if only the folder's fsync failed. Otherwise what is there is not this write's.
+      if (e.reason() == BookKeyException.Reason.BOOK_KEY_FILE_SYNC_FAILED) {
+        deleteKeyFile();
       }
+      throw e;
+    }
+  }
+
+  /**
+   * Under attempts: writes a key file made afresh, after the recovery key showed that the book is
+   * the user's. It replaces a readable key file, so no earlier password keeps a wrap; one that
+   * cannot be read is set aside, and there may be none.
+   */
+  private void writeKeyFileAfresh(KeyFile made) {
+    KeyFile inPlace;
+    try {
+      inPlace = KeyFile.read(file, log);
+    } catch (BookKeyException e) {
+      // Logged by KeyFile with its reason.
+      inPlace = null;
+    }
+    if (inPlace != null) {
+      replaceKeyFile(inPlace, made);
+      return;
+    }
+    try {
+      KeyFile.setAside(file, log);
+      made.writeFirst(file, log);
+    } catch (BookKeyException e) {
+      requireInPlace(e);
+    }
+  }
+
+  /** Replaces the key file {@code from}, which this change was made from. */
+  private void replaceKeyFile(KeyFile from, KeyFile to) {
+    try {
+      to.replace(file, from.fileKeyId(), log);
+    } catch (BookKeyException e) {
+      requireInPlace(e);
+    }
+  }
+
+  /** A failed folder fsync after the rename leaves the new key file in place: not a failure. */
+  private static void requireInPlace(BookKeyException e) {
+    // Logged by KeyFile.
+    if (e.reason() != BookKeyException.Reason.BOOK_KEY_FILE_SYNC_FAILED) {
+      throw internal();
     }
   }
 
@@ -1928,7 +1965,12 @@ public final class BookHolder implements AutoCloseable {
       case RECOVERY_KEY_INVALID -> new ApiException(400, ErrorCode.RECOVERY_KEY_INVALID, Map.of());
       case BOOK_KEY_FILE_NOT_FOUND -> conflict(ErrorCode.BOOK_KEY_FILE_MISSING);
       case BOOK_KEY_FILE_INVALID -> conflict(ErrorCode.BOOK_KEY_FILE_INVALID);
-      case BOOK_KEY_FILE_WRITE_FAILED, BOOK_KEY_FILE_SYNC_FAILED, MACHINE_KEY_INVALID -> internal();
+      case BOOK_KEY_FILE_WRITE_FAILED,
+          BOOK_KEY_FILE_EXISTS,
+          BOOK_KEY_FILE_CHANGED,
+          BOOK_KEY_FILE_SYNC_FAILED,
+          MACHINE_KEY_INVALID ->
+          internal();
     };
   }
 

@@ -106,7 +106,7 @@ class BookStarterRekeyTest {
     Path file = tmp.resolve("crashdecrypt.sqlite");
     byte[] key = BookUnlock.newDataKey();
     Book.create(file, key, log).close();
-    KeyFile.create(key, PasswordKey.utf8Nfc(CANARY_PASSWORD)).write(file, log);
+    KeyFile.create(key, PasswordKey.utf8Nfc(CANARY_PASSWORD)).writeFirst(file, log);
     byte[] keyFileBytes = Files.readAllBytes(KeyFile.pathFor(file));
     RekeyCrash.runAndCrashAfter(file, key, null, null, log, Rekey.Step.BOOK_REPLACED);
 

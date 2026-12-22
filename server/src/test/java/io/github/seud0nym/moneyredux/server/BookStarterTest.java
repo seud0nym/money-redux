@@ -80,7 +80,7 @@ class BookStarterTest {
     Path file = tmp.resolve(name);
     byte[] dataKey = BookUnlock.newDataKey();
     Book.create(file, dataKey, log).close();
-    KeyFile.create(dataKey, PasswordKey.utf8Nfc(CANARY_PASSWORD)).write(file, log);
+    KeyFile.create(dataKey, PasswordKey.utf8Nfc(CANARY_PASSWORD)).writeFirst(file, log);
     return file;
   }
 
