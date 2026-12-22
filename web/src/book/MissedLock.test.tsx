@@ -7,7 +7,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { createI18n } from '../i18n'
-import { reconnectDelay, SOCKET_GRACE_MS } from '../importer/useImport'
+import { reconnectDelay, SOCKET_GRACE_MS, SOCKET_SILENCE_MS } from '../importer/useImport'
 import { BookGate } from './BookGate'
 
 // Synthetic values only.
@@ -34,7 +34,7 @@ class FakeSocket {
   constructor() {
     FakeSocket.all.push(this)
   }
-  close() {}
+  close = vi.fn()
 }
 
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
@@ -56,6 +56,14 @@ async function reconnect(state: ReturnType<typeof status>) {
   await wait(reconnectDelay(0))
   act(() => FakeSocket.last.onopen?.())
   await hear(state)
+}
+
+/** The server's regular message, which has nothing in it, for as long as given. */
+async function alive(ms: number) {
+  for (let passed = 0; passed < ms; passed += 3000) {
+    await wait(3000)
+    act(() => FakeSocket.last.onmessage?.({ data: '{"type":"alive"}' }))
+  }
 }
 
 const drop = () => act(() => FakeSocket.last.onclose?.())
@@ -202,9 +210,72 @@ describe('a window that was disconnected while the book locked', () => {
       act(() => FakeSocket.last.onopen?.())
       await hear(status('UNLOCKED', 7))
     }
-    await wait(SOCKET_GRACE_MS * 2)
+    await alive(SOCKET_GRACE_MS * 2)
     expect(screen.getByText(CANARY)).toBeInTheDocument()
     expect(mounted).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a socket that brings nothing but the server’s regular message', async () => {
+    const { client } = await openWindow()
+    await alive(60_000)
+    expect(FakeSocket.all).toHaveLength(1)
+    expect(screen.getByText(CANARY)).toBeInTheDocument()
+    expect(holdsBookData(client)).toBe(true)
+  })
+
+  it('replaces a socket that goes silent without closing, and hides the app if that fails', async () => {
+    const { client } = await openWindow()
+    await alive(3000)
+    const dead = FakeSocket.last
+    await wait(SOCKET_SILENCE_MS - 1)
+    expect(dead.close).not.toHaveBeenCalled()
+    await wait(1)
+    expect(dead.close).toHaveBeenCalled()
+    await wait(reconnectDelay(0))
+    expect(FakeSocket.all).toHaveLength(2)
+    expect(screen.getByText(CANARY)).toBeInTheDocument()
+
+    // The new one brings nothing either: the outage counts from the last message heard.
+    await wait(SOCKET_GRACE_MS - SOCKET_SILENCE_MS - reconnectDelay(0))
+    expect(screen.queryByText(CANARY)).toBeNull()
+    expect(holdsBookData(client)).toBe(false)
+
+    // What the dead one brings late says nothing of now; its late close opens no third.
+    act(() => {
+      const late = JSON.stringify({ type: 'book', ...status('UNLOCKED', 7) })
+      dead.onmessage?.({ data: late })
+      dead.onclose?.()
+    })
+    await wait(reconnectDelay(0))
+    expect(screen.queryByText(CANARY)).toBeNull()
+    expect(FakeSocket.all).toHaveLength(2)
+
+    act(() => FakeSocket.last.onopen?.())
+    await hear(status('LOCKED', 8))
+    expect(screen.getByLabelText('Password')).toBeInTheDocument()
+  })
+
+  it('takes no other message for the book’s state after a reconnect', async () => {
+    await openWindow()
+    drop()
+    await wait(reconnectDelay(0))
+    act(() => FakeSocket.last.onopen?.())
+    await alive(SOCKET_GRACE_MS)
+    expect(screen.queryByText(CANARY)).toBeNull()
+    // The socket that never told it was replaced by one that may.
+    expect(FakeSocket.all.length).toBeGreaterThan(2)
+    await hear(status('UNLOCKED', 7))
+    expect(screen.getByText(CANARY)).toBeInTheDocument()
+  })
+
+  it('shows the app again when a stalled socket is replaced in time', async () => {
+    const { client, mounted } = await openWindow()
+    await wait(SOCKET_SILENCE_MS)
+    await reconnect(status('UNLOCKED', 7))
+    await alive(SOCKET_GRACE_MS)
+    expect(screen.getByText(CANARY)).toBeInTheDocument()
+    expect(mounted).toHaveBeenCalledTimes(1)
+    expect(holdsBookData(client)).toBe(true)
   })
 
   it('leaves the unlock screen as it is during an outage', async () => {

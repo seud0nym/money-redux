@@ -686,6 +686,22 @@ class BookApiTest {
   }
 
   @Test
+  void everyWindowIsToldThatTheServerIsThereWhateverTheBooksState() throws Exception {
+    Path file = tmp.resolve("alive.sqlite");
+    encryptedBook(file);
+    start(Mode.SERVER, file);
+    List<String> messages = new CopyOnWriteArrayList<>();
+    connect(messages);
+    // With nothing else in it.
+    BooleanSupplier told = () -> messages.contains("{\"type\":\"alive\"}");
+    await("a message while locked", told);
+    assertTrue(messages.get(0).contains("\"LOCKED\""), "the state comes first");
+    unlock(PASSWORD);
+    messages.clear();
+    await("a message while unlocked", told);
+  }
+
+  @Test
   void theStateNumberIncreasesOnSetup() throws Exception {
     start(Mode.SERVER, tmp.resolve("numbersetup.sqlite"));
     long none = stateNumber(get("/api/book/state"));

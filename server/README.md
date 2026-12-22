@@ -223,7 +223,8 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   401 `UNAUTHORIZED`; the static UI does not. The token never appears in a URL.
 - **Host check.** Every request needs `Host: 127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`, else 403
   `HOST_NOT_ALLOWED` (DNS-rebinding protection).
-- **WebSocket `/api/ws`.** Each window holds one; the server pings it every 10 s. When the last one closes and none
+- **WebSocket `/api/ws`.** Each window holds one; the server pings it every 10 s, and sends `{"type":"alive"}` every
+  3 s, by which the window knows the connection is not dead (`AliveMessage`). When the last one closes and none
   reconnects within the grace period (and the first window gets at least 60 s to arrive), the server stops HTTP,
   closes what was registered with `Started.onShutdown` (a `Book` checkpoints its WAL on close), releases the lock
   file and exits with 0. Ctrl+C runs the same shutdown.

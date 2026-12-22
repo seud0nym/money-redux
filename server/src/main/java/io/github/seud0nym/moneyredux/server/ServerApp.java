@@ -23,6 +23,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -62,6 +64,12 @@ public final class ServerApp {
 
   /** Keeps idle window sockets open and finds dead ones. */
   static final Duration PING_INTERVAL = Duration.ofSeconds(10);
+
+  /**
+   * How often every window is sent {@link AliveMessage}. The web takes a socket with no message for
+   * 7 seconds as dead ({@code SOCKET_SILENCE_MS} in {@code useImport.ts}): two may be late or lost.
+   */
+  static final Duration ALIVE_INTERVAL = Duration.ofSeconds(3);
 
   /** The largest upload accepted, in GB: the file's size is not known beforehand. */
   static final long MAX_UPLOAD_GB = 4;
@@ -241,6 +249,8 @@ public final class ServerApp {
           cfg.appData(CHANGES, changes);
           cfg.appData(ABOUT_SCHEMA_VERSION, () -> books == null ? null : books.schemaVersion());
 
+          keepTelling(cfg, sockets, log);
+
           cfg.registerPlugin(
               new OpenApiPlugin(openApi -> openApi.withDocumentationPath(OPENAPI_PATH)));
 
@@ -345,13 +355,14 @@ public final class ServerApp {
                         return;
                       }
                       synchronized (bookMessages) {
-                        sockets.add(ctx);
-                        // The state only: while locked, nothing else goes over the socket.
+                        // The state only: while locked, no book data goes over the socket. Before
+                        // the window is one of those told anything else, so it comes first.
                         try {
                           ctx.send(BookHandler.BookMessage.of(shown[0]));
                         } catch (RuntimeException e) {
                           log.event(Code.IMPORT_PROGRESS_FAILED).with(Field.EXCEPTION, e).emit();
                         }
+                        sockets.add(ctx);
                       }
                     });
                 ws.onClose(
@@ -435,6 +446,30 @@ public final class ServerApp {
       throw new IllegalStateException("not an import route");
     }
     return service;
+  }
+
+  /**
+   * While the server runs, sends every window {@link AliveMessage} each {@link #ALIVE_INTERVAL}.
+   * Not under the monitor of the book's messages: a change of state that waits must not make every
+   * window believe that its connection is dead.
+   */
+  private static void keepTelling(JavalinConfig cfg, Set<WsContext> sockets, Log log) {
+    ScheduledExecutorService timer =
+        Executors.newSingleThreadScheduledExecutor(
+            r -> {
+              Thread t = new Thread(r, "window-alive");
+              t.setDaemon(true);
+              return t;
+            });
+    long every = ALIVE_INTERVAL.toMillis();
+    cfg.events.serverStarted(
+        () ->
+            timer.scheduleAtFixedRate(
+                () -> broadcast(sockets, AliveMessage.ALIVE, log, Code.CHANGE_BROADCAST_FAILED),
+                every,
+                every,
+                TimeUnit.MILLISECONDS));
+    cfg.events.serverStopping(timer::shutdownNow);
   }
 
   /** Sends {@code message} to every connected window; one that cannot be reached is dropped. */

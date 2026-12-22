@@ -37,10 +37,18 @@ export const RECONNECT_MS = [1000, 2000, 4000, 5000]
 const PROBE_MS = 3000
 
 /**
- * How long the window may be without the socket before it stops showing the book, which could have
- * been locked meanwhile: the server's ping interval. A brief drop is over within the first tries.
+ * How long the window may hear nothing from the server before it stops showing the book, which could
+ * have been locked meanwhile. A brief drop is over within the first tries.
  */
 export const SOCKET_GRACE_MS = 10_000
+
+/**
+ * How long a socket may bring nothing before it is taken for dead and replaced: a browser can keep
+ * one open long after its connection has gone. The server sends a message every 3 s
+ * (`ServerApp.ALIVE_INTERVAL`). Shorter than {@link SOCKET_GRACE_MS}, so that a connection that only
+ * stalled is replaced before the app is hidden.
+ */
+export const SOCKET_SILENCE_MS = 7_000
 
 /** The wait before try number `attempt` (0 for the first retry after a drop). */
 export function reconnectDelay(attempt: number) {
@@ -180,14 +188,14 @@ export function useStartImport({
 
 /**
  * Holds the server's WebSocket open for the whole window, as the standalone server needs: it shuts
- * down when no window holds one. Reconnects with backoff after a drop, and stops for good on a 401
+ * down when no window holds one. Reconnects with backoff after a drop or a silence, and stops for good on a 401
  * (a browser does not show a socket's handshake status, so a socket that never opened is followed by
  * a plain request to find out). It also listens for the import's progress: the import screen
  * shows it, and when a run finishes every query is refetched, so other open screens (accounts,
  * registers) show the new data.
  *
- * @returns whether the window has been without the socket for longer than {@link SOCKET_GRACE_MS},
- *   and so does not know whether the book is still open; until the server sends its state again
+ * @returns whether the window has heard nothing for longer than {@link SOCKET_GRACE_MS}, and so does
+ *   not know whether the book is still open; until the server sends its state again
  */
 export function useImportEvents(): boolean {
   const client = useQueryClient()
@@ -202,36 +210,55 @@ export function useImportEvents(): boolean {
     let attempt = 0
     let probe: AbortController | undefined
     let grace: ReturnType<typeof setTimeout> | undefined
+    let silence: ReturnType<typeof setTimeout> | undefined
 
-    /** Runs until the server says where the book stands, however many tries that takes. */
+    /** Counts from the last message, over however many tries it takes to hear the next. */
     const startGrace = () => {
-      grace ??= setTimeout(() => {
+      clearTimeout(grace)
+      grace = setTimeout(() => {
         setOutOfReach(true)
         forgetUnreachableBook(client)
       }, SOCKET_GRACE_MS)
-    }
-    const stateKnown = () => {
-      clearTimeout(grace)
-      grace = undefined
-      setOutOfReach(false)
     }
 
     const connect = () => {
       if (stopped || isUnauthorized()) return
       let opened = false
+      let ended = false
+      // Whether this socket has brought the book's state, which it should first: until then nothing
+      // else it brings says that the book is still open.
+      let told = false
+      let current: WebSocket
       try {
-        socket = new WebSocket(`${scheme}://${window.location.host}/api/ws`)
+        current = socket = new WebSocket(`${scheme}://${window.location.host}/api/ws`)
       } catch {
         return
       }
-      socket.onopen = () => {
+      const startSilence = () => {
+        clearTimeout(silence)
+        silence = setTimeout(() => {
+          // Its close may be reported only much later, or never: this one is done with now.
+          current.close()
+          end()
+        }, SOCKET_SILENCE_MS)
+      }
+      startSilence()
+      current.onopen = () => {
+        if (ended) return
         opened = true
         attempt = 0
         // Messages sent while the socket was down are not replayed: refetch instead.
         if (wasConnected) void client.invalidateQueries()
         wasConnected = true
       }
-      socket.onmessage = (event) => {
+      current.onmessage = (event) => {
+        // What a replaced socket still brings may be older than what the window knows.
+        if (ended) return
+        const heard = () => {
+          startSilence()
+          startGrace()
+        }
+        if (told) heard()
         let message: {
           type?: string
           status?: ImportStatus
@@ -246,7 +273,7 @@ export function useImportEvents(): boolean {
         } catch {
           return
         }
-        // The book's state: sent on connect and on each change; the only message while locked.
+        // The book's state: sent on connect and on each change; the only news while locked.
         if (message.type === 'book' && message.state && typeof message.encrypted === 'boolean') {
           socketMessages++
           bookMessages++
@@ -257,7 +284,9 @@ export function useImportEvents(): boolean {
             replacements: message.replacements,
             stateNumber: message.stateNumber,
           })
-          stateKnown()
+          told = true
+          heard()
+          setOutOfReach(false)
           return
         }
         if (message.type !== 'import' || !message.status) return
@@ -266,9 +295,10 @@ export function useImportEvents(): boolean {
         client.setQueryData<ImportInfo>(KEY, (old) => (old ? { ...old, status } : old))
         if (status.state === 'DONE') void client.invalidateQueries()
       }
-      socket.onclose = () => {
-        if (stopped) return
-        startGrace()
+      const end = () => {
+        if (stopped || ended) return
+        ended = true
+        clearTimeout(silence)
         const again = () => {
           if (stopped || isUnauthorized()) return
           retry = setTimeout(connect, reconnectDelay(attempt++))
@@ -290,6 +320,7 @@ export function useImportEvents(): boolean {
           },
         )
       }
+      current.onclose = end
     }
     startGrace()
     connect()
@@ -297,6 +328,7 @@ export function useImportEvents(): boolean {
       stopped = true
       clearTimeout(retry)
       clearTimeout(grace)
+      clearTimeout(silence)
       probe?.abort()
       socket?.close()
     }
