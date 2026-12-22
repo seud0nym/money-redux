@@ -1188,7 +1188,7 @@ the source of truth for everything that came from it:
 | In both, different in Money | Updated to Money's values |
 | In both, edited in the app since the last import | Replaced by Money's values; counted and reported (`replaced_app_edits`) |
 | In the app, gone from Money | Deleted, or hidden when app-created rows still refer to it (a payee or category); counted |
-| Created in the app (`mny_id` is null) | Never touched |
+| Created in the app (`mny_id` is null) | Never touched, except a price in a currency the re-import replaces (below) |
 
 - Rows are matched only by table and `mny_id`. A re-import of a different Money file (another file's ids) is refused:
   `book` records the source file's identity (the MSISAM salt at header offset 0x72 hashed, never the file name).
@@ -1209,6 +1209,12 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   `lot_disposal` by order within its lot, `investment_txn` and `loan` one per parent. A child row belongs to its
   parent: one the app added to an imported row is replaced like any other edit. A price from elsewhere on a day
   Money also has a price is replaced by Money's (counted as a replaced app edit).
+- A security's currency is Money's (issue #341, decided 2026-12-22): Money is the source of truth, so app data that
+  conflicts with it is what gets fixed. One changed in the app goes back to Money's, and the prices the app holds for
+  that security (any not from Money's price list) are deleted, since they were entered in the other currency and would
+  be misread. Each is counted under `security_price` as deleted and as a replaced app edit, also where Money has a
+  price on the same day. Until staging carries currencies (issues #3 and #104) Money's currency here is the book's base
+  currency, which the import gives every security.
 - Every column of an imported row is Money's (references compared by the referred row's key) except the columns
   Money does not hold, which stay the app's: `institution` website, phone and contact; `account` group, forecast
   flag, sort order, value-only flag, account number (`account_number_last4` and `account_number_secret`), minimum

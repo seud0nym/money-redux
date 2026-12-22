@@ -271,7 +271,8 @@ final class Reimport {
                   SECURITY.EXCHANGE, SECURITY.IS_TAX_EXEMPT, SECURITY.MATURITY_ON, SECURITY.NOTES)
               .hidden(SECURITY.IS_HIDDEN)
               .done(),
-          // Prices from Money only: downloaded and typed prices are the app's.
+          // Prices from Money only: downloaded and typed prices are the app's (but see
+          // removePricesInAnotherCurrency).
           withOwned(
               new Spec(SECURITY_PRICE)
                   .child(
@@ -754,6 +755,8 @@ final class Reimport {
     }
     // Before any link is written: a link is unique, so an app side must not still hold one.
     removeAppTransferSides();
+    // Before Money's prices are written: one on the same day must not be counted twice.
+    removePricesInAnotherCurrency(plans.get(spec(SECURITY)));
     // Rows gone from Money that nothing uses go first, so they are not in the way of the writes
     // (a category moved deeper still holding a child Money deleted).
     for (int i = SPECS.size() - 1; i >= 0; i--) {
@@ -1213,6 +1216,34 @@ final class Reimport {
       }
       db.deleteFrom(TXN).where(TXN.ID.eq(appTxn)).execute();
       add(txns, SyncAction.DELETED);
+    }
+  }
+
+  /**
+   * The app's prices of each imported security whose currency was changed in the app. The security
+   * goes back to Money's currency, in which those prices would be misread (issue #341), so they go
+   * with the edit: counted as deleted and as replaced app edits. Every one was entered in the
+   * currency being replaced, as a security's currency cannot change in the app once it has a price.
+   */
+  private void removePricesInAnotherCurrency(Plan p) {
+    Spec securities = spec(SECURITY);
+    Spec prices = spec(SECURITY_PRICE);
+    for (Map.Entry<String, Row> e : p.updates.entrySet()) {
+      Record was = e.getValue().rec();
+      Record money = fresh.owned(securities).get(e.getKey()).rec();
+      if (was.get(SECURITY.CURRENCY_CODE).equals(money.get(SECURITY.CURRENCY_CODE))) {
+        continue;
+      }
+      // Money's own prices are matched and written like any other row.
+      int removed =
+          db.deleteFrom(SECURITY_PRICE)
+              .where(SECURITY_PRICE.SECURITY_ID.eq(was.get(SECURITY.ID)))
+              .and(SECURITY_PRICE.SOURCE.ne("import"))
+              .execute();
+      for (int i = 0; i < removed; i++) {
+        add(prices, SyncAction.DELETED);
+        add(prices, SyncAction.REPLACED_APP_EDITS);
+      }
     }
   }
 
