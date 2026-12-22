@@ -98,6 +98,13 @@ public enum Adjustment {
    * (ACCT.amtSpending).
    */
   SCHEDULE_AMOUNT_CARD_SPENDING,
+  /** Credit card whose payment code (ACCT.cpm) is neither 0 nor 1; staged as not known. */
+  CARD_PAYMENT_CODE_UNKNOWN,
+  /**
+   * Credit card paid in full that was never balanced against a statement in Money, so its closing
+   * day is not known.
+   */
+  CARD_STATEMENT_DAY_UNKNOWN,
   /** Schedule amount (an estimate in Money) had fractional cents; rounded half-even. */
   SCHEDULE_AMOUNT_ROUNDED,
   /** Schedule's template transaction has no account. Skipped. */

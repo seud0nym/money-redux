@@ -2,7 +2,7 @@
 
 `staging.sqlite` is the extractor's output and its contract with any consumer: a loader for a budgeting app, a
 report, an export. This page explains what each table means, the units and signs it uses, and what can be null. The
-DDL in `schema/0001_staging.sql` to `schema/0010_holding_values.sql` is the authority. Where this page and the DDL disagree,
+DDL in `schema/0001_staging.sql` to `schema/0011_card_payment.sql` is the authority. Where this page and the DDL disagree,
 the DDL wins and this page is wrong.
 
 Staging is target-neutral. It drops nothing Money holds that the extractor understands. A consumer filters what it
@@ -15,7 +15,7 @@ cannot use; the extractor never filters for a target.
 - **Only published when it passes.** The extractor builds staging in a temp file and moves it into place only when
   every count reconciles with the raw archive and every integrity check passes. A failed run leaves the previous file
   untouched, so a `staging.sqlite` that exists has passed.
-- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `10`. The schema files are applied in order,
+- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `11`. The schema files are applied in order,
   and each later file only adds tables and columns. A consumer should check the version and refuse one it does not
   know.
 - **SQLite 3.37 or later.** All tables are `STRICT`. Open the file read-only, with `PRAGMA foreign_keys = ON` if you
@@ -52,7 +52,7 @@ Key and value pairs about the run. It holds no financial data and never the sour
 
 | Key | Value |
 |---|---|
-| `schema_version` | `10` |
+| `schema_version` | `11` |
 | `extractor_version` | the extractor's version |
 | `extracted_at` | when the raw archive was made, UTC ISO-8601 |
 | `source_size_bytes` | size of the Money file |
@@ -80,6 +80,10 @@ One row per Money account (`ACCT`), open or closed. Money's special key-holder r
 | `credit_limit_cents` | yes | a credit card's limit, unsigned (`ACCT.amtLimit` negated: Money stores it negative; verified on the sample's cards). 0 when Money stores 0. Null on other kinds, and on a card whose `amtLimit` is null or positive (counted) |
 | `src_limit_cents` | yes | raw `ACCT.amtLimit` in cents, as Money stores it, on every kind. On other kinds its meaning is not known: the sample's report shows it unchanged as the "Limit" of bank and liability accounts. A non-zero value on a non-card account is counted |
 | `notes` | yes | the account's comment (`ACCT.mComment`), as stored (unverified: empty on every sample account) |
+| `is_paid_in_full` | yes | Version 11. 1 when a credit card is paid in full each period, 0 when not (`ACCT.cpm` 1 and 0; verified on the sample's cards). Null on other kinds, and on a card with no code or one not seen yet (counted) |
+| `statement_day` | yes | Version 11. The day of the month a credit card's statement closes, 1 to 31 (a shorter month closes on its last day) or -1 for the last day of every month. Money has no such setting: it is worked out from the statement the card was last balanced against, so it is null for a card never balanced (counted when the card is paid in full) and on other kinds |
+| `last_statement_on` | yes | Version 11. The end date of that statement (`ACCT.dtEndRec`). Null exactly when `statement_day` is |
+| `src_cpm` | yes | Version 11. Raw `ACCT.cpm`, on every kind; null when the file has no such column |
 
 Account numbers are not staged yet (see `docs/schema-design.md`, D11a).
 

@@ -162,9 +162,12 @@ public final class SyntheticMoney {
               .addColumn(new ColumnBuilder("fFavorite", DataType.BOOLEAN))
               .addColumn(new ColumnBuilder("amtLimit", DataType.MONEY))
               .addColumn(new ColumnBuilder("mComment", DataType.MEMO))
+              .addColumn(new ColumnBuilder("cpm", DataType.LONG))
+              .addColumn(new ColumnBuilder("dtOpenRec", DataType.SHORT_DATE_TIME))
+              .addColumn(new ColumnBuilder("dtEndRec", DataType.SHORT_DATE_TIME))
               .toTable(db);
       // hacct, name, opening, opened, closed, type, byte, related, institution, favourite, limit,
-      // comment
+      // comment, and for the card its payment code and last statement (null where left out)
       acct.addRow(
           1,
           ACCOUNT,
@@ -190,7 +193,10 @@ public final class SyntheticMoney {
           -1,
           false,
           new BigDecimal("-86420.0000"), // canary limit "86420"
-          null); // dup name, no date, card limit stored negative
+          null,
+          1,
+          LocalDateTime.of(2026, 2, 16, 0, 0),
+          LocalDateTime.of(2026, 3, 15, 0, 0)); // dup name, no date, card limit stored negative
       acct.addRow(
           3, null, null, null, false, 5, null, 4, null, false, null, null); // no name, no txns
       acct.addRow(

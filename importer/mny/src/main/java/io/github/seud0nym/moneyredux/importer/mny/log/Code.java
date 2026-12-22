@@ -61,6 +61,12 @@ public enum Code implements LogCode {
   STAGE_COLUMN_PROFILE(
       "stage.column_profile", Level.INFO, req(TABLE, TABLE_NO, COLUMN, ROWS, NULLS)),
   STAGE_ACCOUNT_KIND("stage.account_kind", Level.INFO, req(SRC_TYPE, KIND, COUNT)),
+  /**
+   * Credit cards per raw ACCT.cpm code (-1 for null): how many have the planner's estimated
+   * spending, and how many a statement closing day.
+   */
+  STAGE_CARD_PAYMENT(
+      "stage.card_payment", Level.INFO, req(SRC_TYPE, COUNT, WITH_SPENDING, WITH_STATEMENT_DAY)),
   /** Categories per raw CAT.lType code at each depth (0 = top level), to check the kind mapping. */
   STAGE_CATEGORY_TYPE("stage.category_type", Level.INFO, req(DEPTH, SRC_TYPE, COUNT)),
   STAGE_UNKNOWN_ACCOUNT_TYPE("stage.unknown_account_type", Level.ERROR, req(SRC_TYPE, COUNT)),

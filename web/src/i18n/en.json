@@ -371,6 +371,8 @@
       "ACCOUNT": "Accounts",
       "ACCOUNT_LIMIT_DROPPED": "Account limits not kept",
       "ACCOUNT_WITHOUT_GROUP": "Accounts with no group",
+      "CARD_PAID_IN_FULL": "Cards paid in full in Money",
+      "CARD_PAID_IN_FULL_NO_STATEMENT_DAY": "Cards paid in full in Money, with no statement date there (edit the card to set its statement closing day and payment amount)",
       "OPENING_TXN": "Opening balances",
       "PAYEE": "Payees",
       "PAYEE_ALIAS": "Payee name variations",

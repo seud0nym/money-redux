@@ -10,6 +10,13 @@ public enum ImportCount {
   ACCOUNT,
   /** A Money limit on an account that is not a credit card: its meaning is not known. */
   ACCOUNT_LIMIT_DROPPED,
+  /** A credit card Money pays in full, set to pay its statement balance (D20). */
+  CARD_PAID_IN_FULL,
+  /**
+   * An open credit card Money pays in full but never balanced against a statement, so its closing
+   * day is not known and it is not set to pay its statement balance (D20).
+   */
+  CARD_PAID_IN_FULL_NO_STATEMENT_DAY,
   /** An account whose kind has no account group in the map given. */
   ACCOUNT_WITHOUT_GROUP,
   /** An opening-balance transaction (D8), one per account with a non-zero opening balance. */

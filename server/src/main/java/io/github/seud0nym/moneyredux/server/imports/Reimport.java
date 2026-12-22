@@ -78,7 +78,8 @@ import org.jooq.impl.DSL;
  *       re-import ({@code DELETED_ROW_IN_USE}).
  *   <li>Every column of an imported row is Money's, except the few the app owns ({@code appOwned}
  *       below: settings Money does not hold, such as an account's group). Those are kept. A
- *       transaction's schedule link is the app's too, but one it lacks is filled from Money's.
+ *       transaction's schedule link and how a card is paid are the app's too, but where the book
+ *       has none they are filled from Money's.
  *   <li>A row updated or deleted that was edited in the app since the previous import ({@code
  *       updated_at_ms} later than that run's finish) is counted as a replaced app edit.
  *   <li>A transaction whose header or lines change moves on its revision, the version an editor
@@ -765,6 +766,7 @@ final class Reimport {
     for (Spec s : SPECS) {
       writeLate(s, plans.get(s));
     }
+    fillCardPayments(plans.get(spec(ACCOUNT)));
     fillScheduleLinks(plans.get(spec(TXN)));
     for (int i = SPECS.size() - 1; i >= 0; i--) {
       Spec s = SPECS.get(i);
@@ -1056,6 +1058,32 @@ final class Reimport {
       m.put(col, ref == null ? f.rec().get(col) : real.idOf(ref, (String) f.values().get(i)));
     }
     return m;
+  }
+
+  /**
+   * Money's "paid in full" on each imported card of the book that has neither a statement day nor a
+   * payment rule (D15, D20): a card the user has set either on keeps both, and so does one Money no
+   * longer pays in full. A fill on a row not otherwise written counts as an update.
+   */
+  private void fillCardPayments(Plan p) {
+    Spec s = spec(ACCOUNT);
+    for (Row f : fresh.owned(s).values()) {
+      String rule = f.rec().get(ACCOUNT.PAYMENT_RULE);
+      if (rule == null) {
+        continue;
+      }
+      int filled =
+          db.update(ACCOUNT)
+              .set(ACCOUNT.STATEMENT_DAY, f.rec().get(ACCOUNT.STATEMENT_DAY))
+              .set(ACCOUNT.PAYMENT_RULE, rule)
+              .where(ACCOUNT.ID.eq(real.idOf(ACCOUNT, f.key())))
+              .and(ACCOUNT.STATEMENT_DAY.isNull())
+              .and(ACCOUNT.PAYMENT_RULE.isNull())
+              .execute();
+      if (filled == 1 && !p.inserts.contains(f.key()) && !p.updates.containsKey(f.key())) {
+        add(s, SyncAction.UPDATED);
+      }
+    }
   }
 
   /**

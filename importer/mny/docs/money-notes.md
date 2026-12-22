@@ -53,6 +53,18 @@ using structure only (see `privacy-and-logging.md`).
     unchanged (bank 1000.0000 and -1000.0000, liability 0.0000); what Money calls it there is not known.
   - `ACCT.fFavorite` (BOOLEAN) is set on 5 of the 34 sample accounts (Asset, Car, Cash, Home, Employee Share Option):
     **(unverified)** against Money's favourites list.
+  - `ACCT.cpm` on a credit card is 1 when the card is paid in full each period and 0 when it is not. **Verified on
+    the synthetic sample** (2026-12-22, issue 261): its cards `PIF NAB` and `NPIF NAB` (paid in full, and not) have
+    raw rows that differ in nothing else but id, name, limit, save time and GUID; both PIF cards have 1, the other
+    three cards 0. Other kinds have 0 or -1. The codes other than 0 and 1 are not known, and staged as such.
+    **(Unverified)** that the Debt Reduction Planner's "Pay balance each period" is this same setting: the sample
+    never used the planner (`amtSpending` null, `fDebtPlan` 0). `stage.card_payment` logs, per code, the number of
+    cards and how many have planner spending: on a real file those should all be under code 1.
+  - Money stores **no statement closing day**: no column of `ACCT` holds one, and `STMT` is empty on the sample. What
+    it has is the statement an account was last balanced against: `ACCT.dtOpenRec` and `dtEndRec` (its first and last
+    day; the maximum date when never balanced), `amtOpenRec` and `amtEndRec` (its balances). Verified on the sample's
+    one balanced card: 1 to 30 November 2026, the month-end statements its register was made from. Staging works the
+    closing day out from them.
   - `ACCT.mComment` (MEMO) is the account comment (the old importer's `TwiliteRelatedAccount:` convention lives
     there); null on every sample account, so **(unverified)**.
 - The old importer silently skipped accounts with duplicate names. Staging requires unique names: the extractor must

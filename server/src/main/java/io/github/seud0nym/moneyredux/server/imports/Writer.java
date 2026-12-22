@@ -23,6 +23,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.V_ACCOUNT_BALANCE;
 
 import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.ScheduleStore;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.imports.ImportException.Reason;
 import io.github.seud0nym.moneyredux.server.log.Code;
@@ -170,6 +171,7 @@ final class Writer {
     investments.checkHoldings();
     investments.checkAccountValues();
     plans.checkNextBills();
+    cardPayments();
     checkViews();
 
     db.update(IMPORT_RUN)
@@ -259,6 +261,29 @@ final class Writer {
             .set(ACCOUNT.RELATED_ACCOUNT_ID, accounts.get(a.relatedId()))
             .where(ACCOUNT.ID.eq(accounts.get(a.id())))
             .execute();
+      }
+    }
+  }
+
+  /**
+   * The cards Money pays in full pay their statement balance (D20). Written after the next bills
+   * are checked: the check compares them with Money's amounts, which the rule replaces. The rule
+   * needs the day the statement closes, so without one the amount on the bill stands.
+   */
+  private void cardPayments() {
+    for (Staged.Account a : s.accounts()) {
+      if (!a.paidInFull()) {
+        continue;
+      }
+      if (a.statementDay() != null) {
+        db.update(ACCOUNT)
+            .set(ACCOUNT.STATEMENT_DAY, a.statementDay())
+            .set(ACCOUNT.PAYMENT_RULE, ScheduleStore.STATEMENT_BALANCE)
+            .where(ACCOUNT.ID.eq(accounts.get(a.id())))
+            .execute();
+        add(ImportCount.CARD_PAID_IN_FULL);
+      } else if (a.closedOn() == null) {
+        add(ImportCount.CARD_PAID_IN_FULL_NO_STATEMENT_DAY);
       }
     }
   }

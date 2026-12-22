@@ -773,6 +773,60 @@ class ReimportTest {
     assertNull(bank.getPaymentRule());
   }
 
+  private StagingFixture moneyWithCard() {
+    return money().account(107, "CANARY_CARD", "credit_card", "2024-01-01", 0);
+  }
+
+  private void assertCard(Long statementDay, String paymentRule) {
+    var card = bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.MNY_ID.eq(107L)).fetchSingle();
+    assertEquals(statementDay, card.getStatementDay());
+    assertEquals(paymentRule, card.getPaymentRule());
+  }
+
+  @Test
+  void aCardMoneyPaysInFullIsFilledInWhereTheBookHasNoSetting() {
+    // A book imported before the setting was, or a card since set to be paid in full in Money.
+    run(moneyWithCard());
+    assertCard(null, null);
+
+    ImportResult r = run(moneyWithCard().paidInFull(107, 28, "2024-02-28"));
+    assertCard(28L, "statement_balance");
+    assertEquals(1L, r.synced("account", SyncAction.UPDATED));
+
+    ImportResult again = run(moneyWithCard().paidInFull(107, 28, "2024-02-28"));
+    assertEquals(0L, again.synced(SyncAction.UPDATED), "nothing left to fill");
+  }
+
+  @Test
+  void aNewCardMoneyPaysInFullArrivesWithTheSetting() {
+    run(money());
+    ImportResult r = run(moneyWithCard().paidInFull(107, -1, "2024-01-31"));
+    assertCard(-1L, "statement_balance");
+    assertEquals(1L, r.synced("account", SyncAction.INSERTED));
+    assertEquals(0L, r.synced("account", SyncAction.UPDATED));
+  }
+
+  @Test
+  void howTheUserSetACardIsKeptWhateverMoneySays() {
+    run(moneyWithCard().paidInFull(107, 28, "2024-02-28"));
+    // The user's own choice: the amount on the bill, on a card whose statement closes on the 20th.
+    bk.dsl()
+        .update(ACCOUNT)
+        .set(ACCOUNT.STATEMENT_DAY, 20L)
+        .setNull(ACCOUNT.PAYMENT_RULE)
+        .where(ACCOUNT.MNY_ID.eq(107L))
+        .execute();
+    run(moneyWithCard().paidInFull(107, 28, "2024-02-28"));
+    assertCard(20L, null);
+  }
+
+  @Test
+  void aCardNoLongerPaidInFullInMoneyKeepsTheSetting() {
+    run(moneyWithCard().paidInFull(107, 28, "2024-02-28"));
+    run(moneyWithCard());
+    assertCard(28L, "statement_balance");
+  }
+
   @Test
   void aKindChangedInMoneyClearsTheAppSettingsItNoLongerAllows() {
     run(money());

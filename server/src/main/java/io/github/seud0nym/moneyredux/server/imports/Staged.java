@@ -56,7 +56,9 @@ record Staged(
       boolean favourite,
       Long creditLimitCents,
       Long srcLimitCents,
-      String notes) {}
+      String notes,
+      boolean paidInFull,
+      Long statementDay) {}
 
   record Payee(long id, String name, Long parentId, boolean hidden) {}
 
@@ -153,10 +155,11 @@ record Staged(
             .map(r -> new Institution(lng(r, 0), str(r, 1), str(r, 2), bool(r, 3))),
         rows(
                 db,
-                "LSSSSLLLLLLS",
+                "LSSSSLLLLLLSLL",
                 "select id, name, kind, opened_on, closed_on, opening_balance_cents,"
                     + " related_account_id, institution_id, is_favourite, credit_limit_cents,"
-                    + " src_limit_cents, notes from account order by id")
+                    + " src_limit_cents, notes, is_paid_in_full, statement_day"
+                    + " from account order by id")
             .map(
                 r ->
                     new Account(
@@ -171,7 +174,9 @@ record Staged(
                         bool(r, 8),
                         opt(r, 9),
                         opt(r, 10),
-                        str(r, 11))),
+                        str(r, 11),
+                        bool(r, 12),
+                        opt(r, 13))),
         rows(db, "LSLL", "select id, name, parent_id, is_hidden from payee order by id")
             .map(r -> new Payee(lng(r, 0), str(r, 1), opt(r, 2), bool(r, 3))),
         rows(db, "LLSS", "select id, parent_id, name, kind from category order by id")

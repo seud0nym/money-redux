@@ -1219,6 +1219,11 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   `savings_goal.notes`. Where Money changes a kind the schema ties them to (an account that is no longer a credit
   card, a category no longer an expense), the app's values it no longer allows are cleared. Everything else the
   import writes, schedule and loan settings included, is Money's and is reset to Money's value.
+- How a card is paid (issue #261): `statement_day` and `payment_rule` are the app's, but Money's "paid in full" fills
+  them in on an imported card that has neither, so a book imported before staging 11 gets the setting, and so does a
+  card later set to be paid in full in Money. A card with either one set keeps both, and one no longer paid in full in
+  Money keeps the rule. A user who wants a card Money pays in full to pay the amount on its bill keeps the statement
+  day and clears only the rule. A fill on a row not otherwise written counts as an update.
 - Schedule links (issue #106): a transaction's link to the schedule occurrence it paid is the app's, but Money's
   link fills one the book's imported transaction lacks (`schedule_id` null), once the schedules are written: a book
   imported before links were imported gets them, and a new Money payment arrives linked. A link the book has is
@@ -2091,6 +2096,8 @@ How a payment is worked out, in Java and exactly, by `Occurrences`:
 - **Entering the bill** uses booked transactions alone, like a loan payment (`Occurrences`): a charge that is only
   projected has not happened.
 
+The import sets the rule on a card Money pays in full (issue #261, section 6.1); Money's setting is on the card too.
+
 The bills list shows the same amounts as the forecast. A card with the rule and no active bill that pays it is flagged on
 its line of the forecast (`paymentMissing`), and never paid silently or left unpaid silently.
 
@@ -2123,7 +2130,7 @@ its line of the forecast (`paymentMissing`), and never paid silently or left unp
 
 ## 6. Staging to app mapping
 
-Staging version 10. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
+Staging version 11. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
 "Counted" means the import logs a count by reason, as the extractor does. The core ledger (institutions to
 classifications on transactions) is `server/.../imports/MnyImport`; its counts are the `ImportCount` constants and its
 stops the `ImportException.Reason` constants. Into a book that already has a Money import it re-imports instead (D15). A first import refuses a book that already has a ledger
@@ -2135,9 +2142,10 @@ book whose base currency has other than two decimal places.
 
 | Staging | App | Notes |
 |---|---|---|
-| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity`; `source_mtime` to `import_run.source_saved_at_ms`, `extracted_at` to `import_run.source_extracted_at_ms` | refuse a `schema_version` or `user_version` other than 10; a file without `source_identity`, `source_mtime` or `extracted_at`; and a `source_mtime` later than `extracted_at` (D15b) |
+| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity`; `source_mtime` to `import_run.source_saved_at_ms`, `extracted_at` to `import_run.source_extracted_at_ms` | refuse a `schema_version` or `user_version` other than 11; a file without `source_identity`, `source_mtime` or `extracted_at`; and a `source_mtime` later than `extracted_at` (D15b) |
 | `institution` | `institution` | `name`, `notes` as is; `is_hidden` not stored (counted when set) |
 | `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5); `account_group_id` from the kind's `account_kind_default` (counted when there is none); `include_in_forecast` 1 for bank, cash and credit card |
+| `account.is_paid_in_full`, `statement_day` (staging 11) | `account.payment_rule` `statement_balance` with `statement_day` (D20) | only for a card paid in full whose closing day is known (counted): the rule needs the day. An open card paid in full without one is counted and keeps the amount on its bill, until the user sets both the day and the rule on the card. A card not paid in full gets neither. Set after the next-bill check (6.2), which compares with Money's amounts; the bill keeps its own amount and `amount_method`. `last_statement_on`, `src_cpm` not stored |
 | `account.opening_balance_cents` | `txn` `kind = 'opening'` + one split | skipped when 0; `posted_on` = `opened_on`, `reconciled`, one uncategorised line; inserted before the standard transactions |
 | `loan` | `loan` + `loan_rate` | one `loan_rate` effective `opened_on` (none when the rate is null); `interest_rule` from the payment schedule, the one active schedule that transfers to the loan and has a line in the loan's interest category: monthly x 1 → `monthly_rate`, weekly x n → `daily_365`, else `manual`. No rate, or not exactly one such schedule: `manual`, counted. Staging 7's schedule lines carry no transfer account, so on Money files every loan is `manual` today and its payment schedule keeps its staged lines. An interest category the import skipped: stop |
 | `category` | `category` | `depth` = the staging row's level (0 for no parent; deeper than 2: stop); `kind` as staged, except a sub-category whose staged kind differs from its parent's takes the parent's (the app's triggers require it; counted). A staging category row whose id is also a `classification_value` id is skipped and counted (money-notes says staging may still carry Money's classification headers as childless top-level categories) |

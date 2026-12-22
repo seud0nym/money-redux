@@ -139,6 +139,7 @@ an investment account stays in `txn`, so an investment account's own cash is sti
 | `holding` | Per account and security: the sum over non-void investment transactions of `effect(act) x qty`. Effects found on the real file by the value search: 1, 9, 10 and 32 add; 2, 13 and 33 remove; others none (6, assumed to add, does not occur and is **(unverified)**). Holdings below zero are not staged: they are logged by id and listed in the report. |
 | `investment_lot` | One row per `LOT` row (open lots have no close transaction). |
 | `holding` value | Schema `0010_holding_values.sql`: each holding's `price_as_of` (its security's latest price date) and `value_cents` (quantity times that price, exact in Java, rounded half away from zero to the cent; NULL with no price or when too large for 64-bit cents). `v_chk_holding_value` checks the date is the latest. |
+| `account` card payment | Schema `0011_card_payment.sql`: `is_paid_in_full` (`ACCT.cpm`), and `statement_day` from the statement the card was last balanced against (`dtOpenRec`, `dtEndRec`). Logged per code as `stage.card_payment src_type=N count=N with_spending=N with_statement_day=N`. |
 | `v_account_value` | As Money shows it: own cash plus the stored holding values, plus, for an investment account, the cash of its linked cash account (`related_account_id`, either direction). NULL when a holding has no usable value. |
 
 Checks:

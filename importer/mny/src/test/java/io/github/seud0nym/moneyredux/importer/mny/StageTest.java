@@ -278,6 +278,42 @@ class StageTest {
                 + " FROM account ORDER BY id"));
   }
 
+  private static final String CARDS =
+      "SELECT id, is_paid_in_full, statement_day, last_statement_on, src_cpm FROM account"
+          + " WHERE kind = 'credit_card' ORDER BY id";
+
+  @Test
+  void howACardIsPaidIsStagedAndCountedPerCode() throws Exception {
+    assertEquals(List.of(row(2, 1, 15, "2026-03-15", 1)), rows(CARDS));
+    assertTrue(
+        good.console()
+            .contains(
+                "event=stage.card_payment src_type=1 count=1 with_spending=0"
+                    + " with_statement_day=1"),
+        good.console());
+  }
+
+  @Test
+  void aFileWithoutTheCardColumnsStagesCardsWithNoSetting() throws Exception {
+    Path[] d =
+        alteredRaw(
+            "no_card_cols",
+            "ALTER TABLE ACCT RENAME COLUMN cpm TO x1",
+            "ALTER TABLE ACCT RENAME COLUMN dtOpenRec TO x2",
+            "ALTER TABLE ACCT RENAME COLUMN dtEndRec TO x3",
+            "UPDATE _raw_column SET name = 'x' || column_no WHERE table_no = "
+                + SyntheticMoney.ACCT_TABLE_NO
+                + " AND name IN ('cpm', 'dtOpenRec', 'dtEndRec')");
+    TestRun.Result r = stage(d[0], d[1]);
+    assertEquals(Main.EXIT_PASS, r.exit(), r.console());
+    assertTrue(
+        r.console()
+            .contains(
+                "event=stage.card_payment src_type=-1 count=1 with_spending=0"
+                    + " with_statement_day=0"),
+        r.console());
+  }
+
   @Test
   void missingInstitutionColumnStopsTheStage() throws Exception {
     Path[] d =
@@ -350,7 +386,7 @@ class StageTest {
             "source_mtime",
             "source_size_bytes"),
         meta.stream().map(r -> r.get(0)).toList());
-    assertTrue(meta.contains(row("schema_version", "10")));
+    assertTrue(meta.contains(row("schema_version", "11")));
     String identity =
         (String)
             meta.stream().filter(r -> r.get(0).equals("source_identity")).findFirst().get().get(1);
