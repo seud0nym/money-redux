@@ -330,8 +330,6 @@ class PickerEditApiTest {
     assertTrue(d.get("hidden").asBoolean());
     assertEquals(cat, d.get("defaultCategoryUid").asText());
     assertEquals("CANARY_Note", d.get("notes").asText());
-    assertEquals(
-        num("select updated_at_ms from payee where uid = ?", p), d.get("version").asLong());
     List<String> patterns = new ArrayList<>();
     d.get("aliases").forEach(a -> patterns.add(a.get("pattern").asText()));
     assertEquals(List.of("CANARY_Z", "CANARY_A", "CANARY_B"), patterns);
@@ -553,7 +551,7 @@ class PickerEditApiTest {
 
     assertError(merge(payeePath(source), source, 400), "BAD_REQUEST", "intoUid");
     assertError(merge(payeePath(source), Uid.next(), 400), "UNKNOWN_REFERENCE", "intoUid");
-    long stale = version(payeePath(source)) - 1;
+    long stale = version(payeePath(source)) ^ 1;
     assertError(
         send(
             "POST",
@@ -744,6 +742,46 @@ class PickerEditApiTest {
     assertEquals(parent, get(categoryPath(grandchild)).get("parentUid").asText());
     assertEquals(1, get(categoryPath(grandchild)).get("depth").asInt());
     assertEquals(0, num("select count(*) from category where uid = ?", child));
+  }
+
+  @Test
+  void categoryMergeIntoAParentThatSharesItsSubcategoryNameWorks() throws Exception {
+    String parent = expense(null, "CANARY_Parent");
+    String middle = expense(parent, "CANARY_Same");
+    String leaf = expense(middle, "CANARY_Same");
+    merge(categoryPath(middle), parent, 200);
+    assertEquals(parent, get(categoryPath(leaf)).get("parentUid").asText());
+    assertEquals(0, num("select count(*) from category where uid = ?", middle));
+  }
+
+  @Test
+  void payeeMergeMovesTheRevisionOfTheOtherSideOfATransfer() throws Exception {
+    String source = payee("CANARY_Source");
+    String target = payee("CANARY_Target");
+    String from = txn(account("CANARY_From", "bank"), "2026-01-02", "standard", source, -100);
+    String to = txn(account("CANARY_To", "bank"), "2026-01-02", "standard", null, 100);
+    split(from, 1, -100, null);
+    split(to, 1, 100, null);
+    String link =
+        "update txn_split set transfer_split_id ="
+            + " (select id from txn_split where txn_id = ?) where txn_id = ?";
+    exec(link, id("txn", to), id("txn", from));
+    exec(link, id("txn", from), id("txn", to));
+    long before = num("select revision from txn where uid = ?", to);
+
+    merge(payeePath(source), target, 200);
+
+    assertTrue(num("select revision from txn where uid = ?", to) > before);
+  }
+
+  @Test
+  void payeeVersionMovesWhenAnAliasIsWrittenWithoutThePayee() throws Exception {
+    String p = payee("CANARY_Payee");
+    long before = version(payeePath(p));
+    alias(p, "contains", "CANARY_Imported", 0);
+    assertError(
+        send("PUT", payeePath(p) + "?version=" + before, payeeBody(""), 409), "STALE", null);
+    assertEquals(1, num("select count(*) from payee_alias"));
   }
 
   @Test

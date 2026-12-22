@@ -9,6 +9,9 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.javalin.http.Context;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,8 +24,8 @@ import org.jooq.Record;
 import org.jooq.impl.DSL;
 
 /**
- * Edits and merges payees. Run inside one database transaction. The version is the row's {@code
- * updated_at_ms}; an edit of the aliases or a merge into the payee moves it too.
+ * Edits and merges payees. Run inside one database transaction. The version covers the row and its
+ * aliases.
  */
 final class PayeeStore {
 
@@ -31,7 +34,6 @@ final class PayeeStore {
   private static final Set<String> ALIAS_FIELDS = Set.of("matchType", "pattern", "priority");
   private static final Set<String> MATCH_TYPES =
       Set.of("exact", "starts_with", "contains", "ends_with", "regex");
-  private static final int MAX_ALIASES = 500;
   private static final int MAX_NOTES = 4_000;
 
   private final DSLContext dsl;
@@ -53,7 +55,9 @@ final class PayeeStore {
       throw RequestBody.badRequest("notes");
     }
     List<PayeeAliasItem> aliases = new ArrayList<>();
-    List<RequestBody> sent = b.objects("aliases", ALIAS_FIELDS, MAX_ALIASES);
+    // No count limit of its own: a merge joins two lists, and the whole must still be savable.
+    // The server's request size limit bounds it.
+    List<RequestBody> sent = b.objects("aliases", ALIAS_FIELDS, Integer.MAX_VALUE);
     for (int i = 0; i < sent.size(); i++) {
       aliases.add(alias(sent.get(i), "aliases[" + i + "]."));
     }
@@ -88,13 +92,7 @@ final class PayeeStore {
 
   PayeeDetail detail(String uid) {
     Record r =
-        dsl.select(
-                PAYEE.ID,
-                PAYEE.NAME,
-                PAYEE.IS_HIDDEN,
-                PAYEE.NOTES,
-                PAYEE.UPDATED_AT_MS,
-                CATEGORY.UID)
+        dsl.select(PAYEE.ID, PAYEE.NAME, PAYEE.IS_HIDDEN, PAYEE.NOTES, CATEGORY.UID)
             .from(PAYEE)
             .leftJoin(CATEGORY)
             .on(CATEGORY.ID.eq(PAYEE.DEFAULT_CATEGORY_ID))
@@ -116,7 +114,7 @@ final class PayeeStore {
         r.get(CATEGORY.UID),
         r.get(PAYEE.NOTES),
         aliases,
-        r.get(PAYEE.UPDATED_AT_MS));
+        version(r.get(PAYEE.ID)));
   }
 
   /** Replaces the payee's fields and aliases if it is still at {@code version}. */
@@ -219,6 +217,8 @@ final class PayeeStore {
     if (into == null) {
       throw new ApiException(400, ErrorCode.UNKNOWN_REFERENCE, Map.of("field", "intoUid"));
     }
+    // The other side of a moved transaction's transfer moves on too, as in any edit of it.
+    TxnStore.touchAll(dsl, DSL.select(TXN.ID).from(TXN).where(TXN.PAYEE_ID.eq(id)));
     dsl.update(TXN).set(TXN.PAYEE_ID, into).where(TXN.PAYEE_ID.eq(id)).execute();
     dsl.update(SCHEDULE).set(SCHEDULE.PAYEE_ID, into).where(SCHEDULE.PAYEE_ID.eq(id)).execute();
     dsl.update(PAYEE_ALIAS)
@@ -254,10 +254,35 @@ final class PayeeStore {
     if (cur == null) {
       throw notFound();
     }
-    if (cur.get(PAYEE.UPDATED_AT_MS) != version) {
+    if (version(cur.get(PAYEE.ID)) != version) {
       throw new ApiException(409, ErrorCode.STALE, Map.of());
     }
     return cur;
+  }
+
+  /**
+   * The payee's version: the first 53 bits of a SHA-256 digest of its row and its aliases, as a
+   * schedule's ({@link ScheduleWriter#version}). The row's own time would not do: a re-import adds
+   * and removes aliases without writing the payee. It is a digest of data values, so it is never
+   * logged (docs/privacy-and-logging.md).
+   */
+  private long version(long id) {
+    MessageDigest md;
+    try {
+      md = MessageDigest.getInstance("SHA-256");
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 is missing", e);
+    }
+    ScheduleWriter.digest(md, 'p', dsl.select().from(PAYEE).where(PAYEE.ID.eq(id)).fetchSingle());
+    for (Record r :
+        dsl.select()
+            .from(PAYEE_ALIAS)
+            .where(PAYEE_ALIAS.PAYEE_ID.eq(id))
+            .orderBy(PAYEE_ALIAS.ID)
+            .fetch()) {
+      ScheduleWriter.digest(md, 'a', r);
+    }
+    return ByteBuffer.wrap(md.digest()).getLong() & ScheduleWriter.VERSION_MASK;
   }
 
   private static ApiException notFound() {

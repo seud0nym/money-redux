@@ -6,7 +6,6 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.LOAN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
-import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
 
 import io.javalin.http.Context;
@@ -111,6 +110,8 @@ final class CategoryStore {
     checkMerge(from, into);
 
     moveReferences(id, intoId);
+    // It may share a name with one of its own subcategories, which is about to take its place.
+    dsl.update(CATEGORY).set(CATEGORY.NAME, uid).where(CATEGORY.ID.eq(id)).execute();
     dsl.update(CATEGORY)
         .set(CATEGORY.PARENT_ID, intoId)
         .set(CATEGORY.DEPTH, into.get(CATEGORY.DEPTH) + 1)
@@ -159,6 +160,7 @@ final class CategoryStore {
           CATEGORY
               .PARENT_ID
               .eq(into.get(CATEGORY.ID))
+              .and(CATEGORY.ID.ne(id))
               .and(CATEGORY.NAME.eq(child.get(CATEGORY.NAME))))) {
         throw nameConflict();
       }
@@ -167,20 +169,15 @@ final class CategoryStore {
 
   private void moveReferences(long id, long into) {
     // An editor holding an affected transaction is refused: its lines changed (txn.revision).
-    dsl.update(TXN)
-        .set(TXN.REVISION, TXN.REVISION.plus(1L))
-        .where(
-            TXN.ID
-                .in(
-                    DSL.select(TXN_SPLIT.TXN_ID)
-                        .from(TXN_SPLIT)
-                        .where(TXN_SPLIT.CATEGORY_ID.eq(id)))
-                .or(
-                    TXN.ID.in(
-                        DSL.select(INVESTMENT_TXN.TXN_ID)
-                            .from(INVESTMENT_TXN)
-                            .where(INVESTMENT_TXN.CATEGORY_ID.eq(id)))))
-        .execute();
+    TxnStore.touchAll(
+        dsl,
+        DSL.select(TXN_SPLIT.TXN_ID)
+            .from(TXN_SPLIT)
+            .where(TXN_SPLIT.CATEGORY_ID.eq(id))
+            .union(
+                DSL.select(INVESTMENT_TXN.TXN_ID)
+                    .from(INVESTMENT_TXN)
+                    .where(INVESTMENT_TXN.CATEGORY_ID.eq(id))));
     dsl.update(TXN_SPLIT)
         .set(TXN_SPLIT.CATEGORY_ID, into)
         .where(TXN_SPLIT.CATEGORY_ID.eq(id))
