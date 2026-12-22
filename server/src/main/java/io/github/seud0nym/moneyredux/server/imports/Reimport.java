@@ -783,6 +783,8 @@ final class Reimport {
       Spec s = SPECS.get(i);
       remove(s, plans.get(s));
     }
+    // Again: a category may have been in use only as the default of a payee that has just gone.
+    app.removeUnused();
     moveRevisions(linesChanged);
     db.update(BOOK)
         .set(BOOK.BUDGET_START_MONTH, startMonth)

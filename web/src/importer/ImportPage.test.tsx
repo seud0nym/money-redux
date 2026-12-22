@@ -218,6 +218,8 @@ describe('ImportPage', () => {
       await user.click(screen.getByLabelText('Remove these 3 entries made here'))
       await user.click(screen.getByRole('button', { name: 'Import' }))
       expect(form(1).get('confirmRemovals')).toBe('3')
+      // For that import only.
+      expect(screen.getByLabelText('Remove these 3 entries made here')).not.toBeChecked()
     })
 
     it('clears the box when another file is chosen or the number changes', async () => {
@@ -237,6 +239,11 @@ describe('ImportPage', () => {
         })
       })
       expect(await screen.findByLabelText(/Remove these 4 entries/)).not.toBeChecked()
+      // The first number again, but another refusal: it may be for other entries.
+      act(() => {
+        client.setQueryData(['import'], { marker, status: refused })
+      })
+      expect(await screen.findByLabelText(/Remove these 3 entries/)).not.toBeChecked()
     })
   })
 

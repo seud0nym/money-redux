@@ -1120,6 +1120,26 @@ class ReimportTest {
   }
 
   @Test
+  void aCategoryUsedOnlyByAPayeeThatGoesFromMoneyGoesInTheSameReimport() {
+    run(money());
+    long category = appCategory(null, "CANARY_DEFAULT");
+    bk.dsl()
+        .update(PAYEE)
+        .set(PAYEE.DEFAULT_CATEGORY_ID, category)
+        .where(PAYEE.MNY_ID.eq(203L))
+        .execute();
+
+    // Its transaction stays, on another payee, so the payee goes only once that is written.
+    ImportResult r =
+        runConfirming(
+            1, money().set("txn", 1006, "payee_id", 201L).exec("delete from payee where id = 203"));
+
+    assertEquals(1L, r.synced("payee", SyncAction.DELETED));
+    assertEquals(0, count(CATEGORY, category));
+    assertEquals(1L, r.synced("category", SyncAction.APP_REMOVED));
+  }
+
+  @Test
   void anAccountMadeInBothUnderOneNameIsMoneys() {
     run(money());
     long account = appAccount("canary_new_account", "cash");

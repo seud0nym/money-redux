@@ -174,8 +174,9 @@ export function ImportPage({
   const [password, setPassword] = useState('')
   const [confirmOwnFile, setConfirmOwnFile] = useState(false)
   const [confirmOlder, setConfirmOlder] = useState(false)
-  // The number confirmed, not just that one was: another number has to be confirmed again.
-  const [confirmRemovals, setConfirmRemovals] = useState<number | null>(null)
+  // The refusal confirmed, not its number: a later one has to be confirmed again, also with the
+  // same number, as it may not be for the same entries.
+  const [confirmedRemoval, setConfirmedRemoval] = useState<ImportStatus['removal'] | null>(null)
   // Until the user picks one, the server's default (from their locale) and the generic name apply.
   const [baseCurrency, setBaseCurrency] = useState<string | null | undefined>(undefined)
   const [bookName, setBookName] = useState<string | undefined>(undefined)
@@ -192,6 +193,7 @@ export function ImportPage({
   const status: ImportStatus = info.data.status ?? { state: 'IDLE' }
   const running = status.state === 'RUNNING' || start.isPending
   const removal = (status.state === 'FAILED' && status.removal) || null
+  const removalConfirmed = removal !== null && removal === confirmedRemoval
   // A new book (no book yet) is made by its first import, which needs its base currency and name.
   const newBook = info.data.newBook === true
   const currency =
@@ -238,13 +240,15 @@ export function ImportPage({
             password: new Secret(password),
             confirmOwnFile,
             confirmOlder,
-            confirmRemovals: removal?.total === confirmRemovals ? confirmRemovals : null,
+            confirmRemovals: removalConfirmed ? (removal.total ?? null) : null,
             newBook:
               newBook && currency ? { baseCurrency: currency, name: name.trim() } : undefined,
             protection: chooseProtection
               ? (chosenProtection(protection, password) ?? undefined)
               : undefined,
           }
+          // For one import only.
+          setConfirmedRemoval(null)
           start.mutate(request, {
             onSuccess: () => {
               // The server has them now: no password stays in the page. The choice does.
@@ -288,7 +292,7 @@ export function ImportPage({
               // The confirmations are for the file they were given for.
               setConfirmOwnFile(false)
               setConfirmOlder(false)
-              setConfirmRemovals(null)
+              setConfirmedRemoval(null)
             }}
             disabled={running}
           />
@@ -329,8 +333,8 @@ export function ImportPage({
               {removal && (
                 <Removal
                   removal={removal}
-                  confirmed={confirmRemovals !== null && confirmRemovals === removal.total}
-                  onConfirm={(yes) => setConfirmRemovals(yes ? (removal.total ?? null) : null)}
+                  confirmed={removalConfirmed}
+                  onConfirm={(yes) => setConfirmedRemoval(yes ? removal : null)}
                   disabled={running}
                 />
               )}
