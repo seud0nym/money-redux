@@ -279,7 +279,8 @@ investment activities, tax lots, stock splits and latest prices (`InvestmentsHan
   none.
 - **Market value**: the exact quantity (before its rounding to 10^-8) x latest price, in the security's currency. A
   price dated before a split is put in today's units (divided by `new_units / old_units`), and the price returned is
-  that adjusted one. An account's value adds its own cash and its linked cash account's balance, as Money shows it. A
+  that adjusted one. An account's value adds its own cash and the balances of its linked cash accounts, as Money
+  shows it: every non-investment account linked to it, whichever of the two names the other. A
   value-only account (D5) is valued at its balance, which its valuation adjustments set.
 
 Every product of scaled values is exact (`BigInteger`). Rounding is half-up, once for each figure the API returns

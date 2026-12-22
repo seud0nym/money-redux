@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -40,6 +42,28 @@ public final class Holdings {
   private static final int QUANTITY_PRICE_SCALE = 18;
 
   private Holdings() {}
+
+  /**
+   * The cash accounts of each investment account, as Money counts them: every non-investment
+   * account linked to it, whichever of the two names the other. An investment account with none has
+   * no entry. A link between two investment accounts is not cash.
+   *
+   * @param kinds each account's kind, by account id
+   * @param related each account's {@code related_account_id}, by account id, where it has one
+   * @return the linked cash account ids, by investment account id
+   */
+  public static Map<Long, Set<Long>> linkedCash(Map<Long, String> kinds, Map<Long, Long> related) {
+    Map<Long, Set<Long>> out = new HashMap<>();
+    related.forEach(
+        (from, to) -> {
+          boolean fromInvests = "investment".equals(kinds.get(from));
+          if (fromInvests != "investment".equals(kinds.get(to))) {
+            out.computeIfAbsent(fromInvests ? from : to, x -> new HashSet<>())
+                .add(fromInvests ? to : from);
+          }
+        });
+    return out;
+  }
 
   /** A stock split: from {@code effectiveOn}, {@code oldUnits} became {@code newUnits}. */
   record Split(String effectiveOn, long newUnits, long oldUnits) {}
