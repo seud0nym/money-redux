@@ -818,10 +818,10 @@ final class Reimport {
   }
 
   /**
-   * An account or category made in the app that Money now has too, under the same name (a category,
-   * in the same place), is the same one: it takes Money's id, and from there on is Money's like any
-   * imported row. What uses it stays on it. Without this the two would clash and stop the
-   * re-import.
+   * An account, category or classification value made in the app that Money now has too, under the
+   * same name (a category or value, in the same place), is the same one: it takes Money's id, and
+   * from there on is Money's like any imported row. What uses it stays on it. Without this the two
+   * would clash and stop the re-import.
    */
   private void adoptSameNames() {
     for (Row f : fresh.owned(spec(ACCOUNT)).values()) {
@@ -860,6 +860,53 @@ final class Reimport {
           .and(place)
           .and(CATEGORY.KIND.eq(f.rec().get(CATEGORY.KIND)))
           .and(CATEGORY.NAME.eq(f.rec().get(CATEGORY.NAME)))
+          .execute();
+    }
+    adoptSameValues();
+  }
+
+  /** As for categories: the same classification and parent, parents first. */
+  private void adoptSameValues() {
+    Map<Long, Long> classificationMny = new HashMap<>();
+    for (Row f : fresh.owned(spec(CLASSIFICATION)).values()) {
+      classificationMny.put(f.rec().get(CLASSIFICATION.ID), f.rec().get(CLASSIFICATION.MNY_ID));
+    }
+    Map<Long, Long> mnyOfFresh = new HashMap<>();
+    for (Row f : fresh.owned(spec(CLASSIFICATION_VALUE)).values()) {
+      Long mny = f.rec().get(CLASSIFICATION_VALUE.MNY_ID);
+      mnyOfFresh.put(f.rec().get(CLASSIFICATION_VALUE.ID), mny);
+      if (db.fetchExists(CLASSIFICATION_VALUE, CLASSIFICATION_VALUE.MNY_ID.eq(mny))) {
+        continue;
+      }
+      Long classification =
+          db.select(CLASSIFICATION.ID)
+              .from(CLASSIFICATION)
+              .where(
+                  CLASSIFICATION.MNY_ID.eq(
+                      classificationMny.get(f.rec().get(CLASSIFICATION_VALUE.CLASSIFICATION_ID))))
+              .fetchOne(CLASSIFICATION.ID);
+      if (classification == null) {
+        continue; // The classification is new, so nothing of the app's is in it.
+      }
+      Condition place = CLASSIFICATION_VALUE.PARENT_ID.isNull();
+      Long parent = f.rec().get(CLASSIFICATION_VALUE.PARENT_ID);
+      if (parent != null) {
+        Long id =
+            db.select(CLASSIFICATION_VALUE.ID)
+                .from(CLASSIFICATION_VALUE)
+                .where(CLASSIFICATION_VALUE.MNY_ID.eq(mnyOfFresh.get(parent)))
+                .fetchOne(CLASSIFICATION_VALUE.ID);
+        if (id == null) {
+          continue; // The parent is new too, so nothing of the app's is under it.
+        }
+        place = CLASSIFICATION_VALUE.PARENT_ID.eq(id);
+      }
+      db.update(CLASSIFICATION_VALUE)
+          .set(CLASSIFICATION_VALUE.MNY_ID, mny)
+          .where(CLASSIFICATION_VALUE.MNY_ID.isNull())
+          .and(CLASSIFICATION_VALUE.CLASSIFICATION_ID.eq(classification))
+          .and(place)
+          .and(CLASSIFICATION_VALUE.NAME.eq(f.rec().get(CLASSIFICATION_VALUE.NAME)))
           .execute();
     }
   }

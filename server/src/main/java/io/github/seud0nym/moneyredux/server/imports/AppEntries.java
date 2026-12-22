@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server.imports;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION_VALUE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.IMPORT_RUN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE_ALIAS;
@@ -236,8 +237,9 @@ final class AppEntries {
   }
 
   /**
-   * Removes the payees and categories made in the app that nothing uses, so near-duplicates of
-   * Money's do not build up. Subcategories go before their parents.
+   * Removes the payees, categories and classification values made in the app that nothing uses, so
+   * near-duplicates of Money's do not build up. Subcategories and sub-values go before their
+   * parents.
    */
   void removeUnused() {
     // A payee's name variations are part of it.
@@ -245,6 +247,11 @@ final class AppEntries {
     // One with a role is the app's own, found by the role and not by what uses it.
     removeUnused(
         CATEGORY, CATEGORY.ID, CATEGORY.MNY_ID.isNull().and(CATEGORY.ROLE.isNull()), Set.of());
+    removeUnused(
+        CLASSIFICATION_VALUE,
+        CLASSIFICATION_VALUE.ID,
+        CLASSIFICATION_VALUE.MNY_ID.isNull(),
+        Set.of());
   }
 
   private void removeUnused(Table<?> t, TableField<?, Long> id, Condition made, Set<Table<?>> own) {

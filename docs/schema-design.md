@@ -1228,8 +1228,8 @@ memo, would be in the book twice, as nothing can tell the two are one.
 | In both, edited in the app since the last import | Replaced by Money's values; counted and reported (`replaced_app_edits`) |
 | In the app, gone from Money | Deleted, or hidden when app-created rows still refer to it (a payee or category); counted |
 | Made in the app, in an account from Money: a transaction, valuation or schedule | Deleted, once the user confirms how many (`app_removed`; below) |
-| Made in the app: a payee or category that nothing uses | Deleted, confirmed and counted with those |
-| Made in the app: an account, and what is in it; a payee or category in use | Left alone, except a transfer's side whose other side goes |
+| Made in the app: a payee, category or classification value that nothing uses | Deleted, confirmed and counted with those |
+| Made in the app: an account, and what is in it; a payee, category or classification value in use | Left alone, except a transfer's side whose other side goes |
 | Made in the app, or downloaded by it: a price of a security from Money | Deleted, confirmed and counted with those (below) |
 
 - Rows are matched only by table and `mny_id`. A re-import of a different Money file (another file's ids) is refused:
@@ -1260,7 +1260,8 @@ How it is done (`server/.../imports/Reimport`, issue #27):
     of goes back to Money's in the same way.
   - An account made in the app with the name of one new in Money is the same account: it takes the Money id, its own
     entries go, and the settings Money does not hold stay. So with a category in the same place (kind and parent),
-    which everything that uses it stays on. An account with another name cannot be recognised, so the names of the
+    which everything that uses it stays on, and with a classification value under the same parent in the same
+    classification (issue #404). An account with another name cannot be recognised, so the names of the
     accounts made only in the app are shown to the user, with the confirmation and with the result.
   - The user confirms the number of rows, not only that some may go. The re-import runs to its end, finds the number,
     and unless it was confirmed is undone (`APP_ENTRIES_NOT_CONFIRMED`, with the count per table). So the user is told
