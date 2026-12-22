@@ -461,7 +461,7 @@
     "appAccounts": "These accounts were made here and are not in the Money file, so they are left alone. If Money has one of them under another name, it is in this book twice.",
     "removal": {
       "title": "Entries made here would be removed",
-      "intro": "A re-import puts the accounts that come from Money back to what the Money file says. This would remove what you added to them here, prices entered here for Money’s securities, and payees and categories made here that nothing uses any more:",
+      "intro": "A re-import puts the accounts that come from Money back to what the Money file says. This would remove what you added to them here, prices entered here for Money’s securities, and payees, categories and classification values made here that nothing uses any more:",
       "confirm_one": "Remove this {{count, number}} entry made here",
       "confirm_other": "Remove these {{count, number}} entries made here",
       "again": "To go ahead, tick the box, enter the Money file’s password again if it has one, and choose Import."
