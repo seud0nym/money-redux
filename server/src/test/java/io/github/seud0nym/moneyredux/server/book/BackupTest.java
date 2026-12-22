@@ -55,6 +55,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * What a restore refuses of a backup that is not what it says it is, a backup of an older schema,
@@ -400,6 +401,23 @@ class BackupTest {
         withEntry(sound, Backup.BOOK_ENTRY, Files.readAllBytes(from)),
         null,
         null);
+  }
+
+  /** Neither SQLite's checks nor Flyway's history shows that a table or a column is gone. */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "drop table user_setting",
+        "alter table user_setting rename column locale to language"
+      })
+  void aBookThatLacksWhatTheAppReadsReplacesNothing(String damage) throws Exception {
+    Path from = folder("from").resolve("book.db");
+    makeBook(from, CANARY_BACKED_UP, null);
+    try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + from);
+        Statement st = c.createStatement()) {
+      st.execute(damage);
+    }
+    assertRefused(Reason.CHECK_FAILED, backupOf(from, null), null, null);
   }
 
   @Test

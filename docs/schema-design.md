@@ -1198,7 +1198,8 @@ password the user chooses.
 - **Restore checks everything beside the live book first**, at `<book>.rekey`: the container to its last chunk, sizes and
   hashes, that the key opens the book, `integrity_check`, `foreign_key_check`, and that the `uid`, schema version and `v_chk_*` counts are the
   manifest's. The views are compared, not required to be empty: an import's known differences are rows in them. A newer
-  schema is refused; an older one is migrated there, so a book that cannot be migrated replaces nothing.
+  schema is refused; an older one is migrated there, so a book that cannot be migrated replaces nothing. Last, every
+  table and column the app reads must be there, which neither SQLite's checks nor Flyway's history shows.
 - **Putting it in place is the re-key's swap** (D18.6 step 5), with the same states, busy check and crash recovery. If
   the swap fails after an encrypted book was closed, that book is unchanged but locked, since its key went when it closed.
 - **A restore with no book never replaces one.** If a book was made or copied there while the backup was checked, it is

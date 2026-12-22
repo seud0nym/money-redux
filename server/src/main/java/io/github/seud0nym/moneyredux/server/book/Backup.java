@@ -16,6 +16,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.db.DefaultSchema;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.BufferedInputStream;
@@ -49,6 +50,8 @@ import javax.crypto.AEADBadTagException;
 import javax.sql.DataSource;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
+import org.jooq.Table;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 
 /**
@@ -470,10 +473,26 @@ public final class Backup {
   /** Before the live book is replaced, so a book that cannot be migrated never replaces it. */
   private static void migrate(Path copy, byte[] dataKey, Log log) {
     try {
-      Book.open(copy, dataKey, log).close();
+      try (Book migrated = Book.open(copy, dataKey, log)) {
+        requireEveryTable(migrated.dsl());
+      }
       Rekey.removeCopySidecars(copy);
     } catch (BookException | IOException e) {
       throw new BackupException(BackupException.Reason.MIGRATION_FAILED, e);
+    }
+  }
+
+  /**
+   * Flyway goes by its history, not by what is in the file: a book that lacks a table or a column
+   * the app reads would only fail once it is in place.
+   */
+  private static void requireEveryTable(DSLContext dsl) {
+    try {
+      for (Table<?> table : DefaultSchema.DEFAULT_SCHEMA.getTables()) {
+        dsl.select(table.fields()).from(table).limit(0).fetch();
+      }
+    } catch (DataAccessException e) {
+      throw new BackupException(BackupException.Reason.CHECK_FAILED, e);
     }
   }
 
