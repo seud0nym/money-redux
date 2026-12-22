@@ -13,7 +13,9 @@
     "settings": "Settings",
     "menu": "Menu",
     "openMenu": "Open menu",
-    "closeMenu": "Close menu"
+    "closeMenu": "Close menu",
+    "payees": "Payees",
+    "categories": "Categories"
   },
   "home": {
     "title": "Home",
@@ -951,6 +953,67 @@
       "bookSecretWrong": "The backup password is right, but that does not open the book inside it. The book has the password and recovery key it had when the backup was made.",
       "back": "Back",
       "hide": "Hide"
+    }
+  },
+  "lists": {
+    "name": "Name",
+    "search": "Search",
+    "showHidden": "Show hidden",
+    "hiddenTag": "Hidden",
+    "loading": "Loading",
+    "edit": "Edit",
+    "editNamed": "Edit {{name}}",
+    "hide": "Hide",
+    "hideNamed": "Hide {{name}}",
+    "unhide": "Unhide",
+    "unhideNamed": "Unhide {{name}}",
+    "save": "Save",
+    "cancel": "Cancel",
+    "showMore": "Show more",
+    "required": "Enter a value.",
+    "stale": "This was changed elsewhere after it was opened. Close this and open it again.",
+    "payees": {
+      "title": "Payees",
+      "failed": "The payees could not be loaded.",
+      "empty": "No payees to show.",
+      "matched": "(matched “{{alias}}”)",
+      "editTitle": "Edit payee",
+      "defaultCategory": "Default category",
+      "noCategory": "None",
+      "notes": "Notes",
+      "aliases": "Aliases",
+      "matchType": "Match type, alias {{number}}",
+      "alias": "Alias {{number}}",
+      "removeAlias": "Remove alias {{number}}",
+      "addAlias": "Add alias",
+      "aliasUsed": "Another alias already uses this text.",
+      "match": {
+        "contains": "Contains",
+        "exact": "Is exactly",
+        "starts_with": "Starts with",
+        "ends_with": "Ends with",
+        "regex": "Matches pattern (regex)"
+      }
+    },
+    "categories": {
+      "title": "Categories",
+      "failed": "The categories could not be loaded.",
+      "empty": "No categories to show.",
+      "editTitle": "Edit category"
+    },
+    "merge": {
+      "open": "Merge",
+      "openNamed": "Merge {{name}}",
+      "payeeTitle": "Merge payee",
+      "categoryTitle": "Merge category",
+      "into": "Merge into",
+      "findPayee": "Find payee",
+      "choose": "Choose one",
+      "continue": "Continue",
+      "submit": "Merge",
+      "confirm": "Merge “{{from}}” into “{{into}}”?",
+      "warning": "Everything that uses “{{from}}” moves across, and “{{from}}” is deleted. This cannot be undone.",
+      "sameSubcategory": "Both have a subcategory with the same name. Rename one of them first."
     }
   }
 }

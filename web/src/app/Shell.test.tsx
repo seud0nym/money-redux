@@ -21,7 +21,17 @@ vi.mock('../api/client', () => ({
   },
 }))
 
-const ENTRIES = ['Home', 'Accounts', 'Bills', 'Investments', 'Import', 'Settings', 'About']
+const ENTRIES = [
+  'Home',
+  'Accounts',
+  'Bills',
+  'Investments',
+  'Payees',
+  'Categories',
+  'Import',
+  'Settings',
+  'About',
+]
 
 /** A window of the given form, which `resize` changes; jsdom has no layout, so only the media query says. */
 function windowOf(narrow: boolean) {

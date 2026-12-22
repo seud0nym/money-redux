@@ -11,6 +11,8 @@ import { BookGate } from '../book/BookGate'
 import { HomePage } from '../home/HomePage'
 import { InvestmentsPage } from '../investments/InvestmentsPage'
 import { ImportPage } from '../importer/ImportPage'
+import { CategoriesPage } from '../lists/CategoriesPage'
+import { PayeesPage } from '../lists/PayeesPage'
 import { RegisterPage } from '../register/RegisterPage'
 import { AwaitFormatSettings, FormatSettingsProvider } from '../settings/FormatSettings'
 import { SettingsPage } from '../settings/SettingsPage'
@@ -116,6 +118,8 @@ export function App() {
                   </AwaitFormatSettings>
                 }
               />
+              <Route path="payees" element={<PayeesPage />} />
+              <Route path="categories" element={<CategoriesPage />} />
               <Route path="import" element={<ImportPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route

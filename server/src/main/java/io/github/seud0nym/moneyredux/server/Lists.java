@@ -52,6 +52,23 @@ final class Lists {
     throw badRequest("limit");
   }
 
+  /** How many matches to skip: 0 or more, for the page after the first. */
+  static int offset(Context ctx) {
+    String v = ctx.queryParam("offset");
+    if (v == null) {
+      return 0;
+    }
+    try {
+      int n = Integer.parseInt(v);
+      if (n >= 0) {
+        return n;
+      }
+    } catch (NumberFormatException e) {
+      // falls through to the error below
+    }
+    throw badRequest("offset");
+  }
+
   /** A required name: trimmed, not blank, not longer than {@link #MAX_NAME_LENGTH}. */
   static String name(String raw) {
     return name(raw, "name");

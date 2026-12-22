@@ -87,13 +87,15 @@ const NAV_ENTRIES = [
   { to: '/accounts', label: 'nav.accounts' },
   { to: '/bills', label: 'nav.bills' },
   { to: '/investments', label: 'nav.investments' },
+  { to: '/payees', label: 'nav.payees' },
+  { to: '/categories', label: 'nav.categories' },
   { to: '/import', label: 'nav.import' },
   { to: '/settings', label: 'nav.settings' },
   { to: '/about', label: 'nav.about' },
 ] as const
 
 /** Below this width the menu's entries do not fit on the header's one line. */
-const NARROW_QUERY = '(max-width: 61.99em)'
+const NARROW_QUERY = '(max-width: 69.99em)'
 
 function NavLinks({ onClick }: { onClick?: () => void }) {
   const { t } = useTranslation()
