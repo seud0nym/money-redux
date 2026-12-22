@@ -121,8 +121,8 @@ example `0.0.0.0/0`) serves your books to whoever can reach the port. At every s
 
 Decision: `docs/schema-design.md` D18.5. In server mode a password or a key must not cross the network in clear,
 in a request or in a response. Every route that carries one (unlock, setup, encrypt, remove encryption, change
-password, replace the recovery key, *Show recovery key*, the machine key, and *Lock now*, which only a window that
-could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:
+password, replace the recovery key, *Show recovery key*, the machine key, the import that makes the book, the claim and
+confirmation of its recovery key, and *Lock now*, which only a window that could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:
 
 - the client is loopback (the app on the server itself), or
 - the request came through a proxy listed in `trusted-proxies` that sent exactly one `X-Forwarded-Proto`, `https`.

@@ -2,6 +2,7 @@ import { Alert, Button, Group, PasswordInput, Stack, Text, Title } from '@mantin
 import { useEffect, useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
+import { ConfirmRecoveryKey } from './ConfirmRecoveryKey'
 import { EncryptBook, EncryptedBookActions, RekeyDoneNotice } from './EncryptionSettings'
 import { MachineKeySettings } from './MachineKeySettings'
 import { RecoveryKeyView } from './RecoveryKeyView'
@@ -69,6 +70,9 @@ export function SecuritySettings() {
             <>
               <RecoveryKeyView recoveryKey={current.recoveryKey} hex={current.hex} />
               <Text size="sm">{t('book.lost')}</Text>
+              {data.recoveryKeyPending && (
+                <ConfirmRecoveryKey label={t('book.security.confirmSaved')} />
+              )}
               <Button variant="default" w="fit-content" onClick={() => setShown(null)}>
                 {t('book.security.hide')}
               </Button>

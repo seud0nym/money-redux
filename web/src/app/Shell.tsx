@@ -18,6 +18,7 @@ import { errorText } from '../api/errors'
 import { useUnauthorized } from '../api/session'
 import { useHealth } from '../api/useHealth'
 import { PlainBookNotice } from '../book/PlainBookNotice'
+import { RecoveryKeyNotice } from '../book/RecoveryKeyNotice'
 import { useKnownBookState, useLock, useSecretsBlocked } from '../book/useBook'
 
 function ThemeToggle() {
@@ -115,6 +116,7 @@ export function Shell() {
           </Alert>
         )}
         <PlainBookNotice />
+        <RecoveryKeyNotice />
         <Outlet />
       </AppShell.Main>
     </AppShell>

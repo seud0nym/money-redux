@@ -260,7 +260,11 @@ class BookApiTest {
 
   private static boolean hasBookMessage(List<String> messages, String state, boolean encrypted) {
     String exact =
-        "{\"type\":\"book\",\"state\":\"" + state + "\",\"encrypted\":" + encrypted + "}";
+        "{\"type\":\"book\",\"state\":\""
+            + state
+            + "\",\"encrypted\":"
+            + encrypted
+            + ",\"recoveryKeyPending\":false}";
     return messages.stream().anyMatch(m -> m.replaceAll("\\s", "").equals(exact));
   }
 
@@ -296,7 +300,8 @@ class BookApiTest {
   @Test
   void everyBookRouteAnswers423BookLockedWhileThereIsNoBook() throws Exception {
     start(Mode.SERVER, tmp.resolve("none.sqlite"));
-    for (String path : List.of("/api/accounts", "/api/settings", "/api/import", "/api/payees")) {
+    // Not /api/import, which can make the book (D18.10).
+    for (String path : List.of("/api/accounts", "/api/settings", "/api/payees")) {
       assertError(get(path), 423, "BOOK_LOCKED");
     }
     assertEquals(200, get("/api/health").status());
@@ -883,6 +888,9 @@ class BookApiTest {
             log,
             Locale.ROOT,
             b -> {
+              if (b == null) {
+                return null;
+              }
               throw new IllegalStateException("synthetic failure after the book was made");
             },
             null,
@@ -946,7 +954,7 @@ class BookApiTest {
             log,
             Locale.ROOT,
             b -> {
-              if (failNext.getAndSet(false)) {
+              if (b != null && failNext.getAndSet(false)) {
                 throw new IllegalStateException("synthetic failure after the book was made");
               }
               return null;

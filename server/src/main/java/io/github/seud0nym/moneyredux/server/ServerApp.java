@@ -164,12 +164,14 @@ public final class ServerApp {
             }
           });
       if (books.importsEnabled()) {
-        // Only while the book is open: news of an import that ends as the book locks would put
+        // Only while the book is open, or while an import is making it (its news is then states and
+        // codes only): news of an import that ends as the book locks would put
         // book data in windows that show the unlock screen.
         books.onImportChange(
             status -> {
               synchronized (bookMessages) {
-                if (shown[0].state() == BookState.UNLOCKED) {
+                BookState now = shown[0].state();
+                if (now == BookState.UNLOCKED || now == BookState.NO_BOOK) {
                   broadcast(sockets, ImportHandler.ImportMessage.of(status), log);
                 }
               }
@@ -217,10 +219,13 @@ public final class ServerApp {
           if (books != null) {
             cfg.appData(BOOKS, books);
             BookHandler.install(cfg);
-            // Every route below reads the book: served only while it is unlocked.
+            // Every route below reads the book: served only while it is unlocked. The import is
+            // also served while there is no book, which it then makes (D18.10).
             if (books.importsEnabled()) {
-              cfg.routes.get(ImportHandler.PATH, open(books, ImportHandler::info));
-              cfg.routes.post(ImportHandler.PATH, open(books, ImportHandler::start));
+              cfg.routes.get(
+                  ImportHandler.PATH, ctx -> books.serveImport(ctx, ImportHandler::info));
+              cfg.routes.post(
+                  ImportHandler.PATH, ctx -> books.serveImport(ctx, ImportHandler::start));
             }
             cfg.routes.get(AccountsHandler.LIST_PATH, open(books, AccountsHandler::list));
             cfg.routes.post(AccountsHandler.LIST_PATH, open(books, AccountsHandler::create));

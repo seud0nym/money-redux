@@ -10,8 +10,12 @@ import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
 
-/** The state as unlock, lock, setup and the WebSocket give it. */
-export type BookStatus = components['schemas']['BookStatus']
+/**
+ * The state as unlock, lock, setup and the WebSocket give it. Without `recoveryKeyPending` there is
+ * no recovery key to confirm.
+ */
+export type BookStatus = Omit<components['schemas']['BookStatus'], 'recoveryKeyPending'> &
+  Partial<Pick<components['schemas']['BookStatus'], 'recoveryKeyPending'>>
 
 /**
  * The state as the window holds it: {@link BookStatus}, plus whether this window may send a password
@@ -42,12 +46,14 @@ const BOOK_DATA = {
 
 /**
  * When the book is closed (locked, re-keying, or none), drops every cached query of book data, so a
- * locked window keeps none of it. As it closes, it also drops the mutations, which keep what they
+ * locked window keeps none of it. While there was no book there is none to drop: what is cached then
+ * is the setup screen's import, which stays. As it closes, it also drops the mutations, which keep what they
  * sent and what came back (an entry saved, a payee named). A mutation still running is then in no
  * cache, and nothing shows it once the window turns to the unlock screen.
  */
 function forgetBookData(client: QueryClient, before: BookStatus | undefined, now: BookStatus) {
   if (!closed(now)) return
+  if (now.state === 'NO_BOOK' && (!before || before.state === 'NO_BOOK')) return
   client.removeQueries(BOOK_DATA)
   if (before && !closed(before)) client.getMutationCache().clear()
 }
@@ -252,6 +258,36 @@ export function useShowRecoveryKey() {
       return { recoveryKey: data.recoveryKey, hex: data.hex }
     },
   })
+}
+
+/**
+ * The recovery key of the book this window's import made, claimed with the import's token (D18.3).
+ * The caller copies the answer into component state and then resets the mutation, as for
+ * {@link useBeginSetup}.
+ */
+export function useClaimRecoveryKey() {
+  return useMutation({
+    ...ALWAYS,
+    ...SECRET_MUTATION,
+    mutationFn: async (claimToken: Secret) => {
+      const { data, error } = await api.POST('/api/book/recovery-key/claim', {
+        body: { claimToken: claimToken.take() },
+      })
+      if (error || !data?.recoveryKey) throw apiError(error)
+      return data.recoveryKey
+    },
+  })
+}
+
+/** Confirms that the recovery key of a book an import made is saved: its last group typed back. */
+export function useConfirmRecoveryKey() {
+  return useStateChange(async (lastGroup: Secret) => {
+    const { data, error } = await api.POST('/api/book/recovery-key/confirm', {
+      body: { lastGroup: lastGroup.take() },
+    })
+    if (error || !data) throw apiError(error)
+    return data
+  }, SECRET_MUTATION)
 }
 
 /**

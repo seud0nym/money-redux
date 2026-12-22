@@ -12,6 +12,8 @@ import {
 import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
+import { ImportPage } from '../importer/ImportPage'
+import { useImportInfo } from '../importer/useImport'
 import { RecoveryKeyView } from './RecoveryKeyView'
 import {
   Secret,
@@ -28,23 +30,55 @@ import { SecretsBlockedNotice } from './SecretsBlockedNotice'
  * key, which must be confirmed by typing its last group back, then the book is made encrypted from its
  * first byte. *Continue without a password* makes a plain book after a confirmation that states the
  * risk. The recovery key is held in this component's state only.
+ *
+ * *Import from Microsoft Money* makes the book from a Money file instead (D18.10). An import that is
+ * running, or has just failed, is shown whichever window started it.
  */
-export function SetupPage() {
+export function SetupPage({
+  onImportUploading,
+  onImportStarted,
+}: {
+  /** Whether this window's import is on its way to the server and not yet answered. */
+  onImportUploading?: (uploading: boolean) => void
+  /** With the token that claims the new book's recovery key; null for a book with no password. */
+  onImportStarted?: (claimToken: string | null) => void
+}) {
   const { t } = useTranslation()
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+  const blocked = useSecretsBlocked()
+  const run = useImportInfo().data?.status?.state
+  // Undefined until the user chooses: then the server's import decides.
+  const [importing, setImporting] = useState<boolean | undefined>(undefined)
+  const showImport = run === 'RUNNING' || (importing ?? run === 'FAILED')
+
+  if (showImport && !recoveryKey && !blocked) {
+    return (
+      <ImportPage
+        onUploading={onImportUploading}
+        onStarted={onImportStarted}
+        onBack={() => setImporting(false)}
+      />
+    )
+  }
   return (
     <Stack gap="md" maw={560}>
       <Title order={1}>{recoveryKey ? t('book.setup.keyTitle') : t('book.setup.title')}</Title>
       {recoveryKey ? (
         <ConfirmKey recoveryKey={recoveryKey} onBack={() => setRecoveryKey(null)} />
       ) : (
-        <ChoosePassword onKey={setRecoveryKey} />
+        <ChoosePassword onKey={setRecoveryKey} onImport={() => setImporting(true)} />
       )}
     </Stack>
   )
 }
 
-function ChoosePassword({ onKey }: { onKey: (key: string) => void }) {
+function ChoosePassword({
+  onKey,
+  onImport,
+}: {
+  onKey: (key: string) => void
+  onImport: () => void
+}) {
   const { t } = useTranslation()
   const begin = useBeginSetup()
   const plain = useSetupPlain()
@@ -88,6 +122,17 @@ function ChoosePassword({ onKey }: { onKey: (key: string) => void }) {
       <form onSubmit={submit} noValidate autoComplete="off">
         <Stack gap="md">
           <Text>{t('book.setup.intro')}</Text>
+          <Stack gap="xs">
+            <Text>{t('book.setup.importIntro')}</Text>
+            <Button
+              variant="default"
+              w="fit-content"
+              onClick={onImport}
+              disabled={begin.isPending || plain.isPending}
+            >
+              {t('book.setup.import')}
+            </Button>
+          </Stack>
           {err && (
             <Alert color="red" role="alert">
               {errorText(t, err)}

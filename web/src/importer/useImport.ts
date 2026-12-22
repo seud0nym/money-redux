@@ -4,7 +4,7 @@ import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
 import { isUnauthorized, markBookLocked, markUnauthorized } from '../api/session'
-import { applyBookStatus, type BookStatus } from '../book/useBook'
+import { applyBookStatus, type BookStatus, type Secret } from '../book/useBook'
 
 export type ImportInfo = components['schemas']['ImportInfo']
 export type ImportStatus = components['schemas']['ImportStatus']
@@ -62,48 +62,88 @@ export function useImportInfo() {
   return query
 }
 
+/**
+ * How the book an import makes is protected, when there is no book yet (docs/schema-design.md
+ * D18.10): with the Money file's password, another, or none, which the user has confirmed.
+ */
+export type Protection = { kind: 'same' } | { kind: 'other'; password: Secret } | { kind: 'none' }
+
 export interface ImportRequest {
   file: File
-  password: string
+  /** The Money file's password; empty for none. */
+  password: Secret
   confirmOwnFile: boolean
   confirmOlder: boolean
   /** Only for a new book (`newBook` in the import info): the book the import makes. */
   newBook?: { baseCurrency: string; name: string }
+  /** Only when there is no book file (`chooseProtection` in the import info). */
+  protection?: Protection
 }
 
-/** Uploads the Money file. Resolves with the first status (running); later ones arrive as messages. */
-export function useStartImport() {
+/**
+ * Uploads the Money file. Resolves with the first status (running); later ones arrive as messages.
+ *
+ * @param onUploading called with true as the upload is sent and false once it is answered or fails,
+ *   after `onStarted`: until then the run may already have made the book
+ * @param onStarted called with the token that claims the new book's recovery key, or null when there
+ *   is none to claim. It is given here only, never kept in the mutation or query cache.
+ */
+export function useStartImport({
+  onUploading,
+  onStarted,
+}: {
+  onUploading?: (uploading: boolean) => void
+  onStarted?: (claimToken: string | null) => void
+} = {}) {
   const client = useQueryClient()
   return useMutation({
+    // The mutation carries passwords: it is forgotten as soon as nothing shows it, and never waits,
+    // holding them, for a network the browser thinks is away.
+    gcTime: 0,
+    networkMode: 'always',
     mutationFn: async ({
       file,
       password,
       confirmOwnFile,
       confirmOlder,
       newBook,
+      protection,
     }: ImportRequest) => {
       const form = new FormData()
       // When Money saved the file: the server's copy would otherwise carry the upload's time.
       form.append('lastModified', String(file.lastModified))
-      if (password) form.append('password', password)
+      const moneyPassword = password.take()
+      if (moneyPassword) form.append('password', moneyPassword)
       if (confirmOwnFile) form.append('confirmOwnFile', 'true')
       if (confirmOlder) form.append('confirmOlder', 'true')
       if (newBook) {
         form.append('baseCurrency', newBook.baseCurrency)
         form.append('bookName', newBook.name)
       }
+      if (protection) {
+        form.append('protection', protection.kind)
+        if (protection.kind === 'other') form.append('bookPassword', protection.password.take())
+        if (protection.kind === 'none') form.append('confirmNotEncrypted', 'true')
+      }
       // The file goes last: the server reads the other parts first.
       form.append('file', file)
-      const response = await fetch('/api/import', {
-        method: 'POST',
-        headers: { [REQUEST_HEADER]: 'web' },
-        body: form,
-      })
-      // As the typed client does: the book was locked, so the gate asks for its state again.
-      if (response.status === 423) markBookLocked()
-      const body: unknown = await response.json().catch(() => null)
-      if (!response.ok) throw apiError(body)
-      return body as ImportStatus
+      onUploading?.(true)
+      try {
+        const response = await fetch('/api/import', {
+          method: 'POST',
+          headers: { [REQUEST_HEADER]: 'web' },
+          body: form,
+        })
+        // As the typed client does: the book was locked, so the gate asks for its state again.
+        if (response.status === 423) markBookLocked()
+        const body: unknown = await response.json().catch(() => null)
+        if (!response.ok) throw apiError(body)
+        const { claimToken, ...status } = body as components['schemas']['ImportStarted']
+        onStarted?.(claimToken ?? null)
+        return status as ImportStatus
+      } finally {
+        onUploading?.(false)
+      }
     },
     // The status carries no run id, so note how many import messages the socket has delivered.
     onMutate: () => ({ messages: socketMessages, books: bookMessages }),
@@ -164,6 +204,7 @@ export function useImportEvents() {
           status?: ImportStatus
           state?: BookStatus['state']
           encrypted?: boolean
+          recoveryKeyPending?: boolean
         }
         try {
           message = JSON.parse(String(event.data))
@@ -174,7 +215,11 @@ export function useImportEvents() {
         if (message.type === 'book' && message.state && typeof message.encrypted === 'boolean') {
           socketMessages++
           bookMessages++
-          applyBookStatus(client, { state: message.state, encrypted: message.encrypted })
+          applyBookStatus(client, {
+            state: message.state,
+            encrypted: message.encrypted,
+            recoveryKeyPending: message.recoveryKeyPending,
+          })
           return
         }
         if (message.type !== 'import' || !message.status) return

@@ -214,7 +214,7 @@ public final class Book implements AutoCloseable {
    * fails (a drive such as FAT or exFAT), the file is made with the folder's inherited permissions
    * instead, as documented in docs/architecture.md (Book files).
    */
-  private static void createPrivately(Path temp) throws IOException {
+  static void createPrivately(Path temp) throws IOException {
     if (!temp.getFileSystem().supportedFileAttributeViews().contains("posix")) {
       // Windows: the folder's inherited ACL applies; no ACL is rewritten.
       Files.createFile(temp);
@@ -889,6 +889,15 @@ public final class Book implements AutoCloseable {
       }
     }
     return false;
+  }
+
+  /**
+   * Deletes a book file, which must be closed, and its sidecar files. For a book just made that
+   * nothing was kept in (an import that failed), never for a user's book. A failure is logged; the
+   * caller checks whether the file is still there.
+   */
+  public static void discard(Path file, Log log) {
+    remove(file, log);
   }
 
   /** Removes an unfinished book: sidecars first, the main file last. */

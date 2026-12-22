@@ -36,13 +36,14 @@ import {
  */
 
 /** Two password fields, with the short-password warning that never refuses (D18.8). */
-function NewPassword({
+export function NewPassword({
   password,
   again,
   onPassword,
   onAgain,
   tried,
   labels,
+  disabled,
 }: {
   password: string
   again: string
@@ -50,6 +51,7 @@ function NewPassword({
   onAgain: (v: string) => void
   tried: boolean
   labels: { password: string; again: string }
+  disabled?: boolean
 }) {
   const { t } = useTranslation()
   const weak = password.length > 0 && [...password].length < STRONG_PASSWORD_LENGTH
@@ -63,6 +65,7 @@ function NewPassword({
         // The browser must not offer to save it (#250).
         autoComplete="new-password"
         description={weak ? t('book.setup.weak') : undefined}
+        disabled={disabled}
         maw={320}
       />
       <PasswordInput
@@ -71,6 +74,7 @@ function NewPassword({
         onChange={(e) => onAgain(e.currentTarget.value)}
         autoComplete="new-password"
         error={mismatch ? t('book.setup.mismatch') : undefined}
+        disabled={disabled}
         maw={320}
       />
     </>

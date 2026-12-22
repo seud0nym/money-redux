@@ -18,7 +18,14 @@ import {
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
+import { Secret, useKnownBookState } from '../book/useBook'
 import { useFormatLocale } from '../settings/FormatSettings'
+import {
+  BookProtection,
+  chosenProtection,
+  DEFAULT_PROTECTION,
+  type ProtectionDraft,
+} from './BookProtection'
 import { type ImportStatus, useImportInfo, useStartImport } from './useImport'
 
 /** The longest book name the server takes, in characters. */
@@ -82,10 +89,27 @@ function Result({ result }: { result: NonNullable<ImportStatus['result']> }) {
   )
 }
 
-export function ImportPage() {
+/**
+ * Imports a Money file into the open book, or, on the setup screen, makes the book from it.
+ *
+ * @param onUploading from setup: see {@link useStartImport}
+ * @param onStarted from setup: called when the import starts, with the token that claims the new
+ *   book's recovery key (null for a book with no password)
+ * @param onBack from setup: back to setting up an empty book
+ */
+export function ImportPage({
+  onUploading,
+  onStarted,
+  onBack,
+}: {
+  onUploading?: (uploading: boolean) => void
+  onStarted?: (claimToken: string | null) => void
+  onBack?: () => void
+}) {
   const { t } = useTranslation()
   const info = useImportInfo()
-  const start = useStartImport()
+  const start = useStartImport({ onUploading, onStarted })
+  const book = useKnownBookState()
   const [file, setFile] = useState<File | null>(null)
   const [password, setPassword] = useState('')
   const [confirmOwnFile, setConfirmOwnFile] = useState(false)
@@ -93,6 +117,7 @@ export function ImportPage() {
   // Until the user picks one, the server's default (from their locale) and the generic name apply.
   const [baseCurrency, setBaseCurrency] = useState<string | null | undefined>(undefined)
   const [bookName, setBookName] = useState<string | undefined>(undefined)
+  const [protection, setProtection] = useState<ProtectionDraft>(DEFAULT_PROTECTION)
 
   if (info.isPending) {
     return <Loader aria-label={t('import.loading')} />
@@ -109,7 +134,11 @@ export function ImportPage() {
   const currency =
     baseCurrency === undefined ? (info.data.defaultBaseCurrency ?? null) : baseCurrency
   const name = bookName ?? t('import.newBook.defaultName')
-  const newBookReady = !newBook || (currency != null && name.trim() !== '')
+  // There is no book file either: this import makes it, protected as chosen here.
+  const chooseProtection = info.data.chooseProtection === true
+  const ready =
+    (!newBook || (currency != null && name.trim() !== '')) &&
+    (!chooseProtection || chosenProtection(protection, password) !== null)
 
   return (
     <Stack>
@@ -140,14 +169,24 @@ export function ImportPage() {
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (!file || !newBookReady) return
-          start.mutate({
+          if (!file || !ready || running) return
+          const request = {
             file,
-            password,
+            password: new Secret(password),
             confirmOwnFile,
             confirmOlder,
             newBook:
               newBook && currency ? { baseCurrency: currency, name: name.trim() } : undefined,
+            protection: chooseProtection
+              ? (chosenProtection(protection, password) ?? undefined)
+              : undefined,
+          }
+          start.mutate(request, {
+            onSuccess: () => {
+              // The server has them now: no password stays in the page. The choice does.
+              setPassword('')
+              setProtection((chosen) => ({ ...chosen, password: '', again: '' }))
+            },
           })
         }}
       >
@@ -193,24 +232,46 @@ export function ImportPage() {
             value={password}
             onChange={(e) => setPassword(e.currentTarget.value)}
             autoComplete="new-password"
+            description={
+              !chooseProtection && book?.encrypted ? t('import.bookPasswordKept') : undefined
+            }
             disabled={running}
           />
-          <Checkbox
-            label={t('import.confirmOwnFile')}
-            checked={confirmOwnFile}
-            onChange={(e) => setConfirmOwnFile(e.currentTarget.checked)}
-            disabled={running}
-          />
-          <Checkbox
-            label={t('import.confirmOlder')}
-            checked={confirmOlder}
-            onChange={(e) => setConfirmOlder(e.currentTarget.checked)}
-            disabled={running}
-          />
+          {chooseProtection ? (
+            // Once the run has it, the passwords it shows the choice by are gone from the page.
+            status.state !== 'RUNNING' && (
+              <BookProtection
+                draft={protection}
+                onChange={setProtection}
+                moneyPassword={password}
+                disabled={running}
+              />
+            )
+          ) : (
+            <>
+              <Checkbox
+                label={t('import.confirmOwnFile')}
+                checked={confirmOwnFile}
+                onChange={(e) => setConfirmOwnFile(e.currentTarget.checked)}
+                disabled={running}
+              />
+              <Checkbox
+                label={t('import.confirmOlder')}
+                checked={confirmOlder}
+                onChange={(e) => setConfirmOlder(e.currentTarget.checked)}
+                disabled={running}
+              />
+            </>
+          )}
           <Group>
-            <Button type="submit" disabled={!file || !newBookReady || running}>
+            <Button type="submit" disabled={!file || !ready || running}>
               {t('import.start')}
             </Button>
+            {onBack && (
+              <Button variant="subtle" onClick={onBack} disabled={running}>
+                {t('import.back')}
+              </Button>
+            )}
           </Group>
         </Stack>
       </form>
@@ -230,7 +291,7 @@ export function ImportPage() {
             defaultValue: t('import.reason.OTHER', { code: status.reason }),
           })}
           {status.mnyId != null && <Text>{t('import.mnyId', { id: status.mnyId })}</Text>}
-          <Text>{t('import.unchanged')}</Text>
+          <Text>{t(chooseProtection ? 'import.noBookMade' : 'import.unchanged')}</Text>
         </Alert>
       )}
 

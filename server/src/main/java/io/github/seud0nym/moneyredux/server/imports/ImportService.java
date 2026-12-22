@@ -36,7 +36,9 @@ import java.util.stream.Stream;
  */
 public final class ImportService implements AutoCloseable {
 
-  private final Book book;
+  /** The book runs write to; null until the first run has made it ({@link NewBookFile}). */
+  private volatile Book book;
+
   private final Extractor extractor;
   private final Path tempRoot;
   private final Log log;
@@ -57,6 +59,7 @@ public final class ImportService implements AutoCloseable {
   private Path currentWork;
 
   /**
+   * @param book the open book, or null when there is none yet: a run must then make it
    * @param tempRoot where each run's folder is made; created if missing, and it must be local
    */
   public ImportService(Book book, Extractor extractor, Path tempRoot, Log log) {
@@ -154,6 +157,47 @@ public final class ImportService implements AutoCloseable {
       String password,
       MnyImport.Confirmed confirmed,
       MnyImport.NewBook newBook) {
+    return start(money, savedAtMs, password, confirmed, newBook, null);
+  }
+
+  /**
+   * Copies the file and starts the run.
+   *
+   * @param newFile makes the book file, when there is no book yet; null when there is one. This
+   *     service closes it, when the run ends or if it cannot start
+   * @return the status, RUNNING
+   * @throws ApiException 409 {@code CONFLICT} when a run is in progress, or {@code NO_BOOK} when
+   *     there is neither a book nor {@code newFile}
+   */
+  public ImportStatus start(
+      InputStream money,
+      long savedAtMs,
+      String password,
+      MnyImport.Confirmed confirmed,
+      MnyImport.NewBook newBook,
+      NewBookFile newFile) {
+    boolean started = false;
+    try {
+      ImportStatus first = begin(money, savedAtMs, password, confirmed, newBook, newFile);
+      started = true;
+      return first;
+    } finally {
+      if (!started && newFile != null) {
+        newFile.close();
+      }
+    }
+  }
+
+  private ImportStatus begin(
+      InputStream money,
+      long savedAtMs,
+      String password,
+      MnyImport.Confirmed confirmed,
+      MnyImport.NewBook newBook,
+      NewBookFile newFile) {
+    if (book == null && newFile == null) {
+      throw new ApiException(409, ErrorCode.NO_BOOK, Map.of());
+    }
     synchronized (this) {
       if (ImportStatus.RUNNING.equals(status.state())) {
         throw new ApiException(409, ErrorCode.CONFLICT, Map.of());
@@ -182,7 +226,7 @@ public final class ImportService implements AutoCloseable {
     // Told before the worker starts, so the first message is always ahead of the later ones.
     notifyListeners(first);
     try {
-      worker.execute(() -> run(runDir, file, password, confirmed, newBook));
+      worker.execute(() -> run(runDir, file, password, confirmed, newBook, newFile));
     } catch (RuntimeException e) {
       deleteQuietly(runDir, log);
       publish(ImportStatus.failed("INTERNAL_ERROR", null));
@@ -196,13 +240,21 @@ public final class ImportService implements AutoCloseable {
       Path file,
       String password,
       MnyImport.Confirmed confirmed,
-      MnyImport.NewBook newBook) {
+      MnyImport.NewBook newBook,
+      NewBookFile newFile) {
     ImportStatus outcome = ImportStatus.failed("INTERNAL_ERROR", null);
     try {
       Path staging = extractor.extract(file, password, work);
       publish(ImportStatus.running(ImportStatus.IMPORTING));
-      ImportResult r = MnyImport.run(book, staging, confirmed, newBook, log);
+      // Only now, with the Money file read and so its password proved, is a new book made (D18.10).
+      Book target = newFile == null ? book : newFile.create();
+      ImportResult r = MnyImport.run(target, staging, confirmed, newBook, log);
+      // Committed: whatever happens next, the import is done and its book is kept.
       outcome = ImportStatus.done(r);
+      if (newFile != null) {
+        book = target;
+        newFile.keep();
+      }
     } catch (ExtractFailed e) {
       log.event(Code.IMPORT_EXTRACT_FAILED).with(Field.EXTRACT_KIND, e.kind()).emit();
       outcome =
@@ -223,12 +275,25 @@ public final class ImportService implements AutoCloseable {
     } finally {
       // The user's file and staging are gone before anyone is told the run ended.
       deleteQuietly(work, log);
+      // Before the outcome is told, so a failed run has left no book when the user tries again.
+      closeQuietly(newFile);
       synchronized (this) {
         if (work.equals(currentWork)) {
           currentWork = null;
         }
       }
       publish(outcome);
+    }
+  }
+
+  private void closeQuietly(NewBookFile newFile) {
+    if (newFile == null) {
+      return;
+    }
+    try {
+      newFile.close();
+    } catch (RuntimeException e) {
+      log.event(Code.IMPORT_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
     }
   }
 
