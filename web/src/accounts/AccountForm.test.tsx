@@ -60,7 +60,7 @@ function renderAt(path: string) {
         <QueryClientProvider client={client}>
           <MemoryRouter initialEntries={[path]}>
             <Routes>
-              <Route path="/" element={<p data-testid="list-page" />} />
+              <Route path="/accounts" element={<p data-testid="list-page" />} />
               <Route path="/accounts/new" element={<AccountScreen />} />
               <Route path="/accounts/:uid/edit" element={<AccountScreen />} />
             </Routes>

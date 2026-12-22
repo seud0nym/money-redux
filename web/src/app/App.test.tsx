@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
@@ -28,6 +28,7 @@ vi.mock('../api/client', () => ({
       } else if (path === '/api/currencies')
         data = (await import('../test/currencies')).TEST_CURRENCIES
       else if (path === '/api/accounts') data = { groups: [], accounts: [] }
+      else if (path === '/api/bills') data = { bills: [] }
       else if (path === '/api/accounts/{uid}')
         data = {
           uid: 'a-1',
@@ -75,12 +76,23 @@ beforeEach(() => {
 })
 
 describe('app shell', () => {
-  it('shows the logo, the account list and navigates to a route', async () => {
+  it('shows the logo, the Home page and navigates to a route', async () => {
     renderAt('/')
-    expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'money-redux' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('link', { name: 'About' }))
     expect(screen.getByRole('heading', { name: 'About' })).toBeInTheDocument()
+  })
+
+  it('shows the account list at /accounts, from a menu entry after Home', async () => {
+    renderAt('/')
+    const menu = within(await screen.findByRole('navigation'))
+    const links = menu.getAllByRole('link')
+    expect(links.slice(0, 2).map((l) => l.textContent)).toEqual(['Home', 'Accounts'])
+    expect(links[0]).toHaveAttribute('href', '/')
+    expect(links[1]).toHaveAttribute('href', '/accounts')
+    await userEvent.click(links[1])
+    expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
   })
 
   it('shows the register at an account route', async () => {
@@ -95,7 +107,7 @@ describe('app shell', () => {
 
   it('renders the pseudo-locale from the catalogue', async () => {
     renderAt('/', PSEUDO_LOCALE)
-    expect(await screen.findByRole('heading', { name: pseudo('Accounts') })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: pseudo('Home') })).toBeInTheDocument()
   })
 })
 
@@ -123,7 +135,7 @@ describe('book gate', () => {
   it('offers no Lock now to a window that could not unlock again', async () => {
     book.status = { state: 'UNLOCKED', encrypted: true, secretsAllowed: false }
     renderAt('/')
-    expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Lock now' })).not.toBeInTheDocument()
   })
 
@@ -160,7 +172,7 @@ describe('book gate', () => {
     unmount()
     // Still hidden in this session; a new session (cleared storage) shows it again.
     renderAt('/')
-    expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
     expect(screen.queryByText(/This book is not encrypted/)).not.toBeInTheDocument()
     sessionStorage.clear()
   })
