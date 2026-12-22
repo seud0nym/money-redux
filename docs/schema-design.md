@@ -2012,6 +2012,25 @@ Run once by the driver build issue, and again before release:
   run match the pool's run above within noise. With this, every measured action meets the bar except the
   200 ms of #283.
 
+- **One query for a register page's totals** (issue #285): the opening balance, `firstIndex` and `totalRows` are one
+  pass over `txn_register` (`RegisterHandler.totalsQuery`) instead of three. Measured by alternating `PerfCheck
+  measure` between the old and new code on the same perf books, 20 runs each, medians in ms, sqlite-jdbc-crypt, in a
+  4-core container (not the one of the tables above):
+
+  | | before: plain | cipher | ratio | after: plain | cipher | ratio |
+  |---|---|---|---|---|---|---|
+  | page by cursor, 64 MiB | 42 | 46 | 1.10 | 43 | 45 | 1.03 |
+  | page by cursor, default cache | 50 | 80 | 1.6 | 44 | 65 | 1.47 |
+  | first page, 64 MiB | 235 | 224 | 0.95 | 213 | 210 | 0.98 |
+  | first page, default cache | 227 | 268 | 1.18 | 220 | 230 | 1.05 |
+  | page from a date, 64 MiB | 51 | 56 | 1.10 | 57 | 61 | 1.07 |
+  | page from a date, default cache | 54 | 69 | 1.28 | 64 | 81 | 1.27 |
+
+  With the app's 64 MiB cache the pool had already removed most of the cost, and the cursor page changes by no more
+  than the noise. The saving shows where pages must be read again (default cache). A page from a date is a little
+  slower: its balance and its row count covered separate ranges, so there was nothing to read twice, and the one
+  query tests each row's date in its filters.
+
 #### D18.12 Build issues
 
 Opened from this design, in the v0.2 milestone, and linked from issue #265:

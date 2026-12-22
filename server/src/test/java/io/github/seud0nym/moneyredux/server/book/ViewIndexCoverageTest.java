@@ -130,19 +130,4 @@ class ViewIndexCoverageTest extends SchemaV1Support {
           name + ": " + plan);
     }
   }
-
-  @Test
-  void theRegisterBalanceReadsTransactionsFromACoveringIndex() throws Exception {
-    // RegisterHandler's balance before a page, and its row counts for a page's position.
-    for (String sql :
-        List.of(
-            "select coalesce(sum(amount_cents), 0) from txn"
-                + " where account_id = 1 and is_void = 0 and posted_on < '2020-01-01'",
-            "select count(*) from txn where account_id = 1 and (posted_on, id) <= ('2020-01-01', 5)")) {
-      List<String> plan = plan(sql);
-      assertTrue(
-          plan.stream().anyMatch(s -> s.startsWith("SEARCH txn USING COVERING INDEX txn_register")),
-          plan.toString());
-    }
-  }
 }

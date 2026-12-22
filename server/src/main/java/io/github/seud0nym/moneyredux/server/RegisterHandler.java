@@ -30,6 +30,8 @@ import java.util.stream.Stream;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Record;
+import org.jooq.Record3;
+import org.jooq.Select;
 import org.jooq.SortField;
 import org.jooq.impl.DSL;
 
@@ -41,10 +43,12 @@ import org.jooq.impl.DSL;
  * of one date keep Money's order. Paging is by key, not offset: the cursor holds a row's date and
  * id, so a page costs the same anywhere in the register. A page reads forward from a cursor (the
  * rows just after it) or backward (the rows just before it; with no cursor, the newest rows of the
- * range), and either way gives its rows in register order. The balance before a page is one sum
- * over the rows before it, read fresh for every page, so an edit between two pages never leaves a
- * stale balance, and a page has the same balances whichever way it was reached. Running balances
- * are added up in Java with exact arithmetic.
+ * range), and either way gives its rows in register order. The balance before a page is a sum over
+ * the rows before it, read fresh for every page, so an edit between two pages never leaves a stale
+ * balance, and a page has the same balances whichever way it was reached. It is read with the
+ * page's two row counts in one pass over the {@code txn_register} index ({@link #totalsQuery}): on
+ * an encrypted book each page read is a decryption. Running balances are added up in Java with
+ * exact arithmetic.
  */
 final class RegisterHandler {
 
@@ -64,7 +68,35 @@ final class RegisterHandler {
   }
 
   /** The register key of a row: where a page that follows or precedes it starts. */
-  private record Key(String postedOn, long id) {}
+  record Key(String postedOn, long id) {}
+
+  /**
+   * The rows of the account that come before a page: the condition they meet, and the latest date
+   * one can have, or null when there are none.
+   */
+  record Before(Condition rows, String latest) {
+
+    static Before none() {
+      return new Before(DSL.falseCondition(), null);
+    }
+
+    /** The rows dated before {@code from}. */
+    static Before date(String from) {
+      return new Before(TXN.POSTED_ON.lt(from), from);
+    }
+
+    /** The rows up to and including the key's. */
+    static Before upTo(Key key) {
+      return new Before(
+          DSL.row(TXN.POSTED_ON, TXN.ID).le(key.postedOn(), key.id()), key.postedOn());
+    }
+
+    /** The rows before the key's. */
+    static Before row(Key key) {
+      return new Before(
+          DSL.row(TXN.POSTED_ON, TXN.ID).lt(key.postedOn(), key.id()), key.postedOn());
+    }
+  }
 
   /** What a single split says about its row. */
   private record SplitInfo(int count, String categoryUid, List<String> path, RegisterTransfer to) {}
@@ -144,25 +176,19 @@ final class RegisterHandler {
     }
 
     List<? extends Record> txns;
-    long start;
-    long firstIndex;
+    Before before;
     if (direction == Direction.FORWARD) {
       // The page starts after the cursor's row or at `from`, whichever is later. A cursor dated
       // before `from` adds nothing, so only one of the two bounds the page.
       boolean byCursor = cursor != null && (from == null || cursor.postedOn().compareTo(from) >= 0);
       Condition inPage = inRange;
-      Condition beforePage;
       if (byCursor) {
         inPage = inPage.and(DSL.row(TXN.POSTED_ON, TXN.ID).gt(cursor.postedOn(), cursor.id()));
-        beforePage = DSL.row(TXN.POSTED_ON, TXN.ID).le(cursor.postedOn(), cursor.id());
-      } else if (from != null) {
-        beforePage = TXN.POSTED_ON.lt(from);
+        before = Before.upTo(cursor);
       } else {
-        beforePage = DSL.falseCondition();
+        before = from == null ? Before.none() : Before.date(from);
       }
-      start = balance(dsl, accountId, beforePage);
       txns = rows(dsl, inPage, limit, false);
-      firstIndex = count(dsl, inRange.and(beforePage));
     } else {
       // The page ends just before the cursor's row or at `to`, whichever is earlier: a cursor
       // dated after `to` adds nothing. The rows are read newest first, then put in register order.
@@ -173,16 +199,15 @@ final class RegisterHandler {
       txns = rows(dsl, inPage, limit, true).reversed();
       if (txns.isEmpty()) {
         // No row of the range comes before the cursor, so the page sits at the range's start.
-        start = from == null ? 0L : balance(dsl, accountId, TXN.POSTED_ON.lt(from));
-        firstIndex = 0;
+        before = from == null ? Before.none() : Before.date(from);
       } else {
-        Key first = keyOf(txns.get(0));
-        Condition beforeFirst = DSL.row(TXN.POSTED_ON, TXN.ID).lt(first.postedOn(), first.id());
-        start = balance(dsl, accountId, beforeFirst);
-        firstIndex = count(dsl, inRange.and(beforeFirst));
+        before = Before.row(keyOf(txns.get(0)));
       }
     }
-    long totalRows = count(dsl, inRange);
+    var totals = totalsQuery(dsl, accountId, from, to, before).fetchSingle();
+    long start = totals.value1();
+    long firstIndex = totals.value2();
+    long totalRows = totals.value3();
 
     List<Long> ids = txns.stream().map(r -> r.get(TXN.ID)).toList();
     Map<Long, SplitInfo> splits = splits(dsl, ids);
@@ -250,20 +275,37 @@ final class RegisterHandler {
     return new Key(r.get(TXN.POSTED_ON), r.get(TXN.ID));
   }
 
-  /** The sum of the account's non-void rows that meet the condition. */
-  private static long balance(DSLContext dsl, long accountId, Condition condition) {
-    return dsl.select(DSL.coalesce(DSL.sum(TXN.AMOUNT_CENTS).coerce(Long.class), 0L))
+  /**
+   * One query for a page's three totals: the opening balance (the account's non-void rows before
+   * the page, those before {@code from} included), {@code firstIndex} (the range's rows before the
+   * page, void rows included) and {@code totalRows} (the range's rows). It reads the account's
+   * index entries from the start to the later of {@code to} and the page's start, each once. The
+   * sum is of integer cents with no multiplication, so it cannot overflow to a float.
+   */
+  static Select<Record3<Long, Integer, Integer>> totalsQuery(
+      DSLContext dsl, long accountId, String from, String to, Before before) {
+    Condition inDates = DSL.noCondition();
+    if (from != null) {
+      inDates = inDates.and(TXN.POSTED_ON.ge(from));
+    }
+    Condition read = TXN.ACCOUNT_ID.eq(accountId);
+    if (to != null) {
+      inDates = inDates.and(TXN.POSTED_ON.le(to));
+      // The page's start can lie after `to` (a cursor, or `from`), and its balance with it.
+      String last =
+          before.latest() != null && before.latest().compareTo(to) > 0 ? before.latest() : to;
+      read = read.and(TXN.POSTED_ON.le(last));
+    }
+    return dsl.select(
+            DSL.coalesce(
+                DSL.sum(TXN.AMOUNT_CENTS)
+                    .filterWhere(TXN.IS_VOID.eq(0L).and(before.rows()))
+                    .coerce(Long.class),
+                0L),
+            DSL.count().filterWhere(before.rows().and(inDates)),
+            DSL.count().filterWhere(inDates))
         .from(TXN)
-        .where(TXN.ACCOUNT_ID.eq(accountId))
-        .and(TXN.IS_VOID.eq(0L))
-        .and(condition)
-        .fetchSingle()
-        .value1();
-  }
-
-  /** How many rows meet the condition, void rows included. */
-  private static long count(DSLContext dsl, Condition condition) {
-    return dsl.selectCount().from(TXN).where(condition).fetchSingle().value1();
+        .where(read);
   }
 
   /**
