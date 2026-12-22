@@ -5,14 +5,17 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.Seed;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.imports.ExtractFailed;
+import io.github.seud0nym.moneyredux.server.imports.Extraction;
 import io.github.seud0nym.moneyredux.server.imports.Extractor;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.imports.MnyExtractor;
@@ -100,7 +103,7 @@ class ImportApiTest {
     volatile RuntimeException failure;
 
     @Override
-    public Path extract(Path money, String password, Path workDir) {
+    public Extraction extract(Path money, String password, Path workDir) {
       passwords.add(password);
       try {
         uploads.add(Files.readAllBytes(money));
@@ -140,7 +143,7 @@ class ImportApiTest {
           ps.setString(2, "extracted_at");
           ps.executeUpdate();
         }
-        return staging;
+        return new Extraction(staging, null);
       } catch (IOException | SQLException e) {
         throw new IllegalStateException(e);
       }
@@ -710,6 +713,7 @@ class ImportApiTest {
 
   @Test
   void realMnyExtractorImportsTheSyntheticSampleToDone() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     Path sample = Path.of("../importer/mny/src/test/resources/synthetic/sample.mny");
     assertTrue(Files.isRegularFile(sample), "synthetic sample is beside the importer");
     app.stop();

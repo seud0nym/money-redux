@@ -11,6 +11,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.importer.mny.Faults;
 import io.github.seud0nym.moneyredux.importer.mny.Reason;
 import io.github.seud0nym.moneyredux.importer.mny.Result;
+import io.github.seud0nym.moneyredux.importer.mny.SqliteFiles;
 import io.github.seud0nym.moneyredux.importer.mny.Step;
 import io.github.seud0nym.moneyredux.importer.mny.StepFailure;
 import io.github.seud0nym.moneyredux.importer.mny.log.Code;
@@ -21,7 +22,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -67,10 +67,15 @@ public final class RawArchiver {
   public static final int FORMAT_VERSION = 2;
   private static final int BATCH = 1000;
 
+  private final SqliteFiles files;
   private final Log log;
   private final Faults faults;
 
-  public RawArchiver(Log log, Faults faults) {
+  /**
+   * @param files whether the archive is written plain or encrypted
+   */
+  public RawArchiver(SqliteFiles files, Log log, Faults faults) {
+    this.files = files;
     this.log = log;
     this.faults = faults;
   }
@@ -107,10 +112,7 @@ public final class RawArchiver {
             return null;
           });
       Summary summary;
-      try (Connection conn =
-          StepFailure.guard(
-              Step.WRITE_RAW,
-              () -> DriverManager.getConnection("jdbc:sqlite:" + tmp.toAbsolutePath()))) {
+      try (Connection conn = StepFailure.guard(Step.WRITE_RAW, () -> files.open(tmp, false))) {
         List<Copied> copied = write(conn, db, facts, tables);
         summary = verify(conn, copied);
       } catch (Exception e) {

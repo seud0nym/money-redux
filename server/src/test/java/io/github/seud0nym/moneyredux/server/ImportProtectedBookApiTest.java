@@ -12,6 +12,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.imports.ExtractFailed;
+import io.github.seud0nym.moneyredux.server.imports.Extraction;
 import io.github.seud0nym.moneyredux.server.imports.Extractor;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.imports.StagingSamples;
@@ -114,7 +115,7 @@ class ImportProtectedBookApiTest {
     volatile RuntimeException failure;
 
     @Override
-    public Path extract(Path money, String password, Path workDir) {
+    public Extraction extract(Path money, String password, Path workDir) {
       passwords.add(password);
       entered.countDown();
       CountDownLatch g = gate;
@@ -147,7 +148,7 @@ class ImportProtectedBookApiTest {
           ps.setString(2, "extracted_at");
           ps.executeUpdate();
         }
-        return staging;
+        return new Extraction(staging, null);
       } catch (IOException | SQLException e) {
         throw new IllegalStateException(e);
       }

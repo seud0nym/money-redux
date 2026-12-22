@@ -89,7 +89,7 @@
       <version>${project.version}</version>
       <exclusions>
         <exclusion>
-          <groupId>org.xerial</groupId>
+          <groupId>io.github.willena</groupId>
           <artifactId>sqlite-jdbc</artifactId>
         </exclusion>
       </exclusions>

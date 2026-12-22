@@ -1,7 +1,7 @@
 # importer/mny: Microsoft Money importer (Java)
 
 Maven module of the money-redux build (Java 25, set in the parent `pom.xml`). Dependencies: `jackcess` 5.0.4, `jackcess-encrypt` 5.0.2 (which brings in Bouncy Castle
-`bcprov-jdk18on`) and `sqlite-jdbc` 3.54.1.0.
+`bcprov-jdk18on`) and `sqlite-jdbc-crypt` (`io.github.willena:sqlite-jdbc`), the server's driver.
 
 Output contract: `schema/0001_staging.sql`. The importer must not depend on `server/` or `web/`.
 
@@ -60,8 +60,8 @@ Three extra tables record the source schema:
 ## `stage`: build staging from the raw archive
 
 ```
-java -jar importer/mny/target/importer-mny.jar stage   --out <dir> [--raw <file>] [--private <dir>] [--logs <dir>]
-java -jar importer/mny/target/importer-mny.jar extract --money <file.mny> --out <dir> [--private <dir>] [--logs <dir>]
+java -jar importer/mny/target/importer-mny.jar stage   --out <dir> [--raw <file>] [--private <dir> | --no-report] [--logs <dir>]
+java -jar importer/mny/target/importer-mny.jar extract --money <file.mny> --out <dir> [--private <dir> | --no-report] [--logs <dir>]
 ```
 
 `stage` reads `<dir>/raw.sqlite` (or `--raw`) read-only and builds `<dir>/staging.sqlite` to the contract in
@@ -82,7 +82,16 @@ java -jar importer/mny/target/importer-mny.jar extract --money <file.mny> --out 
 5. **Private report.** Writes `<private>/report.txt` (default `private/`, git-ignored and denied to Claude Code;
    directory `rwx------`, file `rw-------`). It holds the account list, sorted by name with kind, Money type code,
    dates, opening balance, related account and notes, plus the category tree with hidden categories marked. It is the
-   only output with names and amounts, and its location is never logged.
+   only output with names and amounts, and its location is never logged. With `--no-report` there is no report, and
+   the private directory is not used at all: the check input files below are not read either. The server uses this.
+
+### Plain or encrypted files
+
+Run by hand, `raw.sqlite` and `staging.sqlite` are plain SQLite files. The server passes a 32-byte key in-process
+(`Main.run(args, env, console, fileKey)`), and then every SQLite file of the run is written and read in the format of an
+encrypted book: SQLCipher 4 with a raw key (`docs/schema-design.md` D18.1, D18.7). There is no option or environment
+variable for a key, since other programs can read both. `run.start` logs `encrypted=true` or `false`. Every connection
+keeps SQLite's temporary storage in memory (`SqliteFiles`).
 
 ### Mapping rules (step 2)
 

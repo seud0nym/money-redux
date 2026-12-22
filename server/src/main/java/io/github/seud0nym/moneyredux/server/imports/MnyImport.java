@@ -107,11 +107,22 @@ public final class MnyImport {
    */
   public static ImportResult run(
       Book book, Path staging, Confirmed confirmed, NewBook newBook, Log log) {
+    return run(book, staging, null, confirmed, newBook, log);
+  }
+
+  /**
+   * @param stagingKey the key staging is encrypted with, or null for a plain file; only read
+   * @param newBook the book to make with this import, for a book with no {@code book} row; null for
+   *     a book that has one
+   * @throws ImportException with a reason; the book is unchanged
+   */
+  public static ImportResult run(
+      Book book, Path staging, byte[] stagingKey, Confirmed confirmed, NewBook newBook, Log log) {
     long started = System.nanoTime();
     log.event(Code.IMPORT_STARTED).emit();
     ImportResult result;
     try {
-      Staged staged = read(staging);
+      Staged staged = read(staging, stagingKey);
       if (newBook != null) {
         result =
             book.dsl()
@@ -176,14 +187,14 @@ public final class MnyImport {
     }
   }
 
-  private static Staged read(Path staging) {
+  private static Staged read(Path staging, byte[] key) {
     if (!Files.isRegularFile(staging)) {
       throw new ImportException(Reason.STAGING_NOT_FOUND);
     }
     if (!ReadOnlyFile.isUsable(staging)) {
       throw new ImportException(Reason.STAGING_UNREADABLE);
     }
-    try (Connection c = ReadOnlyFile.connect(staging)) {
+    try (Connection c = ReadOnlyFile.connect(staging, key)) {
       return Staged.read(c, STAGING_VERSION);
     } catch (ImportException e) {
       throw e;
