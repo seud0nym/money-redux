@@ -251,6 +251,7 @@ public final class ServerApp {
                 SchedulesHandler.EXCEPTION_PATH, open(books, SchedulesHandler::deleteException));
             cfg.routes.get(ScheduleDatesHandler.PATH, open(books, ScheduleDatesHandler::get));
             cfg.routes.get(ForecastHandler.PATH, open(books, ForecastHandler::get));
+            cfg.routes.get(SpendingHandler.PATH, open(books, SpendingHandler::get));
             cfg.routes.get(InvestmentsHandler.LIST_PATH, open(books, InvestmentsHandler::list));
             cfg.routes.post(
                 InvestmentsHandler.PRICES_PATH, open(books, InvestmentsHandler::putPrice));
