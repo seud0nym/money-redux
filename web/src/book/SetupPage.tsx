@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import { ImportPage } from '../importer/ImportPage'
 import { useImportInfo } from '../importer/useImport'
+import { RestoreBackup } from './BackupSettings'
 import { RecoveryKeyView } from './RecoveryKeyView'
 import {
   Secret,
@@ -33,6 +34,8 @@ import { SecretsBlockedNotice } from './SecretsBlockedNotice'
  *
  * *Import from Microsoft Money* makes the book from a Money file instead (D18.10). An import that is
  * running, or has just failed, is shown whichever window started it.
+ *
+ * *Restore from a backup* puts the book in a full backup in place instead (D13).
  */
 export function SetupPage({
   onImportUploading,
@@ -49,6 +52,7 @@ export function SetupPage({
   const run = useImportInfo().data?.status?.state
   // Undefined until the user chooses: then the server's import decides.
   const [importing, setImporting] = useState<boolean | undefined>(undefined)
+  const [restoring, setRestoring] = useState(false)
   const showImport = run === 'RUNNING' || (importing ?? run === 'FAILED')
 
   if (showImport && !recoveryKey && !blocked) {
@@ -60,13 +64,25 @@ export function SetupPage({
       />
     )
   }
+  if (restoring && !recoveryKey && !blocked) {
+    return (
+      <Stack gap="md" maw={560}>
+        <Title order={1}>{t('book.backup.restoreTitle')}</Title>
+        <RestoreBackup replaces={false} onBack={() => setRestoring(false)} />
+      </Stack>
+    )
+  }
   return (
     <Stack gap="md" maw={560}>
       <Title order={1}>{recoveryKey ? t('book.setup.keyTitle') : t('book.setup.title')}</Title>
       {recoveryKey ? (
         <ConfirmKey recoveryKey={recoveryKey} onBack={() => setRecoveryKey(null)} />
       ) : (
-        <ChoosePassword onKey={setRecoveryKey} onImport={() => setImporting(true)} />
+        <ChoosePassword
+          onKey={setRecoveryKey}
+          onImport={() => setImporting(true)}
+          onRestore={() => setRestoring(true)}
+        />
       )}
     </Stack>
   )
@@ -75,9 +91,11 @@ export function SetupPage({
 function ChoosePassword({
   onKey,
   onImport,
+  onRestore,
 }: {
   onKey: (key: string) => void
   onImport: () => void
+  onRestore: () => void
 }) {
   const { t } = useTranslation()
   const begin = useBeginSetup()
@@ -131,6 +149,17 @@ function ChoosePassword({
               disabled={begin.isPending || plain.isPending}
             >
               {t('book.setup.import')}
+            </Button>
+          </Stack>
+          <Stack gap="xs">
+            <Text>{t('book.setup.restoreIntro')}</Text>
+            <Button
+              variant="default"
+              w="fit-content"
+              onClick={onRestore}
+              disabled={begin.isPending || plain.isPending}
+            >
+              {t('book.backup.restoreTitle')}
             </Button>
           </Stack>
           {err && (

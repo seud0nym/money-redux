@@ -19,12 +19,15 @@ async function codeOf(response: Response): Promise<string | undefined> {
   return undefined
 }
 
+/** Answers to a password typed for the book or for a backup: a 401, but not the end of the session. */
+const WRONG_PASSWORD = new Set(['UNLOCK_FAILED', 'BACKUP_PASSWORD_WRONG'])
+
 /** What every response is checked for: a lost session, or a book locked since the page loaded. */
 export const sessionMiddleware: Middleware = {
   async onResponse({ response }) {
-    // A 401 means the window's token is no longer accepted, except a wrong book password
-    // (UNLOCK_FAILED), which is an answer to the request, not the end of the session.
-    if (response.status === 401 && (await codeOf(response)) !== 'UNLOCK_FAILED') {
+    // A 401 means the window's token is no longer accepted, except a wrong password, which is an
+    // answer to the request.
+    if (response.status === 401 && !WRONG_PASSWORD.has((await codeOf(response)) ?? '')) {
       markUnauthorized()
     }
     // The book was locked from another window, or the server restarted locked: show the unlock screen.

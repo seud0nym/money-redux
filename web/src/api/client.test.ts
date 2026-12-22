@@ -14,13 +14,16 @@ async function check(response: Response) {
 describe('api client session middleware', () => {
   afterEach(() => resetUnauthorized())
 
-  it('does not end the session on a wrong book password', async () => {
-    const response = respond(401, { code: 'UNLOCK_FAILED', params: {} })
-    await check(response)
-    expect(isUnauthorized()).toBe(false)
-    // The body is still there for the caller.
-    expect(await response.json()).toEqual({ code: 'UNLOCK_FAILED', params: {} })
-  })
+  it.each(['UNLOCK_FAILED', 'BACKUP_PASSWORD_WRONG'])(
+    'does not end the session on a wrong password (%s)',
+    async (code) => {
+      const response = respond(401, { code, params: {} })
+      await check(response)
+      expect(isUnauthorized()).toBe(false)
+      // The body is still there for the caller.
+      expect(await response.json()).toEqual({ code, params: {} })
+    },
+  )
 
   it('ends the session when the token is refused', async () => {
     await check(respond(401, { code: 'UNAUTHORIZED', params: {} }))

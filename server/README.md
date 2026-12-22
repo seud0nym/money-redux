@@ -123,7 +123,7 @@ example `0.0.0.0/0`) serves your books to whoever can reach the port. At every s
 Decision: `docs/schema-design.md` D18.5. In server mode a password or a key must not cross the network in clear,
 in a request or in a response. Every route that carries one (unlock, setup, encrypt, remove encryption, change
 password, replace the recovery key, *Show recovery key*, the machine key, the import that makes the book, the claim and
-confirmation of its recovery key, and *Lock now*, which only a window that could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:
+confirmation of its recovery key, backup and restore, and *Lock now*, which only a window that could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:
 
 - the client is loopback (the app on the server itself), or
 - the request came through a proxy listed in `trusted-proxies` that sent exactly one `X-Forwarded-Proto`, `https`.
@@ -162,6 +162,22 @@ after use; it is never in a flag or the environment, which show up in `docker in
 **What it protects.** A stolen backup or a stolen book file on its own: neither holds the machine key. **What it does
 not.** A stolen server, or a copy of its disk, with the key file on it: whoever has both can open the book, as the
 server does. Keep the key file off backups of the data folder.
+
+## Backup and restore
+
+Decision: `docs/schema-design.md` D13. *Settings → Backup* makes one file, `money-redux-backup-<date>.age`, encrypted
+with a backup password. It holds the whole book and, for an encrypted book, its key file. The server keeps no copy.
+
+- **On a new machine:** start the app, choose *Restore from a backup* on the setup screen, and give the file, the
+  backup password, and the book's password or recovery key.
+- **Over the open book:** *Settings → Backup → Restore from a backup*. The open book is replaced, and not kept: make a
+  backup of it first if it may be wanted.
+- **Over a book that is locked for good or damaged:** stop the server, move the book file and its `.keys` file out of
+  the data folder, start the server, and restore as on a new machine.
+- The restored book has the password, recovery key and machine key it had when it was backed up. If the server's
+  machine key file holds a newer one, the next start is locked, until a new machine key is made.
+- Any `age` tool opens the file with the backup password (`age -d`); inside is a zip with `manifest.json`, `book.keys`
+  and `book.db`.
 
 ## Standalone lifecycle
 

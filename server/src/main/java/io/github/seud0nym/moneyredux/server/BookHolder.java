@@ -1,6 +1,8 @@
 package io.github.seud0nym.moneyredux.server;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Backup;
+import io.github.seud0nym.moneyredux.server.book.BackupException;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.BookKeyException;
@@ -20,6 +22,7 @@ import io.github.seud0nym.moneyredux.server.log.Field;
 import io.javalin.http.Context;
 import io.javalin.http.Handler;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
@@ -1199,6 +1202,203 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
+  // ---- backup and restore (D13) ----------------------------------------------------------------
+
+  /**
+   * Makes a full backup of the open book, with its key file when it is encrypted, in the temp
+   * folder.
+   *
+   * @param password the backup password, as {@code PasswordKey.utf8Nfc}, which the caller zeroes
+   * @return the backup's file, the caller's to delete
+   * @throws ApiException 409 {@code NO_BOOK}, {@code BOOK_BUSY} (an import is running), {@code
+   *     BOOK_KEY_FILE_MISSING} or {@code BOOK_KEY_FILE_INVALID} (the backup's book could not be
+   *     opened with its password: change the password first, with the recovery key), 423 {@code
+   *     BOOK_LOCKED}, 500 {@code BACKUP_FAILED}
+   */
+  Path backup(byte[] password) {
+    // attempts: at most one key derivation runs, and the book and its key file, which only change
+    // under it, are a pair.
+    attempts.lock();
+    try {
+      requireOpen();
+      rw.readLock().lock();
+      try {
+        // Again: the server may have closed the book meanwhile.
+        requireOpen();
+        if (file == null || spoolDir == null || book == null) {
+          throw new ApiException(500, ErrorCode.BACKUP_FAILED, Map.of());
+        }
+        requireNoImport();
+        KeyFile keys = null;
+        if (encrypted) {
+          if (!Files.notExists(Rekey.newKeyFilePathFor(file), LinkOption.NOFOLLOW_LINKS)) {
+            // The key file in place is the one before the last re-key: the next start finishes it.
+            throw new ApiException(500, ErrorCode.BACKUP_FAILED, Map.of());
+          }
+          try {
+            keys = KeyFile.read(file, log);
+          } catch (BookKeyException e) {
+            // Logged by KeyFile with its reason.
+            throw keyFileError(e.reason());
+          }
+        }
+        return Backup.make(book, keys, password, spoolDir, log);
+      } catch (BackupException e) {
+        // Logged by Backup with its reason.
+        throw new ApiException(500, ErrorCode.BACKUP_FAILED, Map.of());
+      } finally {
+        rw.readLock().unlock();
+      }
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /** Deletes a backup {@link #backup} made that could not be sent; a failure is logged. */
+  void discardBackup(Path backup) {
+    Backup.discard(backup, log);
+  }
+
+  /**
+   * Restores a backup: opens and checks all of it beside the live book, and only then closes the
+   * live book, if there is one, puts the backup's book and key file in its place, and opens it. Not
+   * throttled: what is guessed at is the caller's own file, not this book.
+   *
+   * @param in the backup, read to its end; closed here before the book is replaced
+   * @param backupPassword as {@code PasswordKey.utf8Nfc}, as is {@code bookPassword}; the caller
+   *     zeroes both, and the recovery key
+   * @param bookPassword the password the book had when it was backed up, or null
+   * @param recoveryKey its typed recovery key, or null
+   * @param confirmReplace the user has confirmed that the open book is replaced
+   * @throws ApiException 400 {@code BACKUP_INVALID}, {@code BACKUP_TOO_NEW}, {@code
+   *     BACKUP_BOOK_SECRET_NEEDED}, {@code BACKUP_KEY_FILE_INVALID} (use the recovery key) or
+   *     {@code RECOVERY_KEY_INVALID}, 401 {@code BACKUP_PASSWORD_WRONG} or {@code UNLOCK_FAILED},
+   *     409 {@code BOOK_EXISTS} (not confirmed) or {@code BOOK_BUSY}, 423 {@code BOOK_LOCKED}, 500
+   *     {@code RESTORE_FAILED}; the live book is then unchanged
+   */
+  BookStatus restore(
+      InputStream in,
+      byte[] backupPassword,
+      byte[] bookPassword,
+      char[] recoveryKey,
+      boolean confirmReplace) {
+    attempts.lock();
+    try {
+      boolean replaces = state != BookState.NO_BOOK;
+      if (file == null) {
+        throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
+      }
+      if (replaces) {
+        requireOpen();
+        if (!confirmReplace) {
+          throw conflict(ErrorCode.BOOK_EXISTS);
+        }
+        requireNoImport();
+      } else {
+        requireNoBook();
+        BookStarter.prepareFolder(file, log);
+      }
+      Backup.Staged staged;
+      try (in) {
+        staged = Backup.stage(in, backupPassword, bookPassword, recoveryKey, file, log);
+      } catch (BackupException e) {
+        // Logged by Backup with its reason.
+        throw notRestored(e.reason());
+      } catch (IOException e) {
+        // Closing the upload, which was read to its end.
+        Backup.unstage(file, log);
+        throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
+      }
+      try {
+        return putInPlace(staged, replaces);
+      } finally {
+        if (staged.dataKey() != null) {
+          Arrays.fill(staged.dataKey(), (byte) 0);
+        }
+      }
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /** Under attempts: the staged book replaces the open one, or takes the empty place. */
+  private BookStatus putInPlace(Backup.Staged staged, boolean replaces) {
+    boolean wasEncrypted = encrypted;
+    if (replaces) {
+      boolean closedCleanly;
+      try {
+        closedCleanly = closeToReplace(ErrorCode.RESTORE_FAILED);
+      } catch (ApiException e) {
+        Backup.unstage(file, log);
+        throw e;
+      }
+      if (!closedCleanly) {
+        Backup.unstage(file, log);
+        openUnchanged(wasEncrypted);
+        throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
+      }
+    }
+    RekeyException failed = null;
+    try {
+      Rekey.replace(file, staged.keys(), log);
+    } catch (RekeyException e) {
+      // Logged by Rekey with its reason.
+      failed = e;
+      if (!e.bookReplaced()) {
+        if (replaces) {
+          openUnchanged(wasEncrypted);
+        }
+        throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
+      }
+    }
+    // What waited for the old book: its new keys, and its recovery key to be confirmed.
+    dropPending();
+    dropRekeyPending();
+    recoveryConfirmed();
+    reopen(staged.dataKey(), staged.dataKey() != null);
+    log.event(Code.BOOK_RESTORED).emit();
+    if (failed != null && failed.reason() == RekeyException.Reason.KEY_FILE_PENDING) {
+      // The book is open; the next start finishes its key file.
+      throw internal();
+    }
+    return status();
+  }
+
+  /**
+   * After a restore that closed the live book and then could not replace it: a plain book is opened
+   * again; an encrypted one, whose key went when it closed, waits for its password.
+   */
+  private void openUnchanged(boolean isEncrypted) {
+    if (isEncrypted) {
+      dropClaim();
+      dropRekeyPending();
+      becomeLocked(true);
+    } else {
+      reopen(null, false);
+    }
+  }
+
+  private void requireNoImport() {
+    if (imports != null && ImportStatus.RUNNING.equals(imports.status().state())) {
+      throw conflict(ErrorCode.BOOK_BUSY);
+    }
+  }
+
+  private static ApiException notRestored(BackupException.Reason reason) {
+    return switch (reason) {
+      case PASSWORD_WRONG -> new ApiException(401, ErrorCode.BACKUP_PASSWORD_WRONG, Map.of());
+      case INVALID, CHECK_FAILED -> new ApiException(400, ErrorCode.BACKUP_INVALID, Map.of());
+      case TOO_NEW -> new ApiException(400, ErrorCode.BACKUP_TOO_NEW, Map.of());
+      case BOOK_SECRET_NEEDED ->
+          new ApiException(400, ErrorCode.BACKUP_BOOK_SECRET_NEEDED, Map.of());
+      case BOOK_SECRET_WRONG -> new ApiException(401, ErrorCode.UNLOCK_FAILED, Map.of());
+      case RECOVERY_KEY_INVALID -> new ApiException(400, ErrorCode.RECOVERY_KEY_INVALID, Map.of());
+      case KEY_FILE_INVALID -> new ApiException(400, ErrorCode.BACKUP_KEY_FILE_INVALID, Map.of());
+      case MIGRATION_FAILED, WRITE_FAILED ->
+          new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
+    };
+  }
+
   // ---- re-key, inside --------------------------------------------------------------------------
 
   /** Holds a new data key and its wraps until its recovery key is confirmed; returns the key. */
@@ -1261,44 +1461,7 @@ public final class BookHolder implements AutoCloseable {
       throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
     }
     boolean wasEncrypted = oldKey != null;
-    Lock write = rw.writeLock();
-    try {
-      if (!write.tryLock(LOCK_WAIT_SECONDS, TimeUnit.SECONDS)) {
-        throw conflict(ErrorCode.BOOK_BUSY);
-      }
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw conflict(ErrorCode.BOOK_BUSY);
-    }
-    boolean closedBook = false;
-    boolean closeFailed = false;
-    try {
-      if (state != BookState.UNLOCKED || book == null) {
-        throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
-      }
-      if (imports != null && ImportStatus.RUNNING.equals(imports.status().state())) {
-        throw conflict(ErrorCode.BOOK_BUSY);
-      }
-      try {
-        // A checkpoint that cannot finish fails here, with the book still open and unchanged.
-        book.checkpoint();
-      } catch (BookException e) {
-        // Logged by Book.
-        throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
-      }
-      state = BookState.REKEYING;
-      closedBook = true;
-      closeOpenBook();
-    } catch (BookException e) {
-      // Closing failed (logged by Book): the book is reopened below, unchanged.
-      closeFailed = true;
-    } finally {
-      write.unlock();
-      if (closedBook) {
-        notifyListeners(status());
-      }
-    }
-    if (closeFailed) {
+    if (!closeToReplace(ErrorCode.BOOK_REKEY_FAILED)) {
       reopen(oldKey, wasEncrypted);
       throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
     }
@@ -1330,6 +1493,57 @@ public final class BookHolder implements AutoCloseable {
       throw internal();
     }
     return status();
+  }
+
+  /**
+   * Under attempts: enters {@code REKEYING} and closes the open book, checkpointed, so that its
+   * file can be replaced. New requests then get 423.
+   *
+   * @param failed the error code when the book cannot be checkpointed; it is then still open
+   * @return false if closing it failed: the book is closed, its file unchanged, and the caller
+   *     opens it again
+   * @throws ApiException 409 {@code BOOK_BUSY} while an import runs or requests do not end in time,
+   *     423 {@code BOOK_LOCKED}, 500 {@code failed}; the state is unchanged
+   */
+  private boolean closeToReplace(ErrorCode failed) {
+    Lock write = rw.writeLock();
+    try {
+      if (!write.tryLock(LOCK_WAIT_SECONDS, TimeUnit.SECONDS)) {
+        throw conflict(ErrorCode.BOOK_BUSY);
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw conflict(ErrorCode.BOOK_BUSY);
+    }
+    boolean closedBook = false;
+    boolean closeFailed = false;
+    try {
+      if (state != BookState.UNLOCKED || book == null) {
+        throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+      }
+      if (imports != null && ImportStatus.RUNNING.equals(imports.status().state())) {
+        throw conflict(ErrorCode.BOOK_BUSY);
+      }
+      try {
+        // A checkpoint that cannot finish fails here, with the book still open and unchanged.
+        book.checkpoint();
+      } catch (BookException e) {
+        // Logged by Book.
+        throw new ApiException(500, failed, Map.of());
+      }
+      state = BookState.REKEYING;
+      closedBook = true;
+      closeOpenBook();
+    } catch (BookException e) {
+      // Closing failed (logged by Book): the book is reopened below, unchanged.
+      closeFailed = true;
+    } finally {
+      write.unlock();
+      if (closedBook) {
+        notifyListeners(status());
+      }
+    }
+    return !closeFailed;
   }
 
   /**

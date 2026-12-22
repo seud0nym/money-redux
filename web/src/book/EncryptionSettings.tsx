@@ -177,7 +177,8 @@ function rekeyFormError(error: unknown) {
 export function RekeyDoneNotice() {
   const { t } = useTranslation()
   const done = useRekeyDone()
-  if (!done) return null
+  // A restore is reported by the backup section.
+  if (!done || done === 'restored' || done === 'restoreFailed') return null
   return (
     <Alert
       color={done === 'failed' ? 'red' : done === 'decrypted' ? 'yellow' : 'green'}

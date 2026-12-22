@@ -130,18 +130,9 @@ public final class Rekey {
       throw fail(log, new RekeyException(RekeyException.Reason.COPY_FAILED));
     }
     Path copy = copyPathFor(bookFile);
-    Path keysNew = newKeyFilePathFor(bookFile);
 
-    // Finish any earlier rollback before reusing its marker. A pending promotion without a
-    // marker belongs to the live book and must be recovered before another re-key can start.
     try {
-      if (Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) {
-        rollback(copy, keysNew);
-      }
-      if (!Files.notExists(keysNew, LinkOption.NOFOLLOW_LINKS)) {
-        throw new IOException();
-      }
-      removeCopySidecars(copy);
+      clearCopy(bookFile);
     } catch (IOException | RuntimeException e) {
       throw fail(log, new RekeyException(RekeyException.Reason.COPY_FAILED, e));
     }
@@ -184,7 +175,67 @@ public final class Rekey {
     }
     after.accept(Step.VERIFIED);
 
-    // Step 5: the swap. Up to the book's rename, any failure leaves the old book as it was.
+    swap(bookFile, newKeys, log, after);
+  }
+
+  /**
+   * Puts the book a restore left at {@code <book>.rekey} ({@link Backup#stage}) in place, with its
+   * key file, by the re-key's own swap (D18.6 step 5), so {@link #recover} covers a crash at any
+   * step. The live book must be closed; there may be none, and a key file left without its book is
+   * then set aside first, never replaced.
+   *
+   * @param newKeys the restored book's key file; null for a plain book
+   * @throws RekeyException {@code SWAP_FAILED} (nothing is replaced), {@code KEY_FILE_PENDING} or
+   *     {@code SYNC_FAILED}; logged as {@code book.rekey_failed}
+   */
+  public static void replace(Path bookFile, KeyFile newKeys, Log log) {
+    replace(bookFile, newKeys, log, step -> {});
+  }
+
+  /** As above, with {@code after} told of each step, as for {@link #run}. */
+  static void replace(Path bookFile, KeyFile newKeys, Log log, Consumer<Step> after) {
+    try {
+      if (Files.isSymbolicLink(bookFile)) {
+        throw new IOException();
+      }
+      Path keys = KeyFile.pathFor(bookFile);
+      if (Files.notExists(bookFile, LinkOption.NOFOLLOW_LINKS)
+          && Files.exists(keys, LinkOption.NOFOLLOW_LINKS)) {
+        setAside(keys, bookFile, log);
+      }
+    } catch (IOException | RuntimeException e) {
+      removeCopy(copyPathFor(bookFile), log);
+      throw fail(log, new RekeyException(RekeyException.Reason.SWAP_FAILED, e));
+    }
+    swap(bookFile, newKeys, log, after);
+  }
+
+  /**
+   * Makes {@code <book>.rekey} free for a new copy. Finishes any earlier rollback before reusing
+   * its marker. A pending promotion without a marker belongs to the live book and must be recovered
+   * before another copy can be made.
+   *
+   * @throws IOException if it cannot be made free, or a promotion is pending
+   */
+  static void clearCopy(Path bookFile) throws IOException {
+    Path copy = copyPathFor(bookFile);
+    Path keysNew = newKeyFilePathFor(bookFile);
+    if (Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) {
+      rollback(copy, keysNew);
+    }
+    if (!Files.notExists(keysNew, LinkOption.NOFOLLOW_LINKS)) {
+      throw new IOException();
+    }
+    removeCopySidecars(copy);
+  }
+
+  /**
+   * Step 5: the checked copy takes the book's name, then its key file the key file's. Up to the
+   * book's rename, any failure leaves the old book as it was.
+   */
+  private static void swap(Path bookFile, KeyFile newKeys, Log log, Consumer<Step> after) {
+    Path copy = copyPathFor(bookFile);
+    Path keysNew = newKeyFilePathFor(bookFile);
     boolean keyWriteAttempted = false;
     try {
       requireNoWal(bookFile);
@@ -432,7 +483,7 @@ public final class Rekey {
   }
 
   /** Removes the copy and its sidecars; failures are logged, not thrown. */
-  private static void removeCopy(Path copy, Log log) {
+  static void removeCopy(Path copy, Log log) {
     try {
       removeCopySidecars(copy);
     } catch (IOException | RuntimeException e) {
@@ -441,7 +492,7 @@ public final class Rekey {
     deleteLogged(copy, log);
   }
 
-  private static void removeCopySidecars(Path copy) throws IOException {
+  static void removeCopySidecars(Path copy) throws IOException {
     for (String suffix : new String[] {"-wal", "-shm", "-journal"}) {
       Files.deleteIfExists(sidecar(copy, suffix));
     }

@@ -13,6 +13,8 @@
 *.keys
 *.keys.tmp
 *.keys.unsaved
+# A full backup holds a whole book (D13).
+*.age
 data/
 private/
 

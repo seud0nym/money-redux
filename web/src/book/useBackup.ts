@@ -1,0 +1,82 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { api } from '../api/client'
+import { apiError } from '../api/errors'
+import { REQUEST_HEADER } from '../importer/useImport'
+import {
+  ALWAYS,
+  BOOK_DATA,
+  KEY_CHANGE,
+  saveFile,
+  type Secret,
+  SECRET_MUTATION,
+  setRekeyDone,
+  useStateChange,
+} from './useBook'
+
+/** The name a backup is saved under: its day, and never the book's own name. */
+export function backupFileName(now: Date) {
+  const two = (n: number) => String(n).padStart(2, '0')
+  const day = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
+  return `money-redux-backup-${day}.age`
+}
+
+/** Makes a full backup with its own password (docs/schema-design.md D13), and saves it as a file. */
+export function useBackUp() {
+  return useMutation({
+    ...ALWAYS,
+    ...SECRET_MUTATION,
+    mutationFn: async (backupPassword: Secret) => {
+      const { data, error } = await api.POST('/api/book/backup', {
+        body: { backupPassword: backupPassword.take() },
+        parseAs: 'blob',
+      })
+      if (error || !data) throw apiError(error)
+      saveFile(data as unknown as Blob, backupFileName(new Date()))
+    },
+  })
+}
+
+export interface RestoreRequest {
+  file: File
+  backupPassword: Secret
+  /** What opens the book in the backup; neither for a book that was not encrypted. */
+  secret?: { password: Secret } | { recoveryKey: Secret }
+  /** The user has confirmed that the open book is replaced; false when there is none. */
+  replace: boolean
+}
+
+/**
+ * Restores a backup. The server checks all of it before the open book is replaced; the window then
+ * shows the screen that says the book cannot be used, which unmounts the form, so what came of it is
+ * recorded for Settings to report ({@link setRekeyDone}).
+ */
+export function useRestore() {
+  const client = useQueryClient()
+  return useStateChange(async ({ file, backupPassword, secret, replace }: RestoreRequest) => {
+    const form = new FormData()
+    form.append('backupPassword', backupPassword.take())
+    if (secret && 'password' in secret) form.append('password', secret.password.take())
+    if (secret && 'recoveryKey' in secret) form.append('recoveryKey', secret.recoveryKey.take())
+    if (replace) form.append('confirmReplace', 'true')
+    // The file goes last: the server reads the other parts first.
+    form.append('file', file)
+    const { data, error } = await api.POST('/api/book/restore', {
+      // The header keeps another site's page from posting here.
+      headers: { [REQUEST_HEADER]: 'web' },
+      body: {},
+      bodySerializer: () => form,
+    })
+    if (error || !data) {
+      const failure = apiError(error)
+      if (replace && failure.code === 'RESTORE_FAILED') setRekeyDone('restoreFailed')
+      throw failure
+    }
+    if (replace) {
+      setRekeyDone('restored')
+      // It is another book now. The re-keying screen drops the old one's data, unless this window
+      // missed the message.
+      void client.resetQueries(BOOK_DATA)
+    }
+    return data
+  }, KEY_CHANGE)
+}

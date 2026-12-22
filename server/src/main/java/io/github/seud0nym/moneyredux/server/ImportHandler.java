@@ -356,11 +356,12 @@ final class ImportHandler {
   }
 
   /**
-   * The Money file's part, read with the others. An upload that is not a multipart form, or is cut
-   * off, is 400 {@code INVALID_REQUEST} with no detail, as for every request that carries a secret
-   * (D18.8). A failure to store it (a full disk) stays an internal error.
+   * The {@link #FILE_PART} part (a Money file, or a backup to restore), read with the others. An
+   * upload that is not a multipart form, or is cut off, is 400 {@code INVALID_REQUEST} with no
+   * detail, as for every request that carries a secret (D18.8). A failure to store it (a full disk)
+   * stays an internal error.
    */
-  private static UploadedFile uploadedFile(Context ctx) {
+  static UploadedFile uploadedFile(Context ctx) {
     try {
       return ctx.uploadedFile(FILE_PART);
     } catch (Exception e) {
