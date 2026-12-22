@@ -92,9 +92,10 @@ class LogTest {
     log.event(Code.RUN_START)
         .with(Field.COMMAND, Command.RAW)
         .with(Field.PASSWORD_SET, false)
+        .with(Field.ENCRYPTED, false)
         .emit();
     log.event(Code.RUN_DONE).with(Field.RESULT, Result.FAIL).with(Field.MS, 12).emit();
-    assertTrue(out().contains("event=run.start command=RAW password_set=false"));
+    assertTrue(out().contains("event=run.start command=RAW password_set=false encrypted=false"));
     assertTrue(out().contains("event=run.done result=FAIL ms=12"));
   }
 

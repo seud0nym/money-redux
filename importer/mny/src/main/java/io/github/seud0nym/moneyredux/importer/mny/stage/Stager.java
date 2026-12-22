@@ -12,6 +12,7 @@ import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.importer.mny.Reason;
 import io.github.seud0nym.moneyredux.importer.mny.Result;
+import io.github.seud0nym.moneyredux.importer.mny.SqliteFiles;
 import io.github.seud0nym.moneyredux.importer.mny.Step;
 import io.github.seud0nym.moneyredux.importer.mny.StepFailure;
 import io.github.seud0nym.moneyredux.importer.mny.Version;
@@ -24,7 +25,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -209,6 +209,7 @@ public final class Stager {
     return new RawReader.Need(column, want);
   }
 
+  private final SqliteFiles files;
   private final Log log;
   private Map<Long, Map<BalanceComponents.Key, BalanceComponents.Sum>> lastComponents = Map.of();
   private List<BalanceSearch.ActRule> lastActRules = List.of();
@@ -222,7 +223,11 @@ public final class Stager {
   // private Map<Long, Long> lastValueCents = Map.of();
   private ScheduleCheck.Outcome lastScheduleCheck;
 
-  public Stager(Log log) {
+  /**
+   * @param files whether the raw archive is read, and staging written, plain or encrypted
+   */
+  public Stager(SqliteFiles files, Log log) {
+    this.files = files;
     this.log = log;
   }
 
@@ -418,23 +423,29 @@ public final class Stager {
     }
   }
 
+  /**
+   * @param privateDir where the private report goes and the check inputs are, or null for no report
+   *     and no check inputs
+   */
   public Summary stage(Path rawFile, Path outDir, Path privateDir, LocalDate runDate) {
     if (!Files.isDirectory(outDir)) {
       throw StepFailure.of(Step.ARGS, Reason.OUT_DIR_NOT_A_DIRECTORY);
     }
     // Before any work: a shared private directory would expose the report (names and amounts).
-    StepFailure.guard(
-        Step.REPORT,
-        () -> {
-          PrivateReport.createPrivateDir(privateDir);
-          return null;
-        });
+    if (privateDir != null) {
+      StepFailure.guard(
+          Step.REPORT,
+          () -> {
+            PrivateReport.createPrivateDir(privateDir);
+            return null;
+          });
+    }
     Transformed t;
     String extractedAt;
     String sourceSize;
     String sourceMtime;
     String sourceIdentity;
-    try (RawReader raw = RawReader.open(rawFile, log)) {
+    try (RawReader raw = RawReader.open(rawFile, files, log)) {
       raw.require(NEEDS);
       raw.profile(NEEDS);
       t = read(raw, runDate);
@@ -590,10 +601,7 @@ public final class Stager {
             createPrivateFile(tmp);
             return null;
           });
-      try (Connection conn =
-          StepFailure.guard(
-              Step.WRITE_STAGING,
-              () -> DriverManager.getConnection("jdbc:sqlite:" + tmp.toAbsolutePath()))) {
+      try (Connection conn = StepFailure.guard(Step.WRITE_STAGING, () -> files.open(tmp, false))) {
         StepFailure.guard(
             Step.WRITE_STAGING,
             () -> {
@@ -646,7 +654,7 @@ public final class Stager {
       }
     }
     boolean wasPublished = published;
-    if (written) {
+    if (written && privateDir != null) {
       int lines =
           StepFailure.guard(
               Step.REPORT,
@@ -2472,7 +2480,7 @@ public final class Stager {
   private void amountColumnSearch(
       Path rawFile, Map<ScheduleCheck.Expected, ScheduleCheck.EstimateInputs> mismatched)
       throws SQLException {
-    try (RawReader raw = RawReader.open(rawFile, log)) {
+    try (RawReader raw = RawReader.open(rawFile, files, log)) {
       Connection c = raw.connection();
       List<String> tables = new ArrayList<>();
       try (var st = c.createStatement();

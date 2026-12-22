@@ -9,7 +9,7 @@ import java.util.Set;
 
 /** Every event the extractor can log, with the fields it requires and the fields it may carry. */
 public enum Code implements LogCode {
-  RUN_START("run.start", Level.INFO, req(COMMAND, PASSWORD_SET)),
+  RUN_START("run.start", Level.INFO, req(COMMAND, PASSWORD_SET, ENCRYPTED)),
   RUN_DONE("run.done", Level.INFO, req(RESULT, MS)),
   RUN_FAILED(
       "run.failed",

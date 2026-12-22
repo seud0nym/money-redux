@@ -36,6 +36,7 @@ public enum Field implements LogField {
   ENCODING(io.github.seud0nym.moneyredux.importer.mny.stage.CheckInput.Encoding.class),
   MISS(ScheduleCheck.Miss.class),
   PASSWORD_SET(FieldKind.BOOL),
+  ENCRYPTED(FieldKind.BOOL),
   SIZE_DIGITS(FieldKind.NUM),
   FORMAT(Database.FileFormat.class),
   TABLE(FieldKind.IDENT),
