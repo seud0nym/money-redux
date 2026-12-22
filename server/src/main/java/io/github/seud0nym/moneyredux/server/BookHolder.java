@@ -6,6 +6,7 @@ import io.github.seud0nym.moneyredux.server.book.BackupException;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.BookKeyException;
+import io.github.seud0nym.moneyredux.server.book.BookLock;
 import io.github.seud0nym.moneyredux.server.book.BookUnlock;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.MachineKey;
@@ -95,6 +96,7 @@ public final class BookHolder implements AutoCloseable {
   private Book book;
   private ImportService imports;
   private volatile boolean closed;
+  private BookLock fileLock;
 
   /**
    * While there is no book, the service whose run makes it (D18.10); null once there is one. Made
@@ -196,6 +198,36 @@ public final class BookHolder implements AutoCloseable {
     } else if (state == BookState.NO_BOOK && importsFor != null) {
       newBookImports = importsFor.apply(null);
       hear(newBookImports);
+    }
+  }
+
+  /** Has {@link #close} release the book's lock, once the book is closed. */
+  void holdUntilClosed(BookLock lock) {
+    attempts.lock();
+    try {
+      fileLock = lock;
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
+   * Before anything is made beside a book that does not exist yet: its folder, and the book's lock
+   * if the start had no folder to take it in. The caller holds {@code attempts}.
+   *
+   * @throws ApiException 409 {@code BOOK_BUSY} if another app holds the book, 500 {@code
+   *     INTERNAL_ERROR} if it cannot be locked
+   */
+  private void prepareLockedFolder() {
+    BookStarter.prepareFolder(file, log);
+    if (fileLock == null) {
+      try {
+        fileLock = BookStarter.lock(file, log);
+      } catch (BookException e) {
+        throw e.reason() == BookException.Reason.IN_USE
+            ? conflict(ErrorCode.BOOK_BUSY)
+            : internal();
+      }
     }
   }
 
@@ -512,7 +544,7 @@ public final class BookHolder implements AutoCloseable {
       if (!sameGroup(lastGroup, pending.lastGroup())) {
         throw new ApiException(400, ErrorCode.RECOVERY_NOT_CONFIRMED, Map.of());
       }
-      BookStarter.prepareFolder(file, log);
+      prepareLockedFolder();
       try {
         // The wraps first: a book never exists without the file that opens it.
         pending.keys().write(file, log);
@@ -574,7 +606,7 @@ public final class BookHolder implements AutoCloseable {
       } else {
         requireNoBook();
         dropPending();
-        BookStarter.prepareFolder(file, log);
+        prepareLockedFolder();
         try {
           made = Book.create(file, log);
         } catch (BookException e) {
@@ -679,7 +711,7 @@ public final class BookHolder implements AutoCloseable {
           // Not made by this server: its key file, if it has one, must not be replaced.
           throw conflict(ErrorCode.BOOK_EXISTS);
         }
-        BookStarter.prepareFolder(file, log);
+        prepareLockedFolder();
         if (keys != null) {
           // The wraps first, as in setup: a book never exists without the file that opens it.
           try {
@@ -1325,7 +1357,7 @@ public final class BookHolder implements AutoCloseable {
         requireNoImport();
       } else {
         requireNoBook();
-        BookStarter.prepareFolder(file, log);
+        prepareLockedFolder();
       }
       Backup.Staged staged = null;
       try {
@@ -1740,6 +1772,10 @@ public final class BookHolder implements AutoCloseable {
         attempts.lock();
         try {
           dropClaim();
+          // Last: until the book is closed, no other app may clean up beside it.
+          if (fileLock != null) {
+            fileLock.close();
+          }
         } finally {
           attempts.unlock();
         }

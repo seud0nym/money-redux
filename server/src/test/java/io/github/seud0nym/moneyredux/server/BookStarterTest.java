@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.BookLock;
 import io.github.seud0nym.moneyredux.server.book.BookUnlock;
 import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
@@ -41,6 +42,7 @@ import org.junit.jupiter.api.io.TempDir;
  * Starting the configured book at startup, in server mode: no book, a plain book, an encrypted
  * book. Synthetic data, canary names.
  */
+@SuppressWarnings("try") // A lock is held open, not read.
 class BookStarterTest {
 
   private static final String CANARY_BOOK_DIR = "CANARY_BOOK_DIR_7c2e";
@@ -94,6 +96,25 @@ class BookStarterTest {
     assertFalse(Files.exists(file));
     assertFalse(Files.exists(dir));
     assertFalse(logged().contains("book.created"));
+    assertFalse(logged().contains(CANARY_BOOK_DIR));
+  }
+
+  /** Issue #288: with no folder at start, the lock is taken when setup makes it. */
+  @Test
+  void setupTakesTheLockAndIsRefusedWhileAnotherAppHoldsIt() throws Exception {
+    Path file = tmp.resolve(CANARY_BOOK_DIR).resolve("books.sqlite");
+    try (BookHolder holder = BookStarter.start(config(file), log)) {
+      Files.createDirectories(file.getParent());
+      try (BookLock other = BookLock.acquire(file)) {
+        ApiException e = assertThrows(ApiException.class, holder::setupPlain);
+        assertEquals(409, e.status());
+        assertFalse(Files.exists(file));
+      }
+      holder.setupPlain();
+      BookException e = assertThrows(BookException.class, () -> BookLock.acquire(file));
+      assertEquals(BookException.Reason.IN_USE, e.reason());
+    }
+    BookLock.acquire(file).close();
     assertFalse(logged().contains(CANARY_BOOK_DIR));
   }
 

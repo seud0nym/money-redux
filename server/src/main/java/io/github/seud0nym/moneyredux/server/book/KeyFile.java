@@ -298,6 +298,11 @@ public final class KeyFile {
    *     the rename failed, so it may not survive a power cut
    */
   public void write(Path bookFile, Log log) {
+    write(bookFile, log, () -> {});
+  }
+
+  /** {@link #write}, running {@code written} while the temporary file waits to be renamed. */
+  void write(Path bookFile, Log log, Runnable written) {
     Path temp = tempPathFor(bookFile);
     byte[] json = toJson();
     boolean made = false;
@@ -310,6 +315,7 @@ public final class KeyFile {
         made = true;
         writeDurably(channel, json);
       }
+      written.run();
       Files.move(
           temp,
           pathFor(bookFile),

@@ -117,6 +117,13 @@ Decided in issue #164.
   name is hard-linked to, so both are the same file), and a folder made for it is `rwx------`, from the moment each
   exists. SQLite gives the WAL and SHM sidecars the main file's permissions. Where there are no POSIX permissions
   (Windows) the inherited ACL of the data folder applies, and where permissions cannot be set at all (FAT, exFAT) the book is made with the folder's inherited permissions rather than failing.
+- **One running app per book.** Before start cleans up after an interrupted write, the app takes an OS lock on
+  `<book file name>.in-use` beside the book, and holds it until the book is closed (issue #288). A second process
+  on the same book, in either mode, logs `book.failed` with `IN_USE` and exits without touching the first one's
+  files; a lock file that cannot be opened or locked stops the start too (`LOCK_FAILED`). The empty file stays,
+  and a process that dies holds no lock. If the book's folder does not exist yet, start makes nothing and takes
+  no lock; setup or restore takes it when it makes the folder, and answers `BOOK_BUSY` if another app has it. The
+  lock is per book: two servers sharing a data folder with different books is issue #192.
 - **A shared location is logged, not refused.** The book may be deliberately placed in a shared folder (#79), so
   startup is not stopped and an existing folder or file is never changed. If group or others can write to the
   book's folder (the real one, if the book is a symbolic link), or read the book file, the app logs the typed event `book.location_shared` (warn), without a path.
