@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static io.github.seud0nym.moneyredux.server.BookStatuses.assertStatus;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -343,10 +344,10 @@ class BookRekeyApiTest {
     String recovery = shown(beginEncrypt());
     assertState(finish("/api/book/encrypt", lastGroup(recovery)), "UNLOCKED", true);
 
-    int rekeying = seen.indexOf(new BookStatus(BookState.REKEYING, false));
-    int unlocked = seen.lastIndexOf(new BookStatus(BookState.UNLOCKED, true));
-    assertTrue(rekeying >= 0, "REKEYING is announced: " + seen);
-    assertTrue(unlocked > rekeying, "then UNLOCKED, encrypted: " + seen);
+    assertEquals(2, seen.size(), "REKEYING, then UNLOCKED: " + seen);
+    assertStatus(BookState.REKEYING, false, seen.get(0));
+    assertStatus(BookState.UNLOCKED, true, seen.get(1));
+    assertEquals(seen.get(0).stateNumber() + 1, seen.get(1).stateNumber());
   }
 
   @Test

@@ -1679,6 +1679,12 @@ How it is used:
   by their socket (Standalone lifetime): a user slow to type the password must not have the server stop under the
   unlock screen. While locked, the socket carries only state changes (`LOCKED`, `UNLOCKED`, `REKEYING`), never book
   data.
+- **A window that misses a lock drops the book all the same** (issue #295). The book's state carries `stateNumber`,
+  which the server increases on every change of state. A window that finds the book open under another number than the
+  one it knew has missed it closing: it drops its data and makes its screens afresh, as when it sees the lock. The
+  number starts at the time the server started, in milliseconds, so a restart moves it too. A window that has had no
+  socket for 10 seconds cannot tell whether the book was locked: it drops its data and shows no more of the book until
+  the server sends the state again, so what was typed and not saved is lost, as on a lock.
 - **The book's start-up work runs at unlock**, not at launch: Flyway's migrate, then `Users.ensure` (D17), before
   the first book route is served. A plain book does the same at launch, as today. Taking a backup before a
   migration is not part of this design.

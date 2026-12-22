@@ -136,14 +136,16 @@ final class BookHandler {
       BookState state,
       boolean encrypted,
       boolean recoveryKeyPending,
-      int replacements) {
+      int replacements,
+      long stateNumber) {
     static BookMessage of(BookStatus status) {
       return new BookMessage(
           WS_TYPE,
           status.state(),
           status.encrypted(),
           status.recoveryKeyPending(),
-          status.replacements());
+          status.replacements(),
+          status.stateNumber());
     }
   }
 
@@ -201,6 +203,7 @@ final class BookHandler {
       boolean encrypted,
       boolean recoveryKeyPending,
       int replacements,
+      long stateNumber,
       boolean secretsAllowed) {}
 
   @OpenApi(
@@ -225,6 +228,7 @@ final class BookHandler {
             s.encrypted(),
             s.recoveryKeyPending(),
             s.replacements(),
+            s.stateNumber(),
             safeForSecrets(ctx)));
   }
 

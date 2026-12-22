@@ -231,6 +231,8 @@ describe('a book made by an import (D18.10)', () => {
     await startImport({ ...running, claimToken: null })
     bookIs({ state: 'UNLOCKED', encrypted: false, recoveryKeyPending: false, replacements: 0 })
     importIs(done)
+    // The app first: the setup screen may show the same result for a moment before it gives way.
+    expect(await screen.findByRole('link', { name: 'About' })).toBeInTheDocument()
     expect(await screen.findByText('All checks passed.')).toBeInTheDocument()
     expect(post).not.toHaveBeenCalled()
   })

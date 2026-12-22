@@ -1,10 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
 import { isUnauthorized, markBookLocked, markUnauthorized } from '../api/session'
-import { applyBookStatus, type BookStatus, type Secret } from '../book/useBook'
+import {
+  applyBookStatus,
+  forgetUnreachableBook,
+  type BookStatus,
+  type Secret,
+} from '../book/useBook'
 
 export type ImportInfo = components['schemas']['ImportInfo']
 export type ImportStatus = components['schemas']['ImportStatus']
@@ -30,6 +35,12 @@ export const RECONNECT_MS = [1000, 2000, 4000, 5000]
 
 /** How long the follow-up health request may take before the reconnect goes ahead without its answer. */
 const PROBE_MS = 3000
+
+/**
+ * How long the window may be without the socket before it stops showing the book, which could have
+ * been locked meanwhile: the server's ping interval. A brief drop is over within the first tries.
+ */
+export const SOCKET_GRACE_MS = 10_000
 
 /** The wait before try number `attempt` (0 for the first retry after a drop). */
 export function reconnectDelay(attempt: number) {
@@ -174,9 +185,13 @@ export function useStartImport({
  * a plain request to find out). It also listens for the import's progress: the import screen
  * shows it, and when a run finishes every query is refetched, so other open screens (accounts,
  * registers) show the new data.
+ *
+ * @returns whether the window has been without the socket for longer than {@link SOCKET_GRACE_MS},
+ *   and so does not know whether the book is still open; until the server sends its state again
  */
-export function useImportEvents() {
+export function useImportEvents(): boolean {
   const client = useQueryClient()
+  const [outOfReach, setOutOfReach] = useState(false)
   useEffect(() => {
     if (typeof WebSocket === 'undefined') return
     const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
@@ -186,6 +201,20 @@ export function useImportEvents() {
     let wasConnected = false
     let attempt = 0
     let probe: AbortController | undefined
+    let grace: ReturnType<typeof setTimeout> | undefined
+
+    /** Runs until the server says where the book stands, however many tries that takes. */
+    const startGrace = () => {
+      grace ??= setTimeout(() => {
+        setOutOfReach(true)
+        forgetUnreachableBook(client)
+      }, SOCKET_GRACE_MS)
+    }
+    const stateKnown = () => {
+      clearTimeout(grace)
+      grace = undefined
+      setOutOfReach(false)
+    }
 
     const connect = () => {
       if (stopped || isUnauthorized()) return
@@ -210,6 +239,7 @@ export function useImportEvents() {
           encrypted?: boolean
           recoveryKeyPending?: boolean
           replacements?: number
+          stateNumber?: number
         }
         try {
           message = JSON.parse(String(event.data))
@@ -225,7 +255,9 @@ export function useImportEvents() {
             encrypted: message.encrypted,
             recoveryKeyPending: message.recoveryKeyPending,
             replacements: message.replacements,
+            stateNumber: message.stateNumber,
           })
+          stateKnown()
           return
         }
         if (message.type !== 'import' || !message.status) return
@@ -236,6 +268,7 @@ export function useImportEvents() {
       }
       socket.onclose = () => {
         if (stopped) return
+        startGrace()
         const again = () => {
           if (stopped || isUnauthorized()) return
           retry = setTimeout(connect, reconnectDelay(attempt++))
@@ -258,12 +291,15 @@ export function useImportEvents() {
         )
       }
     }
+    startGrace()
     connect()
     return () => {
       stopped = true
       clearTimeout(retry)
+      clearTimeout(grace)
       probe?.abort()
       socket?.close()
     }
   }, [client])
+  return outOfReach
 }

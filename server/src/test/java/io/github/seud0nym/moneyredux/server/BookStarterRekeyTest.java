@@ -1,8 +1,8 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static io.github.seud0nym.moneyredux.server.BookStatuses.assertStatus;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -66,7 +66,7 @@ class BookStarterRekeyTest {
     Files.writeString(copyWal, "CANARY_COPY_WAL");
 
     try (BookHolder holder = start(file)) {
-      assertEquals(new BookStatus(BookState.UNLOCKED, false), holder.status());
+      assertStatus(BookState.UNLOCKED, false, holder.status());
     }
 
     assertFalse(Files.exists(copy), "the copy is deleted");
@@ -89,12 +89,12 @@ class BookStarterRekeyTest {
     byte[] newKeysBytes = Files.readAllBytes(Rekey.newKeyFilePathFor(file));
 
     try (BookHolder holder = start(file)) {
-      assertEquals(new BookStatus(BookState.LOCKED, true), holder.status());
+      assertStatus(BookState.LOCKED, true, holder.status());
       assertFalse(Files.exists(Rekey.newKeyFilePathFor(file)), ".keys.new is finished");
       assertArrayEquals(newKeysBytes, Files.readAllBytes(KeyFile.pathFor(file)));
       BookStatus unlocked =
           holder.unlock(PasswordKey.utf8Nfc(CANARY_PASSWORD), null, "127.0.0.1", true);
-      assertEquals(new BookStatus(BookState.UNLOCKED, true), unlocked);
+      assertStatus(BookState.UNLOCKED, true, unlocked);
     }
     assertFalse(logBuffer.toString(UTF_8).contains(CANARY_PASSWORD));
   }
@@ -111,7 +111,7 @@ class BookStarterRekeyTest {
     RekeyCrash.runAndCrashAfter(file, key, null, null, log, Rekey.Step.BOOK_REPLACED);
 
     try (BookHolder holder = start(file)) {
-      assertEquals(new BookStatus(BookState.UNLOCKED, false), holder.status());
+      assertStatus(BookState.UNLOCKED, false, holder.status());
     }
     assertFalse(Files.exists(KeyFile.pathFor(file)));
     assertArrayEquals(keyFileBytes, Files.readAllBytes(Rekey.unusedKeyFilePathFor(file)));

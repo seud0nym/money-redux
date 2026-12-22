@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static io.github.seud0nym.moneyredux.server.BookStatuses.assertStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -265,8 +266,10 @@ class BookApiTest {
             + state
             + "\",\"encrypted\":"
             + encrypted
-            + ",\"recoveryKeyPending\":false,\"replacements\":0}";
-    return messages.stream().anyMatch(m -> m.replaceAll("\\s", "").equals(exact));
+            + ",\"recoveryKeyPending\":false,\"replacements\":0,\"stateNumber\":N}";
+    return messages.stream()
+        .map(m -> m.replaceAll("\\s", "").replaceAll("\"stateNumber\":\\d+", "\"stateNumber\":N"))
+        .anyMatch(exact::equals);
   }
 
   private static String noStore(Resp r) {
@@ -643,6 +646,66 @@ class BookApiTest {
     assertEquals(200, get("/api/accounts").status());
   }
 
+  // ---- the state's number ----
+
+  private static long stateNumber(Resp r) throws Exception {
+    assertEquals(200, r.status(), r.body());
+    return r.json().required("stateNumber").asLong();
+  }
+
+  /** The number a window that connects now is sent first. */
+  private long firstMessageNumber() throws Exception {
+    List<String> messages = new CopyOnWriteArrayList<>();
+    connect(messages);
+    await("the state sent on connect", () -> !messages.isEmpty());
+    var first = new ObjectMapper().readTree(messages.get(0));
+    assertEquals("book", first.required("type").asText());
+    return first.required("stateNumber").asLong();
+  }
+
+  @Test
+  void theStateNumberIncreasesOnEachLockAndUnlockAndOnNothingElse() throws Exception {
+    Path file = tmp.resolve("number.sqlite");
+    encryptedBook(file);
+    start(Mode.SERVER, file);
+    long locked = stateNumber(get("/api/book/state"));
+    assertEquals(locked, firstMessageNumber());
+
+    long unlocked = stateNumber(unlock(PASSWORD));
+    assertEquals(locked + 1, unlocked);
+    // Already unlocked: the state did not change.
+    assertEquals(unlocked, stateNumber(unlock(PASSWORD)));
+    assertEquals(unlocked, stateNumber(get("/api/book/state")));
+    assertEquals(unlocked, firstMessageNumber());
+
+    assertEquals(unlocked + 1, stateNumber(post("/api/book/lock", null)));
+    assertEquals(unlocked + 1, stateNumber(post("/api/book/lock", null)));
+    // A window that was away meanwhile is told of an open book, under another number.
+    assertEquals(unlocked + 2, stateNumber(unlock(PASSWORD)));
+    assertEquals(unlocked + 2, firstMessageNumber());
+  }
+
+  @Test
+  void theStateNumberIncreasesOnSetup() throws Exception {
+    start(Mode.SERVER, tmp.resolve("numbersetup.sqlite"));
+    long none = stateNumber(get("/api/book/state"));
+    assertEquals(
+        none + 1, stateNumber(post("/api/book/setup/plain", "{\"confirmNotEncrypted\":true}")));
+    assertEquals(none + 1, firstMessageNumber());
+  }
+
+  @Test
+  void aRestartedServerGivesNoStateNumberAWindowAlreadyKnows() throws Exception {
+    Path file = tmp.resolve("numberrestart.sqlite");
+    encryptedBook(file);
+    start(Mode.SERVER, file);
+    long before = stateNumber(unlock(PASSWORD));
+    restart();
+    // Else a window that missed the restart would see the open book it knew.
+    assertTrue(stateNumber(get("/api/book/state")) > before);
+    assertTrue(stateNumber(unlock(PASSWORD)) > before);
+  }
+
   @Test
   void lockOfAPlainBookIs409BookNotEncrypted() throws Exception {
     start(Mode.SERVER, plainBook("lockplain.sqlite"));
@@ -925,7 +988,7 @@ class BookApiTest {
       char[] last = Arrays.copyOfRange(key, key.length - 4, key.length);
       assertThrows(IllegalStateException.class, () -> h.finishEncryptedSetup(last));
 
-      assertEquals(new BookStatus(BookState.LOCKED, true), h.status());
+      assertStatus(BookState.LOCKED, true, h.status());
       assertEquals(List.of("LOCKED"), heard, "every window is told to show the unlock screen");
       ApiException again =
           assertThrows(ApiException.class, () -> h.beginEncryptedSetup(PasswordKey.utf8Nfc("x")));
@@ -989,13 +1052,13 @@ class BookApiTest {
             null)) {
       assertThrows(IllegalStateException.class, h::setupPlain);
       assertTrue(Files.exists(file));
-      assertEquals(new BookStatus(BookState.NO_BOOK, false), h.status());
+      assertStatus(BookState.NO_BOOK, false, h.status());
       // An encrypted setup may not take its place now.
       ApiException refused =
           assertThrows(ApiException.class, () -> h.beginEncryptedSetup(new byte[] {1}));
       assertEquals(ErrorCode.BOOK_EXISTS, refused.code());
 
-      assertEquals(new BookStatus(BookState.UNLOCKED, false), h.setupPlain());
+      assertStatus(BookState.UNLOCKED, false, h.setupPlain());
     }
   }
 }

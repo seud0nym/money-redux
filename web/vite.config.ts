@@ -53,7 +53,10 @@ export default defineConfig(({ command }) => ({
   server: {
     fs: { allow: ['.', brand] },
     // The API is served by the app server; run it and point this at its port when using `npm run dev`.
-    proxy: { '/api': process.env.MONEYREDUX_DEV_API ?? 'http://127.0.0.1:8080' },
+    // The window's WebSocket goes there too: without it the app is hidden after a few seconds.
+    proxy: {
+      '/api': { target: process.env.MONEYREDUX_DEV_API ?? 'http://127.0.0.1:8080', ws: true },
+    },
   },
   test: {
     environment: 'jsdom',

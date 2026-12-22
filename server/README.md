@@ -101,6 +101,10 @@ does not come from the household network:
   addresses in `trusted-proxies`, never a range with clients in it: a client at a trusted address can claim any
   address. In a chain of proxies, list every one you control between the client and the app, each appending what it
   saw: an unlisted proxy inside an allowed network is taken for the client.
+- **WebSocket through a proxy.** The proxy must pass the upgrade of `/api/ws` on (nginx: `proxy_http_version 1.1;`,
+  `proxy_set_header Upgrade $http_upgrade;` and `proxy_set_header Connection "upgrade";` Caddy and Traefik do it by
+  default). A window without its WebSocket cannot learn that the book was locked, so after 10 seconds it stops
+  showing the book until it has one (D18.4).
 - **Host.** An IP literal, a single-label name, a name under `.local`, `.home.arpa` or `.internal`, or one of
   `allowed-hosts` (exact names, no port), else 403 `HOST_NOT_ALLOWED`. A reverse proxy that passes the browser's
   own name through needs that name listed. A proxy that replaces `Host` (nginx's default sends the upstream
