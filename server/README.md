@@ -353,6 +353,21 @@ HTTP by the integration tests (`TransactionsApiTest`).
   latest entered; standard, not void, no investment cash), or `{"transaction": null}`, for entry to copy its category
   and amount.
 
+### Editing and merging payees and categories
+
+`GET /api/payees/{uid}` and `GET /api/categories/{uid}` give a row with its `version`, which `PUT` and `POST
+.../merge` send back as `?version=` (a different one is `STALE`). Rules: `PayeeStore` and `CategoryStore`.
+
+- `PUT /api/payees/{uid}` replaces the name, hidden flag, default category, notes and aliases. An alias
+  (`matchType`, `pattern`) belongs to one payee (`CONFLICT`); a `regex` one must compile.
+- `PUT /api/categories/{uid}` renames, hides or unhides. It does not move a category to another parent.
+- `POST .../merge` with `{"intoUid": ...}` moves everything that names the row to the other and deletes it. A
+  merged payee's aliases go to the other, which keeps its own values and takes a default category or notes it lacks.
+  Categories must be of one kind (`MERGE_KIND_MISMATCH`); subcategories move too, and must still fit in three
+  levels (`MERGE_TOO_DEEP`) with names the other does not already use (`CONFLICT`).
+- A re-import of the Money file (schema design D15) still treats Money as the truth for imported rows: it brings
+  back a merged-away one with its transactions, undoes a rename, and drops an alias added to an imported payee.
+
 ## Schedules
 
 `POST /api/schedules` creates a scheduled bill, deposit or transfer; `GET`, `PUT` and `DELETE /api/schedules/{uid}`

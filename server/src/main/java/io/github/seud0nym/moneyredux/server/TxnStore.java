@@ -26,6 +26,8 @@ import java.util.stream.Stream;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
+import org.jooq.Record1;
+import org.jooq.Select;
 import org.jooq.UpdatableRecord;
 import org.jooq.impl.DSL;
 
@@ -729,6 +731,28 @@ final class TxnStore {
             .where(TXN_SPLIT.TXN_ID.eq(txnId))
             .fetch(other.TXN_ID));
     dsl.update(TXN).set(TXN.REVISION, TXN.REVISION.plus(1L)).where(TXN.ID.in(ids)).execute();
+  }
+
+  /**
+   * As {@link #touch}, for a change that reaches many transactions at once, such as a merge of
+   * payees or categories. Call it before the change, while {@code txnIds} still selects them.
+   */
+  static void touchAll(DSLContext dsl, Select<Record1<Long>> txnIds) {
+    TxnSplit mine = TXN_SPLIT.as("mine");
+    TxnSplit other = TXN_SPLIT.as("other");
+    dsl.update(TXN)
+        .set(TXN.REVISION, TXN.REVISION.plus(1L))
+        .where(
+            TXN.ID
+                .in(txnIds)
+                .or(
+                    TXN.ID.in(
+                        DSL.select(other.TXN_ID)
+                            .from(mine)
+                            .join(other)
+                            .on(other.ID.eq(mine.TRANSFER_SPLIT_ID))
+                            .where(mine.TXN_ID.in(txnIds)))))
+        .execute();
   }
 
   private static void refuseInvestment(TxnRecord t, List<TxnSplitRecord> lines) {

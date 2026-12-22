@@ -489,6 +489,13 @@ class AccountsWriteApiTest {
             })
         .get(5, TimeUnit.SECONDS)
         .request(1);
+    // The handshake can finish before the server has added the window. The book's state is what
+    // it sends once it has, so wait for that before changing anything.
+    long connected = System.currentTimeMillis() + 5_000;
+    while (seen.isEmpty() && System.currentTimeMillis() < connected) {
+      Thread.sleep(10);
+    }
+    assertFalse(seen.isEmpty());
     String a = created("CANARY_W", "bank", "");
     long v = send("GET", "/api/accounts/" + a, "").body().get("version").asLong();
     put(a, v, body("CANARY_W2", "bank", ""));

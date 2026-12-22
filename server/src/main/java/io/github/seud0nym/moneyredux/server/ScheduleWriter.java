@@ -56,7 +56,7 @@ import org.jooq.impl.DSL;
 final class ScheduleWriter {
 
   /** Versions fit in a JavaScript number, so a web client compares them exactly. */
-  private static final long VERSION_MASK = (1L << 53) - 1;
+  static final long VERSION_MASK = (1L << 53) - 1;
 
   private final DSLContext dsl;
 
@@ -306,7 +306,7 @@ final class ScheduleWriter {
   }
 
   /** Feeds one row to the digest, each value with its length, so no two rows read the same. */
-  private static void digest(MessageDigest md, char table, Record r) {
+  static void digest(MessageDigest md, char table, Record r) {
     StringBuilder b = new StringBuilder().append(table);
     for (Object v : r.intoArray()) {
       if (v == null) {
