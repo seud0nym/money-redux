@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -29,6 +30,10 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -1360,6 +1365,40 @@ class InvestmentsApiTest {
 
     assertEquals("SECURITY_CURRENCY_CHANGED", e.get("code").asText());
     assertEquals("currencyCode", e.get("params").get("field").asText());
+    assertEquals("USD", e.get("params").get("currency").asText());
+    assertEquals(0, count("select count(*) from security_price"));
+  }
+
+  @Test
+  void aPriceWaitsForACurrencyChangeInProgressAndIsThenRefused() throws Exception {
+    String s = security("CANARY_FUND");
+    currency("USD");
+    CompletableFuture<JsonNode> posted;
+
+    conn.setAutoCommit(false);
+    try {
+      // Another window's edit holds the write lock and has not committed yet.
+      exec("update security set currency_code = 'USD' where uid = ?", s);
+      posted =
+          CompletableFuture.supplyAsync(
+              () -> {
+                try {
+                  return post(
+                      prices(s),
+                      "{\"currencyCode\":\"AUD\",\"asOf\":\"2024-02-29\",\"priceE10\":1}",
+                      409);
+                } catch (Exception ex) {
+                  throw new CompletionException(ex);
+                }
+              });
+      assertThrows(TimeoutException.class, () -> posted.get(500, TimeUnit.MILLISECONDS));
+      conn.commit();
+    } finally {
+      conn.setAutoCommit(true);
+    }
+
+    JsonNode e = posted.get(30, TimeUnit.SECONDS);
+    assertEquals("SECURITY_CURRENCY_CHANGED", e.get("code").asText());
     assertEquals("USD", e.get("params").get("currency").asText());
     assertEquals(0, count("select count(*) from security_price"));
   }
