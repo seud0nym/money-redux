@@ -31,6 +31,11 @@
       "more": "See more",
       "noPayee": "No payee"
     },
+    "forecast": {
+      "title": "Cash flow forecast",
+      "period": "{{from}} to {{to}}",
+      "full": "Full forecast"
+    },
     "spending": {
       "title": "Spending by category",
       "loading": "Loading spending",

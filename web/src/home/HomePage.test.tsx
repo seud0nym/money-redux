@@ -17,6 +17,7 @@ const KEY = 'money-redux.home.panels'
 const FAV = 'Favourite accounts'
 const BILLS = 'Bills and deposits'
 const SPEND = 'Spending by category'
+const FORECAST = 'Cash flow forecast'
 const NOT_KEPT =
   'This browser would not keep or return your panel choices, so they apply to this visit only or not at all.'
 
@@ -83,8 +84,23 @@ const spending = {
   omittedAccounts: 0,
 }
 
+const forecast = {
+  currency: 'USD',
+  fromOn: '2030-12-31',
+  untilOn: '2031-03-31',
+  startBalanceCents: 123456,
+  endBalanceCents: 777777,
+  omittedTransfers: 0,
+  omittedAccounts: 0,
+  days: [],
+  lowPoints: [],
+  accounts: [],
+}
+
 const get = vi.fn()
 vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...args) } }))
+// jsdom has no layout: the chart has its own tests.
+vi.mock('../bills/ForecastChart', () => ({ ForecastChart: () => <div data-testid="chart" /> }))
 
 function serve({
   accountList = accounts as unknown,
@@ -96,6 +112,7 @@ function serve({
     if (path === '/api/accounts') return { data: accountList, error: undefined }
     if (path === '/api/bills') return { data: { bills: billList }, error: undefined }
     if (path === '/api/spending') return { data: spending, error: undefined }
+    if (path === '/api/forecast') return { data: forecast, error: undefined }
     return { data: undefined, error: {} }
   })
 }
@@ -137,7 +154,7 @@ describe('home page', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
     await favLoaded()
     const names = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))
-    expect(names).toEqual([FAV, BILLS, SPEND])
+    expect(names).toEqual([FAV, BILLS, FORECAST, SPEND])
     expect(screen.queryByText(NOT_KEPT)).not.toBeInTheDocument()
   })
 
@@ -145,7 +162,7 @@ describe('home page', () => {
     renderPage('pseudo')
     expect(screen.getByRole('heading', { level: 1, name: pseudo('Home') })).toBeInTheDocument()
     await favLoaded()
-    for (const text of [FAV, BILLS, SPEND]) {
+    for (const text of [FAV, BILLS, FORECAST, SPEND]) {
       expect(screen.getByRole('region', { name: pseudo(text) })).toBeInTheDocument()
       expect(screen.queryByRole('region', { name: text })).not.toBeInTheDocument()
     }
@@ -320,7 +337,8 @@ describe('collapsing and hiding panels', () => {
   })
 
   it('does not request a collapsed panel until it is expanded', async () => {
-    localStorage.setItem(KEY, JSON.stringify({ collapsed: ['favourites'], hidden: [] }))
+    // The forecast panel reads the accounts too, so it is collapsed as well.
+    localStorage.setItem(KEY, JSON.stringify({ collapsed: ['favourites', 'forecast'], hidden: [] }))
     renderPage()
     await billsLoaded()
     expect(panel(FAV)).toBeInTheDocument()
@@ -338,9 +356,18 @@ describe('collapsing and hiding panels', () => {
     expect(asked('/api/bills')).toHaveLength(0)
   })
 
+  it.each(['collapsed', 'hidden'])('requests no forecast for a %s forecast panel', async (how) => {
+    localStorage.setItem(KEY, JSON.stringify({ collapsed: [], hidden: [], [how]: ['forecast'] }))
+    renderPage()
+    await favLoaded()
+    await billsLoaded()
+    expect(asked('/api/forecast')).toHaveLength(0)
+  })
+
   it.each([
     [FAV, 'favourites'],
     [BILLS, 'bills'],
+    [FORECAST, 'forecast'],
     [SPEND, 'spending'],
   ])('hides %s from its menu, and Customise brings it back', async (title, id) => {
     renderPage()
@@ -363,6 +390,7 @@ describe('collapsing and hiding panels', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Customise' }))
     expect(await screen.findByRole('switch', { name: FAV })).toBeChecked()
     expect(screen.getByRole('switch', { name: BILLS })).toBeChecked()
+    expect(screen.getByRole('switch', { name: FORECAST })).toBeChecked()
     expect(screen.getByRole('switch', { name: SPEND })).toBeChecked()
     await userEvent.click(screen.getByRole('switch', { name: BILLS }))
     expect(screen.queryByRole('region', { name: BILLS })).not.toBeInTheDocument()
