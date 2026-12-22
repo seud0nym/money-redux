@@ -31,6 +31,7 @@ import org.junit.jupiter.api.io.TempDir;
 class BookLockTest {
 
   private static final String CANARY_BOOK_DIR = "CANARY_LOCK_BOOK_DIR_3b9a";
+  private static final String CANARY_BOOK_NAME = "CANARY_LOCK_BOOK_NAME_5f02.sqlite";
   private static final PasswordKey.Params CHEAP = new PasswordKey.Params(64, 1, 1);
   private static final long WAIT_SECONDS = 90;
 
@@ -40,7 +41,7 @@ class BookLockTest {
   private final Log log = Log.consoleOnly(new PrintStream(logBuffer, true, StandardCharsets.UTF_8));
 
   private Path plainBook() throws IOException {
-    Path file = Files.createDirectories(tmp.resolve(CANARY_BOOK_DIR)).resolve("book.sqlite");
+    Path file = Files.createDirectories(tmp.resolve(CANARY_BOOK_DIR)).resolve(CANARY_BOOK_NAME);
     Book.create(file, log).close();
     return file;
   }
@@ -78,6 +79,7 @@ class BookLockTest {
             assertTrue(second.contains("event=book.failed"), second);
             assertTrue(second.contains("IN_USE"), second);
             assertFalse(second.contains(CANARY_BOOK_DIR), "no path in the output");
+            assertFalse(second.contains(CANARY_BOOK_NAME), "no file name in the output");
             assertTrue(Files.exists(KeyFile.tempPathFor(book)), "the temporary file is kept");
           });
 
@@ -85,6 +87,7 @@ class BookLockTest {
       assertArrayEquals(keys.fileKeyId(), KeyFile.read(book, log).fileKeyId());
     }
     assertFalse(logged().contains(CANARY_BOOK_DIR), "no path in the log");
+    assertFalse(logged().contains(CANARY_BOOK_NAME), "no file name in the log");
   }
 
   @Test
@@ -122,11 +125,12 @@ class BookLockTest {
 
     assertEquals(BookException.Reason.LOCK_FAILED, e.reason());
     assertFalse(logged().contains(CANARY_BOOK_DIR), "no path in the log");
+    assertFalse(logged().contains(CANARY_BOOK_NAME), "no file name in the log");
   }
 
   @Test
   void aStartWithNoFolderMakesNoneAndTakesNoLock() {
-    Path book = tmp.resolve(CANARY_BOOK_DIR).resolve("book.sqlite");
+    Path book = tmp.resolve(CANARY_BOOK_DIR).resolve(CANARY_BOOK_NAME);
     try (BookHolder first = BookStarter.start(config(book), log);
         BookHolder second = BookStarter.start(config(book), log)) {
       assertFalse(Files.exists(book.getParent()));

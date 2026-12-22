@@ -102,7 +102,7 @@ class BookStarterTest {
   /** Issue #288: with no folder at start, the lock is taken when setup makes it. */
   @Test
   void setupTakesTheLockAndIsRefusedWhileAnotherAppHoldsIt() throws Exception {
-    Path file = tmp.resolve(CANARY_BOOK_DIR).resolve("books.sqlite");
+    Path file = tmp.resolve(CANARY_BOOK_DIR).resolve("CANARY_BOOK_NAME_9d4b.sqlite");
     try (BookHolder holder = BookStarter.start(config(file), log)) {
       Files.createDirectories(file.getParent());
       try (BookLock other = BookLock.acquire(file)) {
@@ -116,6 +116,7 @@ class BookStarterTest {
     }
     BookLock.acquire(file).close();
     assertFalse(logged().contains(CANARY_BOOK_DIR));
+    assertFalse(logged().contains("CANARY_BOOK_NAME_9d4b"));
   }
 
   @Test
