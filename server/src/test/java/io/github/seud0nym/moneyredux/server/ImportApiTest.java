@@ -71,6 +71,7 @@ class ImportApiTest {
     UPLOAD_CONTENT,
     "CANARY_ACCT_ONE",
     "CANARY_ACCT_TWO",
+    "CANARY_ACCT_IN_APP",
     "CANARY_PAYEE_ONE",
     "CANARY_MEMO_ONE",
     "CANARY_INSTITUTION_ONE"
@@ -558,6 +559,16 @@ class ImportApiTest {
             .put("currencyCode", "AUD");
     entry.putArray("splits").addObject().put("amountCents", -100);
     json("POST", "/api/accounts/" + uid + "/transactions", entry, 201);
+    // Left alone, and named to the user: it may be one Money has under another name.
+    book.dsl()
+        .insertInto(ACCOUNT)
+        .set(ACCOUNT.UID, Uid.next())
+        .set(ACCOUNT.NAME, "CANARY_ACCT_IN_APP")
+        .set(ACCOUNT.KIND, "cash")
+        .set(ACCOUNT.CURRENCY_CODE, "AUD")
+        .set(ACCOUNT.OPENED_ON, "2024-01-01")
+        .set(ACCOUNT.INCLUDE_IN_FORECAST, 1L)
+        .execute();
 
     assertEquals(202, postUpload().statusCode());
     await("a refused run", () -> stateIs("FAILED"));
@@ -565,7 +576,7 @@ class ImportApiTest {
     assertEquals("APP_ENTRIES_NOT_CONFIRMED", failed.get("reason").asText());
     assertEquals(1, failed.get("removal").get("total").asLong());
     assertEquals(1, failed.get("removal").get("rows").get("txn").asLong());
-    assertEquals(0, failed.get("removal").get("appAccounts").size());
+    assertEquals("CANARY_ACCT_IN_APP", failed.get("removal").get("appAccounts").get(0).asText());
     assertEquals(-100, json("GET", "/api/accounts/" + uid, null, 200).get("balanceCents").asLong());
 
     String saved = String.valueOf(LAST_MODIFIED);
@@ -586,7 +597,9 @@ class ImportApiTest {
     JsonNode after = json("GET", "/api/accounts/" + uid, null, 200);
     assertEquals("AUD", after.get("currency").asText());
     assertEquals(0, after.get("balanceCents").asLong());
-    assertEquals(1, status().get("result").get("synced").get("txn").get("APP_REMOVED").asLong());
+    JsonNode result = status().get("result");
+    assertEquals(1, result.get("synced").get("txn").get("APP_REMOVED").asLong());
+    assertEquals("CANARY_ACCT_IN_APP", result.get("appAccounts").get(0).asText());
     assertNoCanaryInLog();
   }
 
