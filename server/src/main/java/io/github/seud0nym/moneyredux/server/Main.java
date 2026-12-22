@@ -78,7 +78,7 @@ public final class Main {
     if (config.mode() == Mode.SERVER) {
       runServer(config, log);
     } else {
-      runStandalone(config, log);
+      runStandalone(config, log, new AppWindow(config.dataDir().resolve("browser")));
     }
   }
 
@@ -209,10 +209,11 @@ public final class Main {
   }
 
   /** Standalone: start the server and open a window, or open a window on the running one. */
-  private static void runStandalone(Config config, Log log) {
-    // Before the launch, which logs server.started. Until it returns there is no running server to
-    // shut down, and the launch can take a while (a migration, or waiting for another instance), so
-    // a stop in that time ends the start at once, as the JVM would, rather than waiting for it.
+  static void runStandalone(Config config, Log log, Standalone.WindowOpener opener) {
+    // Until the launch has the book open there is nothing to shut down, and getting there can be
+    // slow (a migration, or waiting for another instance), so a stop in that time ends the start at
+    // once, as the JVM would. From then on, which is before server.started is logged, a stop runs
+    // the shutdown once the launch has returned (issue #242).
     AtomicReference<Standalone.Started> running = new AtomicReference<>();
     IntSupplier shutdown =
         () -> {
@@ -228,19 +229,19 @@ public final class Main {
           Standalone.launch(
               config,
               log,
-              new AppWindow(config.dataDir().resolve("browser")),
+              opener,
               Standalone.Timing.of(config.shutdownGrace()),
               code -> System.exit(code), // lint-allow-console
-              null);
+              null,
+              running::set);
     } catch (StandaloneException e) {
       // Already logged with its reason.
       System.exit(e.reason().exitCode()); // lint-allow-console
       return;
     }
-    if (launch instanceof Standalone.Started started) {
+    if (launch instanceof Standalone.Started) {
       // Ctrl+C or logout: the same shutdown as an idle one (it runs once), with the same exit
       // status. The idle shutdown exits from its own thread, whatever this one is waiting for.
-      running.set(started);
       awaitStopThenExit(stop, shutdown);
     } else {
       System.exit(0); // lint-allow-console
