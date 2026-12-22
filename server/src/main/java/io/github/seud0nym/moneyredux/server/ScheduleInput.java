@@ -9,6 +9,9 @@ import java.util.List;
  * replaces every field listed here; the uid, the occurrences done, whether it is active and its
  * Money id are kept. Rules: docs/schema-design.md, section 3.6 and D6.
  *
+ * @param uid on {@code POST} only: the new schedule's uid, made by the client (a lowercase UUIDv7),
+ *     so that a retry is safe. A retry that would write the same schedule returns it; any other use
+ *     of a uid already used, or used by a schedule since deleted, is refused ({@code UID_IN_USE})
  * @param accountUid the pay-from account; null for a reminder with no account
  * @param amountCents the next payment, minor units of the account's currency, signed from the
  *     account's point of view; the lines must sum to it
@@ -34,6 +37,7 @@ import java.util.List;
  * @param lines one or more lines, in display order
  */
 public record ScheduleInput(
+    @OpenApiNullable String uid,
     @OpenApiNullable String accountUid,
     @OpenApiNullable String payeeUid,
     @OpenApiNullable String memo,

@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.schedule.Frequency;
 import io.github.seud0nym.moneyredux.server.schedule.Recurrence;
 import io.javalin.http.Context;
@@ -29,6 +30,7 @@ final class ScheduleInputParser {
 
   private static final Set<String> SCHEDULE_FIELDS =
       Set.of(
+          "uid",
           "accountUid",
           "payeeUid",
           "memo",
@@ -58,6 +60,10 @@ final class ScheduleInputParser {
    */
   static ScheduleInput parse(Context ctx, boolean create) {
     RequestBody body = RequestBody.read(ctx, SCHEDULE_FIELDS);
+    String ownUid = body.optionalString("uid");
+    if (ownUid != null && (!create || !Uid.isValid(ownUid))) {
+      throw badRequest("uid");
+    }
     String accountUid = body.optionalString("accountUid");
     String payeeUid = body.optionalString("payeeUid");
     String memo = body.optionalString("memo");
@@ -133,6 +139,7 @@ final class ScheduleInputParser {
       lines.add(line);
     }
     return new ScheduleInput(
+        ownUid,
         accountUid,
         payeeUid,
         memo,

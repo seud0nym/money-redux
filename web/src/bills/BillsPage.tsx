@@ -1,11 +1,14 @@
 import { Alert, Badge, Button, Group, Loader, Stack, Table, Text, Title } from '@mantine/core'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import { errorText } from '../api/errors'
 import { dateFormatter } from '../lib/date'
 import { useMinorUnits } from '../api/useCurrencies'
 import type { MinorUnits } from '../lib/currency'
 import { formatMoney } from '../lib/money'
 import { useFormatLocale } from '../settings/FormatSettings'
+import { OccurrenceModal } from './OccurrenceModal'
 import { AccountsForecast } from './AccountsForecast'
 import { useAdvanceBill, useBills, type Bill } from './useBills'
 
@@ -15,6 +18,7 @@ function BillRow({
   locale,
   onEnter,
   onSkip,
+  onChange,
   busy,
 }: {
   bill: Bill
@@ -22,6 +26,7 @@ function BillRow({
   locale?: string
   onEnter: (b: Bill) => void
   onSkip: (b: Bill) => void
+  onChange: (b: Bill) => void
   busy: boolean
 }) {
   const { t } = useTranslation()
@@ -70,6 +75,27 @@ function BillRow({
           >
             {t('bills.skip')}
           </Button>
+          <Button
+            size="xs"
+            variant="default"
+            disabled={busy}
+            aria-label={t('bills.changeFor', {
+              payee: bill.payeeName ?? '',
+              date: date(bill.dueOn),
+            })}
+            onClick={() => onChange(bill)}
+          >
+            {t('bills.change')}
+          </Button>
+          <Button
+            size="xs"
+            variant="subtle"
+            component={Link}
+            to={`/bills/${encodeURIComponent(bill.scheduleUid ?? '')}/edit`}
+            aria-label={t('bills.editFor', { payee: bill.payeeName ?? '' })}
+          >
+            {t('bills.edit')}
+          </Button>
         </Group>
       </Table.Td>
     </Table.Tr>
@@ -81,6 +107,7 @@ function BillsSection({ units, locale }: { units: MinorUnits; locale?: string })
   const bills = useBills()
   const enter = useAdvanceBill('enter')
   const skip = useAdvanceBill('skip')
+  const [changing, setChanging] = useState<Bill>()
   const failure = enter.error ?? skip.error
   const busy = enter.isPending || skip.isPending
   const run = (m: typeof enter) => (b: Bill) => {
@@ -91,9 +118,14 @@ function BillsSection({ units, locale }: { units: MinorUnits; locale?: string })
 
   return (
     <Stack gap="xs" component="section" aria-label={t('bills.upcoming')}>
-      <Title order={2} size="h4">
-        {t('bills.upcoming')}
-      </Title>
+      <Group justify="space-between">
+        <Title order={2} size="h4">
+          {t('bills.upcoming')}
+        </Title>
+        <Button component={Link} to="/bills/new" size="xs">
+          {t('bills.new')}
+        </Button>
+      </Group>
       {failure && (
         <Alert color="red" role="alert">
           {errorText(t, failure)}
@@ -123,11 +155,26 @@ function BillsSection({ units, locale }: { units: MinorUnits; locale?: string })
                 busy={busy}
                 onEnter={run(enter)}
                 onSkip={run(skip)}
+                onChange={setChanging}
               />
             ))}
           </Table.Tbody>
         </Table>
       )}
+      <OccurrenceModal
+        // The row as last read, so a reload after a stale save shows where the occurrence is now.
+        bill={
+          changing &&
+          (bills.data?.find(
+            (b) =>
+              b.scheduleUid === changing.scheduleUid && b.occurrenceOn === changing.occurrenceOn,
+          ) ??
+            changing)
+        }
+        units={units}
+        locale={locale}
+        onClose={() => setChanging(undefined)}
+      />
     </Stack>
   )
 }
