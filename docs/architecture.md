@@ -170,7 +170,9 @@ Decided in issue #77; the standalone rule is from issue #64.
 - **The default folder's name** (issue #269) follows each platform's convention: `MoneyRedux` on Windows and macOS,
   lowercase `money-redux` on Linux. Early builds used `money-redux` on Windows and macOS too. That folder is not
   read, migrated or deleted: the app starts with a new, empty data folder, and whatever the old one holds stays there
-  until its owner moves or deletes it.
+  until its owner moves or deletes it. That includes the working files of an interrupted import, which only a start
+  with `--data-dir` pointing at the old folder clears, and an early build still running there, which a new launch does
+  not find. `server/README.md` (Data folder) gives the steps.
 - **Both modes refuse a data folder that group or others can write to.** Whoever can write to it can replace the
   book, its WAL or the lock file, and the app trusts what it opens. In server mode the folder holds the whole
   household's books and the app has no login yet, so the folder's permissions are their only local protection: the

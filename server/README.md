@@ -52,8 +52,13 @@ A bad setting stops the server with a reason code and the setting's name, never 
 | Container | `/data` |
 
 Early builds used a folder named `money-redux` on Windows and macOS. It is no longer read, and nothing in it is
-migrated or deleted: to keep using its contents, close the app and point `--data-dir` at it, or delete it once it is
-not needed.
+migrated or deleted. When moving from an early build:
+
+- Close the early build's windows, and wait for it to stop, before starting the new one. The two use different lock
+  files, so the new one does not find the early build still running and starts a second server.
+- To keep using the old folder, point `--data-dir` at it.
+- Otherwise delete it once nothing in it is needed. If an import was interrupted it can still hold a working copy of
+  the Money file, and the app no longer clears that away: only a start with `--data-dir` pointing at the folder does.
 
 In both modes, before anything else is written (decision: `docs/architecture.md`, Data folder), the default per-user
 data folder is created owner-only (`rwx------`, or an owner-only ACL on Windows), and an existing one is restricted
@@ -293,7 +298,9 @@ CI cannot start a real browser. Before a release, with the runnable jar (`java -
 
 5. On Windows, with a Microsoft account signed in to Windows and extensions installed in Edge (issue #245): the app
    window opens alone, no extension welcome pages appear, and `edge://extensions` in the app window's profile lists
-   none. Also check on a machine that ran an earlier build: the old profile is replaced on the first launch.
+   none. Also check on a machine that ran an earlier build: the old profile is replaced on the first launch. If that
+   build used the old `money-redux` folder, run this check with `--data-dir` pointing at it: a default launch does not
+   use the profile there.
 
 6. On Windows (issue #250), in the app window, import a password-protected Money file with its password typed in the
    import page. Record two results separately: no save-password prompt appears (this decides the check), and
