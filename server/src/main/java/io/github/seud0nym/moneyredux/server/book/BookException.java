@@ -39,7 +39,11 @@ public final class BookException extends RuntimeException implements FailureWrap
     /** A database error while filling a new book; nothing was kept. */
     SETUP_FAILED,
     /** A database error while making a user or its settings; nothing was kept. */
-    USER_SETUP_FAILED
+    USER_SETUP_FAILED,
+    /** Another running app holds the book ({@link BookLock}). */
+    IN_USE,
+    /** The book's lock file could not be opened or locked ({@link BookLock}). */
+    LOCK_FAILED
   }
 
   private final Reason reason;

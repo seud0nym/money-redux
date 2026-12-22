@@ -5,6 +5,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.BookKeyException;
+import io.github.seud0nym.moneyredux.server.book.BookLock;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.MachineKey;
 import io.github.seud0nym.moneyredux.server.book.Rekey;
@@ -47,8 +48,10 @@ public final class BookStarter {
    *
    * @param locale the defaults for the user's settings when they are made (now, or at unlock or
    *     setup); an existing user's settings are left as they are
-   * @throws BookException the reason a plain book could not be opened or given its user, or the
-   *     file could not be read
+   *     <p>The holder keeps the book's {@link BookLock} until it is closed.
+   * @throws BookException {@code IN_USE} if another app is running on the book, {@code LOCK_FAILED}
+   *     if it cannot be locked, the reason a plain book could not be opened or given its user, or
+   *     the file could not be read
    * @throws IllegalStateException if the book file would be inside the import temp folder
    */
   public static BookHolder start(Config config, Log log, Locale locale) {
@@ -58,17 +61,53 @@ public final class BookStarter {
   /** {@link #start(Config, Log, Locale)} with the given unlock throttle: for tests with a clock. */
   static BookHolder start(Config config, Log log, Locale locale, UnlockThrottle throttle) {
     Path file = config.bookFile();
-    // What a re-key interrupted by a crash left: removed, or finished, so the book opens (D18.6).
-    Rekey.recover(file, log);
-    // A key file's temporary copy, left by a write that did not finish (D18.2).
-    KeyFile.deleteLeftover(file, log);
-    // Before anything is opened or made: the import service empties that folder.
+    // Refused before anything is written beside the book.
     ImportStarter.check(config);
+    // Before any cleanup: what it would remove may be a running app's write in progress. With no
+    // folder there is no book, and none is made: nothing beside it is touched, even if another app
+    // makes it meanwhile, and the holder locks when it makes the folder.
+    Path parent = file.toAbsolutePath().getParent();
+    BookLock lock = parent != null && Files.isDirectory(parent) ? lock(file, log) : null;
+    try {
+      BookHolder holder = start(config, log, locale, throttle, file, lock != null);
+      if (lock != null) {
+        holder.holdUntilClosed(lock);
+      }
+      return holder;
+    } catch (Throwable e) {
+      if (lock != null) {
+        lock.close();
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * Takes the book's lock, in a folder that exists.
+   *
+   * @throws BookException {@code IN_USE} or {@code LOCK_FAILED}, already logged
+   */
+  static BookLock lock(Path file, Log log) {
+    try {
+      return BookLock.acquire(file, log);
+    } catch (BookException e) {
+      throw failed(log, e);
+    }
+  }
+
+  private static BookHolder start(
+      Config config, Log log, Locale locale, UnlockThrottle throttle, Path file, boolean haveLock) {
+    if (haveLock) {
+      // What a re-key interrupted by a crash left: removed, or finished, so the book opens (D18.6).
+      Rekey.recover(file, log);
+      // A key file's temporary copy, left by a write that did not finish (D18.2).
+      KeyFile.deleteLeftover(file, log);
+    }
     Path spool = ImportStarter.spoolDir(config, log);
     Function<Book, ImportService> imports = b -> ImportStarter.open(config, b, log);
     // Not following a link: a link whose target is missing is not a vacant path, and setup could
     // not make the book there. Reading it below reports it.
-    if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+    if (!haveLock || !Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
       warnIfShared(file, log);
       return new BookHolder(
           file, log, locale, imports, spool, throttle, BookState.NO_BOOK, false, null);
