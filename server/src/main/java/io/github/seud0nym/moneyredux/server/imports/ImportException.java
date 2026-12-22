@@ -49,6 +49,11 @@ public final class ImportException extends RuntimeException implements FailureWr
      */
     SOURCE_OLDER,
     /**
+     * A re-import would remove entries made in the app, and the user has not confirmed that many
+     * (design D15). {@link ImportException#removal()} says what.
+     */
+    APP_ENTRIES_NOT_CONFIRMED,
+    /**
      * A re-import would delete a row gone from Money that rows made in the app still use, and the
      * row cannot be hidden instead (only payees, categories, securities and classification values
      * can).
@@ -61,8 +66,7 @@ public final class ImportException extends RuntimeException implements FailureWr
     HIDDEN_NAME_TAKEN,
     /**
      * A change Money made to an imported row would change a row made in the app: a category whose
-     * kind changes over a subcategory made in the app, or an imported line the app made a transfer
-     * from a transaction of more than one line.
+     * kind changes over a subcategory made in the app.
      */
     APP_ROW_CONFLICT,
     /** After a re-import, the book's imported rows differ from what Money holds. */
@@ -153,6 +157,7 @@ public final class ImportException extends RuntimeException implements FailureWr
   private final Reason reason;
   private final transient Throwable original;
   private final Long mnyId;
+  private final transient AppRemoval removal;
 
   ImportException(Reason reason) {
     this(reason, null, null);
@@ -166,10 +171,20 @@ public final class ImportException extends RuntimeException implements FailureWr
    * @param mnyId the Money id of the staged row that stopped the import, or null
    */
   ImportException(Reason reason, Throwable original, Long mnyId) {
+    this(reason, original, mnyId, null);
+  }
+
+  /** {@link Reason#APP_ENTRIES_NOT_CONFIRMED}, with what is to be confirmed. */
+  ImportException(AppRemoval removal) {
+    this(Reason.APP_ENTRIES_NOT_CONFIRMED, null, null, removal);
+  }
+
+  private ImportException(Reason reason, Throwable original, Long mnyId, AppRemoval removal) {
     super(null, null, false, false);
     this.reason = reason;
     this.original = original;
     this.mnyId = mnyId;
+    this.removal = removal;
   }
 
   public Reason reason() {
@@ -179,6 +194,11 @@ public final class ImportException extends RuntimeException implements FailureWr
   /** The Money id of the staged row that stopped the import, or null. */
   public Long mnyId() {
     return mnyId;
+  }
+
+  /** What the user is to confirm, for {@link Reason#APP_ENTRIES_NOT_CONFIRMED}; else null. */
+  public AppRemoval removal() {
+    return removal;
   }
 
   @Override

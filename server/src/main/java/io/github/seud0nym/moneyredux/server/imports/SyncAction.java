@@ -16,6 +16,11 @@ public enum SyncAction {
   /** Gone from Money but still used by rows made in the app: hidden instead of deleted. */
   HIDDEN,
   /**
+   * Made in the app and not in Money: removed. Every entry in an account from Money, with the other
+   * side of its transfers, and the app's payees and categories that nothing uses any more.
+   */
+  APP_REMOVED,
+  /**
    * Of the rows updated or deleted, those edited in the app since the previous import: the app's
    * edit was replaced by Money's values.
    */

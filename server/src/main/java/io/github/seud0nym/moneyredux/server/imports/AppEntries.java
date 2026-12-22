@@ -1,0 +1,230 @@
+package io.github.seud0nym.moneyredux.server.imports;
+
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.IMPORT_RUN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE_ALIAS;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.Record;
+import org.jooq.Table;
+import org.jooq.TableField;
+import org.jooq.impl.DSL;
+
+/**
+ * What a re-import removes of what was made in the app (docs/schema-design.md, D15): re-importing
+ * the Money file puts the accounts that come from it back to what it says, so an entry made in the
+ * app in one of them goes. Kept, it would leave the account at another balance than Money's, and
+ * the same entry made in both would be there twice.
+ *
+ * <p>Each row removed is counted by table, for the user to confirm and for the re-import's counts.
+ */
+final class AppEntries {
+
+  /** Well under SQLite's limit on bound values. */
+  private static final int BATCH = 500;
+
+  private final DSLContext db;
+  private final Map<Table<?>, Long> removed = new LinkedHashMap<>();
+
+  AppEntries(DSLContext db) {
+    this.db = db;
+  }
+
+  /** How many rows were removed, by table. */
+  Map<Table<?>, Long> removed() {
+    return removed;
+  }
+
+  AppRemoval removal(List<String> appAccounts) {
+    Map<String, Long> rows = new LinkedHashMap<>();
+    long total = 0;
+    for (Map.Entry<Table<?>, Long> e : removed.entrySet()) {
+      if (e.getValue() > 0) {
+        rows.put(e.getKey().getName(), e.getValue());
+        total += e.getValue();
+      }
+    }
+    return new AppRemoval(total, rows, appAccounts);
+  }
+
+  private void count(Table<?> t, long n) {
+    removed.merge(t, n, Long::sum);
+  }
+
+  /**
+   * Removes the transactions, valuations and schedules made in the app in an account from Money,
+   * whatever its currency. A transfer goes with both its sides: one between such an account and one
+   * made in the app takes its line out of the transaction in the other account too, and so does one
+   * the app made from an imported line, which Money's own line then replaces.
+   */
+  void removeFromMoneysAccounts() {
+    Set<Long> doomed =
+        new LinkedHashSet<>(db.select(TXN.ID).from(TXN).where(inMoney()).fetchSet(TXN.ID));
+    removeOtherSides(doomed);
+    deleteTxns(doomed);
+
+    // A schedule is in every account it names (as for an account's currency, D21).
+    Condition fromMoney =
+        SCHEDULE
+            .ACCOUNT_ID
+            .in(moneysAccounts())
+            .or(
+                SCHEDULE.ID.in(
+                    DSL.select(SCHEDULE_SPLIT.SCHEDULE_ID)
+                        .from(SCHEDULE_SPLIT)
+                        .where(SCHEDULE_SPLIT.TRANSFER_ACCOUNT_ID.in(moneysAccounts()))));
+    count(
+        SCHEDULE, db.deleteFrom(SCHEDULE).where(SCHEDULE.MNY_ID.isNull().and(fromMoney)).execute());
+  }
+
+  private static org.jooq.Select<org.jooq.Record1<Long>> moneysAccounts() {
+    return DSL.select(ACCOUNT.ID).from(ACCOUNT).where(ACCOUNT.MNY_ID.isNotNull());
+  }
+
+  /** Made in the app, in an account from Money. */
+  private static Condition inMoney() {
+    return madeInApp().and(TXN.ACCOUNT_ID.in(moneysAccounts()));
+  }
+
+  /** No Money id, and not an opening balance a Money import wrote (which has none either: D8). */
+  private static Condition madeInApp() {
+    return TXN.MNY_ID
+        .isNull()
+        .and(
+            DSL.not(
+                TXN.KIND
+                    .eq("opening")
+                    .and(TXN.IMPORT_RUN_ID.isNotNull())
+                    .and(
+                        TXN.IMPORT_RUN_ID.in(
+                            DSL.select(IMPORT_RUN.ID)
+                                .from(IMPORT_RUN)
+                                .where(IMPORT_RUN.SOURCE.eq("mny"))))));
+  }
+
+  /**
+   * The app's lines in accounts made in the app whose other side is going or is an imported line. A
+   * transaction left with no line goes too; one with other lines keeps them, for their total.
+   */
+  private void removeOtherSides(Set<Long> doomed) {
+    var line = TXN_SPLIT.as("line");
+    var other = TXN_SPLIT.as("other");
+    var otherTxn = TXN.as("other_txn");
+    List<Long> lines = new ArrayList<>();
+    Map<Long, Long> takenFrom = new LinkedHashMap<>();
+    Map<Long, Long> linesOf = new LinkedHashMap<>();
+    for (Record r :
+        db.select(line.ID, line.TXN_ID, line.AMOUNT_CENTS, other.TXN_ID, otherTxn.MNY_ID)
+            .from(line)
+            .join(TXN)
+            .on(TXN.ID.eq(line.TXN_ID))
+            .join(other)
+            .on(other.ID.eq(line.TRANSFER_SPLIT_ID))
+            .join(otherTxn)
+            .on(otherTxn.ID.eq(other.TXN_ID))
+            .where(madeInApp())
+            .fetch()) {
+      long txn = r.get(line.TXN_ID);
+      if (!doomed.contains(txn)
+          && (r.get(otherTxn.MNY_ID) != null || doomed.contains(r.get(other.TXN_ID)))) {
+        lines.add(r.get(line.ID));
+        takenFrom.merge(txn, r.get(line.AMOUNT_CENTS), Math::addExact);
+        linesOf.merge(txn, 1L, Long::sum);
+      }
+    }
+    // Imported lines the app made transfers of: the link goes, the rest is put right as an edit.
+    // That can leave the line as Money has it, so nothing later sees a change: the revision an
+    // editor holds is moved here.
+    var app = TXN_SPLIT.as("app");
+    Condition linkedToApp =
+        TXN_SPLIT
+            .TXN_ID
+            .in(DSL.select(TXN.ID).from(TXN).where(TXN.MNY_ID.isNotNull()))
+            .and(
+                TXN_SPLIT.TRANSFER_SPLIT_ID.in(
+                    DSL.select(app.ID)
+                        .from(app)
+                        .join(TXN)
+                        .on(TXN.ID.eq(app.TXN_ID))
+                        .where(madeInApp())));
+    db.update(TXN)
+        .set(TXN.REVISION, TXN.REVISION.plus(1L))
+        .where(TXN.ID.in(DSL.select(TXN_SPLIT.TXN_ID).from(TXN_SPLIT).where(linkedToApp)))
+        .execute();
+    db.update(TXN_SPLIT).setNull(TXN_SPLIT.TRANSFER_SPLIT_ID).where(linkedToApp).execute();
+    for (int i = 0; i < lines.size(); i += BATCH) {
+      db.deleteFrom(TXN_SPLIT)
+          .where(TXN_SPLIT.ID.in(lines.subList(i, Math.min(lines.size(), i + BATCH))))
+          .execute();
+    }
+    for (Map.Entry<Long, Long> e : takenFrom.entrySet()) {
+      long txn = e.getKey();
+      if (!db.fetchExists(TXN_SPLIT, TXN_SPLIT.TXN_ID.eq(txn))) {
+        doomed.add(txn);
+        continue;
+      }
+      long amount =
+          db.select(TXN.AMOUNT_CENTS).from(TXN).where(TXN.ID.eq(txn)).fetchSingle(TXN.AMOUNT_CENTS);
+      // Setting the amount, even to its own value, moves the revision an editor holds.
+      db.update(TXN)
+          .set(TXN.AMOUNT_CENTS, Math.subtractExact(amount, e.getValue()))
+          .where(TXN.ID.eq(txn))
+          .execute();
+      count(TXN_SPLIT, linesOf.get(txn));
+    }
+  }
+
+  private void deleteTxns(Set<Long> doomed) {
+    List<Long> ids = List.copyOf(doomed);
+    for (int i = 0; i < ids.size(); i += BATCH) {
+      // The lines go by cascade; the deferred key between a transfer's sides holds at commit.
+      count(
+          TXN,
+          db.deleteFrom(TXN)
+              .where(TXN.ID.in(ids.subList(i, Math.min(ids.size(), i + BATCH))))
+              .execute());
+    }
+  }
+
+  /**
+   * Removes the payees and categories made in the app that nothing uses, so near-duplicates of
+   * Money's do not build up. Subcategories go before their parents.
+   */
+  void removeUnused() {
+    // A payee's name variations are part of it.
+    removeUnused(PAYEE, PAYEE.ID, PAYEE.MNY_ID.isNull(), Set.of(PAYEE_ALIAS));
+    // One with a role is the app's own, found by the role and not by what uses it.
+    removeUnused(
+        CATEGORY, CATEGORY.ID, CATEGORY.MNY_ID.isNull().and(CATEGORY.ROLE.isNull()), Set.of());
+  }
+
+  private void removeUnused(Table<?> t, TableField<?, Long> id, Condition made, Set<Table<?>> own) {
+    Set<Long> gone = new HashSet<>();
+    boolean progress = true;
+    while (progress) {
+      progress = false;
+      for (Record r : db.selectFrom(t).where(made).orderBy(id.desc()).fetch()) {
+        if (!gone.contains(r.get(id)) && !Reimport.referenced(db, t, r, own)) {
+          db.deleteFrom(t).where(id.eq(r.get(id))).execute();
+          gone.add(r.get(id));
+          count(t, 1);
+          progress = true;
+        }
+      }
+    }
+  }
+}

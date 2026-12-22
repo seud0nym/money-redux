@@ -70,8 +70,10 @@ import org.jooq.impl.DSL;
  *   <li>Rows are matched by table and key. An imported row's key is its Money id ({@code mny_id});
  *       an account's opening transaction (which has none) is keyed by its account; a row of a child
  *       table (a split line, a loan's rates, a budget line's months...) by its parent's key and its
- *       place in the parent (line number, month, date...). Rows made in the app ({@code mny_id}
- *       null, or a child of such a row) are never written.
+ *       place in the parent (line number, month, date...).
+ *   <li>First, what was made in the app and would leave an account from Money saying anything but
+ *       what Money says is removed ({@link AppEntries}). The accounts made only in the app, and
+ *       what is in them, are left alone.
  *   <li>A row in Money and not in the book is inserted; one in both that differs is updated to
  *       Money's values; one in the book and gone from Money is deleted, or hidden when rows made in
  *       the app still use it and its table can hide rows. Any other row still in use stops the
@@ -88,7 +90,9 @@ import org.jooq.impl.DSL;
  * </ul>
  *
  * <p>Afterwards the book's imported rows are compared with the fresh book's again, and the check
- * views are run. Any difference stops the re-import and the book is left as it was.
+ * views are run. Any difference stops the re-import and the book is left as it was. So does
+ * anything removed that was made in the app, unless the user has confirmed that many rows ({@code
+ * APP_ENTRIES_NOT_CONFIRMED}): found only here, so the user is told exactly what goes.
  *
  * <p>Logs carry counts, table names and Money ids only.
  */
@@ -740,6 +744,9 @@ final class Reimport {
             .set(IMPORT_RUN.STATUS, "running")
             .returning(IMPORT_RUN.ID)
             .fetchOne(IMPORT_RUN.ID);
+    adoptSameNames();
+    AppEntries app = new AppEntries(db);
+    app.removeFromMoneysAccounts();
     real = new Side(db, false);
 
     Map<Spec, Plan> plans = new LinkedHashMap<>();
@@ -753,8 +760,6 @@ final class Reimport {
     for (Spec s : SPECS) {
       clear(s, plans.get(s));
     }
-    // Before any link is written: a link is unique, so an app side must not still hold one.
-    removeAppTransferSides();
     // Before Money's prices are written: one on the same day must not be counted twice.
     removePricesInAnotherCurrency(plans.get(spec(SECURITY)));
     // Rows gone from Money that nothing uses go first, so they are not in the way of the writes
@@ -771,10 +776,15 @@ final class Reimport {
     }
     fillCardPayments(plans.get(spec(ACCOUNT)));
     fillScheduleLinks(plans.get(spec(TXN)));
+    // Once Money's rows are back to Money's payees and categories, and before the rows gone from
+    // Money, which the app's may still use.
+    app.removeUnused();
     for (int i = SPECS.size() - 1; i >= 0; i--) {
       Spec s = SPECS.get(i);
       remove(s, plans.get(s));
     }
+    // Again: a category may have been in use only as the default of a payee that has just gone.
+    app.removeUnused();
     moveRevisions(linesChanged);
     db.update(BOOK)
         .set(BOOK.BUDGET_START_MONTH, startMonth)
@@ -784,11 +794,18 @@ final class Reimport {
     verify();
     Writer.checkViews(db, log);
 
+    app.removed().forEach((t, n) -> counts.get(t).put(SyncAction.APP_REMOVED, n));
+    List<String> appAccounts = appAccounts();
+    AppRemoval removal = app.removal(appAccounts);
+    if (removal.total() > 0 && !Objects.equals(confirmed.removals(), removal.total())) {
+      throw new ImportException(removal);
+    }
+
     Map<String, Map<SyncAction, Long>> synced = new LinkedHashMap<>();
     for (Spec s : SPECS) {
       synced.put(s.name(), counts.get(s.table));
     }
-    ImportResult result = new ImportResult(runId, moneyCounts(), synced, adopt);
+    ImportResult result = new ImportResult(runId, moneyCounts(), synced, adopt, appAccounts);
     db.update(IMPORT_RUN)
         .set(IMPORT_RUN.STATUS, "done")
         .set(IMPORT_RUN.FINISHED_AT_MS, Math.max(startedAt, System.currentTimeMillis()))
@@ -796,6 +813,62 @@ final class Reimport {
         .where(IMPORT_RUN.ID.eq(runId))
         .execute();
     return result;
+  }
+
+  /**
+   * An account or category made in the app that Money now has too, under the same name (a category,
+   * in the same place), is the same one: it takes Money's id, and from there on is Money's like any
+   * imported row. What uses it stays on it. Without this the two would clash and stop the
+   * re-import.
+   */
+  private void adoptSameNames() {
+    for (Row f : fresh.owned(spec(ACCOUNT)).values()) {
+      Long mny = f.rec().get(ACCOUNT.MNY_ID);
+      if (!db.fetchExists(ACCOUNT, ACCOUNT.MNY_ID.eq(mny))) {
+        db.update(ACCOUNT)
+            .set(ACCOUNT.MNY_ID, mny)
+            .where(ACCOUNT.MNY_ID.isNull().and(ACCOUNT.NAME.eq(f.rec().get(ACCOUNT.NAME))))
+            .execute();
+      }
+    }
+    // Parents before children, so a parent has its Money id by the time a child looks for it.
+    Map<Long, Long> mnyOfFresh = new HashMap<>();
+    for (Row f : fresh.owned(spec(CATEGORY)).values()) {
+      Long mny = f.rec().get(CATEGORY.MNY_ID);
+      mnyOfFresh.put(f.rec().get(CATEGORY.ID), mny);
+      if (db.fetchExists(CATEGORY, CATEGORY.MNY_ID.eq(mny))) {
+        continue;
+      }
+      Condition place = CATEGORY.PARENT_ID.isNull();
+      Long parent = f.rec().get(CATEGORY.PARENT_ID);
+      if (parent != null) {
+        Long id =
+            db.select(CATEGORY.ID)
+                .from(CATEGORY)
+                .where(CATEGORY.MNY_ID.eq(mnyOfFresh.get(parent)))
+                .fetchOne(CATEGORY.ID);
+        if (id == null) {
+          continue; // The parent is new too, so nothing of the app's is under it.
+        }
+        place = CATEGORY.PARENT_ID.eq(id);
+      }
+      db.update(CATEGORY)
+          .set(CATEGORY.MNY_ID, mny)
+          .where(CATEGORY.MNY_ID.isNull())
+          .and(place)
+          .and(CATEGORY.KIND.eq(f.rec().get(CATEGORY.KIND)))
+          .and(CATEGORY.NAME.eq(f.rec().get(CATEGORY.NAME)))
+          .execute();
+    }
+  }
+
+  /** The names of the accounts made only in the app. */
+  private List<String> appAccounts() {
+    return db.select(ACCOUNT.NAME)
+        .from(ACCOUNT)
+        .where(ACCOUNT.MNY_ID.isNull())
+        .orderBy(ACCOUNT.NAME)
+        .fetch(ACCOUNT.NAME);
   }
 
   private static Spec spec(Table<?> t) {
@@ -1186,40 +1259,6 @@ final class Reimport {
   }
 
   /**
-   * The other side of a transfer the app made from an imported line (a one-line transaction the app
-   * adds in the other account). Money's line wins, so where it no longer points back (its link is
-   * cleared by now, as Money never links to an app row), that side goes with the edit that made it,
-   * as when the app removes a transfer: counted as a deleted transaction, the edit itself on the
-   * line's update. An app transaction of more lines cannot be undone that way, so the re-import
-   * stops.
-   */
-  private void removeAppTransferSides() {
-    var s = TXN_SPLIT.as("s");
-    var x = TXN_SPLIT.as("x");
-    Spec txns = spec(TXN);
-    for (Record r :
-        db.select(s.TXN_ID, x.TXN_ID)
-            .from(s)
-            .join(x)
-            .on(x.ID.eq(s.TRANSFER_SPLIT_ID))
-            .where(x.TRANSFER_SPLIT_ID.isDistinctFrom(s.ID))
-            .fetch()) {
-      long appTxn = r.get(s.TXN_ID);
-      String mine = real.keyOf(TXN, appTxn);
-      String theirs = real.keyOf(TXN, r.get(x.TXN_ID));
-      if (Side.ownedKey(mine) || !Side.ownedKey(theirs)) {
-        continue; // Not an app side of an imported line: the checks afterwards judge it.
-      }
-      if (db.fetchCount(TXN_SPLIT, TXN_SPLIT.TXN_ID.eq(appTxn)) != 1) {
-        Row line = real.owned(txns).get(theirs);
-        stopForAppRow(txns, line == null ? null : line.rec().get(TXN.MNY_ID));
-      }
-      db.deleteFrom(TXN).where(TXN.ID.eq(appTxn)).execute();
-      add(txns, SyncAction.DELETED);
-    }
-  }
-
-  /**
    * The app's prices of each imported security whose currency was changed in the app. The security
    * goes back to Money's currency, in which those prices would be misread (issue #341), so they go
    * with the edit: counted as deleted and as replaced app edits. Every one was entered in the
@@ -1335,9 +1374,17 @@ final class Reimport {
    * keeps the occurrence date).
    */
   private boolean referenced(Table<?> table, Record rec) {
+    return referenced(db, table, rec, Set.of());
+  }
+
+  /**
+   * @param own child tables whose rows are part of this one, so not a use of it
+   */
+  static boolean referenced(DSLContext db, Table<?> table, Record rec, Set<Table<?>> own) {
     for (Table<?> other : DefaultSchema.DEFAULT_SCHEMA.getTables()) {
       for (ForeignKey<?, ?> fk : other.getReferences()) {
         if (!fk.getKey().getTable().equals(table)
+            || own.contains(fk.getTable())
             || (fk.getTable().equals(TXN) && fk.getFields().contains(TXN.SCHEDULE_ID))) {
           continue;
         }
@@ -1399,7 +1446,7 @@ final class Reimport {
     }
   }
 
-  private static Condition pk(Table<?> table, Record rec) {
+  static Condition pk(Table<?> table, Record rec) {
     Condition c = DSL.noCondition();
     for (TableField<?, ?> f : table.getPrimaryKey().getFields()) {
       c = c.and(eq(f, rec.get(f)));

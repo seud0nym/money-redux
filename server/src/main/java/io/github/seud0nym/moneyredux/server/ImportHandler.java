@@ -51,6 +51,7 @@ final class ImportHandler {
   static final String PASSWORD_PART = "password";
   static final String OWN_FILE_PART = "confirmOwnFile";
   static final String OLDER_PART = "confirmOlder";
+  static final String REMOVALS_PART = "confirmRemovals";
   static final String LAST_MODIFIED_PART = "lastModified";
 
   /** The WebSocket message type that carries an {@link ImportStatus}. */
@@ -263,7 +264,9 @@ final class ImportHandler {
               + " saved, epoch milliseconds, as the browser's File.lastModified); optional part"
               + " password; optional part confirmOwnFile (true to confirm the file is the book's own"
               + " Money file); optional part confirmOlder (true to import a snapshot saved earlier"
-              + " than the last import's). For a new book (GET newBook true), required parts"
+              + " than the last import's); optional part confirmRemovals (how many rows made in the"
+              + " app a re-import may remove: removal.total of the import that failed with"
+              + " APP_ENTRIES_NOT_CONFIRMED; another number is refused again). For a new book (GET newBook true), required parts"
               + " baseCurrency (one of GET's baseCurrencies) and bookName (not blank, at most 100"
               + " characters): the import makes the book with them, in its transaction; for a"
               + " book that exists, neither may be sent (409 BOOK_EXISTS). While there is no book"
@@ -291,6 +294,10 @@ final class ImportHandler {
                       @OpenApiContentProperty(name = "password", type = "string"),
                       @OpenApiContentProperty(name = "confirmOwnFile", type = "string"),
                       @OpenApiContentProperty(name = "confirmOlder", type = "string"),
+                      @OpenApiContentProperty(
+                          name = "confirmRemovals",
+                          type = "integer",
+                          format = "int64"),
                       @OpenApiContentProperty(name = "baseCurrency", type = "string"),
                       @OpenApiContentProperty(name = "bookName", type = "string"),
                       @OpenApiContentProperty(name = "protection", type = "string"),
@@ -335,7 +342,9 @@ final class ImportHandler {
     long savedAtMs = lastModified(ctx.formParam(LAST_MODIFIED_PART));
     var confirmed =
         new MnyImport.Confirmed(
-            "true".equals(ctx.formParam(OWN_FILE_PART)), "true".equals(ctx.formParam(OLDER_PART)));
+            "true".equals(ctx.formParam(OWN_FILE_PART)),
+            "true".equals(ctx.formParam(OLDER_PART)),
+            removals(ctx.formParam(REMOVALS_PART)));
     if (!makesFile) {
       refuseProtection(ctx);
     }
@@ -387,6 +396,21 @@ final class ImportHandler {
         Arrays.fill(bookPassword, (byte) 0);
       }
     }
+  }
+
+  /**
+   * How many rows made in the app the user lets a re-import remove; null when not sent.
+   *
+   * @throws ApiException 400 when it is not a whole number
+   */
+  private static Long removals(String value) {
+    if (value == null) {
+      return null;
+    }
+    if (!value.matches("[0-9]{1,18}")) {
+      throw RequestBody.badRequest(REMOVALS_PART);
+    }
+    return Long.valueOf(value);
   }
 
   /**

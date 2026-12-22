@@ -1,11 +1,14 @@
 package io.github.seud0nym.moneyredux.server.imports;
 
+import io.javalin.openapi.OpenApiNullable;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * Where the one import run stands, as the API and the WebSocket report it. Nothing here is user
- * content: states, steps, reason codes, counts and ids.
+ * Where the one import run stands, as the API and the WebSocket report it: states, steps, reason
+ * codes, counts and ids. The only user content is the names of accounts made in the app, for the
+ * user to look over; never logged.
  *
  * @param state {@code IDLE} (nothing run yet), {@code RUNNING}, {@code DONE} or {@code FAILED}
  * @param step while running, {@code EXTRACTING} or {@code IMPORTING}; else null
@@ -13,8 +16,16 @@ import java.util.Map;
  *     EXTRACT_VERIFY_FAILED} or {@code INTERNAL_ERROR}; else null. The book is unchanged.
  * @param mnyId when failed, the Money id of the staged row that stopped the import, if known
  * @param result when done, what was imported
+ * @param removal when failed with {@code APP_ENTRIES_NOT_CONFIRMED}, what the re-import would
+ *     remove, for the user to confirm; else null
  */
-public record ImportStatus(String state, String step, String reason, Long mnyId, Summary result) {
+public record ImportStatus(
+    String state,
+    String step,
+    String reason,
+    Long mnyId,
+    Summary result,
+    @OpenApiNullable AppRemoval removal) {
 
   public static final String IDLE = "IDLE";
   public static final String RUNNING = "RUNNING";
@@ -36,6 +47,8 @@ public record ImportStatus(String state, String step, String reason, Long mnyId,
    *     app
    * @param synced for a re-import, per table, what was done to the book's rows by {@link
    *     SyncAction} name
+   * @param appAccounts for a re-import, the names of the accounts made only in the app, which it
+   *     left alone
    */
   public record Summary(
       long importRunId,
@@ -44,14 +57,21 @@ public record ImportStatus(String state, String step, String reason, Long mnyId,
       boolean checksPassed,
       Map<String, Long> counts,
       long replacedAppEdits,
-      Map<String, Map<String, Long>> synced) {}
+      Map<String, Map<String, Long>> synced,
+      List<String> appAccounts) {
+    @Override
+    public String toString() {
+      // Account names are the user's: never in a log or an error, even by accident.
+      return "Summary[]";
+    }
+  }
 
   static ImportStatus idle() {
-    return new ImportStatus(IDLE, null, null, null, null);
+    return new ImportStatus(IDLE, null, null, null, null, null);
   }
 
   static ImportStatus running(String step) {
-    return new ImportStatus(RUNNING, step, null, null, null);
+    return new ImportStatus(RUNNING, step, null, null, null, null);
   }
 
   static ImportStatus done(ImportResult r) {
@@ -77,10 +97,16 @@ public record ImportStatus(String state, String step, String reason, Long mnyId,
             true,
             counts,
             r.synced(SyncAction.REPLACED_APP_EDITS),
-            synced));
+            synced,
+            r.appAccounts()),
+        null);
   }
 
   static ImportStatus failed(String reason, Long mnyId) {
-    return new ImportStatus(FAILED, null, reason, mnyId, null);
+    return new ImportStatus(FAILED, null, reason, mnyId, null, null);
+  }
+
+  static ImportStatus failed(ImportException e) {
+    return new ImportStatus(FAILED, null, e.reason().name(), e.mnyId(), null, e.removal());
   }
 }
