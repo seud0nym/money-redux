@@ -2,7 +2,7 @@ import { ApiError } from '../api/errors'
 import { formatAmountInput, parseAmount } from '../lib/amount'
 import type { MinorUnits } from '../lib/currency'
 import { newUid } from '../lib/uid'
-import type { Save, TxnDetail, TxnInput } from './useEntry'
+import type { CategoryKind, Save, TxnDetail, TxnInput } from './useEntry'
 
 /** What a line posts to: nothing yet (uncategorised), a category, or another account (a transfer). */
 export type Target =
@@ -95,6 +95,24 @@ export function emptyDraft(postedOn: string): Draft {
     voided: false,
     lines: [emptyLine()],
   }
+}
+
+/** Which kind of category a typed amount suggests: `positive` for one above zero. */
+export interface KindBySign {
+  positive: CategoryKind
+  /** For no amount, zero, or one that cannot be read. */
+  blank: CategoryKind
+}
+
+/** In a register a positive amount is money in. */
+export const REGISTER_KINDS: KindBySign = { positive: 'income', blank: 'expense' }
+
+export function kindOfAmount(text: string, ctx: EntryContext, kinds: KindBySign): CategoryKind {
+  // A bill has no currency until there is an account.
+  const cents = ctx.currency ? parseAmount(text, ctx.minorUnits(ctx.currency), ctx.locale) : null
+  if (!cents) return kinds.blank
+  if (cents > 0) return kinds.positive
+  return kinds.positive === 'income' ? 'expense' : 'income'
 }
 
 /** A line with nothing typed in it, which a split drops. */

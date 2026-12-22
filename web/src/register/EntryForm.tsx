@@ -3,7 +3,16 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
-import { canFill, draftFromTxn, fillFrom, NO_TARGET, needsOtherAmount, toSave } from './draft'
+import {
+  canFill,
+  draftFromTxn,
+  fillFrom,
+  kindOfAmount,
+  NO_TARGET,
+  needsOtherAmount,
+  REGISTER_KINDS,
+  toSave,
+} from './draft'
 import type { Draft, EntryContext, LineDraft, Target } from './draft'
 import classes from './Entry.module.css'
 import { PayeePicker, TargetPicker } from './pickers'
@@ -175,6 +184,7 @@ export function EntryForm({
                 target={line.target}
                 ctx={ctx}
                 accounts={accounts}
+                newKind={kindOfAmount(draft.amount, ctx, REGISTER_KINDS)}
                 onText={(text) =>
                   setLine((l) => ({
                     ...l,
