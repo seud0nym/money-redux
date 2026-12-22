@@ -108,7 +108,8 @@ export interface KindBySign {
 export const REGISTER_KINDS: KindBySign = { positive: 'income', blank: 'expense' }
 
 export function kindOfAmount(text: string, ctx: EntryContext, kinds: KindBySign): CategoryKind {
-  const cents = parseAmount(text, ctx.minorUnits(ctx.currency), ctx.locale)
+  // A bill has no currency until there is an account.
+  const cents = ctx.currency ? parseAmount(text, ctx.minorUnits(ctx.currency), ctx.locale) : null
   if (!cents) return kinds.blank
   if (cents > 0) return kinds.positive
   return kinds.positive === 'income' ? 'expense' : 'income'

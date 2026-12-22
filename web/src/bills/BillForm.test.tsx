@@ -157,6 +157,21 @@ describe('bill editor', () => {
     expect(within(dialog).getByText('Left to assign: $25.00')).toBeInTheDocument()
   })
 
+  it('opens a new bill before there is any account', async () => {
+    get.mockImplementation((path: string) =>
+      Promise.resolve({
+        data:
+          path === '/api/accounts'
+            ? { groups: [], accounts: [] }
+            : { dates: [], payees: [], categories: [] },
+        error: undefined,
+      }),
+    )
+    screenAt('/bills/new')
+    await userEvent.type(await screen.findByLabelText('Amount'), '25')
+    expect(screen.getByLabelText('Amount')).toHaveValue('25')
+  })
+
   it('creates a deposit, making a payee for a new name', async () => {
     post.mockImplementation((path: string) =>
       Promise.resolve({
