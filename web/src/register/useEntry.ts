@@ -44,6 +44,41 @@ export function useCategorySearch(q: string) {
   })
 }
 
+export type CategoryKind = 'income' | 'expense'
+
+/** The server's limit on a list, for the parents offered to a new category. */
+const PARENT_LIMIT = 200
+
+/** Categories of a kind whose path holds `q`, to choose a parent from. */
+export function useCategoryParents(kind: CategoryKind, q: string) {
+  return useQuery({
+    queryKey: ['categories', 'parents', kind, q],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await api.GET('/api/categories', {
+        params: { query: { q: q || undefined, kind, limit: PARENT_LIMIT } },
+        signal,
+      })
+      if (error || !data) throw apiError(error)
+      return data.categories ?? []
+    },
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[2] === kind ? previous : undefined,
+  })
+}
+
+/** Creates a category; a top-level one needs its kind, a child takes its parent's. */
+export function useCreateCategory() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (body: components['schemas']['NewCategory']) => {
+      const { data, error } = await api.POST('/api/categories', { body })
+      if (error || !data) throw apiError(error)
+      return data
+    },
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['categories'] }),
+  })
+}
+
 /** The payee's latest transaction in the account, to copy on entry, or null when it has none. */
 export async function readLast(payeeUid: string, accountUid: string): Promise<TxnDetail | null> {
   const { data, error } = await api.GET('/api/payees/{uid}/last', {

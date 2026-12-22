@@ -1,5 +1,12 @@
 import { TEST_MINOR_UNITS } from '../test/currencies'
-import { draftFromTxn, emptyDraft, followCurrency, toSave } from './draft'
+import {
+  draftFromTxn,
+  emptyDraft,
+  followCurrency,
+  kindOfAmount,
+  REGISTER_KINDS,
+  toSave,
+} from './draft'
 import type { EntryContext } from './draft'
 import type { TxnDetail } from './useEntry'
 
@@ -109,5 +116,21 @@ describe('the currency of an entry', () => {
     })
     d.lines[0].otherAmount = ''
     expect(followCurrency(d, now).lines[0].target).toMatchObject({ currency: 'AUD' })
+  })
+})
+
+describe('kindOfAmount', () => {
+  it('reads a register amount by its sign, and no amount as an expense', () => {
+    expect(kindOfAmount('5.00', ctx, REGISTER_KINDS)).toBe('income')
+    expect(kindOfAmount('-5.00', ctx, REGISTER_KINDS)).toBe('expense')
+    expect(kindOfAmount('', ctx, REGISTER_KINDS)).toBe('expense')
+    expect(kindOfAmount('Canary', ctx, REGISTER_KINDS)).toBe('expense')
+  })
+
+  it("reads a bill's amount in the direction of its type", () => {
+    const out = { positive: 'expense', blank: 'expense' } as const
+    expect(kindOfAmount('5.00', ctx, out)).toBe('expense')
+    expect(kindOfAmount('-5.00', ctx, out)).toBe('income')
+    expect(kindOfAmount('', ctx, out)).toBe('expense')
   })
 })

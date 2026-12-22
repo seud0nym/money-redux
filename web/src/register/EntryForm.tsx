@@ -8,8 +8,10 @@ import {
   draftFromTxn,
   fillFrom,
   followCurrency,
+  kindOfAmount,
   NO_TARGET,
   needsOtherAmount,
+  REGISTER_KINDS,
   toSave,
 } from './draft'
 import type { Draft, EntryContext, LineDraft, Target } from './draft'
@@ -189,6 +191,7 @@ export function EntryForm({
                 target={line.target}
                 ctx={ctx}
                 accounts={accounts}
+                newKind={kindOfAmount(draft.amount, ctx, REGISTER_KINDS)}
                 onText={(text) =>
                   setLine((l) => ({
                     ...l,

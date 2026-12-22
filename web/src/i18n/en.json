@@ -183,6 +183,19 @@
       "deleteTitle": "Delete transaction",
       "deleteConfirm": "Delete this transaction? The other side of a transfer is deleted with it.",
       "hint": "Enter saves, Esc cancels. In the register, Enter edits the selected row and Delete deletes it."
+    },
+    "category": {
+      "offer": "Create category “{{name}}”…",
+      "title": "New category",
+      "name": "Name",
+      "kind": "Kind",
+      "kinds": {
+        "expense": "Expense",
+        "income": "Income"
+      },
+      "parent": "Parent category",
+      "noParent": "None (top level)",
+      "create": "Create"
     }
   },
   "errors": {

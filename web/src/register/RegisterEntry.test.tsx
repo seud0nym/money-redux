@@ -1382,3 +1382,242 @@ describe('idempotent create: the entry carries a client uid', () => {
     await waitFor(() => expect(reads()).toBeGreaterThan(before))
   })
 })
+
+describe('creating a category from the picker', () => {
+  const NEW = 'Canary Sweets'
+  const createOption = (text: string) => `Create category “${text}”…`
+
+  function item(uid: string, path: string[], kind: string) {
+    return {
+      uid,
+      name: path[path.length - 1],
+      parentUid: null,
+      depth: path.length - 1,
+      kind,
+      path,
+      hidden: false,
+    }
+  }
+
+  // What the dialog's "Parent category" list reads; the picker's own search keeps its defaults.
+  const parents = [
+    item('c-food', ['Canary Food'], 'expense'),
+    item('c-groceries', ['Canary Food', 'Canary Groceries'], 'expense'),
+    item('c-deep', ['Canary Food', 'Canary Groceries', 'Canary Deep'], 'expense'),
+    item('c-wages', ['Canary Wages'], 'income'),
+  ]
+
+  /** Lists parents by kind, and answers a create with the category as the server would. */
+  const serve: Handler = (c) => {
+    if (c.method === 'GET' && c.path === '/api/categories' && query(c).kind) {
+      return { data: { categories: parents.filter((p) => p.kind === query(c).kind) } }
+    }
+    if (c.method === 'POST' && c.path === '/api/categories') {
+      const body = c.init.body as { name: string; parentUid?: string; kind: string }
+      const parent = parents.find((p) => p.uid === body.parentUid)
+      return {
+        data: item('c-new', [...(parent?.path ?? []), body.name], body.kind),
+        status: 201,
+      }
+    }
+    return undefined
+  }
+
+  beforeEach(() => {
+    handler = serve
+  })
+
+  async function openCreate(
+    user: ReturnType<typeof userEvent.setup>,
+    field: HTMLElement,
+    text: string,
+  ) {
+    await user.type(field, text)
+    await user.click(await screen.findByRole('option', { name: createOption(text) }))
+    return screen.findByRole('dialog', { name: 'New category' })
+  }
+
+  async function datedForm() {
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    return form
+  }
+
+  const field = (scope: HTMLElement, label: string) =>
+    within(scope).getByLabelText(label, { selector: 'input' })
+
+  const newCategoryDialog = () => screen.queryByRole('dialog', { name: 'New category' })
+
+  it('creates an expense category under a parent, picks it and saves it', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await datedForm()
+    const category = field(form, 'Category')
+    const dialog = await openCreate(user, category, `Canary Food:${NEW}`)
+
+    expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveValue(NEW)
+    expect(within(dialog).getByLabelText('Kind')).toHaveValue('expense')
+    await user.click(field(dialog, 'Parent category'))
+    const parent = await screen.findByRole('option', { name: 'Canary Food' })
+    expect(
+      screen.getByRole('option', { name: 'Canary Food : Canary Groceries' }),
+    ).toBeInTheDocument()
+    // No fourth level, and no parent of the other kind.
+    expect(screen.queryByRole('option', { name: /Canary Deep/ })).toBeNull()
+    expect(screen.queryByRole('option', { name: 'Canary Wages' })).toBeNull()
+    expect(sent('GET', '/api/categories').map(query)).toContainEqual(
+      expect.objectContaining({ kind: 'expense', limit: 200 }),
+    )
+    await user.click(parent)
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+
+    await waitFor(() => expect(newCategoryDialog()).toBeNull())
+    expect(sent('POST', '/api/categories')).toHaveLength(1)
+    expect(sent('POST', '/api/categories')[0].init.body).toEqual({
+      name: NEW,
+      parentUid: 'c-food',
+      kind: 'expense',
+    })
+    expect(category).toHaveValue(`Canary Food : ${NEW}`)
+    await user.type(field(form, 'Amount'), '-7777.77{Enter}')
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).splits[0]).toMatchObject({
+      categoryUid: 'c-new',
+      amountCents: -777777,
+    })
+  })
+
+  it('a positive amount makes a new top-level category income', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await datedForm()
+    await user.type(field(form, 'Amount'), '7777.77')
+    const dialog = await openCreate(user, field(form, 'Category'), NEW)
+    expect(within(dialog).getByLabelText('Kind')).toHaveValue('income')
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+
+    await waitFor(() => expect(newCategoryDialog()).toBeNull())
+    expect(sent('POST', '/api/categories')[0].init.body).toEqual({ name: NEW, kind: 'income' })
+    expect(field(form, 'Category')).toHaveValue(NEW)
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).splits[0]).toMatchObject({
+      categoryUid: 'c-new',
+      amountCents: 777777,
+    })
+  })
+
+  it('offers creation only when nothing matches, and tabbing away opens nothing', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    const category = field(form, 'Category')
+    await user.type(category, 'gro')
+    await screen.findByRole('option', { name: 'Canary Food : Canary Groceries' })
+    await waitFor(() =>
+      expect(sent('GET', '/api/categories').map((c) => query(c).q)).toContain('gro'),
+    )
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.queryByRole('option', { name: /^Create category/ })).toBeNull()
+
+    await user.clear(category)
+    await user.type(category, NEW)
+    expect(await screen.findByRole('option', { name: createOption(NEW) })).toBeInTheDocument()
+    await user.tab()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(newCategoryDialog()).toBeNull()
+    expect(sent('POST', '/api/categories')).toHaveLength(0)
+  })
+
+  it('a duplicate name is shown in the dialog, which stays open', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.method === 'POST' && c.path === '/api/categories'
+        ? { error: { code: 'CONFLICT', params: { field: 'name' } }, status: 409 }
+        : serve(c)
+    renderPage()
+    const form = await entryForm()
+    const dialog = await openCreate(user, field(form, 'Category'), NEW)
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+
+    expect(
+      await within(dialog).findByText('Name would duplicate one that exists.'),
+    ).toBeInTheDocument()
+    expect(newCategoryDialog()).toBeInTheDocument()
+    expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveValue(NEW)
+  })
+
+  it('Cancel and Escape close only the dialog, keeping what the row has', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    await user.type(field(form, 'Memo'), 'Canary keep')
+    await user.type(field(form, 'Amount'), '-7777.77')
+
+    let dialog = await openCreate(user, field(form, 'Category'), NEW)
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(newCategoryDialog()).toBeNull())
+
+    await user.clear(field(form, 'Category'))
+    dialog = await openCreate(user, field(form, 'Category'), NEW)
+    await user.click(within(dialog).getByRole('textbox', { name: 'Name' }))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(newCategoryDialog()).toBeNull())
+
+    expect(field(form, 'Memo')).toHaveValue('Canary keep')
+    expect(field(form, 'Amount')).toHaveValue('-7777.77')
+    expect(sent('POST', '/api/categories')).toHaveLength(0)
+  })
+
+  async function openSplit(user: ReturnType<typeof userEvent.setup>, amount: string) {
+    const form = await datedForm()
+    await user.type(field(form, 'Amount'), amount)
+    await user.click(within(form).getByRole('button', { name: 'Split' }))
+    const split = await screen.findByRole('dialog', { name: 'Split lines' })
+    return { form, split }
+  }
+
+  it('creates a category for a split line, taking the kind from the total', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const { form, split } = await openSplit(user, '30.00')
+    await pick(user, field(split, 'Line 1: Category'), 'power', 'Canary Power')
+    await user.clear(field(split, 'Line 1: Amount'))
+    await user.type(field(split, 'Line 1: Amount'), '20')
+
+    // Line 2 has no amount yet, so the total's sign decides.
+    const dialog = await openCreate(user, field(split, 'Line 2: Category'), NEW)
+    expect(within(dialog).getByLabelText('Kind')).toHaveValue('income')
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(newCategoryDialog()).toBeNull())
+    expect(field(split, 'Line 2: Category')).toHaveValue(NEW)
+
+    await user.type(field(split, 'Line 2: Amount'), '10')
+    await user.click(within(split).getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).splits).toEqual([
+      expect.objectContaining({ amountCents: 2000, categoryUid: 'c-power' }),
+      expect.objectContaining({ amountCents: 1000, categoryUid: 'c-new' }),
+    ])
+  })
+
+  it('Escape in the dialog leaves the split editor open with its lines', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const { split } = await openSplit(user, '-30.00')
+    await user.type(field(split, 'Line 2: Memo'), 'Canary line memo')
+    const dialog = await openCreate(user, field(split, 'Line 2: Category'), NEW)
+    await user.click(within(dialog).getByRole('textbox', { name: 'Name' }))
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => expect(newCategoryDialog()).toBeNull())
+    await new Promise((r) => setTimeout(r, 50))
+    const still = screen.getByRole('dialog', { name: 'Split lines' })
+    expect(field(still, 'Line 2: Memo')).toHaveValue('Canary line memo')
+    expect(sent('POST', '/api/categories')).toHaveLength(0)
+  })
+})

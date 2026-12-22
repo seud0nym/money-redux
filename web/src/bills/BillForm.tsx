@@ -23,8 +23,8 @@ import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import type { MinorUnits } from '../lib/currency'
 import { dateFormatter, today } from '../lib/date'
-import { emptyLine, hasNoAmounts, NO_TARGET } from '../register/draft'
-import type { EntryContext, LineDraft, Target } from '../register/draft'
+import { emptyLine, hasNoAmounts, kindOfAmount, NO_TARGET } from '../register/draft'
+import type { EntryContext, KindBySign, LineDraft, Target } from '../register/draft'
 import { PayeePicker, TargetPicker } from '../register/pickers'
 import type { AccountSummary } from '../register/pickers'
 import { SplitEditor } from '../register/SplitEditor'
@@ -170,6 +170,9 @@ function BillForm({
   const split = draft.type !== 'transfer' && draft.lines.length > 1
   const frequency = draft.frequency
   const ended = schedule !== undefined && !schedule.active
+  // A bill's amounts are typed positive in the direction of its type.
+  const typeKind = draft.type === 'deposit' ? 'income' : 'expense'
+  const kinds: KindBySign = { positive: typeKind, blank: typeKind }
 
   const set = (patch: Partial<ScheduleDraft>) => setDraft((d) => ({ ...d, ...patch }))
   const setLine = (change: (l: LineDraft) => LineDraft) =>
@@ -381,6 +384,7 @@ function BillForm({
                     target={line.target}
                     ctx={ctx}
                     accounts={sameCurrency}
+                    newKind={kindOfAmount(draft.amount, ctx, kinds)}
                     onText={(text) =>
                       setLine((l) => ({
                         ...l,
@@ -582,6 +586,7 @@ function BillForm({
         lines={draft.lines}
         ctx={ctx}
         accounts={sameCurrency}
+        kinds={kinds}
         onClose={() => setSplitOpen(false)}
         onDone={(amount, lines) => {
           set({ amount, lines: lines.length === 1 ? [{ ...lines[0], amount }] : lines })
