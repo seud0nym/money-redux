@@ -85,8 +85,8 @@ logs neither is safe to share: **never paste or attach anything from `crash/` to
 
 ## Server mode access
 
-Server mode has no login yet (decision: `docs/architecture.md`, Server mode access). It binds `0.0.0.0:8080` by
-default, and `ServerGuard` refuses, before any route runs (API, WebSocket and static UI alike), every request that
+Server mode has no login yet (decisions: `docs/architecture.md`, Server mode access and Sign-in). It binds
+`0.0.0.0:8080` by default, and `ServerGuard` refuses, before any route runs (API, WebSocket and static UI alike), every request that
 does not come from the household network:
 
 - **Client address.** The connection's peer, or, when the peer is in `trusted-proxies`, the rightmost address in
@@ -219,6 +219,10 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   401 `UNAUTHORIZED`; the static UI does not. The token never appears in a URL.
 - **Host check.** Every request needs `Host: 127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`, else 403
   `HOST_NOT_ALLOWED` (DNS-rebinding protection).
+- **WebSocket origin.** Besides the cookie, the `/api/ws` upgrade must come from the window's own origin
+  (`http://` and the `Host` it sent, port included), else 403 `ORIGIN_NOT_ALLOWED`: the browser would send the cookie
+  from a page on another port of the same loopback host too. `Origin: null` and a missing `Origin` are treated as in
+  server mode (Origin, above). A refused upgrade, in either mode, carries the status only, not the error body.
 - **WebSocket `/api/ws`.** Each window holds one; the server pings it every 10 s. When the last one closes and none
   reconnects within the grace period (and the first window gets at least 60 s to arrive), the server stops HTTP,
   closes what was registered with `Started.onShutdown` (a `Book` checkpoints its WAL on close), releases the lock

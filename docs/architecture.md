@@ -5,7 +5,7 @@ One Java application and one web UI run in two modes, with the same code, UI and
 | Mode | Runs on | Binds | Data |
 |---|---|---|---|
 | Standalone | One PC (Windows, Linux or macOS) | `127.0.0.1` only | SQLite file in the user's folder |
-| Server | Container or LXC on a home server | The household LAN only; no login in v0.1 (login with local accounts or OIDC later) | SQLite file on the server's local disk |
+| Server | Container or LXC on a home server | The household LAN only; no login yet (local accounts, then OIDC: Sign-in, below) | SQLite file on the server's local disk |
 
 Moving from standalone to server is a copy of the data file.
 
@@ -29,7 +29,7 @@ Moving from standalone to server is a copy of the data file.
 | Distribution, in order | 1. Container image, used from a browser or PWA. 2. The jar, on any OS with Java 25. 3. Windows installer (`jpackage`), unsigned at first | Covers every OS with no signing cost; Windows signing through SignPath Foundation, and macOS packages, when there is demand |
 | Internationalisation | Foundations in v1, English only: react-i18next with a lint rule against hard-coded text; `Intl` formatting by locale and currency; locale-aware amount entry; error codes from the server; financial-year start and first day of week as settings; per-locale starter categories; a pseudo-locale for development | Cheap from the first component, costly to retrofit |
 | Configuration | Command-line flags, then `MONEYREDUX_*` environment variables, then an optional `money-redux.properties`, then defaults. Standalone by default; the container sets server mode. Data: the per-user app-data folder (`%LOCALAPPDATA%\money-redux`, `~/Library/Application Support/money-redux`, `$XDG_DATA_HOME/money-redux`), `/data` in the container; one file per set of books, logs in their own folder. In both modes the data folder must be private to its owner (Data folder, below) | One typed config class, no library |
-| Standalone security | Binds `127.0.0.1` on a random free port; a per-launch random token set as a cookie when the window opens; `Host` header checked. The window is always an app-mode Edge or Chrome/Chromium with its own profile, which loads only this app (no extensions, so none can open a welcome page in another window, and no sync, so a signed-in Microsoft account installs nothing; issue #245); with neither installed the launch stops with `standalone.failed` (`NO_BROWSER`, exit code 3) instead of opening the default browser (issue #60) | Stops other local users and web pages from calling the API. A cookie is scoped by host, not port, so a profile that also visits other sites would send the token to any other service on loopback, where another local user could read it |
+| Standalone security | Binds `127.0.0.1` on a random free port; a per-launch random token set as a cookie when the window opens; `Host` header checked, and a WebSocket upgrade must come from the window's own origin (issue #126). The window is always an app-mode Edge or Chrome/Chromium with its own profile, which loads only this app (no extensions, so none can open a welcome page in another window, and no sync, so a signed-in Microsoft account installs nothing; issue #245); with neither installed the launch stops with `standalone.failed` (`NO_BROWSER`, exit code 3) instead of opening the default browser (issue #60) | Stops other local users and web pages from calling the API. A cookie is scoped by host, not port, so a profile that also visits other sites would send the token to any other service on loopback, where another local user could read it. `SameSite=Strict` alone does not protect the socket: a page on another port of the same loopback host is same-site, so its browser sends the cookie |
 | Server mode (v0.1) | `0.0.0.0:8080`, TLS from a reverse proxy, forwarded headers trusted only from configured proxies; no login yet, so the app itself refuses clients outside the household network (Server mode access, below) | Login comes after v0.1 |
 | Server and standalone stop | SIGINT or SIGTERM wakes the main thread, which stops the HTTP server, the windows, imports and the book (its checkpoint), logging any failed step and running the rest, then exits 0, or 1 if a step failed. The signals are taken with `sun.misc.Signal`, through reflection because javac's warning for it cannot be suppressed. Any other JVM shutdown runs the same steps in a hook, with the JVM's own status; a JVM that will not hand the signals over (`-Xrs`) logs `server.stop_signals_unhandled` at start (issues #166 and #225; standalone runs its own shutdown, the same one as an idle stop, and takes the lock file's release with it. A stop while standalone is still opening the book ends the start at once with status 1, and the operating system releases the lock; from the moment the book is open, a stop runs the shutdown, issue #242) | A service manager or container sees a failed shutdown. `System.exit` from a shutdown hook blocks, and `Runtime.halt` skips the other hooks, such as the importer's, which deletes its copy of a Money file |
 | Tooling | Spotless with google-java-format; npm with `.nvmrc`; Prettier and ESLint; Vitest with Testing Library; shared privacy-safe logging in `common/` | One style and one logging API across modules |
@@ -46,8 +46,7 @@ Decided in issue #81, for v0.1.
   the internet: not by a published port, a port forward or an internet-facing proxy. Remote use goes through the
   household's VPN.
 - **No login in v0.1.** The app does not authenticate users yet: anyone the network rules below let in can read and
-  change every book. The schema's `app_user` is ready for login (local accounts or OIDC), which comes after v0.1
-  and adds to these rules rather than replacing them.
+  change every book. Login comes after v0.1 and adds to these rules rather than replacing them (Sign-in, below).
 - **The app enforces the network boundary itself**, on every request (the API, the WebSocket and the static UI),
   before any route runs, with a 403 error code:
   - The client is the connection's peer. A peer in `trusted-proxies` (none by default) must send
@@ -91,7 +90,10 @@ Decided in issue #81, for v0.1.
     - **No `Origin` is accepted**, unless `Sec-Fetch-Site` says the request crosses origins. Browsers send
       `Origin` on every request this check covers, so a request without one comes from a client that is not a
       browser (curl, a script); such a client could send any `Origin` it liked, so refusing it would protect
-      nothing, and the network checks above already apply to it.
+      nothing, and the network checks above already apply to it. The WebSocket follows the same rule. Once there is
+      a login, such a client needs a session like any other (Sign-in, below).
+    - Standalone checks its WebSocket upgrade by the same rules, after its token; its data-changing requests are
+      issue #293.
     - Reads (`GET`) are not checked: a page on another site cannot read the response, as the server sends no CORS
       headers, and JSON writes already need a preflight (`application/json`). Login (after v0.1) needs this check
       for its session cookie too.
@@ -108,6 +110,37 @@ Decided in issue #81, for v0.1.
   send any request the network rules admit; only login will.
 - **The default bind stays `0.0.0.0:8080`**, which a container needs: the network rules, not the bind, decide who is
   served. The server logs the warning `server.no_login` at every start.
+
+## Sign-in
+
+Decided in issue #126 (confirmed 2026-12-22); not built yet. It adds to the network, `Host` and `Origin` rules above, which stay.
+
+| Option | For | Against |
+|---|---|---|
+| **A. Local accounts first, then OIDC as an option** | Works in any household with nothing else installed; a user's password can also unwrap the book's key (schema design D18.5) | The app must store and check passwords |
+| B. OIDC only | The app never holds a sign-in password | Every household must run, or sign up with, an identity provider |
+| C. Trust the reverse proxy's sign-in (a user name in a header) | The least to build | Needs a proxy that authenticates; one mistake in its setup lets anyone be anyone |
+| D. No sign-in, network rules only | Nothing to build | Anyone on the allowed network, and any program on a household device, can read and change every book |
+
+**Decision: A.**
+
+- **The app authenticates users itself, in server mode only.** Standalone keeps its per-launch token.
+- **Local accounts** have a name and a password. Passwords are stored only as Argon2id hashes, in a server file
+  separate from the book (schema design, open question 4), so a copied book or backup holds no credentials. A
+  password follows the rule for secrets: TLS or loopback only (`SECRET_NEEDS_TLS`).
+- **OIDC** comes second, as an option the operator configures. Its users are the provider's `sub`. A user name in a
+  proxy's header is never accepted as a sign-in.
+- **A session** is a random token in a cookie (`HttpOnly`, `SameSite`, and `Secure` over TLS), checked on every
+  `/api/` request except those needed to sign in, else 401 `UNAUTHORIZED`. The server keeps the session, so signing
+  out, an expiry or removing a user ends it at once. `SameSite` does not replace the Origin check: it ignores ports.
+- **Signing in and unlocking the book stay separate** (schema design D18.5). A signed-in user may use the book;
+  roles are not part of this decision.
+- **Never logged, nor in an error parameter:** account names, passwords, session tokens, a provider's `sub` (it can be
+  an email address) and the OIDC client secret.
+- **What `/api/ws` requires then.** The upgrade passes the network, `Host` and `Origin` checks as now, and must also
+  carry a valid session, else 401 `UNAUTHORIZED` before it opens. So a client that sends no `Origin` needs a session
+  too. Nothing, the book's state included, is sent to a socket without one. A socket belongs to the session that
+  opened it: the server closes it when that session ends, and its pings do not keep a session alive.
 
 ## Book files
 
