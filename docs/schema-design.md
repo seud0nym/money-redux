@@ -1589,8 +1589,8 @@ How it is used:
       (`BOOK_KEY_FILE_CHANGED`). A password change with the recovery key does not start from a key file: it replaces
       the readable one it finds, sets aside an unreadable one, and makes the first one if there is none.
     - Writes, a re-key's rename over the key file and the sweep below run one at a time in the process, and the
-      book's lock (`BookLock`) keeps other processes out. Before publishing or deleting the temporary file, a write
-      checks that it still holds the bytes it wrote.
+      book's lock (`BookLock`) keeps other processes out. A write publishes the temporary file only if it
+      still holds the bytes it wrote, and deletes it after a failure only if it holds those or the first of them.
     - Any other failure before the new file is in place is `BOOK_KEY_FILE_WRITE_FAILED`, with the old key file
       unchanged; a failed folder fsync after it is `BOOK_KEY_FILE_SYNC_FAILED`, with the new one in place.
     - A leftover `.keys.tmp` is deleted at start (`BookStarter`) and logged as `book.key_file_leftover_deleted`, but

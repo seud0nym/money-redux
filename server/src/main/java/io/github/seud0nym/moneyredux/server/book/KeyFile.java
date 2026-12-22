@@ -349,9 +349,7 @@ public final class KeyFile {
     Path temp = tempPathFor(bookFile);
     byte[] json = toJson();
     synchronized (WRITES) {
-      // Whether the temporary name is this write's, and whether all its bytes are there.
       boolean made = false;
-      boolean whole = false;
       try {
         if (json.length > MAX_FILE_BYTES) {
           // read would refuse it: never put a key file in place that cannot be read.
@@ -361,7 +359,6 @@ public final class KeyFile {
           made = true;
           writeDurably(channel, json);
         }
-        whole = true;
         written.run();
         if (!holds(temp, json)) {
           // Not the file this write made: something outside the app replaced or removed it.
@@ -383,7 +380,8 @@ public final class KeyFile {
       } catch (IOException | RuntimeException e) {
         if (made) {
           try {
-            if (!whole || holds(temp, json)) {
+            // Only what this write left there: all of its bytes, or the first of them.
+            if (holdsStartOf(temp, json)) {
               Files.deleteIfExists(temp);
             }
           } catch (IOException | RuntimeException cleanup) {
@@ -432,9 +430,19 @@ public final class KeyFile {
 
   /** Whether the file, not a link, holds exactly these bytes. */
   private static boolean holds(Path file, byte[] bytes) throws IOException {
-    return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-        && Files.size(file) == bytes.length
-        && Arrays.equals(Files.readAllBytes(file), bytes);
+    return holdsStartOf(file, bytes) && Files.size(file) == bytes.length;
+  }
+
+  /**
+   * Whether the file, not a link, holds these bytes or the first of them, as a failed write may.
+   */
+  private static boolean holdsStartOf(Path file, byte[] bytes) throws IOException {
+    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > bytes.length) {
+      return false;
+    }
+    byte[] there = Files.readAllBytes(file);
+    return there.length <= bytes.length
+        && Arrays.equals(there, 0, there.length, bytes, 0, there.length);
   }
 
   /**

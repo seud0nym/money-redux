@@ -781,6 +781,20 @@ class KeyFileTest {
   }
 
   @Test
+  void aPartlyWrittenTemporaryFileIsNeverPublishedAndIsDeleted() throws IOException {
+    KeyFile first = writeValid();
+    byte[] before = keyFileBytes();
+    KeyFile f = first.withPasswordWrap(KeyFile.PASSWORD, PASSWORD, dataKey, CHEAP);
+    Path temp = KeyFile.tempPathFor(book);
+    String half = new String(f.toJson(), UTF_8).substring(0, 100);
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED,
+        reasonOf(() -> f.replace(book, first.fileKeyId(), log, () -> put(temp, half))));
+    assertArrayEquals(before, keyFileBytes());
+    assertFalse(Files.exists(temp));
+  }
+
+  @Test
   void twoOverlappingReplacementsRunOneAfterTheOther() throws Exception {
     KeyFile start = writeValid();
     KeyFile a = start.withPasswordWrap(KeyFile.PASSWORD, PASSWORD, dataKey, CHEAP);
