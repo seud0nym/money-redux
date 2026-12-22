@@ -3,7 +3,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { ApiError, apiError } from '../api/errors'
 import type { components } from '../api/schema'
-import { isCurrencyChanged } from '../register/useEntry'
+import { isCurrencyChanged, isUidInUse } from '../register/useEntry'
 
 export type ScheduleDetail = components['schemas']['ScheduleDetail']
 export type ScheduleInput = components['schemas']['ScheduleInput']
@@ -92,9 +92,17 @@ export function useSaveSchedule() {
       if (error || !data) throw apiError(error)
       return data
     },
-    onSuccess: () => refresh(client),
+    onSuccess: (_, { input }) => {
+      if (input.newPayeeName) void client.invalidateQueries({ queryKey: ['payees'] })
+      refresh(client)
+    },
     // The form still shows the currency the amount was refused in.
-    onError: (err) => {
+    onError: (err, { input }) => {
+      // An earlier save, its answer lost, may have made the schedule and its new payee.
+      if (input.newPayeeName && isUidInUse(err)) {
+        void client.invalidateQueries({ queryKey: ['payees'] })
+        refresh(client)
+      }
       if (isCurrencyChanged(err)) void client.invalidateQueries({ queryKey: ['accounts'] })
     },
   })
@@ -139,18 +147,5 @@ export function useChangeOccurrence() {
       return data
     },
     onSettled: () => refresh(client),
-  })
-}
-
-/** Creates a payee for a name typed that matches none, and returns its uid. */
-export function useCreatePayee() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: async (name: string) => {
-      const { data, error } = await api.POST('/api/payees', { body: { name } })
-      if (error || !data) throw apiError(error)
-      return data
-    },
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['payees'] }),
   })
 }

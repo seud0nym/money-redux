@@ -33,6 +33,7 @@ final class ScheduleInputParser {
           "uid",
           "accountUid",
           "payeeUid",
+          "newPayeeName",
           "memo",
           "number",
           "amountCents",
@@ -67,6 +68,13 @@ final class ScheduleInputParser {
     }
     String accountUid = body.optionalString("accountUid");
     String payeeUid = body.optionalString("payeeUid");
+    String newPayeeName = body.optionalString("newPayeeName");
+    if (newPayeeName != null) {
+      if (payeeUid != null) {
+        throw badRequest("newPayeeName");
+      }
+      newPayeeName = Lists.name(newPayeeName, "newPayeeName");
+    }
     String memo = body.optionalString("memo");
     String number = body.optionalString("number");
     long amountCents = body.requiredLong("amountCents");
@@ -147,6 +155,7 @@ final class ScheduleInputParser {
         ownUid,
         accountUid,
         payeeUid,
+        newPayeeName,
         memo,
         number,
         amountCents,
