@@ -186,6 +186,37 @@ describe('kind-dependent fields', () => {
     })
   })
 
+  it('keeps the related account of a cash account it edits', async () => {
+    const cash = { ...detail, kind: 'cash', relatedAccountUid: 'a-9' }
+    get.mockImplementation(async (path: string) =>
+      path === '/api/accounts'
+        ? { data: list, error: undefined }
+        : { data: structuredClone(cash), error: undefined },
+    )
+    put.mockResolvedValue({ data: cash, error: undefined })
+    renderAt('/accounts/a-1/edit')
+    await userEvent.type(await screen.findByLabelText('Name'), ' Renamed')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByTestId('list-page')
+    expect(put.mock.calls[0][1].body).toMatchObject({
+      name: 'Canary Cheque Renamed',
+      relatedAccountUid: 'a-9',
+    })
+  })
+
+  it('sends no related account for a new account that is not an investment', async () => {
+    post.mockResolvedValue({ data: detail, error: undefined })
+    renderAt('/accounts/new')
+    await userEvent.type(await screen.findByLabelText('Name'), 'Canary Cash')
+    const kind = screen.getByLabelText('Kind')
+    await userEvent.selectOptions(kind, 'investment')
+    await userEvent.selectOptions(screen.getByLabelText('Related account'), 'a-1')
+    await userEvent.selectOptions(kind, 'cash')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByTestId('list-page')
+    expect(post.mock.calls[0][1].body).toMatchObject({ kind: 'cash', relatedAccountUid: null })
+  })
+
   it('sends no group when "No group" is chosen, and the kind default for forecasting', async () => {
     post.mockResolvedValue({ data: detail, error: undefined })
     renderAt('/accounts/new')
