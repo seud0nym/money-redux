@@ -193,6 +193,20 @@ class MnyImportSampleTest {
       assertTrue(r.count(ImportCount.INVESTMENT_TXN) > 0);
       assertTrue(r.count(ImportCount.INVESTMENT_LOT) > 0);
 
+      // Cards (issue 261): Money pays the two PIF cards in full, but only one was ever balanced
+      // against a statement (November 2026, month end), so only it has a closing day.
+      var cards =
+          bk.dsl()
+              .selectFrom(ACCOUNT)
+              .where(ACCOUNT.PAYMENT_RULE.isNotNull().or(ACCOUNT.STATEMENT_DAY.isNotNull()))
+              .fetch();
+      assertEquals(1, cards.size());
+      assertEquals("Credit Card PIF AB", cards.get(0).getName());
+      assertEquals("statement_balance", cards.get(0).getPaymentRule());
+      assertEquals(-1L, cards.get(0).getStatementDay());
+      assertEquals(1L, r.count(ImportCount.CARD_PAID_IN_FULL));
+      assertEquals(1L, r.count(ImportCount.CARD_PAID_IN_FULL_NO_STATEMENT_DAY));
+
       // Loans, schedules and the budget (sample-scheduled_bills.csv, sample README).
       assertEquals(8, bk.dsl().fetchCount(LOAN));
       assertEquals(8, bk.dsl().fetchCount(LOAN_RATE));

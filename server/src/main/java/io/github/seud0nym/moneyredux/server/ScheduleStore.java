@@ -39,7 +39,7 @@ import org.jooq.impl.DSL;
 public final class ScheduleStore {
 
   /** The {@code account.payment_rule} of a card paid its statement balance. */
-  static final String STATEMENT_BALANCE = "statement_balance";
+  public static final String STATEMENT_BALANCE = "statement_balance";
 
   private ScheduleStore() {}
 

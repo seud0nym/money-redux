@@ -78,6 +78,8 @@ public enum Field implements LogField {
   DISTINCT(FieldKind.NUM),
   MINUS_ONE(FieldKind.NUM),
   COUNT(FieldKind.NUM),
+  WITH_SPENDING(FieldKind.NUM),
+  WITH_STATEMENT_DAY(FieldKind.NUM),
   VOID_COUNT(FieldKind.NUM),
   ROWS_SOURCE(FieldKind.NUM),
   ROWS_STAGED(FieldKind.NUM),

@@ -9,6 +9,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.IMPORT_RUN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.INSTITUTION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE_ALIAS;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SPLIT_CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
@@ -359,6 +360,57 @@ class MnyImportTest {
   private ImportResult importHappy() {
     bk.removeDefault("asset");
     return run(happy());
+  }
+
+  // ---- cards paid in full (issue 261) ----
+
+  private AccountRecord card(long mnyId) {
+    return bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.MNY_ID.eq(mnyId)).fetchSingle();
+  }
+
+  @Test
+  void aCardPaidInFullPaysItsStatementBalanceOnceItsClosingDayIsKnown() {
+    StagingFixture fx =
+        staging()
+            .account(101, "CANARY_CARD_A", "credit_card", "2024-01-01", 0)
+            .account(102, "CANARY_CARD_B", "credit_card", "2024-01-01", 0)
+            .account(103, "CANARY_CARD_C", "credit_card", "2024-01-01", 0)
+            .account(104, "CANARY_CARD_D", "credit_card", "2024-01-01", 0)
+            .paidInFull(101, 20, "2024-02-20")
+            .paidInFull(102, null, null)
+            .paidInFull(103, null, null)
+            .set("account", 103, "closed_on", "2024-03-01")
+            .paidInFull(104, 15, "2024-02-15")
+            .set("account", 104, "is_paid_in_full", 0);
+    ImportResult r = run(fx);
+
+    assertEquals("statement_balance", card(101).getPaymentRule());
+    assertEquals(20L, card(101).getStatementDay());
+    for (long id : List.of(102L, 103L, 104L)) {
+      assertNull(card(id).getPaymentRule());
+      assertNull(card(id).getStatementDay());
+    }
+    assertEquals(1L, r.count(ImportCount.CARD_PAID_IN_FULL));
+    assertEquals(
+        1L, r.count(ImportCount.CARD_PAID_IN_FULL_NO_STATEMENT_DAY), "a closed card is no concern");
+  }
+
+  @Test
+  void aBillThatPaysACardInFullIsCheckedAgainstMoneysAmountAndKeepsIt() {
+    // The card owes 300.00 and its bill says 55.00: once the rule is on, the app works out 300.00,
+    // which must not be taken for an import error.
+    StagingFixture fx =
+        staging()
+            .account(101, "CANARY_BANK", "bank", "2024-01-01", 100000)
+            .account(102, "CANARY_CARD", "credit_card", "2024-01-01", -30000)
+            .paidInFull(102, -1, "2024-01-31")
+            .schedule(901, 101L, -5500, "monthly", 1, "2024-02-15", "2024-02-15")
+            .set("schedule", 901, "transfer_account_id", 102L);
+    run(fx);
+    assertEquals("statement_balance", card(102).getPaymentRule());
+    var bill = bk.dsl().selectFrom(SCHEDULE).fetchSingle();
+    assertEquals(-5500L, bill.getAmountCents());
+    assertEquals("fixed", bill.getAmountMethod());
   }
 
   // ---- import_run, counts, log ----
