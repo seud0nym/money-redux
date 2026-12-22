@@ -2,6 +2,7 @@ import { Alert, Button, Loader, Modal, NativeSelect, Stack } from '@mantine/core
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '../api/errors'
+import { isWithin } from './categoryTree'
 import { listError } from './listError'
 import { MergeConfirm } from './MergeConfirm'
 import {
@@ -11,11 +12,6 @@ import {
   useCategory,
   useMergeCategory,
 } from './useLists'
-
-/** Whether `path` is `under` or below it. */
-function isWithin(path: string[], under: string[]): boolean {
-  return under.length <= path.length && under.every((name, i) => path[i] === name)
-}
 
 function Steps({
   from,

@@ -246,4 +246,73 @@ describe('categories page', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Merge' }))
     expect(await screen.findByText(en.errors.MERGE_TOO_DEEP)).toBeInTheDocument()
   })
+
+  async function openMove(name: string) {
+    const dialog = await openDialog(`Move ${name}`)
+    const under = await within(dialog).findByLabelText('Move under')
+    const values = within(under)
+      .getAllByRole<HTMLOptionElement>('option')
+      .map((o) => o.value)
+      .filter((v) => v !== '')
+    return { dialog, under, values }
+  }
+
+  async function moveTo(name: string, target: string) {
+    const opened = await openMove(name)
+    await userEvent.selectOptions(opened.under, target)
+    await userEvent.click(within(opened.dialog).getByRole('button', { name: 'Move' }))
+    return opened.dialog
+  }
+
+  // Each case: the category, and what it can be moved to.
+  it.each([
+    // Two levels below it, so only the top level would do, and it is there already.
+    ['Canary Food', []],
+    // One level below it: under a top-level category of its kind, hidden ones included.
+    ['Canary Food : Canary Groceries', ['top', 'c-4', 'c-5']],
+    // A leaf: under anything of its kind above the third level but where it is.
+    ['Canary Food : Canary Groceries : Canary Fruit', ['top', 'c-1', 'c-4', 'c-5']],
+    // At the top level already.
+    ['Canary Travel', ['c-1', 'c-2', 'c-4']],
+    // The only one of its kind.
+    ['Canary Wages', []],
+  ])('offers only the targets the server accepts for %s', async (name, expected) => {
+    renderPage()
+    const { values } = await openMove(name)
+    expect([...values].sort()).toEqual([...expected].sort())
+  })
+
+  it('moves under another category with the version read', async () => {
+    renderPage()
+    await moveTo('Canary Travel', 'c-2')
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][0]).toBe('/api/categories/{uid}/move')
+    expect(post.mock.calls[0][1]).toEqual({
+      params: { path: { uid: 'c-5' }, query: { version: 7 } },
+      body: { parentUid: 'c-2' },
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('moves to the top level', async () => {
+    renderPage()
+    await moveTo('Canary Food : Canary Groceries', 'top')
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1].body).toEqual({ parentUid: null })
+  })
+
+  it.each([
+    ['MOVE_CYCLE', en.errors.MOVE_CYCLE],
+    ['MOVE_KIND_MISMATCH', en.errors.MOVE_KIND_MISMATCH],
+    ['MOVE_TOO_DEEP', en.errors.MOVE_TOO_DEEP],
+    ['CONFLICT', 'Name would duplicate one that exists.'],
+  ])('shows the refusal %s as text', async (code, text) => {
+    post.mockResolvedValue({
+      data: undefined,
+      error: { code, params: { field: code === 'CONFLICT' ? 'name' : 'parentUid' } },
+    })
+    renderPage()
+    const dialog = await moveTo('Canary Travel', 'c-1')
+    expect(await within(dialog).findByText(text)).toBeInTheDocument()
+  })
 })

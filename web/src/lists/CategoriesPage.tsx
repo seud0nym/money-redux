@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CategoryForm } from './CategoryForm'
 import { CategoryMerge } from './CategoryMerge'
+import { CategoryMove } from './CategoryMove'
 import { listError } from './listError'
 import { ListHeader } from './ListHeader'
 import { RowActions } from './RowActions'
@@ -29,6 +30,7 @@ export function CategoriesPage() {
   const categories = useAllCategories(query, showHidden)
   const hide = useHideCategory()
   const [editing, setEditing] = useState<CategoryItem | null>(null)
+  const [moving, setMoving] = useState<CategoryItem | null>(null)
   const [merging, setMerging] = useState<CategoryItem | null>(null)
   const path = (c: CategoryItem) => (c.path ?? []).join(t('register.pathSeparator'))
 
@@ -92,6 +94,7 @@ export function CategoriesPage() {
                         disabled={hide.isPending}
                         onEdit={() => setEditing(c)}
                         onHide={() => hide.mutate({ uid: c.uid ?? '', hidden: !c.hidden })}
+                        onMove={() => setMoving(c)}
                         onMerge={() => setMerging(c)}
                       />
                     </Table.Td>
@@ -103,6 +106,7 @@ export function CategoriesPage() {
         )
       })}
       {editing && <CategoryForm uid={editing.uid ?? ''} onClose={() => setEditing(null)} />}
+      {moving && <CategoryMove uid={moving.uid ?? ''} onClose={() => setMoving(null)} />}
       {merging && <CategoryMerge uid={merging.uid ?? ''} onClose={() => setMerging(null)} />}
     </Stack>
   )
