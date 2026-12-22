@@ -1,5 +1,7 @@
 package io.github.seud0nym.moneyredux.server.book;
 
+import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
+
 import com.exceptionfactory.jagged.UnsupportedRecipientStanzaException;
 import com.exceptionfactory.jagged.framework.stream.StandardDecryptingChannelFactory;
 import com.exceptionfactory.jagged.framework.stream.StandardEncryptingChannelFactory;
@@ -457,7 +459,8 @@ public final class Backup {
   private static Summary summarise(DataSource copy) {
     try {
       DSLContext dsl = DSL.using(copy, SQLDialect.SQLITE);
-      // Raw SQL: jOOQ has no PRAGMA, and its generated classes leave these tables out.
+      // Raw SQL where it must be: jOOQ has no PRAGMA, and its generated classes leave out Flyway's
+      // history and SQLite's own tables.
       if (!"ok".equals(dsl.fetchValue("pragma integrity_check(1)"))) {
         throw new BackupException(BackupException.Reason.CHECK_FAILED);
       }
@@ -471,7 +474,7 @@ public final class Backup {
       if (!(version instanceof Number n)) {
         throw new BackupException(BackupException.Reason.CHECK_FAILED);
       }
-      Object uid = dsl.fetchValue("select max(uid) from book");
+      String uid = dsl.select(DSL.max(BOOK.UID)).from(BOOK).fetchSingle().value1();
       Map<String, Long> checks = new TreeMap<>();
       for (Object view :
           dsl.fetchValues(
@@ -479,7 +482,7 @@ public final class Backup {
         String name = (String) view;
         checks.put(name, (long) dsl.fetchCount(DSL.table(DSL.name(name))));
       }
-      return new Summary((String) uid, n.intValue(), checks);
+      return new Summary(uid, n.intValue(), checks);
     } catch (BackupException e) {
       throw e;
     } catch (RuntimeException e) {
