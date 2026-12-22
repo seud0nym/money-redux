@@ -186,6 +186,14 @@ describe('payees page', () => {
     })
   })
 
+  it('groups the default category choices by kind', async () => {
+    renderPage()
+    const dialog = await openEditor()
+    expect(
+      within(within(dialog).getByRole('group', { name: 'Income' })).getByRole('option'),
+    ).toHaveTextContent('Canary Pay')
+  })
+
   it('removes an alias', async () => {
     renderPage()
     const dialog = await openEditor()

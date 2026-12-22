@@ -9,6 +9,15 @@ import { ListHeader } from './ListHeader'
 import { RowActions } from './RowActions'
 import { type CategoryItem, useAllCategories, useHideCategory } from './useLists'
 
+function byPath(a: CategoryItem, b: CategoryItem): number {
+  const [x, y] = [a.path ?? [], b.path ?? []]
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const order = x[i].localeCompare(y[i])
+    if (order) return order
+  }
+  return x.length - y.length
+}
+
 /** How far each level of subcategory is indented. */
 const INDENT_REM = 1.5
 
@@ -23,16 +32,13 @@ export function CategoriesPage() {
   const [merging, setMerging] = useState<CategoryItem | null>(null)
   const path = (c: CategoryItem) => (c.path ?? []).join(t('register.pathSeparator'))
 
-  // Path order, level by level, so a subcategory follows its parent. A search answers best match
-  // first, and then each row shows its whole path.
-  const all = [...(categories.data ?? [])].sort((a, b) => {
-    const [x, y] = [a.path ?? [], b.path ?? []]
-    for (let i = 0; i < Math.min(x.length, y.length); i++) {
-      const order = x[i].localeCompare(y[i])
-      if (order) return order
-    }
-    return x.length - y.length
-  })
+  // Browsing is in path order, level by level, so a subcategory follows its parent. A search keeps
+  // the server's order, best match first.
+  const all = query ? (categories.data ?? []) : [...(categories.data ?? [])].sort(byPath)
+  // A row under its parent is indented below it; in a search, or with its parent hidden, there is no
+  // row above to place it, so it shows its whole path.
+  const listed = new Set(all.map((c) => c.uid))
+  const nested = (c: CategoryItem) => !query && (!c.parentUid || listed.has(c.parentUid))
 
   return (
     <Stack>
@@ -67,8 +73,11 @@ export function CategoriesPage() {
                 {rows.map((c) => (
                   <Table.Tr key={c.uid}>
                     <Table.Td>
-                      <Text span style={{ paddingLeft: query ? 0 : `${c.depth * INDENT_REM}rem` }}>
-                        {query ? path(c) : c.name}
+                      <Text
+                        span
+                        style={{ paddingLeft: nested(c) ? `${c.depth * INDENT_REM}rem` : 0 }}
+                      >
+                        {nested(c) ? c.name : path(c)}
                       </Text>
                       {c.hidden && (
                         <Badge ml="xs" variant="light" color="gray">

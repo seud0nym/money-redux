@@ -103,9 +103,15 @@ function Form({
           onChange={(e) => setCategory(e.currentTarget.value)}
           data={[
             { value: '', label: t('lists.payees.noCategory') },
-            ...categories.map((c) => ({
-              value: c.uid ?? '',
-              label: (c.path ?? []).join(t('register.pathSeparator')),
+            // By kind: an income and an expense category may share a path.
+            ...(['expense', 'income'] as const).map((kind) => ({
+              group: t(`register.category.kinds.${kind}`),
+              items: categories
+                .filter((c) => c.kind === kind)
+                .map((c) => ({
+                  value: c.uid ?? '',
+                  label: (c.path ?? []).join(t('register.pathSeparator')),
+                })),
             })),
           ]}
         />

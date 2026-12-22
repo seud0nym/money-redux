@@ -140,6 +140,23 @@ describe('categories page', () => {
     )
   })
 
+  it('shows the whole path of a subcategory whose parent is hidden', async () => {
+    serve(() => ALL.filter((c) => c.uid !== 'c-1'))
+    renderPage()
+    expect(await screen.findByText('Canary Food : Canary Groceries')).toBeInTheDocument()
+    expect(screen.getByText('Canary Fruit')).toBeInTheDocument()
+  })
+
+  it('keeps the order the server gives a search', async () => {
+    serve((q) => (q.q ? [ALL[4], ALL[0]] : ALL.filter((c) => !c.hidden)))
+    renderPage()
+    await screen.findByText('Canary Groceries')
+    await userEvent.type(screen.getByLabelText('Search'), 'Canary')
+    await waitFor(() =>
+      expect(editLabels('Expense')).toEqual(['Edit Canary Travel', 'Edit Canary Food']),
+    )
+  })
+
   it('hides a category with the version read', async () => {
     renderPage()
     await userEvent.click(await screen.findByRole('button', { name: 'Hide Canary Travel' }))
