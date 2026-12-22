@@ -7,6 +7,8 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE_ALIAS;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY_PRICE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
 
@@ -17,6 +19,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Record;
@@ -28,11 +31,15 @@ import org.jooq.impl.DSL;
  * What a re-import removes of what was made in the app (docs/schema-design.md, D15): re-importing
  * the Money file puts the accounts that come from it back to what it says, so an entry made in the
  * app in one of them goes. Kept, it would leave the account at another balance than Money's, and
- * the same entry made in both would be there twice.
+ * the same entry made in both would be there twice. So does a price the app holds for a security
+ * from Money, which would give an investment account another value than Money's.
  *
  * <p>Each row removed is counted by table, for the user to confirm and for the re-import's counts.
  */
 final class AppEntries {
+
+  /** The sources of the prices a Money import writes; any other price is the app's. */
+  static final Set<String> MONEYS_PRICES = Set.of("import", "transaction");
 
   /** Well under SQLite's limit on bound values. */
   private static final int BATCH = 500;
@@ -89,6 +96,34 @@ final class AppEntries {
                         .where(SCHEDULE_SPLIT.TRANSFER_ACCOUNT_ID.in(moneysAccounts()))));
     count(
         SCHEDULE, db.deleteFrom(SCHEDULE).where(SCHEDULE.MNY_ID.isNull().and(fromMoney)).execute());
+  }
+
+  /**
+   * Removes the prices typed in the app, or downloaded by it, for a security from Money, whatever
+   * the security's currency (issues #341 and #403). One on a day Money also has a price is left for
+   * Money's to replace, which counts it as a replaced edit: the day is still priced, so nothing is
+   * lost that the user must confirm. Prices of securities made in the app stay.
+   *
+   * @param inMoney whether Money has a price for a security, by its Money id, on a day
+   */
+  void removePrices(BiPredicate<Long, String> inMoney) {
+    for (Record r :
+        db.select(SECURITY.MNY_ID, SECURITY_PRICE.SECURITY_ID, SECURITY_PRICE.AS_OF)
+            .from(SECURITY_PRICE)
+            .join(SECURITY)
+            .on(SECURITY.ID.eq(SECURITY_PRICE.SECURITY_ID))
+            .where(SECURITY.MNY_ID.isNotNull())
+            .and(SECURITY_PRICE.SOURCE.notIn(MONEYS_PRICES))
+            .fetch()) {
+      if (!inMoney.test(r.get(SECURITY.MNY_ID), r.get(SECURITY_PRICE.AS_OF))) {
+        count(
+            SECURITY_PRICE,
+            db.deleteFrom(SECURITY_PRICE)
+                .where(SECURITY_PRICE.SECURITY_ID.eq(r.get(SECURITY_PRICE.SECURITY_ID)))
+                .and(SECURITY_PRICE.AS_OF.eq(r.get(SECURITY_PRICE.AS_OF)))
+                .execute());
+      }
+    }
   }
 
   private static org.jooq.Select<org.jooq.Record1<Long>> moneysAccounts() {

@@ -17,7 +17,8 @@ public enum SyncAction {
   HIDDEN,
   /**
    * Made in the app and not in Money: removed. Every entry in an account from Money, with the other
-   * side of its transfers, and the app's payees and categories that nothing uses any more.
+   * side of its transfers, the app's prices of Money's securities, and the app's payees and
+   * categories that nothing uses any more.
    */
   APP_REMOVED,
   /**

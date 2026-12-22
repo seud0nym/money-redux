@@ -767,8 +767,7 @@ class ReimportTest {
     appCurrency(502, "USD");
     manualPrice(changed, "2024-04-01", 1_000_000_000_000L);
     manualPrice(changed, "2024-04-02", 1_010_000_000_000L);
-    // In Money's currency, so these stay: one on another imported security, one on an app security.
-    manualPrice(id(SECURITY, 501), "2024-04-01", 50_000_000_000L);
+    // On a security made in the app, so it stays.
     long own =
         bk.dsl()
             .insertInto(SECURITY)
@@ -780,17 +779,17 @@ class ReimportTest {
             .fetchOne(SECURITY.ID);
     manualPrice(own, "2024-04-01", 20_000_000_000L);
 
-    ImportResult r = run(moneyWithUnusedSecurity());
+    ImportResult r = runConfirming(2, moneyWithUnusedSecurity());
 
     assertEquals("AUD", currency(502));
     assertEquals(List.of(), priceDays(changed), "no price is left to be read in Money's currency");
     assertEquals(1L, r.synced("security", SyncAction.UPDATED));
     assertEquals(1L, r.synced("security", SyncAction.REPLACED_APP_EDITS));
-    assertEquals(2L, r.synced("security_price", SyncAction.DELETED));
-    assertEquals(2L, r.synced("security_price", SyncAction.REPLACED_APP_EDITS));
-    assertEquals(2L, countsJson(r.importRunId(), "$.tables.security_price.deleted"));
-    assertEquals(3L, countsJson(r.importRunId(), "$.replaced_app_edits"));
-    assertEquals(List.of("2024-03-01", "2024-04-01"), priceDays(id(SECURITY, 501)));
+    assertEquals(2L, r.synced("security_price", SyncAction.APP_REMOVED));
+    assertEquals(0L, r.synced("security_price", SyncAction.DELETED));
+    assertEquals(0L, r.synced("security_price", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(2L, countsJson(r.importRunId(), "$.tables.security_price.app_removed"));
+    assertEquals(1L, countsJson(r.importRunId(), "$.replaced_app_edits"));
     assertEquals(List.of("2024-04-01"), priceDays(own));
 
     ImportResult again = run(moneyWithUnusedSecurity());
@@ -808,7 +807,8 @@ class ReimportTest {
     manualPrice(security, "2024-04-02", 1_010_000_000_000L);
 
     // Money now has a price on one of the days.
-    ImportResult r = run(moneyWithUnusedSecurity().price(502, "2024-04-01", 7_000_000));
+    ImportResult r =
+        runConfirming(1, moneyWithUnusedSecurity().price(502, "2024-04-01", 7_000_000));
 
     assertEquals("AUD", currency(502));
     var price =
@@ -820,22 +820,120 @@ class ReimportTest {
     assertEquals(70_000_000_000L, price.getPriceE10());
     assertEquals("import", price.getSource());
     assertEquals(1L, r.synced("security_price", SyncAction.INSERTED));
-    assertEquals(2L, r.synced("security_price", SyncAction.DELETED));
-    assertEquals(2L, r.synced("security_price", SyncAction.REPLACED_APP_EDITS), "counted once");
+    assertEquals(1L, r.synced("security_price", SyncAction.APP_REMOVED));
+    assertEquals(1L, r.synced("security_price", SyncAction.REPLACED_APP_EDITS));
+  }
+
+  /** Enters a price as the app does: over the one already on that day, if any. */
+  private void price(long securityId, String asOf, long priceE10, String source) {
+    bk.dsl()
+        .insertInto(SECURITY_PRICE)
+        .set(SECURITY_PRICE.SECURITY_ID, securityId)
+        .set(SECURITY_PRICE.AS_OF, asOf)
+        .set(SECURITY_PRICE.PRICE_E10, priceE10)
+        .set(SECURITY_PRICE.SOURCE, source)
+        .onConflict(SECURITY_PRICE.SECURITY_ID, SECURITY_PRICE.AS_OF)
+        .doUpdate()
+        .set(SECURITY_PRICE.PRICE_E10, priceE10)
+        .set(SECURITY_PRICE.SOURCE, source)
+        .execute();
+  }
+
+  /** Every price of a security, as "day price source". */
+  private List<String> prices(long securityId) {
+    return bk.dsl()
+        .selectFrom(SECURITY_PRICE)
+        .where(SECURITY_PRICE.SECURITY_ID.eq(securityId))
+        .orderBy(SECURITY_PRICE.AS_OF)
+        .fetch(p -> p.getAsOf() + " " + p.getPriceE10() + " " + p.getSource());
   }
 
   @Test
-  void aManualPriceInMoneysCurrencyIsKept() {
+  void pricesTypedOrDownloadedForMoneysSecuritiesGoOnceConfirmed() {
+    run(money());
+    long security = id(SECURITY, 501);
+    List<String> moneys = prices(security);
+    price(security, "2024-02-15", 40_000_000_000L, "manual");
+    price(security, "2024-04-01", 90_000_000_000L, "manual");
+    price(security, "2024-04-02", 91_000_000_000L, "download");
+
+    AppRemoval asked = refusedRemoval(money());
+    assertEquals(Map.of("security_price", 3L), asked.rows());
+    assertEquals(4, prices(security).size(), "nothing goes before it is confirmed");
+
+    ImportResult r = runConfirming(3, money());
+
+    assertEquals(moneys, prices(security));
+    assertEquals(3L, r.synced("security_price", SyncAction.APP_REMOVED));
+    assertEquals(3L, countsJson(r.importRunId(), "$.tables.security_price.app_removed"));
+    assertEquals(0L, r.synced(SyncAction.DELETED));
+    assertEquals(0L, r.synced(SyncAction.REPLACED_APP_EDITS));
+    assertEquals(0L, run(money()).synced(SyncAction.APP_REMOVED), "nothing is left to confirm");
+  }
+
+  @Test
+  void aPriceTypedOverMoneysGoesBackToMoneysWithNothingToConfirm() {
+    run(money());
+    long security = id(SECURITY, 501);
+    List<String> moneys = prices(security);
+    price(security, "2024-03-01", 90_000_000_000L, "manual");
+
+    ImportResult r = run(money());
+
+    assertEquals(moneys, prices(security));
+    assertEquals(1L, r.synced("security_price", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(0L, r.synced("security_price", SyncAction.APP_REMOVED));
+  }
+
+  @Test
+  void pricesTypedForASecurityGoneFromMoneyAreCountedAndGoWithIt() {
     run(moneyWithUnusedSecurity());
-    manualPrice(id(SECURITY, 502), "2024-04-01", 1_000_000_000_000L);
+    price(id(SECURITY, 502), "2024-04-01", 10_000_000_000L, "manual");
 
-    // The security changes in Money, but not its currency.
-    ImportResult r =
-        run(moneyWithUnusedSecurity().set("security", 502, "name", "CANARY_RENAMED_SECURITY"));
+    ImportResult r = runConfirming(1, money());
 
-    assertEquals(1L, r.synced("security", SyncAction.UPDATED));
-    assertEquals(List.of("2024-04-01"), priceDays(id(SECURITY, 502)));
-    assertEquals(0L, r.synced("security_price", SyncAction.DELETED));
+    assertEquals(1L, r.synced("security_price", SyncAction.APP_REMOVED));
+    assertEquals(1L, r.synced("security", SyncAction.DELETED));
+    assertEquals(0, bk.dsl().fetchCount(SECURITY, SECURITY.MNY_ID.eq(502L)));
+  }
+
+  /** The unused security with one price, which Money takes from its latest transaction. */
+  private StagingFixture moneyWithTransactionPrice(String asOf, long priceMicros) {
+    return moneyWithUnusedSecurity()
+        .price(502, asOf, priceMicros)
+        .exec("update security_price set source = 'transaction' where security_id = 502");
+  }
+
+  @Test
+  void aPriceTypedOverOneFromMoneysTransactionGoesBackToMoneys() {
+    run(moneyWithTransactionPrice("2024-03-01", 7_000_000));
+    long security = id(SECURITY, 502);
+    price(security, "2024-03-01", 90_000_000_000L, "manual");
+
+    ImportResult r = run(moneyWithTransactionPrice("2024-03-01", 7_000_000));
+
+    assertEquals(List.of("2024-03-01 70000000000 transaction"), prices(security));
+    assertEquals(1L, r.synced("security_price", SyncAction.REPLACED_APP_EDITS));
+  }
+
+  @Test
+  void aPriceFromMoneysTransactionFollowsMoney() {
+    run(money());
+    ImportResult r = run(moneyWithTransactionPrice("2024-03-01", 7_000_000));
+    long security = id(SECURITY, 502);
+    assertEquals(List.of("2024-03-01 70000000000 transaction"), prices(security));
+    assertEquals(1L, r.synced("security_price", SyncAction.INSERTED));
+
+    // A later transaction in Money.
+    r = run(moneyWithTransactionPrice("2024-04-01", 8_000_000));
+    assertEquals(List.of("2024-04-01 80000000000 transaction"), prices(security));
+    assertEquals(1L, r.synced("security_price", SyncAction.INSERTED));
+    assertEquals(1L, r.synced("security_price", SyncAction.DELETED));
+
+    // Money has a price list for it now.
+    r = run(moneyWithUnusedSecurity().price(502, "2024-05-01", 9_000_000));
+    assertEquals(List.of("2024-05-01 90000000000 import"), prices(security));
+    assertEquals(0L, r.synced(SyncAction.APP_REMOVED));
   }
 
   @Test
