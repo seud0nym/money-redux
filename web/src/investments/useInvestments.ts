@@ -51,6 +51,7 @@ function useRefresh() {
   const client = useQueryClient()
   return () => {
     void client.invalidateQueries({ queryKey: ['investments'] })
+    void client.invalidateQueries({ queryKey: ['portfolio'] })
     void client.invalidateQueries({ queryKey: ['accounts'] })
     void client.invalidateQueries({ queryKey: ['account'] })
     void client.invalidateQueries({ queryKey: ['register'] })

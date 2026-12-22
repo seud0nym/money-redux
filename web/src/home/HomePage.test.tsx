@@ -18,6 +18,8 @@ const FAV = 'Favourite accounts'
 const BILLS = 'Bills and deposits'
 const SPEND = 'Spending by category'
 const FORECAST = 'Cash flow forecast'
+const ALLOC = 'Investment allocation'
+const PERF = 'Investment performance'
 const NOT_KEPT =
   'This browser would not keep or return your panel choices, so they apply to this visit only or not at all.'
 
@@ -97,10 +99,20 @@ const forecast = {
   accounts: [],
 }
 
+const portfolio = {
+  currency: 'USD',
+  accounts: 0,
+  totalCents: 0,
+  securities: [],
+  cash: [],
+  valueOnly: { accounts: 0, valueCents: 0 },
+}
+
 const get = vi.fn()
 vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...args) } }))
 // jsdom has no layout: the chart has its own tests.
 vi.mock('../bills/ForecastChart', () => ({ ForecastChart: () => <div data-testid="chart" /> }))
+vi.mock('../home/AllocationChart', () => ({ AllocationChart: () => <div data-testid="pie" /> }))
 
 function serve({
   accountList = accounts as unknown,
@@ -113,6 +125,7 @@ function serve({
     if (path === '/api/bills') return { data: { bills: billList }, error: undefined }
     if (path === '/api/spending') return { data: spending, error: undefined }
     if (path === '/api/forecast') return { data: forecast, error: undefined }
+    if (path === '/api/portfolio') return { data: portfolio, error: undefined }
     return { data: undefined, error: {} }
   })
 }
@@ -154,7 +167,7 @@ describe('home page', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
     await favLoaded()
     const names = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))
-    expect(names).toEqual([FAV, BILLS, FORECAST, SPEND])
+    expect(names).toEqual([FAV, BILLS, FORECAST, SPEND, ALLOC, PERF])
     expect(screen.queryByText(NOT_KEPT)).not.toBeInTheDocument()
   })
 
@@ -162,7 +175,7 @@ describe('home page', () => {
     renderPage('pseudo')
     expect(screen.getByRole('heading', { level: 1, name: pseudo('Home') })).toBeInTheDocument()
     await favLoaded()
-    for (const text of [FAV, BILLS, FORECAST, SPEND]) {
+    for (const text of [FAV, BILLS, FORECAST, SPEND, ALLOC, PERF]) {
       expect(screen.getByRole('region', { name: pseudo(text) })).toBeInTheDocument()
       expect(screen.queryByRole('region', { name: text })).not.toBeInTheDocument()
     }

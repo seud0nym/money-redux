@@ -254,6 +254,7 @@ class PortfolioApiTest extends ScheduleApiTestBase {
     JsonNode p = portfolio();
 
     assertEquals("AUD", p.get("currency").asText());
+    assertNumber(0, p, "accounts");
     assertNumber(0, p, "totalCents");
     assertEquals(0, p.get("securities").size());
     assertEquals(1, p.get("cash").size());
@@ -287,6 +288,7 @@ class PortfolioApiTest extends ScheduleApiTestBase {
 
     JsonNode p = portfolio();
 
+    assertNumber(2, p, "accounts");
     assertEquals(1, p.get("securities").size());
     JsonNode e = securityOf(p, s);
     assertEquals("CANARY_FUND", e.get("securityName").asText());
@@ -791,6 +793,7 @@ class PortfolioApiTest extends ScheduleApiTestBase {
 
     JsonNode p = portfolio();
 
+    assertNumber(0, p, "accounts"); // one is value-only, the other closed
     assertNumber(0, cashOf(p, "AUD"), "balanceCents");
     assertNumber(0, p, "totalCents");
     assertNumber(1_000, p.get("valueOnly"), "valueCents"); // its own balance only
@@ -998,6 +1001,7 @@ class PortfolioApiTest extends ScheduleApiTestBase {
 
     JsonNode p = portfolio();
 
+    assertNumber(0, p, "accounts");
     assertNumber(2, p.get("valueOnly"), "accounts");
     assertNumber(1_250, p.get("valueOnly"), "valueCents");
     assertEquals(0, p.get("securities").size());

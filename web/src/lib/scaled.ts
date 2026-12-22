@@ -10,16 +10,26 @@ export function formatScaled(
   minFraction = 0,
   maxFraction = scale,
 ): string {
+  const format = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: minFraction,
+    maximumFractionDigits: maxFraction,
+  })
+  return format.format(decimalString(value, scale))
+}
+
+/** An integer scaled by 10^`scale` as an exact decimal string, which `Intl.NumberFormat` takes as is. */
+export function decimalString(value: bigint | number, scale: number): `${number}` {
   const v = BigInt(value)
   const negative = v < 0n
   const padded = (negative ? -v : v).toString().padStart(scale + 1, '0')
   const whole = padded.slice(0, padded.length - scale)
   const fraction = padded.slice(padded.length - scale)
-  const format = new Intl.NumberFormat(locale, {
-    minimumFractionDigits: minFraction,
-    maximumFractionDigits: maxFraction,
-  })
-  return format.format(
-    `${negative ? '-' : ''}${whole}${scale ? `.${fraction}` : ''}` as `${number}`,
+  return `${negative ? '-' : ''}${whole}${scale ? `.${fraction}` : ''}` as `${number}`
+}
+
+/** Formats a ratio x 10^6 as a percentage for `locale`, with at most one decimal. */
+export function formatPercentE6(ratioE6: bigint | number, locale?: string): string {
+  return new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }).format(
+    decimalString(ratioE6, 6),
   )
 }
