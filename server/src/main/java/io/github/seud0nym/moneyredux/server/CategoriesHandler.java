@@ -26,9 +26,9 @@ import org.jooq.exception.IntegrityConstraintViolationException;
 /**
  * {@code GET /api/categories} (list and search, up to three levels) and {@code POST
  * /api/categories} (create inline from entry), {@code GET} and {@code PUT /api/categories/{uid}}
- * and {@code POST /api/categories/{uid}/merge} (rules: {@link CategoryStore}). A search matches the
- * category's full path, names joined by a colon, so "food:gro" finds a category named Groceries
- * under Food.
+ * and {@code POST /api/categories/{uid}/move} and {@code /merge} (rules: {@link CategoryStore}). A
+ * search matches the category's full path, names joined by a colon, so "food:gro" finds a category
+ * named Groceries under Food.
  */
 final class CategoriesHandler {
 
@@ -37,6 +37,7 @@ final class CategoriesHandler {
   static final String PATH = "/api/categories";
   static final String ITEM_PATH = "/api/categories/{uid}";
   static final String MERGE_PATH = "/api/categories/{uid}/merge";
+  static final String MOVE_PATH = "/api/categories/{uid}/move";
 
   /** The deepest level: depth is 0 to 2. */
   private static final int MAX_DEPTH = 2;
@@ -311,6 +312,62 @@ final class CategoriesHandler {
                 tx -> {
                   CategoryStore store = new CategoryStore(tx.dsl());
                   store.update(uid, version, in);
+                  return store.detail(uid);
+                });
+    ServerApp.changed(ctx, ChangeMessage.CATEGORY, uid, ChangeMessage.UPDATED);
+    ctx.json(out);
+  }
+
+  @OpenApi(
+      path = MOVE_PATH,
+      methods = HttpMethod.POST,
+      operationId = "moveCategory",
+      summary = "Move a category, with its subcategories, under another parent or to the top level",
+      tags = {"Categories"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      queryParams = {
+        @OpenApiParam(
+            name = TransactionsHandler.VERSION,
+            type = Long.class,
+            required = true,
+            description = "The version read; a stale one is refused with STALE")
+      },
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = MoveInput.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = CategoryDetail.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void move(Context ctx) {
+    RequestBody body = RequestBody.read(ctx, MoveInput.FIELDS);
+    // Required, though it may be null: an empty body must not move to the top level.
+    if (!body.has("parentUid")) {
+      throw RequestBody.badRequest("parentUid");
+    }
+    String parentUid = body.optionalString("parentUid");
+    long version = TransactionsHandler.version(ctx);
+    String uid = ctx.pathParam("uid");
+    CategoryDetail out =
+        ServerApp.dsl(ctx)
+            .transactionResult(
+                tx -> {
+                  CategoryStore store = new CategoryStore(tx.dsl());
+                  store.move(uid, version, parentUid);
                   return store.detail(uid);
                 });
     ServerApp.changed(ctx, ChangeMessage.CATEGORY, uid, ChangeMessage.UPDATED);

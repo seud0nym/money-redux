@@ -963,6 +963,8 @@ final class Reimport {
   /**
    * Before any row is written: unique columns of rows that change or go get a placeholder, and the
    * late references of rows that change or go are cleared, so that values can move between rows.
+   * Categories that change also go to the top level, to be put back parents first: one moved in the
+   * app may otherwise still hold another that is yet to leave, below the third level.
    */
   private void clear(Spec s, Plan p) {
     if (s.unique.isEmpty() && s.late.isEmpty()) {
@@ -988,6 +990,10 @@ final class Reimport {
       Map<org.jooq.Field<?>, Object> m = new LinkedHashMap<>();
       for (TableField<?, ?> f : s.unique) {
         m.put(f, f.getType() == String.class ? PLACEHOLDER + r.rec().get("uid") : null);
+      }
+      if (!gone && s.table.equals(CATEGORY)) {
+        m.put(CATEGORY.PARENT_ID, null);
+        m.put(CATEGORY.DEPTH, 0L);
       }
       if (gone || lateChanges.contains(r.key())) {
         for (TableField<?, ?> f : s.late) {

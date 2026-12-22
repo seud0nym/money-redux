@@ -32,7 +32,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Viewing, editing and merging payees and categories (issue 92). Synthetic data, canary strings.
+ * Viewing, editing and merging payees and categories (issue 92), and moving categories (issue 365).
+ * Synthetic data, canary strings.
  */
 class PickerEditApiTest {
 
@@ -284,6 +285,12 @@ class PickerEditApiTest {
         path + "/merge?version=" + version(path),
         "{\"intoUid\":\"" + intoUid + "\"}",
         status);
+  }
+
+  private JsonNode move(String path, String parentUid, int status) throws Exception {
+    String value = parentUid == null ? "null" : "\"" + parentUid + "\"";
+    return send(
+        "POST", path + "/move?version=" + version(path), "{\"parentUid\":" + value + "}", status);
   }
 
   private static void assertError(JsonNode e, String code, String field) {
@@ -632,6 +639,79 @@ class PickerEditApiTest {
       assertError(put(categoryPath(a), body, 400), "BAD_REQUEST", null);
     }
     send("PUT", categoryPath(Uid.next()) + "?version=1", "{\"name\":\"X\",\"hidden\":false}", 404);
+    assertEquals(snap, snapshot());
+  }
+
+  // ---- category move ----
+
+  @Test
+  void categoryMoveTakesItsSubcategoriesToAnotherParentAndToTheTop() throws Exception {
+    String from = expense(null, "CANARY_From");
+    String moved = expense(from, "CANARY_Moved");
+    String leaf = expense(moved, "CANARY_Leaf");
+    String to = expense(null, "CANARY_To");
+    String bank = account("CANARY_Bank", "bank");
+    String t = txn(bank, "2025-01-31", "standard", null, -1);
+    split(t, 0, -1, leaf);
+
+    // To the top level: the whole subtree comes up a level.
+    JsonNode d = move(categoryPath(moved), null, 200);
+    assertTrue(d.path("parentUid").isNull());
+    assertEquals(0, d.get("depth").asInt());
+    assertEquals(1, get(categoryPath(leaf)).get("depth").asInt());
+
+    d = move(categoryPath(moved), to, 200);
+    assertEquals(to, d.get("parentUid").asText());
+    assertEquals(1, d.get("depth").asInt());
+    assertEquals(2, get(categoryPath(leaf)).get("depth").asInt());
+    assertEquals("[\"CANARY_To\",\"CANARY_Moved\"]", d.get("path").toString());
+    assertEquals(0, num("select count(*) from v_chk_categories"));
+    assertEquals(id("category", leaf), num("select category_id from txn_split"));
+
+    // Under the parent it has already: nothing changes place.
+    assertEquals(to, move(categoryPath(moved), to, 200).get("parentUid").asText());
+  }
+
+  @Test
+  void categoryMoveToTheTopMayShareANameWithTheOtherKind() throws Exception {
+    category(null, "CANARY_Same", "income");
+    String moved = expense(expense(null, "CANARY_Parent"), "CANARY_Same");
+    assertTrue(move(categoryPath(moved), null, 200).path("parentUid").isNull());
+  }
+
+  @Test
+  void categoryMoveRefusalsWriteNothing() throws Exception {
+    String source = expense(null, "CANARY_Source");
+    String child = expense(source, "CANARY_Child");
+    String grandchild = expense(child, "CANARY_Grandchild");
+    String target = expense(null, "CANARY_Target");
+    String income = category(null, "CANARY_Income", "income");
+    String clash = expense(null, "CANARY_Clash");
+    expense(clash, "canary_child");
+    String topClash = expense(expense(null, "CANARY_Holder"), "canary_target");
+    String snap = snapshot();
+
+    for (String parent : new String[] {source, child, grandchild}) {
+      assertError(move(categoryPath(source), parent, 400), "MOVE_CYCLE", "parentUid");
+    }
+    assertError(move(categoryPath(source), income, 400), "MOVE_KIND_MISMATCH", "parentUid");
+    assertError(move(categoryPath(source), target, 400), "MOVE_TOO_DEEP", "parentUid");
+    assertError(move(categoryPath(child), clash, 409), "CONFLICT", "name");
+    assertError(move(categoryPath(topClash), null, 409), "CONFLICT", "name");
+    assertError(move(categoryPath(source), Uid.next(), 400), "UNKNOWN_REFERENCE", "parentUid");
+    String path = categoryPath(source) + "/move?version=" + version(categoryPath(source));
+    for (String body : new String[] {"{}", "{\"parentUid\":1}"}) {
+      assertError(send("POST", path, body, 400), "BAD_REQUEST", "parentUid");
+    }
+    assertError(
+        send(
+            "POST",
+            categoryPath(source) + "/move?version=" + (version(categoryPath(source)) - 1),
+            "{\"parentUid\":null}",
+            409),
+        "STALE",
+        null);
+    send("POST", categoryPath(Uid.next()) + "/move?version=1", "{\"parentUid\":null}", 404);
     assertEquals(snap, snapshot());
   }
 

@@ -1482,6 +1482,46 @@ class ReimportTest {
   }
 
   @Test
+  void categoriesMovedInTheAppGoBackWhereMoneyHasThem() {
+    StagingSupplier file =
+        () ->
+            money()
+                .category(307, 301L, "CANARY_X", "expense")
+                .category(310, 303L, "CANARY_B", "expense")
+                .category(311, 310L, "CANARY_C", "expense");
+    run(file.get());
+    // In the app: X to the top level, then B and its subcategory under X. Writing X back first
+    // would put C below the third level.
+    moveCategory(307, null, 0);
+    moveCategory(310, id(CATEGORY, 307), 1);
+
+    run(file.get());
+
+    var x = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(307L)).fetchOne();
+    var b = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(310L)).fetchOne();
+    var c = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(311L)).fetchOne();
+    assertEquals(id(CATEGORY, 301), x.getParentId());
+    assertEquals(1L, x.getDepth());
+    assertEquals(id(CATEGORY, 303), b.getParentId());
+    assertEquals(1L, b.getDepth());
+    assertEquals(id(CATEGORY, 310), c.getParentId());
+    assertEquals(2L, c.getDepth());
+  }
+
+  private interface StagingSupplier {
+    StagingFixture get();
+  }
+
+  private void moveCategory(long mnyId, Long parentId, long depth) {
+    bk.dsl()
+        .update(CATEGORY)
+        .set(CATEGORY.PARENT_ID, parentId)
+        .set(CATEGORY.DEPTH, depth)
+        .where(CATEGORY.MNY_ID.eq(mnyId))
+        .execute();
+  }
+
+  @Test
   void theBudgetStartMonthFollowsMoney() {
     run(money());
     assertEquals(7L, bk.dsl().fetchValue(BOOK.BUDGET_START_MONTH));

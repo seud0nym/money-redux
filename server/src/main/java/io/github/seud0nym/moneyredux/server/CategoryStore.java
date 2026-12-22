@@ -20,8 +20,8 @@ import org.jooq.Record;
 import org.jooq.impl.DSL;
 
 /**
- * Edits and merges categories. Run inside one database transaction. The version is the row's {@code
- * updated_at_ms}.
+ * Edits, moves and merges categories. Run inside one database transaction. The version is the row's
+ * {@code updated_at_ms}.
  */
 final class CategoryStore {
 
@@ -77,21 +77,85 @@ final class CategoryStore {
     lockForWrite();
     Record cur = current(uid, version);
     long id = cur.get(CATEGORY.ID);
-    Long parentId = cur.get(CATEGORY.PARENT_ID);
-    // A top-level name may be used once by income and once by expense.
-    Condition siblings =
-        parentId == null
-            ? CATEGORY.PARENT_ID.isNull().and(CATEGORY.KIND.eq(cur.get(CATEGORY.KIND)))
-            : CATEGORY.PARENT_ID.eq(parentId);
-    if (dsl.fetchExists(
-        CATEGORY, siblings.and(CATEGORY.NAME.eq(in.name())).and(CATEGORY.ID.ne(id)))) {
-      throw nameConflict();
-    }
+    checkNameFree(cur.get(CATEGORY.PARENT_ID), cur.get(CATEGORY.KIND), in.name(), id);
     dsl.update(CATEGORY)
         .set(CATEGORY.NAME, in.name())
         .set(CATEGORY.IS_HIDDEN, in.hidden() ? 1L : 0L)
         .where(CATEGORY.ID.eq(id))
         .execute();
+  }
+
+  /**
+   * Puts the category, with its subcategories, under {@code parentUid} (null: the top level), if it
+   * is still at {@code version}. Refused across kinds, into itself or its own subcategories, below
+   * the third level, or beside a sibling of the same name.
+   */
+  void move(String uid, long version, String parentUid) {
+    lockForWrite();
+    Record cur = current(uid, version);
+    long id = cur.get(CATEGORY.ID);
+    Long parentId = null;
+    long depth = 0;
+    if (parentUid != null) {
+      Record parent = dsl.select().from(CATEGORY).where(CATEGORY.UID.eq(parentUid)).fetchOne();
+      if (parent == null) {
+        throw new ApiException(400, ErrorCode.UNKNOWN_REFERENCE, Map.of("field", "parentUid"));
+      }
+      if (isUnder(parent, id)) {
+        throw new ApiException(400, ErrorCode.MOVE_CYCLE, Map.of("field", "parentUid"));
+      }
+      if (!Objects.equals(cur.get(CATEGORY.KIND), parent.get(CATEGORY.KIND))) {
+        throw new ApiException(400, ErrorCode.MOVE_KIND_MISMATCH, Map.of("field", "parentUid"));
+      }
+      parentId = parent.get(CATEGORY.ID);
+      depth = parent.get(CATEGORY.DEPTH) + 1;
+    }
+    if (depth + height(id) > MAX_DEPTH) {
+      throw new ApiException(400, ErrorCode.MOVE_TOO_DEEP, Map.of("field", "parentUid"));
+    }
+    checkNameFree(parentId, cur.get(CATEGORY.KIND), cur.get(CATEGORY.NAME), id);
+    // Parent and depth together, as the schema checks one against the other; the subcategories'
+    // depths follow (category_cascade).
+    dsl.update(CATEGORY)
+        .set(CATEGORY.PARENT_ID, parentId)
+        .set(CATEGORY.DEPTH, depth)
+        .where(CATEGORY.ID.eq(id))
+        .execute();
+  }
+
+  /** Whether {@code r} is the category {@code id} or anything under it. */
+  private boolean isUnder(Record r, long id) {
+    Record cur = r;
+    // Depth is at most 2, so this stops; the bound also stops a corrupt cycle.
+    for (int i = 0; cur != null && i <= MAX_DEPTH; i++) {
+      if (cur.get(CATEGORY.ID) == id) {
+        return true;
+      }
+      Long parent = cur.get(CATEGORY.PARENT_ID);
+      cur = parent == null ? null : byId(parent);
+    }
+    return false;
+  }
+
+  /** How many levels of subcategories the category has: 0 to 2. */
+  private int height(long id) {
+    List<Long> children =
+        dsl.select(CATEGORY.ID).from(CATEGORY).where(CATEGORY.PARENT_ID.eq(id)).fetch(CATEGORY.ID);
+    if (children.isEmpty()) {
+      return 0;
+    }
+    return dsl.fetchExists(CATEGORY, CATEGORY.PARENT_ID.in(children)) ? 2 : 1;
+  }
+
+  private void checkNameFree(Long parentId, String kind, String name, long id) {
+    // A top-level name may be used once by income and once by expense.
+    Condition siblings =
+        parentId == null
+            ? CATEGORY.PARENT_ID.isNull().and(CATEGORY.KIND.eq(kind))
+            : CATEGORY.PARENT_ID.eq(parentId);
+    if (dsl.fetchExists(CATEGORY, siblings.and(CATEGORY.NAME.eq(name)).and(CATEGORY.ID.ne(id)))) {
+      throw nameConflict();
+    }
   }
 
   /**
@@ -129,13 +193,8 @@ final class CategoryStore {
   private void checkMerge(Record from, Record into) {
     long id = from.get(CATEGORY.ID);
     // The target must not be the category itself or anything under it.
-    Record cur = into;
-    for (int i = 0; cur != null && i <= MAX_DEPTH; i++) {
-      if (cur.get(CATEGORY.ID) == id) {
-        throw RequestBody.badRequest("intoUid");
-      }
-      Long parent = cur.get(CATEGORY.PARENT_ID);
-      cur = parent == null ? null : byId(parent);
+    if (isUnder(into, id)) {
+      throw RequestBody.badRequest("intoUid");
     }
     if (!Objects.equals(from.get(CATEGORY.KIND), into.get(CATEGORY.KIND))) {
       throw new ApiException(400, ErrorCode.MERGE_KIND_MISMATCH, Map.of("field", "intoUid"));
