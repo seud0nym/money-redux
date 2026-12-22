@@ -7,9 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import java.net.URI;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -854,18 +852,18 @@ class BillsApiTest extends ScheduleApiTestBase {
   void enterAndSkipAcceptOnlyAJsonBody() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
     String s = schedule(a, -100, "monthly", 1, "2025-01-05", "2025-01-05");
+    byte[] body = body("2025-01-05", null).getBytes(StandardCharsets.UTF_8);
     for (String path : List.of(enterPath(s), skipPath(s))) {
       for (String type : new String[] {"text/plain", "application/x-www-form-urlencoded", null}) {
-        HttpRequest.Builder b =
-            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + path))
-                .POST(HttpRequest.BodyPublishers.ofString(body("2025-01-05", null)));
-        if (type != null) {
-          b.header("Content-Type", type);
-        }
-        HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
-        assertEquals(415, r.statusCode(), path + " " + type);
+        // Head and body in one write: the server answers 415 without reading the body, and on
+        // Windows a body that arrives after it has closed resets the connection, losing the answer.
+        RawRequest.Response r =
+            RawRequest.post(app.port(), path, "127.0.0.1:" + app.port(), type, body);
+        assertEquals(415, r.status(), path + " " + type);
         assertEquals("UNSUPPORTED_MEDIA_TYPE", json.readTree(r.body()).get("code").asText());
-        assertErrorBodyHasNoCanary(r);
+        for (String canary : CANARIES) {
+          assertFalse(r.body().contains(canary), "error body must not contain " + canary);
+        }
       }
     }
     assertLogHasNoCanary();
