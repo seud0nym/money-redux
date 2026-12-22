@@ -33,39 +33,52 @@ const ENTRIES = [
   'About',
 ]
 
-/** A window of the given form, which `resize` changes; jsdom has no layout, so only the media query says. */
-function windowOf(narrow: boolean) {
-  let matches = narrow
-  const listeners = new Set<(event: MediaQueryListEvent) => void>()
-  vi.spyOn(window, 'matchMedia').mockImplementation(
-    (query) =>
-      ({
-        get matches() {
-          return query.startsWith('(max-width') && matches
-        },
-        media: query,
-        onchange: null,
-        addEventListener: (_: string, l: (event: MediaQueryListEvent) => void) => {
-          if (query.startsWith('(max-width')) listeners.add(l)
-        },
-        removeEventListener: (_: string, l: (event: MediaQueryListEvent) => void) =>
-          listeners.delete(l),
-        addListener: () => {},
-        removeListener: () => {},
-        dispatchEvent: () => false,
-      }) as MediaQueryList,
+// jsdom has no layout, so the widths the header measures are made up: the logo, the hidden copy of
+// the menu (by the length of its text, as a longer language is wider) and the buttons.
+const LOGO = 120
+const ACTIONS = 130
+const PER_LETTER = 10
+
+/** A window of the given width, which `resize` changes. */
+function windowOf(initial: number) {
+  let width = initial
+  const observers = new Set<() => void>()
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      private callback: () => void
+      constructor(callback: () => void) {
+        this.callback = callback
+      }
+      observe() {
+        observers.add(this.callback)
+      }
+      unobserve() {}
+      disconnect() {
+        observers.delete(this.callback)
+      }
+    },
   )
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this instanceof HTMLImageElement) return LOGO
+    if (this.hasAttribute('data-menu-ruler')) return this.textContent.length * PER_LETTER
+    if (this.closest('header') && this.querySelector(':scope > button')) return ACTIONS
+    if (this.parentElement?.tagName === 'HEADER') return width
+    return 0
+  })
   return {
-    resize(toNarrow: boolean) {
-      matches = toNarrow
-      act(() => listeners.forEach((l) => l({ matches: toNarrow } as MediaQueryListEvent)))
+    resize(to: number) {
+      width = to
+      act(() => observers.forEach((notify) => notify()))
     },
   }
 }
 
-function renderApp() {
+function renderApp(language = 'en') {
   render(
-    <I18nextProvider i18n={createI18n('en')}>
+    <I18nextProvider i18n={createI18n(language)}>
       <QueryClientProvider client={createQueryClient()}>
         <MemoryRouter>
           <App />
@@ -79,11 +92,16 @@ const openButton = () => screen.findByRole('button', { name: 'Open menu' })
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
+
+// The English header needs about 1030 here, the pseudo-locale's over 1500.
+const NARROW = 600
+const WIDE = 1200
 
 describe('header menu in a narrow window', () => {
   it('puts every entry and the server state behind a menu button', async () => {
-    windowOf(true)
+    windowOf(NARROW)
     renderApp()
     const button = await openButton()
     expect(button).toHaveAttribute('aria-expanded', 'false')
@@ -99,7 +117,7 @@ describe('header menu in a narrow window', () => {
   })
 
   it('keeps Lock now and the theme button in the header', async () => {
-    windowOf(true)
+    windowOf(NARROW)
     renderApp()
     const header = within(await screen.findByRole('banner'))
     expect(await header.findByRole('button', { name: 'Lock now' })).toBeInTheDocument()
@@ -107,7 +125,7 @@ describe('header menu in a narrow window', () => {
   })
 
   it('closes after an entry is chosen', async () => {
-    windowOf(true)
+    windowOf(NARROW)
     renderApp()
     await userEvent.click(await openButton())
     await userEvent.click(await screen.findByRole('link', { name: 'About' }))
@@ -116,7 +134,7 @@ describe('header menu in a narrow window', () => {
   })
 
   it('is opened, walked and left by keyboard', async () => {
-    windowOf(true)
+    windowOf(NARROW)
     renderApp()
     const button = await openButton()
     button.focus()
@@ -138,7 +156,7 @@ describe('header menu in a narrow window', () => {
   })
 
   it('has a close button', async () => {
-    windowOf(true)
+    windowOf(NARROW)
     renderApp()
     await userEvent.click(await openButton())
     await userEvent.click(await screen.findByRole('button', { name: 'Close menu' }))
@@ -146,18 +164,36 @@ describe('header menu in a narrow window', () => {
   })
 
   it('gives way to the full menu when the window widens, and starts closed again', async () => {
-    const view = windowOf(true)
+    const view = windowOf(NARROW)
     renderApp()
     await userEvent.click(await openButton())
     await screen.findByRole('dialog')
 
-    view.resize(false)
+    view.resize(WIDE)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open menu' })).not.toBeInTheDocument()
     expect(within(screen.getByRole('navigation')).getAllByRole('link')).toHaveLength(ENTRIES.length)
 
-    view.resize(true)
+    view.resize(NARROW)
     expect(await openButton()).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})
+
+describe('header menu with longer translations', () => {
+  it('shows the full menu in English at a width that holds it', async () => {
+    windowOf(WIDE)
+    renderApp()
+    expect(within(await screen.findByRole('navigation')).getAllByRole('link')).toHaveLength(
+      ENTRIES.length,
+    )
+    expect(screen.queryByRole('button', { name: 'Open menu' })).not.toBeInTheDocument()
+  })
+
+  it('collapses at the same width when the entries are longer', async () => {
+    windowOf(WIDE)
+    renderApp('pseudo')
+    expect(await screen.findByRole('button', { name: /Öþéñ ɱéñü/ })).toBeInTheDocument()
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
   })
 })
