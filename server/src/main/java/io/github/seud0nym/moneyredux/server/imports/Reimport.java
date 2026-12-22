@@ -785,7 +785,7 @@ final class Reimport {
     for (Spec s : SPECS) {
       synced.put(s.name(), counts.get(s.table));
     }
-    ImportResult result = new ImportResult(runId, money.counts(), synced, adopt);
+    ImportResult result = new ImportResult(runId, moneyCounts(), synced, adopt);
     db.update(IMPORT_RUN)
         .set(IMPORT_RUN.STATUS, "done")
         .set(IMPORT_RUN.FINISHED_AT_MS, Math.max(startedAt, System.currentTimeMillis()))
@@ -1084,6 +1084,27 @@ final class Reimport {
         add(s, SyncAction.UPDATED);
       }
     }
+  }
+
+  /**
+   * What Money holds, except that a card paid in full with no closing day counts only while the
+   * book's card has neither setting: the count asks the user to set them.
+   */
+  private Map<ImportCount, Long> moneyCounts() {
+    Map<ImportCount, Long> m = new EnumMap<>(money.counts());
+    long unset =
+        staged.accounts().stream()
+            .filter(Staged.Account::paidInFullWithNoDay)
+            .filter(
+                a ->
+                    db.fetchExists(
+                        ACCOUNT,
+                        ACCOUNT.MNY_ID.eq(a.id()),
+                        ACCOUNT.STATEMENT_DAY.isNull(),
+                        ACCOUNT.PAYMENT_RULE.isNull()))
+            .count();
+    m.put(ImportCount.CARD_PAID_IN_FULL_NO_STATEMENT_DAY, unset);
+    return m;
   }
 
   /**

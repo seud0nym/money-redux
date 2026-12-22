@@ -272,17 +272,14 @@ final class Writer {
    */
   private void cardPayments() {
     for (Staged.Account a : s.accounts()) {
-      if (!a.paidInFull()) {
-        continue;
-      }
-      if (a.statementDay() != null) {
+      if (a.paidInFull() && a.statementDay() != null) {
         db.update(ACCOUNT)
             .set(ACCOUNT.STATEMENT_DAY, a.statementDay())
             .set(ACCOUNT.PAYMENT_RULE, ScheduleStore.STATEMENT_BALANCE)
             .where(ACCOUNT.ID.eq(accounts.get(a.id())))
             .execute();
         add(ImportCount.CARD_PAID_IN_FULL);
-      } else if (a.closedOn() == null) {
+      } else if (a.paidInFullWithNoDay()) {
         add(ImportCount.CARD_PAID_IN_FULL_NO_STATEMENT_DAY);
       }
     }

@@ -58,7 +58,13 @@ record Staged(
       Long srcLimitCents,
       String notes,
       boolean paidInFull,
-      Long statementDay) {}
+      Long statementDay) {
+
+    /** An open card paid in full whose closing day Money does not tell (D20). */
+    boolean paidInFullWithNoDay() {
+      return paidInFull && statementDay == null && closedOn == null;
+    }
+  }
 
   record Payee(long id, String name, Long parentId, boolean hidden) {}
 

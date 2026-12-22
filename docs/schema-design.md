@@ -1223,7 +1223,8 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   them in on an imported card that has neither, so a book imported before staging 11 gets the setting, and so does a
   card later set to be paid in full in Money. A card with either one set keeps both, and one no longer paid in full in
   Money keeps the rule. A user who wants a card Money pays in full to pay the amount on its bill keeps the statement
-  day and clears only the rule. A fill on a row not otherwise written counts as an update.
+  day and clears only the rule. The count of cards paid in full with no closing day leaves out those already set in the
+  book, as it asks the user to set them. A fill on a row not otherwise written counts as an update.
 - Schedule links (issue #106): a transaction's link to the schedule occurrence it paid is the app's, but Money's
   link fills one the book's imported transaction lacks (`schedule_id` null), once the schedules are written: a book
   imported before links were imported gets them, and a new Money payment arrives linked. A link the book has is

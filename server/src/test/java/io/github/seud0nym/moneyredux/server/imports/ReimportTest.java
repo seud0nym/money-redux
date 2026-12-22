@@ -821,6 +821,23 @@ class ReimportTest {
   }
 
   @Test
+  void aCardWithNoClosingDayInMoneyIsCountedOnlyUntilTheUserSetsIt() {
+    run(moneyWithCard().paidInFull(107, null, null));
+    ImportResult unset = run(moneyWithCard().paidInFull(107, null, null));
+    assertEquals(1L, unset.count(ImportCount.CARD_PAID_IN_FULL_NO_STATEMENT_DAY));
+
+    bk.dsl()
+        .update(ACCOUNT)
+        .set(ACCOUNT.STATEMENT_DAY, 20L)
+        .set(ACCOUNT.PAYMENT_RULE, "statement_balance")
+        .where(ACCOUNT.MNY_ID.eq(107L))
+        .execute();
+    ImportResult set = run(moneyWithCard().paidInFull(107, null, null));
+    assertEquals(0L, set.count(ImportCount.CARD_PAID_IN_FULL_NO_STATEMENT_DAY));
+    assertCard(20L, "statement_balance");
+  }
+
+  @Test
   void aCardNoLongerPaidInFullInMoneyKeepsTheSetting() {
     run(moneyWithCard().paidInFull(107, 28, "2024-02-28"));
     run(moneyWithCard());
