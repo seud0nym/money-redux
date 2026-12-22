@@ -15,7 +15,8 @@ archives without Git metadata report the commit fields as `unknown`.
 ## Run
 
 The entry point is `io.github.seud0nym.moneyredux.server.Main`. From the repository root, `mvn verify -pl server -am` builds `server/target/money-redux.jar`, a shaded jar holding the
-server, its dependencies and the web UI: `java -jar server/target/money-redux.jar`. CI smoke-tests it (`.github/scripts/smoke-jar.sh`), and a `v*` tag attaches it to
+server, its dependencies and the web UI: `java -Xms128m -jar server/target/money-redux.jar` (the server needs a heap
+of at least 128 MiB: see [Running the jar](../README.md#running-the-jar)). CI smoke-tests it (`.github/scripts/smoke-jar.sh`), and a `v*` tag attaches it to
 a GitHub release (`.github/workflows/release.yml`).
 
 ## Configuration
@@ -226,7 +227,7 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
 
 ### Manual check on Windows and macOS
 
-CI cannot start a real browser. Before a release, with the runnable jar (`java -jar server.jar`) on each machine:
+CI cannot start a real browser. Before a release, with the runnable jar (`java -Xms128m -jar server.jar`) on each machine:
 
 1. Launch. One window opens (Edge on Windows, Chrome on macOS) and `money-redux.lock` in the data folder holds a port.
 2. Launch again. A second window opens on the same server: one server process, two windows.
