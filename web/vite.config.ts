@@ -1,12 +1,26 @@
 /// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 
 const brand = fileURLToPath(new URL('../docs/brand', import.meta.url))
 
-export default defineConfig({
+// The commit Maven recorded for the server's build (git-commit-id), so the About page can tell that a window is
+// running an older bundle than the server. '' if there is none, such as a build without a git checkout.
+function recordedCommit(): string {
+  try {
+    const file = new URL('../server/target/classes/git.properties', import.meta.url)
+    return /^git\.commit\.id\.full=([0-9a-f]+)\s*$/m.exec(readFileSync(file, 'utf8'))?.[1] ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export default defineConfig(({ command }) => ({
   plugins: [react()],
+  // Not for the dev server or tests, whose code is always current.
+  define: { __WEB_COMMIT__: JSON.stringify(command === 'build' ? recordedCommit() : '') },
   resolve: { alias: { '@brand': brand } },
   build: {
     // ECharts' core is about 510 kB on its own (it is already imported module by module) and loads only with the
@@ -47,4 +61,4 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     css: false,
   },
-})
+}))
