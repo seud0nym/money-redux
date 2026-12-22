@@ -57,9 +57,10 @@ using structure only (see `privacy-and-logging.md`).
     the synthetic sample** (2026-12-22, issue 261): its cards `PIF NAB` and `NPIF NAB` (paid in full, and not) have
     raw rows that differ in nothing else but id, name, limit, save time and GUID; both PIF cards have 1, the other
     three cards 0. Other kinds have 0 or -1. The codes other than 0 and 1 are not known, and staged as such.
-    **(Unverified)** that the Debt Reduction Planner's "Pay balance each period" is this same setting: the sample
-    never used the planner (`amtSpending` null, `fDebtPlan` 0). `stage.card_payment` logs, per code, the number of
-    cards and how many have planner spending: on a real file those should all be under code 1.
+    The Debt Reduction Planner's "Pay balance each period" fits the same code: on a real file (2026-12-22) the one
+    card with planner spending, known to have that setting on (bill 975 below), has code 1. **(Unverified)** that
+    turning it off gives 0: every card in that file has code 1, and the sample never used the planner (`amtSpending`
+    null, `fDebtPlan` 0). `stage.card_payment` logs, per code, the number of cards and how many have planner spending.
   - Money stores **no statement closing day**: no column of `ACCT` holds one, and `STMT` is empty on the sample. What
     it has is the statement an account was last balanced against: `ACCT.dtOpenRec` and `dtEndRec` (its first and last
     day; the maximum date when never balanced), `amtOpenRec` and `amtEndRec` (its balances). Verified on the sample's
