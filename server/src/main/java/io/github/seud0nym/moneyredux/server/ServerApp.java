@@ -278,6 +278,9 @@ public final class ServerApp {
             cfg.routes.get(CategoriesHandler.PATH, open(books, CategoriesHandler::list));
             cfg.routes.post(CategoriesHandler.PATH, open(books, CategoriesHandler::create));
             cfg.routes.get(ClassificationsHandler.PATH, open(books, ClassificationsHandler::list));
+            cfg.routes.post(
+                ClassificationsHandler.VALUES_PATH,
+                open(books, ClassificationsHandler::createValue));
             cfg.routes.get(CurrenciesHandler.PATH, open(books, CurrenciesHandler::list));
             cfg.routes.post(
                 TransactionsHandler.CREATE_PATH, open(books, TransactionsHandler::create));

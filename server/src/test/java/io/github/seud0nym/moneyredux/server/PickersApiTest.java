@@ -497,6 +497,75 @@ class PickersApiTest {
     assertEquals(1, withHidden.size());
   }
 
+  @Test
+  void createClassificationValueInline() throws Exception {
+    String project = classification("CANARY_Project", 1);
+    String values = "/api/classifications/" + project + "/values";
+
+    JsonNode top = post(values, "{\"name\":\" CANARY_Top \"}", 201);
+    assertEquals("CANARY_Top", top.get("name").asText());
+    assertTrue(top.get("parentUid").isNull());
+    assertEquals(List.of("CANARY_Top"), pathOf(top));
+    assertFalse(top.get("hidden").asBoolean());
+    String topUid = top.get("uid").asText();
+
+    JsonNode mid = post(values, "{\"name\":\"CANARY_Mid\",\"parentUid\":\"" + topUid + "\"}", 201);
+    assertEquals(topUid, mid.get("parentUid").asText());
+    JsonNode leaf =
+        post(
+            values,
+            "{\"name\":\"CANARY_Leaf\",\"parentUid\":\"" + mid.get("uid").asText() + "\"}",
+            201);
+    assertEquals(List.of("CANARY_Top", "CANARY_Mid", "CANARY_Leaf"), pathOf(leaf));
+
+    // It is in the list, under its classification.
+    JsonNode listed = get("/api/classifications?q=canary_project", 200).get("classifications");
+    assertEquals(
+        List.of("CANARY_Top", "CANARY_Top:CANARY_Mid", "CANARY_Top:CANARY_Mid:CANARY_Leaf"),
+        joinedPaths(listed.get(0)));
+
+    // The same name is allowed under another parent, and in another classification.
+    post(values, "{\"name\":\"CANARY_Top\",\"parentUid\":\"" + topUid + "\"}", 201);
+    String place = classification("CANARY_Place", 2);
+    post("/api/classifications/" + place + "/values", "{\"name\":\"CANARY_Top\"}", 201);
+  }
+
+  @Test
+  void createClassificationValueRejectsBadInputAndDuplicates() throws Exception {
+    String project = classification("CANARY_Project", 1);
+    String place = classification("CANARY_Place", 2);
+    String top = value(project, null, "CANARY_Top", 0);
+    value(project, top, "CANARY_Mid", 0);
+    value(project, null, "CANARY_Hidden", 1);
+    String elsewhere = value(place, null, "CANARY_Elsewhere", 0);
+    String values = "/api/classifications/" + project + "/values";
+    long before = count("select count(*) from classification_value");
+
+    // Duplicates, ignoring case, at the top level (hidden ones too) and under a parent.
+    JsonNode dup = post(values, "{\"name\":\"canary_top\"}", 409);
+    assertEquals("CONFLICT", dup.get("code").asText());
+    assertEquals("name", dup.get("params").get("field").asText());
+    post(values, "{\"name\":\"CANARY_HIDDEN\"}", 409);
+    post(values, "{\"name\":\"CANARY_MID\",\"parentUid\":\"" + top + "\"}", 409);
+
+    // Unknown parent, or a parent from another classification.
+    for (String parent : new String[] {"nope", elsewhere}) {
+      JsonNode e = post(values, "{\"name\":\"CANARY_X\",\"parentUid\":\"" + parent + "\"}", 400);
+      assertEquals("parentUid", e.get("params").get("field").asText());
+    }
+    assertEquals("name", post(values, "{\"name\":\" \"}", 400).get("params").get("field").asText());
+    post(values, "{}", 400);
+    post(values, "{\"name\":\"" + "x".repeat(201) + "\"}", 400);
+    post(values, "{\"name\":\"CANARY_X\",\"CANARY_PROP\":1}", 400);
+    post(values, "[]", 400);
+    assertEquals(
+        "NOT_FOUND",
+        post("/api/classifications/nope/values", "{\"name\":\"CANARY_X\"}", 404)
+            .get("code")
+            .asText());
+    assertEquals(before, count("select count(*) from classification_value"));
+  }
+
   private static List<String> joinedPaths(JsonNode classification) {
     List<String> out = new ArrayList<>();
     classification.get("values").forEach(v -> out.add(String.join(":", pathOf(v))));

@@ -376,6 +376,10 @@ HTTP by the integration tests (`TransactionsApiTest`).
   latest entered; standard, not void, no investment cash), or `{"transaction": null}`, for entry to copy its category
   and amount.
 
+- `POST /api/classifications/{uid}/values` with `{"name": ..., "parentUid": ...}` creates a value from entry; the
+  parent is optional and must be a value of that classification. A name already used under the same parent, ignoring
+  case, is `CONFLICT`.
+
 ### Editing and merging payees and categories
 
 `GET /api/payees/{uid}` and `GET /api/categories/{uid}` give a row with its `version`, which `PUT` and `POST
