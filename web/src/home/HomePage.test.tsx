@@ -16,6 +16,7 @@ import { HomePage } from './HomePage'
 const KEY = 'money-redux.home.panels'
 const FAV = 'Favourite accounts'
 const BILLS = 'Bills and deposits'
+const SPEND = 'Spending by category'
 const NOT_KEPT =
   'This browser would not keep or return your panel choices, so they apply to this visit only or not at all.'
 
@@ -74,6 +75,14 @@ const bills = [
   bill(7, 'Canary Seventh', '2031-04-01'),
 ]
 
+const spending = {
+  currency: 'USD',
+  fromOn: '2030-12-03',
+  toOn: '2031-01-01',
+  categories: [{ uid: 'c-1', name: 'Canary Category', spentCents: 9999 }],
+  omittedAccounts: 0,
+}
+
 const get = vi.fn()
 vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...args) } }))
 
@@ -86,6 +95,7 @@ function serve({
     if (failing.includes(path)) return { data: undefined, error: {} }
     if (path === '/api/accounts') return { data: accountList, error: undefined }
     if (path === '/api/bills') return { data: { bills: billList }, error: undefined }
+    if (path === '/api/spending') return { data: spending, error: undefined }
     return { data: undefined, error: {} }
   })
 }
@@ -127,7 +137,7 @@ describe('home page', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
     await favLoaded()
     const names = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))
-    expect(names).toEqual([FAV, BILLS])
+    expect(names).toEqual([FAV, BILLS, SPEND])
     expect(screen.queryByText(NOT_KEPT)).not.toBeInTheDocument()
   })
 
@@ -135,7 +145,7 @@ describe('home page', () => {
     renderPage('pseudo')
     expect(screen.getByRole('heading', { level: 1, name: pseudo('Home') })).toBeInTheDocument()
     await favLoaded()
-    for (const text of [FAV, BILLS]) {
+    for (const text of [FAV, BILLS, SPEND]) {
       expect(screen.getByRole('region', { name: pseudo(text) })).toBeInTheDocument()
       expect(screen.queryByRole('region', { name: text })).not.toBeInTheDocument()
     }
@@ -331,6 +341,7 @@ describe('collapsing and hiding panels', () => {
   it.each([
     [FAV, 'favourites'],
     [BILLS, 'bills'],
+    [SPEND, 'spending'],
   ])('hides %s from its menu, and Customise brings it back', async (title, id) => {
     renderPage()
     await favLoaded()
@@ -352,6 +363,7 @@ describe('collapsing and hiding panels', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Customise' }))
     expect(await screen.findByRole('switch', { name: FAV })).toBeChecked()
     expect(screen.getByRole('switch', { name: BILLS })).toBeChecked()
+    expect(screen.getByRole('switch', { name: SPEND })).toBeChecked()
     await userEvent.click(screen.getByRole('switch', { name: BILLS }))
     expect(screen.queryByRole('region', { name: BILLS })).not.toBeInTheDocument()
     expect(stored()).toEqual({ collapsed: [], hidden: ['bills'] })

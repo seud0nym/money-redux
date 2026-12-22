@@ -40,7 +40,8 @@ export function Panel({
             >
               <span aria-hidden="true">{arrow}</span>
             </ActionIcon>
-            <Menu position="bottom-end">
+            {/* Kept shown once open, like the Customise popover on the page. */}
+            <Menu position="bottom-end" hideDetached={false}>
               <Menu.Target>
                 <ActionIcon variant="subtle" aria-label={t('home.options', { panel: title })}>
                   <span aria-hidden="true">{more}</span>
