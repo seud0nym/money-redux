@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
@@ -13,10 +14,14 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.net.http.WebSocketHandshakeException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -129,6 +134,25 @@ class ApiCacheControlTest {
                   .header("Origin", "http://canary-attacker.example")
                   .POST(HttpRequest.BodyPublishers.noBody())));
     }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Mode.class)
+  void aRefusedWebSocketUpgradeIsNotStored(Mode mode) throws Exception {
+    start(mode);
+    // Standalone: no token cookie. Server: another site's page.
+    WebSocket.Builder ws = http.newWebSocketBuilder();
+    if (mode == Mode.SERVER) {
+      ws.header("Origin", "http://canary-attacker.example");
+    }
+    URI uri = URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH);
+    ExecutionException e =
+        assertThrows(
+            ExecutionException.class,
+            () -> ws.buildAsync(uri, new WebSocket.Listener() {}).get(5, TimeUnit.SECONDS));
+    HttpResponse<?> r = ((WebSocketHandshakeException) e.getCause()).getResponse();
+    assertEquals(mode == Mode.STANDALONE ? 401 : 403, r.statusCode());
+    assertEquals(List.of("no-store"), r.headers().allValues("cache-control"));
   }
 
   @ParameterizedTest
