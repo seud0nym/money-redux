@@ -1418,10 +1418,14 @@ How it is used:
     Any error while opening an encrypted connection becomes a `KeyedOpenException` with the SQLite result code only
     (26, `SQLITE_NOTADB`, for a wrong key), no message and no cause. Each connection checks `PRAGMA cipher`, so a
     driver without the cipher (xerial's) refuses an encrypted book instead of writing it in plain form.
-  - *Limit, for the user to accept:* the driver keeps the key's hex text, as a Java `String`, in each open
-    connection's config for that connection's life (and in the properties briefly while it opens). Java cannot zero
-    a `String`, so besides the 32 bytes D18.4 names, short-lived copies of the key text are on the heap while
-    connections are open. Avoiding them would mean changing the driver.
+  - *Key text (decided by the user on 2026-12-22, issue #282): blanked once the connection is open.* The driver would
+    keep the key's hex text, as a Java `String`, in each open connection's config for that connection's life. It
+    reads it only while opening, so `ConnectionFactory` overwrites it, through the driver's public API, before the
+    connection is used. `BookEncryptionTest` checks that no `String` the driver holds has the key. *Limit, accepted:*
+    Java cannot zero a `String`, so the text made for each opening, and for a re-key's `VACUUM INTO`, and the
+    driver's byte copies of those statements stay on the heap, unreferenced, until their memory is reused. Avoiding
+    that would mean patching and maintaining the driver, which is not worth it while the key's 32 bytes are in
+    memory anyway (D18.4).
 - **Every book connection sets `PRAGMA temp_store = MEMORY`**, encrypted or not (D18.7). Every connection,
   Flyway's included, already comes from `ConnectionFactory`, so this is one place too.
 - **Claims proved on this driver** (build issue 1, #270), by `BookEncryptionTest` on synthetic data, with
@@ -1604,7 +1608,8 @@ How it is used:
   bytes and the password key, and opens the book.
 - **In memory:** only the data key (32 bytes, in `ConnectionFactory`, which needs it for every new connection). It
   is held until the book closes: at shutdown (the last window closed, plus the grace period), on *Lock now*, or on
-  a signal. It is then zeroed. The password, a typed recovery key and a typed machine key arrive as JSON strings,
+  a signal. It is then zeroed. The key's text, which the driver needs to open a connection, is dropped as soon as
+  the connection is open (D18.1). The password, a typed recovery key and a typed machine key arrive as JSON strings,
   and so cannot be zeroed. None is kept past the request. The server copies each into a byte array that it does
   zero. With *Use the same password* at import (D18.10), the Money password serves both purposes within the import
   request and its run, and neither is kept after that. The book's pooled connections (up to four idle, D18.11)
