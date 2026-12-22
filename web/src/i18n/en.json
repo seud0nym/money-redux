@@ -297,6 +297,9 @@
     "BAD_REQUEST": "{{field}} is not valid.",
     "NOT_FOUND": "Not found: it may have been deleted.",
     "CONFLICT": "{{field}} would duplicate one that exists.",
+    "MOVE_CYCLE": "A category cannot be moved under itself or one of its subcategories.",
+    "MOVE_KIND_MISMATCH": "An income category and an expense category cannot be put under each other.",
+    "MOVE_TOO_DEEP": "Moving it there would make categories more than three levels deep.",
     "MERGE_KIND_MISMATCH": "An income category and an expense category cannot be merged.",
     "MERGE_TOO_DEEP": "Merging these would make categories more than three levels deep.",
     "MERGE_ROLE_CONFLICT": "Both categories are used by the app for something of their own, so they cannot be merged.",
@@ -380,6 +383,7 @@
       "defaultCategoryUid": "Default category",
       "aliases": "Aliases",
       "intoUid": "Merge into",
+      "parentUid": "Parent category",
       "symbol": "Symbol",
       "exchange": "Exchange",
       "maturityOn": "Maturity date",
@@ -1045,6 +1049,14 @@
       "failed": "The categories could not be loaded.",
       "empty": "No categories to show.",
       "editTitle": "Edit category"
+    },
+    "move": {
+      "open": "Move",
+      "openNamed": "Move {{name}}",
+      "title": "Move category",
+      "under": "Move under",
+      "top": "Top level",
+      "submit": "Move"
     },
     "merge": {
       "open": "Merge",

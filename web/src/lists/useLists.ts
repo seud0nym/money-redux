@@ -198,3 +198,23 @@ export function useMergeCategory() {
     if (error) throw apiError(error)
   })
 }
+
+export function useMoveCategory() {
+  return useListMutation(
+    async ({
+      uid,
+      version,
+      parentUid,
+    }: {
+      uid: string
+      version: number
+      parentUid: string | null
+    }) => {
+      const { error } = await api.POST('/api/categories/{uid}/move', {
+        params: { path: { uid }, query: { version } },
+        body: { parentUid },
+      })
+      if (error) throw apiError(error)
+    },
+  )
+}
