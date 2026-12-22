@@ -2,8 +2,10 @@ import { TEST_MINOR_UNITS } from '../test/currencies'
 import {
   draftFromTxn,
   emptyDraft,
+  emptyLine,
   followCurrency,
   kindOfAmount,
+  pickTarget,
   REGISTER_KINDS,
   toSave,
 } from './draft'
@@ -107,15 +109,44 @@ describe('the currency of an entry', () => {
 
   it('is kept for the amount on the other side of a transfer', () => {
     const d = filled()
-    d.lines[0].target = { kind: 'transfer', accountUid: 'a-2', label: 'x', currency: 'EUR' }
+    d.lines[0].target = { kind: 'transfer', accountUid: 'a-2', label: 'x' }
     d.lines[0].otherAmount = '4.00'
+    d.lines[0].otherCurrency = 'EUR'
     expect(followCurrency(d, now)).toBe(d)
     expect(toSave(d, now).input.splits[0]).toMatchObject({
       transferAmountCents: 400,
       transferCurrencyCode: 'EUR',
     })
     d.lines[0].otherAmount = ''
-    expect(followCurrency(d, now).lines[0].target).toMatchObject({ currency: 'AUD' })
+    expect(followCurrency(d, now).lines[0].otherCurrency).toBe('AUD')
+  })
+
+  it("starts over in the account's once the total is cleared, dropping the lines' amounts", () => {
+    const d = filled()
+    d.lines = [
+      { ...emptyLine(), memo: 'x', amount: '-3.00' },
+      { ...emptyLine(), amount: '-2.00' },
+    ]
+    expect(followCurrency(d, now)).toBe(d)
+    const cleared = followCurrency({ ...d, amount: '' }, now)
+    expect(cleared.currency).toBe('NZD')
+    expect(cleared.lines.map((l) => [l.memo, l.amount])).toEqual([
+      ['x', ''],
+      ['', ''],
+    ])
+    // With the currency unchanged, clearing the total leaves the lines alone.
+    const same = { ...d, amount: '' }
+    expect(followCurrency(same, ctx)).toBe(same)
+  })
+
+  it('drops the amount on the other side when the account picked is in another currency', () => {
+    const target = { kind: 'transfer', accountUid: 'a-2', label: 'x' } as const
+    const typed = { ...emptyLine(), otherAmount: '4.00', otherCurrency: 'AUD' }
+    expect(pickTarget(typed, target, now)).toMatchObject({ otherAmount: '4.00' })
+    expect(pickTarget({ ...typed, otherCurrency: 'EUR' }, target, now)).toMatchObject({
+      otherAmount: '',
+      otherCurrency: 'AUD',
+    })
   })
 })
 

@@ -23,7 +23,7 @@ import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import type { MinorUnits } from '../lib/currency'
 import { dateFormatter, today } from '../lib/date'
-import { emptyLine, hasNoAmounts, kindOfAmount, NO_TARGET } from '../register/draft'
+import { emptyLine, followCurrency, kindOfAmount, NO_TARGET } from '../register/draft'
 import type { EntryContext, KindBySign, LineDraft, Target } from '../register/draft'
 import { PayeePicker, TargetPicker } from '../register/pickers'
 import type { AccountSummary } from '../register/pickers'
@@ -153,10 +153,9 @@ function BillForm({
 
   const live = contextFor(draft.accountUid)
   // As in the register: an amount typed keeps the currency it was typed in, so that the server can
-  // refuse it once the account is in another. The split editor holds its own amounts while open.
-  if (draft.accountUid && !splitOpen && draft.currency !== live.currency && hasNoAmounts(draft)) {
-    setDraft((d) => ({ ...d, currency: live.currency }))
-  }
+  // refuse it once the account is in another.
+  const current = draft.accountUid ? followCurrency(draft, live) : draft
+  if (current !== draft) setDraft(current)
   const ctx = draft.currency ? { ...live, currency: draft.currency } : live
   // A transfer posts no other-currency amount, so only accounts in this currency are offered.
   const sameCurrency = accounts.filter((a) => a.currency === ctx.currency)
@@ -584,11 +583,14 @@ function BillForm({
         opened={splitOpen}
         amount={draft.amount}
         lines={draft.lines}
-        ctx={ctx}
+        currency={ctx.currency}
+        ctx={live}
         accounts={sameCurrency}
         kinds={kinds}
         onClose={() => setSplitOpen(false)}
-        onDone={(amount, lines) => {
+        onDone={({ amount, currency, lines }) => {
+          // The currency is empty until there is an account.
+          if (draft.accountUid) set({ currency })
           set({ amount, lines: lines.length === 1 ? [{ ...lines[0], amount }] : lines })
           setSplitOpen(false)
         }}

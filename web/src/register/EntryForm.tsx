@@ -11,6 +11,7 @@ import {
   kindOfAmount,
   NO_TARGET,
   needsOtherAmount,
+  pickTarget,
   REGISTER_KINDS,
   toSave,
 } from './draft'
@@ -62,9 +63,8 @@ export function EntryForm({
   const [splitOpen, setSplitOpen] = useState(false)
   const save = useSaveTxn(live.accountUid)
   // An amount typed keeps the currency it was typed in, even once the account is in another: the
-  // server then refuses it, rather than taking the number in the new currency. The split editor
-  // holds its own amounts until it is done, so nothing follows while it is open.
-  const current = splitOpen ? draft : followCurrency(draft, live)
+  // server then refuses it, rather than taking the number in the new currency.
+  const current = followCurrency(draft, live)
   if (current !== draft) setDraft(current)
   const ctx = useMemo(() => ({ ...live, currency: draft.currency }), [live, draft.currency])
   const dateRef = useRef<HTMLInputElement>(null)
@@ -200,13 +200,7 @@ export function EntryForm({
                       l.target.kind !== 'none' && text === l.target.label ? l.target : NO_TARGET,
                   }))
                 }
-                onPick={(target: Target) =>
-                  setLine((l) => ({
-                    ...l,
-                    target,
-                    targetText: target.kind === 'none' ? '' : target.label,
-                  }))
-                }
+                onPick={(target: Target) => setLine((l) => pickTarget(l, target, ctx))}
               />
             )}
             <TextInput
@@ -281,13 +275,15 @@ export function EntryForm({
         opened={splitOpen}
         amount={draft.amount}
         lines={draft.lines}
-        ctx={ctx}
+        currency={draft.currency}
+        ctx={live}
         accounts={accounts}
         onClose={() => setSplitOpen(false)}
-        onDone={(amount, lines) => {
+        onDone={({ amount, currency, lines }) => {
           setDraft((d) => ({
             ...d,
             amount,
+            currency,
             lines: lines.length === 1 ? [{ ...lines[0], amount }] : lines,
           }))
           setSplitOpen(false)

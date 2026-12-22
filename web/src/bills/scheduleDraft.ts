@@ -93,7 +93,9 @@ function typeOf(s: ScheduleDetail): BillType {
 
 export function draftFromSchedule(s: ScheduleDetail, ctx: EntryContext): ScheduleDraft {
   const type = typeOf(s)
-  const digits = ctx.minorUnits(ctx.currency)
+  // The currency read with the amounts: the account list may be an older read.
+  const currency = s.currency ?? ctx.currency
+  const digits = ctx.minorUnits(currency)
   const text = (cents: number) => formatAmountInput(signed(cents, type), digits, ctx.locale)
   const lines = (s.lines ?? []).map((l, i): LineDraft => {
     let target: Target = NO_TARGET
@@ -125,7 +127,7 @@ export function draftFromSchedule(s: ScheduleDetail, ctx: EntryContext): Schedul
     version: s.version,
     type,
     accountUid: s.accountUid ?? '',
-    currency: s.accountUid ? ctx.currency : '',
+    currency: s.accountUid ? currency : '',
     payeeUid: s.payeeUid ?? undefined,
     payeeName: s.payeeUid ? (s.payeeName ?? '') : undefined,
     payeeText: s.payeeUid ? (s.payeeName ?? '') : '',

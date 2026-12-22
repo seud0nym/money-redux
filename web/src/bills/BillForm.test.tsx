@@ -231,6 +231,14 @@ describe('bill editor', () => {
     expect(post.mock.calls.map(([, o]) => o.body.currencyCode)).toEqual(['USD', 'USD', 'EUR'])
   })
 
+  it('sends the currency read with a stored bill, not that of an older account list', async () => {
+    detail.currency = 'EUR'
+    screenAt('/bills/s-1/edit')
+    await userEvent.click(await screen.findByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    expect(put.mock.calls[0][1].body.currencyCode).toBe('EUR')
+  })
+
   it('sends the same uid when a new bill is saved again', async () => {
     post.mockResolvedValueOnce({ data: undefined, error: { code: 'UNKNOWN', params: {} } })
     post.mockResolvedValue({ data: detail, error: undefined })
