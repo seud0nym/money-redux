@@ -70,7 +70,7 @@ class BookLockTest {
     KeyFile keys = KeyFile.create(dataKey, PasswordKey.utf8Nfc("CANARY_PASSWORD_9a1c"), CHEAP);
 
     try (BookHolder first = BookStarter.start(config(book), log)) {
-      keys.write(
+      keys.writeFirst(
           book,
           log,
           () -> {

@@ -175,7 +175,7 @@ class BookBackupApiTest {
     try (Book b = Book.create(file, key, log)) {
       addCanaryPayee(b);
     }
-    KeyFile.create(key, PasswordKey.utf8Nfc(PASSWORD)).write(file, log);
+    KeyFile.create(key, PasswordKey.utf8Nfc(PASSWORD)).writeFirst(file, log);
     secrets.add(recoveryOf(key));
     secrets.add(recoveryOf(key).replace("-", ""));
     secrets.add(HexFormat.of().formatHex(key));
@@ -934,7 +934,8 @@ class BookBackupApiTest {
       throws Exception {
     byte[] key = encryptedBook(bookPath());
     // Another book's key file, with the same password: nothing about it can be told without one.
-    KeyFile.create(BookUnlock.newDataKey(), PasswordKey.utf8Nfc(PASSWORD)).write(bookPath(), log);
+    KeyFile.create(BookUnlock.newDataKey(), PasswordKey.utf8Nfc(PASSWORD))
+        .replace(bookPath(), KeyFile.read(bookPath(), log).fileKeyId(), log);
     start(bookPath());
     String recovery = recoveryOf(key);
     assertState(

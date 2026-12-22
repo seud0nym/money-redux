@@ -171,7 +171,7 @@ class ServerModeSecretsTest {
     Path file = tmp.resolve(name);
     byte[] dataKey = BookUnlock.newDataKey();
     Book.create(file, dataKey, log).close();
-    KeyFile.create(dataKey, PasswordKey.utf8Nfc(PASSWORD)).write(file, log);
+    KeyFile.create(dataKey, PasswordKey.utf8Nfc(PASSWORD)).writeFirst(file, log);
     return file;
   }
 

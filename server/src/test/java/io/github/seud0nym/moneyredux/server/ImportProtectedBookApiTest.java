@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
+import io.github.seud0nym.moneyredux.server.book.Rekey;
 import io.github.seud0nym.moneyredux.server.imports.ExtractFailed;
 import io.github.seud0nym.moneyredux.server.imports.Extraction;
 import io.github.seud0nym.moneyredux.server.imports.Extractor;
@@ -659,6 +660,19 @@ class ImportProtectedBookApiTest {
     importDone(same());
     assertState(state(), "UNLOCKED", true, true);
     assertTrue(get("/api/accounts").body().contains("CANARY_ACCT_ONE"));
+  }
+
+  @Test
+  void anImportSetsAsideAKeyFileLeftWithoutItsBookAndNeverReplacesOrDeletesIt() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    start();
+    Files.createDirectories(bookFile.toAbsolutePath().getParent());
+    Files.writeString(KeyFile.pathFor(bookFile), "CANARY_UNRELATED_FILE_c41e");
+    importDone(same());
+    assertState(state(), "UNLOCKED", true, true);
+    assertEquals(
+        "CANARY_UNRELATED_FILE_c41e", Files.readString(Rekey.unusedKeyFilePathFor(bookFile)));
+    KeyFile.read(bookFile, log);
   }
 
   @Test

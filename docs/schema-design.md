@@ -1578,12 +1578,24 @@ How it is used:
     at 72 MiB. No key file is `BOOK_KEY_FILE_NOT_FOUND` (checked without following links);
     something else at its name, such as a folder or a dangling link, is `BOOK_KEY_FILE_INVALID`. A file over 64 KiB is never read and never written.
   - **Writing:** `<book>.keys.tmp` is created new and owner-only (a file or link already there fails the write),
-    written, fsynced, renamed over `<book>.keys` and the folder fsynced (on POSIX; Windows cannot open a
-    folder). A failure before the rename is `BOOK_KEY_FILE_WRITE_FAILED`, with the old key file unchanged; a
-    failed folder fsync after it is `BOOK_KEY_FILE_SYNC_FAILED`, with the new one in place. A leftover
-    `.keys.tmp` is deleted at start (`BookStarter`) and logged as `book.key_file_leftover_deleted`, but only
-    what a write could have left: a regular file, not a link, of at most 64 KiB. Anything else at that name is
-    left alone and logged as `book.cleanup_failed`.
+    written, fsynced, put in place as `<book>.keys` in one step and the folder fsynced (on POSIX; Windows cannot open
+    a folder). There are two writes:
+    - A **first write** (making a book) never replaces anything: the temporary file is hard-linked to the key file's
+      name, which refuses one that is there (`BOOK_KEY_FILE_EXISTS`), and its own name is then dropped. A file system
+      without hard links gets the claim that a new book gets (`Book.publishByClaim`). Setup and an import first set
+      aside a key file found without its book, as a restore does (D13).
+    - A **replacement** renames it over the old one, but only after reading the key file in place again and finding
+      the `file_key_id` the change was made from. A missing, unreadable or other key file is refused
+      (`BOOK_KEY_FILE_CHANGED`). A password change with the recovery key does not start from a key file: it replaces
+      the readable one it finds, sets aside an unreadable one, and makes the first one if there is none.
+    - Writes, a re-key's rename over the key file and the sweep below run one at a time in the process, and the
+      book's lock (`BookLock`) keeps other processes out. Before publishing or deleting the temporary file, a write
+      checks that it still holds the bytes it wrote.
+    - Any other failure before the new file is in place is `BOOK_KEY_FILE_WRITE_FAILED`, with the old key file
+      unchanged; a failed folder fsync after it is `BOOK_KEY_FILE_SYNC_FAILED`, with the new one in place.
+    - A leftover `.keys.tmp` is deleted at start (`BookStarter`) and logged as `book.key_file_leftover_deleted`, but
+      only what a write could have left: a regular file, not a link, of at most 64 KiB. Anything else at that name is
+      left alone and logged as `book.cleanup_failed`.
   - **Errors:** a wrong password or machine key, or no wrap for the holder, is `UNLOCK_FAILED`. A key the book
     refuses at open (SQLite 26 `SQLITE_NOTADB`, or 11 `SQLITE_CORRUPT`) is `BOOK_KEY_FILE_INVALID` when it came
     from the key file and `UNLOCK_FAILED` when it was a typed recovery key. Each is logged as

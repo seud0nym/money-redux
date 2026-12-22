@@ -244,7 +244,7 @@ class BookKeysCanaryTest {
     KeyFile.create(DATA_KEY, PASSWORD, CHEAP)
         .withMachineWrap(MACHINE_KEY, DATA_KEY)
         .withPasswordWrap(user, USER_PASSWORD, DATA_KEY, CHEAP)
-        .write(file, log);
+        .writeFirst(file, log);
     assertKeyFileHoldsNoSecret();
 
     KeyFile read = KeyFile.read(file, log);
@@ -261,10 +261,14 @@ class BookKeysCanaryTest {
     Path other = file.resolveSibling("other.db");
     attempt(() -> KeyFile.read(other, log));
     Files.writeString(KeyFile.tempPathFor(other), "CANARY_LEFTOVER_BODY");
-    attempt(() -> KeyFile.create(DATA_KEY, PASSWORD, CHEAP).write(other, log));
+    attempt(() -> KeyFile.create(DATA_KEY, PASSWORD, CHEAP).writeFirst(other, log));
     KeyFile.deleteLeftover(other, log);
     Files.writeString(KeyFile.pathFor(other), CANARY_PASSWORD + hex(DATA_KEY));
     attempt(() -> KeyFile.read(other, log));
+
+    // a first write and a replacement that are refused
+    attempt(() -> KeyFile.create(DATA_KEY, PASSWORD, CHEAP).writeFirst(other, log));
+    attempt(() -> read.replace(other, read.fileKeyId(), log));
 
     assertNothingLeaked(keyFileValues());
     assertFalse(out.toString(UTF_8).contains("CANARY_LEFTOVER_BODY"));
@@ -292,7 +296,7 @@ class BookKeysCanaryTest {
     KeyFile.create(DATA_KEY, PASSWORD, CHEAP)
         .withMachineWrap(MACHINE_KEY, DATA_KEY)
         .withPasswordWrap(user, USER_PASSWORD, DATA_KEY, CHEAP)
-        .write(file, log);
+        .writeFirst(file, log);
     List<String> fileValues = keyFileValues();
     String recovery = new String(RecoveryKey.format(DATA_KEY));
 
@@ -317,7 +321,7 @@ class BookKeysCanaryTest {
     Path other = file.resolveSibling("other.db");
     byte[] otherKey = typedKey(BookUnlock.newDataKey());
     Book.create(other, otherKey, log).close();
-    KeyFile.create(otherKey, PASSWORD, CHEAP).write(other, log);
+    KeyFile.create(otherKey, PASSWORD, CHEAP).writeFirst(other, log);
     Path foreign = file.resolveSibling("foreign.db");
     Files.copy(file, foreign);
     Files.copy(KeyFile.pathFor(other), KeyFile.pathFor(foreign));

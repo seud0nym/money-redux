@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.WritableByteChannel;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
@@ -34,6 +35,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
@@ -60,10 +62,10 @@ import javax.crypto.spec.GCMParameterSpec;
  *   {"holder":"machine","kdf":"none","nonce":"<base64>","wrappedKey":"<base64>"}]}
  * }</pre>
  *
- * <p>A key file is immutable: each change returns a new one, which {@link #write} saves. Every byte
- * array a method returns is new and the caller's to zero; every key this class derives or unwraps
- * on the way is zeroed before it returns. Nothing here logs or throws key material, a salt, a
- * nonce, a wrap or a path.
+ * <p>A key file is immutable: each change returns a new one, which {@link #writeFirst} or {@link
+ * #replace} saves. Every byte array a method returns is new and the caller's to zero; every key
+ * this class derives or unwraps on the way is zeroed before it returns. Nothing here logs or throws
+ * key material, a salt, a nonce, a wrap or a path.
  */
 public final class KeyFile {
 
@@ -85,6 +87,12 @@ public final class KeyFile {
 
   /** The largest key file read or written: a wrap is about 350 bytes, so this is room for 180. */
   private static final long MAX_FILE_BYTES = 64 * 1024;
+
+  /**
+   * Held while a book's key file, or its temporary file, is written, renamed or cleaned up. One for
+   * all books: a process serves one book, and a book can have two names.
+   */
+  static final Object WRITES = new Object();
 
   private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -136,7 +144,7 @@ public final class KeyFile {
     return bookFile.resolveSibling(bookFile.getFileName() + ".keys");
   }
 
-  /** Where {@link #write} puts the new key file before renaming it over the old one. */
+  /** Where a write puts the new key file before it takes the key file's name. */
   public static Path tempPathFor(Path bookFile) {
     return bookFile.resolveSibling(bookFile.getFileName() + ".keys.tmp");
   }
@@ -260,93 +268,195 @@ public final class KeyFile {
    *     BOOK_KEY_FILE_INVALID} if it cannot be read as one
    */
   public static KeyFile read(Path bookFile, Log log) {
-    Path file = pathFor(bookFile);
-    if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
-      // Confirmed absent, the name itself included: a dangling link is not "no key file".
-      throw fail(log, new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_NOT_FOUND));
-    }
-    if (!Files.isRegularFile(file)) {
-      // Something is there (a folder or a dangling link, say), or its existence cannot be
-      // determined: not a key file.
-      throw fail(log, invalid());
-    }
-    byte[] bytes;
     try {
-      bytes = Files.size(file) > MAX_FILE_BYTES ? null : Files.readAllBytes(file);
-    } catch (NoSuchFileException e) {
-      throw fail(log, new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_NOT_FOUND, e));
-    } catch (IOException | RuntimeException e) {
-      throw fail(log, new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_INVALID, e));
-    }
-    if (bytes == null) {
-      throw fail(log, invalid());
-    }
-    try {
-      return parse(bytes);
+      return load(pathFor(bookFile));
     } catch (BookKeyException e) {
       throw fail(log, e);
     }
   }
 
-  /**
-   * Writes this key file over the book's: to {@link #tempPathFor} (owner-only, made new: a file or
-   * link already there fails the write), fsynced, then renamed over the old one in one step, so the
-   * key file is never half-written. The folder is fsynced too where the platform allows.
-   *
-   * @throws BookKeyException {@code BOOK_KEY_FILE_WRITE_FAILED}: the old key file is unchanged; or
-   *     {@code BOOK_KEY_FILE_SYNC_FAILED}: the new one is in place, but the folder's fsync after
-   *     the rename failed, so it may not survive a power cut
-   */
-  public void write(Path bookFile, Log log) {
-    write(bookFile, log, () -> {});
+  /** {@link #read}, without logging a failure. */
+  private static KeyFile load(Path file) {
+    if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
+      // Confirmed absent, the name itself included: a dangling link is not "no key file".
+      throw new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_NOT_FOUND);
+    }
+    if (!Files.isRegularFile(file)) {
+      // Something is there (a folder or a dangling link, say), or its existence cannot be
+      // determined: not a key file.
+      throw invalid();
+    }
+    byte[] bytes;
+    try {
+      bytes = Files.size(file) > MAX_FILE_BYTES ? null : Files.readAllBytes(file);
+    } catch (NoSuchFileException e) {
+      throw new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_NOT_FOUND, e);
+    } catch (IOException | RuntimeException e) {
+      throw new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_INVALID, e);
+    }
+    if (bytes == null) {
+      throw invalid();
+    }
+    return parse(bytes);
   }
 
-  /** {@link #write}, running {@code written} while the temporary file waits to be renamed. */
-  void write(Path bookFile, Log log, Runnable written) {
+  /**
+   * Writes this key file as the book's first: whatever is at the key file's name, a link or a
+   * folder included, is left alone and fails the write.
+   *
+   * <p>As {@link #replace}, it is written to {@link #tempPathFor} (owner-only, made new: a file or
+   * link already there fails the write) and fsynced, then takes the key file's name in one step, so
+   * the key file is never half-written. The folder is fsynced too where the platform allows. One
+   * write runs at a time in this process; {@link BookLock} keeps other processes off the book.
+   *
+   * @throws BookKeyException {@code BOOK_KEY_FILE_EXISTS} or {@code BOOK_KEY_FILE_WRITE_FAILED}:
+   *     this key file is not in place; or {@code BOOK_KEY_FILE_SYNC_FAILED}: it is, but the
+   *     folder's fsync afterwards failed, so it may not survive a power cut
+   */
+  public void writeFirst(Path bookFile, Log log) {
+    writeFirst(bookFile, log, () -> {});
+  }
+
+  /** {@link #writeFirst}, running {@code written} while the temporary file waits to be renamed. */
+  void writeFirst(Path bookFile, Log log, Runnable written) {
+    save(bookFile, null, log, written);
+  }
+
+  /**
+   * Writes this key file over the book's, which must be the one the caller read: it is read again
+   * just before it is replaced, and its {@code file_key_id} must be {@code replacedId}. Written as
+   * {@link #writeFirst} describes.
+   *
+   * @param replacedId the {@link #fileKeyId} of the key file to replace
+   * @throws BookKeyException {@code BOOK_KEY_FILE_CHANGED} (missing, unreadable or another key's)
+   *     or {@code BOOK_KEY_FILE_WRITE_FAILED}: what was there is unchanged; or {@code
+   *     BOOK_KEY_FILE_SYNC_FAILED}: the new one is in place, but may not survive a power cut
+   */
+  public void replace(Path bookFile, byte[] replacedId, Log log) {
+    replace(bookFile, replacedId, log, () -> {});
+  }
+
+  /** {@link #replace}, running {@code written} while the temporary file waits to be renamed. */
+  void replace(Path bookFile, byte[] replacedId, Log log, Runnable written) {
+    save(bookFile, Objects.requireNonNull(replacedId), log, written);
+  }
+
+  /**
+   * @param replacedId null for a first write
+   */
+  private void save(Path bookFile, byte[] replacedId, Log log, Runnable written) {
+    Path file = pathFor(bookFile);
     Path temp = tempPathFor(bookFile);
     byte[] json = toJson();
-    boolean made = false;
-    try {
-      if (json.length > MAX_FILE_BYTES) {
-        // read would refuse it: never replace a working key file with one that cannot be read.
-        throw new IOException();
-      }
-      try (WritableByteChannel channel = OwnerOnly.createAndOpen(temp)) {
-        made = true;
-        writeDurably(channel, json);
-      }
-      written.run();
-      Files.move(
-          temp,
-          pathFor(bookFile),
-          StandardCopyOption.ATOMIC_MOVE,
-          StandardCopyOption.REPLACE_EXISTING);
-      made = false;
+    synchronized (WRITES) {
+      // Whether the temporary name is this write's, and whether all its bytes are there.
+      boolean made = false;
+      boolean whole = false;
       try {
-        syncFolder(bookFile);
+        if (json.length > MAX_FILE_BYTES) {
+          // read would refuse it: never put a key file in place that cannot be read.
+          throw new IOException();
+        }
+        try (WritableByteChannel channel = OwnerOnly.createAndOpen(temp)) {
+          made = true;
+          writeDurably(channel, json);
+        }
+        whole = true;
+        written.run();
+        if (!holds(temp, json)) {
+          // Not the file this write made: something outside the app replaced or removed it.
+          throw new IOException();
+        }
+        if (replacedId == null) {
+          publishFirst(temp, file, log);
+        } else {
+          requireId(file, replacedId);
+          Files.move(
+              temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        }
+        made = false;
+        try {
+          syncFolder(bookFile);
+        } catch (IOException | RuntimeException e) {
+          throw new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_SYNC_FAILED, e);
+        }
+      } catch (IOException | RuntimeException e) {
+        if (made) {
+          try {
+            if (!whole || holds(temp, json)) {
+              Files.deleteIfExists(temp);
+            }
+          } catch (IOException | RuntimeException cleanup) {
+            log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, cleanup).emit();
+          }
+        }
+        throw fail(
+            log,
+            Code.BOOK_KEY_FILE_FAILED,
+            e instanceof BookKeyException k
+                ? k
+                : new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED, e));
+      } finally {
+        Arrays.fill(json, (byte) 0);
+      }
+    }
+  }
+
+  /** The temporary file takes a name that must be free, as a new book does ({@link Book#link}). */
+  private static void publishFirst(Path temp, Path file, Log log) throws IOException {
+    try {
+      Book.link(temp, file);
+    } catch (FileAlreadyExistsException e) {
+      throw new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_EXISTS, e);
+    }
+    try {
+      // Only a second link to the key file by now, if it is there at all.
+      Files.deleteIfExists(temp);
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+  }
+
+  /** Fails unless the key file in place can be read and has this {@code file_key_id}. */
+  private static void requireId(Path file, byte[] id) {
+    KeyFile inPlace;
+    try {
+      inPlace = load(file);
+    } catch (BookKeyException e) {
+      throw new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_CHANGED, e);
+    }
+    if (!Arrays.equals(inPlace.fileKeyId, id)) {
+      throw new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_CHANGED);
+    }
+  }
+
+  /** Whether the file, not a link, holds exactly these bytes. */
+  private static boolean holds(Path file, byte[] bytes) throws IOException {
+    return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+        && Files.size(file) == bytes.length
+        && Arrays.equals(Files.readAllBytes(file), bytes);
+  }
+
+  /**
+   * Makes the key file's name free for {@link #writeFirst}: whatever is there (a key file left
+   * without its book, or one that cannot be read) is renamed to the first free {@code
+   * <book>.keys.unused}, never deleted. Nothing there is not a failure.
+   *
+   * @throws BookKeyException {@code BOOK_KEY_FILE_WRITE_FAILED}: it could not be renamed
+   */
+  public static void setAside(Path bookFile, Log log) {
+    Path file = pathFor(bookFile);
+    synchronized (WRITES) {
+      try {
+        if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+          Rekey.setAside(file, bookFile, log);
+        }
       } catch (IOException | RuntimeException e) {
         throw fail(
             log,
             Code.BOOK_KEY_FILE_FAILED,
-            new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_SYNC_FAILED, e));
+            new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED, e));
       }
-    } catch (IOException | RuntimeException e) {
-      if (e instanceof BookKeyException k) {
-        throw k;
-      }
-      if (made) {
-        try {
-          Files.deleteIfExists(temp);
-        } catch (IOException | RuntimeException suppressed) {
-          e.addSuppressed(suppressed);
-        }
-      }
-      throw fail(
-          log,
-          Code.BOOK_KEY_FILE_FAILED,
-          new BookKeyException(BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED, e));
-    } finally {
-      Arrays.fill(json, (byte) 0);
     }
   }
 
@@ -400,27 +510,29 @@ public final class KeyFile {
 
   /**
    * Deletes a key file's temporary copy that a write left when it did not finish; called at start,
-   * before the book is opened. Only what {@link #write} could have left is deleted: a regular file,
-   * not a link, no larger than a key file may be. Anything else at that name is left alone and
-   * logged as a failed cleanup. A failure is logged, not thrown: the old key file is still whole,
-   * and the next write fails loudly while the leftover is there.
+   * before the book is opened. Only what a write could have left is deleted: a regular file, not a
+   * link, no larger than a key file may be. Anything else at that name is left alone and logged as
+   * a failed cleanup. A failure is logged, not thrown: the old key file is still whole, and the
+   * next write fails loudly while the leftover is there.
    */
   public static void deleteLeftover(Path bookFile, Log log) {
     Path temp = tempPathFor(bookFile);
-    try {
-      if (!Files.exists(temp, LinkOption.NOFOLLOW_LINKS)) {
-        return;
+    synchronized (WRITES) {
+      try {
+        if (!Files.exists(temp, LinkOption.NOFOLLOW_LINKS)) {
+          return;
+        }
+        if (!Files.isRegularFile(temp, LinkOption.NOFOLLOW_LINKS)
+            || Files.size(temp) > MAX_FILE_BYTES) {
+          log.event(Code.BOOK_CLEANUP_FAILED).emit();
+          return;
+        }
+        if (Files.deleteIfExists(temp)) {
+          log.event(Code.BOOK_KEY_FILE_LEFTOVER_DELETED).emit();
+        }
+      } catch (IOException | RuntimeException e) {
+        log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
       }
-      if (!Files.isRegularFile(temp, LinkOption.NOFOLLOW_LINKS)
-          || Files.size(temp) > MAX_FILE_BYTES) {
-        log.event(Code.BOOK_CLEANUP_FAILED).emit();
-        return;
-      }
-      if (Files.deleteIfExists(temp)) {
-        log.event(Code.BOOK_KEY_FILE_LEFTOVER_DELETED).emit();
-      }
-    } catch (IOException | RuntimeException e) {
-      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
     }
   }
 
