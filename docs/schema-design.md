@@ -2042,6 +2042,21 @@ Run once by the driver build issue, and again before release:
   than the noise. The saving shows where pages must be read again (default cache). A page from a date is a little
   slower: its balance and its row count covered separate ranges, so there was nothing to read twice, and the one
   query tests each row's date in its filters.
+- **Warm-up at start** (issue #283): most of the time of the sidebar balances was not the query. On the perf book the
+  balance query takes about 50 ms; the rest was the fresh JVM loading jOOQ's query classes and every generated table
+  for the first request. `WarmUp` now builds and renders the sidebar's and the register's queries once, on a
+  background thread, while the server starts. It runs nothing and needs no book, so it also works while the book is
+  locked. No table, view or index changed. Measured by alternating `PerfCheck measure` between the old and new code on
+  the same perf books, 20 runs each, 64 MiB cache, median / 95th percentile in ms, sqlite-jdbc-crypt, in a 4-core
+  container (not the ones of the tables above):
+
+  | | before: plain | cipher | after: plain | cipher |
+  |---|---|---|---|---|
+  | sidebar balances | 444 / 600 | 487 / 614 | 142 / 230 | 183 / 228 |
+  | register first page | 163 / 192 | 158 / 179 | 119 / 146 | 113 / 133 |
+
+  Every median is now within the 200 ms bar; the slowest sidebar runs are still a little over it. The other actions
+  did not change beyond the noise.
 
 #### D18.12 Build issues
 
