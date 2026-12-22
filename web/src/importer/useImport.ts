@@ -205,6 +205,7 @@ export function useImportEvents() {
           state?: BookStatus['state']
           encrypted?: boolean
           recoveryKeyPending?: boolean
+          replacements?: number
         }
         try {
           message = JSON.parse(String(event.data))
@@ -219,6 +220,7 @@ export function useImportEvents() {
             state: message.state,
             encrypted: message.encrypted,
             recoveryKeyPending: message.recoveryKeyPending,
+            replacements: message.replacements,
           })
           return
         }

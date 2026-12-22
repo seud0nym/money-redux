@@ -132,10 +132,18 @@ final class BookHandler {
 
   /** What goes over the WebSocket when the state changes, and when a window connects. */
   public record BookMessage(
-      String type, BookState state, boolean encrypted, boolean recoveryKeyPending) {
+      String type,
+      BookState state,
+      boolean encrypted,
+      boolean recoveryKeyPending,
+      int replacements) {
     static BookMessage of(BookStatus status) {
       return new BookMessage(
-          WS_TYPE, status.state(), status.encrypted(), status.recoveryKeyPending());
+          WS_TYPE,
+          status.state(),
+          status.encrypted(),
+          status.recoveryKeyPending(),
+          status.replacements());
     }
   }
 
@@ -189,7 +197,11 @@ final class BookHandler {
    * instead of asking for one, so a secret never crosses the network only to be refused.
    */
   public record BookStateView(
-      BookState state, boolean encrypted, boolean recoveryKeyPending, boolean secretsAllowed) {}
+      BookState state,
+      boolean encrypted,
+      boolean recoveryKeyPending,
+      int replacements,
+      boolean secretsAllowed) {}
 
   @OpenApi(
       path = STATE_PATH,
@@ -208,7 +220,12 @@ final class BookHandler {
     noStore(ctx);
     BookStatus s = holder(ctx).status();
     ctx.json(
-        new BookStateView(s.state(), s.encrypted(), s.recoveryKeyPending(), safeForSecrets(ctx)));
+        new BookStateView(
+            s.state(),
+            s.encrypted(),
+            s.recoveryKeyPending(),
+            s.replacements(),
+            safeForSecrets(ctx)));
   }
 
   @OpenApi(
@@ -1040,8 +1057,9 @@ final class BookHandler {
               + " the backup password and the book's password or recovery key. Errors: 400"
               + " INVALID_REQUEST, 401 UNLOCK_FAILED (server mode, a client that is not loopback, for"
               + " a key file that is missing or invalid), 403 SECRET_NEEDS_TLS, 409 NO_BOOK,"
-              + " BOOK_BUSY (an import is running), BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID,"
-              + " 423 BOOK_LOCKED, 500 BACKUP_FAILED.",
+              + " BOOK_BUSY (an import is running), BOOK_KEY_FILE_MISSING, BOOK_KEY_FILE_INVALID or"
+              + " BACKUP_PASSWORD_UNCHECKED (the book was opened with its recovery key), 423"
+              + " BOOK_LOCKED, 500 BACKUP_FAILED.",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -1122,7 +1140,8 @@ final class BookHandler {
               + " RECOVERY_KEY_INVALID, 401 BACKUP_PASSWORD_WRONG or UNLOCK_FAILED (the book's"
               + " password or recovery key), 403 SECRET_NEEDS_TLS, 409 BOOK_EXISTS (confirmReplace"
               + " is needed) or BOOK_BUSY, 423 BOOK_LOCKED, 500 RESTORE_FAILED (the book is"
-              + " unchanged).",
+              + " unchanged) or RESTORE_KEY_FILE_PENDING (the backup is restored and open; its key"
+              + " file is finished at the next start).",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(

@@ -18,6 +18,7 @@ import { errorText } from '../api/errors'
 import { useUnauthorized } from '../api/session'
 import { useHealth } from '../api/useHealth'
 import { PlainBookNotice } from '../book/PlainBookNotice'
+import { RestorePendingNotice } from '../book/BackupSettings'
 import { RecoveryKeyNotice } from '../book/RecoveryKeyNotice'
 import { useKnownBookState, useLock, useSecretsBlocked } from '../book/useBook'
 
@@ -117,6 +118,7 @@ export function Shell() {
         )}
         <PlainBookNotice />
         <RecoveryKeyNotice />
+        <RestorePendingNotice />
         <Outlet />
       </AppShell.Main>
     </AppShell>

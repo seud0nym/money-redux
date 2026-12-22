@@ -354,6 +354,29 @@ class BackupTest {
   }
 
   @Test
+  void aBookWithABrokenLinkIsNeitherBackedUpNorRestored() throws Exception {
+    Path from = folder("from").resolve("book.db");
+    makeBook(from, CANARY_BACKED_UP, null);
+    byte[] sound = backupOf(from, null);
+    // Written with foreign keys off, as the app never does.
+    try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + from);
+        Statement st = c.createStatement()) {
+      st.execute("pragma foreign_keys = 0");
+      st.execute(
+          "insert into payee (uid, name, default_category_id) values ('"
+              + Uid.next()
+              + "', 'CANARY_PAYEE', 987654321)");
+    }
+    BackupException e = assertThrows(BackupException.class, () -> backupOf(from, null));
+    assertEquals(Reason.CHECK_FAILED, e.reason());
+    assertRefused(
+        Reason.CHECK_FAILED,
+        withEntry(sound, Backup.BOOK_ENTRY, Files.readAllBytes(from)),
+        null,
+        null);
+  }
+
+  @Test
   void aBackupThatCannotBeUnpackedOrMigratedReplacesNothing() throws Exception {
     Path from = folder("from").resolve("book.db");
     makeBook(from, CANARY_BACKED_UP, null);

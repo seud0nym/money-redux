@@ -1191,13 +1191,18 @@ password the user chooses.
 - **What needs which secret.** The backup password opens the container. For an encrypted book, the book password (the one
   it had when it was backed up) or its recovery key then opens the book.
 - **No backup without a usable key file.** An encrypted book whose key file is missing or invalid is not backed up: its
-  password could not open the backup. Changing the password with the recovery key makes a new key file.
+  password could not open the backup. Changing the password with the recovery key makes a new key file. The same goes
+  for a book opened with its recovery key, until the password is changed or typed: the key file beside it could be
+  another book's, which only the password shows (`BACKUP_PASSWORD_UNCHECKED`).
 - **Restore checks everything beside the live book first**, at `<book>.rekey`: the container to its last chunk, sizes and
-  hashes, that the key opens the book, `integrity_check`, and that the `uid`, schema version and `v_chk_*` counts are the
+  hashes, that the key opens the book, `integrity_check`, `foreign_key_check`, and that the `uid`, schema version and `v_chk_*` counts are the
   manifest's. The views are compared, not required to be empty: an import's known differences are rows in them. A newer
   schema is refused; an older one is migrated there, so a book that cannot be migrated replaces nothing.
 - **Putting it in place is the re-key's swap** (D18.6 step 5), with the same states, busy check and crash recovery. If
   the swap fails after an encrypted book was closed, that book is unchanged but locked, since its key went when it closed.
+- **Every window learns that it is another book.** The book's state carries `replacements`, which counts the restores
+  over an open book since the server started. A window that sees it change drops its data and makes its screens afresh,
+  even if it missed the states in between, so no form of the old book is saved into the new one.
 - **When.** With no book (the setup screen), or over an open book once the user confirms that it is replaced. Not while
   the book is locked: whoever cannot open a book cannot replace it from the app either. To restore over a book that no
   longer opens, move the book file and its `.keys` away and start the app again. A key file found without its book is set

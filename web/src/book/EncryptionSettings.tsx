@@ -178,7 +178,9 @@ export function RekeyDoneNotice() {
   const { t } = useTranslation()
   const done = useRekeyDone()
   // A restore is reported by the backup section.
-  if (!done || done === 'restored' || done === 'restoreFailed') return null
+  if (!done || done === 'restored' || done === 'restoreFailed' || done === 'restorePending') {
+    return null
+  }
   return (
     <Alert
       color={done === 'failed' ? 'red' : done === 'decrypted' ? 'yellow' : 'green'}

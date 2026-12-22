@@ -108,6 +108,15 @@ public final class BookHolder implements AutoCloseable {
    */
   private volatile boolean recoveryUnconfirmed;
 
+  /** How many times a restore has replaced the open book ({@link BookStatus}). */
+  private volatile int replacements;
+
+  /**
+   * Under attempts: the open book was opened with its recovery key, and nothing since has shown
+   * that the key file beside it is its own. A backup would then carry a password that may not work.
+   */
+  private boolean keyFileUnchecked;
+
   // Guarded by attempts.
   private PendingSetup pending;
 
@@ -219,7 +228,10 @@ public final class BookHolder implements AutoCloseable {
     rw.readLock().lock();
     try {
       return new BookStatus(
-          state, encrypted, state == BookState.UNLOCKED && encrypted && recoveryUnconfirmed);
+          state,
+          encrypted,
+          state == BookState.UNLOCKED && encrypted && recoveryUnconfirmed,
+          replacements);
     } finally {
       rw.readLock().unlock();
     }
@@ -356,6 +368,7 @@ public final class BookHolder implements AutoCloseable {
         RecoveryMark.clear(file, log);
       }
       publish(opened, true);
+      keyFileUnchecked = password == null;
       log.event(Code.BOOK_UNLOCKED).emit();
       return status();
     } finally {
@@ -386,6 +399,7 @@ public final class BookHolder implements AutoCloseable {
       }
       try {
         publish(opened, true);
+        keyFileUnchecked = false;
       } catch (ApiException e) {
         // Logged by publish; the book was closed again.
         return false;
@@ -1078,6 +1092,7 @@ public final class BookHolder implements AutoCloseable {
             throw internal();
           }
         }
+        keyFileUnchecked = false;
       } finally {
         Arrays.fill(dataKey, (byte) 0);
       }
@@ -1212,8 +1227,9 @@ public final class BookHolder implements AutoCloseable {
    * @return the backup's file, the caller's to delete
    * @throws ApiException 409 {@code NO_BOOK}, {@code BOOK_BUSY} (an import is running), {@code
    *     BOOK_KEY_FILE_MISSING} or {@code BOOK_KEY_FILE_INVALID} (the backup's book could not be
-   *     opened with its password: change the password first, with the recovery key), 423 {@code
-   *     BOOK_LOCKED}, 500 {@code BACKUP_FAILED}
+   *     opened with its password: change the password first, with the recovery key), {@code
+   *     BACKUP_PASSWORD_UNCHECKED} (nor may it, for all that is known), 423 {@code BOOK_LOCKED},
+   *     500 {@code BACKUP_FAILED}
    */
   Path backup(byte[] password) {
     // attempts: at most one key derivation runs, and the book and its key file, which only change
@@ -1240,6 +1256,9 @@ public final class BookHolder implements AutoCloseable {
           } catch (BookKeyException e) {
             // Logged by KeyFile with its reason.
             throw keyFileError(e.reason());
+          }
+          if (keyFileUnchecked) {
+            throw conflict(ErrorCode.BACKUP_PASSWORD_UNCHECKED);
           }
         }
         return Backup.make(book, keys, password, spoolDir, log);
@@ -1274,7 +1293,8 @@ public final class BookHolder implements AutoCloseable {
    *     BACKUP_BOOK_SECRET_NEEDED}, {@code BACKUP_KEY_FILE_INVALID} (use the recovery key) or
    *     {@code RECOVERY_KEY_INVALID}, 401 {@code BACKUP_PASSWORD_WRONG} or {@code UNLOCK_FAILED},
    *     409 {@code BOOK_EXISTS} (not confirmed) or {@code BOOK_BUSY}, 423 {@code BOOK_LOCKED}, 500
-   *     {@code RESTORE_FAILED}; the live book is then unchanged
+   *     {@code RESTORE_FAILED}; the live book is then unchanged. Or 500 {@code
+   *     RESTORE_KEY_FILE_PENDING}: the backup is restored, and the next start finishes its key file
    */
   BookStatus restore(
       InputStream in,
@@ -1310,7 +1330,7 @@ public final class BookHolder implements AutoCloseable {
         throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
       }
       try {
-        return putInPlace(staged, replaces);
+        return putInPlace(staged, replaces, recoveryKey != null);
       } finally {
         if (staged.dataKey() != null) {
           Arrays.fill(staged.dataKey(), (byte) 0);
@@ -1321,8 +1341,12 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
-  /** Under attempts: the staged book replaces the open one, or takes the empty place. */
-  private BookStatus putInPlace(Backup.Staged staged, boolean replaces) {
+  /**
+   * Under attempts: the staged book replaces the open one, or takes the empty place.
+   *
+   * @param byRecoveryKey its recovery key opened it, so its key file is not known to be its own
+   */
+  private BookStatus putInPlace(Backup.Staged staged, boolean replaces, boolean byRecoveryKey) {
     boolean wasEncrypted = encrypted;
     if (replaces) {
       boolean closedCleanly;
@@ -1355,11 +1379,15 @@ public final class BookHolder implements AutoCloseable {
     dropPending();
     dropRekeyPending();
     recoveryConfirmed();
+    if (replaces) {
+      replacements++;
+    }
     reopen(staged.dataKey(), staged.dataKey() != null);
+    keyFileUnchecked = byRecoveryKey && staged.dataKey() != null;
     log.event(Code.BOOK_RESTORED).emit();
     if (failed != null && failed.reason() == RekeyException.Reason.KEY_FILE_PENDING) {
       // The book is open; the next start finishes its key file.
-      throw internal();
+      throw new ApiException(500, ErrorCode.RESTORE_KEY_FILE_PENDING, Map.of());
     }
     return status();
   }
@@ -1592,6 +1620,7 @@ public final class BookHolder implements AutoCloseable {
             .emit();
         throw conflict(ErrorCode.BOOK_KEY_FILE_INVALID);
       }
+      keyFileUnchecked = false;
       return new Unwrapped(keys, dataKey);
     } catch (RuntimeException e) {
       Arrays.fill(dataKey, (byte) 0);

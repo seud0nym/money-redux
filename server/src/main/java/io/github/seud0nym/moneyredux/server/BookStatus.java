@@ -7,11 +7,15 @@ package io.github.seud0nym.moneyredux.server;
  * @param encrypted whether the book file is encrypted; false while there is no book
  * @param recoveryKeyPending an open book that an import made, whose recovery key the user has not
  *     yet confirmed they saved (D18.10); false in every other state
+ * @param replacements how many times a restore has replaced the open book with another since the
+ *     server started: a window that sees it change drops what it shows of the book before, even if
+ *     it missed every state in between (D13)
  */
-public record BookStatus(BookState state, boolean encrypted, boolean recoveryKeyPending) {
+public record BookStatus(
+    BookState state, boolean encrypted, boolean recoveryKeyPending, int replacements) {
 
-  /** A status with no recovery key to confirm. */
+  /** A status with no recovery key to confirm, of a book no restore has replaced. */
   public BookStatus(BookState state, boolean encrypted) {
-    this(state, encrypted, false);
+    this(state, encrypted, false, 0);
   }
 }

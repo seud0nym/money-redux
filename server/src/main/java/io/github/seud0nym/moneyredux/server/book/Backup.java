@@ -461,6 +461,10 @@ public final class Backup {
       if (!"ok".equals(dsl.fetchValue("pragma integrity_check(1)"))) {
         throw new BackupException(BackupException.Reason.CHECK_FAILED);
       }
+      // Every connection of the app enforces these, so a broken one is damage too.
+      if (!dsl.fetch("pragma foreign_key_check").isEmpty()) {
+        throw new BackupException(BackupException.Reason.CHECK_FAILED);
+      }
       Object version =
           dsl.fetchValue(
               "select max(cast(version as integer)) from flyway_schema_history where success = 1");

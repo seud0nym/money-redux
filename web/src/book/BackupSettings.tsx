@@ -83,6 +83,20 @@ function RestoreDoneNotice() {
   )
 }
 
+/**
+ * *Your backup is restored, but…* above every page: the restore's form is gone by then, and on a new
+ * machine it was not in Settings.
+ */
+export function RestorePendingNotice() {
+  const { t } = useTranslation()
+  if (useRekeyDone() !== 'restorePending') return null
+  return (
+    <Alert color="yellow" role="alert" mb="md">
+      {t('errors.RESTORE_KEY_FILE_PENDING')}
+    </Alert>
+  )
+}
+
 /** Back up this book: the backup password twice, then the file. */
 function MakeBackup({ encrypted }: { encrypted: boolean }) {
   const { t } = useTranslation()
@@ -200,11 +214,13 @@ export function RestoreBackup({ replaces, onBack }: { replaces: boolean; onBack:
     <form onSubmit={submit} noValidate autoComplete="off">
       <Stack gap="sm">
         <Text size="sm">{t('book.backup.restoreIntro')}</Text>
-        {restore.error && !(replaces && code === 'RESTORE_FAILED') && (
-          <Alert color="red" role="alert">
-            {message()}
-          </Alert>
-        )}
+        {restore.error &&
+          !(replaces && code === 'RESTORE_FAILED') &&
+          code !== 'RESTORE_KEY_FILE_PENDING' && (
+            <Alert color="red" role="alert">
+              {message()}
+            </Alert>
+          )}
         <FileInput
           label={t('book.backup.file')}
           value={file}

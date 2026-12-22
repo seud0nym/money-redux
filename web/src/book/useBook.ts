@@ -14,8 +14,11 @@ import type { components } from '../api/schema'
  * The state as unlock, lock, setup and the WebSocket give it. Without `recoveryKeyPending` there is
  * no recovery key to confirm.
  */
-export type BookStatus = Omit<components['schemas']['BookStatus'], 'recoveryKeyPending'> &
-  Partial<Pick<components['schemas']['BookStatus'], 'recoveryKeyPending'>>
+export type BookStatus = Omit<
+  components['schemas']['BookStatus'],
+  'recoveryKeyPending' | 'replacements'
+> &
+  Partial<Pick<components['schemas']['BookStatus'], 'recoveryKeyPending' | 'replacements'>>
 
 /**
  * The state as the window holds it: {@link BookStatus}, plus whether this window may send a password
@@ -39,8 +42,13 @@ function closed(status: BookStatus | undefined) {
   return status?.state !== 'UNLOCKED'
 }
 
+/** Whether the book open now is another than the one this window knew: a restore replaced it. */
+function replaced(before: BookStatus | undefined, now: BookStatus) {
+  return before !== undefined && (before.replacements ?? 0) !== (now.replacements ?? 0)
+}
+
 /** Every query but the book's state: all of them hold book data. */
-export const BOOK_DATA = {
+const BOOK_DATA = {
   predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== BOOK_STATE_KEY[0],
 }
 
@@ -49,10 +57,18 @@ export const BOOK_DATA = {
  * locked window keeps none of it. While there was no book there is none to drop: what is cached then
  * is the setup screen's import, which stays. As it closes, it also drops the mutations, which keep what they
  * sent and what came back (an entry saved, a payee named). A mutation still running is then in no
- * cache, and nothing shows it once the window turns to the unlock screen.
+ * cache, and nothing shows it once the window turns to the unlock screen. An open book that a restore
+ * replaced while this window heard nothing is forgotten in the same way; the gate then makes the
+ * app's screens afresh, so none keeps the old book's values in a form.
  */
 function forgetBookData(client: QueryClient, before: BookStatus | undefined, now: BookStatus) {
-  if (!closed(now)) return
+  if (!closed(now)) {
+    if (replaced(before, now)) {
+      client.removeQueries(BOOK_DATA)
+      client.getMutationCache().clear()
+    }
+    return
+  }
   if (now.state === 'NO_BOOK' && (!before || before.state === 'NO_BOOK')) return
   client.removeQueries(BOOK_DATA)
   if (before && !closed(before)) client.getMutationCache().clear()
@@ -418,6 +434,7 @@ export type RekeyDone =
   | 'failed'
   | 'restored'
   | 'restoreFailed'
+  | 'restorePending'
 
 function reportRekey(
   data: BookStatus | undefined,
@@ -444,7 +461,13 @@ const rekeyDoneListeners = new Set<() => void>()
  * that form. Not a secret; kept until dismissed or the page is reloaded.
  */
 export function setRekeyDone(done: RekeyDone | null) {
-  if (done === 'rotated' || done === 'decrypted' || done === 'restored') keyGeneration++
+  if (
+    done === 'rotated' ||
+    done === 'decrypted' ||
+    done === 'restored' ||
+    done === 'restorePending'
+  )
+    keyGeneration++
   rekeyDone = done
   rekeyDoneListeners.forEach((l) => l())
 }

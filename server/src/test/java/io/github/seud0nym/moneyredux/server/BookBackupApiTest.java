@@ -831,4 +831,84 @@ class BookBackupApiTest {
     assertArrayEquals(keys, Files.readAllBytes(KeyFile.pathFor(file)));
     assertNothingLogged();
   }
+
+  @Test
+  void aBookOpenedWithItsRecoveryKeyIsBackedUpOnlyOnceItsPasswordIsKnownToOpenIt()
+      throws Exception {
+    byte[] key = encryptedBook(bookPath());
+    // Another book's key file, with the same password: nothing about it can be told without one.
+    KeyFile.create(BookUnlock.newDataKey(), PasswordKey.utf8Nfc(PASSWORD)).write(bookPath(), log);
+    start(bookPath());
+    String recovery = recoveryOf(key);
+    assertState(
+        post("/api/book/unlock", "{\"recoveryKey\":" + q(recovery) + "}"), "UNLOCKED", true);
+    String request = "{\"backupPassword\":" + q(BACKUP_PASSWORD) + "}";
+    assertError(backupRequest(request), 409, "BACKUP_PASSWORD_UNCHECKED");
+
+    Resp changed =
+        post(
+            "/api/book/password",
+            "{\"recoveryKey\":" + q(recovery) + ",\"newPassword\":" + q(NEW_PASSWORD) + "}");
+    assertEquals(200, changed.status());
+    byte[] backup = backup();
+    stopServer();
+    start(freshPath());
+    assertRestored(
+        restore(backup, "backupPassword", BACKUP_PASSWORD, "password", NEW_PASSWORD), true);
+    assertNothingLogged();
+  }
+
+  @Test
+  void onlyARestoreOverAnOpenBookCountsAsAReplacement() throws Exception {
+    start(plainBook(bookPath()));
+    byte[] backup = backup();
+    assertEquals(0, replacements());
+    assertRestored(
+        restore(backup, "backupPassword", BACKUP_PASSWORD, "confirmReplace", "true"), false);
+    assertEquals(1, replacements());
+    assertRestored(
+        restore(backup, "backupPassword", BACKUP_PASSWORD, "confirmReplace", "true"), false);
+    assertEquals(2, replacements());
+    stopServer();
+    start(freshPath());
+    assertRestored(restore(backup, "backupPassword", BACKUP_PASSWORD), false);
+    assertEquals(0, replacements());
+  }
+
+  private int replacements() throws Exception {
+    return new ObjectMapper()
+        .readTree(get("/api/book/state").bytes())
+        .required("replacements")
+        .intValue();
+  }
+
+  @Test
+  void aKeyFileThatCannotTakeItsPlaceIsReportedWithTheRestoredBookOpen() throws Exception {
+    byte[] key = encryptedBook(freshPath());
+    start(freshPath());
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    byte[] backup = backup();
+    stopServer();
+    start(plainBook(bookPath()));
+    // Something that cannot be replaced has the key file's name.
+    Path inTheWay = Files.createDirectory(KeyFile.pathFor(bookPath()));
+    Files.createFile(inTheWay.resolve("entry"));
+
+    assertError(
+        restore(
+            backup,
+            "backupPassword",
+            BACKUP_PASSWORD,
+            "password",
+            PASSWORD,
+            "confirmReplace",
+            "true"),
+        500,
+        "RESTORE_KEY_FILE_PENDING");
+
+    assertState(get("/api/book/state"), "UNLOCKED", true);
+    assertEquals(1, replacements());
+    assertEquals(List.of(CANARY_PAYEE), payeesOnDisk(bookPath(), key));
+    assertNothingLogged();
+  }
 }

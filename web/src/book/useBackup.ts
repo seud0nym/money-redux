@@ -4,7 +4,7 @@ import { apiError } from '../api/errors'
 import { REQUEST_HEADER } from '../importer/useImport'
 import {
   ALWAYS,
-  BOOK_DATA,
+  BOOK_STATE_KEY,
   KEY_CHANGE,
   saveFile,
   type Secret,
@@ -68,15 +68,14 @@ export function useRestore() {
     })
     if (error || !data) {
       const failure = apiError(error)
-      if (replace && failure.code === 'RESTORE_FAILED') setRekeyDone('restoreFailed')
+      if (failure.code === 'RESTORE_KEY_FILE_PENDING') {
+        setRekeyDone('restorePending')
+        // The book is another one all the same: ask, in case this window heard nothing of it.
+        void client.invalidateQueries({ queryKey: BOOK_STATE_KEY })
+      } else if (replace && failure.code === 'RESTORE_FAILED') setRekeyDone('restoreFailed')
       throw failure
     }
-    if (replace) {
-      setRekeyDone('restored')
-      // It is another book now. The re-keying screen drops the old one's data, unless this window
-      // missed the message.
-      void client.resetQueries(BOOK_DATA)
-    }
+    if (replace) setRekeyDone('restored')
     return data
   }, KEY_CHANGE)
 }

@@ -187,6 +187,11 @@ public enum ErrorCode {
   BOOK_REKEY_FAILED,
   /** The book could not be backed up; the log says why. HTTP 500. */
   BACKUP_FAILED,
+  /**
+   * Backup: the encrypted book was opened with its recovery key, so nothing shows that its key
+   * file, and so its password, belongs to it. HTTP 409.
+   */
+  BACKUP_PASSWORD_UNCHECKED,
   /** Restore: the backup password does not open the backup. HTTP 401. */
   BACKUP_PASSWORD_WRONG,
   /** Restore: the file is not a backup of ours, or it is damaged. HTTP 400. */
@@ -208,6 +213,11 @@ public enum ErrorCode {
    * that was there, if any, is unchanged. HTTP 500.
    */
   RESTORE_FAILED,
+  /**
+   * Restore: the backup's book is in place and open, but its key file is not: the next start
+   * finishes it. HTTP 500.
+   */
+  RESTORE_KEY_FILE_PENDING,
   /**
    * The book cannot be locked, re-keyed, set up, backed up or restored now: an import is running,
    * or requests did not finish in time. HTTP 409.

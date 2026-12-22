@@ -7,7 +7,7 @@ import { I18nextProvider } from 'react-i18next'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { createI18n } from '../i18n'
-import { BackupSettings } from './BackupSettings'
+import { BackupSettings, RestorePendingNotice } from './BackupSettings'
 import { SetupPage } from './SetupPage'
 import { applyBookStatus, BOOK_STATE_KEY, Secret, setRekeyDone, useKnownBookState } from './useBook'
 import { backupFileName } from './useBackup'
@@ -144,6 +144,15 @@ describe('making a backup', () => {
     },
   )
 
+  it('says how to be sure of the password after a recovery-key unlock', async () => {
+    post.mockResolvedValueOnce(refused('BACKUP_PASSWORD_UNCHECKED'))
+    renderWith(<BackupSettings />, clientFor('UNLOCKED', true))
+    await userEvent.type(screen.getByLabelText('Backup password'), BACKUP_PASSWORD)
+    await userEvent.type(screen.getByLabelText('Type the backup password again'), BACKUP_PASSWORD)
+    await userEvent.click(button('Make a backup'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/opened with its recovery key/)
+  })
+
   it('asks for no password in a window that may not send secrets', () => {
     renderWith(<BackupSettings />, clientFor('UNLOCKED', true, false))
     expect(screen.getByTestId('secrets-blocked')).toBeInTheDocument()
@@ -182,7 +191,7 @@ describe('restoring over the open book', () => {
   })
 
   it('drops the old book’s data even when this window missed the screen shown meanwhile', async () => {
-    post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: false } })
+    post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: false, replacements: 1 } })
     const client = renderWith(<GatedBackup />, clientFor('UNLOCKED', false))
     client.setQueryData(['accounts'], ['CANARY_OLD_BOOK'])
     await userEvent.click(button('Restore from a backup'))
@@ -212,6 +221,21 @@ describe('restoring over the open book', () => {
 })
 
 describe('restoring with no book', () => {
+  it('says above every page that the key file is still to be finished', async () => {
+    post.mockResolvedValueOnce(refused('RESTORE_KEY_FILE_PENDING'))
+    renderWith(
+      <>
+        <RestorePendingNotice />
+        <SetupPage />
+      </>,
+      clientFor('NO_BOOK', false),
+    )
+    await userEvent.click(button('Restore from a backup'))
+    await fillRestore()
+    await userEvent.click(button('Restore'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/start it again to finish/)
+  })
+
   it('is offered by the setup screen, and opens the restored book', async () => {
     post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
     const client = renderWith(<SetupPage />, clientFor('NO_BOOK', false))
