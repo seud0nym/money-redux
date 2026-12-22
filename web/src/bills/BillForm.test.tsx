@@ -173,12 +173,7 @@ describe('bill editor', () => {
   })
 
   it('creates a deposit, making a payee for a new name', async () => {
-    post.mockImplementation((path: string) =>
-      Promise.resolve({
-        data: path === '/api/payees' ? { uid: 'p-9', name: 'Canary Employer' } : detail,
-        error: undefined,
-      }),
-    )
+    post.mockImplementation(() => Promise.resolve({ data: detail, error: undefined }))
     screenAt('/bills/new')
     await userEvent.selectOptions(await screen.findByLabelText('Type'), 'deposit')
     await userEvent.selectOptions(screen.getByLabelText('Deposit into'), 'a-2')
@@ -186,10 +181,12 @@ describe('bill editor', () => {
     await userEvent.type(screen.getByLabelText('Amount'), '2500')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByTestId('bills-list')).toBeInTheDocument()
-    expect(post.mock.calls.map(([p]) => p)).toEqual(['/api/payees', '/api/schedules'])
-    expect(post.mock.calls[1][1].body).toMatchObject({
+    // The payee is made by the same write, not by a request of its own.
+    expect(post.mock.calls.map(([p]) => p)).toEqual(['/api/schedules'])
+    expect(post.mock.calls[0][1].body).toMatchObject({
       accountUid: 'a-2',
-      payeeUid: 'p-9',
+      payeeUid: null,
+      newPayeeName: 'Canary Employer',
       amountCents: 250000,
       currencyCode: 'USD',
       lines: [{ uid: null, amountCents: 250000 }],

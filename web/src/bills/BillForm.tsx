@@ -48,7 +48,6 @@ import type { BillType, Frequency, ScheduleDraft } from './scheduleDraft'
 import { ruleSummary } from './summary'
 import {
   isStaleSchedule,
-  useCreatePayee,
   useEndSchedule,
   useSaveSchedule,
   useSchedule,
@@ -150,8 +149,7 @@ function BillForm({
   const [ending, setEnding] = useState(false)
   const save = useSaveSchedule()
   const end = useEndSchedule()
-  const createPayee = useCreatePayee()
-  const busy = save.isPending || end.isPending || createPayee.isPending
+  const busy = save.isPending || end.isPending
 
   const live = contextFor(draft.accountUid)
   // As in the register: an amount typed keeps the currency it was typed in, so that the server can
@@ -247,22 +245,11 @@ function BillForm({
     e.preventDefault()
     if (busy) return
     setError(undefined)
-    const text = draft.payeeText.trim()
-    const picked = draft.payeeUid && text === (draft.payeeName ?? '').trim()
-    let payeeUid = picked ? (draft.payeeUid as string) : null
     try {
-      // Checks everything before a payee is made for the name typed.
-      toInput(draft, ctx, payeeUid, stored)
-      if (!picked && text) {
-        const payee = await createPayee.mutateAsync(text)
-        payeeUid = payee.uid ?? null
-        // A second try uses this payee, rather than making another.
-        set({ payeeUid: payee.uid, payeeName: payee.name, payeeText: payee.name ?? '' })
-      }
       await save.mutateAsync({
         uid: draft.uid,
         version: draft.version,
-        input: toInput(draft, ctx, payeeUid, stored),
+        input: toInput(draft, ctx, stored),
       })
       void navigate('/bills')
     } catch (err) {

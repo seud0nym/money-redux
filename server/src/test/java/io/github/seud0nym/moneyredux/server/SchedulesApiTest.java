@@ -190,6 +190,8 @@ class SchedulesApiTest extends ScheduleApiTestBase {
   private String snapshot() throws SQLException {
     return count("schedule")
         + "/"
+        + count("payee")
+        + "/"
         + count("schedule_split")
         + "/"
         + count("schedule_exception")
@@ -357,6 +359,84 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     } catch (Exception e) {
       throw new AssertionError("bad message", e);
     }
+  }
+
+  // ---- a new payee, made in the same write ------------------------------------------------------
+
+  private static final String NEW_PAYEE = "CANARY_PAYEE";
+
+  @Test
+  void createWithANewPayeeNameMakesThePayeeWithTheSchedule() throws Exception {
+    JsonNode d = create(monthly(-100).put("newPayeeName", "  " + NEW_PAYEE + " "));
+
+    assertEquals(NEW_PAYEE, d.get("payeeName").asText());
+    assertEquals(1, count("payee"));
+    assertEquals(
+        NEW_PAYEE, queryString("select name from payee where uid = ?", d.get("payeeUid").asText()));
+  }
+
+  @Test
+  void updateWithANewPayeeNameMakesThePayeeWithTheSchedule() throws Exception {
+    JsonNode d = create(monthly(-100));
+    ObjectNode in = inputOf(d, false).put("newPayeeName", NEW_PAYEE);
+    in.remove("payeeUid");
+
+    JsonNode after = put(at(d.get("uid").asText(), version(d)), in, 200);
+
+    assertEquals(NEW_PAYEE, after.get("payeeName").asText());
+    assertEquals(1, count("payee"));
+  }
+
+  @Test
+  void aNewPayeeNameIsRefusedWithAPayeeUidOrWhenBlank() throws Exception {
+    String payeeUid = payee("CANARY_OTHER");
+    ObjectNode both = monthly(-100).put("payeeUid", payeeUid).put("newPayeeName", NEW_PAYEE);
+    refuseCreate(both, 400, "BAD_REQUEST", "newPayeeName");
+    refuseCreate(monthly(-100).put("newPayeeName", " "), 400, "BAD_REQUEST", "newPayeeName");
+
+    JsonNode d = create(monthly(-100));
+    ObjectNode update = inputOf(d, false).put("payeeUid", payeeUid).put("newPayeeName", NEW_PAYEE);
+    refuseUpdate(d.get("uid").asText(), update, 400, "BAD_REQUEST", "newPayeeName");
+  }
+
+  @Test
+  void aRefusedCreateLeavesNoNewPayee() throws Exception {
+    ObjectNode wrongCurrency = monthly(-100).put("newPayeeName", NEW_PAYEE);
+    wrongCurrency.put("currencyCode", "USD");
+    refuseCreate(wrongCurrency, 409, "ACCOUNT_CURRENCY_CHANGED", "currencyCode");
+
+    ObjectNode neverDue = monthly(-100).put("newPayeeName", NEW_PAYEE).put("endOn", "2025-01-01");
+    refuseCreate(neverDue, 400, "SCHEDULE_NO_OCCURRENCE", null);
+  }
+
+  @Test
+  void aRefusedUpdateLeavesNoNewPayee() throws Exception {
+    JsonNode d = create(monthly(-10_000));
+    String uid = d.get("uid").asText();
+    ObjectNode neverDue =
+        inputOf(d, false).put("endOn", "2025-01-01").put("newPayeeName", NEW_PAYEE);
+    neverDue.remove("payeeUid");
+    refuseUpdate(uid, neverDue, 400, "SCHEDULE_NO_OCCURRENCE", null);
+
+    // This one is refused after the schedule is written, so only the rollback removes the payee.
+    JsonNode changed = put(exAt(uid, "2025-02-15", version(d)), changeBody(null, -5_000L), 200);
+    ObjectNode two = inputOf(changed, false).put("newPayeeName", NEW_PAYEE);
+    two.remove("payeeUid");
+    two.putArray("lines").add(lineNode(-4_000, null, null)).add(lineNode(-6_000, null, null));
+    refuseUpdate(uid, two, 400, "SPLITS_DO_NOT_SUM", "lines");
+  }
+
+  @Test
+  void createWithANewPayeeSentAgainMakesNoSecondPayee() throws Exception {
+    ObjectNode in = monthly(-100).put("uid", Uid.next()).put("newPayeeName", NEW_PAYEE);
+    JsonNode first = create(in);
+
+    assertEquals(first, create(in));
+    assertEquals(1, count("payee"));
+
+    in.put("newPayeeName", "CANARY_OTHER");
+    assertError(post(SCHEDULES, in.toString(), 409), "UID_IN_USE", null);
+    assertEquals(1, count("payee"));
   }
 
   // ---- create ----------------------------------------------------------------------------------

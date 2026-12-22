@@ -107,6 +107,9 @@ final class ScheduleWriter {
     LocalDate next =
         in.nextDueOn() != null ? LocalDate.parse(in.nextDueOn()) : rule.firstOnOrAfter(start);
     requireOccurrence(next, in, 0);
+    if (in.newPayeeName() != null) {
+      payeeId = newPayee(in.newPayeeName());
+    }
 
     ScheduleRecord s = dsl.newRecord(SCHEDULE);
     s.setUid(in.uid() != null ? in.uid() : Uid.next());
@@ -130,10 +133,18 @@ final class ScheduleWriter {
             ? LocalDate.parse(in.nextDueOn())
             : rule(in).firstOnOrAfter(LocalDate.parse(in.startOn()));
     // Sets the record in memory only: a column the request would change is then marked touched.
+    // A new payee has no uid to compare: the schedule's own must have its name (the first request
+    // made it).
+    boolean samePayee = true;
+    if (in.newPayeeName() != null) {
+      payeeId = s.getPayeeId();
+      samePayee = payeeId != null && in.newPayeeName().equals(payeeName(payeeId));
+    }
     fields(s, in, accountId, payeeId, next);
     List<ScheduleSplitRecord> old = linesOf(s.getId());
     boolean same =
-        !s.touched()
+        samePayee
+            && !s.touched()
             && s.getIsActive() == 1L
             && s.getOccurrencesDone() == 0L
             && old.size() == lines.size();
@@ -193,6 +204,9 @@ final class ScheduleWriter {
       next = rule.firstOnOrAfter(stored != null ? stored : LocalDate.parse(in.startOn()));
     }
     requireOccurrence(next, in, s.getOccurrencesDone());
+    if (in.newPayeeName() != null) {
+      payeeId = newPayee(in.newPayeeName());
+    }
 
     fields(s, in, accountId, payeeId, next);
     if (s.touched()) {
@@ -745,6 +759,24 @@ final class ScheduleWriter {
       throw unknown("payeeUid");
     }
     return id;
+  }
+
+  private String payeeName(long id) {
+    return dsl.select(PAYEE.NAME).from(PAYEE).where(PAYEE.ID.eq(id)).fetchSingle(PAYEE.NAME);
+  }
+
+  /**
+   * Creates the payee a write names. The caller's database transaction holds it with the schedule,
+   * so a refusal after this leaves no payee behind.
+   */
+  private Long newPayee(String name) {
+    return dsl.insertInto(PAYEE)
+        .set(PAYEE.UID, Uid.next())
+        .set(PAYEE.NAME, name)
+        .set(PAYEE.IS_HIDDEN, 0L)
+        .returning(PAYEE.ID)
+        .fetchSingle()
+        .getId();
   }
 
   /**

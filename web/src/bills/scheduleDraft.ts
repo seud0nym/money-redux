@@ -187,9 +187,10 @@ export function ruleChanged(d: ScheduleDraft, s: ScheduleDraft): boolean {
 export function toInput(
   d: ScheduleDraft,
   ctx: EntryContext,
-  payeeUid: string | null,
   stored?: ScheduleDraft,
 ): ScheduleInput {
+  const payeeText = d.payeeText.trim()
+  const picked = d.payeeUid && payeeText === (d.payeeName ?? '').trim()
   const digits = ctx.minorUnits(ctx.currency)
   const cents = (text: string, field: string) => {
     const n = parseAmount(text, digits, ctx.locale)
@@ -235,7 +236,8 @@ export function toInput(
   return {
     uid: d.uid ? null : (d.newUid ?? null),
     accountUid: d.accountUid,
-    payeeUid,
+    payeeUid: picked ? (d.payeeUid as string) : null,
+    newPayeeName: !picked && payeeText ? payeeText : null,
     memo: d.memo.trim() || null,
     number: d.number.trim() || null,
     amountCents: total,

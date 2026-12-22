@@ -13,6 +13,8 @@ import java.util.List;
  *     so that a retry is safe. A retry that would write the same schedule returns it; any other use
  *     of a uid already used, or used by a schedule since deleted, is refused ({@code UID_IN_USE})
  * @param accountUid the pay-from account; null for a reminder with no account
+ * @param newPayeeName a payee to create in the same write as the schedule; refused together with
+ *     {@code payeeUid}. A retried {@code POST} matches the payee the first one made by this name
  * @param amountCents the next payment, minor units of the account's currency, signed from the
  *     account's point of view; the lines must sum to it
  * @param currencyCode the account's currency as the amounts were entered in it: given exactly when
@@ -43,6 +45,7 @@ public record ScheduleInput(
     @OpenApiNullable String uid,
     @OpenApiNullable String accountUid,
     @OpenApiNullable String payeeUid,
+    @OpenApiNullable String newPayeeName,
     @OpenApiNullable String memo,
     @OpenApiNullable String number,
     long amountCents,
