@@ -401,6 +401,14 @@
     },
     "replacedAppEdits_one": "{{count, number}} change made here was replaced by Money’s version.",
     "replacedAppEdits_other": "{{count, number}} changes made here were replaced by Money’s version.",
+    "appAccounts": "These accounts were made here and are not in the Money file, so they are left alone. If Money has one of them under another name, it is in this book twice.",
+    "removal": {
+      "title": "Entries made here would be removed",
+      "intro": "A re-import puts the accounts that come from Money back to what the Money file says. This would remove what you added to them here, and payees and categories made here that nothing uses any more:",
+      "confirm_one": "Remove this {{count, number}} entry made here",
+      "confirm_other": "Remove these {{count, number}} entries made here",
+      "again": "To go ahead, tick the box, enter the Money file’s password again if it has one, and choose Import."
+    },
     "identityAdopted": "This book now recognises this Money file.",
     "counts": "What was imported",
     "synced": "What changed in the book",
@@ -478,6 +486,7 @@
       "UPDATED": "{{count, number}} updated",
       "DELETED": "{{count, number}} deleted",
       "HIDDEN": "{{count, number}} hidden",
+      "APP_REMOVED": "{{count, number}} made here removed",
       "REPLACED_APP_EDITS": "{{count, number}} edits made here replaced"
     },
     "table": {

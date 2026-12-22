@@ -56,9 +56,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Re-importing the same Money file (issue #27, docs/schema-design.md D15): Money wins, rows made in
- * the app are never touched. Synthetic canary data only; every test's captured log and console are
- * checked for leaks afterwards.
+ * Re-importing the same Money file (issue #27, docs/schema-design.md D15): Money wins, and what was
+ * made in the app in Money's accounts goes once confirmed (issue #394). Synthetic canary data only;
+ * every test's captured log and console are checked for leaks afterwards.
  */
 class ReimportTest {
 
@@ -211,6 +211,20 @@ class ReimportTest {
     return MnyImport.run(bk.book, fx.path(), bk.log);
   }
 
+  /**
+   * Imports as {@link #run} does, confirming what it is first refused for: {@code removals} rows.
+   */
+  private ImportResult runConfirming(long removals, StagingFixture fx) {
+    assertEquals(removals, refusedRemoval(fx).total());
+    return MnyImport.run(
+        bk.book, fx.path(), new MnyImport.Confirmed(false, false, removals), bk.log);
+  }
+
+  /** What the user is asked to confirm. The book must be unchanged by the refusal. */
+  private AppRemoval refusedRemoval(StagingFixture fx) {
+    return assertStops(ImportException.Reason.APP_ENTRIES_NOT_CONFIRMED, fx).removal();
+  }
+
   // ---- helpers ----
 
   /** Every row of every imported table, in key order: to tell that nothing changed. */
@@ -286,15 +300,113 @@ class ReimportTest {
     return txn;
   }
 
-  private void assertStops(ImportException.Reason reason, StagingFixture fx) {
-    assertStops(reason, fx, false);
+  /** An account made in the app. */
+  private long appAccount(String name, String kind) {
+    return bk.dsl()
+        .insertInto(ACCOUNT)
+        .set(ACCOUNT.UID, Uid.next())
+        .set(ACCOUNT.NAME, name)
+        .set(ACCOUNT.KIND, kind)
+        .set(ACCOUNT.CURRENCY_CODE, "AUD")
+        .set(ACCOUNT.OPENED_ON, "2024-01-01")
+        .set(ACCOUNT.INCLUDE_IN_FORECAST, 1L)
+        .returning(ACCOUNT.ID)
+        .fetchOne(ACCOUNT.ID);
+  }
+
+  private long appPayee(String name) {
+    return bk.dsl()
+        .insertInto(PAYEE)
+        .set(PAYEE.UID, Uid.next())
+        .set(PAYEE.NAME, name)
+        .returning(PAYEE.ID)
+        .fetchOne(PAYEE.ID);
+  }
+
+  /** An expense category made in the app, under the category with this id, or at the top. */
+  private long appCategory(Long parentId, String name) {
+    long depth =
+        parentId == null
+            ? 0
+            : 1
+                + bk.dsl()
+                    .selectFrom(CATEGORY)
+                    .where(CATEGORY.ID.eq(parentId))
+                    .fetchOne()
+                    .getDepth();
+    return bk.dsl()
+        .insertInto(CATEGORY)
+        .set(CATEGORY.UID, Uid.next())
+        .set(CATEGORY.PARENT_ID, parentId)
+        .set(CATEGORY.DEPTH, depth)
+        .set(CATEGORY.KIND, "expense")
+        .set(CATEGORY.NAME, name)
+        .returning(CATEGORY.ID)
+        .fetchOne(CATEGORY.ID);
+  }
+
+  /** A monthly bill made in the app, a transfer when {@code toAccount} is given. */
+  private long appBill(long accountId, Long toAccount) {
+    long bill =
+        bk.dsl()
+            .insertInto(SCHEDULE)
+            .set(SCHEDULE.UID, Uid.next())
+            .set(SCHEDULE.ACCOUNT_ID, accountId)
+            .set(SCHEDULE.AMOUNT_CENTS, -700L)
+            .set(SCHEDULE.AMOUNT_METHOD, "fixed")
+            .set(SCHEDULE.FREQUENCY, "monthly")
+            .set(SCHEDULE.INTERVAL_COUNT, 1L)
+            .set(SCHEDULE.START_ON, "2024-05-01")
+            .set(SCHEDULE.NEXT_DUE_ON, "2024-05-01")
+            .set(SCHEDULE.MONTH_DAY, 1L)
+            .returning(SCHEDULE.ID)
+            .fetchOne(SCHEDULE.ID);
+    bk.dsl()
+        .insertInto(SCHEDULE_SPLIT)
+        .set(SCHEDULE_SPLIT.UID, Uid.next())
+        .set(SCHEDULE_SPLIT.SCHEDULE_ID, bill)
+        .set(SCHEDULE_SPLIT.LINE_NO, 0L)
+        .set(SCHEDULE_SPLIT.AMOUNT_CENTS, -700L)
+        .set(SCHEDULE_SPLIT.TRANSFER_ACCOUNT_ID, toAccount)
+        .execute();
+    return bill;
+  }
+
+  private long lineId(long txnId, long lineNo) {
+    return bk.dsl()
+        .select(TXN_SPLIT.ID)
+        .from(TXN_SPLIT)
+        .where(TXN_SPLIT.TXN_ID.eq(txnId).and(TXN_SPLIT.LINE_NO.eq(lineNo)))
+        .fetchSingle(TXN_SPLIT.ID);
+  }
+
+  /** Links two lines as the sides of a transfer. */
+  private void link(long lineA, long lineB) {
+    bk.dsl()
+        .update(TXN_SPLIT)
+        .set(TXN_SPLIT.TRANSFER_SPLIT_ID, lineB)
+        .where(TXN_SPLIT.ID.eq(lineA))
+        .execute();
+    bk.dsl()
+        .update(TXN_SPLIT)
+        .set(TXN_SPLIT.TRANSFER_SPLIT_ID, lineA)
+        .where(TXN_SPLIT.ID.eq(lineB))
+        .execute();
+  }
+
+  private int count(Table<?> t, long rowId) {
+    return bk.dsl().fetchCount(t, t.field("id", Long.class).eq(rowId));
+  }
+
+  private ImportException assertStops(ImportException.Reason reason, StagingFixture fx) {
+    return assertStops(reason, fx, false);
   }
 
   /**
    * @param ownFileConfirmed whether the user confirms the staging comes from the book's own Money
    *     file
    */
-  private void assertStops(
+  private ImportException assertStops(
       ImportException.Reason reason, StagingFixture fx, boolean ownFileConfirmed) {
     Map<String, List<Map<String, Object>>> before = snapshot();
     long runs = bk.dsl().fetchCount(IMPORT_RUN);
@@ -306,6 +418,7 @@ class ReimportTest {
     assertEquals(before, snapshot(), "the book is unchanged");
     assertEquals(runs, bk.dsl().fetchCount(IMPORT_RUN), "no run is recorded");
     assertTrue(bk.logged().contains("import_reason=" + reason.name()));
+    return e;
   }
 
   private long countsJson(long runId, String path) {
@@ -730,7 +843,7 @@ class ReimportTest {
     run(moneyWithUnusedSecurity());
     appCurrency(502, "USD");
     manualPrice(id(SECURITY, 502), "2024-04-01", 1_000_000_000_000L);
-    appTxn(id(ACCOUNT, 105), null, null, -100);
+    useInAppAccount(105);
 
     // Money drops an account the app still uses, found only after the prices have gone.
     assertStops(
@@ -739,76 +852,321 @@ class ReimportTest {
     assertEquals("USD", currency(502));
   }
 
-  // ---- rows made in the app ----
+  // ---- rows made in the app (issue #394) ----
+
+  /** Makes an account from Money the cash account of an investment account made in the app. */
+  private void useInAppAccount(long mnyId) {
+    long account = appAccount("CANARY_APP_INVEST", "investment");
+    bk.dsl()
+        .update(ACCOUNT)
+        .set(ACCOUNT.RELATED_ACCOUNT_ID, id(ACCOUNT, mnyId))
+        .where(ACCOUNT.ID.eq(account))
+        .execute();
+  }
 
   @Test
-  void rowsMadeInTheAppAreNeverTouchedAndAGonePayeeTheyUseIsHidden() {
+  void entriesMadeInTheAppInMoneysAccountsGoOnceConfirmed() {
     run(money());
-    long payee =
-        bk.dsl()
-            .insertInto(PAYEE)
-            .set(PAYEE.UID, Uid.next())
-            .set(PAYEE.NAME, "CANARY_APP_PAYEE")
-            .returning(PAYEE.ID)
-            .fetchOne(PAYEE.ID);
-    long account =
-        bk.dsl()
-            .insertInto(ACCOUNT)
-            .set(ACCOUNT.UID, Uid.next())
-            .set(ACCOUNT.NAME, "CANARY_APP_ACCOUNT")
-            .set(ACCOUNT.KIND, "cash")
-            .set(ACCOUNT.CURRENCY_CODE, "AUD")
-            .set(ACCOUNT.OPENED_ON, "2024-01-01")
-            .set(ACCOUNT.INCLUDE_IN_FORECAST, 1L)
-            .returning(ACCOUNT.ID)
-            .fetchOne(ACCOUNT.ID);
-    long inAppAccount = appTxn(account, payee, null, -300);
-    // App transactions in an imported account, on an imported payee and category.
-    long inImported = appTxn(id(ACCOUNT, 101), id(PAYEE, 203), id(CATEGORY, 301), -400);
-    List<Record> appRows =
-        List.of(
-            bk.dsl().selectFrom(PAYEE).where(PAYEE.ID.eq(payee)).fetchOne(),
-            bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.ID.eq(account)).fetchOne(),
-            bk.dsl().selectFrom(TXN).where(TXN.ID.eq(inAppAccount)).fetchOne(),
-            bk.dsl().selectFrom(TXN).where(TXN.ID.eq(inImported)).fetchOne());
+    long bank = balance(101);
+    long payee = appPayee("CANARY_APP_PAYEE");
+    long txn = appTxn(id(ACCOUNT, 101), payee, id(CATEGORY, 301), -400);
+    long valuation = appTxn(id(ACCOUNT, 102), null, null, 0);
+    bk.dsl().deleteFrom(TXN_SPLIT).where(TXN_SPLIT.TXN_ID.eq(valuation)).execute();
+    bk.dsl().update(TXN).set(TXN.KIND, "valuation").where(TXN.ID.eq(valuation)).execute();
+    long bill = appBill(id(ACCOUNT, 101), null);
+    long own = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long billInto = appBill(own, id(ACCOUNT, 104));
+
+    AppRemoval asked = refusedRemoval(money());
+
+    assertEquals(Map.of("txn", 2L, "schedule", 2L, "payee", 1L), asked.rows());
+    assertEquals(5L, asked.total());
+    assertEquals(List.of("CANARY_APP_ACCOUNT"), asked.appAccounts());
+    assertFalse(asked.toString().contains("CANARY"));
+
+    ImportResult r = runConfirming(5, money());
+
+    assertEquals(0, count(TXN, txn) + count(TXN, valuation));
+    assertEquals(0, count(SCHEDULE, bill) + count(SCHEDULE, billInto));
+    assertEquals(0, count(PAYEE, payee));
+    assertEquals(1, count(ACCOUNT, own));
+    assertEquals(bank, balance(101));
+    assertEquals(2L, r.synced("txn", SyncAction.APP_REMOVED));
+    assertEquals(2L, r.synced("schedule", SyncAction.APP_REMOVED));
+    assertEquals(1L, r.synced("payee", SyncAction.APP_REMOVED));
+    assertEquals(0L, r.synced(SyncAction.DELETED), "nothing is gone from Money");
+    assertEquals(2L, countsJson(r.importRunId(), "$.tables.txn.app_removed"));
+    assertEquals(List.of("CANARY_APP_ACCOUNT"), r.appAccounts());
+    assertTrue(bk.logged().contains("sync_action=APP_REMOVED"));
+
+    // Nothing is left to confirm.
+    assertEquals(0L, run(money()).synced(SyncAction.APP_REMOVED));
+  }
+
+  @Test
+  void aConfirmationIsOnlyForTheNumberShown() {
+    run(money());
+    appTxn(id(ACCOUNT, 101), null, null, -400);
+    assertEquals(1L, refusedRemoval(money()).total());
+    // Entered after the user was told of one.
+    appTxn(id(ACCOUNT, 101), null, null, -500);
+    Path staging = money().path();
+    ImportException e =
+        assertThrows(
+            ImportException.class,
+            () ->
+                MnyImport.run(bk.book, staging, new MnyImport.Confirmed(false, false, 1L), bk.log));
+    assertEquals(ImportException.Reason.APP_ENTRIES_NOT_CONFIRMED, e.reason());
+    assertEquals(2L, e.removal().total());
+    assertEquals(2, bk.dsl().fetchCount(TXN, TXN.MEMO.eq("CANARY_APP_TXN")));
+  }
+
+  @Test
+  void theSameEntryMadeInBothIsInTheBookOnce() {
+    run(money());
+    long before = balance(101);
+    // In the app: a new payee, and a memo of its own.
+    long payee = appPayee("CANARY_CORNER STORE");
+    long txn = appTxn(id(ACCOUNT, 101), payee, id(CATEGORY, 301), -1_234);
+
+    // In Money: the same purchase, the payee and memo written a little differently.
+    ImportResult r =
+        runConfirming(
+            2,
+            money()
+                .payee(204, "CANARY_CORNER SHOP", null, false)
+                .txn(1010, 101, "2024-03-05", -1_234)
+                .set("txn", 1010, "payee_id", 204L)
+                .split(1010, 0, 301L, -1_234, "CANARY_MONEY_MEMO"));
+
+    assertEquals(before - 1_234, balance(101));
+    assertEquals(1, bk.dsl().fetchCount(TXN, TXN.AMOUNT_CENTS.eq(-1_234L)));
+    assertEquals(0, count(TXN, txn));
+    assertEquals(0, count(PAYEE, payee));
+    assertEquals(1L, r.synced("txn", SyncAction.INSERTED));
+  }
+
+  @Test
+  void anOpeningBalanceMadeInTheAppInMoneysAccountGoesAndMoneysOwnStays() {
+    run(money());
+    long bank = balance(101);
+    long txn = appTxn(id(ACCOUNT, 105), null, null, 900);
+    bk.dsl().update(TXN).set(TXN.KIND, "opening").where(TXN.ID.eq(txn)).execute();
+    runConfirming(1, money());
+    assertEquals(0L, balance(105));
+    assertEquals(bank, balance(101), "Money's opening balance has no Money id either");
+  }
+
+  @Test
+  void accountsMadeInTheAppAreLeftAloneAndAGonePayeeTheyUseIsHidden() {
+    run(money());
+    long payee = appPayee("CANARY_APP_PAYEE");
+    long category = appCategory(id(CATEGORY, 301), "CANARY_APP_SUBCAT");
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long other = appAccount("CANARY_APP_ACCOUNT_TWO", "bank");
+    long onOwnPayee = appTxn(account, payee, category, -300);
+    long onMoneysPayee = appTxn(account, id(PAYEE, 203), id(CATEGORY, 301), -400);
+    // A transfer and a bill between two such accounts.
+    long from = appTxn(account, null, null, -500);
+    long to = appTxn(other, null, null, 500);
+    link(lineId(from, 0), lineId(to, 0));
+    long bill = appBill(account, other);
+    List<Record> before = appRows(payee, category, bill, onOwnPayee, onMoneysPayee, from, to);
 
     // Money drops payee 203 (and its one transaction): the app still uses it, so it is hidden.
-    ImportResult r =
-        run(
-            money()
-                .exec("delete from txn_split where txn_id = 1006")
-                .exec("delete from txn where id = 1006")
-                .exec("delete from payee where id = 203"));
+    ImportResult r = run(moneyWithoutPayee203());
 
     assertEquals(1L, r.synced("payee", SyncAction.HIDDEN));
     assertEquals(0L, r.synced("payee", SyncAction.DELETED));
     assertEquals(1L, r.synced("txn", SyncAction.DELETED));
+    assertEquals(0L, r.synced(SyncAction.APP_REMOVED));
+    assertEquals(List.of("CANARY_APP_ACCOUNT", "CANARY_APP_ACCOUNT_TWO"), r.appAccounts());
     var hidden = bk.dsl().selectFrom(PAYEE).where(PAYEE.MNY_ID.eq(203L)).fetchOne();
     assertEquals(1L, hidden.getIsHidden());
     assertEquals("CANARY_OTHER", hidden.getName(), "a hidden row keeps its name");
-    assertEquals(
-        appRows,
-        List.of(
-            bk.dsl().selectFrom(PAYEE).where(PAYEE.ID.eq(payee)).fetchOne(),
-            bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.ID.eq(account)).fetchOne(),
-            bk.dsl().selectFrom(TXN).where(TXN.ID.eq(inAppAccount)).fetchOne(),
-            bk.dsl().selectFrom(TXN).where(TXN.ID.eq(inImported)).fetchOne()),
-        "app rows are untouched");
+    assertEquals(before, appRows(payee, category, bill, onOwnPayee, onMoneysPayee, from, to));
 
     // Again: the payee stays hidden, as it is, and nothing more is counted.
-    var hiddenBefore = bk.dsl().selectFrom(PAYEE).where(PAYEE.MNY_ID.eq(203L)).fetchOne();
-    ImportResult again =
-        run(
-            money()
-                .exec("delete from txn_split where txn_id = 1006")
-                .exec("delete from txn where id = 1006")
-                .exec("delete from payee where id = 203"));
+    ImportResult again = run(moneyWithoutPayee203());
     assertEquals(0L, again.synced(SyncAction.HIDDEN));
     assertEquals(0L, again.synced(SyncAction.DELETED));
     assertEquals(
-        hiddenBefore,
+        hidden,
         bk.dsl().selectFrom(PAYEE).where(PAYEE.MNY_ID.eq(203L)).fetchOne(),
         "not written again, not even its updated time");
+  }
+
+  private StagingFixture moneyWithoutPayee203() {
+    return money()
+        .exec("delete from txn_split where txn_id = 1006")
+        .exec("delete from txn where id = 1006")
+        .exec("delete from payee where id = 203");
+  }
+
+  private List<Record> appRows(long payee, long category, long bill, Long... txns) {
+    List<Record> rows = new java.util.ArrayList<>();
+    rows.add(bk.dsl().selectFrom(PAYEE).where(PAYEE.ID.eq(payee)).fetchSingle());
+    rows.add(bk.dsl().selectFrom(CATEGORY).where(CATEGORY.ID.eq(category)).fetchSingle());
+    rows.add(bk.dsl().selectFrom(SCHEDULE).where(SCHEDULE.ID.eq(bill)).fetchSingle());
+    rows.addAll(bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.MNY_ID.isNull()).fetch());
+    rows.addAll(bk.dsl().selectFrom(TXN).where(TXN.ID.in(txns)).fetch());
+    rows.addAll(bk.dsl().selectFrom(TXN_SPLIT).where(TXN_SPLIT.TXN_ID.in(txns)).fetch());
+    return rows;
+  }
+
+  @Test
+  void aTransferBetweenMoneysAccountAndAnAppAccountGoesWithBothSides() {
+    run(money());
+    long own = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long inMoneys = appTxn(id(ACCOUNT, 104), null, null, 600);
+    long inOwn = appTxn(own, null, null, -600);
+    link(lineId(inMoneys, 0), lineId(inOwn, 0));
+    // A shopping trip in the app's account, with cash put in savings on another line.
+    long savings = appTxn(id(ACCOUNT, 104), null, null, 80);
+    long shop = appTxn(own, null, id(CATEGORY, 301), -20);
+    bk.dsl()
+        .insertInto(TXN_SPLIT)
+        .set(TXN_SPLIT.UID, Uid.next())
+        .set(TXN_SPLIT.TXN_ID, shop)
+        .set(TXN_SPLIT.LINE_NO, 1L)
+        .set(TXN_SPLIT.AMOUNT_CENTS, -80L)
+        .execute();
+    bk.dsl().update(TXN).set(TXN.AMOUNT_CENTS, -100L).where(TXN.ID.eq(shop)).execute();
+    link(lineId(shop, 1), lineId(savings, 0));
+    long revision = bk.dsl().selectFrom(TXN).where(TXN.ID.eq(shop)).fetchSingle().getRevision();
+
+    ImportResult r = runConfirming(4, money());
+
+    assertEquals(5_000L, balance(104));
+    assertEquals(0, count(TXN, inMoneys) + count(TXN, inOwn) + count(TXN, savings));
+    var kept = bk.dsl().selectFrom(TXN).where(TXN.ID.eq(shop)).fetchSingle();
+    assertEquals(-20L, kept.getAmountCents(), "the line that is not a transfer stays");
+    assertTrue(kept.getRevision() > revision, "an editor holding it is stale");
+    assertEquals(1, bk.dsl().fetchCount(TXN_SPLIT, TXN_SPLIT.TXN_ID.eq(shop)));
+    assertEquals(3L, r.synced("txn", SyncAction.APP_REMOVED));
+    assertEquals(1L, r.synced("txn_split", SyncAction.APP_REMOVED));
+  }
+
+  @Test
+  void payeesAndCategoriesMadeInTheAppGoOnlyWhenNothingUsesThem() {
+    run(money());
+    long unused = appPayee("CANARY_UNUSED");
+    bk.dsl()
+        .insertInto(PAYEE_ALIAS)
+        .set(PAYEE_ALIAS.UID, Uid.next())
+        .set(PAYEE_ALIAS.PAYEE_ID, unused)
+        .set(PAYEE_ALIAS.MATCH_TYPE, "exact")
+        .set(PAYEE_ALIAS.PATTERN, "CANARY_UNUSED_ALIAS")
+        .execute();
+    long parent = appCategory(null, "CANARY_UNUSED_PARENT");
+    long child = appCategory(parent, "CANARY_UNUSED_CHILD");
+    // Kept: the default category of a payee from Money, a setting Money does not hold.
+    long used = appCategory(null, "CANARY_DEFAULT");
+    bk.dsl()
+        .update(PAYEE)
+        .set(PAYEE.DEFAULT_CATEGORY_ID, used)
+        .where(PAYEE.MNY_ID.eq(201L))
+        .execute();
+    // Used only by an imported transaction, which goes back to Money's payee.
+    long swapped = appPayee("CANARY_SWAPPED");
+    bk.dsl().update(TXN).set(TXN.PAYEE_ID, swapped).where(TXN.MNY_ID.eq(1001L)).execute();
+
+    ImportResult r = runConfirming(4, money());
+
+    assertEquals(0, count(PAYEE, unused) + count(PAYEE, swapped));
+    assertEquals(0, count(CATEGORY, parent) + count(CATEGORY, child));
+    assertEquals(1, count(CATEGORY, used));
+    assertEquals(2L, r.synced("payee", SyncAction.APP_REMOVED));
+    assertEquals(2L, r.synced("category", SyncAction.APP_REMOVED));
+  }
+
+  @Test
+  void anAccountMadeInBothUnderOneNameIsMoneys() {
+    run(money());
+    long account = appAccount("canary_new_account", "cash");
+    long group = bk.groups.get("cash");
+    bk.dsl()
+        .update(ACCOUNT)
+        .set(ACCOUNT.ACCOUNT_GROUP_ID, group)
+        .set(ACCOUNT.CURRENCY_CODE, "USD")
+        .where(ACCOUNT.ID.eq(account))
+        .execute();
+    long txn = appTxn(account, null, null, -50);
+
+    ImportResult r =
+        runConfirming(
+            1,
+            money()
+                .account(106, "CANARY_NEW_ACCOUNT", "bank", "2024-02-01", 0)
+                .txn(1013, 106, "2024-03-05", -50)
+                .split(1013, 0, 301L, -50, null));
+
+    assertEquals(account, id(ACCOUNT, 106));
+    var a = bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.ID.eq(account)).fetchSingle();
+    assertEquals("CANARY_NEW_ACCOUNT", a.getName());
+    assertEquals("bank", a.getKind());
+    assertEquals("AUD", a.getCurrencyCode());
+    assertEquals(group, a.getAccountGroupId(), "a setting Money does not hold stays");
+    assertEquals(0, count(TXN, txn));
+    assertEquals(-50L, balance(106));
+    assertEquals(List.of(), r.appAccounts());
+  }
+
+  @Test
+  void aCategoryMadeInBothUnderOneNameIsMoneysAndStaysInUse() {
+    run(money());
+    long top = appCategory(null, "CANARY_NEW_TOP");
+    long sub = appCategory(top, "CANARY_NEW_SUB");
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long txn = appTxn(account, null, sub, -50);
+
+    ImportResult r =
+        run(
+            money()
+                .category(308, null, "CANARY_NEW_TOP", "expense")
+                .category(309, 308L, "Canary_New_Sub", "expense")
+                .category(310, 308L, "CANARY_NEW_OTHER", "expense"));
+
+    assertEquals(top, id(CATEGORY, 308));
+    assertEquals(sub, id(CATEGORY, 309));
+    assertEquals(
+        sub,
+        bk.dsl()
+            .selectFrom(TXN_SPLIT)
+            .where(TXN_SPLIT.TXN_ID.eq(txn))
+            .fetchSingle()
+            .getCategoryId());
+    assertEquals(1L, r.synced("category", SyncAction.INSERTED));
+    assertEquals(0L, r.synced(SyncAction.APP_REMOVED));
+  }
+
+  /**
+   * A currency changed in the app before it was fixed (D21), then amounts entered in it: none is
+   * left to be read in Money's.
+   */
+  @Test
+  void amountsEnteredInAnotherCurrencyThanMoneysGo() {
+    run(money());
+    bk.dsl()
+        .update(ACCOUNT)
+        .set(ACCOUNT.CURRENCY_CODE, "USD")
+        .where(ACCOUNT.MNY_ID.eq(105L))
+        .execute();
+    long own = appAccount("CANARY_APP_ACCOUNT", "cash");
+    appTxn(id(ACCOUNT, 105), null, null, -100);
+    // A transfer of different amounts, right only while the currencies differ.
+    long in = appTxn(id(ACCOUNT, 105), null, null, 65);
+    long out = appTxn(own, null, null, -100);
+    link(lineId(in, 0), lineId(out, 0));
+    appBill(id(ACCOUNT, 105), null);
+
+    runConfirming(4, money());
+
+    var a = bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.MNY_ID.eq(105L)).fetchSingle();
+    assertEquals("AUD", a.getCurrencyCode());
+    assertEquals(0, bk.dsl().fetchCount(TXN, TXN.ACCOUNT_ID.eq(a.getId())));
+    assertEquals(0, bk.dsl().fetchCount(SCHEDULE, SCHEDULE.ACCOUNT_ID.eq(a.getId())));
+    assertEquals(0, count(TXN, out));
   }
 
   @Test
@@ -827,7 +1185,7 @@ class ReimportTest {
   @Test
   void aGoneAccountTheAppStillUsesStopsTheReimport() {
     run(money());
-    appTxn(id(ACCOUNT, 105), null, null, -100);
+    useInAppAccount(105);
     assertStops(
         ImportException.Reason.DELETED_ROW_IN_USE,
         money().exec("delete from account where id = 105"));
@@ -835,9 +1193,18 @@ class ReimportTest {
   }
 
   @Test
+  void aGoneAccountWithEntriesMadeInTheAppGoesWithThem() {
+    run(money());
+    appTxn(id(ACCOUNT, 105), null, null, -100);
+    ImportResult r = runConfirming(1, money().exec("delete from account where id = 105"));
+    assertEquals(1L, r.synced("account", SyncAction.DELETED));
+    assertEquals(0, bk.dsl().fetchCount(ACCOUNT, ACCOUNT.MNY_ID.eq(105L)));
+  }
+
+  @Test
   void aGoneCategoryTheAppStillUsesIsHidden() {
     run(money());
-    appTxn(id(ACCOUNT, 101), null, id(CATEGORY, 305), -100);
+    appTxn(appAccount("CANARY_APP_ACCOUNT", "cash"), null, id(CATEGORY, 305), -100);
     ImportResult r = run(money().exec("delete from category where id = 305"));
     assertEquals(1L, r.synced("category", SyncAction.HIDDEN));
     var hidden = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(305L)).fetchOne();
@@ -855,7 +1222,7 @@ class ReimportTest {
   @Test
   void aGoneCategoryWhoseNameMoneyGaveToANewOneStops() {
     run(money());
-    appTxn(id(ACCOUNT, 101), null, id(CATEGORY, 305), -100);
+    appTxn(appAccount("CANARY_APP_ACCOUNT", "cash"), null, id(CATEGORY, 305), -100);
     assertStops(
         ImportException.Reason.HIDDEN_NAME_TAKEN,
         money()
@@ -1195,17 +1562,17 @@ class ReimportTest {
   }
 
   /**
-   * Makes the imported line of 1006 a transfer to the savings account, as the app does: a new
+   * Makes the imported line of 1006 a transfer to the account with this id, as the app does: a new
    * transaction there, of {@code lines} lines, the first the other side.
    */
-  private long appTransferFrom1006(int lines) {
+  private long appTransferFrom1006(long accountId, int lines) {
     long line =
         bk.dsl()
             .select(TXN_SPLIT.ID)
             .from(TXN_SPLIT)
             .where(TXN_SPLIT.TXN_ID.eq(id(TXN, 1006)))
             .fetchOne(TXN_SPLIT.ID);
-    long other = appTxn(id(ACCOUNT, 104), null, null, 100);
+    long other = appTxn(accountId, null, null, 100);
     for (int i = 1; i < lines; i++) {
       bk.dsl()
           .insertInto(TXN_SPLIT)
@@ -1240,16 +1607,16 @@ class ReimportTest {
   void aTransferTheAppMadeFromAnImportedLineIsUndoneWithItsOtherSide() {
     run(money());
     long savings = balance(104);
-    long other = appTransferFrom1006(1);
+    long other = appTransferFrom1006(id(ACCOUNT, 104), 1);
 
-    ImportResult r = run(money());
+    ImportResult r = runConfirming(1, money());
 
     assertEquals(0, bk.dsl().fetchCount(TXN, TXN.ID.eq(other)), "the app's other side goes");
     var line = bk.dsl().selectFrom(TXN_SPLIT).where(TXN_SPLIT.TXN_ID.eq(id(TXN, 1006))).fetchOne();
     assertNull(line.getTransferSplitId());
     assertEquals(id(CATEGORY, 301), line.getCategoryId());
     assertEquals(1L, r.synced("txn_split", SyncAction.UPDATED));
-    assertEquals(1L, r.synced("txn", SyncAction.DELETED), "the other side, counted as deleted");
+    assertEquals(1L, r.synced("txn", SyncAction.APP_REMOVED), "the other side");
     assertEquals(1L, r.synced(SyncAction.REPLACED_APP_EDITS), "one edit, counted once");
     assertEquals(savings, balance(104));
   }
@@ -1257,9 +1624,10 @@ class ReimportTest {
   @Test
   void aTransferTheAppMadeThatMoneyGivesAnotherPartnerIsRelinked() {
     run(money());
-    long other = appTransferFrom1006(1);
+    long other = appTransferFrom1006(id(ACCOUNT, 104), 1);
     ImportResult r =
-        run(
+        runConfirming(
+            1,
             money()
                 .exec("delete from txn_split where txn_id = 1006")
                 .txn(1012, 104, "2024-02-03", 100)
@@ -1301,11 +1669,27 @@ class ReimportTest {
   }
 
   @Test
-  void aTransferTheAppMadeToATransactionOfMoreLinesStops() {
+  void aTransferTheAppMadeToATransactionOfMoreLinesInMoneysAccountGoesWhole() {
     run(money());
-    appTransferFrom1006(2);
-    assertStops(ImportException.Reason.APP_ROW_CONFLICT, money());
-    assertTrue(bk.logged().contains("mny_id=1006"));
+    long savings = balance(104);
+    long other = appTransferFrom1006(id(ACCOUNT, 104), 2);
+    runConfirming(1, money());
+    assertEquals(0, count(TXN, other));
+    assertEquals(savings, balance(104));
+  }
+
+  @Test
+  void aTransferTheAppMadeToATransactionOfMoreLinesInAnAppAccountLosesOnlyItsLine() {
+    run(money());
+    long other = appTransferFrom1006(appAccount("CANARY_APP_ACCOUNT", "cash"), 2);
+    ImportResult r = runConfirming(1, money());
+    assertEquals(1L, r.synced("txn_split", SyncAction.APP_REMOVED));
+    var kept = bk.dsl().selectFrom(TXN_SPLIT).where(TXN_SPLIT.TXN_ID.eq(other)).fetchSingle();
+    assertEquals(1L, kept.getLineNo());
+    assertNull(kept.getTransferSplitId());
+    var line = bk.dsl().selectFrom(TXN_SPLIT).where(TXN_SPLIT.TXN_ID.eq(id(TXN, 1006))).fetchOne();
+    assertNull(line.getTransferSplitId());
+    assertEquals(id(CATEGORY, 301), line.getCategoryId());
   }
 
   @Test
@@ -1496,7 +1880,7 @@ class ReimportTest {
   void aConfirmedReimportThatFailsInTheBookAdoptsNothing() {
     run(money());
     bk.dsl().update(BOOK).setNull(BOOK.MNY_IDENTITY).execute();
-    // An account made in the app with the name of an account Money adds: the write fails.
+    // An account made in the app with the name Money gives an imported one: the write fails.
     bk.dsl()
         .insertInto(ACCOUNT)
         .set(ACCOUNT.UID, Uid.next())
@@ -1508,7 +1892,7 @@ class ReimportTest {
         .execute();
     assertStops(
         ImportException.Reason.WRITE_FAILED,
-        money().account(106, "CANARY_LATER", "bank", "2024-01-01", 0),
+        money().set("account", 105, "name", "CANARY_LATER"),
         true);
     assertNull(bookIdentity());
   }
@@ -1550,7 +1934,7 @@ class ReimportTest {
   @Test
   void aReimportThatFailsPartWayChangesNothing() {
     run(money());
-    // An account made in the app with the name of an account Money adds later.
+    // An account made in the app with the name Money later gives an imported one.
     bk.dsl()
         .insertInto(ACCOUNT)
         .set(ACCOUNT.UID, Uid.next())
@@ -1565,7 +1949,7 @@ class ReimportTest {
         money()
             .set("institution", 801, "name", "CANARY_INST_RENAMED")
             .set("txn", 1001, "memo", "CANARY_CHANGED")
-            .account(106, "CANARY_LATER", "bank", "2024-01-01", 0));
+            .set("account", 105, "name", "CANARY_LATER"));
     assertNotEquals(
         "CANARY_CHANGED",
         bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1001L)).fetchOne().getMemo());
@@ -1652,7 +2036,8 @@ class ReimportTest {
   void aConfirmedOlderReimportIsAcceptedAndLaterReimportsAreComparedWithIt() {
     run(money());
     ImportResult r =
-        MnyImport.run(bk.book, savedAt(-3600).path(), new MnyImport.Confirmed(false, true), bk.log);
+        MnyImport.run(
+            bk.book, savedAt(-3600).path(), new MnyImport.Confirmed(false, true, null), bk.log);
     assertTrue(r.reimport());
     assertEquals(SAVED.minusSeconds(3600).toEpochMilli(), lastSavedMs(), "records its own time");
 
@@ -1685,7 +2070,8 @@ class ReimportTest {
     ImportException e =
         assertThrows(
             ImportException.class,
-            () -> MnyImport.run(bk.book, staging, new MnyImport.Confirmed(true, true), bk.log));
+            () ->
+                MnyImport.run(bk.book, staging, new MnyImport.Confirmed(true, true, null), bk.log));
     assertEquals(ImportException.Reason.SOURCE_TIME_FUTURE, e.reason());
     assertEquals(1, doneRuns());
   }

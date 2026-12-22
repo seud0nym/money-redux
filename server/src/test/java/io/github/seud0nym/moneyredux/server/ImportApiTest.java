@@ -213,7 +213,7 @@ class ImportApiTest {
   private static byte[] multipart(
       byte[] fileBytes, String fileName, String password, String confirmOwnFile) {
     return multipart(
-        fileBytes, fileName, password, confirmOwnFile, String.valueOf(LAST_MODIFIED), null);
+        fileBytes, fileName, password, confirmOwnFile, String.valueOf(LAST_MODIFIED), null, null);
   }
 
   private static byte[] multipart(
@@ -222,7 +222,8 @@ class ImportApiTest {
       String password,
       String confirmOwnFile,
       String lastModified,
-      String confirmOlder) {
+      String confirmOlder,
+      String confirmRemovals) {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     try {
       if (fileBytes != null) {
@@ -240,7 +241,8 @@ class ImportApiTest {
         {"password", password},
         {"confirmOwnFile", confirmOwnFile},
         {"lastModified", lastModified},
-        {"confirmOlder", confirmOlder}
+        {"confirmOlder", confirmOlder},
+        {"confirmRemovals", confirmRemovals}
       };
       for (String[] field : fields) {
         if (field[1] != null) {
@@ -282,6 +284,11 @@ class ImportApiTest {
 
   private HttpResponse<String> postUpload(String lastModified, String confirmOlder)
       throws Exception {
+    return postUpload(lastModified, confirmOlder, null);
+  }
+
+  private HttpResponse<String> postUpload(
+      String lastModified, String confirmOlder, String confirmRemovals) throws Exception {
     return postImport(
         multipart(
             UPLOAD_CONTENT.getBytes(StandardCharsets.UTF_8),
@@ -289,7 +296,8 @@ class ImportApiTest {
             PASSWORD,
             null,
             lastModified,
-            confirmOlder),
+            confirmOlder,
+            confirmRemovals),
         true);
   }
 
@@ -509,9 +517,12 @@ class ImportApiTest {
     assertTempRootEmpty();
   }
 
-  /** Issue 335 (D21): Money is the source of truth for an imported account's currency. */
+  /**
+   * Issue 335 (D21): Money is the source of truth for an imported account's currency, and for what
+   * is in it (issue 394, D15): an entry made in the app goes once the user confirms how many.
+   */
   @Test
-  void anEntryInAnImportedAccountKeepsItsCurrencyThroughAReimport() throws Exception {
+  void aReimportRemovesEntriesMadeInMoneysAccountsOnceConfirmed() throws Exception {
     stagingTemplate = StagingSamples.withEmptyAccount(tmp, "two.sqlite");
     assertEquals(202, postUpload().statusCode());
     JsonNode first = awaitFinished();
@@ -549,6 +560,17 @@ class ImportApiTest {
     json("POST", "/api/accounts/" + uid + "/transactions", entry, 201);
 
     assertEquals(202, postUpload().statusCode());
+    await("a refused run", () -> stateIs("FAILED"));
+    JsonNode failed = status();
+    assertEquals("APP_ENTRIES_NOT_CONFIRMED", failed.get("reason").asText());
+    assertEquals(1, failed.get("removal").get("total").asLong());
+    assertEquals(1, failed.get("removal").get("rows").get("txn").asLong());
+    assertEquals(0, failed.get("removal").get("appAccounts").size());
+    assertEquals(-100, json("GET", "/api/accounts/" + uid, null, 200).get("balanceCents").asLong());
+
+    String saved = String.valueOf(LAST_MODIFIED);
+    assertEquals(400, postUpload(saved, null, "true").statusCode());
+    assertEquals(202, postUpload(saved, null, "1").statusCode());
     await(
         "a second finished run",
         () -> {
@@ -563,7 +585,8 @@ class ImportApiTest {
 
     JsonNode after = json("GET", "/api/accounts/" + uid, null, 200);
     assertEquals("AUD", after.get("currency").asText());
-    assertEquals(-100, after.get("balanceCents").asLong());
+    assertEquals(0, after.get("balanceCents").asLong());
+    assertEquals(1, status().get("result").get("synced").get("txn").get("APP_REMOVED").asLong());
     assertNoCanaryInLog();
   }
 

@@ -50,10 +50,13 @@ public final class MnyImport {
    *     another ({@code DIFFERENT_FILE}).
    * @param older a re-import of a snapshot saved earlier than the last import's is to go ahead
    *     (design D15b); without it, it is refused ({@code SOURCE_OLDER})
+   * @param removals how many rows made in the app a re-import may remove, as the refusal told
+   *     ({@link AppRemoval#total()}); null for none confirmed. A re-import that would remove
+   *     another number is refused ({@code APP_ENTRIES_NOT_CONFIRMED})
    */
-  public record Confirmed(boolean ownFile, boolean older) {
+  public record Confirmed(boolean ownFile, boolean older, Long removals) {
     /** Nothing confirmed. */
-    public static final Confirmed NONE = new Confirmed(false, false);
+    public static final Confirmed NONE = new Confirmed(false, false, null);
   }
 
   /**
@@ -86,7 +89,7 @@ public final class MnyImport {
    * @throws ImportException with a reason; the book is unchanged
    */
   public static ImportResult run(Book book, Path staging, boolean ownFileConfirmed, Log log) {
-    return run(book, staging, new Confirmed(ownFileConfirmed, false), log);
+    return run(book, staging, new Confirmed(ownFileConfirmed, false, null), log);
   }
 
   /**

@@ -266,7 +266,7 @@ public final class ImportService implements AutoCloseable {
               null);
     } catch (ImportException e) {
       // Already logged by MnyImport, with its reason.
-      outcome = ImportStatus.failed(e.reason().name(), e.mnyId());
+      outcome = ImportStatus.failed(e);
     } catch (RuntimeException e) {
       log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
     } catch (Error e) {

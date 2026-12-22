@@ -508,7 +508,12 @@ first import recorded none (`book.mny_identity` null, as for a book imported bef
 confirms the staging file is from the book's own Money file): the identity is then recorded in the re-import's
 transaction, and the result's `identityAdopted` and `counts_json`'s `identity_adopted` say so. A book that has an
 identity never takes another. A change in Money that would change a row made in the app
-stops the re-import (`APP_ROW_CONFLICT`). The copy is held in memory only (SQLite temporary storage too), never in a file.
+stops the re-import (`APP_ROW_CONFLICT`). What was made in the app in an account from Money (transactions, valuations,
+schedules) is removed (`AppEntries`; `APP_REMOVED` in the counts), as are payees and categories made in the app that
+nothing uses. The caller must confirm how many rows (`Confirmed.removals`): otherwise the re-import is undone and
+refused (`APP_ENTRIES_NOT_CONFIRMED`), and `ImportException.removal()` (`removal` in the API's import status) has the
+number, the count per table and the names of the accounts made only in the app. `POST /api/import` takes the number as
+`confirmRemovals`. The copy is held in memory only (SQLite temporary storage too), never in a file.
 
 - The importer runs in-process (`MnyExtractor`) and writes no private report. Its raw archive and staging are encrypted
   with a random key made for each run, whatever the book's state, held only in memory and zeroed when the run ends

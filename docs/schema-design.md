@@ -1177,10 +1177,12 @@ password the user chooses.
 | Full backup | `Book.copyTo` a temporary file (the book's file byte for byte, under the write lock: section 1), then the same container. A SQLCipher book keeps its own cipher, key and salt in the copy, and is encrypted again for transport, with its key file (D18.7). The copy is not compacted; issue #280 chose this over `VACUUM INTO`, which rebuilds the whole database and on an encrypted book costs 2.8 times plain (D18.11) |
 | Wrong password, damage, tampering | Detected by the container's authentication before any row is read. Restore checks the manifest hashes and the `v_chk_*` views, and only then replaces the live book |
 
-### D15. Re-importing a Money file (confirmed 2026-12-05)
+### D15. Re-importing a Money file (confirmed 2026-12-05; entries made in the app, 2026-12-22)
 
 While a user still keeps their books in Money, they re-import the same file to bring the app up to date. Money is
-the source of truth for everything that came from it:
+the source of truth for everything that came from it. Re-importing says "revert to this moment of truth": anything kept
+that makes that untrue is wrong (issue #394). Otherwise the same entry made in both, with a slightly different payee or
+memo, would be in the book twice, as nothing can tell the two are one.
 
 | Row | On re-import |
 |---|---|
@@ -1188,7 +1190,10 @@ the source of truth for everything that came from it:
 | In both, different in Money | Updated to Money's values |
 | In both, edited in the app since the last import | Replaced by Money's values; counted and reported (`replaced_app_edits`) |
 | In the app, gone from Money | Deleted, or hidden when app-created rows still refer to it (a payee or category); counted |
-| Created in the app (`mny_id` is null) | Never touched, except a price in a currency the re-import replaces (below) |
+| Made in the app, in an account from Money: a transaction, valuation or schedule | Deleted, once the user confirms how many (`app_removed`; below) |
+| Made in the app: a payee or category that nothing uses | Deleted, confirmed and counted with those |
+| Made in the app: an account, and what is in it; a payee or category in use | Left alone, except a transfer's side whose other side goes |
+| Made in the app: a price in a currency the re-import replaces | Deleted (below) |
 
 - Rows are matched only by table and `mny_id`. A re-import of a different Money file (another file's ids) is refused:
   `book` records the source file's identity (the MSISAM salt at header offset 0x72 hashed, never the file name).
@@ -1209,6 +1214,20 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   `lot_disposal` by order within its lot, `investment_txn` and `loan` one per parent. A child row belongs to its
   parent: one the app added to an imported row is replaced like any other edit. A price from elsewhere on a day
   Money also has a price is replaced by Money's (counted as a replaced app edit).
+- Entries made in the app (`imports/AppEntries`, issue #394, decided 2026-12-22):
+  - They go whatever the account's currency, so when Money's currency replaces another none is left to be read in the
+    wrong one, however that came about (D21).
+  - A schedule goes when it is paid from an account from Money or has a transfer line to one.
+  - A transfer goes with both its sides. In an account made in the app, a transaction whose only line is such a side
+    goes; one with more lines keeps the others, and its amount becomes theirs. An imported line the app made a transfer
+    of goes back to Money's in the same way.
+  - An account made in the app with the name of one new in Money is the same account: it takes the Money id, its own
+    entries go, and the settings Money does not hold stay. So with a category in the same place (kind and parent),
+    which everything that uses it stays on. An account with another name cannot be recognised, so the names of the
+    accounts made only in the app are shown to the user, with the confirmation and with the result.
+  - The user confirms the number of rows, not only that some may go. The re-import runs to its end, finds the number,
+    and unless it was confirmed is undone (`APP_ENTRIES_NOT_CONFIRMED`, with the count per table). So the user is told
+    exactly what goes, and an entry made after they were told is not removed unseen.
 - A security's currency is Money's (issue #341, decided 2026-12-22): Money is the source of truth, so app data that
   conflicts with it is what gets fixed. One changed in the app goes back to Money's, and the prices the app holds for
   that security (any not from Money's price list) are deleted, since they were entered in the other currency and would
@@ -1239,20 +1258,14 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   written counts as an update. A schedule gone from Money goes even while transactions link to
   it: their `schedule_id` is cleared and `schedule_occurrence_on` kept (`ON DELETE SET NULL`). A schedule's
   `amount_method` and `estimate_count` are Money's, like the rest of the schedule.
-- An imported account's currency is Money's and cannot be changed in the app (D21), so a re-import never finds
-  transactions entered in the app under another currency.
 - "Hidden instead of deleted" applies to payees, categories, securities and classification values (the tables with
   `is_hidden`). A row of any other table gone from Money that rows made in the app still use stops the re-import
   (`DELETED_ROW_IN_USE`, with its Money id), and nothing changes.
-- An app row in the way of Money's (an account made in the app with the name of a new Money account) stops the
-  re-import (`WRITE_FAILED`). So does a row to hide whose name a row Money added has taken (`HIDDEN_NAME_TAKEN`).
-- Rows made in the app are not changed by a Money change either. A category whose kind Money changes takes its
+- An app row in the way of Money's (an account made in the app with the name Money now gives an account imported
+  before) stops the re-import (`WRITE_FAILED`). So does a row to hide whose name a row Money added has taken (`HIDDEN_NAME_TAKEN`).
+- Rows made in the app that stay are not changed by a Money change either. A category whose kind Money changes takes its
   subcategories with it (the schema's cascade), so one with a subcategory made in the app stops the re-import
-  (`APP_ROW_CONFLICT`, with the category's Money id). A transfer the app made from an imported line added a
-  one-line transaction in the other account; when Money's line no longer points to it, that transaction goes with
-  the edit, as when the app removes a transfer, before any link is written (counted as a deleted transaction; the
-  line's update counts the replaced edit). If that transaction has more lines, the re-import stops
-  (`APP_ROW_CONFLICT`). An expense type the schema's cascade clears from an imported subcategory (its parent became
+  (`APP_ROW_CONFLICT`, with the category's Money id). An expense type the schema's cascade clears from an imported subcategory (its parent became
   income) comes back when Money moves it under an expense category.
 - A book whose first import recorded no identity (one imported before `book.mny_identity` existed) cannot be
   re-imported (`BOOK_IDENTITY_MISSING`), unless the user confirms in the request that the staging file comes from
@@ -2175,7 +2188,8 @@ under one write lock. A schedule's transfer line has no amount in the other acco
 
 Until the importer reads currencies (#3, #104), every imported account has the book's base currency, right or wrong, and
 the user cannot correct it. When they are read, a re-import can change the currency of an account that has transactions
-entered in the app; #104 has to decide what happens to them.
+entered in the app. They are gone by then: a re-import removes every entry made in the app in an account from Money (D15,
+issue #394). That also covers an account whose currency was changed in the app before this decision.
 
 ## 5. MoneyRedux review
 

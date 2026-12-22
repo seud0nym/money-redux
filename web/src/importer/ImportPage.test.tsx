@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
@@ -170,6 +170,74 @@ describe('ImportPage', () => {
     expect(screen.getByText('Accounts')).toBeInTheDocument()
     expect(screen.queryByText('Payees')).not.toBeInTheDocument()
     expect(screen.getByText(/2 changes made here were replaced/)).toBeInTheDocument()
+  })
+
+  describe('when a re-import would remove entries made here', () => {
+    const refused = {
+      ...idle,
+      state: 'FAILED',
+      reason: 'APP_ENTRIES_NOT_CONFIRMED',
+      removal: { total: 3, rows: { txn: 2, payee: 1 }, appAccounts: ['Canary Jar'] },
+    }
+
+    async function chooseFile(user: ReturnType<typeof userEvent.setup>) {
+      await screen.findByText('Money file')
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement
+      await user.upload(input, new File(['x'], 'canary.mny'))
+      return input
+    }
+
+    function stubUpload() {
+      const fetchMock = vi.fn().mockResolvedValue({ ok: false, json: async () => ({}) })
+      vi.stubGlobal('fetch', fetchMock)
+      return (call: number) =>
+        (fetchMock.mock.calls[call] as [string, RequestInit])[1].body as FormData
+    }
+
+    it('says what would go, and which accounts are only here', async () => {
+      info(refused)
+      renderPage()
+      const table = await screen.findByRole('table', {
+        name: 'Entries made here would be removed',
+      })
+      expect(within(table).getByRole('row', { name: 'Transactions 2' })).toBeInTheDocument()
+      expect(within(table).getByRole('row', { name: 'Payees 1' })).toBeInTheDocument()
+      expect(screen.getByText('Canary Jar')).toBeInTheDocument()
+      expect(screen.getByText('Your book was not changed.')).toBeInTheDocument()
+      expect(screen.queryByText('The import did not finish')).not.toBeInTheDocument()
+    })
+
+    it('sends the number confirmed only when the box is ticked', async () => {
+      info(refused)
+      const form = stubUpload()
+      renderPage()
+      const user = userEvent.setup()
+      await chooseFile(user)
+      await user.click(screen.getByRole('button', { name: 'Import' }))
+      expect(form(0).has('confirmRemovals')).toBe(false)
+      await user.click(screen.getByLabelText('Remove these 3 entries made here'))
+      await user.click(screen.getByRole('button', { name: 'Import' }))
+      expect(form(1).get('confirmRemovals')).toBe('3')
+    })
+
+    it('clears the box when another file is chosen or the number changes', async () => {
+      info(refused)
+      const client = createQueryClient()
+      renderPage(false, client)
+      const user = userEvent.setup()
+      const input = await chooseFile(user)
+      await user.click(screen.getByLabelText(/Remove these 3 entries/))
+      await user.upload(input, new File(['y'], 'canary-two.mny'))
+      expect(screen.getByLabelText(/Remove these 3 entries/)).not.toBeChecked()
+      await user.click(screen.getByLabelText(/Remove these 3 entries/))
+      act(() => {
+        client.setQueryData(['import'], {
+          marker,
+          status: { ...refused, removal: { ...refused.removal, total: 4 } },
+        })
+      })
+      expect(await screen.findByLabelText(/Remove these 4 entries/)).not.toBeChecked()
+    })
   })
 
   it('names a failure by its reason and says the book is unchanged', async () => {

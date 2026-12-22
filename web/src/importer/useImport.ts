@@ -74,6 +74,8 @@ export interface ImportRequest {
   password: Secret
   confirmOwnFile: boolean
   confirmOlder: boolean
+  /** How many rows made here the re-import may remove, as the refused one told; null for none. */
+  confirmRemovals: number | null
   /** Only for a new book (`newBook` in the import info): the book the import makes. */
   newBook?: { baseCurrency: string; name: string }
   /** Only when there is no book file (`chooseProtection` in the import info). */
@@ -106,6 +108,7 @@ export function useStartImport({
       password,
       confirmOwnFile,
       confirmOlder,
+      confirmRemovals,
       newBook,
       protection,
     }: ImportRequest) => {
@@ -116,6 +119,7 @@ export function useStartImport({
       if (moneyPassword) form.append('password', moneyPassword)
       if (confirmOwnFile) form.append('confirmOwnFile', 'true')
       if (confirmOlder) form.append('confirmOlder', 'true')
+      if (confirmRemovals !== null) form.append('confirmRemovals', String(confirmRemovals))
       if (newBook) {
         form.append('baseCurrency', newBook.baseCurrency)
         form.append('bookName', newBook.name)

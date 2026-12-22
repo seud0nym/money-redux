@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server.imports;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -17,12 +18,15 @@ import java.util.Map;
  * @param identityAdopted for a re-import, whether the book had no recorded Money file identity and
  *     took the staging file's, on the user's confirmation that it is the book's own file (issue
  *     #109); false for a first import, which always records it
+ * @param appAccounts for a re-import, the names of the accounts made only in the app, which it
+ *     leaves alone ({@link AppRemoval#appAccounts()}); empty for a first import. Never logged
  */
 public record ImportResult(
     long importRunId,
     Map<ImportCount, Long> counts,
     Map<String, Map<SyncAction, Long>> synced,
-    boolean identityAdopted) {
+    boolean identityAdopted,
+    List<String> appAccounts) {
   public ImportResult {
     EnumMap<ImportCount, Long> all = new EnumMap<>(ImportCount.class);
     for (ImportCount c : ImportCount.values()) {
@@ -38,11 +42,18 @@ public record ImportResult(
       tables.put(e.getKey(), Collections.unmodifiableMap(actions));
     }
     synced = Collections.unmodifiableMap(tables);
+    appAccounts = List.copyOf(appAccounts);
+  }
+
+  @Override
+  public String toString() {
+    // Account names are the user's: never in a log or an error, even by accident.
+    return "ImportResult[]";
   }
 
   /** A first import. */
   public ImportResult(long importRunId, Map<ImportCount, Long> counts) {
-    this(importRunId, counts, Map.of(), false);
+    this(importRunId, counts, Map.of(), false, List.of());
   }
 
   public long count(ImportCount c) {

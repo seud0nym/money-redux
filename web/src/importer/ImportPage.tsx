@@ -6,6 +6,7 @@ import {
   CopyButton,
   FileInput,
   Group,
+  List,
   Loader,
   PasswordInput,
   Select,
@@ -31,6 +32,64 @@ import { type ImportStatus, useImportInfo, useStartImport } from './useImport'
 /** The longest book name the server takes, in characters. */
 const MAX_BOOK_NAME = 100
 
+/** The accounts made only here, which a re-import leaves alone: one may be Money's under another name. */
+function AppAccounts({ names = [] }: { names?: string[] }) {
+  const { t } = useTranslation()
+  if (names.length === 0) return null
+  return (
+    <>
+      <Text>{t('import.appAccounts')}</Text>
+      <List aria-label={t('import.appAccounts')}>
+        {names.map((name) => (
+          <List.Item key={name}>{name}</List.Item>
+        ))}
+      </List>
+    </>
+  )
+}
+
+/** What a refused re-import would remove, and the box that lets the next one do it. */
+function Removal({
+  removal,
+  confirmed,
+  onConfirm,
+  disabled,
+}: {
+  removal: NonNullable<ImportStatus['removal']>
+  confirmed: boolean
+  onConfirm: (confirmed: boolean) => void
+  disabled: boolean
+}) {
+  const { t } = useTranslation()
+  const number = new Intl.NumberFormat(useFormatLocale())
+  return (
+    <Alert color="yellow" title={t('import.removal.title')}>
+      <Stack gap="xs">
+        <Text>{t('import.removal.intro')}</Text>
+        <Table aria-label={t('import.removal.title')}>
+          <Table.Tbody>
+            {Object.entries(removal.rows ?? {}).map(([table, n]) => (
+              <Table.Tr key={table}>
+                <Table.Td>{t(`import.table.${table}`, { defaultValue: table })}</Table.Td>
+                <Table.Td ta="right">{number.format(n)}</Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+        <AppAccounts names={removal.appAccounts} />
+        <Text>{t('import.unchanged')}</Text>
+        <Checkbox
+          label={t('import.removal.confirm', { count: removal.total })}
+          checked={confirmed}
+          onChange={(e) => onConfirm(e.currentTarget.checked)}
+          disabled={disabled}
+        />
+        <Text>{t('import.removal.again')}</Text>
+      </Stack>
+    </Alert>
+  )
+}
+
 function Result({ result }: { result: NonNullable<ImportStatus['result']> }) {
   const { t } = useTranslation()
   const number = new Intl.NumberFormat(useFormatLocale())
@@ -49,6 +108,7 @@ function Result({ result }: { result: NonNullable<ImportStatus['result']> }) {
       {result.reimport && (
         <Text>{t('import.replacedAppEdits', { count: result.replacedAppEdits })}</Text>
       )}
+      <AppAccounts names={result.appAccounts} />
       {result.identityAdopted && <Text>{t('import.identityAdopted')}</Text>}
       <Title order={2} size="h4">
         {t('import.counts')}
@@ -114,6 +174,8 @@ export function ImportPage({
   const [password, setPassword] = useState('')
   const [confirmOwnFile, setConfirmOwnFile] = useState(false)
   const [confirmOlder, setConfirmOlder] = useState(false)
+  // The number confirmed, not just that one was: another number has to be confirmed again.
+  const [confirmRemovals, setConfirmRemovals] = useState<number | null>(null)
   // Until the user picks one, the server's default (from their locale) and the generic name apply.
   const [baseCurrency, setBaseCurrency] = useState<string | null | undefined>(undefined)
   const [bookName, setBookName] = useState<string | undefined>(undefined)
@@ -129,6 +191,7 @@ export function ImportPage({
   const marker = info.data.marker ?? { accountName: '', accountNumber: '' }
   const status: ImportStatus = info.data.status ?? { state: 'IDLE' }
   const running = status.state === 'RUNNING' || start.isPending
+  const removal = (status.state === 'FAILED' && status.removal) || null
   // A new book (no book yet) is made by its first import, which needs its base currency and name.
   const newBook = info.data.newBook === true
   const currency =
@@ -175,6 +238,7 @@ export function ImportPage({
             password: new Secret(password),
             confirmOwnFile,
             confirmOlder,
+            confirmRemovals: removal?.total === confirmRemovals ? confirmRemovals : null,
             newBook:
               newBook && currency ? { baseCurrency: currency, name: name.trim() } : undefined,
             protection: chooseProtection
@@ -224,6 +288,7 @@ export function ImportPage({
               // The confirmations are for the file they were given for.
               setConfirmOwnFile(false)
               setConfirmOlder(false)
+              setConfirmRemovals(null)
             }}
             disabled={running}
           />
@@ -261,6 +326,14 @@ export function ImportPage({
                 onChange={(e) => setConfirmOlder(e.currentTarget.checked)}
                 disabled={running}
               />
+              {removal && (
+                <Removal
+                  removal={removal}
+                  confirmed={confirmRemovals !== null && confirmRemovals === removal.total}
+                  onConfirm={(yes) => setConfirmRemovals(yes ? (removal.total ?? null) : null)}
+                  disabled={running}
+                />
+              )}
             </>
           )}
           <Group>
@@ -285,7 +358,7 @@ export function ImportPage({
         </Group>
       )}
 
-      {status.state === 'FAILED' && (
+      {status.state === 'FAILED' && !removal && (
         <Alert color="red" title={t('import.failedTitle')}>
           {t(`import.reason.${status.reason}`, {
             defaultValue: t('import.reason.OTHER', { code: status.reason }),
