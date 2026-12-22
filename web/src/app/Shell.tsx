@@ -3,6 +3,7 @@ import {
   AppShell,
   Alert,
   Badge,
+  Box,
   Burger,
   Button,
   Drawer,
@@ -13,7 +14,8 @@ import {
   useComputedColorScheme,
   useMantineColorScheme,
 } from '@mantine/core'
-import { useDisclosure, useMediaQuery } from '@mantine/hooks'
+import { useDisclosure } from '@mantine/hooks'
+import { type Ref, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { NavLink, Outlet } from 'react-router-dom'
 import logoDark from '@brand/logo-dark.svg'
@@ -94,9 +96,6 @@ const NAV_ENTRIES = [
   { to: '/about', label: 'nav.about' },
 ] as const
 
-/** Below this width the menu's entries do not fit on the header's one line. */
-const NARROW_QUERY = '(max-width: 69.99em)'
-
 function NavLinks({ onClick }: { onClick?: () => void }) {
   const { t } = useTranslation()
   return NAV_ENTRIES.map(({ to, label }) => (
@@ -140,34 +139,96 @@ function NarrowMenu() {
   )
 }
 
+/** Spare pixels: `offsetWidth` is rounded to whole ones, and a sum of three can fall short. */
+const ROUNDING = 4
+
+/**
+ * Whether the full menu fits on the header's one line, which depends on the language as much as on
+ * the window. It is measured from a hidden copy of the menu and the server's state, so the answer
+ * is the same whichever form of the menu is showing and cannot flip back and forth.
+ */
+function useMenuFits() {
+  const header = useRef<HTMLDivElement>(null)
+  const logo = useRef<HTMLImageElement>(null)
+  const ruler = useRef<HTMLDivElement>(null)
+  const actions = useRef<HTMLDivElement>(null)
+  const [fits, setFits] = useState(true)
+  // A layout effect, so that a narrow window never paints the full menu first.
+  useLayoutEffect(() => {
+    const parts = [header.current!, logo.current!, ruler.current!, actions.current!] as const
+    const measure = () => {
+      const [available, ...used] = parts.map((part) => part.offsetWidth)
+      const needed = used.reduce((sum, width) => sum + width, 0)
+      // Nothing measured (no layout at all) leaves the full menu.
+      setFits(needed === 0 || needed + ROUNDING <= available!)
+    }
+    measure()
+    // Also catches the logo loading, Lock now appearing and a change of language.
+    const observer = new ResizeObserver(measure)
+    parts.forEach((part) => observer.observe(part))
+    return () => observer.disconnect()
+  }, [])
+  return { fits, header, logo, ruler, actions }
+}
+
+/**
+ * The hidden copy that `useMenuFits` measures. Its side padding stands for the header's own padding
+ * and the gaps around the menu; plain text, so that nothing in it is a second link.
+ */
+function MenuRuler({ ref }: { ref: Ref<HTMLDivElement> }) {
+  const { t } = useTranslation()
+  return (
+    <Box
+      pos="absolute"
+      w={0}
+      h={0}
+      style={{ overflow: 'hidden', visibility: 'hidden' }}
+      aria-hidden
+    >
+      <Group ref={ref} w="max-content" px="xl" gap="sm" wrap="nowrap" data-menu-ruler>
+        <Group gap="md" wrap="nowrap">
+          {NAV_ENTRIES.map(({ to, label }) => (
+            <span key={to}>{t(label)}</span>
+          ))}
+        </Group>
+        <HealthBadge />
+      </Group>
+    </Box>
+  )
+}
+
 export function Shell() {
   const { t } = useTranslation()
   const unauthorized = useUnauthorized()
   const scheme = useComputedColorScheme('light')
-  // Read at once, not after the first paint, so a narrow window never flashes the full menu.
-  const narrow = useMediaQuery(NARROW_QUERY, false, { getInitialValueInEffect: false })
+  const { fits, header, logo, ruler, actions } = useMenuFits()
+  const narrow = !fits
   return (
     <AppShell header={{ height: 64 }} padding="md">
       <AppShell.Header>
-        <Group h="100%" px="md" justify="space-between" wrap="nowrap">
+        <MenuRuler ref={ruler} />
+        <Group ref={header} h="100%" px="md" justify="space-between" wrap="nowrap">
           <Group gap={narrow ? 'sm' : 'lg'} wrap="nowrap">
             {narrow && <NarrowMenu />}
             <Image
+              ref={logo}
               src={scheme === 'dark' ? logoDark : logoLight}
               alt={t('app.logoAlt')}
               h={36}
               w="auto"
             />
             {!narrow && (
-              <Group component="nav" gap="md">
+              <Group component="nav" gap="md" wrap="nowrap" style={{ whiteSpace: 'nowrap' }}>
                 <NavLinks />
               </Group>
             )}
           </Group>
           <Group gap="sm" wrap="nowrap">
             {!narrow && <HealthBadge />}
-            <LockButton />
-            <ThemeToggle />
+            <Group ref={actions} gap="sm" wrap="nowrap">
+              <LockButton />
+              <ThemeToggle />
+            </Group>
           </Group>
         </Group>
       </AppShell.Header>
