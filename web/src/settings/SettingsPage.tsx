@@ -13,6 +13,7 @@ import {
 import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
+import { BackupSettings } from '../book/BackupSettings'
 import { SecuritySettings } from '../book/SecuritySettings'
 import { type UserSettings, useSaveSettings, useSettings } from './useSettings'
 
@@ -134,6 +135,7 @@ export function SettingsPage() {
         <Form initial={data} />
       )}
       <SecuritySettings />
+      <BackupSettings />
     </Stack>
   )
 }

@@ -1177,6 +1177,43 @@ password the user chooses.
 | Full backup | `Book.copyTo` a temporary file (the book's file byte for byte, under the write lock: section 1), then the same container. A SQLCipher book keeps its own cipher, key and salt in the copy, and is encrypted again for transport, with its key file (D18.7). The copy is not compacted; issue #280 chose this over `VACUUM INTO`, which rebuilds the whole database and on an encrypted book costs 2.8 times plain (D18.11) |
 | Wrong password, damage, tampering | Detected by the container's authentication before any row is read. Restore checks the manifest hashes and the `v_chk_*` views, and only then replaces the live book |
 
+**Built (issue #277): the full backup and its restore.** The JSON export is not built yet; it has its own issue.
+
+- **What a backup is.** One `age` v1 file with a passphrase recipient, the backup password. Inside is a zip of, in this
+  order, `manifest.json`, `book.keys` (the key file; encrypted books only) and `book.db` (`Book.copyTo`). The manifest
+  holds the format version, `kind` (`full`), the time, whether the book is encrypted, its `uid`, its schema version, the
+  number of rows of every `v_chk_*` view, and the size and SHA-256 of each file. It is made whole in the data folder's
+  temp folder before the first byte is sent, and deleted once it is sent. One larger than a restore's upload (4 GB) is
+  refused (`BACKUP_TOO_LARGE`), so no backup is handed out that the app would not take back.
+- **scrypt's work factor is 16** (64 MiB), not the `age` CLI's 18 (256 MiB): what one machine makes must restore on a
+  server with the smallest heap the app supports (D18.2), and the cost then equals the memory Argon2id takes. A
+  container made by another tool is opened when its cost fits in a quarter of the heap, and is otherwise refused before
+  anything is derived. Checked by hand against another implementation of `age`, both ways.
+- **What needs which secret.** The backup password opens the container. For an encrypted book, the book password (the one
+  it had when it was backed up) or its recovery key then opens the book.
+- **No backup without a usable key file.** An encrypted book whose key file is missing or invalid is not backed up: its
+  password could not open the backup. Changing the password with the recovery key makes a new key file. The same goes
+  for a book opened with its recovery key, until the password is changed or typed: the key file beside it could be
+  another book's, which only the password shows (`BACKUP_PASSWORD_UNCHECKED`).
+- **Restore checks everything beside the live book first**, at `<book>.rekey`: the container to its last chunk, sizes and
+  hashes, that the key opens the book, `integrity_check`, `foreign_key_check`, and that the `uid`, schema version and `v_chk_*` counts are the
+  manifest's. The views are compared, not required to be empty: an import's known differences are rows in them. A newer
+  schema is refused; an older one is migrated there, so a book that cannot be migrated replaces nothing. Last, every
+  table and column the app reads must be there, which neither SQLite's checks nor Flyway's history shows.
+- **Putting it in place is the re-key's swap** (D18.6 step 5), with the same states, busy check and crash recovery. If
+  the swap fails after an encrypted book was closed, that book is unchanged but locked, since its key went when it closed.
+- **A restore with no book never replaces one.** If a book was made or copied there while the backup was checked, it is
+  kept and the restore answers `BOOK_EXISTS`. Instead of step 5.2's rename, `<book>.rekey` is hard-linked to the book's
+  name, which refuses one that is there, and its own name is then dropped (a file system without hard links gets the
+  claim that a new book gets: `Book.publishByClaim`).
+- **Every window learns that it is another book.** The book's state carries `replacements`, which counts the restores
+  over an open book since the server started. A window that sees it change drops its data and makes its screens afresh,
+  even if it missed the states in between, so no form of the old book is saved into the new one.
+- **When.** With no book (the setup screen), or over an open book once the user confirms that it is replaced. Not while
+  the book is locked: whoever cannot open a book cannot replace it from the app either. To restore over a book that no
+  longer opens, move the book file and its `.keys` away and start the app again. A key file found without its book is set
+  aside as `.keys.unused`, never replaced.
+
 ### D15. Re-importing a Money file (confirmed 2026-12-05)
 
 While a user still keeps their books in Money, they re-import the same file to bring the app up to date. Money is
@@ -1751,6 +1788,8 @@ in-place change.
 
 **Crash recovery at start**, decided by the file itself (a plain SQLite file begins with `SQLite format 3\0`; an
 encrypted one does not):
+- `<book>.rekey` is the book itself, by a second hard link: the crash came while a restore with no book (D13) took the
+  book's name. Remove the second name, and go on with the cases below.
 - `<book>.rekey` is still there: the crash came before step 5.2. Delete it, its `-wal` and `-shm`, and any
   `<book>.keys.new`. The old book and key file are in use, unchanged.
 - No `<book>.rekey`, but `<book>.keys.new` is there and the book is encrypted: the crash came between 5.2 and 5.3.
@@ -1829,11 +1868,11 @@ the routes), with Settings → Security in the web:
 | `-shm` | The WAL index: page numbers, checksums and salts, no page content | Nothing to do. Removed when the last connection closes cleanly; after a crash it is rebuilt from the WAL |
 | SQLite temporary files (sorts, temporary tables, statement journals) | Plain content may spill to the OS temp folder | `PRAGMA temp_store = MEMORY` on every book connection, whatever the cipher does with temporary files. Books are small enough to sort in memory. A sort over a 300,000-row register takes tens of MB of heap at most; the performance check (D18.11) measures it, and the default heap must hold it |
 | Re-import scratch book | In memory (`Book.inMemory`) | Nothing to do |
-| Backups (D13) | | A full backup is `Book.copyTo`, the book's encrypted file copied byte for byte (a test checks that the copy keeps the cipher and opens with the same key), then wrapped in `age` with the backup password, together with the key file (its wraps are bound to the data key, not to the file, so they open the copy: D18.2). Exports are already encrypted with their own password |
+| Backups (D13) | | A full backup is `Book.copyTo`, the book's encrypted file copied byte for byte (a test checks that the copy keeps the cipher and opens with the same key), then wrapped in `age` with the backup password, together with the key file (its wraps are bound to the data key, not to the file, so they open the copy: D18.2). Built in #277 (D13). Exports are already encrypted with their own password |
 | Importer's `raw.sqlite` and `staging.sqlite` (open question 17) | The whole Money file in plain form, for the minutes an import runs; after deletion its bytes stay on an SSD, in a copy-on-write file system, or in a local snapshot (APFS Time Machine, btrfs, ZFS) | Deleting them is **not enough**. On every server import, whatever the book's state or the user's choice for a new book, the importer writes both with a random key made for that run and held only in memory, so the protection is decided before the first write, without depending on a book that may not exist yet. The server calls the importer in-process (`MnyExtractor` → the importer's `Main.run`), so the key is passed through that in-process API as a byte array, never through the process's environment, arguments or a file. The server uses it to read staging, and zeroes it when the run ends, so the bytes left on the disk are unreadable. The importer's command line, run by hand, keeps writing plain files unless given a key. *Built (#275):* the format is the book's (SQLCipher 4, raw key), so the importer uses sqlite-jdbc-crypt too. The key has no command line option. As in D18.1, the driver holds the key's text as a `String` while a connection is open. On xerial's driver, the fallback, a server import fails instead of writing plain files |
 | The importer's private report (`report.txt`, exact differences and names) | When the server runs the import, the report goes into the run folder | The server never reads it. The importer has an option to write no report, `--no-report`, and the server uses it (*built, #275*) |
 | Attachments (section 8, later) | Files outside the database | Not built. When attachments are built, each file is encrypted with the book's data key (AES-256-GCM, a random nonce per file) whenever the book is encrypted. That is recorded here so it is not forgotten |
-| The key file and full backups | A backup carries the encrypted book and its wraps together | Only the password's strength and Argon2id protect a backup against offline guessing; the export password (D13) adds a second layer. Stated in the backup screen's text |
+| The key file and full backups | A backup carries the encrypted book and its wraps together | Only the password's strength and Argon2id protect a backup against offline guessing; the export password (D13) adds a second layer. Stated in the backup screen's text (built, #277). A backup also carries the wrap of a machine key, if the book has one, never the machine key |
 | Exports the user downloads (D13), and later CSV or QIF output | Files the user takes out of the app | D13 exports are encrypted with their own password. A plain export the user asks for (CSV, later) is their choice; its screen says it is not encrypted |
 | JVM crash files (`hs_err_pid*`) and core dumps | `hs_err` files hold the arguments, environment, loaded paths and some memory; a core dump holds everything, the key included | Crash files go to an owner-only `crash/` folder in the data folder, never to the log folder: logs are made to be safe to read and share, and crash files are not. The docs say nothing in `crash/` is ever to be pasted or attached to an issue. The server's own arguments and environment hold no secret (D18.5). The Money password reaches the importer in-process, as a value in a map, never in the process's environment. The container keeps core dumps off (its default `ulimit -c 0`), and the docs say the same for the jar. Build issue 10 sets `-XX:ErrorFile` in the container and the Windows installer |
 | The importer's working copies of the Money file | The upload spool and `money.mny` in the run folder, plus the importer's own copy | A protected Money file stays protected in every copy: the copies are byte-for-byte, and Money's own encryption travels with them. An unprotected one is in plain form on the user's own disk in standalone mode already. In server mode the upload is a new copy on the server, in an owner-only run folder inside the owner-only data folder, deleted after the run and swept at start (today's behaviour). The bytes deleted from the disk are the residue. Encrypting the spool would need streaming encryption of the upload ahead of Jackcess, which reads a file; that is not worth it for a copy of a file the household already keeps in plain form. *Recommended; confirm in review* |
@@ -2085,7 +2124,7 @@ Opened from this design, in the v0.2 milestone, and linked from issue #265:
    it.
 8. `Cache-Control: no-store` on every API response, and the service worker kept off `/api/`.
 9. Backup and restore of an encrypted book (D13 with the key file): the backup carries the key file, and a restore
-   opens with the book password or the recovery key.
+   opens with the book password or the recovery key. Built in #277 (D13 says how).
 10. Crash files: `-XX:ErrorFile` into an owner-only `crash/` folder in the container and the Windows installer, and the
     docs on core dumps.
 

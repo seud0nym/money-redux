@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationInfo;
 import org.flywaydb.core.api.output.MigrateResult;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
@@ -256,7 +257,7 @@ public final class Book implements AutoCloseable {
    * file system without hard links (FAT, exFAT), or any other link failure, gets {@link
    * #publishByClaim}, which is just as safe against another file but has a tiny window of its own.
    */
-  private static void link(Path temp, Path file) throws IOException {
+  static void link(Path temp, Path file) throws IOException {
     try {
       Files.createLink(file, temp);
     } catch (FileAlreadyExistsException e) {
@@ -518,6 +519,30 @@ public final class Book implements AutoCloseable {
         // The target only: copyTo never makes sidecars, and any there are not its own.
         deleteLogged(target, log);
       }
+    }
+  }
+
+  /**
+   * For a backup's check of a copy {@link #copyTo} made, with this book's own key ({@link
+   * ConnectionFactory#checkOf}). The caller calls {@link ConnectionFactory#forget}.
+   */
+  DataSource checkOfCopy(Path copy) {
+    return ConnectionFactory.checkOf(copy, dataSource);
+  }
+
+  /** The schema version this build brings every book up to: its last migration's. */
+  static int latestSchemaVersion() {
+    try (Connection c = ConnectionFactory.inMemory()) {
+      MigrationInfo[] pending =
+          Flyway.configure()
+              .dataSource(new SingleConnectionDataSource(c))
+              .locations(MIGRATIONS)
+              .load()
+              .info()
+              .pending();
+      return Integer.parseInt(pending[pending.length - 1].getVersion().getVersion());
+    } catch (SQLException e) {
+      throw new BookException(BookException.Reason.OPEN_FAILED, e);
     }
   }
 

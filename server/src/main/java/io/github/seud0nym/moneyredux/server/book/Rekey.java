@@ -41,6 +41,11 @@ public final class Rekey {
     VERIFIED,
     /** {@code <book>.keys.new} is written (step 5.1); not when removing encryption. */
     NEW_KEY_FILE_WRITTEN,
+    /**
+     * Only when a restore takes an empty place: the book's name is a second link to {@code
+     * <book>.rekey}, whose own name is still there.
+     */
+    BOOK_LINKED,
     /** {@code <book>.rekey} is renamed over the book (step 5.2). */
     BOOK_REPLACED,
     /** {@code <book>.keys.new} is renamed over the key file, or the key file deleted (step 5.3). */
@@ -56,6 +61,11 @@ public final class Rekey {
      * {@code <book>.keys.new} are deleted. The old book and key file are in use, unchanged.
      */
     COPY_DELETED,
+    /**
+     * {@code <book>.rekey} was a second link to the book itself (a restore into an empty place, a
+     * crash before that name was dropped): only the name is removed. Nothing else was left.
+     */
+    LINK_REMOVED,
     /**
      * No copy, but {@code <book>.keys.new} beside an encrypted book (a crash between the book's
      * rename and the key file's): it is renamed over the key file.
@@ -130,18 +140,9 @@ public final class Rekey {
       throw fail(log, new RekeyException(RekeyException.Reason.COPY_FAILED));
     }
     Path copy = copyPathFor(bookFile);
-    Path keysNew = newKeyFilePathFor(bookFile);
 
-    // Finish any earlier rollback before reusing its marker. A pending promotion without a
-    // marker belongs to the live book and must be recovered before another re-key can start.
     try {
-      if (Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) {
-        rollback(copy, keysNew);
-      }
-      if (!Files.notExists(keysNew, LinkOption.NOFOLLOW_LINKS)) {
-        throw new IOException();
-      }
-      removeCopySidecars(copy);
+      clearCopy(bookFile);
     } catch (IOException | RuntimeException e) {
       throw fail(log, new RekeyException(RekeyException.Reason.COPY_FAILED, e));
     }
@@ -184,7 +185,93 @@ public final class Rekey {
     }
     after.accept(Step.VERIFIED);
 
-    // Step 5: the swap. Up to the book's rename, any failure leaves the old book as it was.
+    swap(bookFile, newKeys, true, log, after);
+  }
+
+  /**
+   * Puts the book a restore left at {@code <book>.rekey} ({@link Backup#stage}) in the live book's
+   * place, with its key file, by the re-key's own swap (D18.6 step 5), so {@link #recover} covers a
+   * crash at any step. The live book must be closed.
+   *
+   * @param newKeys the restored book's key file; null for a plain book
+   * @throws RekeyException {@code SWAP_FAILED} (nothing is replaced), {@code KEY_FILE_PENDING} or
+   *     {@code SYNC_FAILED}; logged as {@code book.rekey_failed}
+   */
+  public static void replace(Path bookFile, KeyFile newKeys, Log log) {
+    putInPlace(bookFile, newKeys, true, log, step -> {});
+  }
+
+  /**
+   * As {@link #replace}, where there is no book: one that has appeared there meanwhile is never
+   * replaced. A key file left without its book is set aside first, never replaced either.
+   *
+   * @throws RekeyException as {@link #replace}, or {@code BOOK_EXISTS}
+   */
+  public static void publish(Path bookFile, KeyFile newKeys, Log log) {
+    putInPlace(bookFile, newKeys, false, log, step -> {});
+  }
+
+  /** Both of the above, with {@code after} told of each step, as for {@link #run}. */
+  static void putInPlace(
+      Path bookFile, KeyFile newKeys, boolean replaces, Log log, Consumer<Step> after) {
+    try {
+      if (!replaces && Files.exists(bookFile, LinkOption.NOFOLLOW_LINKS)) {
+        // An early answer, before anything of that book's is touched: the link refuses it too.
+        throw new FileAlreadyExistsException(null);
+      }
+      if (Files.isSymbolicLink(bookFile)) {
+        throw new IOException();
+      }
+      Path keys = KeyFile.pathFor(bookFile);
+      if (Files.notExists(bookFile, LinkOption.NOFOLLOW_LINKS)
+          && Files.exists(keys, LinkOption.NOFOLLOW_LINKS)) {
+        setAside(keys, bookFile, log);
+      }
+    } catch (IOException | RuntimeException e) {
+      removeCopy(copyPathFor(bookFile), log);
+      throw fail(log, notSwapped(replaces, e));
+    }
+    swap(bookFile, newKeys, replaces, log, after);
+  }
+
+  private static RekeyException notSwapped(boolean replaces, Exception e) {
+    return new RekeyException(
+        !replaces && e instanceof FileAlreadyExistsException
+            ? RekeyException.Reason.BOOK_EXISTS
+            : RekeyException.Reason.SWAP_FAILED,
+        e);
+  }
+
+  /**
+   * Makes {@code <book>.rekey} free for a new copy. Finishes any earlier rollback before reusing
+   * its marker. A pending promotion without a marker belongs to the live book and must be recovered
+   * before another copy can be made.
+   *
+   * @throws IOException if it cannot be made free, or a promotion is pending
+   */
+  static void clearCopy(Path bookFile) throws IOException {
+    Path copy = copyPathFor(bookFile);
+    Path keysNew = newKeyFilePathFor(bookFile);
+    if (!unlinkCopy(bookFile, copy) && Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) {
+      rollback(copy, keysNew);
+    }
+    if (!Files.notExists(keysNew, LinkOption.NOFOLLOW_LINKS)) {
+      throw new IOException();
+    }
+    removeCopySidecars(copy);
+  }
+
+  /**
+   * Step 5: the checked copy takes the book's name, then its key file the key file's. Up to the
+   * book's rename, any failure leaves the old book as it was.
+   *
+   * @param replaces false when there must be no book: the copy is then linked to the name, which
+   *     refuses one that is there, and its own name dropped
+   */
+  private static void swap(
+      Path bookFile, KeyFile newKeys, boolean replaces, Log log, Consumer<Step> after) {
+    Path copy = copyPathFor(bookFile);
+    Path keysNew = newKeyFilePathFor(bookFile);
     boolean keyWriteAttempted = false;
     try {
       requireNoWal(bookFile);
@@ -201,14 +288,24 @@ public final class Rekey {
       after.accept(Step.NEW_KEY_FILE_WRITTEN);
     }
     try {
-      Files.move(
-          copy, bookFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      if (replaces) {
+        Files.move(
+            copy, bookFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      } else {
+        Book.link(copy, bookFile);
+      }
     } catch (IOException | RuntimeException e) {
       rollbackLogged(copy, keysNew, keyWriteAttempted, log);
-      throw fail(log, new RekeyException(RekeyException.Reason.SWAP_FAILED, e));
+      throw fail(log, notSwapped(replaces, e));
     }
     // From here the change has happened: the new key opens the book.
     boolean synced = syncFolder(bookFile, log);
+    if (!replaces) {
+      after.accept(Step.BOOK_LINKED);
+      // Only once the book's own name is durable. If it stays, recover sees that it is the book.
+      deleteLogged(copy, log);
+      synced &= syncFolder(bookFile, log);
+    }
     after.accept(Step.BOOK_REPLACED);
     try {
       if (newKeys != null) {
@@ -238,7 +335,9 @@ public final class Rekey {
     Path copy = copyPathFor(bookFile);
     Path keysNew = newKeyFilePathFor(bookFile);
     Recovery done;
+    boolean unlinked = false;
     try {
+      unlinked = unlinkCopy(bookFile, copy);
       if (Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) {
         rollback(copy, keysNew);
         done = Recovery.COPY_DELETED;
@@ -262,6 +361,8 @@ public final class Rekey {
         // Removing encryption, after the book's rename: the removal is complete.
         setAside(KeyFile.pathFor(bookFile), bookFile, log);
         done = Recovery.KEY_FILE_SET_ASIDE;
+      } else if (unlinked) {
+        done = Recovery.LINK_REMOVED;
       } else {
         return Recovery.NOTHING;
       }
@@ -431,8 +532,25 @@ public final class Rekey {
     Files.deleteIfExists(copy);
   }
 
+  /**
+   * When the copy is a second link to the book itself, the book was put in place: only the copy's
+   * name is removed, and a pending key file is left to be finished, not rolled back.
+   *
+   * @return whether it was
+   */
+  private static boolean unlinkCopy(Path bookFile, Path copy) throws IOException {
+    if (!Files.isRegularFile(copy, LinkOption.NOFOLLOW_LINKS)
+        || !Files.isRegularFile(bookFile, LinkOption.NOFOLLOW_LINKS)
+        || !Files.isSameFile(copy, bookFile)) {
+      return false;
+    }
+    Files.delete(copy);
+    KeyFile.syncFolder(bookFile);
+    return true;
+  }
+
   /** Removes the copy and its sidecars; failures are logged, not thrown. */
-  private static void removeCopy(Path copy, Log log) {
+  static void removeCopy(Path copy, Log log) {
     try {
       removeCopySidecars(copy);
     } catch (IOException | RuntimeException e) {
@@ -441,7 +559,7 @@ public final class Rekey {
     deleteLogged(copy, log);
   }
 
-  private static void removeCopySidecars(Path copy) throws IOException {
+  static void removeCopySidecars(Path copy) throws IOException {
     for (String suffix : new String[] {"-wal", "-shm", "-journal"}) {
       Files.deleteIfExists(sidecar(copy, suffix));
     }

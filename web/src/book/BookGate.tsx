@@ -11,7 +11,7 @@ import {
   useComputedColorScheme,
 } from '@mantine/core'
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import logoDark from '@brand/logo-dark.svg'
@@ -143,6 +143,7 @@ export function BookGate({ children }: { children: ReactNode }) {
           </Frame>
         )
       }
-      return <>{children}</>
+      // Another book, after a restore, starts from fresh screens, whatever this window heard of it.
+      return <Fragment key={data.replacements ?? 0}>{children}</Fragment>
   }
 }

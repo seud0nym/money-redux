@@ -14,8 +14,11 @@ import type { components } from '../api/schema'
  * The state as unlock, lock, setup and the WebSocket give it. Without `recoveryKeyPending` there is
  * no recovery key to confirm.
  */
-export type BookStatus = Omit<components['schemas']['BookStatus'], 'recoveryKeyPending'> &
-  Partial<Pick<components['schemas']['BookStatus'], 'recoveryKeyPending'>>
+export type BookStatus = Omit<
+  components['schemas']['BookStatus'],
+  'recoveryKeyPending' | 'replacements'
+> &
+  Partial<Pick<components['schemas']['BookStatus'], 'recoveryKeyPending' | 'replacements'>>
 
 /**
  * The state as the window holds it: {@link BookStatus}, plus whether this window may send a password
@@ -39,6 +42,11 @@ function closed(status: BookStatus | undefined) {
   return status?.state !== 'UNLOCKED'
 }
 
+/** Whether the book open now is another than the one this window knew: a restore replaced it. */
+function replaced(before: BookStatus | undefined, now: BookStatus) {
+  return before !== undefined && (before.replacements ?? 0) !== (now.replacements ?? 0)
+}
+
 /** Every query but the book's state: all of them hold book data. */
 const BOOK_DATA = {
   predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== BOOK_STATE_KEY[0],
@@ -49,10 +57,18 @@ const BOOK_DATA = {
  * locked window keeps none of it. While there was no book there is none to drop: what is cached then
  * is the setup screen's import, which stays. As it closes, it also drops the mutations, which keep what they
  * sent and what came back (an entry saved, a payee named). A mutation still running is then in no
- * cache, and nothing shows it once the window turns to the unlock screen.
+ * cache, and nothing shows it once the window turns to the unlock screen. An open book that a restore
+ * replaced while this window heard nothing is forgotten in the same way; the gate then makes the
+ * app's screens afresh, so none keeps the old book's values in a form.
  */
 function forgetBookData(client: QueryClient, before: BookStatus | undefined, now: BookStatus) {
-  if (!closed(now)) return
+  if (!closed(now)) {
+    if (replaced(before, now)) {
+      client.removeQueries(BOOK_DATA)
+      client.getMutationCache().clear()
+    }
+    return
+  }
   if (now.state === 'NO_BOOK' && (!before || before.state === 'NO_BOOK')) return
   client.removeQueries(BOOK_DATA)
   if (before && !closed(before)) client.getMutationCache().clear()
@@ -146,29 +162,29 @@ export class Secret {
 }
 
 /** Options for a mutation that carries a secret: forgotten as soon as nothing shows it. */
-const SECRET_MUTATION = { gcTime: 0 }
+export const SECRET_MUTATION = { gcTime: 0 }
 
 /**
  * The mutation key of the changes that can drop or replace the machine wrap: a re-key, removing
- * encryption, a password change.
+ * encryption, a password change, a restore.
  */
 const KEY_CHANGE_MUTATION = ['book-key-change']
 
-/** Options of a mutation that re-keys the book or replaces its key file. */
-const KEY_CHANGE = { ...SECRET_MUTATION, mutationKey: KEY_CHANGE_MUTATION }
+/** Options of a mutation that re-keys the book, replaces its key file, or replaces the book. */
+export const KEY_CHANGE = { ...SECRET_MUTATION, mutationKey: KEY_CHANGE_MUTATION }
 
 /**
  * The server is local or on the LAN, so a request goes even when the browser thinks it is offline:
  * otherwise a mutation would wait, holding its secret, for a network it does not need.
  */
-const ALWAYS = { networkMode: 'always' } as const
+export const ALWAYS = { networkMode: 'always' } as const
 
 /**
  * A mutation whose answer is the new book state. When another state arrived while it was on its way
  * (over the socket), which came last is unknown: the answer is not applied, and the state is fetched
  * from the server, whose answer stands (and drops the book data if the book is closed).
  */
-function useStateChange<T>(send: (input: T) => Promise<BookStatus>, options = {}) {
+export function useStateChange<T>(send: (input: T) => Promise<BookStatus>, options = {}) {
   const client = useQueryClient()
   return useMutation({
     ...ALWAYS,
@@ -300,7 +316,12 @@ export function downloadRecoveryKey(text: string) {
 
 /** Saves text as a file, made in the browser as a `Blob`: nothing is sent or stored. */
 function saveText(text: string, name: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
+  saveFile(new Blob([text], { type: 'text/plain;charset=utf-8' }), name)
+}
+
+/** Saves what the page holds as a file, through the browser's own download. */
+export function saveFile(content: Blob, name: string) {
+  const url = URL.createObjectURL(content)
   const link = document.createElement('a')
   link.href = url
   link.download = name
@@ -404,8 +425,16 @@ export function useChangePassword() {
   )
 }
 
-/** A change to the book's encryption that has just finished, for the screen to report. */
-export type RekeyDone = 'encrypted' | 'decrypted' | 'rotated' | 'passwordChanged' | 'failed'
+/** A change to the book's encryption, or a restore, that has just finished, for the screen to report. */
+export type RekeyDone =
+  | 'encrypted'
+  | 'decrypted'
+  | 'rotated'
+  | 'passwordChanged'
+  | 'failed'
+  | 'restored'
+  | 'restoreFailed'
+  | 'restorePending'
 
 function reportRekey(
   data: BookStatus | undefined,
@@ -432,7 +461,13 @@ const rekeyDoneListeners = new Set<() => void>()
  * that form. Not a secret; kept until dismissed or the page is reloaded.
  */
 export function setRekeyDone(done: RekeyDone | null) {
-  if (done === 'rotated' || done === 'decrypted') keyGeneration++
+  if (
+    done === 'rotated' ||
+    done === 'decrypted' ||
+    done === 'restored' ||
+    done === 'restorePending'
+  )
+    keyGeneration++
   rekeyDone = done
   rekeyDoneListeners.forEach((l) => l())
 }
@@ -443,7 +478,7 @@ export function useRekeyDone(): RekeyDone | null {
 }
 
 /**
- * Goes up each time the recovery key is replaced or encryption removed: a key shown under an
+ * Goes up each time the recovery key or the book is replaced or encryption removed: a key shown under an
  * earlier value no longer opens the book, even if the page missed the re-keying screen and stayed
  * mounted.
  */
@@ -517,7 +552,7 @@ export function useMachineKeyBusy(): boolean {
 }
 
 /**
- * Whether a re-key, the removal of encryption or a password change is running in this window: the
+ * Whether a re-key, the removal of encryption, a password change or a restore is running in this window: the
  * changes that can drop the machine wrap. Other saves do not count.
  */
 export function useBookChangeBusy(): boolean {

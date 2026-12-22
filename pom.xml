@@ -48,6 +48,7 @@
     <jackcess-encrypt.version>5.0.2</jackcess-encrypt.version>
     <!-- The version jackcess-encrypt brings in, pinned for the server's direct use (Argon2id). -->
     <bouncycastle.version>1.87</bouncycastle.version>
+    <jagged.version>1.0.0</jagged.version>
     <javalin.version>7.3.0</javalin.version>
     <slf4j.version>2.0.20</slf4j.version>
     <!-- xerial's driver: the server's fallback (the sqlite-xerial profile in server/pom.xml). -->
@@ -95,6 +96,16 @@
         <groupId>org.bouncycastle</groupId>
         <artifactId>bcprov-jdk18on</artifactId>
         <version>${bouncycastle.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.exceptionfactory.jagged</groupId>
+        <artifactId>jagged-framework</artifactId>
+        <version>${jagged.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.exceptionfactory.jagged</groupId>
+        <artifactId>jagged-scrypt</artifactId>
+        <version>${jagged.version}</version>
       </dependency>
       <dependency>
         <groupId>io.javalin</groupId>

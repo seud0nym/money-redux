@@ -37,6 +37,11 @@ public final class RekeyException extends RuntimeException implements FailureWra
      */
     SWAP_FAILED,
     /**
+     * A restore into an empty place found a book there after all: made or copied there while the
+     * backup was checked. It is left as it is, and nothing is restored.
+     */
+    BOOK_EXISTS,
+    /**
      * The book was replaced, but its key file was not: {@code <book>.keys.new} is left for the next
      * start to finish (or, removing encryption, the old key file to set aside). The new data key
      * opens the book meanwhile.

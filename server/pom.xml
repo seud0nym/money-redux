@@ -42,6 +42,15 @@
       <groupId>org.bouncycastle</groupId>
       <artifactId>bcprov-jdk18on</artifactId>
     </dependency>
+    <!-- The age v1 container of a full backup, with a passphrase (docs/schema-design.md D13). Pure Java. -->
+    <dependency>
+      <groupId>com.exceptionfactory.jagged</groupId>
+      <artifactId>jagged-framework</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.exceptionfactory.jagged</groupId>
+      <artifactId>jagged-scrypt</artifactId>
+    </dependency>
     <!-- jOOQ's classes carry JAXB annotations; without the API on the compile classpath javac warns about each. -->
     <dependency>
       <groupId>jakarta.xml.bind</groupId>
