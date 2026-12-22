@@ -9,6 +9,7 @@ import type { components } from '../api/schema'
 import { createI18n } from '../i18n'
 import { pseudo } from '../i18n/pseudo'
 import { dateFormatter } from '../lib/date'
+import { FormatSettingsProvider } from '../settings/FormatSettings'
 import { seedCurrencies } from '../test/currencies'
 import { SpendingPanel } from './SpendingPanel'
 
@@ -284,6 +285,31 @@ describe('spending by category panel', () => {
     await bars()
     expect(screen.queryByText(/another currency/)).not.toBeInTheDocument()
     expect(screen.queryByText('No spending in this period.')).not.toBeInTheDocument()
+  })
+
+  it('writes the counts in the stored formatting locale', async () => {
+    const body = spending(ranked(9), { omittedAccounts: 3 })
+    get.mockImplementation(async (path: string) => ({
+      data: path === '/api/settings' ? { locale: 'ar-EG' } : body,
+      error: undefined,
+    }))
+    const client = createQueryClient()
+    seedCurrencies(client)
+    render(
+      <MantineProvider>
+        <I18nextProvider i18n={createI18n('en-US')}>
+          <QueryClientProvider client={client}>
+            <FormatSettingsProvider>
+              <SpendingPanel />
+            </FormatSettingsProvider>
+          </QueryClientProvider>
+        </I18nextProvider>
+      </MantineProvider>,
+    )
+    expect(await screen.findByText('Other (\u0661 category)')).toBeInTheDocument()
+    expect(
+      screen.getByText('\u0663 accounts in another currency are left out.'),
+    ).toBeInTheDocument()
   })
 
   it('shows a loader while loading', () => {

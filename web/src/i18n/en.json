@@ -38,14 +38,14 @@
       "period": "{{from}} to {{to}}",
       "total": "Total spent: {{amount}}",
       "uncategorised": "Uncategorised",
-      "other_one": "Other ({{count, number}} category)",
-      "other_other": "Other ({{count, number}} categories)",
+      "other_one": "Other ({{number}} category)",
+      "other_other": "Other ({{number}} categories)",
       "showOther": "Show the other categories",
       "hideOther": "Hide the other categories",
       "refunds": "Net refunds",
       "empty": "No spending in this period.",
-      "omitted_one": "{{count, number}} account in another currency is left out.",
-      "omitted_other": "{{count, number}} accounts in another currency are left out."
+      "omitted_one": "{{number}} account in another currency is left out.",
+      "omitted_other": "{{number}} accounts in another currency are left out."
     }
   },
   "theme": {

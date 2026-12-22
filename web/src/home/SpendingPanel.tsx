@@ -76,6 +76,7 @@ function Bars({ rows, formats }: { rows: SpendingRows; formats: Formats }) {
   const name = (c: Category) => c.name ?? t('home.spending.uncategorised')
   // Decorative glyphs, not user-facing text.
   const arrow = open ? '\u25BE' : '\u25B8'
+  const number = new Intl.NumberFormat(formats.locale).format(other.length)
 
   return (
     <Stack component="ul" gap="xs" style={plain} aria-label={t('home.spending.title')}>
@@ -93,7 +94,7 @@ function Bars({ rows, formats }: { rows: SpendingRows; formats: Formats }) {
       {other.length > 0 && (
         <li>
           <Line
-            name={t('home.spending.other', { count: other.length })}
+            name={t('home.spending.other', { count: other.length, number })}
             cents={otherCents}
             totalCents={totalCents}
             formats={formats}
@@ -206,7 +207,10 @@ export function SpendingPanel() {
       {rows.refunds.length > 0 && <Refunds refunds={rows.refunds} formats={formats} />}
       {omitted > 0 && (
         <Text size="sm" c="dimmed">
-          {t('home.spending.omitted', { count: omitted })}
+          {t('home.spending.omitted', {
+            count: omitted,
+            number: new Intl.NumberFormat(locale).format(omitted),
+          })}
         </Text>
       )}
     </>
