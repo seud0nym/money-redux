@@ -34,7 +34,7 @@ import java.util.Set;
  *       can send such a request to an address it guesses (see {@link #sameOrigin}).
  * </ol>
  */
-final class ServerGuard {
+public final class ServerGuard {
 
   private static final List<String> LOCAL_SUFFIXES = List.of(".local", ".home.arpa", ".internal");
   private static final String XFF = "X-Forwarded-For";
@@ -133,9 +133,10 @@ final class ServerGuard {
    *       send, says the request crosses origins.
    * </ul>
    *
-   * Each header must appear at most once.
+   * Each header must appear at most once. Standalone mode checks its WebSocket upgrade with this
+   * too.
    */
-  static boolean sameOrigin(
+  public static boolean sameOrigin(
       List<String> origins, List<String> fetchSites, String scheme, String authority) {
     if (origins.size() > 1 || fetchSites.size() > 1) {
       return false;
