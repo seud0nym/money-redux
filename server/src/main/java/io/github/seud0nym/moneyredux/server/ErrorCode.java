@@ -58,6 +58,12 @@ public enum ErrorCode {
   NOT_AN_OCCURRENCE,
   /** The change would duplicate something that must be unique, such as a category name. */
   CONFLICT,
+  /** Categories: a category cannot be moved under itself or one of its subcategories. */
+  MOVE_CYCLE,
+  /** Categories: a category cannot be moved under a parent of the other kind. */
+  MOVE_KIND_MISMATCH,
+  /** Categories: the move would put the category or a subcategory below the third level. */
+  MOVE_TOO_DEEP,
   /** Categories: an income category and an expense category cannot be merged. */
   MERGE_KIND_MISMATCH,
   /** Categories: merging would move a subcategory below the third level. */

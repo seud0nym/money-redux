@@ -274,6 +274,7 @@ public final class ServerApp {
             cfg.routes.post(PayeesHandler.MERGE_PATH, open(books, PayeesHandler::merge));
             cfg.routes.get(CategoriesHandler.ITEM_PATH, open(books, CategoriesHandler::get));
             cfg.routes.put(CategoriesHandler.ITEM_PATH, open(books, CategoriesHandler::update));
+            cfg.routes.post(CategoriesHandler.MOVE_PATH, open(books, CategoriesHandler::move));
             cfg.routes.post(CategoriesHandler.MERGE_PATH, open(books, CategoriesHandler::merge));
             cfg.routes.get(CategoriesHandler.PATH, open(books, CategoriesHandler::list));
             cfg.routes.post(CategoriesHandler.PATH, open(books, CategoriesHandler::create));
