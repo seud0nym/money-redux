@@ -35,7 +35,11 @@ class LaunchHeapTest {
 
   /** A documented command that runs the server jar; group 1 is its JVM options. */
   private static final Pattern COMMAND =
-      Pattern.compile("\\bjava((?:\\s+-(?!jar\\b)\\S+)*)\\s+-jar\\s+\\S*(?:money-redux|server)");
+      Pattern.compile(
+          "\\bjava((?:\\s+(?:-(?!jar\\b)\\S+|\"-[^\"]*\"))*)\\s+-jar\\s+\\S*(?:money-redux|server)");
+
+  /** One JVM option of a documented command, quoted or not. */
+  private static final Pattern OPTION = Pattern.compile("\"([^\"]*)\"|(\\S+)");
 
   private static final Pattern MAX_HEAP = Pattern.compile("\\sMaxHeapSize\\s+:?=\\s+(\\d+)");
 
@@ -44,19 +48,13 @@ class LaunchHeapTest {
   @Test
   void theContainerImageRunsWithAtLeastTheSmallestHeap() throws Exception {
     List<String> lines = Files.readAllLines(ROOT.resolve("Dockerfile"), StandardCharsets.UTF_8);
-    List<String> entry = lines.stream().filter(l -> l.startsWith("ENTRYPOINT ")).toList();
-    assertEquals(1, entry.size(), "one ENTRYPOINT in the Dockerfile");
-    List<String> words = new ArrayList<>();
-    Matcher m = Pattern.compile("\"([^\"]*)\"").matcher(entry.get(0));
-    while (m.find()) {
-      words.add(m.group(1));
-    }
-    assertEquals("java", words.get(0));
+    List<String> words = Entrypoint.words(lines);
+    int java = words.indexOf("java");
     int jar = words.indexOf("-jar");
-    assertTrue(jar > 0, "ENTRYPOINT runs the jar");
+    assertTrue(java >= 0 && jar > java, "ENTRYPOINT runs the jar");
     // These would add to or override the options checked here.
     assertFalse(lines.stream().anyMatch(l -> l.matches(".*(JAVA_OPTIONS|JAVA_TOOL_OPTIONS).*")));
-    assertHeap(words.subList(1, jar), "Dockerfile");
+    assertHeap(words.subList(java + 1, jar), "Dockerfile");
   }
 
   @Test
@@ -71,11 +69,19 @@ class LaunchHeapTest {
             continue;
           }
           found++;
-          assertHeap(List.of(m.group(1).strip().split("\\s+")), doc + ": " + m.group());
+          assertHeap(options(m.group(1)), doc + ": " + m.group());
         }
       }
       assertTrue(found > 0, "no launch command found in " + doc);
     }
+  }
+
+  private static List<String> options(String command) {
+    return OPTION
+        .matcher(command)
+        .results()
+        .map(r -> r.group(1) != null ? r.group(1) : r.group(2))
+        .toList();
   }
 
   private void assertHeap(List<String> options, String where)

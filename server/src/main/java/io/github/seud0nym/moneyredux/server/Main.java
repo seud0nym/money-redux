@@ -75,6 +75,13 @@ public final class Main {
       return;
     }
 
+    try {
+      DataFolder.prepareCrashFolder(config.dataDir());
+    } catch (IOException | RuntimeException e) {
+      // The app works without it, but a crash file may then land where others can read it.
+      log.event(Code.SERVER_CRASH_DIR_UNUSABLE).with(Field.EXCEPTION, e).emit();
+    }
+
     if (config.mode() == Mode.SERVER) {
       runServer(config, log);
     } else {

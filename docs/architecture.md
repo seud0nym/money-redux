@@ -157,6 +157,8 @@ Decided in issue #77; the standalone rule is from issue #64.
   containers or backup jobs may rely on them.
 - **A server run from the jar.** The same as standalone: with no `data-dir`, the per-user folder is created and
   kept owner-only; a configured folder is checked and never changed.
+- **Crash files** go to an owner-only `crash/` folder in the data folder, made at start in both modes, never to the
+  log folder (schema design D18.7). The container image points the JVM at it and keeps core dumps off.
 - **Opt-out, server mode only: `allow-shared-data-dir=true`.** For a volume whose group write access the operator
   means, such as one a container platform makes group-writable for the app's own group (Kubernetes `fsGroup`). It
   skips only the group-and-others write check: a missing folder is still created owner-only, the default folder is
