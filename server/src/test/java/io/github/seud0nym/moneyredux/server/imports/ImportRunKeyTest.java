@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import io.github.seud0nym.moneyredux.server.book.Cipher;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -69,9 +70,14 @@ class ImportRunKeyTest {
               + "?cipher=sqlcipher&legacy=4&key=x%27"
               + HexFormat.of().formatHex(key)
               + "%27'");
-      Files.delete(plain);
-    } catch (SQLException | IOException e) {
+    } catch (SQLException e) {
       throw new IllegalStateException("staging could not be encrypted", e);
+    }
+    try {
+      // Only once the connection is closed: Windows does not delete an open file.
+      Files.delete(plain);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
     }
     return staging;
   }
