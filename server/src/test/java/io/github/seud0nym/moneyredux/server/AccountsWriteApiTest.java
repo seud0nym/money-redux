@@ -531,6 +531,42 @@ class AccountsWriteApiTest {
     assertFalse(account.toString().contains("CANARY"));
   }
 
+  // ---- values an import leaves (issue #387)
+  // -------------------------------------------------------
+
+  @Test
+  void anImportedRelatedAccountAndLongNotesCanBeSentBackUnchanged() throws Exception {
+    String inv = created("CANARY_INV", "investment", "");
+    String cash = created("CANARY_CASH", "cash", "");
+    String other = created("CANARY_OTHER", "bank", "");
+    String longNotes = "CANARY".repeat(1_000);
+    exec(
+        "update account set related_account_id = ?, notes = ? where uid = ?",
+        id("account", inv),
+        longNotes,
+        cash);
+    String kept = ",\"relatedAccountUid\":\"" + inv + "\",\"notes\":\"" + longNotes + "\"";
+    long v = account(cash).get("version").asLong();
+
+    Reply r =
+        put(
+            cash,
+            v,
+            body("CANARY_CASH", "cash", kept).replace("\"favourite\":false", "\"favourite\":true"));
+
+    assertEquals(200, r.status(), String.valueOf(r.body()));
+    assertTrue(r.body().get("favourite").asBoolean());
+    assertEquals(inv, r.body().get("relatedAccountUid").asText());
+    assertEquals(longNotes, r.body().get("notes").asText());
+
+    v = r.body().get("version").asLong();
+    Reply moved =
+        put(cash, v, body("CANARY_CASH", "cash", ",\"relatedAccountUid\":\"" + other + "\""));
+    assertEquals("ACCOUNT_FIELD_NOT_ALLOWED", moved.code());
+    Reply grown = put(cash, v, body("CANARY_CASH", "cash", ",\"notes\":\"" + longNotes + "x\""));
+    assertBad(grown, "notes", "changed long notes");
+  }
+
   // ---- statement day and payment rule (issue #260) ---------------------------------------------
 
   private static final String RULE = ",\"paymentRule\":\"statement_balance\"";

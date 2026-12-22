@@ -160,7 +160,7 @@ function AccountForm({
     save.mutate(
       { uid: account?.uid, version: account?.version, input },
       {
-        onSuccess: () => void navigate('/'),
+        onSuccess: () => void navigate('/accounts'),
         onError: (err) => setError(err),
       },
     )

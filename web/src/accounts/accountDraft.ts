@@ -117,6 +117,35 @@ export function draftFromAccount(a: AccountDetail, digits: number, locale?: stri
   }
 }
 
+/**
+ * The request that would save an account exactly as read, for a change to one field. Typed to need
+ * every field of the request, so a new one cannot be left out and lost on save.
+ */
+export function inputFromAccount(a: AccountDetail): Required<AccountInput> {
+  return {
+    name: a.name ?? '',
+    kind: a.kind ?? '',
+    currencyCode: a.currency ?? '',
+    groupUid: a.groupUid ?? null,
+    institutionUid: a.institutionUid ?? null,
+    openedOn: a.openedOn ?? '',
+    closedOn: a.closedOn ?? null,
+    relatedAccountUid: a.relatedAccountUid ?? null,
+    favourite: a.favourite,
+    includeInForecast: a.includeInForecast,
+    sortOrder: a.sortOrder,
+    accountNumberLast4: a.accountNumberLast4 ?? null,
+    creditLimitCents: a.creditLimitCents ?? null,
+    minimumPaymentCents: a.minimumPaymentCents ?? null,
+    paymentDueDay: a.paymentDueDay ?? null,
+    statementDay: a.statementDay ?? null,
+    paymentRule: a.paymentRule ?? null,
+    annualRateE6: a.annualRateE6 ?? null,
+    loyaltyProgramUid: a.loyaltyProgramUid ?? null,
+    notes: a.notes ?? null,
+  }
+}
+
 const bad = (field: string) => new ApiError('BAD_REQUEST', { field })
 
 /**

@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
@@ -49,7 +49,10 @@ function acct(
 }
 
 const get = vi.fn()
-vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...args) } }))
+const put = vi.fn()
+vi.mock('../api/client', () => ({
+  api: { GET: (...args: unknown[]) => get(...args), PUT: (...args: unknown[]) => put(...args) },
+}))
 
 function renderPage({ seeded = true } = {}) {
   const client = createQueryClient()
@@ -147,5 +150,118 @@ describe('account list', () => {
     get.mockResolvedValue({ data: undefined, error: {} })
     renderPage()
     expect(await screen.findByText('The accounts could not be loaded.')).toBeInTheDocument()
+  })
+})
+
+describe('favourite star', () => {
+  // Every field a save must send back unchanged.
+  const input = {
+    name: 'Canary Cheque',
+    kind: 'credit_card',
+    groupUid: 'g-1',
+    institutionUid: 'i-1',
+    openedOn: '2020-02-29',
+    closedOn: null,
+    relatedAccountUid: null,
+    favourite: false,
+    includeInForecast: false,
+    sortOrder: 0,
+    accountNumberLast4: '0000',
+    creditLimitCents: 99999999,
+    minimumPaymentCents: 0,
+    paymentDueDay: -1,
+    statementDay: 31,
+    paymentRule: 'statement_balance',
+    annualRateE6: 123456,
+    loyaltyProgramUid: 'l-1',
+    notes: 'CANARY NOTE',
+  }
+  const detail = (favourite: boolean) => ({
+    ...input,
+    favourite,
+    uid: 'a-1',
+    currency: 'USD',
+    institutionName: 'Canary Bank',
+    balanceCents: 123456,
+    clearedBalanceCents: 100000,
+    reconciledBalanceCents: 0,
+    closed: false,
+    version: 7,
+  })
+  let favourite = false
+
+  function serve(start: boolean) {
+    favourite = start
+    get.mockImplementation(async (path: string) =>
+      path === '/api/accounts'
+        ? {
+            data: {
+              ...body,
+              accounts: body.accounts.map((a) => (a.uid === 'a-1' ? { ...a, favourite } : a)),
+            },
+            error: undefined,
+          }
+        : { data: detail(favourite), error: undefined },
+    )
+    put.mockImplementation(async (_path: string, options: { body: { favourite: boolean } }) => {
+      favourite = options.body.favourite
+      return { data: detail(favourite), error: undefined }
+    })
+  }
+
+  beforeEach(() => {
+    get.mockReset()
+    put.mockReset()
+  })
+
+  it('has a star on each account, pressed for a favourite', async () => {
+    serve(true)
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Favourite Canary Cheque' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    for (const name of ['Canary Saver', 'Canary Euro', 'Canary Card']) {
+      expect(screen.getByRole('button', { name: `Favourite ${name}` })).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      )
+    }
+  })
+
+  it.each([false, true])(
+    'saves the account as read with only favourite changed (was %s)',
+    async (was) => {
+      serve(was)
+      renderPage()
+      const star = await screen.findByRole('button', { name: 'Favourite Canary Cheque' })
+      await userEvent.click(star)
+      await waitFor(() => expect(star).toHaveAttribute('aria-pressed', String(!was)))
+      expect(get).toHaveBeenCalledWith('/api/accounts/{uid}', {
+        params: { path: { uid: 'a-1' } },
+      })
+      expect(put).toHaveBeenCalledTimes(1)
+      const [path, options] = put.mock.calls[0]
+      expect(path).toBe('/api/accounts/{uid}')
+      expect(options.params).toEqual({ path: { uid: 'a-1' }, query: { version: 7 } })
+      expect(options.body).toEqual({ ...input, currencyCode: 'USD', favourite: !was })
+    },
+  )
+
+  it('says so when the account was changed elsewhere, leaving the star as it was', async () => {
+    serve(false)
+    put.mockResolvedValue({ data: undefined, error: { code: 'STALE', params: {} } })
+    renderPage()
+    const star = await screen.findByRole('button', { name: 'Favourite Canary Cheque' })
+    await userEvent.click(star)
+    expect(
+      await screen.findByText(
+        'Canary Cheque was changed elsewhere while this was being saved, so the favourite was not changed. Try again.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Favourite Canary Cheque' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
   })
 })

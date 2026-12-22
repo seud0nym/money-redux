@@ -15,9 +15,10 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import type { components } from '../api/schema'
 import { useMinorUnits } from '../api/useCurrencies'
+import { Amount } from '../app/Amount'
 import type { MinorUnits } from '../lib/currency'
-import { formatMoney } from '../lib/money'
 import { useFormatLocale } from '../settings/FormatSettings'
+import { FavouriteStar } from './FavouriteStar'
 import { useAccounts } from './useAccounts'
 
 type Account = components['schemas']['AccountSummary']
@@ -50,8 +51,9 @@ function AccountSection({
   units: MinorUnits
   locale?: string
 }) {
-  const money = (cents: bigint | number, currency: string) =>
-    formatMoney(cents, currency, units(currency), locale)
+  const money = (cents: bigint | number, currency: string) => (
+    <Amount cents={cents} currency={currency} units={units} locale={locale} />
+  )
   const { t } = useTranslation()
   return (
     <Stack gap="xs" component="section" aria-label={section.title}>
@@ -71,6 +73,7 @@ function AccountSection({
           {section.accounts.map((a) => (
             <Table.Tr key={a.uid}>
               <Table.Td>
+                <FavouriteStar uid={a.uid ?? ''} name={a.name ?? ''} favourite={a.favourite} />
                 <Anchor component={Link} to={`/accounts/${a.uid}`}>
                   {a.name}
                 </Anchor>

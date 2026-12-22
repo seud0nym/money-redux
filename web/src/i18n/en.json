@@ -5,11 +5,32 @@
   },
   "nav": {
     "home": "Home",
+    "accounts": "Accounts",
     "about": "About",
     "import": "Import",
     "bills": "Bills",
     "investments": "Investments",
     "settings": "Settings"
+  },
+  "home": {
+    "title": "Home",
+    "customise": "Customise",
+    "collapse": "Collapse {{panel}}",
+    "expand": "Expand {{panel}}",
+    "options": "Options for {{panel}}",
+    "hide": "Hide panel",
+    "notRemembered": "This browser would not keep or return your panel choices, so they apply to this visit only or not at all.",
+    "favourites": {
+      "title": "Favourite accounts",
+      "empty": "No favourite accounts. Mark one with the star on the Accounts page.",
+      "all": "All accounts",
+      "add": "Add favourites"
+    },
+    "bills": {
+      "title": "Bills and deposits",
+      "more": "See more",
+      "noPayee": "No payee"
+    }
   },
   "theme": {
     "toggle": "Switch between light and dark theme"
@@ -28,6 +49,8 @@
     "new": "New account",
     "edit": "Edit",
     "editNamed": "Edit {{name}}",
+    "favouriteNamed": "Favourite {{name}}",
+    "favouriteStale": "{{name}} was changed elsewhere while this was being saved, so the favourite was not changed. Try again.",
     "form": {
       "newTitle": "New account",
       "editTitle": "Edit account",
