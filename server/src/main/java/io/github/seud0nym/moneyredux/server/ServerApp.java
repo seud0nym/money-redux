@@ -15,6 +15,7 @@ import io.javalin.http.Handler;
 import io.javalin.http.staticfiles.Location;
 import io.javalin.openapi.plugin.OpenApiPlugin;
 import io.javalin.websocket.WsContext;
+import jakarta.servlet.ServletInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -69,6 +70,43 @@ public final class ServerApp {
   static final long MAX_BACKUP_BYTES = MAX_UPLOAD_GB * 1024 * 1024 * 1024 - 1024 * 1024;
 
   private ServerApp() {}
+
+  /** The most of a refused request's body that is received before the refusal is sent. */
+  private static final int MAX_REFUSED_BODY_BYTES = 64 * 1024;
+
+  /** The longest a refusal waits for that body, so a slow sender cannot hold a worker. */
+  private static final long MAX_REFUSED_BODY_WAIT_NANOS = TimeUnit.SECONDS.toNanos(5);
+
+  /**
+   * Receives the body of a request that is being refused, if it is small and arrives soon. A
+   * refusal can be decided on the headers alone; if the connection then closes before the body has
+   * arrived, Windows resets it and the client loses the response (#407). Nothing of the body is
+   * kept or used.
+   */
+  private static void receiveSmallBody(Context ctx) {
+    long left = ctx.req().getContentLengthLong();
+    if (left <= 0 || left > MAX_REFUSED_BODY_BYTES) {
+      return;
+    }
+    long deadline = System.nanoTime() + MAX_REFUSED_BODY_WAIT_NANOS;
+    byte[] discarded = new byte[4096];
+    try {
+      ServletInputStream in = ctx.req().getInputStream();
+      while (left > 0 && !in.isFinished() && System.nanoTime() - deadline < 0) {
+        // Read only what has arrived: a blocking read would have no total time limit.
+        if (in.available() > 0) {
+          int read = in.read(discarded);
+          left -= Math.max(read, 0);
+        } else {
+          Thread.sleep(5);
+        }
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (IOException | IllegalStateException e) {
+      // The client has gone, or the body was already read as text: nothing is left to do.
+    }
+  }
 
   /**
    * @param windows counts the windows connected to {@link #WS_PATH}
@@ -322,7 +360,10 @@ public final class ServerApp {
 
           cfg.routes.exception(
               ApiException.class,
-              (e, ctx) -> ctx.status(e.status()).json(new ErrorBody(e.code().name(), e.params())));
+              (e, ctx) -> {
+                receiveSmallBody(ctx);
+                ctx.status(e.status()).json(new ErrorBody(e.code().name(), e.params()));
+              });
           cfg.routes.exception(
               Exception.class,
               (e, ctx) -> {

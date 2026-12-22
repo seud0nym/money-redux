@@ -139,8 +139,8 @@ jobs:
   # build and its tests do not depend on the operating system and run in the build job.
   windows:
     runs-on: windows-latest
-    # The Windows run takes about 7 minutes; one that takes three times as long is hung, so fail
-    # it instead of waiting for GitHub's 6-hour default.
+    # A run whose test classes ran one at a time took up to about 17 minutes (#407), so they are spread over one test
+    # JVM per core (forkCount below). The limit stops a hung run instead of waiting for GitHub's 6-hour default.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -153,8 +153,16 @@ jobs:
           cache: maven
 
       # bash, not the runner's default PowerShell, which splits -Dweb.skip=true at the dot.
+      # forkCount=1C: one test JVM per core. Each class still runs alone in its JVM, so tests need no thread safety,
+      # but a test must not share a fixed port or path with another class.
       # A test that hangs fails by name after two minutes (JUnit's default timeout), and the job
       # timeout above stops anything that cannot be interrupted.
+      #
+      # TMP and TEMP: tests make their SQLite books under java.io.tmpdir, which is on the runner's slow system disk by
+      # default. The runner's temp folder is on the same drive as the checkout, which is much faster.
       - name: Build and test the Java modules
         shell: bash
-        run: mvn -B -ntp verify -Dweb.skip=true -Djunit.jupiter.execution.timeout.default=120s
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: mvn -B -ntp verify -Dweb.skip=true -DforkCount=1C -Djunit.jupiter.execution.timeout.default=120s
