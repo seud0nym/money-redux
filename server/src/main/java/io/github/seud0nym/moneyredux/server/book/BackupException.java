@@ -26,6 +26,8 @@ public final class BackupException extends RuntimeException implements FailureWr
     RECOVERY_KEY_INVALID,
     /** The password opens the backup's key file, but the key in it does not open its book. */
     KEY_FILE_INVALID,
+    /** The backup made is larger than a restore accepts; it is deleted. */
+    TOO_LARGE,
     /**
      * The book fails {@code integrity_check}, or (when restoring) its id, schema version or {@code
      * v_chk_*} views do not agree with the manifest.

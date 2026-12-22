@@ -141,10 +141,13 @@ public final class Backup {
    *
    * @param keys the book's key file, or null for a plain book
    * @param password the backup password, as {@link PasswordKey#utf8Nfc}
+   * @param maxBytes the largest backup a restore accepts
    * @return the backup, the caller's to delete
-   * @throws BackupException {@code CHECK_FAILED} or {@code WRITE_FAILED}; no file is left
+   * @throws BackupException {@code CHECK_FAILED}, {@code TOO_LARGE} or {@code WRITE_FAILED}; no
+   *     file is left
    */
-  public static Path make(Book book, KeyFile keys, byte[] password, Path folder, Log log) {
+  public static Path make(
+      Book book, KeyFile keys, byte[] password, long maxBytes, Path folder, Log log) {
     String name = "backup-" + UUID.randomUUID();
     Path copy = folder.resolve(name + ".db");
     Path target = folder.resolve(name + ".age");
@@ -161,6 +164,9 @@ public final class Backup {
       byte[] keyJson = keys == null ? null : keys.toJson();
       byte[] manifest = manifest(summary, keyJson, copy);
       writeContainer(target, password, manifest, keyJson, copy);
+      if (Files.size(target) > maxBytes) {
+        throw new BackupException(BackupException.Reason.TOO_LARGE);
+      }
       done = true;
       log.event(Code.BOOK_BACKED_UP).emit();
       return target;

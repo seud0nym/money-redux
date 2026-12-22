@@ -421,6 +421,24 @@ class BookBackupApiTest {
   }
 
   @Test
+  void aBackupTooLargeToRestoreIsRefusedAsSuch() throws Exception {
+    Path file = bookPath();
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    List<String> temp = tempEntries();
+
+    ApiException e =
+        assertThrows(
+            ApiException.class, () -> holder.backup(PasswordKey.utf8Nfc(BACKUP_PASSWORD), 1024));
+
+    assertEquals(409, e.status());
+    assertEquals(ErrorCode.BACKUP_TOO_LARGE, e.code());
+    assertNoTempLeft(temp);
+    assertNothingLogged();
+  }
+
+  @Test
   void backupNeedsAnOpenBook() throws Exception {
     Files.createDirectories(freshPath().getParent());
     start(freshPath());

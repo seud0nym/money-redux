@@ -1183,7 +1183,8 @@ password the user chooses.
   order, `manifest.json`, `book.keys` (the key file; encrypted books only) and `book.db` (`Book.copyTo`). The manifest
   holds the format version, `kind` (`full`), the time, whether the book is encrypted, its `uid`, its schema version, the
   number of rows of every `v_chk_*` view, and the size and SHA-256 of each file. It is made whole in the data folder's
-  temp folder before the first byte is sent, and deleted once it is sent.
+  temp folder before the first byte is sent, and deleted once it is sent. One larger than a restore's upload (4 GB) is
+  refused (`BACKUP_TOO_LARGE`), so no backup is handed out that the app would not take back.
 - **scrypt's work factor is 16** (64 MiB), not the `age` CLI's 18 (256 MiB): what one machine makes must restore on a
   server with the smallest heap the app supports (D18.2), and the cost then equals the memory Argon2id takes. A
   container made by another tool is opened when its cost fits in a quarter of the heap, and is otherwise refused before

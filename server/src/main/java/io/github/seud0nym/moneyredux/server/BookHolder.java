@@ -1228,10 +1228,15 @@ public final class BookHolder implements AutoCloseable {
    * @throws ApiException 409 {@code NO_BOOK}, {@code BOOK_BUSY} (an import is running), {@code
    *     BOOK_KEY_FILE_MISSING} or {@code BOOK_KEY_FILE_INVALID} (the backup's book could not be
    *     opened with its password: change the password first, with the recovery key), {@code
-   *     BACKUP_PASSWORD_UNCHECKED} (nor may it, for all that is known), 423 {@code BOOK_LOCKED},
-   *     500 {@code BACKUP_FAILED}
+   *     BACKUP_PASSWORD_UNCHECKED} (nor may it, for all that is known) or {@code BACKUP_TOO_LARGE},
+   *     423 {@code BOOK_LOCKED}, 500 {@code BACKUP_FAILED}
    */
   Path backup(byte[] password) {
+    return backup(password, ServerApp.MAX_BACKUP_BYTES);
+  }
+
+  /** As above, with another limit on the backup's size, for the tests. */
+  Path backup(byte[] password, long maxBytes) {
     // attempts: at most one key derivation runs, and the book and its key file, which only change
     // under it, are a pair.
     attempts.lock();
@@ -1261,9 +1266,12 @@ public final class BookHolder implements AutoCloseable {
             throw conflict(ErrorCode.BACKUP_PASSWORD_UNCHECKED);
           }
         }
-        return Backup.make(book, keys, password, spoolDir, log);
+        return Backup.make(book, keys, password, maxBytes, spoolDir, log);
       } catch (BackupException e) {
         // Logged by Backup with its reason.
+        if (e.reason() == BackupException.Reason.TOO_LARGE) {
+          throw conflict(ErrorCode.BACKUP_TOO_LARGE);
+        }
         throw new ApiException(500, ErrorCode.BACKUP_FAILED, Map.of());
       } finally {
         rw.readLock().unlock();
@@ -1431,7 +1439,8 @@ public final class BookHolder implements AutoCloseable {
       case BOOK_SECRET_WRONG -> new ApiException(401, ErrorCode.UNLOCK_FAILED, Map.of());
       case RECOVERY_KEY_INVALID -> new ApiException(400, ErrorCode.RECOVERY_KEY_INVALID, Map.of());
       case KEY_FILE_INVALID -> new ApiException(400, ErrorCode.BACKUP_KEY_FILE_INVALID, Map.of());
-      case MIGRATION_FAILED, WRITE_FAILED ->
+      // TOO_LARGE is only for making a backup.
+      case MIGRATION_FAILED, WRITE_FAILED, TOO_LARGE ->
           new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
     };
   }

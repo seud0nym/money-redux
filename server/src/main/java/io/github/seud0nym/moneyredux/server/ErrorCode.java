@@ -187,6 +187,8 @@ public enum ErrorCode {
   BOOK_REKEY_FAILED,
   /** The book could not be backed up; the log says why. HTTP 500. */
   BACKUP_FAILED,
+  /** The backup would be larger than a restore accepts, so none is made. HTTP 409. */
+  BACKUP_TOO_LARGE,
   /**
    * Backup: the encrypted book was opened with its recovery key, so nothing shows that its key
    * file, and so its password, belongs to it. HTTP 409.

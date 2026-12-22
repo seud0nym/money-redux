@@ -1057,9 +1057,10 @@ final class BookHandler {
               + " the backup password and the book's password or recovery key. Errors: 400"
               + " INVALID_REQUEST, 401 UNLOCK_FAILED (server mode, a client that is not loopback, for"
               + " a key file that is missing or invalid), 403 SECRET_NEEDS_TLS, 409 NO_BOOK,"
-              + " BOOK_BUSY (an import is running), BOOK_KEY_FILE_MISSING, BOOK_KEY_FILE_INVALID or"
-              + " BACKUP_PASSWORD_UNCHECKED (the book was opened with its recovery key), 423"
-              + " BOOK_LOCKED, 500 BACKUP_FAILED.",
+              + " BOOK_BUSY (an import is running), BOOK_KEY_FILE_MISSING, BOOK_KEY_FILE_INVALID,"
+              + " BACKUP_PASSWORD_UNCHECKED (the book was opened with its recovery key) or"
+              + " BACKUP_TOO_LARGE (a restore would not accept it), 423 BOOK_LOCKED, 500"
+              + " BACKUP_FAILED.",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(

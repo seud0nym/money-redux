@@ -70,6 +70,7 @@ class BackupTest {
   private static final byte[] PASSWORD = "CANARY_BOOK_PASSWORD_1d6a".getBytes(UTF_8);
   private static final byte[] LIVE_PASSWORD = "CANARY_LIVE_PASSWORD_1d6a".getBytes(UTF_8);
   private static final PasswordKey.Params CHEAP = new PasswordKey.Params(64, 1, 1);
+  private static final long NO_LIMIT = Long.MAX_VALUE;
   private static final ObjectMapper JSON = new ObjectMapper();
 
   @TempDir Path tmp;
@@ -105,7 +106,7 @@ class BackupTest {
   private byte[] backupOf(Path book, byte[] key) throws IOException {
     try (Book b = Book.open(book, key, log)) {
       KeyFile keys = key == null ? null : KeyFile.read(book, log);
-      Path made = Backup.make(b, keys, BACKUP_PASSWORD, folder("spool"), log);
+      Path made = Backup.make(b, keys, BACKUP_PASSWORD, NO_LIMIT, folder("spool"), log);
       try (Stream<Path> left = Files.list(made.getParent())) {
         assertEquals(List.of(made), left.toList(), "only the backup is left");
       }
@@ -323,11 +324,34 @@ class BackupTest {
     try (Book b = Book.open(from, log)) {
       BackupException e =
           assertThrows(
-              BackupException.class, () -> Backup.make(b, null, BACKUP_PASSWORD, missing, log));
+              BackupException.class,
+              () -> Backup.make(b, null, BACKUP_PASSWORD, NO_LIMIT, missing, log));
       assertEquals(Reason.WRITE_FAILED, e.reason());
     }
     assertFalse(Files.exists(missing));
     assertTrue(out.toString(UTF_8).contains("book.backup_failed"));
+    assertNothingSecret(out.toString(UTF_8));
+  }
+
+  @Test
+  void aBackupLargerThanARestoreAcceptsIsNotMade() throws Exception {
+    Path from = folder("from").resolve("book.db");
+    makeBook(from, CANARY_BACKED_UP, null);
+    Path spool = folder("spool");
+    try (Book b = Book.open(from, log)) {
+      Path made = Backup.make(b, null, BACKUP_PASSWORD, NO_LIMIT, spool, log);
+      long size = Files.size(made);
+      Files.delete(made);
+
+      BackupException e =
+          assertThrows(
+              BackupException.class,
+              () -> Backup.make(b, null, BACKUP_PASSWORD, size / 2, spool, log));
+      assertEquals(Reason.TOO_LARGE, e.reason());
+    }
+    try (Stream<Path> left = Files.list(spool)) {
+      assertEquals(List.of(), left.toList(), "no file is left");
+    }
     assertNothingSecret(out.toString(UTF_8));
   }
 
@@ -345,7 +369,8 @@ class BackupTest {
       }
       BackupException e =
           assertThrows(
-              BackupException.class, () -> Backup.make(b, null, BACKUP_PASSWORD, spool, log));
+              BackupException.class,
+              () -> Backup.make(b, null, BACKUP_PASSWORD, NO_LIMIT, spool, log));
       assertEquals(Reason.CHECK_FAILED, e.reason());
     }
     try (Stream<Path> left = Files.list(spool)) {
@@ -725,7 +750,7 @@ class BackupTest {
       KeyFile keys = KeyFile.create(key, PASSWORD);
       Path made;
       try (Book b = Book.create(from, key, log)) {
-        made = Backup.make(b, keys, BACKUP_PASSWORD, folder, log);
+        made = Backup.make(b, keys, BACKUP_PASSWORD, NO_LIMIT, folder, log);
       }
       Path to = folder.resolve("to.db");
       try (var in = Files.newInputStream(made)) {
