@@ -252,6 +252,10 @@ public final class ServerApp {
             cfg.jetty.multipartConfig.maxTotalRequestSize(MAX_UPLOAD_GB, SizeUnit.GB);
           }
 
+          // Before the guard, so that what it refuses is not stored either.
+          cfg.routes.before(ServerApp::noStore);
+          cfg.routes.wsBeforeUpgrade(ServerApp::noStore);
+
           if (guard != null) {
             guard.install(cfg);
           } else {
@@ -393,6 +397,16 @@ public final class ServerApp {
                 });
           }
         });
+  }
+
+  /**
+   * API responses carry transactions and balances, so no browser may write one to its disk cache
+   * (docs/schema-design.md D18). The static UI keeps its own caching.
+   */
+  private static void noStore(Context ctx) {
+    if (ctx.path().startsWith(API_PREFIX)) {
+      ctx.header("Cache-Control", "no-store");
+    }
   }
 
   /** A book route: run only while the book is unlocked, with the book held open throughout. */
