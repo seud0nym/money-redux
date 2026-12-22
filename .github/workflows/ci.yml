@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# Maven already retries a download that Maven Central refuses with 429 or 503, waiting 5 s longer each time, but
+# only 3 times (30 s in all), which a rate limit can outlast. 6 times waits up to 105 s.
+env:
+  MAVEN_ARGS: -Daether.connector.http.retryHandler.count=6
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -33,7 +38,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: maven
+
+      # Only this job saves the cache: it alone runs Spotless as well as the build and tests, so what it saves is
+      # complete. A saved cache is never updated, so a job that downloads less must not be able to save one under
+      # this key. The others (here, container.yml and release.yml) restore it only.
+      - name: Cache the Maven repository
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-full-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-full-${{ runner.os }}-
 
       - name: Set up Node (version from web/.nvmrc)
         uses: actions/setup-node@v7
@@ -122,7 +136,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: maven
+
+      # Restore only: the build job in ci.yml saves this cache (see there).
+      - name: Restore the Maven repository
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-full-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-full-${{ runner.os }}-
 
       - name: Set up Node (version from web/.nvmrc)
         uses: actions/setup-node@v7

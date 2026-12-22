@@ -15,6 +15,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # More retries than Maven's 3 when Maven Central answers 429 or 503 (see ci.yml).
+  MAVEN_ARGS: -Daether.connector.http.retryHandler.count=6
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
@@ -31,7 +33,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: maven
+
+      # Restore only: the build job in ci.yml saves this cache (see there).
+      - name: Restore the Maven repository
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-full-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-full-${{ runner.os }}-
 
       - name: Set up Node (version from web/.nvmrc)
         uses: actions/setup-node@v7
