@@ -124,9 +124,17 @@ class StandaloneExitTest {
 
   /** Sends SIGTERM and returns the exit status, once all the child wrote has been read. */
   private int stop() throws InterruptedException {
+    sendStop();
+    return awaitExit();
+  }
+
+  private void sendStop() {
     // Through the handle: Process.destroy() also closes our end of the child's output, which would
     // lose what it logs while shutting down.
     assertTrue(child.toHandle().destroy(), "SIGTERM sent");
+  }
+
+  private int awaitExit() throws InterruptedException {
     assertTrue(child.waitFor(WAIT_SECONDS, TimeUnit.SECONDS), () -> "never exited:\n" + output());
     reader.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
     return child.exitValue();
@@ -148,11 +156,18 @@ class StandaloneExitTest {
   @Test
   void aStopWhileTheLaunchIsFinishingRunsTheShutdown() throws Exception {
     // server.started is logged, and the launch has not returned: it is still opening the window.
-    startChild(SlowLaunch.class, "--open-window=true");
+    Path release = dataDir().resolve("release");
+    startChild(
+        SlowLaunch.class, "--open-window=true", "-D" + SlowLaunch.RELEASE_FILE + "=" + release);
     awaitOutput(SlowLaunch.OPENING);
     assertTrue(output().contains("event=server.started"), this::output);
 
-    assertEquals(0, stop(), this::output);
+    sendStop();
+    // The launch cannot return until it is released, so the signal arrives while it is running.
+    assertFalse(
+        child.waitFor(2, TimeUnit.SECONDS), () -> "did not wait to shut down:\n" + output());
+    Files.createFile(release);
+    assertEquals(0, awaitExit(), this::output);
 
     String out = output();
     assertTrue(out.contains("event=book.closed"), out);
