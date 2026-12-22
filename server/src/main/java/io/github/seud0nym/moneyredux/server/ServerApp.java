@@ -70,6 +70,27 @@ public final class ServerApp {
 
   private ServerApp() {}
 
+  /** The most of a refused request's body that is received before the refusal is sent. */
+  private static final int MAX_REFUSED_BODY_BYTES = 64 * 1024;
+
+  /**
+   * Receives the body of a request that is being refused, if it is small. A refusal can be decided
+   * on the headers alone; if the connection then closes before the body has arrived, Windows resets
+   * it and the client loses the response (#407). Nothing of the body is kept or used.
+   */
+  private static void receiveSmallBody(Context ctx) {
+    long length = ctx.req().getContentLengthLong();
+    if (length <= 0 || length > MAX_REFUSED_BODY_BYTES) {
+      return;
+    }
+    try {
+      ctx.req().getInputStream().readNBytes((int) length);
+    } catch (IOException | IllegalStateException e) {
+      // The client has gone, or the body was already read as text: either way there is nothing left
+      // to do.
+    }
+  }
+
   /**
    * @param windows counts the windows connected to {@link #WS_PATH}
    * @param guard the standalone checks; required in standalone mode, null in server mode, which
@@ -322,7 +343,10 @@ public final class ServerApp {
 
           cfg.routes.exception(
               ApiException.class,
-              (e, ctx) -> ctx.status(e.status()).json(new ErrorBody(e.code().name(), e.params())));
+              (e, ctx) -> {
+                receiveSmallBody(ctx);
+                ctx.status(e.status()).json(new ErrorBody(e.code().name(), e.params()));
+              });
           cfg.routes.exception(
               Exception.class,
               (e, ctx) -> {
