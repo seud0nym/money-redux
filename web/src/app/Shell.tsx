@@ -3,13 +3,17 @@ import {
   AppShell,
   Alert,
   Badge,
+  Burger,
   Button,
+  Drawer,
   Group,
   Image,
+  Stack,
   Tooltip,
   useComputedColorScheme,
   useMantineColorScheme,
 } from '@mantine/core'
+import { useDisclosure, useMediaQuery } from '@mantine/hooks'
 import { useTranslation } from 'react-i18next'
 import { NavLink, Outlet } from 'react-router-dom'
 import logoDark from '@brand/logo-dark.svg'
@@ -77,35 +81,89 @@ function LockButton() {
   )
 }
 
+/** The header's menu, in the order shown. */
+const NAV_ENTRIES = [
+  { to: '/', label: 'nav.home' },
+  { to: '/accounts', label: 'nav.accounts' },
+  { to: '/bills', label: 'nav.bills' },
+  { to: '/investments', label: 'nav.investments' },
+  { to: '/import', label: 'nav.import' },
+  { to: '/settings', label: 'nav.settings' },
+  { to: '/about', label: 'nav.about' },
+] as const
+
+/** Below this width the menu's entries do not fit on the header's one line. */
+const NARROW_QUERY = '(max-width: 61.99em)'
+
+function NavLinks({ onClick }: { onClick?: () => void }) {
+  const { t } = useTranslation()
+  return NAV_ENTRIES.map(({ to, label }) => (
+    <NavLink key={to} to={to} end={to === '/'} onClick={onClick}>
+      {t(label)}
+    </NavLink>
+  ))
+}
+
+/**
+ * The narrow window's menu: a button that opens every entry in a drawer, with the server's state,
+ * which the header has no room for. Only mounted while narrow, so it is closed after a resize.
+ */
+function NarrowMenu() {
+  const { t } = useTranslation()
+  const [opened, { toggle, close }] = useDisclosure(false)
+  return (
+    <>
+      <Burger
+        opened={opened}
+        onClick={toggle}
+        size="sm"
+        aria-label={t('nav.openMenu')}
+        aria-expanded={opened}
+      />
+      <Drawer
+        opened={opened}
+        onClose={close}
+        title={t('nav.menu')}
+        size="xs"
+        closeButtonProps={{ 'aria-label': t('nav.closeMenu') }}
+      >
+        <Stack gap="lg" align="flex-start">
+          <Stack component="nav" gap="lg" align="flex-start">
+            <NavLinks onClick={close} />
+          </Stack>
+          <HealthBadge />
+        </Stack>
+      </Drawer>
+    </>
+  )
+}
+
 export function Shell() {
   const { t } = useTranslation()
   const unauthorized = useUnauthorized()
   const scheme = useComputedColorScheme('light')
+  // Read at once, not after the first paint, so a narrow window never flashes the full menu.
+  const narrow = useMediaQuery(NARROW_QUERY, false, { getInitialValueInEffect: false })
   return (
     <AppShell header={{ height: 64 }} padding="md">
       <AppShell.Header>
         <Group h="100%" px="md" justify="space-between" wrap="nowrap">
-          <Group gap="lg" wrap="nowrap">
+          <Group gap={narrow ? 'sm' : 'lg'} wrap="nowrap">
+            {narrow && <NarrowMenu />}
             <Image
               src={scheme === 'dark' ? logoDark : logoLight}
               alt={t('app.logoAlt')}
               h={36}
               w="auto"
             />
-            <Group component="nav" gap="md">
-              <NavLink to="/" end>
-                {t('nav.home')}
-              </NavLink>
-              <NavLink to="/accounts">{t('nav.accounts')}</NavLink>
-              <NavLink to="/bills">{t('nav.bills')}</NavLink>
-              <NavLink to="/investments">{t('nav.investments')}</NavLink>
-              <NavLink to="/import">{t('nav.import')}</NavLink>
-              <NavLink to="/settings">{t('nav.settings')}</NavLink>
-              <NavLink to="/about">{t('nav.about')}</NavLink>
-            </Group>
+            {!narrow && (
+              <Group component="nav" gap="md">
+                <NavLinks />
+              </Group>
+            )}
           </Group>
           <Group gap="sm" wrap="nowrap">
-            <HealthBadge />
+            {!narrow && <HealthBadge />}
             <LockButton />
             <ThemeToggle />
           </Group>
