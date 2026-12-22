@@ -112,6 +112,11 @@ public enum ErrorCode {
    */
   SECURITY_CURRENCY_LOCKED,
   /**
+   * Securities: a price was entered in a currency ({@code currencyCode}) that the security is no
+   * longer in; parameter {@code currency} is the one it is in now. Nothing was written. HTTP 409.
+   */
+  SECURITY_CURRENCY_CHANGED,
+  /**
    * Securities: the security has a price, a split, a transaction or a lot, so it cannot be deleted;
    * hide or close it instead.
    */

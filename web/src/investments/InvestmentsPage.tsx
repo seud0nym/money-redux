@@ -62,6 +62,8 @@ function PriceForm({ holding, onClose }: { holding: Holding; onClose: () => void
   const { t } = useTranslation()
   const locale = useFormatLocale()
   const put = usePutPrice()
+  // The currency the price is typed in: a refetch while the form is open must not change it.
+  const [currency] = useState(holding.currency)
   const [asOf, setAsOf] = useState(today())
   const [price, setPrice] = useState('')
   const [invalid, setInvalid] = useState(false)
@@ -73,7 +75,10 @@ function PriceForm({ holding, onClose }: { holding: Holding; onClose: () => void
       return
     }
     setInvalid(false)
-    put.mutate({ securityUid: holding.securityUid, asOf, priceE10 }, { onSuccess: onClose })
+    put.mutate(
+      { securityUid: holding.securityUid, asOf, priceE10, currencyCode: currency },
+      { onSuccess: onClose },
+    )
   }
 
   return (
@@ -90,7 +95,7 @@ function PriceForm({ holding, onClose }: { holding: Holding; onClose: () => void
           onChange={(e) => setAsOf(e.currentTarget.value)}
         />
         <TextInput
-          label={t('investments.priceIn', { currency: holding.currency })}
+          label={t('investments.priceIn', { currency })}
           value={price}
           onChange={(e) => setPrice(e.currentTarget.value)}
           error={invalid ? t('investments.priceInvalid') : undefined}
