@@ -10,7 +10,10 @@
     "import": "Import",
     "bills": "Bills",
     "investments": "Investments",
-    "settings": "Settings"
+    "settings": "Settings",
+    "menu": "Menu",
+    "openMenu": "Open menu",
+    "closeMenu": "Close menu"
   },
   "home": {
     "title": "Home",
