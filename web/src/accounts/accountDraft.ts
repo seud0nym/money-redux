@@ -15,8 +15,17 @@ export const KINDS = [
   'investment',
 ] as const
 
-/** Credit-card fields: shown only for that kind. New card fields (pay in full) are added here. */
-export const CARD_FIELDS = ['creditLimit', 'minimumPayment', 'paymentDueDay'] as const
+/** Credit-card fields: shown only for that kind. */
+export const CARD_FIELDS = [
+  'creditLimit',
+  'minimumPayment',
+  'paymentDueDay',
+  'statementDay',
+  'paymentRule',
+] as const
+
+/** What a bill that pays a card pays; '' is the amount on the bill. */
+export const PAYMENT_RULES = ['', 'statement_balance'] as const
 
 /** Which kind-dependent sections an account of `kind` shows. Mirrors the server's rules. */
 export function sectionsFor(kind: string) {
@@ -43,6 +52,8 @@ export interface AccountDraft {
   creditLimit: string
   minimumPayment: string
   paymentDueDay: string
+  statementDay: string
+  paymentRule: string
   annualRate: string
   notes: string
   // Not editable on this screen, but a replace sends them: they are kept as read.
@@ -69,6 +80,8 @@ export function newDraft(today: string, currencyCode: string): AccountDraft {
     creditLimit: '',
     minimumPayment: '',
     paymentDueDay: '',
+    statementDay: '',
+    paymentRule: '',
     annualRate: '',
     notes: '',
     institutionUid: null,
@@ -94,6 +107,8 @@ export function draftFromAccount(a: AccountDetail, digits: number, locale?: stri
     creditLimit: money(a.creditLimitCents),
     minimumPayment: money(a.minimumPaymentCents),
     paymentDueDay: a.paymentDueDay == null ? '' : String(a.paymentDueDay),
+    statementDay: a.statementDay == null ? '' : String(a.statementDay),
+    paymentRule: a.paymentRule ?? '',
     annualRate: a.annualRateE6 == null ? '' : formatAmountInput(a.annualRateE6, 6, locale),
     notes: a.notes ?? '',
     institutionUid: a.institutionUid ?? null,
@@ -120,11 +135,17 @@ export function toInput(d: AccountDraft, digits: number, locale?: string): Accou
     if (v === null) throw new ApiError('AMOUNT_INVALID', { field })
     return v
   }
-  let dueDay: number | null = null
-  if (s.card && d.paymentDueDay.trim()) {
-    dueDay = /^-?\d{1,2}$/.test(d.paymentDueDay.trim()) ? Number(d.paymentDueDay.trim()) : NaN
-    if (!(dueDay === -1 || (dueDay >= 1 && dueDay <= 31))) throw bad('paymentDueDay')
+  const dayOfMonth = (field: 'paymentDueDay' | 'statementDay') => {
+    const text = d[field].trim()
+    if (!s.card || !text) return null
+    const day = /^-?\d{1,2}$/.test(text) ? Number(text) : NaN
+    if (!(day === -1 || (day >= 1 && day <= 31))) throw bad(field)
+    return day
   }
+  const dueDay = dayOfMonth('paymentDueDay')
+  const statementDay = dayOfMonth('statementDay')
+  const paymentRule = (s.card && d.paymentRule) || null
+  if (paymentRule && statementDay === null) throw bad('statementDay')
   let rate: number | null = null
   if (s.rate && d.annualRate.trim()) {
     rate = parseAmount(d.annualRate, 6, locale)
@@ -147,6 +168,8 @@ export function toInput(d: AccountDraft, digits: number, locale?: string): Accou
     creditLimitCents: s.card ? money(d.creditLimit, 'creditLimitCents') : null,
     minimumPaymentCents: s.card ? money(d.minimumPayment, 'minimumPaymentCents') : null,
     paymentDueDay: dueDay,
+    statementDay,
+    paymentRule,
     annualRateE6: rate,
     loyaltyProgramUid: d.loyaltyProgramUid,
     notes: d.notes.trim() || null,

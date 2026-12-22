@@ -45,6 +45,12 @@
       "noGroup": "No group",
       "noRelated": "None",
       "cardSection": "Credit card",
+      "dayHint": "1 to 31, or -1 for the last day of the month",
+      "paymentRuleHint": "What a bill that pays this card pays. The statement balance needs a statement closing day.",
+      "paymentRuleName": {
+        "bill": "As the bill says",
+        "statement_balance": "Statement balance"
+      },
       "kindName": {
         "bank": "Bank account",
         "credit_card": "Credit card",
@@ -230,6 +236,8 @@
       "creditLimitCents": "Credit limit",
       "minimumPaymentCents": "Minimum payment",
       "paymentDueDay": "Payment due day",
+      "statementDay": "Statement closing day",
+      "paymentRule": "Payment amount",
       "annualRateE6": "Interest rate",
       "loyaltyProgramUid": "Loyalty program",
       "notes": "Notes",
@@ -544,6 +552,7 @@
       "omitted_other": "{{account}}: {{count}} transfers from schedules in another currency or with no account are left out.",
       "total": "Total",
       "notRemembered": "This browser would not keep or return your choice of accounts, so the default set or this visit's choice applies.",
+      "paymentMissing": "{{account}} is set to pay its statement balance, but no bill pays it, so this forecast leaves its debt unpaid.",
       "omittedAccounts": "Accounts left out of the total",
       "omittedAccount": "{{account}} is in {{currency}}, not {{base}}, so it is left out of the total.",
       "showByAccount": "Show low points by account",

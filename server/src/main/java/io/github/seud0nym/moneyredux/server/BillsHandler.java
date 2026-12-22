@@ -79,7 +79,8 @@ final class BillsHandler {
     List<Entry> entries = new ArrayList<>();
     List<ScheduleStore.Loaded> schedules = ScheduleStore.active(dsl);
     List<List<Occurrences.Occurrence>> projected =
-        Occurrences.project(ScheduleStore.plans(schedules), until, ScheduleStore.booked(dsl));
+        Occurrences.project(
+            ScheduleStore.plans(schedules), until, ScheduleStore.booked(dsl), today);
     for (int i = 0; i < schedules.size(); i++) {
       ScheduleStore.Loaded s = schedules.get(i);
       for (Occurrences.Occurrence o : projected.get(i)) {
@@ -160,9 +161,10 @@ final class BillsHandler {
     String posted = body.optionalString("postedOn");
     LocalDate postedOn = posted == null ? null : LocalDate.parse(body.requiredDate("postedOn"));
     String uid = ctx.pathParam("uid");
+    LocalDate today = LocalDate.now(ctx.appData(ServerApp.CLOCK));
     BillResult result =
         ServerApp.dsl(ctx)
-            .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, true, postedOn));
+            .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, true, postedOn, today));
     ServerApp.changed(ctx, ChangeMessage.SCHEDULE, uid, ChangeMessage.UPDATED);
     ctx.status(201).json(result);
   }
@@ -200,9 +202,10 @@ final class BillsHandler {
       body.requiredDate("postedOn");
     }
     String uid = ctx.pathParam("uid");
+    LocalDate today = LocalDate.now(ctx.appData(ServerApp.CLOCK));
     BillResult result =
         ServerApp.dsl(ctx)
-            .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, false, null));
+            .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, false, null, today));
     ServerApp.changed(ctx, ChangeMessage.SCHEDULE, uid, ChangeMessage.UPDATED);
     ctx.json(result);
   }
@@ -212,7 +215,12 @@ final class BillsHandler {
    * before the first write, so a refused request writes nothing.
    */
   private static BillResult advance(
-      DSLContext dsl, String uid, LocalDate occurrenceOn, boolean enter, LocalDate postedOn) {
+      DSLContext dsl,
+      String uid,
+      LocalDate occurrenceOn,
+      boolean enter,
+      LocalDate postedOn,
+      LocalDate today) {
     ScheduleStore.Loaded s = ScheduleStore.byUid(dsl, uid);
     if (s == null) {
       throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
@@ -233,9 +241,9 @@ final class BillsHandler {
       if (s.accountId() == null) {
         throw conflict(ErrorCode.BILL_NO_ACCOUNT);
       }
-      // An entered loan payment is split from booked money only.
+      // An entered loan or card payment is worked out from booked money only.
       Occurrences.Occurrence o =
-          Occurrences.entry(s.plan(), a.occurrenceOn(), ScheduleStore.booked(dsl));
+          Occurrences.entry(s.plan(), a.occurrenceOn(), ScheduleStore.booked(dsl), today);
       if (!o.linesMatch()) {
         throw conflict(ErrorCode.BILL_SPLITS_MISMATCH);
       }

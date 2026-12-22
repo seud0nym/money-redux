@@ -143,6 +143,15 @@ export function AccountsForecast() {
                 })}
               </Text>
             ))}
+          {(f.accounts ?? [])
+            .filter((a) => a.paymentMissing)
+            .map((a) => (
+              <Alert key={a.accountUid} color="yellow">
+                {t('bills.forecast.paymentMissing', {
+                  account: names.get(a.accountUid ?? '') ?? '',
+                })}
+              </Alert>
+            ))}
           <ForecastChart forecast={f} names={names} digits={digits} />
           {lows.length > 0 && (
             <List size="sm" aria-label={t('bills.forecast.lowPoints')}>

@@ -13,6 +13,10 @@ import io.javalin.openapi.OpenApiNullable;
  * @param creditLimitCents credit cards only, else null
  * @param minimumPaymentCents credit cards only, else null
  * @param paymentDueDay 1 to 31 or -1 for the last day; credit cards only, else null
+ * @param statementDay the day the statement closes, 1 to 31 or -1 for the last day; credit cards
+ *     only, else null
+ * @param paymentRule {@code statement_balance}: a bill that pays the card pays its statement
+ *     balance; null: the amount on the bill
  * @param version the account's version for optimistic concurrency: send it as {@code ?version=} on
  *     {@code PUT}; a different one is refused with {@code STALE}
  * @param relatedAccountUid an investment account's linked cash account, or null
@@ -38,6 +42,8 @@ public record AccountDetail(
     @OpenApiNullable Long creditLimitCents,
     @OpenApiNullable Long minimumPaymentCents,
     @OpenApiNullable Long paymentDueDay,
+    @OpenApiNullable Long statementDay,
+    @OpenApiNullable String paymentRule,
     @OpenApiNullable String notes,
     long version,
     @OpenApiNullable String relatedAccountUid,

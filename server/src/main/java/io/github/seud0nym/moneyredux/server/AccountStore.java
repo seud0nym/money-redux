@@ -47,6 +47,8 @@ final class AccountStore {
           "creditLimitCents",
           "minimumPaymentCents",
           "paymentDueDay",
+          "statementDay",
+          "paymentRule",
           "annualRateE6",
           "loyaltyProgramUid",
           "notes");
@@ -93,8 +95,13 @@ final class AccountStore {
     if (minimum != null && minimum < 0) {
       throw RequestBody.badRequest("minimumPaymentCents");
     }
-    if (dueDay != null && !((dueDay >= 1 && dueDay <= 31) || dueDay == -1)) {
-      throw RequestBody.badRequest("paymentDueDay");
+    checkDayOfMonth(dueDay, "paymentDueDay");
+    Long statementDay = b.optionalLong("statementDay");
+    checkDayOfMonth(statementDay, "statementDay");
+    String paymentRule = b.optionalString("paymentRule");
+    // The table also reserves 'minimum' (D20), which nothing works out yet.
+    if (paymentRule != null && !paymentRule.equals(ScheduleStore.STATEMENT_BALANCE)) {
+      throw RequestBody.badRequest("paymentRule");
     }
     String closedOn = b.optionalString("closedOn");
     if (closedOn != null && !RegisterHandler.isDate(closedOn)) {
@@ -117,6 +124,8 @@ final class AccountStore {
             credit,
             minimum,
             dueDay,
+            statementDay,
+            paymentRule,
             b.optionalLong("annualRateE6"),
             b.optionalString("loyaltyProgramUid"),
             notes);
@@ -169,6 +178,8 @@ final class AccountStore {
         .set(ACCOUNT.CREDIT_LIMIT_CENTS, in.creditLimitCents())
         .set(ACCOUNT.MINIMUM_PAYMENT_CENTS, in.minimumPaymentCents())
         .set(ACCOUNT.PAYMENT_DUE_DAY, in.paymentDueDay())
+        .set(ACCOUNT.STATEMENT_DAY, in.statementDay())
+        .set(ACCOUNT.PAYMENT_RULE, in.paymentRule())
         .set(ACCOUNT.ANNUAL_RATE_E6, in.annualRateE6())
         .set(ACCOUNT.LOYALTY_PROGRAM_ID, loyaltyId)
         .set(ACCOUNT.NOTES, in.notes())
@@ -245,6 +256,8 @@ final class AccountStore {
         .set(ACCOUNT.CREDIT_LIMIT_CENTS, in.creditLimitCents())
         .set(ACCOUNT.MINIMUM_PAYMENT_CENTS, in.minimumPaymentCents())
         .set(ACCOUNT.PAYMENT_DUE_DAY, in.paymentDueDay())
+        .set(ACCOUNT.STATEMENT_DAY, in.statementDay())
+        .set(ACCOUNT.PAYMENT_RULE, in.paymentRule())
         .set(ACCOUNT.ANNUAL_RATE_E6, in.annualRateE6())
         .set(ACCOUNT.LOYALTY_PROGRAM_ID, loyaltyId)
         .set(ACCOUNT.NOTES, in.notes())
@@ -259,6 +272,11 @@ final class AccountStore {
       notAllowed(in.creditLimitCents(), "creditLimitCents", in);
       notAllowed(in.minimumPaymentCents(), "minimumPaymentCents", in);
       notAllowed(in.paymentDueDay(), "paymentDueDay", in);
+      notAllowed(in.statementDay(), "statementDay", in);
+      notAllowed(in.paymentRule(), "paymentRule", in);
+    }
+    if (in.paymentRule() != null && in.statementDay() == null) {
+      throw RequestBody.badRequest("statementDay");
     }
     if (in.kind().equals("loan") || in.kind().equals("investment")) {
       // Loans keep their rates in loan_rate; an investment has none.
@@ -266,6 +284,13 @@ final class AccountStore {
     }
     if (!in.kind().equals("investment")) {
       notAllowed(in.relatedAccountUid(), "relatedAccountUid", in);
+    }
+  }
+
+  /** A day of the month: 1 to 31, or -1 for the last day. */
+  private static void checkDayOfMonth(Long day, String field) {
+    if (day != null && !((day >= 1 && day <= 31) || day == -1)) {
+      throw RequestBody.badRequest(field);
     }
   }
 

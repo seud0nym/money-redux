@@ -228,6 +228,8 @@ final class Reimport {
                   ACCOUNT.ACCOUNT_NUMBER_SECRET,
                   ACCOUNT.MINIMUM_PAYMENT_CENTS,
                   ACCOUNT.PAYMENT_DUE_DAY,
+                  ACCOUNT.STATEMENT_DAY,
+                  ACCOUNT.PAYMENT_RULE,
                   ACCOUNT.ANNUAL_RATE_E6,
                   ACCOUNT.LOYALTY_PROGRAM_ID)
               .unique(ACCOUNT.NAME)
@@ -997,6 +999,8 @@ final class Reimport {
       if (!"credit_card".equals(kind)) {
         m.put(ACCOUNT.MINIMUM_PAYMENT_CENTS, null);
         m.put(ACCOUNT.PAYMENT_DUE_DAY, null);
+        m.put(ACCOUNT.STATEMENT_DAY, null);
+        m.put(ACCOUNT.PAYMENT_RULE, null);
       }
       if ("loan".equals(kind) || "investment".equals(kind)) {
         m.put(ACCOUNT.ANNUAL_RATE_E6, null);

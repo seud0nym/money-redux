@@ -751,6 +751,29 @@ class ReimportTest {
   }
 
   @Test
+  void howACardIsPaidIsKeptUntilMoneySaysTheAccountIsNotACard() {
+    run(money().account(107, "CANARY_CARD", "credit_card", "2024-01-01", 0));
+    bk.dsl()
+        .update(ACCOUNT)
+        .set(ACCOUNT.STATEMENT_DAY, 20L)
+        .set(ACCOUNT.PAYMENT_RULE, "statement_balance")
+        .where(ACCOUNT.MNY_ID.eq(107L))
+        .execute();
+
+    run(money().account(107, "CANARY_CARD_RENAMED", "credit_card", "2024-01-01", 0));
+    var card = bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.MNY_ID.eq(107L)).fetchOne();
+    assertEquals("CANARY_CARD_RENAMED", card.getName());
+    assertEquals(20L, card.getStatementDay());
+    assertEquals("statement_balance", card.getPaymentRule());
+
+    run(money().account(107, "CANARY_CARD_RENAMED", "bank", "2024-01-01", 0));
+    var bank = bk.dsl().selectFrom(ACCOUNT).where(ACCOUNT.MNY_ID.eq(107L)).fetchOne();
+    assertEquals("bank", bank.getKind());
+    assertNull(bank.getStatementDay());
+    assertNull(bank.getPaymentRule());
+  }
+
+  @Test
   void aKindChangedInMoneyClearsTheAppSettingsItNoLongerAllows() {
     run(money());
     bk.dsl()

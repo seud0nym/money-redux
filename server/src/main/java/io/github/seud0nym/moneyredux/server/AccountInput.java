@@ -9,6 +9,10 @@ import io.javalin.openapi.OpenApiRequired;
  * currencyCode} are required so that a change can be refused; neither can change once they are set
  * ({@code kind}) or the account has a transaction ({@code currencyCode}). The full account number
  * is not editable here.
+ *
+ * @param statementDay the day a credit card's statement closes: 1 to 31, or -1 for the last day
+ * @param paymentRule what a bill that pays the credit card pays: {@code statement_balance} (needs
+ *     {@code statementDay}), or null for the amount on the bill
  */
 record AccountInput(
     @OpenApiRequired String name,
@@ -26,6 +30,8 @@ record AccountInput(
     @OpenApiNullable Long creditLimitCents,
     @OpenApiNullable Long minimumPaymentCents,
     @OpenApiNullable Long paymentDueDay,
+    @OpenApiNullable Long statementDay,
+    @OpenApiNullable String paymentRule,
     @OpenApiNullable Long annualRateE6,
     @OpenApiNullable String loyaltyProgramUid,
     @OpenApiNullable String notes) {

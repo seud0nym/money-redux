@@ -38,6 +38,9 @@ import org.jooq.impl.DSL;
  */
 public final class ScheduleStore {
 
+  /** The {@code account.payment_rule} of a card paid its statement balance. */
+  static final String STATEMENT_BALANCE = "statement_balance";
+
   private ScheduleStore() {}
 
   /**
@@ -134,6 +137,7 @@ public final class ScheduleStore {
     Map<Long, Map<LocalDate, Occurrences.Change>> changes = changes(dsl, ids);
     Map<Long, Occurrences.Loan> loans = loans(dsl, lines);
     Map<Long, Set<LocalDate>> entered = enteredDates(dsl, which);
+    Map<Long, Integer> cards = statementBalanceCards(dsl);
 
     List<Loaded> out = new ArrayList<>(heads.size());
     for (Record r : heads) {
@@ -190,7 +194,9 @@ public final class ScheduleStore {
                   .toList(),
               changes.getOrDefault(id, Map.of()),
               loan,
-              entered.getOrDefault(id, Set.of()));
+              entered.getOrDefault(id, Set.of()),
+              ownAccount,
+              enterable && loan == null ? cardPayments(ownAccount, stored, cards) : List.of());
       List<LineInfo> shown =
           stored.isEmpty()
               ? List.of(
@@ -218,6 +224,47 @@ public final class ScheduleStore {
               r.get(SCHEDULE.AUTO_ENTER) == 1L,
               shown,
               plan));
+    }
+    return out;
+  }
+
+  /**
+   * The statement day of every open card that is paid its statement balance ({@code payment_rule}),
+   * by account id.
+   */
+  static Map<Long, Integer> statementBalanceCards(DSLContext dsl) {
+    return dsl.select(ACCOUNT.ID, ACCOUNT.STATEMENT_DAY)
+        .from(ACCOUNT)
+        .where(ACCOUNT.PAYMENT_RULE.eq(STATEMENT_BALANCE))
+        .and(ACCOUNT.CLOSED_ON.isNull())
+        .fetchMap(r -> r.get(ACCOUNT.ID), r -> toInt(r.get(ACCOUNT.STATEMENT_DAY)));
+  }
+
+  /**
+   * The cards an enterable schedule pays the statement balance of (docs/schema-design.md, D20):
+   * each card with exactly one line, which does not take money out of it; else the schedule's own
+   * card, when its one line is a transfer from another account that does not take money out of the
+   * card.
+   */
+  private static List<Occurrences.CardPayment> cardPayments(
+      Long ownAccount, List<LineInfo> lines, Map<Long, Integer> cards) {
+    List<Occurrences.CardPayment> out = new ArrayList<>();
+    for (int i = 0; i < lines.size(); i++) {
+      LineInfo l = lines.get(i);
+      Long to = l.transferAccountId();
+      if (to != null
+          && cards.containsKey(to)
+          && l.amountCents() <= 0
+          && lines.stream().filter(o -> to.equals(o.transferAccountId())).count() == 1) {
+        out.add(new Occurrences.CardPayment(to, cards.get(to), i, false));
+      }
+    }
+    if (out.isEmpty()
+        && cards.containsKey(ownAccount)
+        && lines.size() == 1
+        && lines.get(0).transferAccountId() != null
+        && lines.get(0).amountCents() >= 0) {
+      out.add(new Occurrences.CardPayment(ownAccount, cards.get(ownAccount), 0, true));
     }
     return out;
   }
@@ -384,9 +431,24 @@ public final class ScheduleStore {
     return schedules.stream().map(Loaded::plan).toList();
   }
 
-  /** Booked loan balances read in the given (transaction's) context. */
+  /** Booked balances and movements read in the given (transaction's) context. */
   public static Occurrences.BookedBalance booked(DSLContext dsl) {
-    return (accountId, on) -> balanceBefore(dsl, accountId, on);
+    return new Occurrences.BookedBalance() {
+      @Override
+      public long before(long accountId, LocalDate on) {
+        return balanceBefore(dsl, accountId, on);
+      }
+
+      @Override
+      public List<Occurrences.Movement> from(long accountId, LocalDate on) {
+        return dsl.select(TXN.POSTED_ON, TXN.AMOUNT_CENTS)
+            .from(TXN)
+            .where(TXN.ACCOUNT_ID.eq(accountId))
+            .and(TXN.IS_VOID.eq(0L))
+            .and(TXN.POSTED_ON.ge(on.toString()))
+            .fetch(r -> new Occurrences.Movement(LocalDate.parse(r.value1()), r.value2()));
+      }
+    };
   }
 
   /**
