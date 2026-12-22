@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server.standalone;
 import io.github.seud0nym.moneyredux.server.ApiException;
 import io.github.seud0nym.moneyredux.server.ErrorBody;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
+import io.github.seud0nym.moneyredux.server.ServerGuard;
 import io.javalin.config.JavalinConfig;
 import io.javalin.http.Context;
 import io.javalin.openapi.HttpMethod;
@@ -16,6 +17,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Locale;
@@ -27,7 +29,11 @@ import java.util.Map;
  * 403 {@code HOST_NOT_ALLOWED}: a page on another site whose name a DNS-rebinding attack points at
  * 127.0.0.1 sends its own name. Every {@code /api/} request, the WebSocket included, must carry the
  * per-launch token in the cookie {@link #cookieName(int)}, else 401 {@code UNAUTHORIZED}: other
- * local users and other sites' pages cannot read or send it (HttpOnly, SameSite=Strict).
+ * local users and other sites' pages cannot read or send it (HttpOnly, SameSite=Strict). A
+ * WebSocket upgrade must also come from the window's own origin, else 403 {@code
+ * ORIGIN_NOT_ALLOWED} (the rules of {@link ServerGuard#sameOrigin}): a page on another port of the
+ * same loopback host is same-site, so the browser sends the cookie from there too, and nothing else
+ * stops a page from reading a WebSocket on another origin.
  *
  * <p>{@code GET /launch?code=<code>} spends a one-time launch code (valid {@link
  * #LAUNCH_CODE_LIFETIME}), sets the cookie (HttpOnly, SameSite=Strict, Path=/) and redirects (303)
@@ -115,7 +121,7 @@ public final class Guard {
   public void install(JavalinConfig cfg) {
     cfg.routes.before(this::check);
     // The WebSocket upgrade does not pass through the HTTP before-handlers.
-    cfg.routes.wsBeforeUpgrade(this::check);
+    cfg.routes.wsBeforeUpgrade(this::checkUpgrade);
     cfg.routes.get(LAUNCH_PATH, this::launch);
     cfg.routes.post(LAUNCH_CODES_PATH, this::issueLaunchCode);
   }
@@ -127,6 +133,18 @@ public final class Guard {
     }
     if (ctx.path().startsWith(API_PREFIX) && !tokenMatches(ctx.cookie(cookieName(port)))) {
       throw new ApiException(401, ErrorCode.UNAUTHORIZED, Map.of());
+    }
+  }
+
+  private void checkUpgrade(Context ctx) {
+    check(ctx);
+    // Standalone serves plain HTTP on loopback only, and check has limited Host to its own names.
+    if (!ServerGuard.sameOrigin(
+        Collections.list(ctx.req().getHeaders("Origin")),
+        Collections.list(ctx.req().getHeaders("Sec-Fetch-Site")),
+        "http",
+        ctx.header("Host"))) {
+      throw new ApiException(403, ErrorCode.ORIGIN_NOT_ALLOWED, Map.of());
     }
   }
 

@@ -42,8 +42,11 @@ final class RawHttp {
   /**
    * @param host the Host header value, or null to send none (then HTTP/1.0 is used)
    * @param cookie the Cookie header value, or null
+   * @param headers extra headers as name, value pairs; with an Upgrade header the connection is
+   *     offered for upgrade, else it closes after the response
    */
-  static Response send(int port, String method, String path, String host, String cookie)
+  static Response send(
+      int port, String method, String path, String host, String cookie, String... headers)
       throws IOException {
     StringBuilder req = new StringBuilder();
     req.append(method).append(' ').append(path).append(host == null ? " HTTP/1.0" : " HTTP/1.1");
@@ -57,7 +60,12 @@ final class RawHttp {
     if (method.equals("POST")) {
       req.append("Content-Length: 0\r\n");
     }
-    req.append("Connection: close\r\n\r\n");
+    boolean upgrade = false;
+    for (int i = 0; i + 1 < headers.length; i += 2) {
+      req.append(headers[i]).append(": ").append(headers[i + 1]).append("\r\n");
+      upgrade |= headers[i].equalsIgnoreCase("Upgrade");
+    }
+    req.append(upgrade ? "Connection: Upgrade, close\r\n\r\n" : "Connection: close\r\n\r\n");
     try (Socket s = new Socket()) {
       s.connect(new InetSocketAddress("127.0.0.1", port), 3000);
       s.setSoTimeout(5000);

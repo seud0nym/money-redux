@@ -1786,9 +1786,9 @@ How it is used:
   (`BOOK_KEY_FILE_IN_DATA_DIR`), or writable by group or others (`BOOK_KEY_FILE_NOT_PRIVATE`), and warns when they
   can read it. Contents that cannot be read or do not unwrap (`MACHINE_KEY_INVALID`, `UNLOCK_FAILED`) log
   `book.unlock_failed`, and the server starts locked.
-- **How this fits with sign-in (#126).** Unlocking the book and signing in are separate. #126 decides how users sign
-  in. When local accounts arrive, each such user can get their own wrap of the data key, from their own password
-  (the D11 "several users" row), so the first sign-in after a restart also unlocks the book. Users who sign in
+- **How this fits with sign-in (#126).** Unlocking the book and signing in are separate. #126 chose local accounts
+  first, then OIDC as an option (`docs/architecture.md`, Sign-in). When local accounts arrive, each such user can get
+  their own wrap of the data key, from their own password (the D11 "several users" row), so the first sign-in after a restart also unlocks the book. Users who sign in
   with OIDC never give the app a password, so they unlock with the book password or rely on the machine key.
   Credentials stay in their separate server file (open question 4); the wraps stay in the key file.
 

@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server.standalone;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -19,6 +20,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
+import java.net.http.WebSocketHandshakeException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -314,14 +316,31 @@ class GuardTest {
 
   // ---- WebSocket ----
 
-  private WebSocket connect(String cookie) throws Exception {
+  /**
+   * Opens the WebSocket.
+   *
+   * @param headers extra headers as name, value pairs; the JDK client sends no Origin of its own
+   */
+  private WebSocket connect(String cookie, String... headers) throws Exception {
     WebSocket.Builder b = http.newWebSocketBuilder();
     if (cookie != null) {
       b.header("Cookie", cookie);
     }
+    for (int i = 0; i + 1 < headers.length; i += 2) {
+      b.header(headers[i], headers[i + 1]);
+    }
     return b.buildAsync(
             URI.create("ws://127.0.0.1:" + port + ServerApp.WS_PATH), new WebSocket.Listener() {})
         .get(5, TimeUnit.SECONDS);
+  }
+
+  /** The status the server refused the WebSocket with. */
+  private int refusedStatus(String cookie, String... headers) {
+    ExecutionException e =
+        assertThrows(ExecutionException.class, () -> connect(cookie, headers).abort());
+    return assertInstanceOf(WebSocketHandshakeException.class, e.getCause())
+        .getResponse()
+        .statusCode();
   }
 
   private void awaitOpen(int expected) throws Exception {
@@ -335,11 +354,7 @@ class GuardTest {
   @Test
   void theWebSocketIsRefusedWithoutTheCookie() throws Exception {
     start(Mode.STANDALONE);
-    ExecutionException e = assertThrows(ExecutionException.class, () -> connect(null));
-    assertTrue(
-        e.getCause() instanceof java.net.http.WebSocketHandshakeException, "" + e.getCause());
-    assertEquals(
-        401, ((java.net.http.WebSocketHandshakeException) e.getCause()).getResponse().statusCode());
+    assertEquals(401, refusedStatus(null));
     assertEquals(0, tracker.open());
   }
 
@@ -358,6 +373,90 @@ class GuardTest {
     awaitOpen(1);
     socket.sendClose(WebSocket.NORMAL_CLOSURE, "").get(5, TimeUnit.SECONDS);
     awaitOpen(0);
+  }
+
+  @Test
+  void theWebSocketIsAcceptedFromTheWindowsOwnOrigin() throws Exception {
+    start(Mode.STANDALONE);
+    socket = connect(goodCookie(), "Origin", "http://127.0.0.1:" + port);
+    awaitOpen(1);
+  }
+
+  @Test
+  void theWebSocketIsRefusedFromAnotherSiteEvenWithTheCookie() throws Exception {
+    start(Mode.STANDALONE);
+    assertEquals(403, refusedStatus(goodCookie(), "Origin", "http://canary-origin.example"));
+    assertEquals(0, tracker.open());
+  }
+
+  /** Ports are not part of a site, so SameSite=Strict sends the cookie from such a page. */
+  @Test
+  void theWebSocketIsRefusedFromAnotherPortOfLoopbackEvenWithTheCookie() throws Exception {
+    start(Mode.STANDALONE);
+    for (String origin :
+        List.of(
+            "http://127.0.0.1:" + (port + 1),
+            "http://127.0.0.1",
+            "https://127.0.0.1:" + port,
+            "http://localhost:" + port)) {
+      assertEquals(403, refusedStatus(goodCookie(), "Origin", origin), origin);
+    }
+    assertEquals(0, tracker.open());
+  }
+
+  @Test
+  void theWebSocketWithANullOriginNeedsSameOriginFetchMetadata() throws Exception {
+    start(Mode.STANDALONE);
+    assertEquals(403, refusedStatus(goodCookie(), "Origin", "null"));
+    socket = connect(goodCookie(), "Origin", "null", "Sec-Fetch-Site", "same-origin");
+    awaitOpen(1);
+  }
+
+  /** No Origin is a client that is not a browser: accepted, but only with the token. */
+  @Test
+  void theWebSocketWithNoOriginNeedsTheCookieAndNoCrossSiteFetchMetadata() throws Exception {
+    start(Mode.STANDALONE);
+    assertEquals(401, refusedStatus(null));
+    assertEquals(403, refusedStatus(goodCookie(), "Sec-Fetch-Site", "same-site"));
+    assertEquals(403, refusedStatus(goodCookie(), "Sec-Fetch-Site", "cross-site"));
+    socket = connect(goodCookie());
+    awaitOpen(1);
+  }
+
+  @Test
+  void anOwnOriginDoesNotReplaceTheCookie() throws Exception {
+    start(Mode.STANDALONE);
+    assertEquals(401, refusedStatus(null, "Origin", "http://127.0.0.1:" + port));
+  }
+
+  @Test
+  void aRefusedOriginIsNeitherLoggedNorEchoed() throws Exception {
+    start(Mode.STANDALONE);
+    String origin = "http://canary-origin.example";
+    RawHttp.Response r =
+        RawHttp.send(
+            port,
+            "GET",
+            ServerApp.WS_PATH,
+            "127.0.0.1:" + port,
+            goodCookie(),
+            "Origin",
+            origin,
+            "Sec-Fetch-Site",
+            "canary-origin-fetch-site",
+            "Upgrade",
+            "websocket",
+            "Sec-WebSocket-Key",
+            "dGhlIHNhbXBsZSBub25jZQ==",
+            "Sec-WebSocket-Version",
+            "13");
+    assertEquals(403, r.status());
+    // Javalin sends a refused upgrade's status only; a browser hides the body from the page anyway.
+    assertFalse(r.body().contains("canary-origin"), r.body());
+    for (String[] h : r.headers()) {
+      assertFalse(h[1].contains("canary-origin"), h[0]);
+    }
+    assertFalse(buffer.toString(StandardCharsets.UTF_8).contains("canary-origin"));
   }
 
   // ---- server mode ----
