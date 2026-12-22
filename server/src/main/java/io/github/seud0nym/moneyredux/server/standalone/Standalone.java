@@ -183,6 +183,23 @@ public final class Standalone {
       Timing timing,
       IntConsumer exit,
       Consumer<JavalinConfig> extra) {
+    return launch(config, log, opener, timing, exit, extra, started -> {});
+  }
+
+  /**
+   * As above. {@code opened} is called on this thread when this launch starts the server, once the
+   * book is open and before {@code server.started} is logged, so the caller can shut it down from
+   * then on (issue #242). Until this method returns, {@link Started#shutdown()} from another thread
+   * waits for the rest of the start.
+   */
+  public static Launch launch(
+      Config config,
+      Log log,
+      WindowOpener opener,
+      Timing timing,
+      IntConsumer exit,
+      Consumer<JavalinConfig> extra,
+      Consumer<Started> opened) {
     long deadline = System.nanoTime() + REUSE_WAIT.toNanos();
     while (true) {
       Optional<InstanceLock> lock;
@@ -192,7 +209,7 @@ public final class Standalone {
         throw fail(log, StandaloneException.Reason.LOCK_FAILED, e);
       }
       if (lock.isPresent()) {
-        return start(config, log, opener, timing, exit, extra, lock.get());
+        return start(config, log, opener, timing, exit, extra, opened, lock.get());
       }
       // Another instance holds the lock. It may still be starting, or shutting down: wait for it
       // to answer or to let go.
@@ -236,6 +253,7 @@ public final class Standalone {
       Timing timing,
       IntConsumer exit,
       Consumer<JavalinConfig> extra,
+      Consumer<Started> opened,
       InstanceLock lock) {
     Started started = new Started(log, lock, exit);
     // Before the lock file is published: once it is, a second launch can be given a launch code
@@ -267,7 +285,29 @@ public final class Standalone {
       started.shutdown();
       throw fail(log, StandaloneException.Reason.START_FAILED, e);
     }
-    started.onShutdown(books);
+    // Held until the start is finished, so a shutdown from another thread (the JVM's shutdown hook,
+    // once the caller has been handed the instance) does not run against a half-started server.
+    synchronized (started) {
+      started.onShutdown(books);
+      opened.accept(started);
+      serve(config, log, opener, timing, extra, lock, started, books);
+    }
+    return started;
+  }
+
+  /**
+   * The rest of a start, with the book open: the HTTP server, the lock file and the window. Each of
+   * these is quick, unlike opening a book. A failure shuts {@code started} down and is thrown.
+   */
+  private static void serve(
+      Config config,
+      Log log,
+      WindowOpener opener,
+      Timing timing,
+      Consumer<JavalinConfig> extra,
+      InstanceLock lock,
+      Started started,
+      BookHolder books) {
     // The window tracker counts the unlock and setup screens' windows too: their sockets connect
     // while the book is locked, so a slow password does not stop the server.
     WindowTracker windows =
@@ -311,7 +351,7 @@ public final class Standalone {
     // With open-window=false none is opened and no launch code is made: a developer opens one with
     // a second launch.
     if (!config.openWindow()) {
-      return started;
+      return;
     }
     try {
       openWindow(log, opener, launchUrl(config.host(), port, guard.newLaunchCode()), false);
@@ -320,7 +360,6 @@ public final class Standalone {
       started.shutdown();
       throw e;
     }
-    return started;
   }
 
   /**

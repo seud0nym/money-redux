@@ -2,10 +2,14 @@ package io.github.seud0nym.moneyredux.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.seud0nym.moneyredux.server.standalone.InstanceLock;
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -53,10 +57,16 @@ class StandaloneExitTest {
 
   /** Starts standalone mode on a free loopback port and waits until it has started. */
   private void startServer(String... jvmOptions) throws Exception {
+    startChild(Main.class, "--open-window=false", jvmOptions);
+    awaitOutput("event=server.started");
+  }
+
+  /** Starts a child JVM running standalone mode through {@code main}, on a book made for it. */
+  private void startChild(Class<?> main, String openWindow, String... jvmOptions) throws Exception {
     // The server no longer makes a book at start (setup does): give it a plain one to open.
     Path book = dataDir().resolve("book.sqlite");
-    if (!java.nio.file.Files.exists(book)) {
-      java.nio.file.Files.createDirectories(dataDir());
+    if (!Files.exists(book)) {
+      Files.createDirectories(dataDir());
       io.github.seud0nym.moneyredux.server.book.Book.create(
               book,
               io.github.seud0nym.moneyredux.common.log.Log.consoleOnly(
@@ -68,11 +78,11 @@ class StandaloneExitTest {
     command.add(java.toString());
     command.add("--enable-native-access=ALL-UNNAMED");
     command.addAll(List.of(jvmOptions));
-    command.add(Main.class.getName());
+    command.add(main.getName());
     command.add("--mode=standalone");
     command.add("--host=127.0.0.1");
     command.add("--port=0");
-    command.add("--open-window=false");
+    command.add(openWindow);
     command.add("--data-dir=" + dataDir());
     ProcessBuilder pb = new ProcessBuilder(command).redirectErrorStream(true);
     // In the environment, not on the command line, which is short on Windows.
@@ -95,7 +105,6 @@ class StandaloneExitTest {
             });
     reader.setDaemon(true);
     reader.start();
-    awaitOutput("event=server.started");
   }
 
   private String output() {
@@ -134,6 +143,45 @@ class StandaloneExitTest {
     assertTrue(out.contains("event=server.stopped"), out);
     assertFalse(out.contains("shutdown_step_failed"), out);
     assertFalse(out.contains("stop_signals_unhandled"), out);
+  }
+
+  @Test
+  void aStopWhileTheLaunchIsFinishingRunsTheShutdown() throws Exception {
+    // server.started is logged, and the launch has not returned: it is still opening the window.
+    startChild(SlowLaunch.class, "--open-window=true");
+    awaitOutput(SlowLaunch.OPENING);
+    assertTrue(output().contains("event=server.started"), this::output);
+
+    assertEquals(0, stop(), this::output);
+
+    String out = output();
+    assertTrue(out.contains("event=book.closed"), out);
+    assertTrue(out.contains("event=server.stopped"), out);
+    assertFalse(out.contains("shutdown_step_failed"), out);
+    assertLockReleased();
+  }
+
+  @Test
+  void aStopBeforeTheBookIsOpenEndsTheStartAtOnce() throws Exception {
+    startChild(SlowLaunch.class, "--open-window=false", "-D" + SlowLaunch.SLOW_PREPARE + "=true");
+    awaitOutput(SlowLaunch.PREPARING);
+
+    long before = System.nanoTime();
+    assertEquals(1, stop(), this::output);
+
+    assertTrue(
+        System.nanoTime() - before < TimeUnit.MILLISECONDS.toNanos(SlowLaunch.STUCK_MILLIS),
+        "it did not wait for the launch");
+    assertFalse(output().contains("event=server.started"), this::output);
+    assertLockReleased();
+  }
+
+  /** The lock file is empty, and another instance can take it. */
+  private void assertLockReleased() throws IOException {
+    assertEquals(0, Files.size(dataDir().resolve(InstanceLock.FILE_NAME)));
+    try (InstanceLock lock = InstanceLock.tryAcquire(dataDir()).orElse(null)) {
+      assertNotNull(lock, "the lock is free");
+    }
   }
 
   @Test
