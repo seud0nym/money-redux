@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.github.seud0nym.moneyredux.server.ConfigException;
 import io.github.seud0nym.moneyredux.server.ConfigKey;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -177,5 +178,30 @@ class DataFolderTest {
     } finally {
       Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("rwx------"));
     }
+  }
+
+  // ---- the crash folder ----
+
+  @Test
+  void theCrashFolderIsCreatedOwnerOnlyAndRestrictedAgain() throws Exception {
+    Path dir = folder("rwx------");
+    DataFolder.prepareCrashFolder(dir);
+    assertEquals("rwx------", perms(dir.resolve("crash")));
+
+    Files.setPosixFilePermissions(
+        dir.resolve("crash"), PosixFilePermissions.fromString("rwxrwxr-x"));
+    DataFolder.prepareCrashFolder(dir);
+    assertEquals("rwx------", perms(dir.resolve("crash")));
+  }
+
+  @Test
+  void aCrashLinkIsReportedAndItsTargetLeftAlone() throws Exception {
+    Path dir = folder("rwx------");
+    Path target = Files.createDirectory(tmp.resolve("elsewhere"));
+    Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rwxr-xr-x"));
+    Files.createSymbolicLink(dir.resolve("crash"), target);
+
+    assertThrows(IOException.class, () -> DataFolder.prepareCrashFolder(dir));
+    assertEquals("rwxr-xr-x", perms(target));
   }
 }

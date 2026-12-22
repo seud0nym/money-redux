@@ -8,6 +8,7 @@ import io.github.seud0nym.moneyredux.server.Mode;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -21,7 +22,33 @@ import java.util.Set;
  */
 public final class DataFolder {
 
+  /**
+   * Where the launch options of the container image (and of the installer) have the JVM write its
+   * crash files (D18.7). Never the log folder: logs are safe to share and crash files are not.
+   */
+  private static final String CRASH_FOLDER = "crash";
+
   private DataFolder() {}
+
+  /**
+   * Makes the owner-only {@code crash/} folder in a prepared data folder, or restricts the one that
+   * is there. The JVM does not create it, and writes a crash file elsewhere if it is missing.
+   *
+   * @throws IOException if it cannot be made owner-only, or something other than a folder (a
+   *     symbolic link included) has its name
+   */
+  public static void prepareCrashFolder(Path dataDir) throws IOException {
+    Path crash = dataDir.resolve(CRASH_FOLDER);
+    try {
+      OwnerOnly.createDirectory(crash);
+    } catch (FileAlreadyExistsException e) {
+      // A link's target may be a folder others rely on: it is not ours to change.
+      if (!Files.isDirectory(crash, LinkOption.NOFOLLOW_LINKS)) {
+        throw e;
+      }
+      OwnerOnly.restrict(crash);
+    }
+  }
 
   /**
    * Prepares the configured data folder at startup, in either mode. Only server mode honours {@link

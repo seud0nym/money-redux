@@ -133,6 +133,18 @@ class ServerModeExitTest {
   }
 
   @Test
+  void aCrashFolderThatCannotBeMadeIsReportedAndTheServerStarts() throws Exception {
+    java.nio.file.Files.createDirectories(dataDir());
+    java.nio.file.Files.writeString(dataDir().resolve("crash"), "not a folder\n");
+
+    startServer();
+
+    String out = output();
+    assertTrue(out.contains("event=server.crash_dir_unusable"), out);
+    assertEquals(0, stop(), this::output);
+  }
+
+  @Test
   void aCleanShutdownExitsZero() throws Exception {
     startServer();
 

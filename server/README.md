@@ -64,6 +64,25 @@ group-writable for the app's group, such as Kubernetes `fsGroup`), set `MONEYRED
 then accepts the folder and logs the warning `server.data_dir_shared` at every start. Standalone has no such
 setting.
 
+### Crash files
+
+Decision: `docs/schema-design.md` D18.7. A Java crash file (`hs_err_pid*`) holds the arguments, the environment and
+some memory; a core dump holds everything, the book's key included. Neither goes in the log folder, and unlike the
+logs neither is safe to share: **never paste or attach anything from `crash/` to an issue.**
+
+- At start the server makes an owner-only `crash/` folder in the data folder, or restricts the one there. If it
+  cannot (something else has the name, a symbolic link included), it logs the warning `server.crash_dir_unusable`
+  and goes on. Fix it then: Java follows a link named `crash`, so a crash file may land where others can read it.
+- A crash in Java's compiler can also write a replay file (`replay_pid*`), which is just as private.
+- The container image starts Java with `-XX:ErrorFile=/data/crash/hs_err_pid%p.log`, the same for
+  `-XX:ReplayDataFile`, and core dumps off
+  (`ulimit -c 0` and `-XX:-CreateCoredumpOnCrash`). The path stays `/data/crash` if `MONEYREDUX_DATA_DIR` is changed.
+  Java is process 1 there, so a new crash file replaces the last one.
+- From the jar, pass both options yourself and run `ulimit -c 0` first ([Running the
+  jar](../README.md#running-the-jar)). The JVM does not make the folder: if it is missing, the crash file goes to the
+  current folder.
+- No heap dump option is set. Never enable one on a real book: a heap dump holds the key and the data.
+
 ## Server mode access
 
 Server mode has no login yet (decision: `docs/architecture.md`, Server mode access). It binds `0.0.0.0:8080` by

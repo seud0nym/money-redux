@@ -28,6 +28,11 @@ public enum Code implements LogCode {
    */
   SERVER_BOOK_KEY_FILE_READABLE(
       "server.book_key_file_readable", Level.WARN, EnumSet.noneOf(Field.class)),
+  /**
+   * The owner-only {@code crash/} folder in the data folder could not be made (D18.7). Logged, not
+   * refused, but a crash file may then land where others can read it: fix or remove {@code crash}.
+   */
+  SERVER_CRASH_DIR_UNUSABLE("server.crash_dir_unusable", Level.WARN, EnumSet.of(EXCEPTION)),
   SERVER_STOPPED("server.stopped", Level.INFO, EnumSet.noneOf(Field.class)),
   SERVER_START_FAILED("server.start_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
   /** The first screen's queries could not be prepared at start; the server carries on. */

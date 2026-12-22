@@ -44,19 +44,13 @@ class LaunchHeapTest {
   @Test
   void theContainerImageRunsWithAtLeastTheSmallestHeap() throws Exception {
     List<String> lines = Files.readAllLines(ROOT.resolve("Dockerfile"), StandardCharsets.UTF_8);
-    List<String> entry = lines.stream().filter(l -> l.startsWith("ENTRYPOINT ")).toList();
-    assertEquals(1, entry.size(), "one ENTRYPOINT in the Dockerfile");
-    List<String> words = new ArrayList<>();
-    Matcher m = Pattern.compile("\"([^\"]*)\"").matcher(entry.get(0));
-    while (m.find()) {
-      words.add(m.group(1));
-    }
-    assertEquals("java", words.get(0));
+    List<String> words = Entrypoint.words(lines);
+    int java = words.indexOf("java");
     int jar = words.indexOf("-jar");
-    assertTrue(jar > 0, "ENTRYPOINT runs the jar");
+    assertTrue(java >= 0 && jar > java, "ENTRYPOINT runs the jar");
     // These would add to or override the options checked here.
     assertFalse(lines.stream().anyMatch(l -> l.matches(".*(JAVA_OPTIONS|JAVA_TOOL_OPTIONS).*")));
-    assertHeap(words.subList(1, jar), "Dockerfile");
+    assertHeap(words.subList(java + 1, jar), "Dockerfile");
   }
 
   @Test
