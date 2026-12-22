@@ -5,6 +5,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -18,8 +19,10 @@ import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import io.github.seud0nym.moneyredux.server.book.RecoveryKey;
 import io.javalin.Javalin;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -773,6 +776,45 @@ class BookBackupApiTest {
     assertNoTempLeft(temp);
     assertFalse(logBuffer.toString(UTF_8).contains("CANARY-NOT-A-KEY"));
     assertFalse(logBuffer.toString(UTF_8).contains("CANARY_NOT_A_BACKUP_0f4c"));
+    assertNothingLogged();
+  }
+
+  /** The backup is closed after it is checked and before its book takes the place. */
+  @Test
+  void aBookCopiedIntoTheEmptyPlaceWhileTheBackupIsCheckedIsKept() throws Exception {
+    Path source = bookPath();
+    encryptedBook(source);
+    start(source);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    byte[] backup = backup();
+
+    Path file = freshPath();
+    Files.createDirectories(file.getParent());
+    start(file);
+    byte[] other = "CANARY_ANOTHER_BOOK_0f4c".getBytes(UTF_8);
+    InputStream in =
+        new ByteArrayInputStream(backup) {
+          @Override
+          public void close() throws IOException {
+            Files.write(file, other);
+          }
+        };
+
+    ApiException e =
+        assertThrows(
+            ApiException.class,
+            () ->
+                holder.restore(
+                    in,
+                    PasswordKey.utf8Nfc(BACKUP_PASSWORD),
+                    PasswordKey.utf8Nfc(PASSWORD),
+                    null,
+                    false));
+
+    assertEquals(ErrorCode.BOOK_EXISTS, e.code());
+    assertArrayEquals(other, Files.readAllBytes(file));
+    assertFalse(Files.exists(KeyFile.pathFor(file)), "no key file was made");
+    assertNoRekeyFiles(file);
     assertNothingLogged();
   }
 

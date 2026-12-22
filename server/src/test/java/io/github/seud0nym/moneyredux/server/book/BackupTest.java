@@ -24,6 +24,7 @@ import io.github.seud0nym.moneyredux.server.book.Rekey.Step;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -519,8 +520,14 @@ class BackupTest {
     for (Live live : Live.values()) {
       for (boolean encrypted : new boolean[] {false, true}) {
         for (Step step :
-            new Step[] {Step.NEW_KEY_FILE_WRITTEN, Step.BOOK_REPLACED, Step.KEY_FILE_REPLACED}) {
-          if (encrypted || step != Step.NEW_KEY_FILE_WRITTEN) {
+            new Step[] {
+              Step.NEW_KEY_FILE_WRITTEN,
+              Step.BOOK_LINKED,
+              Step.BOOK_REPLACED,
+              Step.KEY_FILE_REPLACED
+            }) {
+          if ((encrypted || step != Step.NEW_KEY_FILE_WRITTEN)
+              && (live == Live.NONE || step != Step.BOOK_LINKED)) {
             cases.add(Arguments.of(live, encrypted, step));
           }
         }
@@ -545,9 +552,10 @@ class BackupTest {
     Backup.Staged staged = stage(container, encrypted ? PASSWORD : null, null, to);
     RekeyCrash.Crash crash = null;
     try {
-      Rekey.replace(
+      Rekey.putInPlace(
           to,
           staged.keys(),
+          live != Live.NONE,
           log,
           step -> {
             if (step == crashAfter) {
@@ -593,10 +601,88 @@ class BackupTest {
     byte[] stray = KeyFile.create(BookUnlock.newDataKey(), LIVE_PASSWORD, CHEAP).toJson();
     Files.write(KeyFile.pathFor(to), stray);
 
-    Rekey.replace(to, stage(container, PASSWORD, null, to).keys(), log);
+    Rekey.publish(to, stage(container, PASSWORD, null, to).keys(), log);
 
     assertArrayEquals(stray, Files.readAllBytes(Rekey.unusedKeyFilePathFor(to)));
     BookUnlock.withPassword(to, PASSWORD, log).close();
+  }
+
+  /** Both ways a book can be there: seen at once, or only by the link that takes the name. */
+  @ParameterizedTest(name = "encrypted backup {0}, only once the key file is written {1}")
+  @CsvSource({"false,false", "true,false", "true,true"})
+  void aBookThatAppearsInTheEmptyPlaceMeanwhileIsNotReplaced(boolean encrypted, boolean late)
+      throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    byte[] container = backup(encrypted);
+    Path to = folder("to").resolve("book.db");
+    Backup.Staged staged = stage(container, encrypted ? PASSWORD : null, null, to);
+    if (!late) {
+      makeBook(to, CANARY_LIVE, null);
+    }
+
+    RekeyException e =
+        assertThrows(
+            RekeyException.class,
+            () ->
+                Rekey.putInPlace(
+                    to,
+                    staged.keys(),
+                    false,
+                    log,
+                    step -> {
+                      if (late && step == Step.NEW_KEY_FILE_WRITTEN) {
+                        try {
+                          makeBook(to, CANARY_LIVE, null);
+                        } catch (Exception x) {
+                          throw new AssertionError(x);
+                        }
+                      }
+                    }));
+
+    assertEquals(RekeyException.Reason.BOOK_EXISTS, e.reason());
+    assertFalse(e.bookReplaced());
+    assertEquals(CANARY_LIVE, bookName(to, null));
+    assertFalse(Files.exists(KeyFile.pathFor(to)));
+    assertFalse(Files.exists(Rekey.copyPathFor(to)));
+    assertFalse(Files.exists(Rekey.newKeyFilePathFor(to)));
+    assertNothingSecret(out.toString(UTF_8));
+  }
+
+  /** The copy's name could not be dropped, and the app went on: the next copy must not undo it. */
+  @Test
+  void aSecondLinkLeftToTheBookDoesNotUndoItsPendingKeyFile() throws Exception {
+    Path to = folder("to").resolve("book.db");
+    makeBook(to, CANARY_LIVE, null);
+    try {
+      Files.createLink(Rekey.copyPathFor(to), to);
+    } catch (IOException | UnsupportedOperationException e) {
+      assumeTrue(false, "needs hard links");
+    }
+    Files.write(Rekey.newKeyFilePathFor(to), new byte[] {1});
+
+    assertThrows(IOException.class, () -> Rekey.clearCopy(to));
+
+    assertTrue(Files.exists(Rekey.newKeyFilePathFor(to)));
+    assertFalse(Files.exists(Rekey.copyPathFor(to)));
+    assertEquals(CANARY_LIVE, bookName(to, null));
+  }
+
+  @Test
+  void theCallersStreamIsLeftOpen() throws Exception {
+    byte[] container = backup(false);
+    Path to = folder("to").resolve("book.db");
+    boolean[] closed = new boolean[1];
+    InputStream in =
+        new ByteArrayInputStream(container) {
+          @Override
+          public void close() {
+            closed[0] = true;
+          }
+        };
+
+    Backup.stage(in, BACKUP_PASSWORD, null, null, to, log);
+
+    assertFalse(closed[0]);
   }
 
   // ---- the smallest heap -----------------------------------------------------------------------
@@ -643,7 +729,7 @@ class BackupTest {
       }
       Path to = folder.resolve("to.db");
       try (var in = Files.newInputStream(made)) {
-        Rekey.replace(to, Backup.stage(in, BACKUP_PASSWORD, PASSWORD, null, to, log).keys(), log);
+        Rekey.publish(to, Backup.stage(in, BACKUP_PASSWORD, PASSWORD, null, to, log).keys(), log);
       }
       if (!Book.keyOpens(to, key)) {
         System.exit(2);

@@ -1292,9 +1292,10 @@ public final class BookHolder implements AutoCloseable {
    * @throws ApiException 400 {@code BACKUP_INVALID}, {@code BACKUP_TOO_NEW}, {@code
    *     BACKUP_BOOK_SECRET_NEEDED}, {@code BACKUP_KEY_FILE_INVALID} (use the recovery key) or
    *     {@code RECOVERY_KEY_INVALID}, 401 {@code BACKUP_PASSWORD_WRONG} or {@code UNLOCK_FAILED},
-   *     409 {@code BOOK_EXISTS} (not confirmed) or {@code BOOK_BUSY}, 423 {@code BOOK_LOCKED}, 500
-   *     {@code RESTORE_FAILED}; the live book is then unchanged. Or 500 {@code
-   *     RESTORE_KEY_FILE_PENDING}: the backup is restored, and the next start finishes its key file
+   *     409 {@code BOOK_EXISTS} (not confirmed, or one appeared meanwhile) or {@code BOOK_BUSY},
+   *     423 {@code BOOK_LOCKED}, 500 {@code RESTORE_FAILED}; the live book is then unchanged. Or
+   *     500 {@code RESTORE_KEY_FILE_PENDING}: the backup is restored, and the next start finishes
+   *     its key file
    */
   BookStatus restore(
       InputStream in,
@@ -1364,13 +1365,21 @@ public final class BookHolder implements AutoCloseable {
     }
     RekeyException failed = null;
     try {
-      Rekey.replace(file, staged.keys(), log);
+      if (replaces) {
+        Rekey.replace(file, staged.keys(), log);
+      } else {
+        Rekey.publish(file, staged.keys(), log);
+      }
     } catch (RekeyException e) {
       // Logged by Rekey with its reason.
       failed = e;
       if (!e.bookReplaced()) {
         if (replaces) {
           openUnchanged(wasEncrypted);
+        }
+        if (e.reason() == RekeyException.Reason.BOOK_EXISTS) {
+          // One was made or copied there while the backup was checked.
+          throw conflict(ErrorCode.BOOK_EXISTS);
         }
         throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
       }

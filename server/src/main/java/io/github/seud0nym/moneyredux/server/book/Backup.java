@@ -19,6 +19,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.BufferedInputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -227,34 +228,39 @@ public final class Backup {
     boolean copying = false;
     boolean done = false;
     try {
-      InputStream plain = decrypt(in, backupPassword);
-      ZipInputStream zip = new ZipInputStream(plain, StandardCharsets.UTF_8);
-      Manifest manifest = parseManifest(smallEntry(zip, MANIFEST_ENTRY));
-      if (manifest.summary().schemaVersion() > Book.latestSchemaVersion()) {
-        throw new BackupException(BackupException.Reason.TOO_NEW);
-      }
+      Manifest manifest;
       KeyFile keys = null;
-      if (manifest.encrypted()) {
-        byte[] json = smallEntry(zip, KEYS_ENTRY);
-        requireMatch(manifest, KEYS_ENTRY, json.length, sha256().digest(json));
-        keys = parseKeys(json);
-        dataKey = dataKey(keys, bookPassword, recoveryKey);
-      }
-      try {
-        Rekey.clearCopy(bookFile);
-        Book.createRekeyFile(copy);
-        copying = true;
-        long free = Files.getFileStore(copy).getUsableSpace();
-        // Before it fills the disk for the live book too. A file system may not know: 0.
-        if (free > 0 && manifest.files().get(BOOK_ENTRY).size() > free - DISK_MARGIN_BYTES) {
-          throw new BackupException(BackupException.Reason.WRITE_FAILED);
+      try (InputStream plain = decrypt(new Unclosed(in), backupPassword);
+          ZipInputStream zip = new ZipInputStream(plain, StandardCharsets.UTF_8)) {
+        manifest = parseManifest(smallEntry(zip, MANIFEST_ENTRY));
+        if (manifest.summary().schemaVersion() > Book.latestSchemaVersion()) {
+          throw new BackupException(BackupException.Reason.TOO_NEW);
         }
+        if (manifest.encrypted()) {
+          byte[] json = smallEntry(zip, KEYS_ENTRY);
+          requireMatch(manifest, KEYS_ENTRY, json.length, sha256().digest(json));
+          keys = parseKeys(json);
+          dataKey = dataKey(keys, bookPassword, recoveryKey);
+        }
+        try {
+          Rekey.clearCopy(bookFile);
+          Book.createRekeyFile(copy);
+          copying = true;
+          long free = Files.getFileStore(copy).getUsableSpace();
+          // Before it fills the disk for the live book too. A file system may not know: 0.
+          if (free > 0 && manifest.files().get(BOOK_ENTRY).size() > free - DISK_MARGIN_BYTES) {
+            throw new BackupException(BackupException.Reason.WRITE_FAILED);
+          }
+        } catch (IOException e) {
+          throw new BackupException(BackupException.Reason.WRITE_FAILED, e);
+        }
+        unpackBook(zip, manifest, copy);
+        // To the end: the container's last chunk says that nothing was cut off.
+        requireEnd(zip, plain);
       } catch (IOException e) {
-        throw new BackupException(BackupException.Reason.WRITE_FAILED, e);
+        // Closing the readers.
+        throw new BackupException(BackupException.Reason.INVALID, e);
       }
-      unpackBook(zip, manifest, copy);
-      // To the end: the container's last chunk says that nothing was cut off.
-      requireEnd(zip, plain);
       check(copy, manifest, dataKey, recoveryKey != null);
       migrate(copy, dataKey, log);
       done = true;
@@ -280,6 +286,18 @@ public final class Backup {
   /** Deletes the copy {@link #stage} left, when it is not to be put in place after all. */
   public static void unstage(Path bookFile, Log log) {
     Rekey.removeCopy(Rekey.copyPathFor(bookFile), log);
+  }
+
+  /** The caller's stream, which closing what reads it leaves open. */
+  private static final class Unclosed extends FilterInputStream {
+    Unclosed(InputStream in) {
+      super(in);
+    }
+
+    @Override
+    public void close() {
+      // The caller's to close.
+    }
   }
 
   private static InputStream decrypt(InputStream in, byte[] password) {

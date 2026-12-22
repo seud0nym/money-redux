@@ -1139,9 +1139,10 @@ final class BookHandler {
               + " BACKUP_BOOK_SECRET_NEEDED, BACKUP_KEY_FILE_INVALID (use the recovery key) or"
               + " RECOVERY_KEY_INVALID, 401 BACKUP_PASSWORD_WRONG or UNLOCK_FAILED (the book's"
               + " password or recovery key), 403 SECRET_NEEDS_TLS, 409 BOOK_EXISTS (confirmReplace"
-              + " is needed) or BOOK_BUSY, 423 BOOK_LOCKED, 500 RESTORE_FAILED (the book is"
-              + " unchanged) or RESTORE_KEY_FILE_PENDING (the backup is restored and open; its key"
-              + " file is finished at the next start).",
+              + " is needed, or a book was made there meanwhile) or BOOK_BUSY, 423"
+              + " BOOK_LOCKED, 500 RESTORE_FAILED (the book is unchanged) or"
+              + " RESTORE_KEY_FILE_PENDING (the backup is restored and open; its key file is"
+              + " finished at the next start).",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(

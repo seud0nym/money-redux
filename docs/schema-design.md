@@ -1200,6 +1200,10 @@ password the user chooses.
   schema is refused; an older one is migrated there, so a book that cannot be migrated replaces nothing.
 - **Putting it in place is the re-key's swap** (D18.6 step 5), with the same states, busy check and crash recovery. If
   the swap fails after an encrypted book was closed, that book is unchanged but locked, since its key went when it closed.
+- **A restore with no book never replaces one.** If a book was made or copied there while the backup was checked, it is
+  kept and the restore answers `BOOK_EXISTS`. Instead of step 5.2's rename, `<book>.rekey` is hard-linked to the book's
+  name, which refuses one that is there, and its own name is then dropped (a file system without hard links gets the
+  claim that a new book gets: `Book.publishByClaim`).
 - **Every window learns that it is another book.** The book's state carries `replacements`, which counts the restores
   over an open book since the server started. A window that sees it change drops its data and makes its screens afresh,
   even if it missed the states in between, so no form of the old book is saved into the new one.
@@ -1763,6 +1767,8 @@ in-place change.
 
 **Crash recovery at start**, decided by the file itself (a plain SQLite file begins with `SQLite format 3\0`; an
 encrypted one does not):
+- `<book>.rekey` is the book itself, by a second hard link: the crash came while a restore with no book (D13) took the
+  book's name. Remove the second name, and go on with the cases below.
 - `<book>.rekey` is still there: the crash came before step 5.2. Delete it, its `-wal` and `-shm`, and any
   `<book>.keys.new`. The old book and key file are in use, unchanged.
 - No `<book>.rekey`, but `<book>.keys.new` is there and the book is encrypted: the crash came between 5.2 and 5.3.

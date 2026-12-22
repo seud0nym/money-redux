@@ -257,7 +257,7 @@ public final class Book implements AutoCloseable {
    * file system without hard links (FAT, exFAT), or any other link failure, gets {@link
    * #publishByClaim}, which is just as safe against another file but has a tiny window of its own.
    */
-  private static void link(Path temp, Path file) throws IOException {
+  static void link(Path temp, Path file) throws IOException {
     try {
       Files.createLink(file, temp);
     } catch (FileAlreadyExistsException e) {
