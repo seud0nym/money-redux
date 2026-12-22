@@ -32,6 +32,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -40,6 +41,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class StandaloneTest {
@@ -495,6 +498,130 @@ class StandaloneTest {
     assertInstanceOf(Standalone.Reused.class, l);
     assertEquals(1, second.urls.size());
     assertEquals(s.port(), portOf(second.urls.get(0)));
+  }
+
+  // ---- a browser installed while the server runs (issue #264) ----
+
+  /** The real app window as on Linux, with a stand-in browser that can appear later. */
+  private static final class LateBrowser implements Standalone.WindowOpener {
+    final AtomicBoolean installed = new AtomicBoolean();
+    final Path bin;
+    final AppWindow window;
+
+    LateBrowser(Path bin, Path profiles) {
+      this.bin = bin;
+      this.window = new AppWindow(profiles);
+    }
+
+    private Map<String, String> env() {
+      return Map.of("PATH", bin.toString());
+    }
+
+    @Override
+    public boolean canOpen() {
+      return window.canOpen("Linux", env(), bin, p -> installed.get());
+    }
+
+    @Override
+    public void prepare() throws IOException {
+      window.prepare("Linux");
+    }
+
+    @Override
+    public boolean isPrepared() {
+      return window.isPrepared("Linux");
+    }
+
+    @Override
+    public AppWindow.Browser open(String url) throws IOException {
+      return window.open(url, "Linux", env(), bin, p -> installed.get());
+    }
+  }
+
+  @Test
+  @DisabledOnOs(OS.WINDOWS) // the stand-in browser is a shell script
+  void aBrowserInstalledAfterTheFirstLaunchOpensOnAPreparedProfile() throws Exception {
+    Path bin = Files.createDirectory(tmp.resolve("bin"));
+    Path profiles = config().dataDir().resolve("browser");
+    Path oldFile = Files.createDirectories(profiles.resolve("chrome")).resolve("old.txt");
+    Files.writeString(oldFile, "CANARY_OLD");
+    LateBrowser opener = new LateBrowser(bin, profiles);
+    Config noWindow = withOpenWindow(config(), false);
+    started.add(
+        assertInstanceOf(
+            Standalone.Started.class,
+            Standalone.launch(noWindow, log(), opener, TIMING, c -> {}, null)));
+
+    // The stand-in records whether the profile it was started with is marked and seeded.
+    Path seen = tmp.resolve("seen.txt");
+    Path script = bin.resolve("google-chrome");
+    Files.writeString(
+        script,
+        """
+        #!/bin/sh
+        for a in "$@"; do case "$a" in --user-data-dir=*) p="${a#--user-data-dir=}";; esac; done
+        cat "$p/%s" "$p/Default/Preferences" > "%s.tmp"
+        mv "%s.tmp" "%s"
+        """
+            .formatted(AppWindow.SETTINGS_MARKER, seen, seen, seen));
+    assertTrue(script.toFile().setExecutable(true));
+    opener.installed.set(true);
+
+    assertInstanceOf(
+        Standalone.Reused.class, Standalone.launch(noWindow, log(), opener, TIMING, c -> {}, null));
+    await("the stand-in browser", () -> Files.exists(seen));
+    assertEquals(AppWindow.SETTINGS_VERSION + "\n" + AppWindow.PREFERENCES, Files.readString(seen));
+    assertFalse(Files.exists(oldFile), "the unprepared profile was replaced by the first launch");
+  }
+
+  @Test
+  void aSecondLaunchNeverOpensOrResetsAProfileOfOtherSettings() throws Exception {
+    Path profiles = config().dataDir().resolve("browser");
+    LateBrowser opener = new LateBrowser(tmp.resolve("bin"), profiles);
+    Config noWindow = withOpenWindow(config(), false);
+    Standalone.Started s =
+        assertInstanceOf(
+            Standalone.Started.class,
+            Standalone.launch(noWindow, log(), opener, TIMING, c -> {}, null));
+    started.add(s);
+    // As if a server of another build were running, with its window open on the profile.
+    Path marker = profiles.resolve("chrome").resolve(AppWindow.SETTINGS_MARKER);
+    Files.writeString(marker, "1\n");
+    Path inUse = Files.writeString(profiles.resolve("chrome").resolve("in-use.txt"), "CANARY_USE");
+    opener.installed.set(true);
+
+    StandaloneException e =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            StandaloneException.class,
+            () -> Standalone.launch(noWindow, log(), opener, TIMING, c -> {}, null));
+    assertEquals(StandaloneException.Reason.PROFILE_NOT_PREPARED, e.reason());
+    assertEquals("CANARY_USE", Files.readString(inUse), "the profile is left as it was");
+    assertEquals("1\n", Files.readString(marker));
+    assertFalse(refusesConnections(s.port()), "the running server is untouched");
+    String logged = buffer.toString(StandardCharsets.UTF_8);
+    assertTrue(logged.contains("PROFILE_NOT_PREPARED"));
+    assertFalse(logged.contains("window.opened"));
+    assertFalse(logged.contains("CANARY"), "no path or content in the log");
+  }
+
+  @Test
+  void aProfileFoundUnpreparedAsTheWindowOpensIsReportedAsThat() throws Exception {
+    Standalone.Started s = launchStarted(new Probe());
+    StandaloneException e =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            StandaloneException.class,
+            () ->
+                Standalone.launch(
+                    config(),
+                    log(),
+                    url -> {
+                      throw new AppWindow.ProfileNotPreparedException();
+                    },
+                    TIMING,
+                    c -> {},
+                    null));
+    assertEquals(StandaloneException.Reason.PROFILE_NOT_PREPARED, e.reason());
+    assertFalse(refusesConnections(s.port()), "the running server is untouched");
   }
 
   private static Config withOpenWindow(Config c, boolean open) {

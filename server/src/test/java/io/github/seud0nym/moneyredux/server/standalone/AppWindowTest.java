@@ -317,23 +317,87 @@ class AppWindowTest {
   }
 
   @Test
-  void prepareResetsTheChosenBrowsersProfileWithoutStartingIt(@TempDir Path temp)
+  void prepareResetsTheProfileOfThisSystemsBrowserWithoutLookingForOne(@TempDir Path temp)
       throws IOException {
     Path profiles = temp.resolve("browser");
     Files.createDirectories(profiles.resolve("chrome"));
     Files.writeString(profiles.resolve("chrome/old.txt"), "CANARY_OLD");
     AppWindow window = new AppWindow(profiles);
-    window.prepare("Linux", Map.of("PATH", "/usr/bin"), HOME, exists("/usr/bin/chromium"));
+    window.prepare("Linux");
     assertFalse(Files.exists(profiles.resolve("chrome/old.txt")));
     assertTrue(Files.isRegularFile(profiles.resolve("chrome").resolve(AppWindow.SETTINGS_MARKER)));
   }
 
   @Test
-  void prepareWithNoBrowserLeavesProfilesAlone(@TempDir Path temp) throws IOException {
+  void prepareMakesTheProfileTheCommandUsesOnEverySystem(@TempDir Path temp) throws IOException {
+    for (String os : List.of("Windows 11", "Mac OS X", "Linux")) {
+      Path profiles = temp.resolve(os.replace(' ', '-'));
+      AppWindow window = new AppWindow(profiles);
+      assertFalse(window.isPrepared(os), os);
+      window.prepare(os);
+      assertTrue(window.isPrepared(os), os);
+      AppWindow.Command c =
+          AppWindow.command(
+                  os,
+                  Map.of("ProgramFiles", "C:\\Program Files", "PATH", "/usr/bin"),
+                  HOME,
+                  exists("msedge.exe", "/Google Chrome", "/chromium"),
+                  URL,
+                  profiles)
+              .orElseThrow();
+      String profile =
+          c.args().stream()
+              .filter(a -> a.startsWith("--user-data-dir="))
+              .map(a -> a.substring("--user-data-dir=".length()))
+              .findFirst()
+              .orElseThrow();
+      assertTrue(Files.isRegularFile(Path.of(profile, AppWindow.SETTINGS_MARKER)), os);
+    }
+  }
+
+  // Issue #264: open checks the profile and never makes or resets it. The browser found in these
+  // tests does not exist, so an attempt to start it would fail with another exception.
+
+  private static void assertNotPrepared(Path profiles) throws IOException {
+    AppWindow window = new AppWindow(profiles);
+    assertThrows(
+        AppWindow.ProfileNotPreparedException.class,
+        () ->
+            window.open(
+                URL,
+                "Linux",
+                Map.of("PATH", "/canary-missing"),
+                HOME,
+                exists("/canary-missing/chromium")));
+    try (Stream<Path> files = Files.list(profiles)) {
+      assertTrue(
+          files.noneMatch(f -> f.getFileName().toString().startsWith(AppWindow.LAUNCH_PAGE_PREFIX)),
+          "no launch page is left behind");
+    }
+  }
+
+  @Test
+  void openWithoutAProfileOpensNothingAndMakesNone(@TempDir Path temp) throws IOException {
     Path profiles = temp.resolve("browser");
-    Files.createDirectories(profiles.resolve("chrome"));
-    Files.writeString(profiles.resolve("chrome/old.txt"), "CANARY_OLD");
-    new AppWindow(profiles).prepare("Linux", Map.of("PATH", "/usr/bin"), HOME, p -> false);
-    assertTrue(Files.exists(profiles.resolve("chrome/old.txt")));
+    assertNotPrepared(profiles);
+    assertFalse(Files.exists(profiles.resolve("chrome")));
+  }
+
+  @Test
+  void openOnAProfileOfOtherSettingsOpensNothingAndLeavesItAlone(@TempDir Path temp)
+      throws IOException {
+    Path profiles = temp.resolve("browser");
+    Path profile = Files.createDirectories(profiles.resolve("chrome"));
+    Files.writeString(profile.resolve("old.txt"), "CANARY_OLD");
+    assertNotPrepared(profiles);
+    Files.writeString(profile.resolve(AppWindow.SETTINGS_MARKER), "1\n");
+    assertNotPrepared(profiles);
+    assertEquals("CANARY_OLD", Files.readString(profile.resolve("old.txt")));
+    assertEquals("1\n", Files.readString(profile.resolve(AppWindow.SETTINGS_MARKER)));
+  }
+
+  @Test
+  void profileNotPreparedExceptionCarriesNoMessage() {
+    assertNull(new AppWindow.ProfileNotPreparedException().getMessage());
   }
 }

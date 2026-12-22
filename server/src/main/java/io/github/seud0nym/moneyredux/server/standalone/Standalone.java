@@ -52,9 +52,15 @@ public final class Standalone {
 
     /**
      * Gets the window's browser profile ready. Called once, while the instance lock is held and
-     * before the lock file is published, so no second launch can reach the profile meanwhile.
+     * before the lock file is published, so no second launch can reach the profile meanwhile. It
+     * must not need a browser to be installed: {@link #open} never makes the profile ready itself.
      */
     default void prepare() throws IOException {}
+
+    /** Whether the profile {@link #open} would use is ready; it changes nothing. */
+    default boolean isPrepared() {
+      return true;
+    }
   }
 
   /**
@@ -196,6 +202,11 @@ public final class Standalone {
         if (!opener.canOpen()) {
           throw fail(log, StandaloneException.Reason.NO_BROWSER, null);
         }
+        // Nor with a profile that is not ready: a launch code restarts the running server's idle
+        // allowance, so trying again would keep that server, and the profile, as they are.
+        if (!opener.isPrepared()) {
+          throw fail(log, StandaloneException.Reason.PROFILE_NOT_PREPARED, null);
+        }
         Optional<String> code = requestLaunchCode(config.host(), running.get());
         if (code.isPresent()) {
           int port = running.get().port();
@@ -313,8 +324,9 @@ public final class Standalone {
   }
 
   /**
-   * Opens a window. A failure is logged unless {@code required}; then no app-mode browser returns
-   * false, having opened nothing, and any other failure throws {@code WINDOW_FAILED}.
+   * Opens a window. A profile that is not ready always throws ({@code PROFILE_RESET_FAILED}, {@code
+   * PROFILE_NOT_PREPARED}). Any other failure is logged unless {@code required}; then no app-mode
+   * browser returns false, having opened nothing, and the rest throw {@code WINDOW_FAILED}.
    */
   private static boolean openWindow(Log log, WindowOpener opener, String url, boolean required) {
     try {
@@ -323,6 +335,9 @@ public final class Standalone {
     } catch (IOException | RuntimeException e) {
       if (e instanceof AppWindow.ProfileResetException) {
         throw fail(log, StandaloneException.Reason.PROFILE_RESET_FAILED, e);
+      }
+      if (e instanceof AppWindow.ProfileNotPreparedException) {
+        throw fail(log, StandaloneException.Reason.PROFILE_NOT_PREPARED, e);
       }
       if (required) {
         if (e instanceof AppWindow.NoBrowserException) {

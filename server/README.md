@@ -205,12 +205,19 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   reliable in current Chromium. The import page's password input also has `autoComplete="new-password"`. Not verified
   on a real Windows PC (see the manual check); if Edge ignored the seeding, the input attribute alone must suffice.
 - **Profile reset.** `<data folder>/browser/<edge|chrome>/money-redux-launch-settings` holds the launch-settings
-  version. A profile without the current version (made by an earlier launch, so it may hold synced extensions or offer to save passwords) is
-  deleted and made again owner-only, with the marker, before the first window opens, once. It runs in the launch that
-  starts the server, while it holds the instance lock and before the lock file is published (also with
-  `--open-window=false`); a second launch that opens a window on a running instance never resets the profile. Deletion
-  never follows a symbolic link. A server of an earlier build that is still running keeps its profile until it stops. If it cannot be replaced the launch
-  stops with `standalone.failed` (`PROFILE_RESET_FAILED`, exit code 1); no path or message is logged.
+  version. A profile without the current version (made by an earlier launch, so it may hold synced extensions or offer
+  to save passwords) is deleted and made again owner-only, with the marker, before the first window opens, once. It
+  runs in the launch that starts the server, while it holds the instance lock and before the lock file is published,
+  also with `--open-window=false` and also when no browser is installed: the folder depends only on the OS, so a
+  browser installed while the server runs finds its profile ready (issue #264). Deletion never follows a symbolic
+  link. If it cannot be replaced the launch stops with `standalone.failed` (`PROFILE_RESET_FAILED`, exit code 1); no
+  path or message is logged.
+- **Unprepared profile.** Every window checks the marker before its browser starts. A second launch, which opens a
+  window on a running server, never makes or resets the profile, because a browser may be using it. If the profile
+  does not have the current version (the running server is of a build with other settings, or the profile was removed
+  while it ran), the launch opens nothing, asks for no launch code, leaves the profile alone and stops with
+  `standalone.failed` (`PROFILE_NOT_PREPARED`, exit code 1). Close the app's windows and launch again once the server
+  has stopped: that launch starts a server, and makes the profile again.
 
 - **No window (development).** With `--open-window=false` (or `MONEYREDUX_OPEN_WINDOW=false`) a launch that starts the
   server opens no browser and makes no launch code, so no launch URL exists to print or log. Open a window with a
