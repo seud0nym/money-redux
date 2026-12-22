@@ -1,6 +1,6 @@
 # Brand files
 
-The money-redux logo: "money" with a red REDUX rubber stamp over its end, and an "m" app icon with a stamped R.
+The Money Redux logo: "money" with a red REDUX rubber stamp over its end, and an "m" app icon with a stamped R.
 All lettering is converted to outlines, so no font needs to be installed.
 
 | File | Use |

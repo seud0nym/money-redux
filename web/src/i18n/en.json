@@ -1,7 +1,7 @@
 {
   "app": {
-    "name": "money-redux",
-    "logoAlt": "money-redux"
+    "name": "Money Redux",
+    "logoAlt": "Money Redux"
   },
   "nav": {
     "home": "Home",

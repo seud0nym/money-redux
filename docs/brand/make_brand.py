@@ -1,4 +1,4 @@
-"""Generate money-redux logo, icon and favicon files from the chosen canvas design.
+"""Generate Money Redux logo, icon and favicon files from the chosen canvas design.
 
 Text is converted to outlines from Space Grotesk Bold and Oswald Bold (SIL OFL), so the files need no fonts.
 Measurements mirror the design canvas (CSS px).
@@ -107,7 +107,7 @@ def wordmark(word_color, ink, stamp_size, title):
             + stamp(sx, sy, sw, sh, ink, 4, 3, 2, 6, text_d, -9, True) + "</svg>")
 
 
-def icon(tile, letter, ink, outline=None, title="money-redux"):
+def icon(tile, letter, ink, outline=None, title="Money Redux"):
     """App icon, drawn on the 128 px design; scale it with width and height."""
     S = 128
     fs, ls = 96, -3
@@ -124,7 +124,7 @@ def icon(tile, letter, ink, outline=None, title="money-redux"):
             f'<path d="{m_d}" fill="{letter}"/>' + stamp(rx, ry, rw, rh, ink, 3, 0, 0, 4, r_d, -9, False) + "</svg>")
 
 
-def favicon(tile, letter, ink, title="money-redux"):
+def favicon(tile, letter, ink, title="Money Redux"):
     """Favicon, drawn on the 32 px design: the stamp becomes a plain mark."""
     S, fs = 32, 25
     m_w = GROTESK.width("m", fs, 0)
@@ -149,8 +149,8 @@ def png_image(svg, width):
 
 
 svgs = {
-    "logo-light.svg": wordmark("#4A5361", "#D93A2F", 44, "money-redux"),
-    "logo-dark.svg": wordmark("#F2F0EA", "#FF5A4E", 40, "money-redux"),
+    "logo-light.svg": wordmark("#4A5361", "#D93A2F", 44, "Money Redux"),
+    "logo-dark.svg": wordmark("#F2F0EA", "#FF5A4E", 40, "Money Redux"),
     "icon-dark.svg": icon("#1C2430", "#F2F0EA", "#E2443A"),
     "icon-light.svg": icon("#FAFAF7", "#1C2430", "#E2443A", outline="#D6D3CB"),
     "favicon.svg": favicon("#1C2430", "#F2F0EA", "#E2443A"),
