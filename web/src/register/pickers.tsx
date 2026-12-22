@@ -1,11 +1,13 @@
 import { Autocomplete } from '@mantine/core'
 import type { AutocompleteProps } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { components } from '../api/schema'
+import { CreateCategory } from './CreateCategory'
 import type { EntryContext, Target } from './draft'
 import { useCategorySearch, usePayeeSearch } from './useEntry'
-import type { PayeeItem } from './useEntry'
+import type { CategoryKind, PayeeItem } from './useEntry'
 
 export type AccountSummary = components['schemas']['AccountSummary']
 
@@ -72,9 +74,16 @@ export interface TargetPickerProps extends InputProps {
   ctx: EntryContext
   /** Every account; the open ones other than this one, and not investment accounts, are offered. */
   accounts: AccountSummary[]
+  /** The kind a category created from here starts with, from the sign of the amount. */
+  newKind: CategoryKind
   onText: (text: string) => void
   onPick: (target: Target) => void
+  /** Told when the dialog creating a category opens and closes. */
+  onCreating?: (open: boolean) => void
 }
+
+/** The option that creates a category; the others are keyed `c:` or `a:`. */
+const CREATE = 'new'
 
 /** The search a category path's text makes: its names joined by ":", as the server matches them. */
 function pathQuery(text: string, separator: string): string {
@@ -87,19 +96,26 @@ function pathQuery(text: string, separator: string): string {
 /**
  * Category entry: a category, found by any part of its path, or a transfer to another account.
  * Typing picks the first match, and leaving the field keeps it, so the list is the only source.
+ * When no category matches, one can be created.
  */
 export function TargetPicker({
   text,
   target,
   ctx,
   accounts,
+  newKind,
   onText,
   onPick,
+  onCreating,
   ...rest
 }: TargetPickerProps) {
+  const { t } = useTranslation()
+  // The name the create dialog starts with, while it is open.
+  const [creating, setCreating] = useState<string>()
   const query = target.kind !== 'none' && text === target.label ? '' : text.trim()
   const [debounced] = useDebouncedValue(query, DEBOUNCE_MS)
-  const categories = useCategorySearch(pathQuery(debounced, ctx.pathSeparator)).data
+  const search = useCategorySearch(pathQuery(debounced, ctx.pathSeparator))
+  const categories = search.data
 
   // Until the search for the text typed answers, the last answer is shown, narrowed to the text by
   // the server's own rule, so that what Tab picks always matches what was typed.
@@ -141,27 +157,73 @@ export function TargetPicker({
     }
     return out
   }, [matching, transfers, ctx])
-  const data = useMemo(
-    () => [...targets].map(([value, t]) => ({ value, label: t.kind === 'none' ? '' : t.label })),
-    [targets],
-  )
+  // Offered only once the server has answered for the text as typed.
+  const answered = debounced === query && !!categories && !search.isPlaceholderData
+  const createLabel =
+    query && answered && matching.length === 0
+      ? t('register.category.offer', { name: text.trim() })
+      : undefined
 
-  function pick(value: string) {
-    const t = targets.get(value)
-    if (t) onPick(t)
+  const data = useMemo(() => {
+    const out = [...targets].map(([value, target]) => ({
+      value,
+      label: target.kind === 'none' ? '' : target.label,
+    }))
+    if (createLabel) out.push({ value: CREATE, label: createLabel })
+    return out
+  }, [targets, createLabel])
+
+  function setDialog(name: string | undefined) {
+    setCreating(name)
+    onCreating?.(name !== undefined)
   }
 
+  function pick(value: string) {
+    if (value === CREATE) {
+      // Of "Parent:Child" as typed, the name is the last part; the parent is chosen in the dialog.
+      const parts = pathQuery(text, ctx.pathSeparator).split(':')
+      setDialog(parts[parts.length - 1])
+      return
+    }
+    const target = targets.get(value)
+    if (target) onPick(target)
+  }
+
+  // Leaving the field completes a match, never opens the create dialog.
+  const complete = text.trim() !== '' && targets.size > 0
+
   return (
-    <Autocomplete
-      {...rest}
-      value={text}
-      data={data}
-      filter={SERVER_FILTERED}
-      // Completes a search, but leaves a cleared field uncategorised.
-      selectFirstOptionOnChange={text.trim() !== ''}
-      autoSelectOnBlur={text.trim() !== ''}
-      onChange={onText}
-      onOptionSubmit={pick}
-    />
+    <>
+      <Autocomplete
+        {...rest}
+        value={text}
+        data={data}
+        filter={SERVER_FILTERED}
+        // Completes a search, but leaves a cleared field uncategorised.
+        selectFirstOptionOnChange={complete}
+        autoSelectOnBlur={complete}
+        // Picking an option writes its label into the field: not the create option's.
+        onChange={(value) => {
+          if (value !== createLabel) onText(value)
+        }}
+        onOptionSubmit={pick}
+      />
+      {creating !== undefined && (
+        <CreateCategory
+          name={creating}
+          kind={newKind}
+          pathSeparator={ctx.pathSeparator}
+          onClose={() => setDialog(undefined)}
+          onCreated={(c) => {
+            setDialog(undefined)
+            onPick({
+              kind: 'category',
+              uid: c.uid ?? '',
+              label: (c.path ?? [c.name ?? '']).join(ctx.pathSeparator),
+            })
+          }}
+        />
+      )}
+    </>
   )
 }

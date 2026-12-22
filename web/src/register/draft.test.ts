@@ -1,5 +1,5 @@
 import { TEST_MINOR_UNITS } from '../test/currencies'
-import { draftFromTxn, emptyDraft, toSave } from './draft'
+import { draftFromTxn, emptyDraft, kindOfAmount, REGISTER_KINDS, toSave } from './draft'
 import type { EntryContext } from './draft'
 import type { TxnDetail } from './useEntry'
 
@@ -79,5 +79,21 @@ describe("amounts at the book's minor units", () => {
   it('refuses an amount in a currency the book does not have', () => {
     const d = filled()
     expect(() => toSave(d, { ...ctx, currency: 'XTS' })).toThrow()
+  })
+})
+
+describe('kindOfAmount', () => {
+  it('reads a register amount by its sign, and no amount as an expense', () => {
+    expect(kindOfAmount('5.00', ctx, REGISTER_KINDS)).toBe('income')
+    expect(kindOfAmount('-5.00', ctx, REGISTER_KINDS)).toBe('expense')
+    expect(kindOfAmount('', ctx, REGISTER_KINDS)).toBe('expense')
+    expect(kindOfAmount('Canary', ctx, REGISTER_KINDS)).toBe('expense')
+  })
+
+  it("reads a bill's amount in the direction of its type", () => {
+    const out = { positive: 'expense', blank: 'expense' } as const
+    expect(kindOfAmount('5.00', ctx, out)).toBe('expense')
+    expect(kindOfAmount('-5.00', ctx, out)).toBe('income')
+    expect(kindOfAmount('', ctx, out)).toBe('expense')
   })
 })

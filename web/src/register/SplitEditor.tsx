@@ -5,8 +5,15 @@ import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
 import { parseAmount } from '../lib/amount'
 import { formatMoney } from '../lib/money'
-import { emptyLine, isBlankLine, NO_TARGET, needsOtherAmount } from './draft'
-import type { EntryContext, LineDraft, Target } from './draft'
+import {
+  emptyLine,
+  isBlankLine,
+  kindOfAmount,
+  NO_TARGET,
+  needsOtherAmount,
+  REGISTER_KINDS,
+} from './draft'
+import type { EntryContext, KindBySign, LineDraft, Target } from './draft'
 import { TargetPicker } from './pickers'
 import type { AccountSummary } from './pickers'
 import classes from './Entry.module.css'
@@ -18,6 +25,8 @@ export interface SplitEditorProps {
   lines: LineDraft[]
   ctx: EntryContext
   accounts: AccountSummary[]
+  /** The kinds the amounts' signs suggest for a new category; a register's by default. */
+  kinds?: KindBySign
   /** The lines kept (blank ones dropped) and the amount, once they add up. */
   onDone: (amount: string, lines: LineDraft[]) => void
   onClose: () => void
@@ -29,9 +38,17 @@ export interface SplitEditorProps {
  */
 export function SplitEditor({ opened, onClose, ...rest }: SplitEditorProps) {
   const { t } = useTranslation()
+  // While a category is being created, Escape is for that dialog, not this one.
+  const [creating, setCreating] = useState(false)
   return (
-    <Modal opened={opened} onClose={onClose} title={t('register.entry.splitTitle')} size="xl">
-      {opened && <SplitLines {...rest} onClose={onClose} />}
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title={t('register.entry.splitTitle')}
+      size="xl"
+      closeOnEscape={!creating}
+    >
+      {opened && <SplitLines {...rest} onClose={onClose} onCreating={setCreating} />}
     </Modal>
   )
 }
@@ -41,9 +58,11 @@ function SplitLines({
   lines: initialLines,
   ctx,
   accounts,
+  kinds = REGISTER_KINDS,
   onDone,
   onClose,
-}: Omit<SplitEditorProps, 'opened'>) {
+  onCreating,
+}: Omit<SplitEditorProps, 'opened'> & { onCreating: (open: boolean) => void }) {
   const { t } = useTranslation()
   const [amount, setAmount] = useState(initialAmount)
   // A split starts from the line there is, with its amount the whole amount, and a line to add to.
@@ -110,6 +129,8 @@ function SplitLines({
                 target={l.target}
                 ctx={ctx}
                 accounts={accounts}
+                newKind={kindOfAmount(l.amount.trim() ? l.amount : amount, ctx, kinds)}
+                onCreating={onCreating}
                 onText={(text) =>
                   update(l.key, (x) => ({
                     ...x,
