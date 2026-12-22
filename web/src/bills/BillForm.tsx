@@ -1,0 +1,589 @@
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Group,
+  List,
+  Loader,
+  Modal,
+  NativeSelect,
+  Paper,
+  SimpleGrid,
+  Stack,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core'
+import { useState } from 'react'
+import type { FormEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+import { useNavigate, useParams } from 'react-router-dom'
+import { useAccounts } from '../accounts/useAccounts'
+import { errorText } from '../api/errors'
+import { useMinorUnits } from '../api/useCurrencies'
+import type { MinorUnits } from '../lib/currency'
+import { dateFormatter, today } from '../lib/date'
+import { emptyLine, NO_TARGET } from '../register/draft'
+import type { EntryContext, LineDraft, Target } from '../register/draft'
+import { PayeePicker, TargetPicker } from '../register/pickers'
+import type { AccountSummary } from '../register/pickers'
+import { SplitEditor } from '../register/SplitEditor'
+import type { PayeeItem } from '../register/useEntry'
+import { useFormatLocale } from '../settings/FormatSettings'
+import {
+  BILL_TYPES,
+  CHOSEN_METHODS,
+  draftFromSchedule,
+  FREQUENCIES,
+  LAST_DAY,
+  newSchedule,
+  ruleChanged,
+  ruleDays,
+  toInput,
+  usesMonthDay,
+  wholeNumber,
+} from './scheduleDraft'
+import type { BillType, Frequency, ScheduleDraft } from './scheduleDraft'
+import { ruleSummary } from './summary'
+import {
+  isStaleSchedule,
+  useCreatePayee,
+  useEndSchedule,
+  useSaveSchedule,
+  useSchedule,
+  useScheduleDates,
+} from './useSchedule'
+import type { ScheduleDetail } from './useSchedule'
+
+/** How many coming dates the preview lists. */
+const PREVIEW = 5
+
+/** The bill screen: `/bills/new` creates a schedule, `/bills/:uid/edit` edits and ends one. */
+export function BillScreen() {
+  const { uid } = useParams()
+  return <BillSession key={uid ?? 'new'} uid={uid} />
+}
+
+function BillSession({ uid }: { uid?: string }) {
+  const { t } = useTranslation()
+  const schedule = useSchedule(uid)
+  const accounts = useAccounts()
+  const units = useMinorUnits()
+  // The schedule as the edit session read it: a later read must not replace what is being typed.
+  const [snapshot, setSnapshot] = useState<ScheduleDetail>()
+  const [reloads, setReloads] = useState(0)
+  const [reloading, setReloading] = useState(false)
+  if (uid && schedule.data && !schedule.isError && !snapshot && !reloading) {
+    setSnapshot(schedule.data)
+  }
+
+  async function reload() {
+    setReloading(true)
+    setSnapshot(undefined)
+    await schedule.refetch()
+    setReloading(false)
+    setReloads((n) => n + 1)
+  }
+
+  if (accounts.isError || units.isError || (schedule.isError && !snapshot)) {
+    return (
+      <Alert color="red">
+        {schedule.isError ? errorText(t, schedule.error) : t('bills.failed')}
+      </Alert>
+    )
+  }
+  if (!accounts.data || !units.data || (uid && !snapshot)) {
+    return <Loader aria-label={t('bills.loading')} />
+  }
+  return (
+    <BillForm
+      key={reloads}
+      schedule={snapshot}
+      accounts={accounts.data.accounts ?? []}
+      units={units.data}
+      onReload={() => void reload()}
+    />
+  )
+}
+
+function BillForm({
+  schedule,
+  accounts,
+  units,
+  onReload,
+}: {
+  schedule?: ScheduleDetail
+  accounts: AccountSummary[]
+  units: MinorUnits
+  onReload: () => void
+}) {
+  const { t } = useTranslation()
+  const locale = useFormatLocale()
+  const navigate = useNavigate()
+
+  function contextFor(accountUid: string): EntryContext {
+    const account = accounts.find((a) => a.uid === accountUid)
+    return {
+      accountUid,
+      currency: account?.currency ?? schedule?.currency ?? accounts[0]?.currency ?? '',
+      locale,
+      minorUnits: units,
+      // Schedules post no other-currency amount, so no line asks for one.
+      currencyOf: () => undefined,
+      transferLabel: (other) =>
+        t('register.entry.transferOption', {
+          account: accounts.find((a) => a.uid === other)?.name ?? '',
+        }),
+      pathSeparator: t('register.pathSeparator'),
+    }
+  }
+
+  const [stored] = useState<ScheduleDraft | undefined>(() =>
+    schedule ? draftFromSchedule(schedule, contextFor(schedule.accountUid ?? '')) : undefined,
+  )
+  const [draft, setDraft] = useState<ScheduleDraft>(() => stored ?? newSchedule(today()))
+  const [error, setError] = useState<unknown>()
+  const [splitOpen, setSplitOpen] = useState(false)
+  const [ending, setEnding] = useState(false)
+  const save = useSaveSchedule()
+  const end = useEndSchedule()
+  const createPayee = useCreatePayee()
+  const busy = save.isPending || end.isPending || createPayee.isPending
+
+  const ctx = contextFor(draft.accountUid)
+  // A transfer posts no other-currency amount, so only accounts in this currency are offered.
+  const sameCurrency = accounts.filter((a) => a.currency === ctx.currency)
+  const usable = (a: AccountSummary) => a.kind !== 'investment' && !a.closed
+  const fromAccounts = accounts.filter((a) => usable(a) || a.uid === draft.accountUid)
+  const line = draft.lines[0]
+  const transferTo = line.target.kind === 'transfer' ? line.target.accountUid : ''
+  const toAccounts = sameCurrency.filter(
+    (a) => (usable(a) && a.uid !== draft.accountUid) || a.uid === transferTo,
+  )
+  const split = draft.type !== 'transfer' && draft.lines.length > 1
+  const frequency = draft.frequency
+  const ended = schedule !== undefined && !schedule.active
+
+  const set = (patch: Partial<ScheduleDraft>) => setDraft((d) => ({ ...d, ...patch }))
+  const setLine = (change: (l: LineDraft) => LineDraft) =>
+    setDraft((d) => ({ ...d, lines: [change(d.lines[0]), ...d.lines.slice(1)] }))
+
+  function setType(type: BillType) {
+    // A transfer is one line to an account; leaving it, that line starts over.
+    setDraft((d) => {
+      if (type === 'transfer') {
+        const first = d.lines[0]
+        const keep = d.lines.length === 1 && first.target.kind === 'transfer'
+        return { ...d, type, lines: keep ? d.lines : [emptyLine()] }
+      }
+      return { ...d, type, lines: d.type === 'transfer' ? [emptyLine()] : d.lines }
+    })
+  }
+
+  function setAccount(accountUid: string) {
+    const currency = contextFor(accountUid).currency
+    // A transfer target in another currency, or the account itself, no longer fits.
+    const fits = (l: LineDraft) =>
+      l.target.kind !== 'transfer' ||
+      (l.target.accountUid !== accountUid &&
+        accounts.find((a) => a.uid === (l.target as { accountUid: string }).accountUid)
+          ?.currency === currency)
+    setDraft((d) => ({
+      ...d,
+      accountUid,
+      lines: d.lines.map((l) => (fits(l) ? l : { ...l, target: NO_TARGET, targetText: '' })),
+    }))
+  }
+
+  // ---- preview ----------------------------------------------------------------------------------
+
+  const interval = frequency === 'once' ? 1 : wholeNumber(draft.intervalCount)
+  const days = ruleDays(draft)
+  const unchanged = stored !== undefined && !ruleChanged(draft, stored)
+  // What saving would take as the next date: the one typed, the stored one while the rule is
+  // unchanged, else the changed rule's first date from it.
+  const typedNext =
+    stored && draft.nextDueOn !== stored.nextDueOn ? draft.nextDueOn || undefined : undefined
+  const nextDueOn = typedNext ?? (unchanged ? stored.nextDueOn || undefined : undefined)
+  const preview = useScheduleDates(
+    interval !== null && draft.startOn && !ended
+      ? {
+          frequency,
+          intervalCount: interval,
+          ...days,
+          startOn: draft.startOn,
+          nextDueOn,
+          from: nextDueOn ? undefined : stored?.nextDueOn || undefined,
+          count: PREVIEW,
+        }
+      : null,
+  )
+  const maxOccurrences = wholeNumber(draft.maxOccurrences) ?? undefined
+  const left =
+    maxOccurrences === undefined
+      ? PREVIEW
+      : Math.max(0, maxOccurrences - (schedule?.occurrencesDone ?? 0))
+  const dates = (preview.data ?? []).filter((d) => !draft.endOn || d <= draft.endOn).slice(0, left)
+  const formatDate = dateFormatter(locale)
+
+  // ---- writes -----------------------------------------------------------------------------------
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    setError(undefined)
+    const text = draft.payeeText.trim()
+    const picked = draft.payeeUid && text === (draft.payeeName ?? '').trim()
+    let payeeUid = picked ? (draft.payeeUid as string) : null
+    try {
+      // Checks everything before a payee is made for the name typed.
+      toInput(draft, ctx, payeeUid, stored)
+      if (!picked && text) {
+        const payee = await createPayee.mutateAsync(text)
+        payeeUid = payee.uid ?? null
+        // A second try uses this payee, rather than making another.
+        set({ payeeUid: payee.uid, payeeName: payee.name, payeeText: payee.name ?? '' })
+      }
+      await save.mutateAsync({
+        uid: draft.uid,
+        version: draft.version,
+        input: toInput(draft, ctx, payeeUid, stored),
+      })
+      void navigate('/bills')
+    } catch (err) {
+      setError(err)
+    }
+  }
+
+  function confirmEnd() {
+    if (!draft.uid || draft.version === undefined) return
+    setError(undefined)
+    end.mutate(
+      { uid: draft.uid, version: draft.version },
+      {
+        onSuccess: () => void navigate('/bills'),
+        onError: (err) => {
+          setEnding(false)
+          setError(err)
+        },
+      },
+    )
+  }
+
+  const dayOptions = [
+    { value: '', label: t('bills.form.startDay') },
+    ...Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })),
+    { value: String(LAST_DAY), label: t('bills.form.lastDay') },
+  ]
+  const methods = [...CHOSEN_METHODS, ...(stored ? [stored.amountMethod] : [])].filter(
+    (m, i, all) => all.indexOf(m) === i,
+  )
+  const accountOption = (a: AccountSummary) => ({ value: a.uid ?? '', label: a.name ?? '' })
+  const title = stored ? t('bills.form.editTitle') : t('bills.form.newTitle')
+
+  return (
+    <Stack maw={640}>
+      <Title order={1}>{title}</Title>
+      {ended && <Alert color="yellow">{t('bills.form.ended')}</Alert>}
+      <Paper withBorder p="md">
+        <form aria-label={title} onSubmit={(e) => void submit(e)}>
+          <Stack>
+            <NativeSelect
+              label={t('bills.form.type')}
+              value={draft.type}
+              data={BILL_TYPES.map((v) => ({ value: v, label: t(`bills.form.types.${v}`) }))}
+              onChange={(e) => setType(e.currentTarget.value as BillType)}
+            />
+            <NativeSelect
+              label={t(draft.type === 'deposit' ? 'bills.form.intoAccount' : 'bills.form.account')}
+              value={draft.accountUid}
+              data={[
+                { value: '', label: t('bills.form.chooseAccount') },
+                ...fromAccounts.map(accountOption),
+              ]}
+              onChange={(e) => setAccount(e.currentTarget.value)}
+            />
+            {draft.type === 'transfer' && (
+              <NativeSelect
+                label={t('bills.form.toAccount')}
+                value={transferTo}
+                data={[
+                  { value: '', label: t('bills.form.chooseAccount') },
+                  ...toAccounts.map(accountOption),
+                ]}
+                onChange={(e) => {
+                  const to = e.currentTarget.value
+                  const target: Target = to
+                    ? { kind: 'transfer', accountUid: to, label: ctx.transferLabel(to) }
+                    : NO_TARGET
+                  setLine((l) => ({
+                    ...l,
+                    target,
+                    targetText: target.kind === 'none' ? '' : target.label,
+                  }))
+                }}
+              />
+            )}
+            <PayeePicker
+              label={t('bills.payee')}
+              text={draft.payeeText}
+              pickedName={draft.payeeUid ? draft.payeeName : undefined}
+              onText={(payeeText) => set({ payeeText })}
+              onPick={(p: PayeeItem) =>
+                set({ payeeUid: p.uid, payeeName: p.name ?? '', payeeText: p.name ?? '' })
+              }
+            />
+            <Group grow align="end">
+              <TextInput
+                label={t('bills.amount')}
+                value={draft.amount}
+                inputMode="decimal"
+                onChange={(e) => set({ amount: e.currentTarget.value })}
+              />
+              <NativeSelect
+                label={t('bills.form.amountMethod')}
+                value={draft.amountMethod}
+                data={methods.map((m) => ({ value: m, label: t(`bills.form.methods.${m}`) }))}
+                onChange={(e) => set({ amountMethod: e.currentTarget.value })}
+              />
+              {draft.amountMethod === 'average' && (
+                <TextInput
+                  label={t('bills.form.estimateCount')}
+                  value={draft.estimateCount}
+                  inputMode="numeric"
+                  onChange={(e) => set({ estimateCount: e.currentTarget.value })}
+                />
+              )}
+            </Group>
+            {draft.type !== 'transfer' && (
+              <Group align="end" wrap="nowrap">
+                {split ? (
+                  <TextInput
+                    flex={1}
+                    label={t('register.entry.category')}
+                    value={t('register.entry.splitSummary', { count: draft.lines.length })}
+                    readOnly
+                    onClick={() => setSplitOpen(true)}
+                  />
+                ) : (
+                  <TargetPicker
+                    flex={1}
+                    label={t('register.entry.category')}
+                    text={line.targetText}
+                    target={line.target}
+                    ctx={ctx}
+                    accounts={sameCurrency}
+                    onText={(text) =>
+                      setLine((l) => ({
+                        ...l,
+                        targetText: text,
+                        target:
+                          l.target.kind !== 'none' && text === l.target.label
+                            ? l.target
+                            : NO_TARGET,
+                      }))
+                    }
+                    onPick={(target: Target) =>
+                      setLine((l) => ({
+                        ...l,
+                        target,
+                        targetText: target.kind === 'none' ? '' : target.label,
+                      }))
+                    }
+                  />
+                )}
+                <Button variant="default" onClick={() => setSplitOpen(true)}>
+                  {t('register.entry.split')}
+                </Button>
+              </Group>
+            )}
+            <Group grow>
+              <TextInput
+                label={t('register.entry.number')}
+                value={draft.number}
+                onChange={(e) => set({ number: e.currentTarget.value })}
+              />
+              <TextInput
+                label={t('register.entry.memo')}
+                value={draft.memo}
+                onChange={(e) => set({ memo: e.currentTarget.value })}
+              />
+            </Group>
+
+            <Title order={2} size="h5">
+              {t('bills.form.schedule')}
+            </Title>
+            <SimpleGrid cols={2}>
+              <NativeSelect
+                label={t('bills.form.frequency')}
+                value={frequency}
+                data={FREQUENCIES.map((v) => ({
+                  value: v,
+                  label: t(`bills.form.frequencies.${v}`),
+                }))}
+                onChange={(e) => set({ frequency: e.currentTarget.value as Frequency })}
+              />
+              {frequency !== 'once' && (
+                <TextInput
+                  label={t('bills.form.every')}
+                  value={draft.intervalCount}
+                  inputMode="numeric"
+                  onChange={(e) => set({ intervalCount: e.currentTarget.value })}
+                />
+              )}
+              {usesMonthDay(frequency) && (
+                <NativeSelect
+                  label={t('bills.form.monthDay')}
+                  value={draft.monthDay}
+                  data={dayOptions}
+                  onChange={(e) => set({ monthDay: e.currentTarget.value })}
+                />
+              )}
+              {frequency === 'semi_monthly' && (
+                <NativeSelect
+                  label={t('bills.form.monthDay2')}
+                  value={draft.monthDay2}
+                  data={dayOptions}
+                  onChange={(e) => set({ monthDay2: e.currentTarget.value })}
+                />
+              )}
+            </SimpleGrid>
+            <Group grow>
+              <TextInput
+                type="date"
+                label={t('bills.form.startOn')}
+                value={draft.startOn}
+                onChange={(e) => set({ startOn: e.currentTarget.value })}
+              />
+              {stored && !ended && (
+                <TextInput
+                  type="date"
+                  label={t('bills.form.nextDueOn')}
+                  value={draft.nextDueOn}
+                  onChange={(e) => set({ nextDueOn: e.currentTarget.value })}
+                />
+              )}
+            </Group>
+            {frequency !== 'once' && (
+              <Group grow>
+                <TextInput
+                  type="date"
+                  label={t('bills.form.endOn')}
+                  value={draft.endOn}
+                  onChange={(e) => set({ endOn: e.currentTarget.value })}
+                />
+                <TextInput
+                  label={t('bills.form.maxOccurrences')}
+                  value={draft.maxOccurrences}
+                  inputMode="numeric"
+                  onChange={(e) => set({ maxOccurrences: e.currentTarget.value })}
+                />
+              </Group>
+            )}
+            <Checkbox
+              label={t('bills.form.autoEnter')}
+              checked={draft.autoEnter}
+              onChange={(e) => set({ autoEnter: e.currentTarget.checked })}
+            />
+            {interval !== null && draft.startOn && (
+              <Stack gap={4} data-testid="preview">
+                <Text fw={500}>
+                  {ruleSummary(
+                    t,
+                    {
+                      frequency,
+                      intervalCount: interval,
+                      ...days,
+                      startOn: draft.startOn,
+                      firstOn: preview.data?.[0],
+                      endOn: draft.endOn || undefined,
+                      maxOccurrences,
+                    },
+                    locale,
+                  )}
+                </Text>
+                {dates.length > 0 && (
+                  <>
+                    <Text size="sm" c="dimmed">
+                      {t('bills.form.nextDates')}
+                    </Text>
+                    <List size="sm">
+                      {dates.map((d) => (
+                        <List.Item key={d}>{formatDate(d)}</List.Item>
+                      ))}
+                    </List>
+                  </>
+                )}
+              </Stack>
+            )}
+
+            {error !== undefined && (
+              <Alert color="red" role="alert">
+                <Group justify="space-between">
+                  <Text size="sm">
+                    {isStaleSchedule(error) ? t('bills.stale') : errorText(t, error)}
+                  </Text>
+                  {isStaleSchedule(error) && (
+                    <Button size="xs" variant="default" onClick={onReload}>
+                      {t('register.entry.reload')}
+                    </Button>
+                  )}
+                </Group>
+              </Alert>
+            )}
+            <Group justify="space-between">
+              <div>
+                {stored && !ended && (
+                  <Button
+                    variant="default"
+                    color="red"
+                    disabled={busy}
+                    onClick={() => setEnding(true)}
+                  >
+                    {t('bills.form.end')}
+                  </Button>
+                )}
+              </div>
+              <Group gap="xs">
+                <Button variant="default" onClick={() => void navigate('/bills')}>
+                  {t('register.entry.cancel')}
+                </Button>
+                {!ended && (
+                  <Button type="submit" loading={busy}>
+                    {t('register.entry.save')}
+                  </Button>
+                )}
+              </Group>
+            </Group>
+          </Stack>
+        </form>
+      </Paper>
+      {/* Outside the form, so that the editor's Enter does not submit the form. */}
+      <SplitEditor
+        opened={splitOpen}
+        amount={draft.amount}
+        lines={draft.lines}
+        ctx={ctx}
+        accounts={sameCurrency}
+        onClose={() => setSplitOpen(false)}
+        onDone={(amount, lines) => {
+          set({ amount, lines: lines.length === 1 ? [{ ...lines[0], amount }] : lines })
+          setSplitOpen(false)
+        }}
+      />
+      <Modal opened={ending} onClose={() => setEnding(false)} title={t('bills.form.endTitle')}>
+        <Stack>
+          <Text size="sm">{t('bills.form.endConfirm')}</Text>
+          <Group justify="end">
+            <Button variant="default" onClick={() => setEnding(false)}>
+              {t('register.entry.cancel')}
+            </Button>
+            <Button color="red" loading={end.isPending} onClick={confirmEnd}>
+              {t('bills.form.end')}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+    </Stack>
+  )
+}

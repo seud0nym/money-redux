@@ -30,7 +30,7 @@ export function apiError(body: unknown): ApiError {
   return new ApiError(code, out)
 }
 
-const LINE = /^splits\[(\d+)\](?:\.(\w+))?$/
+const LINE = /^(?:splits|lines)\[(\d+)\](?:\.(\w+))?$/
 /** Keys under `errors.field` that are templates, not field names. */
 const TEMPLATES = new Set(['line', 'lineOnly', 'other'])
 

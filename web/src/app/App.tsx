@@ -18,6 +18,8 @@ import { NotFoundPage } from './pages'
 // The forecast chart brings in ECharts, so the bills page loads when it is first opened.
 const BillsPage = lazy(() => import('../bills/BillsPage').then((m) => ({ default: m.BillsPage })))
 
+const BillScreen = lazy(() => import('../bills/BillForm').then((m) => ({ default: m.BillScreen })))
+
 // The brand's stamp red (docs/brand/README.md) is the primary colour.
 const theme = createTheme({
   primaryColor: 'stamp',
@@ -78,6 +80,30 @@ export function App() {
                       <BillsPage />
                     </Suspense>
                   </PageErrorBoundary>
+                }
+              />
+              <Route
+                path="bills/new"
+                element={
+                  <AwaitFormatSettings>
+                    <PageErrorBoundary>
+                      <Suspense fallback={<Loader />}>
+                        <BillScreen />
+                      </Suspense>
+                    </PageErrorBoundary>
+                  </AwaitFormatSettings>
+                }
+              />
+              <Route
+                path="bills/:uid/edit"
+                element={
+                  <AwaitFormatSettings>
+                    <PageErrorBoundary>
+                      <Suspense fallback={<Loader />}>
+                        <BillScreen />
+                      </Suspense>
+                    </PageErrorBoundary>
+                  </AwaitFormatSettings>
                 }
               />
               <Route
