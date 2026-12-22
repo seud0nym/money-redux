@@ -159,15 +159,24 @@ final class ClassificationsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void createValue(Context ctx) {
-    DSLContext dsl = ServerApp.dsl(ctx);
     RequestBody body = RequestBody.read(ctx, NEW_VALUE_FIELDS);
     NewClassificationValue in =
         new NewClassificationValue(body.optionalString("name"), body.optionalString("parentUid"));
     String name = Lists.name(in.name());
+    String classificationUid = ctx.pathParam("uid");
+    // One transaction, so that a re-import cannot remove a row between the reads and the insert.
+    ClassificationValueItem out =
+        ServerApp.dsl(ctx)
+            .transactionResult(tx -> insert(tx.dsl(), classificationUid, name, in.parentUid()));
+    ctx.status(HttpStatus.CREATED).json(out);
+  }
+
+  private static ClassificationValueItem insert(
+      DSLContext dsl, String classificationUid, String name, String parentUid) {
     Long classificationId =
         dsl.select(CLASSIFICATION.ID)
             .from(CLASSIFICATION)
-            .where(CLASSIFICATION.UID.eq(ctx.pathParam("uid")))
+            .where(CLASSIFICATION.UID.eq(classificationUid))
             .fetchOne(CLASSIFICATION.ID);
     if (classificationId == null) {
       throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
@@ -175,7 +184,7 @@ final class ClassificationsHandler {
 
     Long parentId = null;
     List<String> path = new ArrayList<>();
-    if (in.parentUid() != null) {
+    if (parentUid != null) {
       Record parent =
           dsl.select(
                   CLASSIFICATION_VALUE.ID,
@@ -185,7 +194,7 @@ final class ClassificationsHandler {
               .where(
                   CLASSIFICATION_VALUE
                       .UID
-                      .eq(in.parentUid())
+                      .eq(parentUid)
                       .and(CLASSIFICATION_VALUE.CLASSIFICATION_ID.eq(classificationId)))
               .fetchOne();
       if (parent == null) {
@@ -229,8 +238,7 @@ final class ClassificationsHandler {
       // Two requests for the same name at once: the unique index decides.
       throw conflict();
     }
-    ctx.status(HttpStatus.CREATED)
-        .json(new ClassificationValueItem(uid, name, in.parentUid(), path, false));
+    return new ClassificationValueItem(uid, name, parentUid, path, false);
   }
 
   private static ApiException conflict() {
