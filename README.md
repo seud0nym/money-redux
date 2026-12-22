@@ -54,18 +54,19 @@ java -Xms128m -jar server/target/money-redux.jar
 
 For a downloaded release, use its file name instead (`java -Xms128m -jar money-redux-<tag>.jar`).
 
-**Crash files.** Java's crash files (`hs_err_pid*`, `replay_pid*`) hold some of the program's memory, and a core dump holds all of
-it, your book's key included. They are not safe to share, unlike the logs. To keep them out of the way, turn core
-dumps off and have crash files written to the `crash` folder in the data folder, which the app makes owner-only:
+**Crash files.** Java's crash files (`hs_err_pid*`, `replay_pid*`) hold some of the program's memory, and a core
+dump holds all of it, your book's key included. They are not safe to share, unlike the logs. To keep them out of the
+way, turn core dumps off and have crash files written to the `crash` folder in the data folder, which the app makes
+owner-only:
 
 ```
 ulimit -c 0
-java -Xms128m -XX:ErrorFile=<data-folder>/crash/hs_err_pid%p.log -XX:ReplayDataFile=<data-folder>/crash/replay_pid%p.log -jar server/target/money-redux.jar
+java -Xms128m -XX:-CreateCoredumpOnCrash "-XX:ErrorFile=<data-folder>/crash/hs_err_pid%p.log" "-XX:ReplayDataFile=<data-folder>/crash/replay_pid%p.log" -jar server/target/money-redux.jar
 ```
 
-The app makes the folder when it starts; before that, a crash file goes to the current folder. **Never paste or
-attach anything from `crash/` to an issue.** Never turn on a heap dump option (such as
-`HeapDumpOnOutOfMemoryError`) on a real book: a heap dump holds the key and your data.
+Keep the quotes: the data folder's path can hold spaces. The app makes the folder when it starts; before that, a
+crash file goes to the current folder. **Never paste or attach anything from `crash/` to an issue.** Never turn on a
+heap dump option (such as `HeapDumpOnOutOfMemoryError`) on a real book: a heap dump holds the key and your data.
 
 **Memory.** The server needs a Java heap of at least 128 MiB, or an encrypted book cannot be unlocked. `-Xms128m`
 makes sure of it on a small machine without limiting the heap on a larger one; if you set `-Xmx` yourself, make it

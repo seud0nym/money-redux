@@ -35,7 +35,11 @@ class LaunchHeapTest {
 
   /** A documented command that runs the server jar; group 1 is its JVM options. */
   private static final Pattern COMMAND =
-      Pattern.compile("\\bjava((?:\\s+-(?!jar\\b)\\S+)*)\\s+-jar\\s+\\S*(?:money-redux|server)");
+      Pattern.compile(
+          "\\bjava((?:\\s+(?:-(?!jar\\b)\\S+|\"-[^\"]*\"))*)\\s+-jar\\s+\\S*(?:money-redux|server)");
+
+  /** One JVM option of a documented command, quoted or not. */
+  private static final Pattern OPTION = Pattern.compile("\"([^\"]*)\"|(\\S+)");
 
   private static final Pattern MAX_HEAP = Pattern.compile("\\sMaxHeapSize\\s+:?=\\s+(\\d+)");
 
@@ -65,11 +69,19 @@ class LaunchHeapTest {
             continue;
           }
           found++;
-          assertHeap(List.of(m.group(1).strip().split("\\s+")), doc + ": " + m.group());
+          assertHeap(options(m.group(1)), doc + ": " + m.group());
         }
       }
       assertTrue(found > 0, "no launch command found in " + doc);
     }
+  }
+
+  private static List<String> options(String command) {
+    return OPTION
+        .matcher(command)
+        .results()
+        .map(r -> r.group(1) != null ? r.group(1) : r.group(2))
+        .toList();
   }
 
   private void assertHeap(List<String> options, String where)
