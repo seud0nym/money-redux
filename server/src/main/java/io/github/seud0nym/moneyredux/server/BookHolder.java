@@ -635,6 +635,8 @@ public final class BookHolder implements AutoCloseable {
 
     // Guarded by attempts.
     private Book made;
+    private boolean tried;
+    private boolean anothers;
     private boolean kept;
     private boolean served;
 
@@ -672,12 +674,13 @@ public final class BookHolder implements AutoCloseable {
           }
           RecoveryMark.set(file, log);
         }
+        tried = true;
         try {
           made = Book.create(file, dataKey, log);
-        } catch (RuntimeException | Error e) {
-          // Logged by Book, or by the run.
-          leaveOrDelete(
-              e instanceof BookException b && b.reason() == BookException.Reason.ALREADY_EXISTS);
+        } catch (BookException e) {
+          // Logged by Book. close() clears up: until then the state stays as it is, since an unlock
+          // would wait, holding attempts, for this run, which needs attempts to end.
+          anothers = e.reason() == BookException.Reason.ALREADY_EXISTS;
           throw e;
         }
         Users.ensure(made.dsl(), Users.LOCAL, Users.LOCAL, locale.toLanguageTag());
@@ -723,9 +726,11 @@ public final class BookHolder implements AutoCloseable {
         if (made != null && !served) {
           closeQuietly(made);
         }
-        if (made != null && !kept) {
-          Book.discard(file, log);
-          leaveOrDelete(false);
+        if (tried && !kept) {
+          if (made != null) {
+            Book.discard(file, log);
+          }
+          leaveOrDelete();
         }
         if (served) {
           newBookImports = null;
@@ -746,17 +751,15 @@ public final class BookHolder implements AutoCloseable {
      * After a run that kept no book: with no file at its path, its key file goes too. A file that
      * is there after all keeps the key file, which may be all that opens it, and is treated as
      * setup treats one: this run's own book, empty, is offered for unlock, or opened by a plain
-     * setup.
-     *
-     * @param another the file is another process's, not one this run made
+     * setup. One that is another process's is left alone.
      */
-    private void leaveOrDelete(boolean another) {
+    private void leaveOrDelete() {
       if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
         if (keys != null) {
           deleteKeyFile();
           RecoveryMark.clear(file, log);
         }
-      } else if (!another) {
+      } else if (!anothers) {
         if (keys != null) {
           becomeLocked();
         } else {

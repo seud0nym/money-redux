@@ -83,10 +83,18 @@ export interface ImportRequest {
 /**
  * Uploads the Money file. Resolves with the first status (running); later ones arrive as messages.
  *
+ * @param onUploading called with true as the upload is sent and false once it is answered or fails,
+ *   after `onStarted`: until then the run may already have made the book
  * @param onStarted called with the token that claims the new book's recovery key, or null when there
  *   is none to claim. It is given here only, never kept in the mutation or query cache.
  */
-export function useStartImport(onStarted?: (claimToken: string | null) => void) {
+export function useStartImport({
+  onUploading,
+  onStarted,
+}: {
+  onUploading?: (uploading: boolean) => void
+  onStarted?: (claimToken: string | null) => void
+} = {}) {
   const client = useQueryClient()
   return useMutation({
     // The mutation carries passwords: it is forgotten as soon as nothing shows it, and never waits,
@@ -119,18 +127,23 @@ export function useStartImport(onStarted?: (claimToken: string | null) => void) 
       }
       // The file goes last: the server reads the other parts first.
       form.append('file', file)
-      const response = await fetch('/api/import', {
-        method: 'POST',
-        headers: { [REQUEST_HEADER]: 'web' },
-        body: form,
-      })
-      // As the typed client does: the book was locked, so the gate asks for its state again.
-      if (response.status === 423) markBookLocked()
-      const body: unknown = await response.json().catch(() => null)
-      if (!response.ok) throw apiError(body)
-      const { claimToken, ...status } = body as components['schemas']['ImportStarted']
-      onStarted?.(claimToken ?? null)
-      return status as ImportStatus
+      onUploading?.(true)
+      try {
+        const response = await fetch('/api/import', {
+          method: 'POST',
+          headers: { [REQUEST_HEADER]: 'web' },
+          body: form,
+        })
+        // As the typed client does: the book was locked, so the gate asks for its state again.
+        if (response.status === 423) markBookLocked()
+        const body: unknown = await response.json().catch(() => null)
+        if (!response.ok) throw apiError(body)
+        const { claimToken, ...status } = body as components['schemas']['ImportStarted']
+        onStarted?.(claimToken ?? null)
+        return status as ImportStatus
+      } finally {
+        onUploading?.(false)
+      }
     },
     // The status carries no run id, so note how many import messages the socket has delivered.
     onMutate: () => ({ messages: socketMessages, books: bookMessages }),

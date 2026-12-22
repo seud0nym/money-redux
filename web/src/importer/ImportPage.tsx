@@ -92,20 +92,23 @@ function Result({ result }: { result: NonNullable<ImportStatus['result']> }) {
 /**
  * Imports a Money file into the open book, or, on the setup screen, makes the book from it.
  *
+ * @param onUploading from setup: see {@link useStartImport}
  * @param onStarted from setup: called when the import starts, with the token that claims the new
  *   book's recovery key (null for a book with no password)
  * @param onBack from setup: back to setting up an empty book
  */
 export function ImportPage({
+  onUploading,
   onStarted,
   onBack,
 }: {
+  onUploading?: (uploading: boolean) => void
   onStarted?: (claimToken: string | null) => void
   onBack?: () => void
 }) {
   const { t } = useTranslation()
   const info = useImportInfo()
-  const start = useStartImport(onStarted)
+  const start = useStartImport({ onUploading, onStarted })
   const book = useKnownBookState()
   const [file, setFile] = useState<File | null>(null)
   const [password, setPassword] = useState('')

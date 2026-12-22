@@ -35,8 +35,11 @@ import { SecretsBlockedNotice } from './SecretsBlockedNotice'
  * running, or has just failed, is shown whichever window started it.
  */
 export function SetupPage({
+  onImportUploading,
   onImportStarted,
 }: {
+  /** Whether this window's import is on its way to the server and not yet answered. */
+  onImportUploading?: (uploading: boolean) => void
   /** With the token that claims the new book's recovery key; null for a book with no password. */
   onImportStarted?: (claimToken: string | null) => void
 }) {
@@ -49,7 +52,13 @@ export function SetupPage({
   const showImport = run === 'RUNNING' || (importing ?? run === 'FAILED')
 
   if (showImport && !recoveryKey && !blocked) {
-    return <ImportPage onStarted={onImportStarted} onBack={() => setImporting(false)} />
+    return (
+      <ImportPage
+        onUploading={onImportUploading}
+        onStarted={onImportStarted}
+        onBack={() => setImporting(false)}
+      />
+    )
   }
   return (
     <Stack gap="md" maw={560}>

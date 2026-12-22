@@ -180,6 +180,32 @@ describe('a book made by an import (D18.10)', () => {
     expect(screen.queryByText(/You have not saved your recovery key/)).not.toBeInTheDocument()
   })
 
+  it('keeps the app closed when the book is made before the upload is answered', async () => {
+    let answer: (response: unknown) => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise((resolve) => (answer = resolve))),
+    )
+    renderApp()
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Import from Microsoft Money' }),
+    )
+    await screen.findByText('Money file')
+    await userEvent.upload(
+      document.querySelector('input[type="file"]') as HTMLInputElement,
+      new File(['x'], 'canary.mny'),
+    )
+    await userEvent.type(screen.getByLabelText(/if the file has one/), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Import' }))
+    bookIs(PENDING)
+    importIs(done)
+    expect(await screen.findByLabelText('Getting the recovery key')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'About' })).not.toBeInTheDocument()
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+    answer({ ok: true, status: 202, json: async () => ({ ...running, claimToken: CLAIM_TOKEN }) })
+    expect(await screen.findByTestId('recovery-key')).toHaveTextContent(KEY)
+  })
+
   it('offers to try again when the key cannot be fetched', async () => {
     renderApp()
     await startImport()
