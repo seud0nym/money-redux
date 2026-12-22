@@ -1,5 +1,14 @@
 import { TEST_MINOR_UNITS } from '../test/currencies'
-import { draftFromTxn, emptyDraft, kindOfAmount, REGISTER_KINDS, toSave } from './draft'
+import {
+  draftFromTxn,
+  emptyDraft,
+  emptyLine,
+  followCurrency,
+  kindOfAmount,
+  pickTarget,
+  REGISTER_KINDS,
+  toSave,
+} from './draft'
 import type { EntryContext } from './draft'
 import type { TxnDetail } from './useEntry'
 
@@ -15,16 +24,16 @@ const ctx: EntryContext = {
   pathSeparator: ':',
 }
 
-function filled(date = '2024-02-29') {
-  const d = emptyDraft(date)
+function filled(currency = 'USD') {
+  const d = emptyDraft('2024-02-29', currency)
   d.amount = '-5.00'
   return d
 }
 
 describe('draft uid for an idempotent create', () => {
   it('emptyDraft sets a fresh UUIDv7 newUid each time', () => {
-    const a = emptyDraft('2024-02-29')
-    const b = emptyDraft('2024-02-29')
+    const a = emptyDraft('2024-02-29', 'USD')
+    const b = emptyDraft('2024-02-29', 'USD')
     expect(a.newUid).toMatch(UUID7)
     expect(b.newUid).toMatch(UUID7)
     expect(a.newUid).not.toBe(b.newUid)
@@ -56,7 +65,7 @@ describe("amounts at the book's minor units", () => {
   const afn: EntryContext = { ...ctx, currency: 'AFN', currencyOf: () => 'AFN' }
 
   it('reads a typed AFN amount in hundredths', () => {
-    const d = filled()
+    const d = filled('AFN')
     d.amount = '-1.50'
     expect(toSave(d, afn).input.amountCents).toBe(-150)
   })
@@ -77,8 +86,85 @@ describe("amounts at the book's minor units", () => {
   })
 
   it('refuses an amount in a currency the book does not have', () => {
+    expect(() => toSave(filled('XTS'), ctx)).toThrow()
+  })
+})
+
+// Issue 335: an amount is sent with the currency it was typed in, never with a later one.
+describe('the currency of an entry', () => {
+  // Another window has changed the account's currency since.
+  const now: EntryContext = { ...ctx, currency: 'NZD', currencyOf: () => 'AUD' }
+
+  it('is kept once an amount is typed, and sent with it', () => {
     const d = filled()
-    expect(() => toSave(d, { ...ctx, currency: 'XTS' })).toThrow()
+    expect(followCurrency(d, now)).toBe(d)
+    expect(toSave(d, now).input).toMatchObject({ amountCents: -500, currencyCode: 'USD' })
+  })
+
+  it("follows the account's while no amount is typed", () => {
+    const d = followCurrency(emptyDraft('2024-02-29', 'USD'), now)
+    expect(d.currency).toBe('NZD')
+    expect(followCurrency(d, now)).toBe(d)
+  })
+
+  it('is kept for the amount on the other side of a transfer', () => {
+    const d = filled()
+    d.lines[0].target = { kind: 'transfer', accountUid: 'a-2', label: 'x' }
+    d.lines[0].otherAmount = '4.00'
+    d.lines[0].otherCurrency = 'EUR'
+    expect(followCurrency(d, now)).toBe(d)
+    expect(toSave(d, now).input.splits[0]).toMatchObject({
+      transferAmountCents: 400,
+      transferCurrencyCode: 'EUR',
+    })
+    d.lines[0].otherAmount = ''
+    expect(followCurrency(d, now).lines[0].otherCurrency).toBe('AUD')
+  })
+
+  it("starts over in the account's once the total is cleared, dropping the lines' amounts", () => {
+    const d = filled()
+    d.lines = [
+      { ...emptyLine(), memo: 'x', amount: '-3.00' },
+      { ...emptyLine(), amount: '-2.00' },
+    ]
+    expect(followCurrency(d, now)).toBe(d)
+    const cleared = followCurrency({ ...d, amount: '' }, now)
+    expect(cleared.currency).toBe('NZD')
+    expect(cleared.lines.map((l) => [l.memo, l.amount])).toEqual([
+      ['x', ''],
+      ['', ''],
+    ])
+    // With the currency unchanged, clearing the total leaves the lines alone.
+    const same = { ...d, amount: '' }
+    expect(followCurrency(same, ctx)).toBe(same)
+  })
+
+  it('drops a transfer that is not possible in the new currency', () => {
+    const line = {
+      ...emptyLine(),
+      target: { kind: 'transfer', accountUid: 'a-2', label: 'x' } as const,
+      targetText: 'x',
+    }
+    const d = { ...filled(), amount: '', lines: [line] }
+    const only = (currency: string) => ({
+      ...now,
+      canTransfer: (_: string, c: string) => c === currency,
+    })
+    expect(followCurrency(d, only('NZD')).lines[0].target).toEqual(line.target)
+    expect(followCurrency(d, only('USD')).lines[0]).toMatchObject({
+      target: { kind: 'none' },
+      targetText: '',
+    })
+  })
+
+  it('drops the amount on the other side when the account picked is in another currency', () => {
+    const target = { kind: 'transfer', accountUid: 'a-2', label: 'x' } as const
+    const typed = { ...emptyLine(), otherAmount: '4.00', otherCurrency: 'AUD' }
+    expect(pickTarget(typed, target, now)).toMatchObject({ otherAmount: '4.00' })
+    expect(pickTarget({ ...typed, otherCurrency: 'EUR' }, target, now)).toMatchObject({
+      otherAmount: '',
+      otherCurrency: 'AUD',
+    })
   })
 })
 

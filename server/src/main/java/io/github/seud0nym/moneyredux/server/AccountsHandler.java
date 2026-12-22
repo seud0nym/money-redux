@@ -212,6 +212,7 @@ final class AccountsHandler {
     // The secret number column is never selected.
     Record r =
         dsl.select(
+                ACCOUNT.ID,
                 ACCOUNT.UID,
                 ACCOUNT.NAME,
                 ACCOUNT.KIND,
@@ -260,6 +261,7 @@ final class AccountsHandler {
         r.get(ACCOUNT.KIND),
         r.get(ACCOUNT_GROUP.UID),
         r.get(ACCOUNT.CURRENCY_CODE),
+        AccountStore.currencyLocked(dsl, r.get(ACCOUNT.ID)),
         r.get(V_ACCOUNT_BALANCE.BALANCE_CENTS),
         r.get(V_ACCOUNT_BALANCE.CLEARED_BALANCE_CENTS),
         r.get(V_ACCOUNT_BALANCE.RECONCILED_BALANCE_CENTS),

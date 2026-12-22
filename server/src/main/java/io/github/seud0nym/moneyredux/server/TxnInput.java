@@ -17,6 +17,8 @@ import java.util.List;
  * @param postedOn {@code YYYY-MM-DD}
  * @param amountCents minor units of the account's currency, signed from the account's point of
  *     view; the splits must sum to it
+ * @param currencyCode the account's currency as the amounts were entered in it; refused with {@link
+ *     ErrorCode#ACCOUNT_CURRENCY_CHANGED} when the account's currency is now another
  * @param newPayeeName a payee to create in the same write, named by a new transaction that picks
  *     none; refused with {@code payeeUid}, and no payee is left behind if the write is refused
  * @param clearedState {@code uncleared} (the default), {@code cleared} or {@code reconciled}
@@ -31,6 +33,7 @@ public record TxnInput(
     @OpenApiNullable String newPayeeName,
     @OpenApiNullable String memo,
     long amountCents,
+    @OpenApiRequired String currencyCode,
     @OpenApiNullable String clearedState,
     @OpenApiNullable Boolean voided,
     @OpenApiRequired List<TxnSplitInput> splits) {}

@@ -36,6 +36,7 @@ final class ScheduleInputParser {
           "memo",
           "number",
           "amountCents",
+          "currencyCode",
           "amountMethod",
           "estimateCount",
           "frequency",
@@ -69,6 +70,10 @@ final class ScheduleInputParser {
     String memo = body.optionalString("memo");
     String number = body.optionalString("number");
     long amountCents = body.requiredLong("amountCents");
+    String currencyCode = body.optionalString("currencyCode");
+    if ((currencyCode != null) != (accountUid != null)) {
+      throw badRequest("currencyCode");
+    }
 
     String amountMethod = body.requiredString("amountMethod");
     if (!AMOUNT_METHODS.contains(amountMethod)) {
@@ -145,6 +150,7 @@ final class ScheduleInputParser {
         memo,
         number,
         amountCents,
+        currencyCode,
         amountMethod,
         estimateCount,
         frequency.dbValue(),

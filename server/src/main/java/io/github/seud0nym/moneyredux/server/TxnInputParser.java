@@ -23,12 +23,19 @@ final class TxnInputParser {
           "newPayeeName",
           "memo",
           "amountCents",
+          "currencyCode",
           "clearedState",
           "voided",
           "splits");
   private static final Set<String> SPLIT_FIELDS =
       Set.of(
-          "uid", "amountCents", "categoryUid", "memo", "transferAccountUid", "transferAmountCents");
+          "uid",
+          "amountCents",
+          "categoryUid",
+          "memo",
+          "transferAccountUid",
+          "transferAmountCents",
+          "transferCurrencyCode");
 
   private TxnInputParser() {}
 
@@ -68,7 +75,8 @@ final class TxnInputParser {
               s.optionalString("categoryUid"),
               s.optionalString("memo"),
               s.optionalString("transferAccountUid"),
-              s.optionalLong("transferAmountCents")));
+              s.optionalLong("transferAmountCents"),
+              s.optionalString("transferCurrencyCode")));
     }
     return new TxnInput(
         uid,
@@ -78,6 +86,7 @@ final class TxnInputParser {
         newPayeeName,
         body.optionalString("memo"),
         body.requiredLong("amountCents"),
+        body.requiredString("currencyCode"),
         clearedState,
         Boolean.TRUE.equals(voided),
         List.copyOf(splits));

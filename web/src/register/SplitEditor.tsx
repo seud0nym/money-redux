@@ -1,5 +1,5 @@
 import { ActionIcon, Alert, Button, Group, Modal, Stack, Text, TextInput } from '@mantine/core'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
@@ -7,13 +7,15 @@ import { parseAmount } from '../lib/amount'
 import { formatMoney } from '../lib/money'
 import {
   emptyLine,
+  followCurrency,
   isBlankLine,
   kindOfAmount,
   NO_TARGET,
   needsOtherAmount,
+  pickTarget,
   REGISTER_KINDS,
 } from './draft'
-import type { EntryContext, KindBySign, LineDraft, Target } from './draft'
+import type { Amounts, EntryContext, KindBySign, LineDraft, Target } from './draft'
 import { TargetPicker } from './pickers'
 import type { AccountSummary } from './pickers'
 import classes from './Entry.module.css'
@@ -23,12 +25,14 @@ export interface SplitEditorProps {
   /** The transaction's amount as typed, and its lines. */
   amount: string
   lines: LineDraft[]
+  /** The currency the amounts were typed in, which may no longer be the account's (`ctx`). */
+  currency: string
   ctx: EntryContext
   accounts: AccountSummary[]
   /** The kinds the amounts' signs suggest for a new category; a register's by default. */
   kinds?: KindBySign
-  /** The lines kept (blank ones dropped) and the amount, once they add up. */
-  onDone: (amount: string, lines: LineDraft[]) => void
+  /** The amount and the lines kept (blank ones dropped), once they add up, and their currency. */
+  onDone: (done: Amounts) => void
   onClose: () => void
 }
 
@@ -56,7 +60,8 @@ export function SplitEditor({ opened, onClose, ...rest }: SplitEditorProps) {
 function SplitLines({
   amount: initialAmount,
   lines: initialLines,
-  ctx,
+  currency: initialCurrency,
+  ctx: live,
   accounts,
   kinds = REGISTER_KINDS,
   onDone,
@@ -64,13 +69,21 @@ function SplitLines({
   onCreating,
 }: Omit<SplitEditorProps, 'opened'> & { onCreating: (open: boolean) => void }) {
   const { t } = useTranslation()
-  const [amount, setAmount] = useState(initialAmount)
   // A split starts from the line there is, with its amount the whole amount, and a line to add to.
-  const [lines, setLines] = useState<LineDraft[]>(() =>
-    initialLines.length === 1
-      ? [{ ...initialLines[0], amount: initialAmount }, emptyLine()]
-      : initialLines,
-  )
+  const [draft, setDraft] = useState<Amounts>(() => ({
+    amount: initialAmount,
+    currency: initialCurrency,
+    lines:
+      initialLines.length === 1
+        ? [{ ...initialLines[0], amount: initialAmount }, emptyLine()]
+        : initialLines,
+  }))
+  const current = followCurrency(draft, live)
+  if (current !== draft) setDraft(current)
+  const { amount, currency, lines } = draft
+  const ctx = useMemo(() => ({ ...live, currency }), [live, currency])
+  const setLines = (change: (ls: LineDraft[]) => LineDraft[]) =>
+    setDraft((d) => ({ ...d, lines: change(d.lines) }))
   const [error, setError] = useState<unknown>()
 
   const digits = ctx.minorUnits(ctx.currency)
@@ -102,7 +115,7 @@ function SplitLines({
       setError(new ApiError('SPLITS_DO_NOT_SUM'))
       return
     }
-    onDone(amount, kept)
+    onDone({ amount, currency, lines: kept })
   }
 
   const lineLabel = (i: number, field: string) =>
@@ -116,7 +129,10 @@ function SplitLines({
           value={amount}
           inputMode="decimal"
           className={classes.amount}
-          onChange={(e) => setAmount(e.currentTarget.value)}
+          onChange={(e) => {
+            const value = e.currentTarget.value
+            setDraft((d) => ({ ...d, amount: value }))
+          }}
         />
         {lines.map((l, i) => {
           const other = needsOtherAmount(l, ctx)
@@ -139,13 +155,7 @@ function SplitLines({
                       x.target.kind !== 'none' && text === x.target.label ? x.target : NO_TARGET,
                   }))
                 }
-                onPick={(target: Target) =>
-                  update(l.key, (x) => ({
-                    ...x,
-                    target,
-                    targetText: target.kind === 'none' ? '' : target.label,
-                  }))
-                }
+                onPick={(target: Target) => update(l.key, (x) => pickTarget(x, target, ctx))}
               />
               <TextInput
                 className={classes.grow}

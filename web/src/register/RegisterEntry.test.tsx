@@ -317,6 +317,7 @@ describe('new entry', () => {
       newPayeeName: 'Canary Newcomer',
       memo: 'Canary note',
       amountCents: -1250,
+      currencyCode: 'USD',
       clearedState: 'uncleared',
     })
     expect(body.splits).toEqual([
@@ -327,6 +328,7 @@ describe('new entry', () => {
         memo: null,
         transferAccountUid: null,
         transferAmountCents: null,
+        transferCurrencyCode: null,
       },
     ])
     // A fresh row for the next entry, on the same date.
@@ -444,6 +446,7 @@ describe('new entry', () => {
       categoryUid: null,
       transferAccountUid: SAVINGS,
       transferAmountCents: null,
+      transferCurrencyCode: null,
     })
   })
 
@@ -470,6 +473,60 @@ describe('new entry', () => {
     expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).splits[0]).toMatchObject({
       transferAccountUid: EURO,
       transferAmountCents: 9250,
+      transferCurrencyCode: 'EUR',
+    })
+  })
+
+  it('an amount refused in a currency its account has left is typed again in the new one', async () => {
+    const user = userEvent.setup()
+    let currency = 'EUR'
+    handler = (c) => {
+      if (c.method === 'GET' && c.path === '/api/accounts') {
+        const now = accounts.map((a) => (a.uid === EURO ? { ...a, currency } : a))
+        return { data: { groups: [], accounts: now } }
+      }
+      if (c.method === 'POST' && bodyOf(c).splits[0].transferCurrencyCode === 'EUR') {
+        currency = 'GBP'
+        return {
+          error: {
+            code: 'ACCOUNT_CURRENCY_CHANGED',
+            params: { field: 'splits[0].transferCurrencyCode', currency },
+          },
+        }
+      }
+      return undefined
+    }
+    renderPage()
+    const form = await entryForm()
+    fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
+      target: { value: '2024-05-06' },
+    })
+    await pick(
+      user,
+      within(form).getByLabelText('Category', { selector: 'input' }),
+      'euro',
+      'Transfer: Canary Euro',
+    )
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-100')
+    await user.type(
+      within(form).getByLabelText('Amount in EUR', { selector: 'input' }),
+      '92.50{Enter}',
+    )
+    expect(await within(form).findByText(/currency has changed/)).toBeInTheDocument()
+
+    // Retyped in the split editor, which asks for it in the new currency once it is cleared.
+    await user.click(within(form).getByRole('button', { name: 'Split' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.clear(within(dialog).getByLabelText('Line 1: Amount in EUR'))
+    await user.type(await within(dialog).findByLabelText('Line 1: Amount in GBP'), '80')
+    await user.click(within(dialog).getByRole('button', { name: 'Done' }))
+    await user.click(await within(form).findByRole('button', { name: 'Save' }))
+
+    const posts = () => sent('POST', '/api/accounts/{uid}/transactions')
+    await waitFor(() => expect(posts()).toHaveLength(2))
+    expect(bodyOf(posts()[1]).splits[0]).toMatchObject({
+      transferAmountCents: 8000,
+      transferCurrencyCode: 'GBP',
     })
   })
 })

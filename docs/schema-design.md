@@ -489,7 +489,7 @@ Download settings (OFX URL, FID) are added with that feature.
 | `kind` | TEXT enum | no | `bank`, `credit_card`, `cash`, `asset`, `liability`, `loan`, `investment`. Fixed: behaviour depends on it |
 | `account_group_id` | FK `account_group` SET NULL | yes | null: shown under a heading for its kind (an i18n key). A new account, imported or made in the app, takes its kind's `account_kind_default` group, or null when the kind has none |
 | `institution_id` | FK `institution` SET NULL | yes | |
-| `currency_code` | FK `currency` RESTRICT | no | |
+| `currency_code` | FK `currency` RESTRICT | no | fixed on an account from Money, or once a transaction or a schedule refers to the account (D21) |
 | `opened_on` | TEXT date | no | |
 | `closed_on` | TEXT date | yes | `>= opened_on`; closed accounts keep history and drop out of pickers |
 | `related_account_id` | FK `account` SET NULL | yes | an investment account's linked cash account. `CHECK (related_account_id != id)` |
@@ -1239,6 +1239,8 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   written counts as an update. A schedule gone from Money goes even while transactions link to
   it: their `schedule_id` is cleared and `schedule_occurrence_on` kept (`ON DELETE SET NULL`). A schedule's
   `amount_method` and `estimate_count` are Money's, like the rest of the schedule.
+- An imported account's currency is Money's and cannot be changed in the app (D21), so a re-import never finds
+  transactions entered in the app under another currency.
 - "Hidden instead of deleted" applies to payees, categories, securities and classification values (the tables with
   `is_hidden`). A row of any other table gone from Money that rows made in the app still use stops the re-import
   (`DELETED_ROW_IN_USE`, with its Money id), and nothing changes.
@@ -2146,6 +2148,34 @@ The import sets the rule on a card Money pays in full (issue #261, section 6.1);
 
 The bills list shows the same amounts as the forecast. A card with the rule and no active bill that pays it is flagged on
 its line of the forecast (`paymentMissing`), and never paid silently or left unpaid silently.
+
+### D21. When an account's currency can change (confirmed 2026-12-22, issue #335)
+
+Amounts are stored as integers in the account's currency, so changing `account.currency_code` under them turns A$100
+into US$100. #253 fixed the currency once the account had a transaction, which left three ways to do that: a re-import
+restoring Money's currency under transactions entered in the app, a schedule that already refers to the account, and an
+entry begun before the change and saved after it.
+
+| Option | For | Against |
+|---|---|---|
+| **A. Fixed for an account from Money, and once a transaction or a schedule refers to the account; an entry names its currency** | Money stays the source of truth (D15), so a re-import has nothing to repair; a wrong choice on a new account can be corrected | Three rules instead of one |
+| B. Fixed once the account exists | One rule | Accounts cannot be deleted, so one made in the wrong currency stays for good |
+
+**Decided: A.** `PUT /api/accounts/{uid}` refuses another currency (`ACCOUNT_CURRENCY_LOCKED`) when:
+
+- the account has a `mny_id`, even with no transaction; or
+- a transaction is in it; or
+- a schedule is paid from it or has a transfer line to it, ended schedules included. Deleting the schedule frees it.
+
+`AccountDetail.currencyLocked` says so in advance. And every amount entered against an account names the currency it was
+entered in: `currencyCode` on a transaction, a valuation and a schedule with an account, and `transferCurrencyCode`
+beside a transfer line's `transferAmountCents`. When the account is now in another, the write is refused
+(`ACCOUNT_CURRENCY_CHANGED`, 409) with nothing written, as a security's price already is. The check and the write are
+under one write lock. A schedule's transfer line has no amount in the other account's currency, so it names none.
+
+Until the importer reads currencies (#3, #104), every imported account has the book's base currency, right or wrong, and
+the user cannot correct it. When they are read, a re-import can change the currency of an account that has transactions
+entered in the app; #104 has to decide what happens to them.
 
 ## 5. MoneyRedux review
 

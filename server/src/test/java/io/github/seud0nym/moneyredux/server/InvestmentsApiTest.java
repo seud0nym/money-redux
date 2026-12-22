@@ -1474,7 +1474,11 @@ class InvestmentsApiTest {
   }
 
   private String valuationBody(String postedOn, long valueCents) {
-    return "{\"postedOn\":\"" + postedOn + "\",\"valueCents\":" + valueCents + "}";
+    return "{\"postedOn\":\""
+        + postedOn
+        + "\",\"currencyCode\":\"AUD\",\"valueCents\":"
+        + valueCents
+        + "}";
   }
 
   private JsonNode registerRow(String accountUid, String txnUid) throws Exception {
@@ -1517,9 +1521,23 @@ class InvestmentsApiTest {
         + uid
         + "\",\"postedOn\":\""
         + postedOn
-        + "\",\"valueCents\":"
+        + "\",\"currencyCode\":\"AUD\",\"valueCents\":"
         + valueCents
         + "}";
+  }
+
+  @Test
+  void aValuationMadeInACurrencyTheAccountIsNoLongerInIsRefusedAndWritesNothing() throws Exception {
+    String v = valueOnly("CANARY_SHARES", "investment");
+    currency("USD");
+    exec("update account set currency_code = 'USD' where uid = ?", v);
+
+    JsonNode e = post(valuations(v), valuationBody("2024-01-31", 10_000), 409);
+
+    assertEquals("ACCOUNT_CURRENCY_CHANGED", e.get("code").asText());
+    assertEquals("currencyCode", e.get("params").get("field").asText());
+    assertEquals("USD", e.get("params").get("currency").asText());
+    assertEquals(0, count("select count(*) from txn"));
   }
 
   @Test
@@ -1620,7 +1638,7 @@ class InvestmentsApiTest {
     JsonNode r =
         post(
             valuations(v),
-            "{\"postedOn\":\"2024-01-31\",\"valueCents\":10000,\"memo\":\"CANARY_MEMO\"}",
+            "{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":10000,\"memo\":\"CANARY_MEMO\"}",
             201);
 
     long txnId = id("txn", r.get("txnUid").asText());
@@ -1736,22 +1754,34 @@ class InvestmentsApiTest {
     String[][] cases = {
       {"{\"valueCents\":100}", "postedOn"},
       {"{\"postedOn\":\"2024-01-31\"}", "valueCents"},
-      {"{\"postedOn\":\"2023-02-29\",\"valueCents\":1}", "postedOn"},
-      {"{\"postedOn\":\"2024-13-01\",\"valueCents\":1}", "postedOn"},
-      {"{\"postedOn\":\"31/01/2024\",\"valueCents\":1}", "postedOn"},
-      {"{\"postedOn\":20240131,\"valueCents\":1}", "postedOn"},
-      {"{\"postedOn\":\"2024-01-31\",\"valueCents\":1.5}", "valueCents"},
-      {"{\"postedOn\":\"2024-01-31\",\"valueCents\":\"100\"}", "valueCents"},
-      {"{\"postedOn\":\"2024-01-31\",\"valueCents\":null}", "valueCents"},
-      {"{\"postedOn\":\"2024-01-31\",\"valueCents\":1,\"memo\":5}", "memo"},
-      {"{\"postedOn\":\"2024-01-31\",\"valueCents\":1,\"CANARY_PROP\":1}", "body"},
+      {"{\"postedOn\":\"2024-01-31\",\"valueCents\":1}", "currencyCode"},
+      {"{\"postedOn\":\"2023-02-29\",\"currencyCode\":\"AUD\",\"valueCents\":1}", "postedOn"},
+      {"{\"postedOn\":\"2024-13-01\",\"currencyCode\":\"AUD\",\"valueCents\":1}", "postedOn"},
+      {"{\"postedOn\":\"31/01/2024\",\"currencyCode\":\"AUD\",\"valueCents\":1}", "postedOn"},
+      {"{\"postedOn\":20240131,\"currencyCode\":\"AUD\",\"valueCents\":1}", "postedOn"},
+      {"{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":1.5}", "valueCents"},
+      {
+        "{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":\"100\"}",
+        "valueCents"
+      },
+      {"{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":null}", "valueCents"},
+      {
+        "{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":1,\"memo\":5}", "memo"
+      },
+      {
+        "{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":1,\"CANARY_PROP\":1}",
+        "body"
+      },
       {"[]", "body"},
       {"\"CANARY_MEMO\"", "body"},
       {"not json CANARY_MEMO", "body"},
       {"", "body"},
-      {"{\"postedOn\":\"2024-01-31\",\"valueCents\":1} x", "body"},
-      {"{\"postedOn\":\"2024-01-31\",\"valueCents\":1}{}", "body"},
-      {"{\"postedOn\":\"2024-01-31\",\"valueCents\":1,\"valueCents\":2}", "body"}
+      {"{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":1} x", "body"},
+      {"{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":1}{}", "body"},
+      {
+        "{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":1,\"valueCents\":2}",
+        "body"
+      }
     };
     for (String[] c : cases) {
       assertBadRequest(post(valuations(v), c[0], 400), c[1], c[0]);
@@ -1794,7 +1824,7 @@ class InvestmentsApiTest {
         200);
     post(
         valuations(v),
-        "{\"postedOn\":\"2024-01-31\",\"valueCents\":100,\"memo\":\"CANARY_MEMO\"}",
+        "{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":100,\"memo\":\"CANARY_MEMO\"}",
         201);
     // Error responses: none echoes a request value, none logs one.
     post(
@@ -1816,23 +1846,29 @@ class InvestmentsApiTest {
         prices(s),
         "{\"currencyCode\":\"CANARY_PROP\",\"asOf\":\"2024-02-29\",\"priceE10\":1}",
         409);
-    post(valuations(v), "{\"postedOn\":\"2024-01-31\",\"valueCents\":\"CANARY_MEMO\"}", 400);
+    post(
+        valuations(v),
+        "{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":\"CANARY_MEMO\"}",
+        400);
     // The January 31 valuation follows, so this one would overflow its running balance.
     post(
         valuations(v),
-        "{\"postedOn\":\"2024-01-01\",\"valueCents\":"
+        "{\"postedOn\":\"2024-01-01\",\"currencyCode\":\"AUD\",\"valueCents\":"
             + Long.MAX_VALUE
             + ",\"memo\":\"CANARY_MEMO\"}",
         400);
     post(
         valuations(v),
-        "{\"postedOn\":\"2024-01-31\",\"valueCents\":1,\"memo\":[\"CANARY_MEMO\"]}",
+        "{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":1,\"memo\":[\"CANARY_MEMO\"]}",
         400);
     post(
         valuations(bank),
-        "{\"postedOn\":\"2024-01-31\",\"valueCents\":1,\"memo\":\"CANARY_MEMO\"}",
+        "{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":1,\"memo\":\"CANARY_MEMO\"}",
         409);
-    post(valuations(Uid.next()), "{\"postedOn\":\"2024-01-31\",\"valueCents\":1}", 404);
+    post(
+        valuations(Uid.next()),
+        "{\"postedOn\":\"2024-01-31\",\"currencyCode\":\"AUD\",\"valueCents\":1}",
+        404);
 
     assertLogHasNoCanary();
   }

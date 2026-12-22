@@ -24,6 +24,8 @@ export interface LineDraft {
   amount: string
   /** For a transfer to an account in another currency: the amount on its side. */
   otherAmount: string
+  /** The other account's currency when it was picked or read: the one `otherAmount` is typed in. */
+  otherCurrency?: string
 }
 
 /** A transaction as typed in the entry row. One line is the simple form; more is a split. */
@@ -45,6 +47,11 @@ export interface Draft {
   payeeName?: string
   payeeText: string
   memo: string
+  /**
+   * The account's currency when the entry was started: the one its amounts are typed in. A save
+   * names it, and the server refuses it if the account's currency has changed since.
+   */
+  currency: string
   amount: string
   clearedState: TxnInput['clearedState']
   voided: boolean
@@ -60,6 +67,8 @@ export interface EntryContext {
   minorUnits: MinorUnits
   /** The currency of another account, for a transfer line. */
   currencyOf: (accountUid: string) => string | undefined
+  /** Whether a line can transfer to an account from one in `currency`; to any account by default. */
+  canTransfer?: (accountUid: string, currency: string) => boolean
   /** A transfer target's label. */
   transferLabel: (accountUid: string) => string
   /** Joins a category's path into its label. */
@@ -83,13 +92,14 @@ export function emptyLine(): LineDraft {
   }
 }
 
-export function emptyDraft(postedOn: string): Draft {
+export function emptyDraft(postedOn: string, currency: string): Draft {
   return {
     newUid: newUid(),
     postedOn,
     number: '',
     payeeText: '',
     memo: '',
+    currency,
     amount: '',
     clearedState: 'uncleared',
     voided: false,
@@ -120,15 +130,56 @@ export function isBlankLine(l: LineDraft): boolean {
   return l.target.kind === 'none' && !l.targetText.trim() && !l.memo.trim() && !l.amount.trim()
 }
 
-function otherCurrency(target: Target, ctx: EntryContext): string | undefined {
-  if (target.kind !== 'transfer') return undefined
-  const other = ctx.currencyOf(target.accountUid)
-  return other && other !== ctx.currency ? other : undefined
+/** The amounts typed, and the currency they are typed in. */
+export type Amounts = Pick<Draft, 'amount' | 'currency' | 'lines'>
+
+/**
+ * The amounts with the accounts' currencies as they are now, wherever none is typed in the currency
+ * held. An amount already typed keeps the currency it was typed in. Clearing the total is how the
+ * user starts over in a new currency, so its lines' amounts, typed in the old one, go with it, and
+ * so do the transfers no longer possible. The same object when nothing changes.
+ */
+export function followCurrency<T extends Amounts>(d: T, ctx: EntryContext): T {
+  const restart = d.currency !== ctx.currency && !d.amount.trim()
+  let changed = restart
+  const lines = d.lines.map((line): LineDraft => {
+    const l = restart ? { ...dropTransfer(line, ctx), amount: '' } : line
+    if (l.target.kind !== 'transfer' || l.otherAmount.trim()) return l
+    const now = ctx.currencyOf(l.target.accountUid)
+    if (now === l.otherCurrency) return l
+    changed = true
+    return { ...l, otherCurrency: now }
+  })
+  return changed ? { ...d, currency: restart ? ctx.currency : d.currency, lines } : d
+}
+
+/** The line without its target, if that is a transfer the context does not allow. */
+export function dropTransfer(l: LineDraft, ctx: EntryContext): LineDraft {
+  return l.target.kind !== 'transfer' ||
+    (ctx.canTransfer?.(l.target.accountUid, ctx.currency) ?? true)
+    ? l
+    : { ...l, target: NO_TARGET, targetText: '' }
+}
+
+/**
+ * The line with the target picked. An amount typed for the other side is dropped when the account
+ * picked is not in the currency it was typed in.
+ */
+export function pickTarget(l: LineDraft, target: Target, ctx: EntryContext): LineDraft {
+  const picked = { ...l, target, targetText: target.kind === 'none' ? '' : target.label }
+  if (target.kind !== 'transfer') return picked
+  const now = ctx.currencyOf(target.accountUid)
+  return now === l.otherCurrency ? picked : { ...picked, otherCurrency: now, otherAmount: '' }
+}
+
+function otherCurrency(line: LineDraft, currency: string): string | undefined {
+  if (line.target.kind !== 'transfer') return undefined
+  return line.otherCurrency && line.otherCurrency !== currency ? line.otherCurrency : undefined
 }
 
 /** The currency of the other side of a line, when it needs its own amount; else undefined. */
 export function needsOtherAmount(line: LineDraft, ctx: EntryContext): string | undefined {
-  return otherCurrency(line.target, ctx)
+  return otherCurrency(line, ctx.currency)
 }
 
 /** The lines of a transaction as typed text, without their uids when `copy` (a new transaction). */
@@ -149,19 +200,23 @@ function linesOf(t: TxnDetail, ctx: EntryContext, copy: boolean): LineDraft[] {
         label: (s.categoryPath ?? []).join(ctx.pathSeparator),
       }
     }
-    const other = otherCurrency(target, ctx)
-    return {
+    const line: LineDraft = {
       key: nextKey(),
       uid: copy ? undefined : s.uid,
       target,
       targetText: target.kind === 'none' ? '' : target.label,
       memo: s.memo ?? '',
       amount: formatAmountInput(s.amountCents, digits, ctx.locale),
-      otherAmount:
-        other && s.transferAmountCents != null
-          ? formatAmountInput(s.transferAmountCents, ctx.minorUnits(other), ctx.locale)
-          : '',
+      otherAmount: '',
+      otherCurrency: target.kind === 'transfer' ? ctx.currencyOf(target.accountUid) : undefined,
     }
+    const other = otherCurrency(line, ctx.currency)
+    return other && s.transferAmountCents != null
+      ? {
+          ...line,
+          otherAmount: formatAmountInput(s.transferAmountCents, ctx.minorUnits(other), ctx.locale),
+        }
+      : line
   })
   return lines.length > 0 ? lines : [emptyLine()]
 }
@@ -182,6 +237,7 @@ export function draftFromTxn(t: TxnDetail, ctx: EntryContext): Draft {
     payeeName: t.payeeUid ? payeeName : undefined,
     payeeText: t.payeeUid ? payeeName : '',
     memo: t.memo ?? '',
+    currency: ctx.currency,
     amount: formatAmountInput(t.amountCents, digits, ctx.locale),
     clearedState: t.clearedState as TxnInput['clearedState'],
     voided: t.voided,
@@ -216,15 +272,15 @@ function amount(text: string, currency: string, ctx: EntryContext, field: string
  */
 export function toSave(d: Draft, ctx: EntryContext): Save {
   if (!d.postedOn) throw new ApiError('DATE_REQUIRED', { field: 'postedOn' })
-  const total = amount(d.amount, ctx.currency, ctx, 'amountCents')
+  const total = amount(d.amount, d.currency, ctx, 'amountCents')
   const split = d.lines.length > 1
   const lines = split ? d.lines.filter((l) => !isBlankLine(l)) : d.lines
   const splits = lines.map((l, i): TxnInput['splits'][number] => {
     if (l.target.kind === 'none' && l.targetText.trim()) {
       throw new ApiError('TARGET_UNKNOWN', { field: split ? `splits[${i}]` : 'categoryUid' })
     }
-    const cents = split ? amount(l.amount, ctx.currency, ctx, `splits[${i}].amountCents`) : total
-    const other = otherCurrency(l.target, ctx)
+    const cents = split ? amount(l.amount, d.currency, ctx, `splits[${i}].amountCents`) : total
+    const other = otherCurrency(l, d.currency)
     return {
       uid: l.uid ?? null,
       amountCents: cents,
@@ -239,6 +295,7 @@ export function toSave(d: Draft, ctx: EntryContext): Save {
             split ? `splits[${i}].transferAmountCents` : 'transferAmountCents',
           )
         : null,
+      transferCurrencyCode: other ?? null,
     }
   })
   if (splits.length === 0) throw new ApiError('SPLITS_DO_NOT_SUM')
@@ -259,6 +316,7 @@ export function toSave(d: Draft, ctx: EntryContext): Save {
       newPayeeName: !picked && payeeText ? payeeText : null,
       memo: d.memo.trim() || null,
       amountCents: total,
+      currencyCode: d.currency,
       clearedState: d.clearedState,
       voided: d.voided,
       splits,

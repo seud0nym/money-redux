@@ -298,7 +298,7 @@ function AccountRegister({ uid }: { uid: string }) {
         ) : (
           <EntryForm
             key={`new-${entries}`}
-            initial={emptyDraft(entryDate)}
+            initial={emptyDraft(entryDate, ctx.currency)}
             ctx={ctx}
             accounts={accountList}
             autoFocus={focusEntry}

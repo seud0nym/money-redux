@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { ApiError, apiError } from '../api/errors'
 import type { components } from '../api/schema'
+import { isCurrencyChanged } from '../register/useEntry'
 
 type ApiAccount = components['schemas']['InvestmentAccount']
 type ApiHolding = components['schemas']['HoldingItem']
@@ -93,14 +94,24 @@ export function useCreateValuation() {
       uid: string
       postedOn: string
       valueCents: number
+      currencyCode: string
     }) => {
       const { data, error } = await api.POST('/api/accounts/{uid}/valuations', {
         params: { path: { uid: input.accountUid } },
-        body: { uid: input.uid, postedOn: input.postedOn, valueCents: input.valueCents },
+        body: {
+          uid: input.uid,
+          postedOn: input.postedOn,
+          valueCents: input.valueCents,
+          currencyCode: input.currencyCode,
+        },
       })
       if (error || !data) throw apiError(error)
       return data
     },
     onSuccess: refresh,
+    // The page still shows the currency the value was refused in.
+    onError: (error) => {
+      if (isCurrencyChanged(error)) refresh()
+    },
   })
 }

@@ -12,9 +12,12 @@ import io.javalin.openapi.OpenApiRequired;
  *     is refused ({@code UID_IN_USE}). The server makes one when none is given.
  * @param postedOn {@code YYYY-MM-DD}
  * @param valueCents the account's value at the end of that day, in minor units of its currency
+ * @param currencyCode the account's currency as the amounts were entered in it; refused with {@link
+ *     ErrorCode#ACCOUNT_CURRENCY_CHANGED} when the account's currency is now another
  */
 public record ValuationInput(
     @OpenApiNullable String uid,
     @OpenApiRequired String postedOn,
     @OpenApiRequired long valueCents,
+    @OpenApiRequired String currencyCode,
     @OpenApiNullable String memo) {}

@@ -119,7 +119,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
   private ObjectNode input(String accountUid, long cents, String frequency, String startOn) {
     ObjectNode n = json.createObjectNode();
     if (accountUid != null) {
-      n.put("accountUid", accountUid);
+      n.put("accountUid", accountUid).put("currencyCode", "AUD");
     }
     n.put("amountCents", cents);
     n.put("amountMethod", "fixed");
@@ -164,6 +164,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
             "autoEnter")) {
       n.set(f, d.get(f));
     }
+    n.set("currencyCode", d.get("currency"));
     if (withNextDue) {
       n.set("nextDueOn", d.get("nextDueOn"));
     }
@@ -767,7 +768,11 @@ class SchedulesApiTest extends ScheduleApiTestBase {
         create(
             monthly(-100).put("payeeUid", p).put("memo", "CANARY_MEMO").put("endOn", "2026-01-31"));
     ObjectNode in = inputOf(d, false);
-    in.putNull("accountUid").putNull("payeeUid").putNull("memo").putNull("endOn");
+    in.putNull("accountUid")
+        .putNull("currencyCode")
+        .putNull("payeeUid")
+        .putNull("memo")
+        .putNull("endOn");
 
     JsonNode u = put(at(d.get("uid").asText(), version(d)), in, 200);
 
@@ -1880,5 +1885,76 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     post(endAt(uid, version(e)), null, 409);
     delete(at(uid, version(e)), 204);
     assertLogHasNoCanary();
+  }
+
+  // ---- currency (D21) --------------------------------------------------------------------------
+
+  @Test
+  void aBillMadeInACurrencyItsAccountIsNoLongerInIsRefused() throws Exception {
+    account("CANARY_USD", "bank", "USD");
+    String empty = account("CANARY_OTHER", "bank");
+    String uid = create(monthly(-100)).get("uid").asText();
+    ObjectNode moved = inputOf(detail(uid), false).put("accountUid", empty);
+    exec("update account set currency_code = 'USD' where uid = ?", empty);
+
+    refuseCreate(
+        input(empty, -100, "monthly", "2025-01-15"),
+        409,
+        "ACCOUNT_CURRENCY_CHANGED",
+        "currencyCode");
+    refuseUpdate(uid, moved, 409, "ACCOUNT_CURRENCY_CHANGED", "currencyCode");
+
+    put(at(uid, version(detail(uid))), moved.put("currencyCode", "USD"), 200);
+  }
+
+  @Test
+  void aBillNamesItsCurrencyExactlyWhenItHasAnAccount() throws Exception {
+    ObjectNode none = monthly(-100);
+    none.remove("currencyCode");
+    refuseCreate(none, 400, "BAD_REQUEST", "currencyCode");
+    refuseCreate(
+        input(null, -100, "monthly", "2025-01-15").put("currencyCode", "AUD"),
+        400,
+        "BAD_REQUEST",
+        "currencyCode");
+  }
+
+  @Test
+  void anAccountsCurrencyIsFixedWhileABillRefersToIt() throws Exception {
+    account("CANARY_USD", "bank", "USD");
+    String from = account("CANARY_OTHER", "bank");
+    String to = account("CANARY_WALLET", "bank");
+    ObjectNode in = input(from, -100, "monthly", "2025-01-15");
+    in.putArray("lines").add(lineNode(-100, null, to));
+    JsonNode bill = create(in);
+
+    for (String uid : List.of(from, to)) {
+      JsonNode a = get("/api/accounts/" + uid, 200);
+      assertTrue(a.get("currencyLocked").asBoolean());
+      assertError(
+          put(accountAt(a), accountBody(a, "USD"), 400), "ACCOUNT_CURRENCY_LOCKED", "currencyCode");
+      // The rest of the account can still be edited.
+      put(accountAt(a), accountBody(a, "AUD"), 200);
+    }
+
+    delete(at(bill.get("uid").asText(), version(detail(bill.get("uid").asText()))), 204);
+    for (String uid : List.of(from, to)) {
+      JsonNode a = get("/api/accounts/" + uid, 200);
+      assertFalse(a.get("currencyLocked").asBoolean());
+      put(accountAt(a), accountBody(a, "USD"), 200);
+    }
+  }
+
+  private static String accountAt(JsonNode account) {
+    return "/api/accounts/" + account.get("uid").asText() + "?version=" + version(account);
+  }
+
+  private ObjectNode accountBody(JsonNode account, String currency) {
+    ObjectNode n = json.createObjectNode().put("currencyCode", currency);
+    for (String f :
+        List.of("name", "kind", "openedOn", "favourite", "includeInForecast", "sortOrder")) {
+      n.set(f, account.get(f));
+    }
+    return n;
   }
 }

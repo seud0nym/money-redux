@@ -228,9 +228,36 @@ describe('investments page', () => {
           uid: expect.stringMatching(/^[0-9a-f-]{36}$/),
           postedOn: '2026-03-04',
           valueCents: 250050,
+          currencyCode: 'USD',
         },
       }),
     )
+  })
+
+  it('keeps the currency a value was typed in when the page reads another one', async () => {
+    post.mockResolvedValue({
+      data: undefined,
+      error: { code: 'ACCOUNT_CURRENCY_CHANGED', params: { field: 'currencyCode' } },
+    })
+    const client = renderPage()
+    const section = await screen.findByRole('region', { name: 'Canary Pension' })
+    await userEvent.type(within(section).getByLabelText('Value (USD)'), '10')
+    get.mockResolvedValue({
+      data: {
+        accounts: [account({ ...valueOnly, uid: 'a-2', name: 'Canary Pension', currency: 'EUR' })],
+      },
+      error: undefined,
+    })
+    await act(() => client.invalidateQueries({ queryKey: ['investments'] }))
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Canary Brokerage' })).not.toBeInTheDocument(),
+    )
+    await userEvent.click(within(section).getByRole('button', { name: 'Record valuation' }))
+    expect(await within(section).findByRole('alert')).toHaveTextContent('currency has changed')
+    expect(post.mock.calls[0]?.[1]).toMatchObject({ body: { currencyCode: 'USD' } })
+    // Clearing the value takes the account's currency as it is now.
+    await userEvent.clear(within(section).getByLabelText('Value (USD)'))
+    expect(within(section).getByLabelText('Value (EUR)')).toBeInTheDocument()
   })
 
   it('sends the same uid when a failed valuation is submitted again, and a new one after it is recorded', async () => {
@@ -275,6 +302,7 @@ describe('investments page', () => {
           uid: expect.stringMatching(/^[0-9a-f-]{36}$/),
           postedOn: expect.any(String),
           valueCents: 1250,
+          currencyCode: 'AFN',
         },
       }),
     )

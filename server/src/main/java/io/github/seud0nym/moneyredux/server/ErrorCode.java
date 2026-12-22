@@ -105,8 +105,17 @@ public enum ErrorCode {
   UID_IN_USE,
   /** Accounts: {@code kind} cannot change once the account exists. */
   ACCOUNT_KIND_FIXED,
-  /** Accounts: {@code currencyCode} cannot change once the account has a transaction. */
+  /**
+   * Accounts: {@code currencyCode} cannot change on an account imported from Money, or once a
+   * transaction or a schedule refers to the account.
+   */
   ACCOUNT_CURRENCY_LOCKED,
+  /**
+   * Transactions, schedules and valuations: an amount was entered in a currency (the {@code field}
+   * named) that its account is no longer in; parameter {@code currency} is the one it is in now.
+   * Nothing was written. HTTP 409.
+   */
+  ACCOUNT_CURRENCY_CHANGED,
   /**
    * Accounts: the field in {@code field} does not apply to this kind of account ({@code kind}),
    * such as a credit limit on a bank account.

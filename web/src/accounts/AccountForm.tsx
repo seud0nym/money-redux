@@ -222,6 +222,8 @@ function AccountForm({
             label={t('errors.field.currencyCode')}
             value={draft.currencyCode}
             error={has('currencyCode')}
+            disabled={account?.currencyLocked}
+            description={account?.currencyLocked ? t('accounts.form.currencyLocked') : undefined}
             onChange={(e) => set('currencyCode', e.currentTarget.value)}
             data={[...new Set([draft.currencyCode, ...currencies])].filter((c) => c)}
           />

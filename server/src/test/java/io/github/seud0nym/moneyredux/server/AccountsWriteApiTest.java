@@ -345,6 +345,26 @@ class AccountsWriteApiTest {
     Reply ok = put(empty, ve, body("CANARY_E", "bank", "").replace("\"AUD\"", "\"NZD\""));
     assertEquals(200, ok.status());
     assertEquals("NZD", ok.body().get("currency").asText());
+    assertFalse(ok.body().get("currencyLocked").asBoolean());
+    assertTrue(send("GET", "/api/accounts/" + used, "").body().get("currencyLocked").asBoolean());
+  }
+
+  @Test
+  void theCurrencyOfAnAccountFromMoneyCannotChangeEvenWithNoTransaction() throws Exception {
+    String a = created("CANARY_M", "bank", "");
+    exec("update account set mny_id = 7 where uid = ?", a);
+    JsonNode before = send("GET", "/api/accounts/" + a, "").body();
+    assertTrue(before.get("currencyLocked").asBoolean());
+    long v = before.get("version").asLong();
+
+    Reply refused = put(a, v, body("CANARY_M", "bank", "").replace("\"AUD\"", "\"NZD\""));
+
+    assertEquals(400, refused.status());
+    assertEquals("ACCOUNT_CURRENCY_LOCKED", refused.code());
+    assertEquals("currencyCode", refused.param("field"));
+    assertEquals(before, send("GET", "/api/accounts/" + a, "").body());
+    // The rest of the account can still be edited.
+    assertEquals(200, put(a, v, body("CANARY_N", "bank", "")).status());
   }
 
   @Test

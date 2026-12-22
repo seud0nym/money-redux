@@ -15,6 +15,9 @@ import java.util.List;
  * @param accountUid the pay-from account; null for a reminder with no account
  * @param amountCents the next payment, minor units of the account's currency, signed from the
  *     account's point of view; the lines must sum to it
+ * @param currencyCode the account's currency as the amounts were entered in it: given exactly when
+ *     {@code accountUid} is; refused with {@link ErrorCode#ACCOUNT_CURRENCY_CHANGED} when the
+ *     account's currency is now another
  * @param amountMethod {@code fixed} or {@code average}; {@code card_spending} and {@code loan} are
  *     worked out from other data, so they are kept only on a schedule imported with them ({@code
  *     SCHEDULE_METHOD_NOT_ALLOWED} otherwise), and {@code loan} needs its principal line kept
@@ -43,6 +46,7 @@ public record ScheduleInput(
     @OpenApiNullable String memo,
     @OpenApiNullable String number,
     long amountCents,
+    @OpenApiNullable String currencyCode,
     @OpenApiRequired String amountMethod,
     @OpenApiNullable Long estimateCount,
     @OpenApiRequired String frequency,

@@ -84,7 +84,7 @@ final class ScheduleWriter {
 
   ScheduleDetail create(ScheduleInput in) {
     lockForWrite();
-    Long accountId = accountId(in.accountUid(), "accountUid");
+    Long accountId = payFrom(in);
     Long payeeId = payeeId(in.payeeUid());
     List<Line> lines = resolve(in, accountId, Map.of());
     if (ScheduleInputParser.CARD_SPENDING.equals(in.amountMethod())
@@ -162,7 +162,7 @@ final class ScheduleWriter {
     ScheduleRecord s = schedule(uid);
     requireVersion(s, version);
     requireActive(s);
-    Long accountId = accountId(in.accountUid(), "accountUid");
+    Long accountId = payFrom(in);
     Long payeeId = payeeId(in.payeeUid());
     List<ScheduleSplitRecord> old = linesOf(s.getId());
     Map<String, ScheduleSplitRecord> oldByUid = new HashMap<>();
@@ -704,6 +704,24 @@ final class ScheduleWriter {
       throw notFound();
     }
     return s;
+  }
+
+  /**
+   * The schedule's own account, or null for a reminder with none. Refused when the amounts were
+   * entered in a currency it is no longer in. A transfer line has no amount of its own in the other
+   * account's currency, so only this account's is checked.
+   */
+  private Long payFrom(ScheduleInput in) {
+    Long id = accountId(in.accountUid(), "accountUid");
+    if (id != null) {
+      String current =
+          dsl.select(ACCOUNT.CURRENCY_CODE)
+              .from(ACCOUNT)
+              .where(ACCOUNT.ID.eq(id))
+              .fetchSingle(ACCOUNT.CURRENCY_CODE);
+      AccountStore.requireEntryCurrency(in.currencyCode(), current, "currencyCode");
+    }
+    return id;
   }
 
   /** The account with this uid, or null for a null uid; refused when it names none. */
