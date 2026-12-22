@@ -210,10 +210,8 @@ public final class Main {
 
   /** Standalone: start the server and open a window, or open a window on the running one. */
   static void runStandalone(Config config, Log log, Standalone.WindowOpener opener) {
-    // Until the launch has the book open there is nothing to shut down, and getting there can take
-    // a
-    // while (a migration, or waiting for another instance), so a stop in that time ends the start
-    // at
+    // Until the launch has the book open there is nothing to shut down, and getting there can be
+    // slow (a migration, or waiting for another instance), so a stop in that time ends the start at
     // once, as the JVM would. From then on, which is before server.started is logged, a stop runs
     // the shutdown once the launch has returned (issue #242).
     AtomicReference<Standalone.Started> running = new AtomicReference<>();
