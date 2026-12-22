@@ -304,6 +304,17 @@ for a holding, and once for each part that adds up to one: the cost basis is the
 share, and the realised gain the sum, over disposals, of rounded proceeds less rounded cost. Account totals add the
 holdings' figures, so they need no rounding. A figure that does not fit in 64 bits is null rather than an error.
 
+`GET /api/portfolio` combines the open accounts that are not value-only into one portfolio, for the Home page
+(`PortfolioHandler`). It adds up the accounts' figures above, so the two agree:
+
+- **Shares** (`shareE6`) are of the total of what can be valued in the base currency. A security or cash in another
+  currency, without a price, or negative (judged after adding the accounts together) is listed with the reason in
+  `leftOut`, and is not in the total. Value-only accounts are only counted and valued beside it.
+- **Cash** is the accounts' own balances and those of their linked cash accounts, each counted once however many
+  accounts it is linked to.
+- **Gain** (`gainE6`) is market value less cost basis, over cost basis. It and the average cost are null when the
+  cost basis is zero, or unknown in any of the accounts.
+
 `POST /api/securities/{uid}/prices` enters a price (one per day, `source = 'manual'`). `POST
 /api/accounts/{uid}/valuations` records a value-only account's value on a day as a `valuation` transaction for the
 difference; it is refused (`valueCents`) if a later running balance would no longer fit in 64 bits. Both read the

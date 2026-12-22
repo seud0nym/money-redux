@@ -88,12 +88,34 @@ public final class Holdings {
   record Lot(String openedOn, long quantityE8, Long costCents, List<Disposal> disposals) {}
 
   /**
+   * An exact quantity x 10^8, {@code numerator / denominator}. The denominator is positive, and the
+   * same for every holding of one security (see {@link Units#denominator}).
+   */
+  record ExactQuantity(BigInteger numerator, BigInteger denominator) {
+
+    /** The sum of two quantities of the same security. */
+    ExactQuantity plus(ExactQuantity other) {
+      if (!denominator.equals(other.denominator)) {
+        throw new IllegalArgumentException("quantities of different securities");
+      }
+      return new ExactQuantity(numerator.add(other.numerator), denominator);
+    }
+
+    /** Rounded to 10^-8 units; null if it does not fit in a long. */
+    Long rounded() {
+      return divideOrNull(numerator, denominator);
+    }
+  }
+
+  /**
    * The figures of a holding; null fields are unknown, as the API describes.
    *
+   * @param exactQuantityE8 the quantity before its rounding
    * @param priceE10 the latest price in today's units (see {@link Units#price}), or null
    */
   record Figures(
       long quantityE8,
+      ExactQuantity exactQuantityE8,
       Long priceE10,
       Long marketValueCents,
       Long costBasisCents,
@@ -191,6 +213,37 @@ public final class Holdings {
             .pow(QUANTITY_PRICE_SCALE)
             .multiply(priceE10[1])
             .multiply(quantityDenominator));
+  }
+
+  /**
+   * Whether a holding is still held. One whose quantity only rounds to 0 can still be worth
+   * something, so it is.
+   */
+  static boolean isHeld(long quantityE8, Long marketValueCents) {
+    return quantityE8 != 0 || (marketValueCents != null && marketValueCents != 0);
+  }
+
+  /**
+   * The cost basis per unit in major units x 10^10, of a currency with {@code minorUnits} decimal
+   * places, rounded once; null if it does not fit in a long.
+   *
+   * @param quantityE8 the quantity held, more than zero
+   */
+  static Long averageCostE10(long costBasisCents, ExactQuantity quantityE8, int minorUnits) {
+    return divideOrNull(
+        BigInteger.valueOf(costBasisCents)
+            .multiply(BigInteger.TEN.pow(QUANTITY_PRICE_SCALE))
+            .multiply(quantityE8.denominator()),
+        quantityE8.numerator().multiply(BigInteger.TEN.pow(minorUnits)));
+  }
+
+  /**
+   * {@code part / whole} x 10^6, rounded once; null if it does not fit in a long.
+   *
+   * @param whole more than zero
+   */
+  static Long ratioE6(BigInteger part, BigInteger whole) {
+    return divideOrNull(part.multiply(BigInteger.valueOf(1_000_000)), whole);
   }
 
   /**
@@ -299,6 +352,7 @@ public final class Holdings {
     }
     return new Figures(
         quantity,
+        new ExactQuantity(net, d),
         todayPrice,
         marketValue,
         costBasis,

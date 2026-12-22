@@ -256,6 +256,7 @@ public final class ServerApp {
             cfg.routes.get(ForecastHandler.PATH, open(books, ForecastHandler::get));
             cfg.routes.get(SpendingHandler.PATH, open(books, SpendingHandler::get));
             cfg.routes.get(InvestmentsHandler.LIST_PATH, open(books, InvestmentsHandler::list));
+            cfg.routes.get(PortfolioHandler.PATH, open(books, PortfolioHandler::get));
             cfg.routes.post(
                 InvestmentsHandler.PRICES_PATH, open(books, InvestmentsHandler::putPrice));
             cfg.routes.post(
