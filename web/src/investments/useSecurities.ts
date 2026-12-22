@@ -56,6 +56,7 @@ function useRefresh() {
   return () => {
     void client.invalidateQueries({ queryKey: ['securities'] })
     void client.invalidateQueries({ queryKey: ['investments'] })
+    void client.invalidateQueries({ queryKey: ['portfolio'] })
   }
 }
 

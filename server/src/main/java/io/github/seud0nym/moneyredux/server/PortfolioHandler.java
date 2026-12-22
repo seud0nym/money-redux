@@ -91,6 +91,7 @@ final class PortfolioHandler {
 
     return new Portfolio(
         base,
+        counted.size(),
         total,
         positions.stream()
             .sorted(

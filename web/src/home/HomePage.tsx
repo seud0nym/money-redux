@@ -1,10 +1,12 @@
 import { Alert, Button, Group, Popover, SimpleGrid, Stack, Switch, Title } from '@mantine/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { AllocationPanel } from './AllocationPanel'
 import { BillsPanel } from './BillsPanel'
 import { FavouritesPanel } from './FavouritesPanel'
 import { ForecastPanel } from './ForecastPanel'
 import { Panel } from './Panel'
+import { PerformancePanel } from './PerformancePanel'
 import { readPanelChoice, savePanelChoice, type PanelChoice } from './panelChoice'
 import { SpendingPanel } from './SpendingPanel'
 
@@ -14,6 +16,8 @@ const PANELS = [
   { id: 'bills', title: 'home.bills.title', Content: BillsPanel },
   { id: 'forecast', title: 'home.forecast.title', Content: ForecastPanel },
   { id: 'spending', title: 'home.spending.title', Content: SpendingPanel },
+  { id: 'allocation', title: 'home.allocation.title', Content: AllocationPanel },
+  { id: 'performance', title: 'home.performance.title', Content: PerformancePanel },
 ]
 
 // A wide window reads down the left column, then the right, so the markup order stays the same.

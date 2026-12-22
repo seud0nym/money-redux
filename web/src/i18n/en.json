@@ -54,6 +54,51 @@
       "empty": "No spending in this period.",
       "omitted_one": "{{number}} account in another currency is left out.",
       "omitted_other": "{{number}} accounts in another currency are left out."
+    },
+    "investments": {
+      "loading": "Loading investments",
+      "failed": "The investments could not be loaded.",
+      "none": "No open investment accounts.",
+      "all": "Investments"
+    },
+    "allocation": {
+      "title": "Investment allocation",
+      "asAt": "As at {{date}}",
+      "total": "Total value: {{amount}}",
+      "totalUnknown": "The total value is too large to work out.",
+      "empty": "Nothing to allocate.",
+      "chartLabel": "Pie chart of the investment allocation",
+      "legend": "Allocation",
+      "cash": "Cash",
+      "other_one": "Other ({{number}} holding)",
+      "other_other": "Other ({{number}} holdings)",
+      "showOther": "Show the other holdings",
+      "hideOther": "Hide the other holdings",
+      "leftOut": "Left out",
+      "leftOutItem": "{{name}}: {{reason}}",
+      "cashIn": "Cash in {{currency}}",
+      "reason": {
+        "NO_PRICE": "no price",
+        "OTHER_CURRENCY": "another currency",
+        "NEGATIVE": "short or negative",
+        "VALUE_UNKNOWN": "value too large"
+      },
+      "valueOnly_one": "{{number}} account kept by valuation is not included, worth {{amount}}.",
+      "valueOnly_other": "{{number}} accounts kept by valuation are not included, worth {{amount}}.",
+      "valueOnlyUnknown_one": "{{number}} account kept by valuation is not included. Its value is not known in {{currency}}.",
+      "valueOnlyUnknown_other": "{{number}} accounts kept by valuation are not included. Their combined value is not known in {{currency}}."
+    },
+    "performance": {
+      "title": "Investment performance",
+      "best": "Best",
+      "poorest": "Poorest",
+      "up": "Up {{percent}}",
+      "down": "Down {{percent}}",
+      "unchanged": "No change",
+      "averageCost": "Average cost {{amount}} per unit",
+      "none": "No security can be ranked.",
+      "unknownCost_one": "{{number}} held security could not be ranked because its cost is not known.",
+      "unknownCost_other": "{{number}} held securities could not be ranked because their cost is not known."
     }
   },
   "theme": {
