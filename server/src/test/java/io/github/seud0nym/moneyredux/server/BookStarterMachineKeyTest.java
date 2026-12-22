@@ -48,7 +48,7 @@ class BookStarterMachineKeyTest {
     book = tmp.resolve("machine.sqlite");
     dataKey = BookUnlock.newDataKey();
     Book.create(book, dataKey, log).close();
-    KeyFile.create(dataKey, PasswordKey.utf8Nfc(PASSWORD)).write(book, log);
+    KeyFile.create(dataKey, PasswordKey.utf8Nfc(PASSWORD)).writeFirst(book, log);
     logBuffer.reset();
   }
 
@@ -77,7 +77,8 @@ class BookStarterMachineKeyTest {
   /** Adds a machine wrap to the book's key file; returns the key as the API would show it. */
   private String addMachineWrap() {
     byte[] machineKey = MachineKey.create();
-    KeyFile.read(book, log).withMachineWrap(machineKey, dataKey).write(book, log);
+    KeyFile keys = KeyFile.read(book, log);
+    keys.withMachineWrap(machineKey, dataKey).replace(book, keys.fileKeyId(), log);
     return new String(MachineKey.format(machineKey));
   }
 
@@ -133,7 +134,8 @@ class BookStarterMachineKeyTest {
   @Test
   void aRevokedMachineKeyStartsLockedAndLogsUnlockFailed() throws Exception {
     String key = addMachineWrap();
-    KeyFile.read(book, log).without(KeyFile.MACHINE).write(book, log);
+    KeyFile keys = KeyFile.read(book, log);
+    keys.without(KeyFile.MACHINE).replace(book, keys.fileKeyId(), log);
     try (BookHolder h = start(keyFile(key))) {
       assertEquals(BookState.LOCKED, h.status().state());
     }

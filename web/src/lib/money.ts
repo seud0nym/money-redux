@@ -1,3 +1,5 @@
+import { decimalString } from './scaled'
+
 /** The locale for `Intl`: the UI language when it is a real locale (not the pseudo-locale), else the browser's. */
 export function intlLocale(language: string): string | undefined {
   try {
@@ -33,4 +35,22 @@ export function formatMoney(
   return format.format(
     `${negative ? '-' : ''}${whole}${digits ? `.${fraction}` : ''}` as `${number}`,
   )
+}
+
+/**
+ * Formats a price per unit (x 10^10, major units) as money in `currency`: at least the currency's minor
+ * units (`digits`), and up to two decimals more.
+ */
+export function formatUnitPrice(
+  priceE10: bigint | number,
+  currency: string,
+  digits: number,
+  locale?: string,
+): string {
+  return new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits + 2,
+  }).format(decimalString(priceE10, 10))
 }

@@ -89,6 +89,8 @@ const NAV_ENTRIES = [
   { to: '/accounts', label: 'nav.accounts' },
   { to: '/bills', label: 'nav.bills' },
   { to: '/investments', label: 'nav.investments' },
+  { to: '/payees', label: 'nav.payees' },
+  { to: '/categories', label: 'nav.categories' },
   { to: '/import', label: 'nav.import' },
   { to: '/settings', label: 'nav.settings' },
   { to: '/about', label: 'nav.about' },

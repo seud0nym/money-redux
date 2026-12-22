@@ -13,7 +13,9 @@
     "settings": "Settings",
     "menu": "Menu",
     "openMenu": "Open menu",
-    "closeMenu": "Close menu"
+    "closeMenu": "Close menu",
+    "payees": "Payees",
+    "categories": "Categories"
   },
   "home": {
     "title": "Home",
@@ -54,6 +56,51 @@
       "empty": "No spending in this period.",
       "omitted_one": "{{number}} account in another currency is left out.",
       "omitted_other": "{{number}} accounts in another currency are left out."
+    },
+    "investments": {
+      "loading": "Loading investments",
+      "failed": "The investments could not be loaded.",
+      "none": "No open investment accounts.",
+      "all": "Investments"
+    },
+    "allocation": {
+      "title": "Investment allocation",
+      "asAt": "As at {{date}}",
+      "total": "Total value: {{amount}}",
+      "totalUnknown": "The total value is too large to work out.",
+      "empty": "Nothing to allocate.",
+      "chartLabel": "Pie chart of the investment allocation",
+      "legend": "Allocation",
+      "cash": "Cash",
+      "other_one": "Other ({{number}} holding)",
+      "other_other": "Other ({{number}} holdings)",
+      "showOther": "Show the other holdings",
+      "hideOther": "Hide the other holdings",
+      "leftOut": "Left out",
+      "leftOutItem": "{{name}}: {{reason}}",
+      "cashIn": "Cash in {{currency}}",
+      "reason": {
+        "NO_PRICE": "no price",
+        "OTHER_CURRENCY": "another currency",
+        "NEGATIVE": "short or negative",
+        "VALUE_UNKNOWN": "value too large"
+      },
+      "valueOnly_one": "{{number}} account kept by valuation is not included, worth {{amount}}.",
+      "valueOnly_other": "{{number}} accounts kept by valuation are not included, worth {{amount}}.",
+      "valueOnlyUnknown_one": "{{number}} account kept by valuation is not included. Its value is not known in {{currency}}.",
+      "valueOnlyUnknown_other": "{{number}} accounts kept by valuation are not included. Their combined value is not known in {{currency}}."
+    },
+    "performance": {
+      "title": "Investment performance",
+      "best": "Best",
+      "poorest": "Poorest",
+      "up": "Up {{percent}}",
+      "down": "Down {{percent}}",
+      "unchanged": "No change",
+      "averageCost": "Average cost {{amount}} per unit",
+      "none": "No security can be ranked.",
+      "unknownCost_one": "{{number}} held security could not be ranked because its cost is not known.",
+      "unknownCost_other": "{{number}} held securities could not be ranked because their cost is not known."
     }
   },
   "theme": {
@@ -461,7 +508,7 @@
     "appAccounts": "These accounts were made here and are not in the Money file, so they are left alone. If Money has one of them under another name, it is in this book twice.",
     "removal": {
       "title": "Entries made here would be removed",
-      "intro": "A re-import puts the accounts that come from Money back to what the Money file says. This would remove what you added to them here, prices entered here for Money’s securities, and payees and categories made here that nothing uses any more:",
+      "intro": "A re-import puts the accounts that come from Money back to what the Money file says. This would remove what you added to them here, prices entered here for Money’s securities, and payees, categories and classification values made here that nothing uses any more:",
       "confirm_one": "Remove this {{count, number}} entry made here",
       "confirm_other": "Remove these {{count, number}} entries made here",
       "again": "To go ahead, tick the box, enter the Money file’s password again if it has one, and choose Import."
@@ -951,6 +998,67 @@
       "bookSecretWrong": "The backup password is right, but that does not open the book inside it. The book has the password and recovery key it had when the backup was made.",
       "back": "Back",
       "hide": "Hide"
+    }
+  },
+  "lists": {
+    "name": "Name",
+    "search": "Search",
+    "showHidden": "Show hidden",
+    "hiddenTag": "Hidden",
+    "loading": "Loading",
+    "edit": "Edit",
+    "editNamed": "Edit {{name}}",
+    "hide": "Hide",
+    "hideNamed": "Hide {{name}}",
+    "unhide": "Unhide",
+    "unhideNamed": "Unhide {{name}}",
+    "save": "Save",
+    "cancel": "Cancel",
+    "showMore": "Show more",
+    "required": "Enter a value.",
+    "stale": "This was changed elsewhere after it was opened. Close this and open it again.",
+    "payees": {
+      "title": "Payees",
+      "failed": "The payees could not be loaded.",
+      "empty": "No payees to show.",
+      "matched": "(matched “{{alias}}”)",
+      "editTitle": "Edit payee",
+      "defaultCategory": "Default category",
+      "noCategory": "None",
+      "notes": "Notes",
+      "aliases": "Aliases",
+      "matchType": "Match type, alias {{number}}",
+      "alias": "Alias {{number}}",
+      "removeAlias": "Remove alias {{number}}",
+      "addAlias": "Add alias",
+      "aliasUsed": "Another alias already uses this text.",
+      "match": {
+        "contains": "Contains",
+        "exact": "Is exactly",
+        "starts_with": "Starts with",
+        "ends_with": "Ends with",
+        "regex": "Matches pattern (regex)"
+      }
+    },
+    "categories": {
+      "title": "Categories",
+      "failed": "The categories could not be loaded.",
+      "empty": "No categories to show.",
+      "editTitle": "Edit category"
+    },
+    "merge": {
+      "open": "Merge",
+      "openNamed": "Merge {{name}}",
+      "payeeTitle": "Merge payee",
+      "categoryTitle": "Merge category",
+      "into": "Merge into",
+      "findPayee": "Find payee",
+      "choose": "Choose one",
+      "continue": "Continue",
+      "submit": "Merge",
+      "confirm": "Merge “{{from}}” into “{{into}}”?",
+      "warning": "Everything that uses “{{from}}” moves across, and “{{from}}” is deleted. This cannot be undone.",
+      "sameSubcategory": "Both have a subcategory with the same name. Rename one of them first."
     }
   }
 }

@@ -137,7 +137,7 @@ class RekeyTest {
       BookSetup.create(b.dsl(), "CANARY_BOOK_NAME_5b7e", "AUD", "en");
       addCanaryRows(b);
     }
-    KeyFile.create(key, PASSWORD, CHEAP).write(at, log);
+    KeyFile.create(key, PASSWORD, CHEAP).writeFirst(at, log);
     return key;
   }
 

@@ -92,7 +92,7 @@ class BackupTest {
       BookSetup.create(b.dsl(), name, "AUD", "en");
     }
     if (key != null) {
-      KeyFile.create(key, password, CHEAP).write(at, log);
+      KeyFile.create(key, password, CHEAP).writeFirst(at, log);
     }
     return key;
   }

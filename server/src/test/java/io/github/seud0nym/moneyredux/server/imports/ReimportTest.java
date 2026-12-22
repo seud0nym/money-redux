@@ -323,6 +323,26 @@ class ReimportTest {
         .fetchOne(PAYEE.ID);
   }
 
+  private long appValue(Long parentId, String name) {
+    return bk.dsl()
+        .insertInto(CLASSIFICATION_VALUE)
+        .set(CLASSIFICATION_VALUE.UID, Uid.next())
+        .set(CLASSIFICATION_VALUE.CLASSIFICATION_ID, id(CLASSIFICATION, 1701))
+        .set(CLASSIFICATION_VALUE.PARENT_ID, parentId)
+        .set(CLASSIFICATION_VALUE.NAME, name)
+        .returning(CLASSIFICATION_VALUE.ID)
+        .fetchOne(CLASSIFICATION_VALUE.ID);
+  }
+
+  private void tag(long txnId, long valueId) {
+    bk.dsl()
+        .insertInto(TXN_CLASSIFICATION)
+        .set(TXN_CLASSIFICATION.TXN_ID, txnId)
+        .set(TXN_CLASSIFICATION.CLASSIFICATION_ID, id(CLASSIFICATION, 1701))
+        .set(TXN_CLASSIFICATION.VALUE_ID, valueId)
+        .execute();
+  }
+
   /** An expense category made in the app, under the category with this id, or at the top. */
   private long appCategory(Long parentId, String name) {
     long depth =
@@ -663,6 +683,7 @@ class ReimportTest {
         .set(TXN_CLASSIFICATION.TXN_ID, id(TXN, 1006))
         .set(TXN_CLASSIFICATION.CLASSIFICATION_ID, id(CLASSIFICATION, 1701))
         .set(TXN_CLASSIFICATION.VALUE_ID, id(CLASSIFICATION_VALUE, 601))
+        .set(TXN_CLASSIFICATION.UPDATED_AT_MS, after)
         .execute();
     // Columns Money does not hold are the app's: kept, and not an edit to replace.
     bk.dsl()
@@ -1295,6 +1316,87 @@ class ReimportTest {
             .getCategoryId());
     assertEquals(1L, r.synced("category", SyncAction.INSERTED));
     assertEquals(0L, r.synced(SyncAction.APP_REMOVED));
+  }
+
+  @Test
+  void classificationValuesMadeInTheAppGoOnlyWhenNothingUsesThem() {
+    run(money());
+    long parent = appValue(null, "CANARY_UNUSED_PARENT");
+    long child = appValue(parent, "CANARY_UNUSED_CHILD");
+    long underMoneys = appValue(id(CLASSIFICATION_VALUE, 601), "CANARY_UNUSED_SUB");
+    // Kept: used in an account made in the app, so is its parent.
+    long usedParent = appValue(null, "CANARY_USED_PARENT");
+    long used = appValue(usedParent, "CANARY_USED");
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    tag(appTxn(account, null, null, -50), used);
+    // Used only by an imported transaction, which goes back to Money's value.
+    long swapped = appValue(null, "CANARY_SWAPPED");
+    bk.dsl()
+        .update(TXN_CLASSIFICATION)
+        .set(TXN_CLASSIFICATION.VALUE_ID, swapped)
+        .where(TXN_CLASSIFICATION.TXN_ID.eq(id(TXN, 1001)))
+        .execute();
+
+    ImportResult r = runConfirming(4, money());
+
+    assertEquals(
+        0,
+        count(CLASSIFICATION_VALUE, parent)
+            + count(CLASSIFICATION_VALUE, child)
+            + count(CLASSIFICATION_VALUE, underMoneys)
+            + count(CLASSIFICATION_VALUE, swapped));
+    assertEquals(2, count(CLASSIFICATION_VALUE, usedParent) + count(CLASSIFICATION_VALUE, used));
+    assertEquals(4L, r.synced("classification_value", SyncAction.APP_REMOVED));
+    assertEquals(4L, countsJson(r.importRunId(), "$.tables.classification_value.app_removed"));
+  }
+
+  @Test
+  void aClassificationValueMadeInBothUnderOneNameAndParentIsMoneys() {
+    run(money());
+    long top = appValue(null, "CANARY_NEW_TOP");
+    long sub = appValue(top, "CANARY_NEW_SUB");
+    long underMoneys = appValue(id(CLASSIFICATION_VALUE, 601), "CANARY_NEW_UNDER");
+    long unused = appValue(null, "CANARY_NEW_UNUSED");
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long txn = appTxn(account, null, null, -50);
+    tag(txn, sub);
+
+    ImportResult r =
+        run(
+            money()
+                .classificationValue(602, 1701L, null, "CANARY_NEW_TOP")
+                .classificationValue(603, 1701L, 602L, "Canary_New_Sub")
+                .classificationValue(604, 1701L, 601L, "CANARY_NEW_UNDER")
+                .classificationValue(605, 1701L, null, "CANARY_NEW_UNUSED"));
+
+    assertEquals(top, id(CLASSIFICATION_VALUE, 602));
+    assertEquals(sub, id(CLASSIFICATION_VALUE, 603));
+    assertEquals(underMoneys, id(CLASSIFICATION_VALUE, 604));
+    assertEquals(unused, id(CLASSIFICATION_VALUE, 605));
+    assertEquals(
+        sub,
+        bk.dsl()
+            .selectFrom(TXN_CLASSIFICATION)
+            .where(TXN_CLASSIFICATION.TXN_ID.eq(txn))
+            .fetchSingle()
+            .getValueId());
+    assertEquals(0L, r.synced("classification_value", SyncAction.INSERTED));
+    assertEquals(0L, r.synced(SyncAction.APP_REMOVED));
+  }
+
+  /**
+   * Under another parent it is not the same value: Money's is added and the app's, unused, goes.
+   */
+  @Test
+  void aClassificationValueWithTheNameUnderAnotherParentIsNotMoneys() {
+    run(money());
+    long app = appValue(null, "CANARY_NEW_SUB");
+
+    ImportResult r =
+        runConfirming(1, money().classificationValue(602, 1701L, 601L, "CANARY_NEW_SUB"));
+
+    assertEquals(0, count(CLASSIFICATION_VALUE, app));
+    assertEquals(1L, r.synced("classification_value", SyncAction.INSERTED));
   }
 
   /**

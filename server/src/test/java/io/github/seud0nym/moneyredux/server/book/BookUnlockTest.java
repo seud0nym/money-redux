@@ -64,7 +64,7 @@ class BookUnlockTest {
   private static byte[] makeBook(Path at, byte[] password, Log log) {
     byte[] key = BookUnlock.newDataKey();
     Book.create(at, key, log).close();
-    KeyFile.create(key, password, CHEAP).write(at, log);
+    KeyFile.create(key, password, CHEAP).writeFirst(at, log);
     return key;
   }
 
@@ -193,7 +193,7 @@ class BookUnlockTest {
   @Test
   void aBookThatDoesNotExistPassesThroughAsABookException() throws IOException {
     assumeTrue(CIPHER, "needs sqlite-jdbc-crypt");
-    KeyFile.create(dataKey, PASSWORD, CHEAP).write(file, log);
+    KeyFile.create(dataKey, PASSWORD, CHEAP).writeFirst(file, log);
     BookException e =
         assertThrows(BookException.class, () -> BookUnlock.withPassword(file, PASSWORD, log));
     assertEquals(BookException.Reason.NOT_FOUND, e.reason());
@@ -207,7 +207,9 @@ class BookUnlockTest {
     byte[] machine = new byte[32];
     Arrays.fill(machine, (byte) 0x6D);
     Book.create(file, dataKey, log).close();
-    KeyFile.create(dataKey, PASSWORD, CHEAP).withMachineWrap(machine, dataKey).write(file, log);
+    KeyFile.create(dataKey, PASSWORD, CHEAP)
+        .withMachineWrap(machine, dataKey)
+        .writeFirst(file, log);
 
     assertOpens(BookUnlock.withSecret(file, KeyFile.MACHINE, machine, log));
     byte[] wrong = machine.clone();
@@ -226,7 +228,7 @@ class BookUnlockTest {
     Book.create(file, dataKey, log).close();
     KeyFile.create(dataKey, PASSWORD, CHEAP)
         .withPasswordWrap(KeyFile.userHolder(uid), userPassword, dataKey, CHEAP)
-        .write(file, log);
+        .writeFirst(file, log);
 
     assertOpens(BookUnlock.withSecret(file, uid, userPassword, log));
     assertEquals(

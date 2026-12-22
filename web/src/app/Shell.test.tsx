@@ -21,7 +21,17 @@ vi.mock('../api/client', () => ({
   },
 }))
 
-const ENTRIES = ['Home', 'Accounts', 'Bills', 'Investments', 'Import', 'Settings', 'About']
+const ENTRIES = [
+  'Home',
+  'Accounts',
+  'Bills',
+  'Investments',
+  'Payees',
+  'Categories',
+  'Import',
+  'Settings',
+  'About',
+]
 
 // jsdom has no layout, so the widths the header measures are made up: the logo, the hidden copy of
 // the menu (by the length of its text, as a longer language is wider) and the buttons.
@@ -85,9 +95,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-// The English copy of the menu is about 660 wide here, the pseudo-locale's well over 900.
+// The English header needs about 1030 here, the pseudo-locale's over 1500.
 const NARROW = 600
-const WIDE = 1024
+const WIDE = 1200
 
 describe('header menu in a narrow window', () => {
   it('puts every entry and the server state behind a menu button', async () => {

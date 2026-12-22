@@ -308,14 +308,16 @@ public final class Rekey {
     }
     after.accept(Step.BOOK_REPLACED);
     try {
-      if (newKeys != null) {
-        Files.move(
-            keysNew,
-            KeyFile.pathFor(bookFile),
-            StandardCopyOption.ATOMIC_MOVE,
-            StandardCopyOption.REPLACE_EXISTING);
-      } else {
-        Files.deleteIfExists(KeyFile.pathFor(bookFile));
+      synchronized (KeyFile.WRITES) {
+        if (newKeys != null) {
+          Files.move(
+              keysNew,
+              KeyFile.pathFor(bookFile),
+              StandardCopyOption.ATOMIC_MOVE,
+              StandardCopyOption.REPLACE_EXISTING);
+        } else {
+          Files.deleteIfExists(KeyFile.pathFor(bookFile));
+        }
       }
     } catch (IOException | RuntimeException e) {
       throw fail(log, new RekeyException(RekeyException.Reason.KEY_FILE_PENDING, e));
@@ -486,7 +488,7 @@ public final class Rekey {
    * Renames a key file that no longer belongs to the book to {@code <book>.keys.unused}, or the
    * first {@code .unused.<n>} free: never over another, and never deleted.
    */
-  private static void setAside(Path keys, Path bookFile, Log log) throws IOException {
+  static void setAside(Path keys, Path bookFile, Log log) throws IOException {
     Path target = unusedKeyFilePathFor(bookFile);
     for (int n = 2; Files.exists(target, LinkOption.NOFOLLOW_LINKS); n++) {
       if (n > 1_000) {

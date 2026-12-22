@@ -15,6 +15,7 @@ import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import io.github.seud0nym.moneyredux.server.book.RecoveryKey;
+import io.github.seud0nym.moneyredux.server.book.Rekey;
 import io.github.seud0nym.moneyredux.server.standalone.Guard;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
@@ -153,7 +154,7 @@ class BookApiTest {
     assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     byte[] dataKey = BookUnlock.newDataKey();
     Book.create(file, dataKey, log).close();
-    KeyFile.create(dataKey, PasswordKey.utf8Nfc(PASSWORD)).write(file, log);
+    KeyFile.create(dataKey, PasswordKey.utf8Nfc(PASSWORD)).writeFirst(file, log);
     return dataKey;
   }
 
@@ -395,6 +396,26 @@ class BookApiTest {
   }
 
   @Test
+  void setupEncryptedSetsAsideAKeyFileLeftWithoutItsBookAndNeverReplacesIt() throws Exception {
+    Path file = tmp.resolve("stray-keys.sqlite");
+    Files.writeString(KeyFile.pathFor(file), "CANARY_UNRELATED_FILE_c41e");
+    start(Mode.SERVER, file);
+    String recovery = setupKey().json().get("recoveryKey").asText();
+    String lastGroup = recovery.substring(recovery.length() - 4);
+
+    assertState(
+        post("/api/book/setup/encrypted", "{\"lastGroup\":" + quote(lastGroup) + "}"),
+        "UNLOCKED",
+        true);
+
+    assertEquals("CANARY_UNRELATED_FILE_c41e", Files.readString(Rekey.unusedKeyFilePathFor(file)));
+    restart();
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    assertFalse(logged().contains("CANARY_UNRELATED_FILE_c41e"));
+    assertFalse(logged().contains("stray-keys"));
+  }
+
+  @Test
   void setupEncryptedWithoutSetupKeyFirstIs409SetupNotStarted() throws Exception {
     Path file = tmp.resolve("nokey.sqlite");
     start(Mode.SERVER, file);
@@ -559,7 +580,8 @@ class BookApiTest {
     Path file = tmp.resolve("otherkeys.sqlite");
     encryptedBook(file);
     // The same password opens this key file, but it holds another book's data key.
-    KeyFile.create(BookUnlock.newDataKey(), PasswordKey.utf8Nfc(PASSWORD)).write(file, log);
+    KeyFile.create(BookUnlock.newDataKey(), PasswordKey.utf8Nfc(PASSWORD))
+        .replace(file, KeyFile.read(file, log).fileKeyId(), log);
     start(Mode.SERVER, file);
     assertError(unlock(PASSWORD), 409, "BOOK_KEY_FILE_INVALID");
   }
@@ -934,7 +956,8 @@ class BookApiTest {
     Path file = tmp.resolve("paired-wrongly.sqlite");
     byte[] dataKey = encryptedBook(file);
     // A restore paired this book with another book's key file, made with the same password.
-    KeyFile.create(BookUnlock.newDataKey(), PasswordKey.utf8Nfc(PASSWORD)).write(file, log);
+    KeyFile.create(BookUnlock.newDataKey(), PasswordKey.utf8Nfc(PASSWORD))
+        .replace(file, KeyFile.read(file, log).fileKeyId(), log);
     start(Mode.SERVER, file);
     assertState(unlockWithRecoveryKey(new String(RecoveryKey.format(dataKey))), "UNLOCKED", true);
 

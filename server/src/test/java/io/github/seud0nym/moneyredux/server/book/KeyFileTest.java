@@ -18,6 +18,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,6 +26,8 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
@@ -82,10 +85,28 @@ class KeyFileTest {
     Files.write(KeyFile.pathFor(book), JSON.writeValueAsBytes(node));
   }
 
-  private KeyFile writeValid() {
+  /** A valid first key file, in place of any an earlier step of the test left. */
+  private KeyFile writeValid() throws IOException {
+    Files.deleteIfExists(KeyFile.pathFor(book));
     KeyFile f = KeyFile.create(dataKey, PASSWORD, CHEAP);
-    f.write(book, log);
+    f.writeFirst(book, log);
     return f;
+  }
+
+  /** Puts {@code next} in place of the key file that is there. */
+  private void replaceInPlace(KeyFile next) {
+    next.replace(book, KeyFile.read(book, log).fileKeyId(), log);
+  }
+
+  private byte[] keyFileBytes() throws IOException {
+    return Files.readAllBytes(KeyFile.pathFor(book));
+  }
+
+  private void assertNoPathLogged() {
+    String logged = out.toString(UTF_8);
+    assertFalse(logged.contains(CANARY_DIR), "no path in the log");
+    assertFalse(logged.contains("book.db"), "no file name in the log");
+    assertFalse(logged.contains("CANARY_PASSWORD_5e1d"), "no secret in the log");
   }
 
   private ObjectNode wrap(int i) throws IOException {
@@ -129,7 +150,7 @@ class KeyFileTest {
   // ---- round trip and wrong secrets ------------------------------------------------------------
 
   @Test
-  void aWrittenKeyFileReadsBackAndTheDataKeyUnwrapsWithThePassword() {
+  void aWrittenKeyFileReadsBackAndTheDataKeyUnwrapsWithThePassword() throws IOException {
     KeyFile created = writeValid();
     KeyFile read = KeyFile.read(book, log);
 
@@ -164,7 +185,7 @@ class KeyFileTest {
   }
 
   @Test
-  void aWrongPasswordIsUnlockFailed() {
+  void aWrongPasswordIsUnlockFailed() throws IOException {
     writeValid();
     KeyFile read = KeyFile.read(book, log);
     byte[] wrong = "CANARY_PASSWORD_5e1e".getBytes(UTF_8);
@@ -198,7 +219,7 @@ class KeyFileTest {
 
   @Test
   void thePublicCreateStoresTheDefaultArgonParametersInTheWrap() throws IOException {
-    KeyFile.create(dataKey, PASSWORD).write(book, log);
+    KeyFile.create(dataKey, PASSWORD).writeFirst(book, log);
     JsonNode w = wrap(0);
     assertEquals(65_536, w.get("memoryKib").asInt());
     assertEquals(3, w.get("iterations").asInt());
@@ -252,7 +273,7 @@ class KeyFileTest {
     KeyFile f =
         KeyFile.create(dataKey, PASSWORD, CHEAP)
             .withPasswordWrap(KeyFile.userHolder(uid), PASSWORD, dataKey, CHEAP);
-    f.write(book, log);
+    f.writeFirst(book, log);
     JsonNode a = wrap(0);
     JsonNode b = wrap(1);
     assertFalse(a.get("salt").asText().equals(b.get("salt").asText()));
@@ -267,7 +288,7 @@ class KeyFileTest {
         KeyFile.create(dataKey, PASSWORD, CHEAP)
             .withPasswordWrap(
                 KeyFile.userHolder(uid), PASSWORD, dataKey, new PasswordKey.Params(128, 2, 2));
-    f.write(book, log);
+    f.writeFirst(book, log);
     ObjectNode root = json();
     JsonNode user = null;
     JsonNode shared = null;
@@ -309,7 +330,7 @@ class KeyFileTest {
     KeyFile.create(dataKey, PASSWORD, CHEAP)
         .withPasswordWrap(KeyFile.userHolder(uid), PASSWORD, dataKey, CHEAP)
         .without(KeyFile.PASSWORD)
-        .write(book, log);
+        .writeFirst(book, log);
     ObjectNode root = json();
     firstWrap(root).put("holder", KeyFile.PASSWORD);
     putJson(root);
@@ -342,7 +363,7 @@ class KeyFileTest {
     ObjectNode mine = json();
     ObjectNode other = (ObjectNode) JSON.readTree(JSON.writeValueAsBytes(mine));
     // Another file's wrap, same password, the same data key: only the file_key_id differs.
-    KeyFile.create(dataKey, PASSWORD, CHEAP).write(book, log);
+    replaceInPlace(KeyFile.create(dataKey, PASSWORD, CHEAP));
     ObjectNode foreign = json();
     other.set("fileKeyId", foreign.get("fileKeyId"));
     putJson(other);
@@ -386,7 +407,7 @@ class KeyFileTest {
     KeyFile f =
         KeyFile.create(dataKey, PASSWORD, CHEAP)
             .withPasswordWrap(KeyFile.userHolder(uid), userPassword, dataKey, CHEAP);
-    f.write(book, log);
+    f.writeFirst(book, log);
 
     KeyFile read = KeyFile.read(book, log);
     assertEquals(List.of(KeyFile.PASSWORD, uid), read.holders());
@@ -427,7 +448,9 @@ class KeyFileTest {
     for (int i = 0; i < machine.length; i++) {
       machine[i] = (byte) (0x40 + i);
     }
-    KeyFile.create(dataKey, PASSWORD, CHEAP).withMachineWrap(machine, dataKey).write(book, log);
+    KeyFile.create(dataKey, PASSWORD, CHEAP)
+        .withMachineWrap(machine, dataKey)
+        .writeFirst(book, log);
 
     JsonNode m = null;
     for (JsonNode w : json().get("wraps")) {
@@ -487,7 +510,7 @@ class KeyFileTest {
     writeValid();
     byte[] other = "CANARY_PASSWORD_other_21".getBytes(UTF_8);
     KeyFile second = KeyFile.create(dataKey, other, CHEAP);
-    second.write(book, log);
+    replaceInPlace(second);
 
     assertFalse(Files.exists(KeyFile.tempPathFor(book)));
     KeyFile read = KeyFile.read(book, log);
@@ -507,7 +530,7 @@ class KeyFileTest {
     writeValid();
     Files.setPosixFilePermissions(
         KeyFile.pathFor(book), PosixFilePermissions.fromString("rw-r--r--"));
-    KeyFile.create(dataKey, PASSWORD, CHEAP).write(book, log);
+    replaceInPlace(KeyFile.create(dataKey, PASSWORD, CHEAP));
     assertEquals(
         "rw-------",
         PosixFilePermissions.toString(Files.getPosixFilePermissions(KeyFile.pathFor(book))));
@@ -521,7 +544,7 @@ class KeyFileTest {
 
     KeyFile f = KeyFile.create(dataKey, PASSWORD, CHEAP);
     assertEquals(
-        BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED, reasonOf(() -> f.write(book, log)));
+        BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED, reasonOf(() -> replaceInPlace(f)));
     assertArrayEquals(before, Files.readAllBytes(KeyFile.pathFor(book)));
     assertEquals("leftover", Files.readString(KeyFile.tempPathFor(book)));
   }
@@ -614,7 +637,7 @@ class KeyFileTest {
     }
     KeyFile big = f;
     assertEquals(
-        BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED, reasonOf(() -> big.write(book, log)));
+        BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED, reasonOf(() -> replaceInPlace(big)));
     assertArrayEquals(before, Files.readAllBytes(KeyFile.pathFor(book)));
     assertFalse(Files.exists(KeyFile.tempPathFor(book)));
     KeyFile.read(book, log).unwrap(KeyFile.PASSWORD, PASSWORD);
@@ -625,7 +648,8 @@ class KeyFileTest {
     Path nowhere = tmp.resolve("no_such_folder").resolve("book.db");
     KeyFile f = KeyFile.create(dataKey, PASSWORD, CHEAP);
     assertEquals(
-        BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED, reasonOf(() -> f.write(nowhere, log)));
+        BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED,
+        reasonOf(() -> f.writeFirst(nowhere, log)));
   }
 
   @Test
@@ -653,6 +677,190 @@ class KeyFileTest {
     KeyFile.deleteLeftover(book, log);
     writeValid();
     assertTrue(Files.exists(KeyFile.pathFor(book)));
+  }
+
+  // ---- a first write, a replacement, and overlapping writes (issue #290) ------------------------
+
+  @Test
+  void aFirstWriteNeverReplacesAnythingAtTheKeyFilesName() throws IOException {
+    Path keys = KeyFile.pathFor(book);
+    KeyFile f = KeyFile.create(dataKey, PASSWORD, CHEAP);
+
+    writeValid();
+    byte[] another = keyFileBytes();
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_EXISTS, reasonOf(() -> f.writeFirst(book, log)));
+    assertArrayEquals(another, keyFileBytes());
+
+    Files.writeString(keys, "CANARY_UNRELATED_FILE_c41e");
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_EXISTS, reasonOf(() -> f.writeFirst(book, log)));
+    assertEquals("CANARY_UNRELATED_FILE_c41e", Files.readString(keys));
+
+    Files.delete(keys);
+    Files.createDirectory(keys);
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_EXISTS, reasonOf(() -> f.writeFirst(book, log)));
+    assertTrue(Files.isDirectory(keys));
+
+    assertFalse(Files.exists(KeyFile.tempPathFor(book)), "its own temporary file is deleted");
+    assertTrue(out.toString(UTF_8).contains("BOOK_KEY_FILE_EXISTS"));
+    assertFalse(out.toString(UTF_8).contains("CANARY_UNRELATED_FILE_c41e"));
+    assertNoPathLogged();
+  }
+
+  @Test
+  void aFirstWriteLeavesADanglingLinkAlone() throws IOException {
+    Path target = tmp.resolve("no_such_target.keys");
+    try {
+      Files.createSymbolicLink(KeyFile.pathFor(book), target);
+    } catch (UnsupportedOperationException | IOException e) {
+      assumeTrue(false, "symbolic links are not available here");
+    }
+    KeyFile f = KeyFile.create(dataKey, PASSWORD, CHEAP);
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_EXISTS, reasonOf(() -> f.writeFirst(book, log)));
+    assertTrue(Files.isSymbolicLink(KeyFile.pathFor(book)));
+    assertFalse(Files.exists(target), "nothing is written through the link");
+  }
+
+  @Test
+  void aFileThatAppearsWhileAFirstWriteRunsIsNotReplaced() throws IOException {
+    KeyFile f = KeyFile.create(dataKey, PASSWORD, CHEAP);
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_EXISTS,
+        reasonOf(() -> f.writeFirst(book, log, () -> put(KeyFile.pathFor(book), "appeared"))));
+    assertEquals("appeared", Files.readString(KeyFile.pathFor(book)));
+    assertFalse(Files.exists(KeyFile.tempPathFor(book)));
+  }
+
+  @Test
+  void aReplacementOfAKeyFileWithAnotherFileKeyIdIsRefused() throws IOException {
+    KeyFile mine = writeValid();
+    replaceInPlace(KeyFile.create(dataKey, PASSWORD, CHEAP));
+    byte[] another = keyFileBytes();
+
+    KeyFile changed = mine.withPasswordWrap(KeyFile.PASSWORD, PASSWORD, dataKey, CHEAP);
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_CHANGED,
+        reasonOf(() -> changed.replace(book, mine.fileKeyId(), log)));
+
+    assertArrayEquals(another, keyFileBytes());
+    assertFalse(Files.exists(KeyFile.tempPathFor(book)));
+    assertTrue(out.toString(UTF_8).contains("BOOK_KEY_FILE_CHANGED"));
+    assertNoPathLogged();
+  }
+
+  @Test
+  void aReplacementOfAMissingOrUnreadableKeyFileIsRefused() throws IOException {
+    KeyFile f = KeyFile.create(dataKey, PASSWORD, CHEAP);
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_CHANGED,
+        reasonOf(() -> f.replace(book, f.fileKeyId(), log)));
+    assertFalse(Files.exists(KeyFile.pathFor(book)));
+
+    Files.writeString(KeyFile.pathFor(book), "not json");
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_CHANGED,
+        reasonOf(() -> f.replace(book, f.fileKeyId(), log)));
+    assertEquals("not json", Files.readString(KeyFile.pathFor(book)));
+    assertFalse(Files.exists(KeyFile.tempPathFor(book)));
+  }
+
+  @Test
+  void aWriteNeitherPublishesNorDeletesATemporaryFileItDidNotMake() throws IOException {
+    KeyFile first = writeValid();
+    byte[] before = keyFileBytes();
+    KeyFile f = first.withPasswordWrap(KeyFile.PASSWORD, PASSWORD, dataKey, CHEAP);
+    Path temp = KeyFile.tempPathFor(book);
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED,
+        reasonOf(() -> f.replace(book, first.fileKeyId(), log, () -> put(temp, "another's"))));
+    assertArrayEquals(before, keyFileBytes());
+    assertEquals("another's", Files.readString(temp));
+  }
+
+  @Test
+  void aPartlyWrittenTemporaryFileIsNeverPublishedAndIsDeleted() throws IOException {
+    KeyFile first = writeValid();
+    byte[] before = keyFileBytes();
+    KeyFile f = first.withPasswordWrap(KeyFile.PASSWORD, PASSWORD, dataKey, CHEAP);
+    Path temp = KeyFile.tempPathFor(book);
+    String half = new String(f.toJson(), UTF_8).substring(0, 100);
+    assertEquals(
+        BookKeyException.Reason.BOOK_KEY_FILE_WRITE_FAILED,
+        reasonOf(() -> f.replace(book, first.fileKeyId(), log, () -> put(temp, half))));
+    assertArrayEquals(before, keyFileBytes());
+    assertFalse(Files.exists(temp));
+  }
+
+  @Test
+  void twoOverlappingReplacementsRunOneAfterTheOther() throws Exception {
+    KeyFile start = writeValid();
+    KeyFile a = start.withPasswordWrap(KeyFile.PASSWORD, PASSWORD, dataKey, CHEAP);
+    KeyFile b = start.withPasswordWrap(KeyFile.PASSWORD, PASSWORD, dataKey, CHEAP);
+    FutureTask<Void> second = new FutureTask<>(() -> b.replace(book, start.fileKeyId(), log), null);
+
+    a.replace(book, start.fileKeyId(), log, () -> startAndWaitUntilBlocked(second));
+    second.get(30, TimeUnit.SECONDS);
+
+    assertArrayEquals(b.toJson(), keyFileBytes(), "the later write, whole");
+    assertFalse(Files.exists(KeyFile.tempPathFor(book)));
+  }
+
+  @Test
+  void twoOverlappingFirstWritesLeaveTheOneThatSucceeded() throws Exception {
+    KeyFile a = KeyFile.create(dataKey, PASSWORD, CHEAP);
+    KeyFile b = KeyFile.create(dataKey, PASSWORD, CHEAP);
+    FutureTask<BookKeyException.Reason> second =
+        new FutureTask<>(() -> reasonOf(() -> b.writeFirst(book, log)));
+
+    a.writeFirst(book, log, () -> startAndWaitUntilBlocked(second));
+
+    assertEquals(BookKeyException.Reason.BOOK_KEY_FILE_EXISTS, second.get(30, TimeUnit.SECONDS));
+    assertArrayEquals(a.toJson(), keyFileBytes());
+    assertFalse(Files.exists(KeyFile.tempPathFor(book)));
+  }
+
+  @Test
+  void theLeftoverSweepWaitsForAWriteInProgress() throws Exception {
+    KeyFile f = KeyFile.create(dataKey, PASSWORD, CHEAP);
+    FutureTask<Void> sweep = new FutureTask<>(() -> KeyFile.deleteLeftover(book, log), null);
+    f.writeFirst(book, log, () -> startAndWaitUntilBlocked(sweep));
+    sweep.get(30, TimeUnit.SECONDS);
+    assertArrayEquals(f.toJson(), keyFileBytes());
+  }
+
+  @Test
+  void setAsideMakesTheNameFreeAndKeepsWhatWasThere() throws IOException {
+    KeyFile.setAside(book, log);
+    writeValid();
+    byte[] old = keyFileBytes();
+    KeyFile.setAside(book, log);
+    assertFalse(Files.exists(KeyFile.pathFor(book)));
+    assertArrayEquals(old, Files.readAllBytes(Rekey.unusedKeyFilePathFor(book)));
+    assertTrue(out.toString(UTF_8).contains("book.key_file_unused"));
+    assertNoPathLogged();
+  }
+
+  private static void put(Path file, String text) {
+    try {
+      Files.writeString(file, text);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /** Runs the task in another thread and returns once it waits for the write that called this. */
+  private static void startAndWaitUntilBlocked(FutureTask<?> task) {
+    Thread t = new Thread(task);
+    t.setDaemon(true);
+    t.start();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+    while (t.getState() != Thread.State.BLOCKED) {
+      assertTrue(t.isAlive() && System.nanoTime() < deadline, "the other write did not wait");
+      Thread.onSpinWait();
+    }
   }
 
   // ---- invalid files ---------------------------------------------------------------------------
@@ -757,7 +965,7 @@ class KeyFileTest {
     KeyFile.create(dataKey, PASSWORD, CHEAP)
         .withMachineWrap(machine, dataKey)
         .without(KeyFile.PASSWORD)
-        .write(book, log);
+        .writeFirst(book, log);
     ObjectNode root = json();
     firstWrap(root).put("holder", KeyFile.PASSWORD);
     putJson(root);
