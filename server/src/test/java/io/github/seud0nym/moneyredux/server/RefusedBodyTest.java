@@ -23,11 +23,7 @@ class RefusedBodyTest extends ScheduleApiTestBase {
     try (Socket socket = new Socket("127.0.0.1", app.port())) {
       OutputStream out = socket.getOutputStream();
       InputStream in = socket.getInputStream();
-      String head =
-          "POST /api/bills/CANARY_UID/enter HTTP/1.1\r\nHost: 127.0.0.1:"
-              + app.port()
-              + "\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\n";
-      out.write(head.getBytes(StandardCharsets.ISO_8859_1));
+      out.write(head().getBytes(StandardCharsets.ISO_8859_1));
       // Long enough for a slow first request to have been answered, had the server not been
       // waiting.
       socket.setSoTimeout(2000);
@@ -42,5 +38,23 @@ class RefusedBodyTest extends ScheduleApiTestBase {
       assertTrue(response.startsWith("http/1.1 415"), response);
       assertFalse(response.contains("connection: close"), response);
     }
+  }
+
+  @Test
+  void aRefusalDoesNotWaitForeverForABodyThatNeverArrives() throws Exception {
+    try (Socket socket = new Socket("127.0.0.1", app.port())) {
+      socket.getOutputStream().write(head().getBytes(StandardCharsets.ISO_8859_1));
+      socket.setSoTimeout(30_000);
+      byte[] buffer = new byte[4096];
+      int read = socket.getInputStream().read(buffer);
+      String response = new String(buffer, 0, Math.max(read, 0), StandardCharsets.UTF_8);
+      assertTrue(response.startsWith("HTTP/1.1 415"), response);
+    }
+  }
+
+  private String head() {
+    return "POST /api/bills/CANARY_UID/enter HTTP/1.1\r\nHost: 127.0.0.1:"
+        + app.port()
+        + "\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\n";
   }
 }
