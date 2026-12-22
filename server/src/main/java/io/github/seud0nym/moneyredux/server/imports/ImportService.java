@@ -243,12 +243,13 @@ public final class ImportService implements AutoCloseable {
       MnyImport.NewBook newBook,
       NewBookFile newFile) {
     ImportStatus outcome = ImportStatus.failed("INTERNAL_ERROR", null);
-    try {
-      Path staging = extractor.extract(file, password, work);
+    // Closed, and so the run's key zeroed, before the finally block tells anyone the run ended.
+    try (Extraction extracted = extractor.extract(file, password, work)) {
       publish(ImportStatus.running(ImportStatus.IMPORTING));
       // Only now, with the Money file read and so its password proved, is a new book made (D18.10).
       Book target = newFile == null ? book : newFile.create();
-      ImportResult r = MnyImport.run(target, staging, confirmed, newBook, log);
+      ImportResult r =
+          MnyImport.run(target, extracted.staging(), extracted.key(), confirmed, newBook, log);
       // Committed: whatever happens next, the import is done and its book is kept.
       outcome = ImportStatus.done(r);
       if (newFile != null) {

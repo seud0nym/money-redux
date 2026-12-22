@@ -33,7 +33,8 @@ final class StagingFixture implements AutoCloseable {
           "0007_payees_classifications.sql",
           "0008_source_identity.sql",
           "0009_bill_links.sql",
-          "0010_holding_values.sql");
+          "0010_holding_values.sql",
+          "0011_card_payment.sql");
 
   /** The fixture's {@code meta.source_identity}: one synthetic Money file. */
   static final String IDENTITY = "0123456789abcdef".repeat(4);
@@ -64,7 +65,7 @@ final class StagingFixture implements AutoCloseable {
       for (String script : SCRIPTS) {
         apply(script);
       }
-      exec("insert into meta (key, value) values ('schema_version', '10')");
+      exec("insert into meta (key, value) values ('schema_version', '11')");
       exec("insert into meta (key, value) values ('source_identity', '" + IDENTITY + "')");
       exec("insert into meta (key, value) values ('extractor_version', 'test')");
       exec("insert into meta (key, value) values ('source_mtime', '" + SAVED_AT + "')");
@@ -183,6 +184,13 @@ final class StagingFixture implements AutoCloseable {
         kind,
         openedOn,
         openingCents);
+  }
+
+  /** Money pays the card in full; its last statement ended on {@code lastStatementOn}, if any. */
+  StagingFixture paidInFull(long id, Integer statementDay, String lastStatementOn) {
+    return set("account", id, "is_paid_in_full", 1)
+        .set("account", id, "statement_day", statementDay)
+        .set("account", id, "last_statement_on", lastStatementOn);
   }
 
   StagingFixture payee(long id, String name, Long parentId, boolean hidden) {

@@ -13,6 +13,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.Users;
+import io.github.seud0nym.moneyredux.server.imports.Extraction;
 import io.github.seud0nym.moneyredux.server.imports.Extractor;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.imports.StagingSamples;
@@ -83,7 +84,7 @@ class ImportNewBookApiTest {
     final List<String> passwords = new CopyOnWriteArrayList<>();
 
     @Override
-    public Path extract(Path money, String password, Path workDir) {
+    public Extraction extract(Path money, String password, Path workDir) {
       passwords.add(password);
       try {
         Path staging =
@@ -102,7 +103,7 @@ class ImportNewBookApiTest {
           ps.setString(2, "extracted_at");
           ps.executeUpdate();
         }
-        return staging;
+        return new Extraction(staging, null);
       } catch (IOException | SQLException e) {
         throw new IllegalStateException(e);
       }

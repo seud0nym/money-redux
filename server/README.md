@@ -494,7 +494,8 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
   through jOOQ, and zeroed when the book closes. A wrong key is `OPEN_FAILED`, carrying the SQLite result code only.
   Every book connection, Flyway's included, sets `temp_store = MEMORY`.
 - `mvn verify -pl server -am -Psqlite-xerial` builds and tests on xerial's driver, the fallback. CI runs it as a
-  separate job that may fail without blocking. There, encrypted books refuse to open and their tests are skipped.
+  separate job that may fail without blocking. There, encrypted books refuse to open, a Money import fails (its files
+  are always encrypted), and the tests of both are skipped.
 - `server/perf/run.sh [runs]` runs the performance check of D18.11 on a large synthetic book (xerial plain, crypt
   plain, crypt SQLCipher, with and without a 64 MiB page cache), a fresh JVM per measurement; results go to
   `server/target/perf/`.
@@ -520,6 +521,10 @@ transaction, and the result's `identityAdopted` and `counts_json`'s `identity_ad
 identity never takes another. A change in Money that would change a row made in the app
 stops the re-import (`APP_ROW_CONFLICT`). The copy is held in memory only (SQLite temporary storage too), never in a file.
 
+- The importer runs in-process (`MnyExtractor`) and writes no private report. Its raw archive and staging are encrypted
+  with a random key made for each run, whatever the book's state, held only in memory and zeroed when the run ends
+  (`Extraction`; design D18.7), because deleting them alone leaves readable bytes on the disk. On xerial's driver,
+  which cannot encrypt, an import of a Money file fails (`EXTRACT_FAILED`) and writes nothing.
 - The staging file is opened read-only (`ReadOnlyFile`) and never written. Its rows are read with a few fixed
   plain-SQL queries: the staging schema has no generated jOOQ classes.
 - Each new account is filed under its kind's `account_kind_default` group (design D16); a kind with none leaves the

@@ -30,8 +30,9 @@
       <groupId>com.healthmarketscience.jackcess</groupId>
       <artifactId>jackcess-encrypt</artifactId>
     </dependency>
+    <!-- The book's driver, so the server's imports can have their files encrypted (docs/schema-design.md D18.7). -->
     <dependency>
-      <groupId>org.xerial</groupId>
+      <groupId>io.github.willena</groupId>
       <artifactId>sqlite-jdbc</artifactId>
     </dependency>
     <dependency>

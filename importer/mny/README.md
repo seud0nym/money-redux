@@ -1,7 +1,7 @@
 # importer/mny: Microsoft Money importer (Java)
 
 Maven module of the money-redux build (Java 25, set in the parent `pom.xml`). Dependencies: `jackcess` 5.0.4, `jackcess-encrypt` 5.0.2 (which brings in Bouncy Castle
-`bcprov-jdk18on`) and `sqlite-jdbc` 3.54.1.0.
+`bcprov-jdk18on`) and `sqlite-jdbc-crypt` (`io.github.willena:sqlite-jdbc`), the server's driver.
 
 Output contract: `schema/0001_staging.sql`. The importer must not depend on `server/` or `web/`.
 
@@ -60,8 +60,8 @@ Three extra tables record the source schema:
 ## `stage`: build staging from the raw archive
 
 ```
-java -jar importer/mny/target/importer-mny.jar stage   --out <dir> [--raw <file>] [--private <dir>] [--logs <dir>]
-java -jar importer/mny/target/importer-mny.jar extract --money <file.mny> --out <dir> [--private <dir>] [--logs <dir>]
+java -jar importer/mny/target/importer-mny.jar stage   --out <dir> [--raw <file>] [--private <dir> | --no-report] [--logs <dir>]
+java -jar importer/mny/target/importer-mny.jar extract --money <file.mny> --out <dir> [--private <dir> | --no-report] [--logs <dir>]
 ```
 
 `stage` reads `<dir>/raw.sqlite` (or `--raw`) read-only and builds `<dir>/staging.sqlite` to the contract in
@@ -82,7 +82,16 @@ java -jar importer/mny/target/importer-mny.jar extract --money <file.mny> --out 
 5. **Private report.** Writes `<private>/report.txt` (default `private/`, git-ignored and denied to Claude Code;
    directory `rwx------`, file `rw-------`). It holds the account list, sorted by name with kind, Money type code,
    dates, opening balance, related account and notes, plus the category tree with hidden categories marked. It is the
-   only output with names and amounts, and its location is never logged.
+   only output with names and amounts, and its location is never logged. With `--no-report` there is no report, and
+   the private directory is not used at all: the check input files below are not read either. The server uses this.
+
+### Plain or encrypted files
+
+Run by hand, `raw.sqlite` and `staging.sqlite` are plain SQLite files. The server passes a 32-byte key in-process
+(`Main.run(args, env, console, fileKey)`), and then every SQLite file of the run is written and read in the format of an
+encrypted book: SQLCipher 4 with a raw key (`docs/schema-design.md` D18.1, D18.7). There is no option or environment
+variable for a key, since other programs can read both. `run.start` logs `encrypted=true` or `false`. Every connection
+keeps SQLite's temporary storage in memory (`SqliteFiles`).
 
 ### Mapping rules (step 2)
 
@@ -139,6 +148,7 @@ an investment account stays in `txn`, so an investment account's own cash is sti
 | `holding` | Per account and security: the sum over non-void investment transactions of `effect(act) x qty`. Effects found on the real file by the value search: 1, 9, 10 and 32 add; 2, 13 and 33 remove; others none (6, assumed to add, does not occur and is **(unverified)**). Holdings below zero are not staged: they are logged by id and listed in the report. |
 | `investment_lot` | One row per `LOT` row (open lots have no close transaction). |
 | `holding` value | Schema `0010_holding_values.sql`: each holding's `price_as_of` (its security's latest price date) and `value_cents` (quantity times that price, exact in Java, rounded half away from zero to the cent; NULL with no price or when too large for 64-bit cents). `v_chk_holding_value` checks the date is the latest. |
+| `account` card payment | Schema `0011_card_payment.sql`: `is_paid_in_full` (`ACCT.cpm`), and `statement_day` from the statement the card was last balanced against (`dtOpenRec`, `dtEndRec`). Logged per code as `stage.card_payment src_type=N count=N with_spending=N with_statement_day=N`. |
 | `v_account_value` | As Money shows it: own cash plus the stored holding values, plus, for an investment account, the cash of its linked cash account (`related_account_id`, either direction). NULL when a holding has no usable value. |
 
 Checks:

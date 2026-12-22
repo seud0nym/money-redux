@@ -23,15 +23,20 @@ import java.util.Set;
  *
  * <pre>
  * java -jar importer-mny.jar raw     --money &lt;file&gt; --out &lt;dir&gt; [--logs &lt;dir&gt;]
- * java -jar importer-mny.jar stage   --out &lt;dir&gt; [--raw &lt;file&gt;] [--private &lt;dir&gt;] [--logs &lt;dir&gt;]
- * java -jar importer-mny.jar extract --money &lt;file&gt; --out &lt;dir&gt; [--private &lt;dir&gt;] [--logs &lt;dir&gt;]
+ * java -jar importer-mny.jar stage   --out &lt;dir&gt; [--raw &lt;file&gt;] [--private &lt;dir&gt; | --no-report] [--logs &lt;dir&gt;]
+ * java -jar importer-mny.jar extract --money &lt;file&gt; --out &lt;dir&gt; [--private &lt;dir&gt; | --no-report] [--logs &lt;dir&gt;]
  * java -jar importer-mny.jar columns --raw &lt;raw.sqlite&gt; --tables CT,PGM,AWD [--logs &lt;dir&gt;]
  * </pre>
  *
  * {@code raw} writes {@code <out>/raw.sqlite}; {@code stage} reads it (or {@code --raw}) and writes
  * {@code <out>/staging.sqlite} plus {@code <private>/report.txt}; {@code extract} does both.
  * Defaults: {@code --logs logs}, {@code --private private}, relative to the working directory (both
- * git-ignored at the repo root).
+ * git-ignored at the repo root). With {@code --no-report} the private directory is not used at all:
+ * no report is written and no check input is read.
+ *
+ * <p>Run from the command line, the files are plain. The server passes a key in-process ({@link
+ * #run(String[], Map, PrintStream, byte[])}) and gets them encrypted; there is no option for a key,
+ * since arguments and the environment can be read by others.
  *
  * <p>The Money password, if any, comes from the {@code MONEY_PASSWORD} environment variable, never
  * from an argument. Arguments are never echoed: they contain paths, and paths contain personal
@@ -47,11 +52,16 @@ public final class Main {
   static final int EXIT_USAGE = 2;
   static final int EXIT_FAILURE = 3;
 
+  private static final String NO_REPORT = "--no-report";
+
+  /** Options that take no value. */
+  private static final Set<String> FLAGS = Set.of(NO_REPORT);
+
   private static final Map<Command, Set<String>> OPTIONS =
       Map.of(
           Command.RAW, Set.of("--money", "--out", "--logs"),
-          Command.STAGE, Set.of("--raw", "--out", "--private", "--logs"),
-          Command.EXTRACT, Set.of("--money", "--out", "--private", "--logs"),
+          Command.STAGE, Set.of("--raw", "--out", "--private", NO_REPORT, "--logs"),
+          Command.EXTRACT, Set.of("--money", "--out", "--private", NO_REPORT, "--logs"),
           Command.COLUMNS, Set.of("--raw", "--tables", "--logs"));
   private static final Map<Command, Set<String>> REQUIRED =
       Map.of(
@@ -68,20 +78,39 @@ public final class Main {
         System.out; // lint-allow-console: handed to the logger, the only console writer
     Thread.setDefaultUncaughtExceptionHandler(
         (thread, t) -> StepFailure.wrap(Step.UNKNOWN, t).log(Log.consoleOnly(console)));
-    System.exit(run(args, System.getenv(), console, Faults.NONE));
+    System.exit(run(args, System.getenv(), console, Faults.NONE, null));
   }
 
   /**
    * Runs one command as the CLI would, without exiting: for callers in this build (the server's
-   * import tests). Returns the exit code.
+   * import tests). Its files are plain. Returns the exit code.
    */
   public static int run(String[] args, Map<String, String> env, PrintStream console) {
+    return run(args, env, console, (byte[]) null);
+  }
+
+  /**
+   * As {@link #run(String[], Map, PrintStream)}, with every SQLite file of the run (the raw archive
+   * and staging, written or read) encrypted: the server's imports.
+   *
+   * @param fileKey the key, {@link SqliteFiles#KEY_BYTES} random bytes, or null for plain files; it
+   *     is only read and no copy is kept, so the caller zeroes it when it has read staging
+   * @throws IllegalArgumentException if the key has another length
+   */
+  public static int run(
+      String[] args, Map<String, String> env, PrintStream console, byte[] fileKey) {
     // As main does: library log messages can echo values.
     Log.silenceLibraryLogging();
-    return run(args, env, console, Faults.NONE);
+    return run(args, env, console, Faults.NONE, fileKey);
   }
 
   static int run(String[] args, Map<String, String> env, PrintStream console, Faults faults) {
+    return run(args, env, console, faults, null);
+  }
+
+  static int run(
+      String[] args, Map<String, String> env, PrintStream console, Faults faults, byte[] fileKey) {
+    SqliteFiles files = fileKey == null ? SqliteFiles.PLAIN : SqliteFiles.keyed(fileKey);
     Log early = Log.consoleOnly(console);
     if (args.length == 0) {
       return usage(early, Reason.NO_COMMAND);
@@ -93,20 +122,28 @@ public final class Main {
       return usage(early, Reason.UNKNOWN_COMMAND);
     }
     Map<String, String> opts = new HashMap<>();
-    for (int i = 1; i < args.length; i += 2) {
+    for (int i = 1; i < args.length; i++) {
       String key = args[i];
       if (!OPTIONS.get(command).contains(key)) {
         return usage(early, Reason.UNKNOWN_OPTION);
       }
-      if (i + 1 >= args.length || args[i + 1].isEmpty()) {
-        return usage(early, Reason.MISSING_VALUE);
+      String value = "";
+      if (!FLAGS.contains(key)) {
+        i++;
+        if (i >= args.length || args[i].isEmpty()) {
+          return usage(early, Reason.MISSING_VALUE);
+        }
+        value = args[i];
       }
-      if (opts.putIfAbsent(key, args[i + 1]) != null) {
+      if (opts.putIfAbsent(key, value) != null) {
         return usage(early, Reason.DUPLICATE_OPTION);
       }
     }
     if (!opts.keySet().containsAll(REQUIRED.get(command))) {
       return usage(early, Reason.MISSING_OPTION);
+    }
+    if (opts.containsKey(NO_REPORT) && opts.containsKey("--private")) {
+      return usage(early, Reason.CONFLICTING_OPTIONS);
     }
 
     Log log;
@@ -117,21 +154,27 @@ public final class Main {
       return EXIT_FAILURE;
     }
     try (log) {
-      return execute(command, opts, env.get(PASSWORD_ENV), log, faults);
+      return execute(command, opts, env.get(PASSWORD_ENV), files, log, faults);
     }
   }
 
   private static int execute(
-      Command command, Map<String, String> opts, String password, Log log, Faults faults) {
+      Command command,
+      Map<String, String> opts,
+      String password,
+      SqliteFiles files,
+      Log log,
+      Faults faults) {
     long started = System.nanoTime();
     log.event(Code.RUN_START)
         .with(Field.COMMAND, command)
         .with(Field.PASSWORD_SET, password != null && !password.isEmpty())
+        .with(Field.ENCRYPTED, files.encrypted())
         .emit();
     int exit;
     try {
       if (command == Command.COLUMNS) {
-        try (RawReader raw = RawReader.open(Path.of(opts.get("--raw")), log)) {
+        try (RawReader raw = RawReader.open(Path.of(opts.get("--raw")), files, log)) {
           raw.describe(
               Arrays.stream(opts.get("--tables").split(","))
                   .map(String::strip)
@@ -151,13 +194,15 @@ public final class Main {
       }
       exit = EXIT_PASS;
       if (command == Command.RAW || command == Command.EXTRACT) {
-        exit = raw(Path.of(opts.get("--money")), outDir, password, log, faults);
+        exit = raw(Path.of(opts.get("--money")), outDir, password, files, log, faults);
       }
       if (exit == EXIT_PASS && (command == Command.STAGE || command == Command.EXTRACT)) {
         Path rawFile =
             Path.of(opts.getOrDefault("--raw", outDir.resolve(RawArchiver.FILE_NAME).toString()));
-        Path privateDir = Path.of(opts.getOrDefault("--private", "private"));
-        Stager.Summary s = new Stager(log).stage(rawFile, outDir, privateDir, LocalDate.now());
+        Path privateDir =
+            opts.containsKey(NO_REPORT) ? null : Path.of(opts.getOrDefault("--private", "private"));
+        Stager.Summary s =
+            new Stager(files, log).stage(rawFile, outDir, privateDir, LocalDate.now());
         exit = s.result() == Result.PASS ? EXIT_PASS : EXIT_VERIFY_FAILED;
       }
     } catch (Throwable t) {
@@ -171,13 +216,14 @@ public final class Main {
     return exit;
   }
 
-  private static int raw(Path money, Path outDir, String password, Log log, Faults faults) {
+  private static int raw(
+      Path money, Path outDir, String password, SqliteFiles files, Log log, Faults faults) {
     try (MoneySource source = MoneySource.open(money, password, log, faults)) {
       RawArchiver.SourceFacts facts =
           new RawArchiver.SourceFacts(
               source.sizeBytes(), source.mtime(), Instant.now(), source.identity());
       RawArchiver.Summary summary =
-          new RawArchiver(log, faults).archive(source.database(), facts, outDir);
+          new RawArchiver(files, log, faults).archive(source.database(), facts, outDir);
       return summary.result() == Result.PASS ? EXIT_PASS : EXIT_VERIFY_FAILED;
     }
   }

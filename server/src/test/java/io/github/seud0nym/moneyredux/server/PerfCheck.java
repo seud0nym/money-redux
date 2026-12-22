@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookSetup;
+import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.PerfBooks;
 import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.imports.Extraction;
 import io.github.seud0nym.moneyredux.server.imports.MnyExtractor;
 import io.github.seud0nym.moneyredux.server.imports.MnyImport;
 import io.javalin.Javalin;
@@ -515,13 +517,16 @@ public final class PerfCheck {
     }
     book.close();
 
-    ms.put(
-        "import",
-        importSample(
-            Files.createTempDirectory(file.toAbsolutePath().getParent(), "perf-import-"),
-            key,
-            sample,
-            log));
+    // An import's files are always encrypted (D18.7), so there is none on xerial's driver.
+    if (Cipher.AVAILABLE) {
+      ms.put(
+          "import",
+          importSample(
+              Files.createTempDirectory(file.toAbsolutePath().getParent(), "perf-import-"),
+              key,
+              sample,
+              log));
+    }
 
     StringBuilder line = new StringBuilder("RESULT ").append(label);
     for (Map.Entry<String, Double> e : ms.entrySet()) {
@@ -542,11 +547,13 @@ public final class PerfCheck {
     try {
       long t = System.nanoTime();
       Path work = Files.createDirectory(dir.resolve("work"));
-      Path staging = new MnyExtractor(dir.resolve("logs")).extract(sample, null, work);
-      try (Book book = Book.create(dir.resolve("book.sqlite"), key, log)) {
+      try (Extraction extracted =
+              new MnyExtractor(dir.resolve("logs")).extract(sample, null, work);
+          Book book = Book.create(dir.resolve("book.sqlite"), key, log)) {
         MnyImport.run(
             book,
-            staging,
+            extracted.staging(),
+            extracted.key(),
             MnyImport.Confirmed.NONE,
             new MnyImport.NewBook("CANARY_PERF_IMPORT", "AUD", "en-AU"),
             log);

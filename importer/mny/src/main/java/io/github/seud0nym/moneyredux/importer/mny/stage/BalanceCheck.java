@@ -123,6 +123,7 @@ final class BalanceCheck {
   }
 
   /**
+   * @param privateDir the folder the input file is in, or null for no input
    * @param names account name per id as Money has it, for the report exports (repeated names stay
    *     repeated, so they are reported as ambiguous)
    * @param stagedNames the unique staged names, for the simple layout
@@ -136,8 +137,8 @@ final class BalanceCheck {
       Map<Long, String> stagedNames,
       Log log) {
     Map<Long, Line> out = new TreeMap<>();
-    Path file = privateDir.resolve(fileName);
-    if (!Files.isRegularFile(file)) {
+    Path file = privateDir == null ? null : privateDir.resolve(fileName);
+    if (file == null || !Files.isRegularFile(file)) {
       staged.forEach((id, cents) -> out.put(id, new Line(id, null, cents)));
       return new Outcome(false, out, List.of(), 0, List.of(), List.of(), List.of());
     }

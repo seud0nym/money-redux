@@ -1255,6 +1255,12 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   `savings_goal.notes`. Where Money changes a kind the schema ties them to (an account that is no longer a credit
   card, a category no longer an expense), the app's values it no longer allows are cleared. Everything else the
   import writes, schedule and loan settings included, is Money's and is reset to Money's value.
+- How a card is paid (issue #261): `statement_day` and `payment_rule` are the app's, but Money's "paid in full" fills
+  them in on an imported card that has neither, so a book imported before staging 11 gets the setting, and so does a
+  card later set to be paid in full in Money. A card with either one set keeps both, and one no longer paid in full in
+  Money keeps the rule. A user who wants a card Money pays in full to pay the amount on its bill keeps the statement
+  day and clears only the rule. The count of cards paid in full with no closing day leaves out those already set in the
+  book, as it asks the user to set them. A fill on a row not otherwise written counts as an update.
 - Schedule links (issue #106): a transaction's link to the schedule occurrence it paid is the app's, but Money's
   link fills one the book's imported transaction lacks (`schedule_id` null), once the schedules are written: a book
   imported before links were imported gets them, and a new Money payment arrives linked. A link the book has is
@@ -1849,8 +1855,8 @@ the routes), with Settings → Security in the web:
 | SQLite temporary files (sorts, temporary tables, statement journals) | Plain content may spill to the OS temp folder | `PRAGMA temp_store = MEMORY` on every book connection, whatever the cipher does with temporary files. Books are small enough to sort in memory. A sort over a 300,000-row register takes tens of MB of heap at most; the performance check (D18.11) measures it, and the default heap must hold it |
 | Re-import scratch book | In memory (`Book.inMemory`) | Nothing to do |
 | Backups (D13) | | A full backup is `Book.copyTo`, the book's encrypted file copied byte for byte (a test checks that the copy keeps the cipher and opens with the same key), then wrapped in `age` with the backup password, together with the key file (its wraps are bound to the data key, not to the file, so they open the copy: D18.2). Built in #277 (D13). Exports are already encrypted with their own password |
-| Importer's `raw.sqlite` and `staging.sqlite` (open question 17) | The whole Money file in plain form, for the minutes an import runs; after deletion its bytes stay on an SSD, in a copy-on-write file system, or in a local snapshot (APFS Time Machine, btrfs, ZFS) | Deleting them is **not enough**. On every server import, whatever the book's state or the user's choice for a new book, the importer writes both with a random key made for that run and held only in memory, so the protection is decided before the first write, without depending on a book that may not exist yet. The server calls the importer in-process (`MnyExtractor` → the importer's `Main.run`), so the key is passed through that in-process API as a byte array, never through the process's environment, arguments or a file. The server uses it to read staging, and zeroes it when the run ends, so the bytes left on the disk are unreadable. The importer's command line, run by hand, keeps writing plain files unless given a key. *Recommended; confirm in review* |
-| The importer's private report (`report.txt`, exact differences and names) | When the server runs the import, the report goes into the run folder | The server never reads it. The importer gets an option to write no report, and the server uses it (build issue 7). Until then the report is deleted with the run folder, and its residue on the disk is accepted, as for the spool below |
+| Importer's `raw.sqlite` and `staging.sqlite` (open question 17) | The whole Money file in plain form, for the minutes an import runs; after deletion its bytes stay on an SSD, in a copy-on-write file system, or in a local snapshot (APFS Time Machine, btrfs, ZFS) | Deleting them is **not enough**. On every server import, whatever the book's state or the user's choice for a new book, the importer writes both with a random key made for that run and held only in memory, so the protection is decided before the first write, without depending on a book that may not exist yet. The server calls the importer in-process (`MnyExtractor` → the importer's `Main.run`), so the key is passed through that in-process API as a byte array, never through the process's environment, arguments or a file. The server uses it to read staging, and zeroes it when the run ends, so the bytes left on the disk are unreadable. The importer's command line, run by hand, keeps writing plain files unless given a key. *Built (#275):* the format is the book's (SQLCipher 4, raw key), so the importer uses sqlite-jdbc-crypt too. The key has no command line option. As in D18.1, the driver holds the key's text as a `String` while a connection is open. On xerial's driver, the fallback, a server import fails instead of writing plain files |
+| The importer's private report (`report.txt`, exact differences and names) | When the server runs the import, the report goes into the run folder | The server never reads it. The importer has an option to write no report, `--no-report`, and the server uses it (*built, #275*) |
 | Attachments (section 8, later) | Files outside the database | Not built. When attachments are built, each file is encrypted with the book's data key (AES-256-GCM, a random nonce per file) whenever the book is encrypted. That is recorded here so it is not forgotten |
 | The key file and full backups | A backup carries the encrypted book and its wraps together | Only the password's strength and Argon2id protect a backup against offline guessing; the export password (D13) adds a second layer. Stated in the backup screen's text (built, #277). A backup also carries the wrap of a machine key, if the book has one, never the machine key |
 | Exports the user downloads (D13), and later CSV or QIF output | Files the user takes out of the app | D13 exports are encrypted with their own password. A plain export the user asks for (CSV, later) is their choice; its screen says it is not encrypted |
@@ -2148,6 +2154,8 @@ How a payment is worked out, in Java and exactly, by `Occurrences`:
 - **Entering the bill** uses booked transactions alone, like a loan payment (`Occurrences`): a charge that is only
   projected has not happened.
 
+The import sets the rule on a card Money pays in full (issue #261, section 6.1); Money's setting is on the card too.
+
 The bills list shows the same amounts as the forecast. A card with the rule and no active bill that pays it is flagged on
 its line of the forecast (`paymentMissing`), and never paid silently or left unpaid silently.
 
@@ -2180,7 +2188,7 @@ its line of the forecast (`paymentMissing`), and never paid silently or left unp
 
 ## 6. Staging to app mapping
 
-Staging version 10. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
+Staging version 11. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
 "Counted" means the import logs a count by reason, as the extractor does. The core ledger (institutions to
 classifications on transactions) is `server/.../imports/MnyImport`; its counts are the `ImportCount` constants and its
 stops the `ImportException.Reason` constants. Into a book that already has a Money import it re-imports instead (D15). A first import refuses a book that already has a ledger
@@ -2192,9 +2200,10 @@ book whose base currency has other than two decimal places.
 
 | Staging | App | Notes |
 |---|---|---|
-| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity`; `source_mtime` to `import_run.source_saved_at_ms`, `extracted_at` to `import_run.source_extracted_at_ms` | refuse a `schema_version` or `user_version` other than 10; a file without `source_identity`, `source_mtime` or `extracted_at`; and a `source_mtime` later than `extracted_at` (D15b) |
+| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity`; `source_mtime` to `import_run.source_saved_at_ms`, `extracted_at` to `import_run.source_extracted_at_ms` | refuse a `schema_version` or `user_version` other than 11; a file without `source_identity`, `source_mtime` or `extracted_at`; and a `source_mtime` later than `extracted_at` (D15b) |
 | `institution` | `institution` | `name`, `notes` as is; `is_hidden` not stored (counted when set) |
 | `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5); `account_group_id` from the kind's `account_kind_default` (counted when there is none); `include_in_forecast` 1 for bank, cash and credit card |
+| `account.is_paid_in_full`, `statement_day` (staging 11) | `account.payment_rule` `statement_balance` with `statement_day` (D20) | only for a card paid in full whose closing day is known (counted): the rule needs the day. An open card paid in full without one is counted and keeps the amount on its bill, until the user sets both the day and the rule on the card. A card not paid in full gets neither. Set after the next-bill check (6.2), which compares with Money's amounts; the bill keeps its own amount and `amount_method`. `last_statement_on`, `src_cpm` not stored |
 | `account.opening_balance_cents` | `txn` `kind = 'opening'` + one split | skipped when 0; `posted_on` = `opened_on`, `reconciled`, one uncategorised line; inserted before the standard transactions |
 | `loan` | `loan` + `loan_rate` | one `loan_rate` effective `opened_on` (none when the rate is null); `interest_rule` from the payment schedule, the one active schedule that transfers to the loan and has a line in the loan's interest category: monthly x 1 → `monthly_rate`, weekly x n → `daily_365`, else `manual`. No rate, or not exactly one such schedule: `manual`, counted. Staging 7's schedule lines carry no transfer account, so on Money files every loan is `manual` today and its payment schedule keeps its staged lines. An interest category the import skipped: stop |
 | `category` | `category` | `depth` = the staging row's level (0 for no parent; deeper than 2: stop); `kind` as staged, except a sub-category whose staged kind differs from its parent's takes the parent's (the app's triggers require it; counted). A staging category row whose id is also a `classification_value` id is skipped and counted (money-notes says staging may still carry Money's classification headers as childless top-level categories) |
@@ -2330,7 +2339,7 @@ Decided on 2026-12-04:
 | 14 | Classification values | sub-values (`classification_value.parent_id`) |
 | 15 | Transfer sides' dates | may differ; the UI keeps them equal unless the user separates them (D1) |
 | 16 | `_e12` and the new scales in `CLAUDE.md` | yes |
-| 17 | Importer's plain-text files when the book is encrypted | written to a temporary folder and deleted after import; also encrypted with a per-run key (D18.7) |
+| 17 | Importer's plain-text files when the book is encrypted | written to a temporary folder and deleted after import; also encrypted with a per-run key on every server import, whatever the book's state (D18.7, built in #275) |
 | 18 | JDBC driver | xerial now; CI job against sqlite-jdbc-crypt; choose again when encryption is built (D12). Chosen 2026-12-12: sqlite-jdbc-crypt, SQLCipher 4 format (D18.1) |
 | 19 | Export container | `age` with a passphrase (D13) |
 | 20 | Opt-in full account numbers before encryption exists | yes, with a warning (D11) |

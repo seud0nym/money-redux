@@ -4,6 +4,7 @@ import com.healthmarketscience.jackcess.DataType;
 import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.importer.mny.Reason;
+import io.github.seud0nym.moneyredux.importer.mny.SqliteFiles;
 import io.github.seud0nym.moneyredux.importer.mny.Step;
 import io.github.seud0nym.moneyredux.importer.mny.StepFailure;
 import io.github.seud0nym.moneyredux.importer.mny.log.Code;
@@ -12,7 +13,6 @@ import io.github.seud0nym.moneyredux.importer.mny.raw.RawArchiver;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -22,7 +22,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.sqlite.SQLiteConfig;
 
 /** Read-only access to raw.sqlite, with checks that the columns the transform relies on exist. */
 public final class RawReader implements AutoCloseable {
@@ -56,21 +55,11 @@ public final class RawReader implements AutoCloseable {
     this.log = log;
   }
 
-  public static RawReader open(Path raw, Log log) {
+  public static RawReader open(Path raw, SqliteFiles files, Log log) {
     if (!Files.isRegularFile(raw)) {
       throw StepFailure.of(Step.READ_RAW, Reason.RAW_NOT_A_FILE);
     }
-    RawReader r =
-        StepFailure.guard(
-            Step.READ_RAW,
-            () -> {
-              SQLiteConfig cfg = new SQLiteConfig();
-              cfg.setReadOnly(true);
-              return new RawReader(
-                  DriverManager.getConnection(
-                      "jdbc:sqlite:" + raw.toAbsolutePath(), cfg.toProperties()),
-                  log);
-            });
+    RawReader r = StepFailure.guard(Step.READ_RAW, () -> new RawReader(files.open(raw, true), log));
     try {
       r.init();
       return r;

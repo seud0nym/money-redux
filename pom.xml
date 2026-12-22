@@ -51,11 +51,12 @@
     <jagged.version>1.0.0</jagged.version>
     <javalin.version>7.3.0</javalin.version>
     <slf4j.version>2.0.20</slf4j.version>
-    <!-- xerial's driver: the importer's, and the server's fallback (the sqlite-xerial profile in server/pom.xml). -->
+    <!-- xerial's driver: the server's fallback (the sqlite-xerial profile in server/pom.xml). -->
     <sqlite-jdbc.version>3.55.0.0</sqlite-jdbc.version>
     <!--
-      The server's JDBC driver: sqlite-jdbc-crypt (SQLite3 Multiple Ciphers), which writes the SQLCipher 4 format of an
-      encrypted book (docs/schema-design.md D18.1). A fork of xerial's, with the same Java package and API.
+      The JDBC driver of the server and the importer: sqlite-jdbc-crypt (SQLite3 Multiple Ciphers), which writes the
+      SQLCipher 4 format of an encrypted book and of a server import's files (docs/schema-design.md D18.1, D18.7).
+      A fork of xerial's, with the same Java package and API.
     -->
     <sqlite-jdbc-crypt.version>3.53.4.0</sqlite-jdbc-crypt.version>
     <sqlite.driver.groupId>io.github.willena</sqlite.driver.groupId>
@@ -127,9 +128,9 @@
         <version>${slf4j.version}</version>
       </dependency>
       <dependency>
-        <groupId>org.xerial</groupId>
+        <groupId>io.github.willena</groupId>
         <artifactId>sqlite-jdbc</artifactId>
-        <version>${sqlite-jdbc.version}</version>
+        <version>${sqlite-jdbc-crypt.version}</version>
       </dependency>
       <dependency>
         <groupId>org.flywaydb</groupId>

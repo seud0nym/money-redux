@@ -10,6 +10,8 @@ public enum Reason {
   MISSING_OPTION,
   MISSING_VALUE,
   DUPLICATE_OPTION,
+  /** Two options that exclude each other were both given. */
+  CONFLICTING_OPTIONS,
   SOURCE_NOT_A_FILE,
   OUT_DIR_NOT_A_DIRECTORY,
   SIZE_MISMATCH,

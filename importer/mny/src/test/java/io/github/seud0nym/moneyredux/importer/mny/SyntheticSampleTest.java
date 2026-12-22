@@ -325,6 +325,30 @@ class SyntheticSampleTest {
               .get("Credit Card Loyalty"),
           "a card's raw limit is the negated credit limit");
 
+      // Cards paid in full (ACCT.cpm): the sample's names say which (PIF, NPIF). Only PIF AB was
+      // balanced against statements, the last one for 1 to 30 November 2026.
+      Map<String, Long> wantInFull = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      wantInFull.put("Credit Card Loyalty", 0L);
+      wantInFull.put("Credit Card NPIF NAB", 0L);
+      wantInFull.put("Credit Card PIF AB", 1L);
+      wantInFull.put("Credit Card PIF NAB", 1L);
+      wantInFull.put("Home Equity Redraw Mortgage", 0L);
+      Map<String, Long> gotInFull = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      gotInFull.putAll(
+          longs(
+              c,
+              "SELECT name, is_paid_in_full FROM account WHERE is_paid_in_full IS NOT NULL"
+                  + " ORDER BY name"));
+      assertEquals(wantInFull, gotInFull, "cards paid in full");
+      assertEquals(
+          Map.of("Credit Card PIF AB", -1L),
+          longs(c, "SELECT name, statement_day FROM account WHERE statement_day IS NOT NULL"),
+          "statement closing days");
+      assertEquals(
+          List.of("2026-11-30"),
+          strings(c, "SELECT last_statement_on FROM account WHERE last_statement_on IS NOT NULL"),
+          "last statement dates");
+
       assertEquals(
           List.of("Asset", "Car", "Cash", "Employee Share Option", "Home"),
           strings(c, "SELECT name FROM account WHERE is_favourite = 1 ORDER BY name"),

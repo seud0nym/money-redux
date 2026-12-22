@@ -12,6 +12,7 @@ import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.importer.mny.Reason;
 import io.github.seud0nym.moneyredux.importer.mny.Result;
+import io.github.seud0nym.moneyredux.importer.mny.SqliteFiles;
 import io.github.seud0nym.moneyredux.importer.mny.Step;
 import io.github.seud0nym.moneyredux.importer.mny.StepFailure;
 import io.github.seud0nym.moneyredux.importer.mny.Version;
@@ -24,7 +25,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -65,8 +65,9 @@ public final class Stager {
           "/schema/0007_payees_classifications.sql",
           "/schema/0008_source_identity.sql",
           "/schema/0009_bill_links.sql",
-          "/schema/0010_holding_values.sql");
-  static final String SCHEMA_VERSION = "10";
+          "/schema/0010_holding_values.sql",
+          "/schema/0011_card_payment.sql");
+  static final String SCHEMA_VERSION = "11";
   private static final int MAX_CHECK_IDS = 20;
 
   /** Columns the transform reads. Names are Money's (see docs/money-notes.md). */
@@ -208,6 +209,7 @@ public final class Stager {
     return new RawReader.Need(column, want);
   }
 
+  private final SqliteFiles files;
   private final Log log;
   private Map<Long, Map<BalanceComponents.Key, BalanceComponents.Sum>> lastComponents = Map.of();
   private List<BalanceSearch.ActRule> lastActRules = List.of();
@@ -221,7 +223,11 @@ public final class Stager {
   // private Map<Long, Long> lastValueCents = Map.of();
   private ScheduleCheck.Outcome lastScheduleCheck;
 
-  public Stager(Log log) {
+  /**
+   * @param files whether the raw archive is read, and staging written, plain or encrypted
+   */
+  public Stager(SqliteFiles files, Log log) {
+    this.files = files;
     this.log = log;
   }
 
@@ -391,7 +397,8 @@ public final class Stager {
       List<Transactions.XferLink> xferLinks,
       Map<Long, Loans.Loan> loans,
       Budgets.Result budgets,
-      BillLinks.Result billLinks) {
+      BillLinks.Result billLinks,
+      CardPayments.Result cardPayments) {
     int stagedRows() {
       return institutions.institutions().size()
           + accounts.accounts().size()
@@ -416,23 +423,29 @@ public final class Stager {
     }
   }
 
+  /**
+   * @param privateDir where the private report goes and the check inputs are, or null for no report
+   *     and no check inputs
+   */
   public Summary stage(Path rawFile, Path outDir, Path privateDir, LocalDate runDate) {
     if (!Files.isDirectory(outDir)) {
       throw StepFailure.of(Step.ARGS, Reason.OUT_DIR_NOT_A_DIRECTORY);
     }
     // Before any work: a shared private directory would expose the report (names and amounts).
-    StepFailure.guard(
-        Step.REPORT,
-        () -> {
-          PrivateReport.createPrivateDir(privateDir);
-          return null;
-        });
+    if (privateDir != null) {
+      StepFailure.guard(
+          Step.REPORT,
+          () -> {
+            PrivateReport.createPrivateDir(privateDir);
+            return null;
+          });
+    }
     Transformed t;
     String extractedAt;
     String sourceSize;
     String sourceMtime;
     String sourceIdentity;
-    try (RawReader raw = RawReader.open(rawFile, log)) {
+    try (RawReader raw = RawReader.open(rawFile, files, log)) {
       raw.require(NEEDS);
       raw.profile(NEEDS);
       t = read(raw, runDate);
@@ -462,6 +475,14 @@ public final class Stager {
       }
       throw StepFailure.of(Step.TRANSFORM, Reason.UNKNOWN_ACCOUNT_TYPE);
     }
+    for (Map.Entry<Long, CardPayments.CodeCount> e : t.cardPayments().byCode().entrySet()) {
+      log.event(Code.STAGE_CARD_PAYMENT)
+          .with(Field.SRC_TYPE, e.getKey())
+          .with(Field.COUNT, e.getValue().cards())
+          .with(Field.WITH_SPENDING, e.getValue().withSpending())
+          .with(Field.WITH_STATEMENT_DAY, e.getValue().withStatementDay())
+          .emit();
+    }
     for (Map.Entry<Categories.TypeCount, Integer> e : t.categories().typeCounts().entrySet()) {
       log.event(Code.STAGE_CATEGORY_TYPE)
           .with(Field.DEPTH, e.getKey().depth())
@@ -471,6 +492,7 @@ public final class Stager {
     }
     logAdjustments(Entity.INSTITUTION, t.institutions().tally());
     logAdjustments(Entity.ACCOUNT, t.accounts().tally());
+    logAdjustments(Entity.ACCOUNT, t.cardPayments().tally());
     logAdjustments(Entity.CATEGORY, t.categories().tally());
     logAdjustments(Entity.PAYEE, t.payees().tally());
     for (Map.Entry<Integer, Integer> e : t.txns().flagBits().entrySet()) {
@@ -579,10 +601,7 @@ public final class Stager {
             createPrivateFile(tmp);
             return null;
           });
-      try (Connection conn =
-          StepFailure.guard(
-              Step.WRITE_STAGING,
-              () -> DriverManager.getConnection("jdbc:sqlite:" + tmp.toAbsolutePath()))) {
+      try (Connection conn = StepFailure.guard(Step.WRITE_STAGING, () -> files.open(tmp, false))) {
         StepFailure.guard(
             Step.WRITE_STAGING,
             () -> {
@@ -635,7 +654,7 @@ public final class Stager {
       }
     }
     boolean wasPublished = published;
-    if (written) {
+    if (written && privateDir != null) {
       int lines =
           StepFailure.guard(
               Step.REPORT,
@@ -771,6 +790,26 @@ public final class Stager {
             return null;
           });
     }
+    // Not in every Money version (docs/money-notes.md): a missing column reads as null.
+    List<CardPayments.Row> cardRows = new ArrayList<>();
+    String cpm = raw.hasColumn("ACCT", "cpm") ? "cpm" : "NULL";
+    String openRec = raw.hasColumn("ACCT", "dtOpenRec") ? "dtOpenRec" : "NULL";
+    String endRec = raw.hasColumn("ACCT", "dtEndRec") ? "dtEndRec" : "NULL";
+    StepFailure.guard(
+        Step.READ_RAW,
+        () -> {
+          try (Statement st = c.createStatement();
+              ResultSet rs =
+                  st.executeQuery(
+                      "SELECT hacct, " + cpm + ", " + openRec + ", " + endRec + " FROM ACCT")) {
+            while (rs.next()) {
+              cardRows.add(
+                  new CardPayments.Row(
+                      rs.getLong(1), RawReader.getLong(rs, 2), rs.getString(3), rs.getString(4)));
+            }
+          }
+          return null;
+        });
     Map<Long, Long> cardSpending = new HashMap<>();
     if (raw.hasColumn("ACCT", "amtSpending")) {
       StepFailure.guard(
@@ -1160,7 +1199,8 @@ public final class Stager {
               loans,
               Budgets.transform(bgt, bkt, itm, goal, categoryIds),
               BillLinks.transform(
-                  bills, billOfTxn, instOfTxn, scheduleIds, txnDates, investmentIds));
+                  bills, billOfTxn, instOfTxn, scheduleIds, txnDates, investmentIds),
+              CardPayments.transform(cardRows, a.accounts(), cardSpending));
         });
   }
 
@@ -1217,8 +1257,9 @@ public final class Stager {
         conn.prepareStatement(
             "INSERT INTO account (id, name, kind, opened_on, closed_on,"
                 + " opening_balance_cents, related_account_id, src_type, institution_id,"
-                + " is_favourite, credit_limit_cents, src_limit_cents, notes)"
-                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                + " is_favourite, credit_limit_cents, src_limit_cents, notes, is_paid_in_full,"
+                + " statement_day, last_statement_on, src_cpm)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
       for (Accounts.Account a : t.accounts().accounts()) {
         ps.setLong(1, a.id());
         ps.setString(2, a.name());
@@ -1241,6 +1282,11 @@ public final class Stager {
         setLong(ps, 11, a.creditLimitCents());
         setLong(ps, 12, a.srcLimitCents());
         setText(ps, 13, a.comment());
+        CardPayments.Card card = t.cardPayments().cards().get(a.id());
+        setLong(ps, 14, card.paidInFull() == null ? null : card.paidInFull() ? 1L : 0L);
+        setLong(ps, 15, card.statementDay() == null ? null : card.statementDay().longValue());
+        setText(ps, 16, card.lastStatementOn() == null ? null : card.lastStatementOn().toString());
+        setLong(ps, 17, card.srcCpm());
         ps.addBatch();
       }
       ps.executeBatch();
@@ -2434,7 +2480,7 @@ public final class Stager {
   private void amountColumnSearch(
       Path rawFile, Map<ScheduleCheck.Expected, ScheduleCheck.EstimateInputs> mismatched)
       throws SQLException {
-    try (RawReader raw = RawReader.open(rawFile, log)) {
+    try (RawReader raw = RawReader.open(rawFile, files, log)) {
       Connection c = raw.connection();
       List<String> tables = new ArrayList<>();
       try (var st = c.createStatement();

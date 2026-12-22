@@ -258,7 +258,7 @@ public final class ScheduleCheck {
    * Frequency, Payee, Account, Category, Amount), in which each bill is matched to a staged
    * schedule by next date, frequency, payee and amount. Report lines that match none (or more than
    * one) are recorded in {@code match} by line number and reason. Returns null if there is no input
-   * file.
+   * file, or {@code privateDir} is null.
    */
   public static List<Expected> read(
       Path privateDir,
@@ -267,9 +267,9 @@ public final class ScheduleCheck {
       io.github.seud0nym.moneyredux.common.log.Log log,
       List<Staged> staged,
       ReportMatch match) {
-    Path file = privateDir.resolve(FILE_NAME);
+    Path file = privateDir == null ? null : privateDir.resolve(FILE_NAME);
     List<Expected> out = new ArrayList<>();
-    if (!Files.isRegularFile(file)) {
+    if (file == null || !Files.isRegularFile(file)) {
       return null;
     }
     List<String> lines = CheckInput.readLines(file, CheckInput.Which.SCHEDULES, log);
