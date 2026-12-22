@@ -37,7 +37,7 @@ function account(over: Record<string, unknown> = {}) {
     valueOnly: false,
     cashCents: 500,
     valuedOn: null,
-    linkedCash: null,
+    linkedCash: [],
     holdings: [holding()],
     marketValueCents: 10000,
     costBasisCents: 9000,

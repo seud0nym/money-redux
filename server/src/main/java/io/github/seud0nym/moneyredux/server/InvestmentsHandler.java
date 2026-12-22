@@ -14,7 +14,6 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.V_ACCOUNT_BALANCE;
 
 import io.github.seud0nym.moneyredux.server.book.Uid;
-import io.github.seud0nym.moneyredux.server.db.tables.Account;
 import io.github.seud0nym.moneyredux.server.db.tables.InvestmentTxn;
 import io.github.seud0nym.moneyredux.server.db.tables.SecurityPrice;
 import io.github.seud0nym.moneyredux.server.db.tables.Txn;
@@ -29,6 +28,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -255,7 +255,35 @@ final class InvestmentsHandler {
       Holdings.add(keysByAccount, key.accountId(), key);
     }
 
-    Account linked = ACCOUNT.as("linked");
+    // Every account in list order, so each investment account's linked cash is listed in it.
+    Map<Long, String> kinds = new HashMap<>();
+    Map<Long, Long> related = new HashMap<>();
+    Map<Long, LinkedCash> byId = new LinkedHashMap<>();
+    dsl.select(
+            ACCOUNT.ID,
+            ACCOUNT.UID,
+            ACCOUNT.KIND,
+            ACCOUNT.CURRENCY_CODE,
+            ACCOUNT.RELATED_ACCOUNT_ID)
+        .from(ACCOUNT)
+        .orderBy(ACCOUNT.SORT_ORDER, ACCOUNT.NAME, ACCOUNT.ID)
+        .forEach(
+            r -> {
+              long id = r.get(ACCOUNT.ID);
+              kinds.put(id, r.get(ACCOUNT.KIND));
+              Long to = r.get(ACCOUNT.RELATED_ACCOUNT_ID);
+              if (to != null) {
+                related.put(id, to);
+              }
+              byId.put(
+                  id,
+                  new LinkedCash(
+                      r.get(ACCOUNT.UID),
+                      r.get(ACCOUNT.CURRENCY_CODE),
+                      balances.getOrDefault(id, 0L)));
+            });
+    Map<Long, Set<Long>> linkedIds = Holdings.linkedCash(kinds, related);
+
     List<InvestmentAccount> accounts = new ArrayList<>();
     for (Record r :
         dsl.select(
@@ -264,13 +292,8 @@ final class InvestmentsHandler {
                 ACCOUNT.NAME,
                 ACCOUNT.CURRENCY_CODE,
                 ACCOUNT.CLOSED_ON,
-                ACCOUNT.IS_VALUE_ONLY,
-                ACCOUNT.RELATED_ACCOUNT_ID,
-                linked.UID,
-                linked.CURRENCY_CODE)
+                ACCOUNT.IS_VALUE_ONLY)
             .from(ACCOUNT)
-            .leftJoin(linked)
-            .on(linked.ID.eq(ACCOUNT.RELATED_ACCOUNT_ID))
             .where(ACCOUNT.KIND.eq("investment"))
             .orderBy(ACCOUNT.SORT_ORDER, ACCOUNT.NAME, ACCOUNT.ID)
             .fetch()) {
@@ -307,15 +330,13 @@ final class InvestmentsHandler {
       holdings.sort(
           Comparator.comparing(HoldingItem::securityName, String.CASE_INSENSITIVE_ORDER)
               .thenComparing(HoldingItem::securityUid));
-      accounts.add(
-          account(
-              r,
-              currency,
-              holdings,
-              balances,
-              valuedOn,
-              r.get(linked.UID),
-              r.get(linked.CURRENCY_CODE)));
+      Set<Long> cashIds = linkedIds.getOrDefault(accountId, Set.of());
+      List<LinkedCash> linkedCash =
+          byId.entrySet().stream()
+              .filter(e -> cashIds.contains(e.getKey()))
+              .map(Map.Entry::getValue)
+              .toList();
+      accounts.add(account(r, currency, holdings, balances, valuedOn, linkedCash));
     }
     return new InvestmentList(accounts);
   }
@@ -326,8 +347,7 @@ final class InvestmentsHandler {
       List<HoldingItem> holdings,
       Map<Long, Long> balances,
       Map<Long, String> valuedOn,
-      String linkedUid,
-      String linkedCurrency) {
+      List<LinkedCash> linkedCash) {
     long accountId = r.get(ACCOUNT.ID);
     boolean valueOnly = r.get(ACCOUNT.IS_VALUE_ONLY) == 1;
     long cash = balances.getOrDefault(accountId, 0L);
@@ -350,22 +370,16 @@ final class InvestmentsHandler {
     Long marketValue = Holdings.sum(values);
     Long costBasis = Holdings.sum(costs);
 
-    LinkedCash linkedCash = null;
-    Long relatedId = r.get(ACCOUNT.RELATED_ACCOUNT_ID);
-    if (relatedId != null) {
-      linkedCash = new LinkedCash(linkedUid, linkedCurrency, balances.getOrDefault(relatedId, 0L));
-    }
-
     Long value;
     if (valueOnly) {
       value = cash;
     } else if (marketValue == null
-        || (linkedCash != null && !linkedCash.currency().equals(currency))) {
+        || linkedCash.stream().anyMatch(l -> !l.currency().equals(currency))) {
       value = null;
     } else {
-      value =
-          Holdings.sum(
-              List.of(marketValue, cash, linkedCash == null ? 0L : linkedCash.balanceCents()));
+      List<Long> parts = new ArrayList<>(List.of(marketValue, cash));
+      linkedCash.forEach(l -> parts.add(l.balanceCents()));
+      value = Holdings.sum(parts);
     }
 
     return new InvestmentAccount(

@@ -1052,7 +1052,8 @@ class InvestmentsApiTest {
     assertCents(2_140, account, "unrealisedGainCents"); // 13,340 - 11,200
     assertCents(500, account, "realisedGainCents"); // C: 4,500 - 4,000
     assertCents(48_000, account, "cashCents"); // 50,000 - 2,000, void ignored
-    JsonNode linked = account.get("linkedCash");
+    assertEquals(1, account.get("linkedCash").size());
+    JsonNode linked = account.get("linkedCash").get(0);
     assertEquals(bank, linked.get("accountUid").asText());
     assertEquals("AUD", linked.get("currency").asText());
     assertEquals(7_000, linked.get("balanceCents").asLong()); // 10,000 - 3,000
@@ -1067,7 +1068,7 @@ class InvestmentsApiTest {
     JsonNode account = accountOf(a);
 
     assertEquals(0, account.get("holdings").size());
-    assertNullField(account, "linkedCash");
+    assertEquals(0, account.get("linkedCash").size());
     assertCents(0, account, "marketValueCents");
     assertCents(0, account, "costBasisCents");
     assertCents(0, account, "unrealisedGainCents");
@@ -1166,11 +1167,67 @@ class InvestmentsApiTest {
 
     JsonNode account = accountOf(a);
 
-    assertEquals("USD", account.get("linkedCash").get("currency").asText());
-    assertEquals(1_234, account.get("linkedCash").get("balanceCents").asLong());
+    assertEquals("USD", account.get("linkedCash").get(0).get("currency").asText());
+    assertEquals(1_234, account.get("linkedCash").get(0).get("balanceCents").asLong());
     assertCents(0, account, "marketValueCents");
     assertNullField(account, "valueCents");
     assertCents(100, account, "cashCents");
+  }
+
+  @Test
+  void anAccountThatLinksToTheInvestmentAccountIsItsCashToo() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    cash(a, "2024-01-01", 100);
+    String bank = account("CANARY_CASH", "bank", "AUD", false, 0, null, a);
+    cash(bank, "2024-01-01", 7_000);
+
+    JsonNode account = accountOf(a);
+
+    assertEquals(1, account.get("linkedCash").size());
+    assertEquals(bank, account.get("linkedCash").get(0).get("accountUid").asText());
+    assertCents(7_100, account, "valueCents");
+  }
+
+  @Test
+  void cashLinkedFromBothSidesIsCountedOncePerAccountInAccountOrder() throws Exception {
+    String own = account("CANARY_CASH b", "bank");
+    cash(own, "2024-01-01", 1_000);
+    String a = account("CANARY_SHARES", "investment", "AUD", false, 0, null, own);
+    exec("update account set related_account_id = ? where uid = ?", id("account", a), own);
+    String other = account("CANARY_CASH a", "cash", "AUD", false, 0, null, a);
+    cash(other, "2024-01-01", 20);
+
+    JsonNode account = accountOf(a);
+
+    assertEquals(2, account.get("linkedCash").size());
+    assertEquals(other, account.get("linkedCash").get(0).get("accountUid").asText());
+    assertEquals(own, account.get("linkedCash").get(1).get("accountUid").asText());
+    assertCents(1_020, account, "valueCents");
+  }
+
+  @Test
+  void aLinkBetweenTwoInvestmentAccountsAddsNoCashToEither() throws Exception {
+    String a = account("CANARY_SHARES a", "investment");
+    cash(a, "2024-01-01", 100);
+    String b = account("CANARY_SHARES b", "investment", "AUD", false, 0, null, a);
+    cash(b, "2024-01-01", 2_000);
+
+    assertEquals(0, accountOf(a).get("linkedCash").size());
+    assertEquals(0, accountOf(b).get("linkedCash").size());
+    assertCents(100, accountOf(a), "valueCents");
+    assertCents(2_000, accountOf(b), "valueCents");
+  }
+
+  @Test
+  void anyLinkedAccountInAnotherCurrencyNullsTheValue() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    account("CANARY_CASH aud", "bank", "AUD", false, 0, null, a);
+    account("CANARY_CASH usd", "bank", "USD", false, 0, null, a);
+
+    JsonNode account = accountOf(a);
+
+    assertEquals(2, account.get("linkedCash").size());
+    assertNullField(account, "valueCents");
   }
 
   // ---- 6. value-only accounts ------------------------------------------------------------------
