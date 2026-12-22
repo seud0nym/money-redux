@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * Counts the app windows connected to {@code /api/ws}. In server mode it only counts. In standalone
  * mode it runs an idle action once no window has been connected for the grace period; the first
- * window has a longer allowance to arrive.
+ * window has a longer allowance to arrive, counted from when the server can take it.
  */
 public final class WindowTracker implements AutoCloseable {
 
@@ -52,17 +52,24 @@ public final class WindowTracker implements AutoCloseable {
   /**
    * Standalone mode: runs {@code onIdle} once, on the tracker's own thread, when no window has been
    * open for {@code grace}. Until the first window connects, the allowance is {@code firstConnect}.
+   * Nothing is timed until {@link #awaitFirstWindow}, or an announced or connected window.
    */
   public static WindowTracker withIdleShutdown(
       Duration grace, Duration firstConnect, Runnable onIdle) {
     if (grace == null || firstConnect == null || onIdle == null) {
       throw new IllegalArgumentException("grace, firstConnect and onIdle are required");
     }
-    WindowTracker tracker = new WindowTracker(grace, firstConnect, onIdle);
-    synchronized (tracker) {
-      tracker.arm(firstConnect);
+    return new WindowTracker(grace, firstConnect, onIdle);
+  }
+
+  /**
+   * Starts the first window's allowance. Call once the server can take a window: a slow start must
+   * not use the allowance up. Does nothing if a window is connected or a wait is already running.
+   */
+  public synchronized void awaitFirstWindow() {
+    if (open == 0 && pending == null) {
+      arm(windowAllowance);
     }
-    return tracker;
   }
 
   /** A window connected: cancels any pending idle action. */

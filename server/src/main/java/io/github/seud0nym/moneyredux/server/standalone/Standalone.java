@@ -350,16 +350,18 @@ public final class Standalone {
     // been given a launch code, and its window keeps its allowance to connect.
     // With open-window=false none is opened and no launch code is made: a developer opens one with
     // a second launch.
-    if (!config.openWindow()) {
-      return;
+    if (config.openWindow()) {
+      try {
+        openWindow(log, opener, launchUrl(config.host(), port, guard.newLaunchCode()), false);
+      } catch (StandaloneException e) {
+        // Already logged by fail(); release the server, book and lock in order before it escapes.
+        started.shutdown();
+        throw e;
+      }
     }
-    try {
-      openWindow(log, opener, launchUrl(config.host(), port, guard.newLaunchCode()), false);
-    } catch (StandaloneException e) {
-      // Already logged by fail(); release the server, book and lock in order before it escapes.
-      started.shutdown();
-      throw e;
-    }
+    // Last, so no step of the start counts against the first window's allowance. The launch code
+    // above has already started it; this covers a start that opens no window.
+    windows.awaitFirstWindow();
   }
 
   /**
