@@ -177,10 +177,11 @@ export function ForecastChart({ forecast, names, digits }: ForecastChartProps) {
     const c = echarts.init(host.current, undefined, { renderer: 'svg' })
     chart.current = c
     c.setOption(option, true)
-    const resize = () => c.resize()
-    window.addEventListener('resize', resize)
+    // Watches the element, not the window: a panel or column can change width on its own.
+    const watch = new ResizeObserver(() => c.resize())
+    watch.observe(host.current)
     return () => {
-      window.removeEventListener('resize', resize)
+      watch.disconnect()
       c.dispose()
       chart.current = null
     }
