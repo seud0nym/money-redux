@@ -52,7 +52,7 @@ final class InvestmentsHandler {
   static final String PRICES_PATH = "/api/securities/{uid}/prices";
   static final String VALUATIONS_PATH = "/api/accounts/{uid}/valuations";
 
-  private static final Set<String> PRICE_FIELDS = Set.of("asOf", "priceE10");
+  private static final Set<String> PRICE_FIELDS = Set.of("asOf", "priceE10", "currencyCode");
   private static final Set<String> VALUATION_FIELDS =
       Set.of("uid", "postedOn", "valueCents", "memo");
 
@@ -407,6 +407,9 @@ final class InvestmentsHandler {
             status = "404",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
             status = "415",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
@@ -417,20 +420,35 @@ final class InvestmentsHandler {
     if (priceE10 < 0) {
       throw RequestBody.badRequest("priceE10");
     }
+    String currencyCode = body.requiredString("currencyCode");
     String uid = ctx.pathParam("uid");
     ctx.json(
         ServerApp.dsl(ctx)
             .transactionResult(
                 tx -> {
                   DSLContext dsl = tx.dsl();
-                  Long securityId =
-                      dsl.select(SECURITY.ID)
+                  // Take the write lock first, so the currency cannot change between the check
+                  // and the insert.
+                  dsl.update(SECURITY)
+                      .set(SECURITY.KIND, SECURITY.KIND)
+                      .where(DSL.falseCondition())
+                      .execute();
+                  Record security =
+                      dsl.select(SECURITY.ID, SECURITY.CURRENCY_CODE)
                           .from(SECURITY)
                           .where(SECURITY.UID.eq(uid))
-                          .fetchOne(SECURITY.ID);
-                  if (securityId == null) {
+                          .fetchOne();
+                  if (security == null) {
                     throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
                   }
+                  String current = security.get(SECURITY.CURRENCY_CODE);
+                  if (!current.equals(currencyCode)) {
+                    throw new ApiException(
+                        409,
+                        ErrorCode.SECURITY_CURRENCY_CHANGED,
+                        Map.of("field", "currencyCode", "currency", current));
+                  }
+                  long securityId = security.get(SECURITY.ID);
                   dsl.insertInto(SECURITY_PRICE)
                       .set(SECURITY_PRICE.SECURITY_ID, securityId)
                       .set(SECURITY_PRICE.AS_OF, asOf)

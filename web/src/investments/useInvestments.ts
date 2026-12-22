@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
-import { apiError } from '../api/errors'
+import { ApiError, apiError } from '../api/errors'
 import type { components } from '../api/schema'
 
 type ApiAccount = components['schemas']['InvestmentAccount']
@@ -60,15 +60,24 @@ function useRefresh() {
 export function usePutPrice() {
   const refresh = useRefresh()
   return useMutation({
-    mutationFn: async (input: { securityUid: string; asOf: string; priceE10: number }) => {
+    mutationFn: async (input: {
+      securityUid: string
+      asOf: string
+      priceE10: number
+      currencyCode: string
+    }) => {
       const { data, error } = await api.POST('/api/securities/{uid}/prices', {
         params: { path: { uid: input.securityUid } },
-        body: { asOf: input.asOf, priceE10: input.priceE10 },
+        body: { asOf: input.asOf, priceE10: input.priceE10, currencyCode: input.currencyCode },
       })
       if (error || !data) throw apiError(error)
       return data
     },
     onSuccess: refresh,
+    // The page still shows the currency the price was refused in.
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === 'SECURITY_CURRENCY_CHANGED') refresh()
+    },
   })
 }
 

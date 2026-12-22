@@ -177,6 +177,7 @@
     "ACCOUNT_CLOSED_BEFORE_OPENED": "The closing date cannot be before the opening date.",
     "ACCOUNT_RELATED_SELF": "An account cannot be related to itself.",
     "SECURITY_CURRENCY_LOCKED": "The currency cannot be changed once the security has a price or a transaction.",
+    "SECURITY_CURRENCY_CHANGED": "This security's currency has changed, so the price was not saved. Close this form, check the currency and enter the price again.",
     "SECURITY_IN_USE": "This security has prices, splits or transactions, so it cannot be deleted. Hide or close it instead.",
     "UID_IN_USE": "This entry may already have been saved, or was saved and then deleted: check the register before saving it again.",
     "BOOK_EXISTS": "The book has been made since this page was opened. Reload the page, then import again.",

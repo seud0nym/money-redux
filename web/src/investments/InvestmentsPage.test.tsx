@@ -156,9 +156,25 @@ describe('investments page', () => {
     await waitFor(() => expect(post).toHaveBeenCalled())
     expect(post).toHaveBeenCalledWith('/api/securities/{uid}/prices', {
       params: { path: { uid: 's-1' } },
-      body: { asOf: '2026-03-04', priceE10: 81_234_000_000 },
+      body: { asOf: '2026-03-04', priceE10: 81_234_000_000, currencyCode: 'USD' },
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('says so and reads the page again when the currency changed since the form opened', async () => {
+    post.mockResolvedValue({
+      data: undefined,
+      error: { code: 'SECURITY_CURRENCY_CHANGED', params: { field: 'currencyCode' } },
+    })
+    renderPage()
+    await screen.findByRole('region', { name: 'Canary Brokerage' })
+    await userEvent.click(screen.getByRole('button', { name: 'Enter price' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.type(within(dialog).getByLabelText('Price (USD)'), '8')
+    const reads = get.mock.calls.length
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save price' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('currency has changed')
+    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(reads))
   })
 
   it('refuses a price that is not a number, without calling the server', async () => {

@@ -7,5 +7,10 @@ import io.javalin.openapi.OpenApiRequired;
  *
  * @param asOf {@code YYYY-MM-DD}; a price already held for that day is replaced
  * @param priceE10 price x 10^10, at least 0
+ * @param currencyCode the security's currency as the price was entered in it; refused with {@link
+ *     ErrorCode#SECURITY_CURRENCY_CHANGED} when the security's currency is now another
  */
-public record PriceInput(@OpenApiRequired String asOf, @OpenApiRequired long priceE10) {}
+public record PriceInput(
+    @OpenApiRequired String asOf,
+    @OpenApiRequired long priceE10,
+    @OpenApiRequired String currencyCode) {}
