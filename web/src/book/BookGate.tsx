@@ -51,12 +51,13 @@ function Frame({ children }: { children: ReactNode }) {
  * window's import made the book, its recovery key is confirmed first (D18.10); the token that claims
  * it is held in this component's state only. It holds the app's WebSocket in every state, so the
  * standalone server counts this window, and the state follows changes made in any window (Lock now,
- * an unlock elsewhere).
+ * an unlock elsewhere). Without that socket for a while, it cannot tell whether an open book was
+ * locked, and shows none of it until it can.
  */
 export function BookGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation()
   const client = useQueryClient()
-  useImportEvents()
+  const outOfReach = useImportEvents()
   useEffect(
     () => onBookLocked(() => void client.invalidateQueries({ queryKey: BOOK_STATE_KEY })),
     [client],
@@ -73,6 +74,15 @@ export function BookGate({ children }: { children: ReactNode }) {
     void navigate('/import', { replace: true })
   }
 
+  // Another book, after a restore, starts from fresh screens, whatever this window heard of it; so
+  // does a book that was locked and unlocked again, which has another state number.
+  const opening = `${data?.replacements ?? 0}/${data?.stateNumber ?? 0}`
+  const loader = (
+    <Center h="50vh">
+      <Loader aria-label={t('book.loading')} />
+    </Center>
+  )
+
   if (unauthorized) {
     return (
       <Frame>
@@ -84,13 +94,7 @@ export function BookGate({ children }: { children: ReactNode }) {
   }
   // Until the state route says whether this window may send a secret, the screens that ask for one
   // wait, rather than show a form (or a refusal) that may be wrong.
-  if (isPending || (data?.secretsAllowed === undefined && isFetching)) {
-    return (
-      <Center h="50vh">
-        <Loader aria-label={t('book.loading')} />
-      </Center>
-    )
-  }
+  if (isPending || (data?.secretsAllowed === undefined && isFetching)) return loader
   if (error || !data) {
     return (
       <Frame>
@@ -128,9 +132,10 @@ export function BookGate({ children }: { children: ReactNode }) {
         </Frame>
       )
     default:
+      if (outOfReach) return loader
       if (claimToken && data.recoveryKeyPending) {
         return (
-          <Frame>
+          <Frame key={opening}>
             <ClaimRecoveryKeyPage claimToken={claimToken} onDone={claimed} />
           </Frame>
         )
@@ -143,7 +148,6 @@ export function BookGate({ children }: { children: ReactNode }) {
           </Frame>
         )
       }
-      // Another book, after a restore, starts from fresh screens, whatever this window heard of it.
-      return <Fragment key={data.replacements ?? 0}>{children}</Fragment>
+      return <Fragment key={opening}>{children}</Fragment>
   }
 }

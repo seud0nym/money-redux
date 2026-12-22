@@ -10,12 +10,13 @@ package io.github.seud0nym.moneyredux.server;
  * @param replacements how many times a restore has replaced the open book with another since the
  *     server started: a window that sees it change drops what it shows of the book before, even if
  *     it missed every state in between (D13)
+ * @param stateNumber increased by one on every change of {@code state}, and greater after a restart
+ *     than before it: a window that sees an open book under another number than the one it knew
+ *     missed the book closing, and drops what it holds of it (D18.4)
  */
 public record BookStatus(
-    BookState state, boolean encrypted, boolean recoveryKeyPending, int replacements) {
-
-  /** A status with no recovery key to confirm, of a book no restore has replaced. */
-  public BookStatus(BookState state, boolean encrypted) {
-    this(state, encrypted, false, 0);
-  }
-}
+    BookState state,
+    boolean encrypted,
+    boolean recoveryKeyPending,
+    int replacements,
+    long stateNumber) {}

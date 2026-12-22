@@ -114,6 +114,13 @@ public final class BookHolder implements AutoCloseable {
   private volatile int replacements;
 
   /**
+   * The number of the current state ({@link BookStatus}); written with it, by {@link #enter}. It
+   * starts at the time, not at zero, so that a restart gives no number a window already knows: the
+   * book closed with the server that stopped.
+   */
+  private volatile long stateNumber = System.currentTimeMillis();
+
+  /**
    * Under attempts: the open book was opened with its recovery key, and nothing since has shown
    * that the key file beside it is its own. A backup would then carry a password that may not work.
    */
@@ -272,10 +279,17 @@ public final class BookHolder implements AutoCloseable {
           state,
           encrypted,
           state == BookState.UNLOCKED && encrypted && recoveryUnconfirmed,
-          replacements);
+          replacements,
+          stateNumber);
     } finally {
       rw.readLock().unlock();
     }
+  }
+
+  /** Under the write lock: the only way the state changes, so that its number does too. */
+  private void enter(BookState next) {
+    state = next;
+    stateNumber++;
   }
 
   /** The current Flyway version, or null when no book is open. */
@@ -487,7 +501,7 @@ public final class BookHolder implements AutoCloseable {
         if (imports != null && ImportStatus.RUNNING.equals(imports.status().state())) {
           throw conflict(ErrorCode.BOOK_BUSY);
         }
-        state = BookState.LOCKED;
+        enter(BookState.LOCKED);
         locked = true;
         dropClaim();
         closeOpenBook();
@@ -755,7 +769,7 @@ public final class BookHolder implements AutoCloseable {
             return;
           }
           attach(made, newBookImports);
-          state = BookState.UNLOCKED;
+          enter(BookState.UNLOCKED);
           encrypted = isEncrypted;
           recoveryUnconfirmed = isEncrypted;
           if (isEncrypted) {
@@ -1655,7 +1669,7 @@ public final class BookHolder implements AutoCloseable {
         // Logged by Book.
         throw new ApiException(500, failed, Map.of());
       }
-      state = BookState.REKEYING;
+      enter(BookState.REKEYING);
       closedBook = true;
       closeOpenBook();
     } catch (BookException e) {
@@ -1871,7 +1885,7 @@ public final class BookHolder implements AutoCloseable {
       }
       attach(opened, service);
       hear(service);
-      state = BookState.UNLOCKED;
+      enter(BookState.UNLOCKED);
       encrypted = isEncrypted;
       recoveryUnconfirmed = isEncrypted && RecoveryMark.present(file);
     } finally {
@@ -2011,7 +2025,7 @@ public final class BookHolder implements AutoCloseable {
       if (closed) {
         return;
       }
-      state = BookState.LOCKED;
+      enter(BookState.LOCKED);
       encrypted = isEncrypted;
     } finally {
       rw.writeLock().unlock();

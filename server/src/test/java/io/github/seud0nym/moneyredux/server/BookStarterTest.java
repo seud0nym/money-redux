@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static io.github.seud0nym.moneyredux.server.BookStatuses.assertStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -91,7 +92,7 @@ class BookStarterTest {
     Path dir = tmp.resolve(CANARY_BOOK_DIR);
     Path file = dir.resolve("books.sqlite");
     try (BookHolder holder = BookStarter.start(config(file), log)) {
-      assertEquals(new BookStatus(BookState.NO_BOOK, false), holder.status());
+      assertStatus(BookState.NO_BOOK, false, holder.status());
     }
     assertFalse(Files.exists(file));
     assertFalse(Files.exists(dir));
@@ -123,7 +124,7 @@ class BookStarterTest {
   void aPlainBookIsOpenedAndMigratedAndStartsUnlockedAndNotEncrypted() {
     Path file = plainBook("existing.sqlite");
     try (BookHolder holder = BookStarter.start(config(file), log)) {
-      assertEquals(new BookStatus(BookState.UNLOCKED, false), holder.status());
+      assertStatus(BookState.UNLOCKED, false, holder.status());
     }
     assertTrue(logged().contains("book.opened"));
   }
@@ -133,7 +134,7 @@ class BookStarterTest {
     Path file = encryptedBook("encrypted.sqlite");
     logBuffer.reset();
     try (BookHolder holder = BookStarter.start(config(file), log)) {
-      assertEquals(new BookStatus(BookState.LOCKED, true), holder.status());
+      assertStatus(BookState.LOCKED, true, holder.status());
     }
     assertFalse(logged().contains("book.opened"));
     assertFalse(logged().contains(CANARY_PASSWORD));
@@ -423,7 +424,7 @@ class BookStarterTest {
     Files.createDirectories(run);
     Path left = Files.writeString(run.resolve("money.mny"), "CANARY_LEFT_MONEY_FILE_2c8a");
     try (BookHolder holder = BookStarter.start(config(tmp.resolve("none.sqlite")), log)) {
-      assertEquals(new BookStatus(BookState.NO_BOOK, false), holder.status());
+      assertStatus(BookState.NO_BOOK, false, holder.status());
       assertFalse(Files.exists(left), "a killed run's Money file does not wait for a book");
       assertTrue(Files.isDirectory(holder.spoolDir()));
     }

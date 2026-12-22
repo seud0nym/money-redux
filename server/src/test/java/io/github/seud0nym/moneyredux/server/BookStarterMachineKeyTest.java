@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static io.github.seud0nym.moneyredux.server.BookStatuses.assertStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -97,7 +98,7 @@ class BookStarterMachineKeyTest {
   void aValidMachineKeyFileUnlocksTheBookAtStart() throws Exception {
     String key = addMachineWrap();
     try (BookHolder h = start(keyFile(key))) {
-      assertEquals(new BookStatus(BookState.UNLOCKED, true), h.status());
+      assertStatus(BookState.UNLOCKED, true, h.status());
     }
     assertTrue(logged().contains("book.unlocked"), logged());
     assertFalse(logged().contains(key));
@@ -116,7 +117,7 @@ class BookStarterMachineKeyTest {
   void noKeyFileConfiguredStartsLockedEvenWithAMachineWrap() throws Exception {
     addMachineWrap();
     try (BookHolder h = start(null)) {
-      assertEquals(new BookStatus(BookState.LOCKED, true), h.status());
+      assertStatus(BookState.LOCKED, true, h.status());
     }
   }
 
@@ -125,7 +126,7 @@ class BookStarterMachineKeyTest {
     addMachineWrap();
     String other = new String(MachineKey.format(MachineKey.create()));
     try (BookHolder h = start(keyFile(other))) {
-      assertEquals(new BookStatus(BookState.LOCKED, true), h.status());
+      assertStatus(BookState.LOCKED, true, h.status());
     }
     assertTrue(logged().contains("book.unlock_failed"), logged());
     assertFalse(logged().contains(other));
@@ -188,7 +189,7 @@ class BookStarterMachineKeyTest {
     try (BookHolder h = start(keyFile("CANARY_GARBAGE_KEY_CONTENT"))) {
       assertEquals(BookState.LOCKED, h.status().state());
       BookStatus s = h.unlock(PasswordKey.utf8Nfc(PASSWORD), null, "192.0.2.1", true);
-      assertEquals(new BookStatus(BookState.UNLOCKED, true), s);
+      assertStatus(BookState.UNLOCKED, true, s);
     }
   }
 
@@ -198,7 +199,7 @@ class BookStarterMachineKeyTest {
     Book.create(plain, log).close();
     book = plain;
     try (BookHolder h = start(keyFile("CANARY_GARBAGE_KEY_CONTENT"))) {
-      assertEquals(new BookStatus(BookState.UNLOCKED, false), h.status());
+      assertStatus(BookState.UNLOCKED, false, h.status());
     }
   }
 }

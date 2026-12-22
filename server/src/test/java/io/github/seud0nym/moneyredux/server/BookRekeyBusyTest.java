@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static io.github.seud0nym.moneyredux.server.BookStatuses.assertStatus;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -91,7 +92,7 @@ class BookRekeyBusyTest {
       ApiException busy = assertThrows(ApiException.class, () -> h.finishEncrypt(last.clone()));
       assertEquals(409, busy.status());
       assertEquals(ErrorCode.BOOK_BUSY, busy.code());
-      assertEquals(new BookStatus(BookState.UNLOCKED, false), h.status());
+      assertStatus(BookState.UNLOCKED, false, h.status());
       assertFalse(Book.encryptedOnDisk(file), "the book is unchanged");
 
       release.countDown();
@@ -108,7 +109,7 @@ class BookRekeyBusyTest {
           Thread.sleep(50);
         }
       }
-      assertEquals(new BookStatus(BookState.UNLOCKED, true), done);
+      assertStatus(BookState.UNLOCKED, true, done);
       assertTrue(Book.encryptedOnDisk(file));
     } finally {
       release.countDown();

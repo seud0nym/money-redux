@@ -12,13 +12,11 @@ import type { components } from '../api/schema'
 
 /**
  * The state as unlock, lock, setup and the WebSocket give it. Without `recoveryKeyPending` there is
- * no recovery key to confirm.
+ * no recovery key to confirm, and without `stateNumber` no missed lock is seen by it.
  */
-export type BookStatus = Omit<
-  components['schemas']['BookStatus'],
-  'recoveryKeyPending' | 'replacements'
-> &
-  Partial<Pick<components['schemas']['BookStatus'], 'recoveryKeyPending' | 'replacements'>>
+export type BookStatus = Omit<components['schemas']['BookStatus'], Defaulted> &
+  Partial<Pick<components['schemas']['BookStatus'], Defaulted>>
+type Defaulted = 'recoveryKeyPending' | 'replacements' | 'stateNumber'
 
 /**
  * The state as the window holds it: {@link BookStatus}, plus whether this window may send a password
@@ -47,9 +45,25 @@ function replaced(before: BookStatus | undefined, now: BookStatus) {
   return before !== undefined && (before.replacements ?? 0) !== (now.replacements ?? 0)
 }
 
+/**
+ * Whether the open book closed since this window last knew its state, without the window hearing of
+ * it: the state's number moved by more than the one step from a closed book to an open one. The
+ * server increases it on every lock and unlock, and a restart, which closes the book too, moves it.
+ */
+function missedClose(before: BookStatus | undefined, now: BookStatus) {
+  if (before?.stateNumber === undefined || now.stateNumber === undefined) return false
+  return !closed(now) && now.stateNumber !== before.stateNumber + (closed(before) ? 1 : 0)
+}
+
 /** Every query but the book's state: all of them hold book data. */
 const BOOK_DATA = {
   predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== BOOK_STATE_KEY[0],
+}
+
+/** Drops the book data the window holds: its queries, and the mutations with what they sent. */
+function dropBookData(client: QueryClient) {
+  client.removeQueries(BOOK_DATA)
+  client.getMutationCache().clear()
 }
 
 /**
@@ -58,20 +72,26 @@ const BOOK_DATA = {
  * is the setup screen's import, which stays. As it closes, it also drops the mutations, which keep what they
  * sent and what came back (an entry saved, a payee named). A mutation still running is then in no
  * cache, and nothing shows it once the window turns to the unlock screen. An open book that a restore
- * replaced while this window heard nothing is forgotten in the same way; the gate then makes the
- * app's screens afresh, so none keeps the old book's values in a form.
+ * replaced, or that was locked and unlocked again, while this window heard nothing is forgotten in
+ * the same way; the gate then makes the app's screens afresh, so none keeps the old values in a form.
  */
 function forgetBookData(client: QueryClient, before: BookStatus | undefined, now: BookStatus) {
   if (!closed(now)) {
-    if (replaced(before, now)) {
-      client.removeQueries(BOOK_DATA)
-      client.getMutationCache().clear()
-    }
+    if (replaced(before, now) || missedClose(before, now)) dropBookData(client)
     return
   }
   if (now.state === 'NO_BOOK' && (!before || before.state === 'NO_BOOK')) return
   client.removeQueries(BOOK_DATA)
   if (before && !closed(before)) client.getMutationCache().clear()
+}
+
+/**
+ * The window has been out of the server's reach for so long that the book may have been locked
+ * meanwhile: treats it as closed. While there is no open book there is nothing to drop, and what the
+ * setup screen's import holds stays, as in {@link forgetBookData}.
+ */
+export function forgetUnreachableBook(client: QueryClient) {
+  if (!closed(client.getQueryData<BookView>(BOOK_STATE_KEY))) dropBookData(client)
 }
 
 /**
