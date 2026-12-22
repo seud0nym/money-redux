@@ -17,6 +17,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.lang.ref.Reference;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -24,12 +26,24 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Deque;
 import java.util.HexFormat;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.sqlite.SQLiteConnection;
 
 /**
  * The driver claims the book's encryption relies on (docs/schema-design.md D18.1), proved on
@@ -176,6 +190,26 @@ class BookEncryptionTest {
     try (Book reopened = Book.open(file, KEY, log);
         Connection c = reopened.connection()) {
       assertEquals(1, queryInt(c, "select count(*) from canary_hold"), "the WAL is replayed");
+    }
+  }
+
+  @Test
+  void theDriverHoldsNoKeyTextOnceAConnectionIsOpen() throws Exception {
+    assumeTrue(CIPHER, "needs sqlite-jdbc-crypt");
+    Book.create(file, KEY, log).close();
+
+    DataSource pool = ConnectionFactory.forFile(file, false, KEY);
+    try (Connection book = ((PooledDataSource) pool).source().getConnection();
+        Connection readOnly = ConnectionFactory.readOnlyForFile(file, KEY).getConnection()) {
+      assertDriverHoldsNoKeyText(book);
+      assertDriverHoldsNoKeyText(readOnly);
+      // Blanking the text does not touch the open connection's cipher.
+      assertEquals(0, queryInt(book, "select count(*) from account"));
+      assertEquals(0, queryInt(readOnly, "select count(*) from account"));
+    }
+    try (Connection check = ConnectionFactory.forCheck(file, KEY)) {
+      assertDriverHoldsNoKeyText(check);
+      assertEquals(0, queryInt(check, "select count(*) from account"));
     }
   }
 
@@ -440,6 +474,63 @@ class BookEncryptionTest {
       return ConnectionFactory.cipherOf(c) != null;
     } catch (SQLException e) {
       throw new IllegalStateException("cannot ask the driver for its cipher", e);
+    }
+  }
+
+  /** No {@code String} reachable from the driver's connection has the key's hex text. */
+  private static void assertDriverHoldsNoKeyText(Connection c) throws Exception {
+    assertInstanceOf(SQLiteConnection.class, c, "the driver's own connection, not a wrapper");
+    List<String> held = stringsHeldBy(c);
+    // The search does reach the driver's settings: the cipher's name is among them.
+    assertTrue(held.contains(ConnectionFactory.CIPHER), "the driver's config was searched");
+    assertFalse(
+        held.stream().anyMatch(s -> s.toLowerCase(Locale.ROOT).contains(HEX)),
+        "the driver holds the key's text");
+  }
+
+  /** Every string reachable from {@code root} through the driver's objects and collections. */
+  private static List<String> stringsHeldBy(Object root) throws IllegalAccessException {
+    List<String> strings = new ArrayList<>();
+    Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    Deque<Object> todo = new ArrayDeque<>();
+    todo.add(root);
+    while (!todo.isEmpty()) {
+      Object o = todo.remove();
+      if (!seen.add(o)) {
+        continue;
+      }
+      switch (o) {
+        case String s -> strings.add(s);
+        case Map<?, ?> m -> {
+          addAllPresent(todo, m.keySet());
+          addAllPresent(todo, m.values());
+        }
+        case Collection<?> values -> addAllPresent(todo, values);
+        case Object[] values -> addAllPresent(todo, Arrays.asList(values));
+        case Reference<?> r -> addAllPresent(todo, Collections.singletonList(r.get()));
+        default -> {
+          if (!o.getClass().getName().startsWith("org.sqlite.")) {
+            continue;
+          }
+          for (Class<?> k = o.getClass(); k != Object.class; k = k.getSuperclass()) {
+            for (Field f : k.getDeclaredFields()) {
+              if (!f.getType().isPrimitive() && k.getName().startsWith("org.sqlite.")) {
+                f.setAccessible(true);
+                addAllPresent(todo, Collections.singletonList(f.get(o)));
+              }
+            }
+          }
+        }
+      }
+    }
+    return strings;
+  }
+
+  private static void addAllPresent(Deque<Object> todo, Collection<?> values) {
+    for (Object value : values) {
+      if (value != null) {
+        todo.add(value);
+      }
     }
   }
 
