@@ -1327,21 +1327,21 @@ public final class BookHolder implements AutoCloseable {
         requireNoBook();
         BookStarter.prepareFolder(file, log);
       }
-      Backup.Staged staged;
-      try (in) {
-        staged = Backup.stage(in, backupPassword, bookPassword, recoveryKey, file, log);
-      } catch (BackupException e) {
-        // Logged by Backup with its reason.
-        throw notRestored(e.reason());
-      } catch (IOException e) {
-        // Closing the upload, which was read to its end.
-        Backup.unstage(file, log);
-        throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
-      }
+      Backup.Staged staged = null;
       try {
+        try (in) {
+          staged = Backup.stage(in, backupPassword, bookPassword, recoveryKey, file, log);
+        } catch (BackupException e) {
+          // Logged by Backup with its reason.
+          throw notRestored(e.reason());
+        } catch (IOException e) {
+          // Closing the upload, which was read to its end.
+          Backup.unstage(file, log);
+          throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
+        }
         return putInPlace(staged, replaces, recoveryKey != null);
       } finally {
-        if (staged.dataKey() != null) {
+        if (staged != null && staged.dataKey() != null) {
           Arrays.fill(staged.dataKey(), (byte) 0);
         }
       }

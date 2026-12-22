@@ -837,6 +837,43 @@ class BookBackupApiTest {
   }
 
   @Test
+  void anUploadThatCannotBeClosedRestoresNothing() throws Exception {
+    Path source = bookPath();
+    encryptedBook(source);
+    start(source);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    byte[] backup = backup();
+
+    Path file = freshPath();
+    Files.createDirectories(file.getParent());
+    start(file);
+    InputStream in =
+        new ByteArrayInputStream(backup) {
+          @Override
+          public void close() throws IOException {
+            throw new IOException("CANARY_CLOSE_0f4c");
+          }
+        };
+
+    ApiException e =
+        assertThrows(
+            ApiException.class,
+            () ->
+                holder.restore(
+                    in,
+                    PasswordKey.utf8Nfc(BACKUP_PASSWORD),
+                    PasswordKey.utf8Nfc(PASSWORD),
+                    null,
+                    false));
+
+    assertEquals(ErrorCode.RESTORE_FAILED, e.code());
+    assertFalse(Files.exists(file), "no book was made");
+    assertNoRekeyFiles(file);
+    assertFalse(logBuffer.toString(UTF_8).contains("CANARY_CLOSE_0f4c"));
+    assertNothingLogged();
+  }
+
+  @Test
   void restoreRefusesAnIncompleteRequestOrOneWithoutTheRequestHeader() throws Exception {
     Path file = freshPath();
     Files.createDirectories(file.getParent());
