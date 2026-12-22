@@ -19,8 +19,8 @@ import org.junit.jupiter.api.io.TempDir;
 /**
  * Every shipped launch of the server runs with a maximum heap of at least 128 MiB, the smallest
  * that unlocks an encrypted book (D18.2, see {@code DefaultUnlockHeapTest}). Each launch's JVM
- * options are given to a real JVM that is told the machine is tiny, and the heap it chooses is
- * checked.
+ * options are given to a real JVM and the heap it chooses is checked: on a tiny machine it reaches
+ * the floor, and on a larger one it is not capped below the JVM's own default.
  */
 class LaunchHeapTest {
 
@@ -28,6 +28,8 @@ class LaunchHeapTest {
 
   /** A machine or container too small for the default heap to reach the floor by itself. */
   private static final String TINY_MACHINE = "-XX:MaxRAM=96m";
+
+  private static final String LARGER_MACHINE = "-XX:MaxRAM=8g";
 
   private static final Path ROOT = Path.of("..");
 
@@ -78,9 +80,18 @@ class LaunchHeapTest {
 
   private void assertHeap(List<String> options, String where)
       throws IOException, InterruptedException {
+    long tiny = maxHeap(TINY_MACHINE, options, where);
+    assertTrue(tiny >= SMALLEST_HEAP, where + " has a maximum heap of " + tiny + " bytes");
+    long larger = maxHeap(LARGER_MACHINE, options, where);
+    long unchanged = maxHeap(LARGER_MACHINE, List.of(), where);
+    assertTrue(larger >= unchanged, where + " caps the heap at " + larger + " bytes");
+  }
+
+  private long maxHeap(String machine, List<String> options, String where)
+      throws IOException, InterruptedException {
     List<String> command = new ArrayList<>();
     command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
-    command.add(TINY_MACHINE);
+    command.add(machine);
     options.stream().filter(o -> !o.isEmpty()).forEach(command::add);
     command.add("-XX:+PrintFlagsFinal");
     command.add("-version");
@@ -102,7 +113,6 @@ class LaunchHeapTest {
     assertEquals(0, p.exitValue(), where);
     Matcher heap = MAX_HEAP.matcher(Files.readString(output, StandardCharsets.UTF_8));
     assertTrue(heap.find(), where);
-    long max = Long.parseLong(heap.group(1));
-    assertTrue(max >= SMALLEST_HEAP, where + " has a maximum heap of " + max + " bytes");
+    return Long.parseLong(heap.group(1));
   }
 }
