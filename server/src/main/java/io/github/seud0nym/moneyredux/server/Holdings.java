@@ -112,6 +112,7 @@ public final class Holdings {
    *
    * @param exactQuantityE8 the quantity before its rounding
    * @param priceE10 the latest price in today's units (see {@link Units#price}), or null
+   * @param costBasisCents the cost of the exact quantity, even if that rounds to 0
    */
   record Figures(
       long quantityE8,
@@ -334,9 +335,9 @@ public final class Holdings {
 
     // The lots must account for the quantity exactly, before any rounding.
     Long costBasis;
-    if (quantity == 0) {
+    if (net.signum() == 0) {
       costBasis = 0L;
-    } else if (quantity < 0 || costUnknown || remainingTotal.compareTo(net) != 0) {
+    } else if (net.signum() < 0 || costUnknown || remainingTotal.compareTo(net) != 0) {
       costBasis = null;
     } else {
       costBasis = exactOrNull(cost);

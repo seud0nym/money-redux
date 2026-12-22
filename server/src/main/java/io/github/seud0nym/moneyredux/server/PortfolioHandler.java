@@ -117,7 +117,8 @@ final class PortfolioHandler {
     Map<String, Position> bySecurity = new LinkedHashMap<>();
     for (AccountHoldings a : accounts) {
       for (Holding h : a.holdings()) {
-        if (Holdings.isHeld(h.item().quantityE8(), h.item().marketValueCents())) {
+        // By the exact quantity: fractions that each round to 0 can add up to something.
+        if (h.figures().exactQuantityE8().numerator().signum() != 0) {
           bySecurity
               .computeIfAbsent(h.item().securityUid(), uid -> new Position(h))
               .add(h, a.account().currency());
@@ -146,7 +147,7 @@ final class PortfolioHandler {
       quantity = quantity == null ? more : quantity.plus(more);
       values.add(h.item().marketValueCents());
       // The cost is in the account's currency: in another it says nothing about this security's.
-      costs.add(h.item().currency().equals(accountCurrency) ? h.item().costBasisCents() : null);
+      costs.add(h.item().currency().equals(accountCurrency) ? h.figures().costBasisCents() : null);
     }
 
     HoldingItem item() {
@@ -158,6 +159,10 @@ final class PortfolioHandler {
     }
 
     boolean isHeld() {
+      if (quantity.numerator().signum() == 0) {
+        // The accounts' rounded values may still leave a cent or two.
+        return false;
+      }
       Long rounded = quantity.rounded();
       return rounded == null || Holdings.isHeld(rounded, marketValue());
     }

@@ -327,6 +327,8 @@ final class InvestmentsHandler {
                 price == null ? null : price.priceE10(),
                 price == null ? null : price.asOf(),
                 security.minorUnits());
+        // A quantity shown as 0 is shown with no cost.
+        Long cost = f.quantityE8() == 0 ? Long.valueOf(0) : f.costBasisCents();
         HoldingItem item =
             new HoldingItem(
                 security.uid(),
@@ -337,9 +339,9 @@ final class InvestmentsHandler {
                 f.priceE10(),
                 price == null ? null : price.asOf(),
                 f.marketValueCents(),
-                f.costBasisCents(),
+                cost,
                 security.currency().equals(currency)
-                    ? Holdings.difference(f.marketValueCents(), f.costBasisCents())
+                    ? Holdings.difference(f.marketValueCents(), cost)
                     : null,
                 f.realisedGainCents());
         holdings.add(new Holding(item, f, security.minorUnits()));

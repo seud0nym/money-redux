@@ -342,6 +342,21 @@ class PortfolioApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void fractionsThatEachRoundToZeroStillAddUpWithTheirCost() throws Exception {
+    String s = security("CANARY_FUND");
+    stockSplit(s, "2024-06-01", 1, 3);
+    for (int i = 0; i < 3; i++) {
+      hold(investment(), s, 1L, 5); // a third of 10^-8 units after the consolidation
+    }
+
+    JsonNode e = securityOf(portfolio(), s);
+
+    assertNumber(1, e, "quantityE8");
+    assertNumber(15, e, "costBasisCents");
+    assertLeftOut("NO_PRICE", e);
+  }
+
+  @Test
   void marketValueAndCostAreTheSumsOfTheFiguresOnTheInvestmentsPage() throws Exception {
     String s = security("CANARY_FUND");
     hold(investment(), s, U, 101);
@@ -620,6 +635,20 @@ class PortfolioApiTest extends ScheduleApiTestBase {
     priceCents(s, 100);
 
     assertEquals(0, portfolio().get("securities").size());
+  }
+
+  @Test
+  void aZeroNetQuantityIsAbsentEvenWhenTheRoundedValuesLeaveACent() throws Exception {
+    String s = security("CANARY_FUND");
+    hold(investment(), s, U, 1);
+    hold(investment(), s, U, 1);
+    inv(investment(), "2024-01-02", s, "short_sell", 2 * U);
+    price(s, "2024-01-02", 150_000_000L); // 1.5 cents: 2 + 2 - 3
+
+    JsonNode p = portfolio();
+
+    assertEquals(0, p.get("securities").size());
+    assertNumber(0, p, "totalCents");
   }
 
   @Test
