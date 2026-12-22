@@ -66,6 +66,17 @@ final class InvestmentsHandler {
 
   private record Price(String asOf, long priceE10) {}
 
+  /**
+   * A holding as listed, with what the list rounds or leaves out.
+   *
+   * @param figures the figures the item was made from
+   * @param minorUnits decimal places of the security's currency
+   */
+  record Holding(HoldingItem item, Holdings.Figures figures, int minorUnits) {}
+
+  /** An investment account as listed, and its holdings in the same order. */
+  record AccountHoldings(InvestmentAccount account, List<Holding> holdings) {}
+
   @OpenApi(
       path = LIST_PATH,
       methods = HttpMethod.GET,
@@ -79,10 +90,15 @@ final class InvestmentsHandler {
       })
   static void list(Context ctx) {
     // One read transaction: in WAL mode it reads one snapshot, so the parts agree.
-    ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> read(tx.dsl())));
+    List<AccountHoldings> read = ServerApp.dsl(ctx).transactionResult(tx -> read(tx.dsl()));
+    ctx.json(new InvestmentList(read.stream().map(AccountHoldings::account).toList()));
   }
 
-  private static InvestmentList read(DSLContext dsl) {
+  /**
+   * Every investment account in list order, closed ones included. Call it in a transaction, so that
+   * its parts agree.
+   */
+  static List<AccountHoldings> read(DSLContext dsl) {
     // Prices and splits dated after today are not in effect yet.
     String today = LocalDate.now().toString();
     Map<Long, Long> balances =
@@ -284,7 +300,7 @@ final class InvestmentsHandler {
             });
     Map<Long, Set<Long>> linkedIds = Holdings.linkedCash(kinds, related);
 
-    List<InvestmentAccount> accounts = new ArrayList<>();
+    List<AccountHoldings> accounts = new ArrayList<>();
     for (Record r :
         dsl.select(
                 ACCOUNT.ID,
@@ -299,7 +315,7 @@ final class InvestmentsHandler {
             .fetch()) {
       long accountId = r.get(ACCOUNT.ID);
       String currency = r.get(ACCOUNT.CURRENCY_CODE);
-      List<HoldingItem> holdings = new ArrayList<>();
+      List<Holding> holdings = new ArrayList<>();
       for (Key key : keysByAccount.getOrDefault(accountId, List.of())) {
         SecurityInfo security = securities.get(key.securityId());
         Price price = prices.get(key.securityId());
@@ -311,7 +327,9 @@ final class InvestmentsHandler {
                 price == null ? null : price.priceE10(),
                 price == null ? null : price.asOf(),
                 security.minorUnits());
-        holdings.add(
+        // A quantity shown as 0 is shown with no cost.
+        Long cost = f.quantityE8() == 0 ? Long.valueOf(0) : f.costBasisCents();
+        HoldingItem item =
             new HoldingItem(
                 security.uid(),
                 security.name(),
@@ -321,24 +339,29 @@ final class InvestmentsHandler {
                 f.priceE10(),
                 price == null ? null : price.asOf(),
                 f.marketValueCents(),
-                f.costBasisCents(),
+                cost,
                 security.currency().equals(currency)
-                    ? Holdings.difference(f.marketValueCents(), f.costBasisCents())
+                    ? Holdings.difference(f.marketValueCents(), cost)
                     : null,
-                f.realisedGainCents()));
+                f.realisedGainCents());
+        holdings.add(new Holding(item, f, security.minorUnits()));
       }
       holdings.sort(
-          Comparator.comparing(HoldingItem::securityName, String.CASE_INSENSITIVE_ORDER)
-              .thenComparing(HoldingItem::securityUid));
+          Comparator.comparing(
+                  (Holding h) -> h.item().securityName(), String.CASE_INSENSITIVE_ORDER)
+              .thenComparing(h -> h.item().securityUid()));
       Set<Long> cashIds = linkedIds.getOrDefault(accountId, Set.of());
       List<LinkedCash> linkedCash =
           byId.entrySet().stream()
               .filter(e -> cashIds.contains(e.getKey()))
               .map(Map.Entry::getValue)
               .toList();
-      accounts.add(account(r, currency, holdings, balances, valuedOn, linkedCash));
+      List<HoldingItem> items = holdings.stream().map(Holding::item).toList();
+      accounts.add(
+          new AccountHoldings(
+              account(r, currency, items, balances, valuedOn, linkedCash), holdings));
     }
-    return new InvestmentList(accounts);
+    return accounts;
   }
 
   private static InvestmentAccount account(
@@ -357,10 +380,9 @@ final class InvestmentsHandler {
     List<Long> realised = new ArrayList<>();
     for (HoldingItem h : holdings) {
       realised.add(h.realisedGainCents());
-      // A sold-out holding adds nothing, whatever its price or currency. One whose quantity only
-      // rounds to 0 can still be worth something, so its value counts.
+      // A sold-out holding adds nothing, whatever its price or currency.
       Long value = h.marketValueCents();
-      if (h.quantityE8() != 0 || (value != null && value != 0)) {
+      if (Holdings.isHeld(h.quantityE8(), value)) {
         values.add(h.currency().equals(currency) ? value : null);
       }
       if (h.quantityE8() != 0) {
