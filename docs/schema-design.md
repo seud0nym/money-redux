@@ -1227,7 +1227,7 @@ password the user chooses.
   longer opens, move the book file and its `.keys` away and start the app again. A key file found without its book, or
   beside a plain one, is set aside as `.keys.unused`, never replaced.
 
-### D15. Re-importing a Money file (confirmed 2026-12-05; entries made in the app, 2026-12-22)
+### D15. Re-importing a Money file (confirmed 2026-12-05; entries made in the app, 2026-12-22; tidying, 2026-12-23)
 
 While a user still keeps their books in Money, they re-import the same file to bring the app up to date. Money is
 the source of truth for everything that came from it. Re-importing says "revert to this moment of truth": anything kept
@@ -1284,6 +1284,19 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   - The user confirms the number of rows, not only that some may go. The re-import runs to its end, finds the number,
     and unless it was confirmed is undone (`APP_ENTRIES_NOT_CONFIRMED`, with the count per table). So the user is told
     exactly what goes, and an entry made after they were told is not removed unseen.
+- Payees and categories tidied in the app (issue #364, decided 2026-12-23): Money wins here too. The app does not remember
+  tidying of Money's payees and categories, so while the user still re-imports, it is best done in Money.
+  - One merged away comes back, and Money's transactions, schedules and other rows are on it again. It is a new row, so
+    the settings Money does not hold (below) are the import's defaults. What is in the accounts made in the app stays on
+    the one it was merged into.
+  - Renames, category moves and a payee's hidden flag go back to Money's. A category's hidden flag is the app's and stays.
+  - An alias added to one of Money's payees goes. A name variation of Money's that is on a payee made in the app, by a
+    merge or typed there, goes back to Money's payee; the other aliases of a payee made in the app stay.
+  - All are edits of Money's rows: counted as replaced app edits where a row was changed, with nothing to confirm. The
+    import page says so before a re-import.
+  - Rejected: keeping only the aliases added in the app (they need a marker to tell them from Money's, and only help the
+    payee search so far); remembering merges and renames and applying them again after each re-import (the book would
+    then not say what Money says).
 - A security's currency is Money's (issue #341, decided 2026-12-22): Money is the source of truth, so app data that
   conflicts with it is what gets fixed. One changed in the app goes back to Money's. The prices typed in the other
   currency would be misread; they go as every price made in the app does (next point). Until staging carries currencies (issues #3 and #104) Money's currency here is the book's base

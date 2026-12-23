@@ -35,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.seud0nym.moneyredux.server.Tidying;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.db.tables.records.CategoryRecord;
 import java.io.ByteArrayOutputStream;
@@ -1497,6 +1498,141 @@ class ReimportTest {
 
     assertEquals(0, count(CLASSIFICATION_VALUE, app));
     assertEquals(1L, r.synced("classification_value", SyncAction.INSERTED));
+  }
+
+  // ---- payees and categories tidied in the app (issue #364) ----
+
+  /** Moves the last import back, so that what the app does next is later than it. */
+  private void anHourSinceTheImport() {
+    bk.dsl()
+        .update(IMPORT_RUN)
+        .set(IMPORT_RUN.STARTED_AT_MS, IMPORT_RUN.STARTED_AT_MS.minus(3_600_000L))
+        .set(IMPORT_RUN.FINISHED_AT_MS, IMPORT_RUN.FINISHED_AT_MS.minus(3_600_000L))
+        .execute();
+  }
+
+  private Long payeeOf(long txnId) {
+    return bk.dsl().selectFrom(TXN).where(TXN.ID.eq(txnId)).fetchSingle().getPayeeId();
+  }
+
+  /** The payee's aliases, as match type and pattern. */
+  private List<String> aliasesOf(long payeeId) {
+    return bk.dsl()
+        .selectFrom(PAYEE_ALIAS)
+        .where(PAYEE_ALIAS.PAYEE_ID.eq(payeeId))
+        .orderBy(PAYEE_ALIAS.PATTERN)
+        .fetch(r -> r.getMatchType() + " " + r.getPattern());
+  }
+
+  private String uidOf(Table<?> t, long rowId) {
+    return bk.dsl()
+        .select(t.field("uid", String.class))
+        .from(t)
+        .where(t.field("id", Long.class).eq(rowId))
+        .fetchSingle(0, String.class);
+  }
+
+  @Test
+  void payeesTidiedInTheAppGoBackToMoneys() {
+    run(money());
+    anHourSinceTheImport();
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long own = appTxn(account, id(PAYEE, 203), null, -300);
+    long shop = id(PAYEE, 201);
+    Tidying tidy = new Tidying(bk.dsl());
+    tidy.mergePayee(uid(PAYEE, 203), uid(PAYEE, 201));
+    tidy.editPayee(uid(PAYEE, 201), "CANARY_TIDY_SHOP", true, "contains", "CANARY_ADDED");
+    assertEquals(shop, payeeOf(id(TXN, 1006)));
+    assertEquals(2, aliasesOf(shop).size());
+
+    ImportResult r = run(money());
+
+    long back = id(PAYEE, 203);
+    assertEquals(back, payeeOf(id(TXN, 1006)), "Money's transaction is on Money's payee again");
+    assertEquals(shop, payeeOf(own), "the app's own stays where the merge put it");
+    var payee = bk.dsl().selectFrom(PAYEE).where(PAYEE.ID.eq(shop)).fetchSingle();
+    assertEquals("CANARY_SHOP", payee.getName());
+    assertEquals(0L, payee.getIsHidden());
+    assertEquals("CANARY_APP_NOTE", payee.getNotes(), "Money has no notes: the app's stay");
+    assertEquals(List.of("exact CANARY_SHOP_VARIANT"), aliasesOf(shop));
+    assertEquals(1L, r.synced("payee", SyncAction.INSERTED));
+    assertEquals(1L, r.synced("payee", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(1L, r.synced("payee_alias", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(1L, r.synced("txn", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(0L, r.synced(SyncAction.APP_REMOVED), "nothing to confirm");
+  }
+
+  @Test
+  void categoriesTidiedInTheAppGoBackToMoneys() {
+    run(money());
+    anHourSinceTheImport();
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long own = appTxn(account, null, id(CATEGORY, 302), -300);
+    long food = id(CATEGORY, 301);
+    long interest = id(CATEGORY, 303);
+    long spare = id(CATEGORY, 305);
+    Tidying tidy = new Tidying(bk.dsl());
+    tidy.mergeCategory(uid(CATEGORY, 302), uid(CATEGORY, 305));
+    tidy.editCategory(uid(CATEGORY, 301), "CANARY_TIDY_FOOD", true);
+    // The name the other one gave up.
+    tidy.editCategory(uid(CATEGORY, 305), "CANARY_FOOD", false);
+    tidy.moveCategory(uid(CATEGORY, 303), uid(CATEGORY, 301));
+    assertEquals(spare, lineCategory(id(TXN, 1001)));
+
+    ImportResult r = run(money());
+
+    long back = id(CATEGORY, 302);
+    assertEquals(back, lineCategory(id(TXN, 1001)), "Money's line is on Money's category again");
+    assertEquals("CANARY_GROCERIES", categoryOf(back).getName());
+    assertEquals(food, categoryOf(back).getParentId());
+    assertEquals(spare, lineCategory(own), "the app's own stays where the merge put it");
+    assertEquals("CANARY_FOOD", categoryOf(food).getName());
+    assertEquals(1L, categoryOf(food).getIsHidden(), "hiding a category is the app's");
+    assertEquals("CANARY_SPARE_CAT", categoryOf(spare).getName());
+    assertNull(categoryOf(interest).getParentId());
+    assertEquals(0L, categoryOf(interest).getDepth());
+    assertEquals(1L, r.synced("category", SyncAction.INSERTED));
+    assertEquals(3L, r.synced("category", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(0L, r.synced(SyncAction.APP_REMOVED), "nothing to confirm");
+  }
+
+  /** A merge moves the aliases too, so Money's name variation is on a payee it does not have. */
+  @Test
+  void aPayeeMergedIntoOneMadeInTheAppGetsItsNameVariationBack() {
+    run(money());
+    anHourSinceTheImport();
+    long app = appPayee("CANARY_APP_PAYEE");
+    long own = appTxn(appAccount("CANARY_APP_ACCOUNT", "cash"), app, null, -300);
+    Tidying tidy = new Tidying(bk.dsl());
+    tidy.editPayee(uidOf(PAYEE, app), "CANARY_APP_PAYEE", false, "contains", "CANARY_OWN_ALIAS");
+    tidy.mergePayee(uid(PAYEE, 201), uidOf(PAYEE, app));
+    assertEquals(2, aliasesOf(app).size());
+
+    ImportResult r = run(money());
+
+    long back = id(PAYEE, 201);
+    assertEquals(back, payeeOf(id(TXN, 1001)));
+    assertEquals(app, payeeOf(own));
+    assertEquals(List.of("exact CANARY_SHOP_VARIANT"), aliasesOf(back));
+    assertEquals(List.of("contains CANARY_OWN_ALIAS"), aliasesOf(app));
+    assertEquals(1L, r.synced("payee_alias", SyncAction.INSERTED));
+    assertEquals(1L, r.synced("payee_alias", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(0L, r.synced(SyncAction.APP_REMOVED), "nothing to confirm");
+  }
+
+  @Test
+  void aNameVariationNewInMoneyIsTakenFromAPayeeMadeInTheApp() {
+    run(money());
+    long app = appPayee("CANARY_APP_PAYEE");
+    appTxn(appAccount("CANARY_APP_ACCOUNT", "cash"), app, null, -300);
+    new Tidying(bk.dsl())
+        .editPayee(uidOf(PAYEE, app), "CANARY_APP_PAYEE", false, "exact", "canary_new_variant");
+
+    ImportResult r = run(money().payee(204, "CANARY_NEW_VARIANT", 203L, true));
+
+    assertEquals(List.of("exact CANARY_NEW_VARIANT"), aliasesOf(id(PAYEE, 203)));
+    assertEquals(List.of(), aliasesOf(app));
+    assertEquals(1L, r.synced("payee_alias", SyncAction.REPLACED_APP_EDITS));
   }
 
   // ---- Money renaming or moving onto a row made in the app (issue #425) ----

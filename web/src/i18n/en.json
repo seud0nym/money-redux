@@ -481,6 +481,7 @@
       "copied": "Copied",
       "optional": "You can skip this: the import works without it, but account numbers are left empty."
     },
+    "reimportNotice": "Importing this book’s Money file again puts what came from Money back to what the file says. Any merges, renames, moves and added aliases made here to Money’s payees and categories are undone, so while you still import from Money, make those changes there.",
     "file": "Money file",
     "password": "Password (if the file has one)",
     "bookPasswordKept": "This book keeps its own password. The Money file’s password is used only to read the file, so if you have changed it in Money, the book’s password stays as it was.",
