@@ -268,10 +268,10 @@ class PortfolioApiTest extends ScheduleApiTestBase {
   }
 
   @Test
-  void noBookRowIsNotFound() throws Exception {
+  void aBookWithNoBaseCurrencySaysSo() throws Exception {
     exec("delete from book");
 
-    assertEquals("NOT_FOUND", get("/api/portfolio", 404).get("code").asText());
+    assertEquals("NO_BASE_CURRENCY", get("/api/portfolio", 409).get("code").asText());
   }
 
   // ---- combining accounts ----------------------------------------------------------------------

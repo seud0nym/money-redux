@@ -1,5 +1,6 @@
 import { Alert, List, Loader, Text } from '@mantine/core'
 import { useTranslation } from 'react-i18next'
+import { isNoBaseCurrency } from '../api/errors'
 import type { ForecastSet } from './forecast'
 import type { ForecastView } from './useForecastView'
 
@@ -20,7 +21,10 @@ export function ForecastStatus({ view, notKept }: { view: ForecastView; notKept:
         (forecast.isPlaceholderData && forecast.isFetching) ||
         units.isPending) && <Loader aria-label={t('bills.loading')} />}
       {units.isError && <Alert color="red">{t('bills.failed')}</Alert>}
-      {forecast.isError && <Alert color="red">{t('bills.forecast.failed')}</Alert>}
+      {/* With no accounts either, the line above already says why there is nothing. */}
+      {isNoBaseCurrency(forecast.error)
+        ? open.length > 0 && <Text c="dimmed">{t('errors.NO_BASE_CURRENCY')}</Text>
+        : forecast.isError && <Alert color="red">{t('bills.forecast.failed')}</Alert>}
     </>
   )
 }

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.github.seud0nym.moneyredux.server.book.Uid;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -143,14 +144,20 @@ class BillsApiTest extends ScheduleApiTestBase {
   }
 
   @Test
-  void aBareBillHasNullAccountPayeeMemoAndNumberAndOneUncategorisedLine() throws Exception {
+  void aBareBillIsInTheBaseCurrencyWithOneUncategorisedLine() throws Exception {
+    exec(
+        "insert or ignore into currency(code, minor_units, is_historic, is_enabled)"
+            + " values ('AUD', 2, 0, 1)");
+    exec(
+        "insert into book(id, uid, name, base_currency_code) values (1, ?, 'Synthetic', 'AUD')",
+        Uid.next());
     schedule(null, -777, "monthly", 1, "2025-01-15", "2025-01-15");
 
     JsonNode b = bills("").get(0);
 
     assertTrue(isNull(b, "accountUid"));
     assertTrue(isNull(b, "accountName"));
-    assertTrue(isNull(b, "currency"));
+    assertEquals("AUD", b.get("currency").asText());
     assertTrue(isNull(b, "payeeUid"));
     assertTrue(isNull(b, "payeeName"));
     assertTrue(isNull(b, "memo"));

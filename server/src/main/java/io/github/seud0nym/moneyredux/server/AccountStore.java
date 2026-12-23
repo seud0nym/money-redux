@@ -63,6 +63,9 @@ final class AccountStore {
 
   private final DSLContext dsl;
 
+  /** The cash account the write left out of the forecast, or null. */
+  private String leftOutOfForecast;
+
   AccountStore(DSLContext dsl) {
     this.dsl = dsl;
   }
@@ -185,7 +188,37 @@ final class AccountStore {
         .set(ACCOUNT.LOYALTY_PROGRAM_ID, loyaltyId)
         .set(ACCOUNT.NOTES, in.notes())
         .execute();
+    if (relatedId != null) {
+      leaveOutOfForecast(
+          dsl.select(ACCOUNT.ID).from(ACCOUNT).where(ACCOUNT.UID.eq(uid)).fetchOne(ACCOUNT.ID),
+          relatedId);
+    }
     return uid;
+  }
+
+  /**
+   * The uid of the cash account that {@link #create} or {@link #update} also changed, by linking an
+   * investment account to it; null when there is none.
+   */
+  String leftOutOfForecast() {
+    return leftOutOfForecast;
+  }
+
+  /**
+   * A bank or cash account just linked to an investment account holds its cash, so it leaves the
+   * forecast (docs/schema-design.md, section 3.2). Only when the link is made: after that the
+   * setting is the user's. A cash account that names the investment account was linked already.
+   */
+  private void leaveOutOfForecast(long investmentId, long cashId) {
+    leftOutOfForecast =
+        dsl.update(ACCOUNT)
+            .set(ACCOUNT.INCLUDE_IN_FORECAST, 0L)
+            .where(ACCOUNT.ID.eq(cashId))
+            .and(ACCOUNT.KIND.in(Holdings.CASH_KINDS))
+            .and(ACCOUNT.INCLUDE_IN_FORECAST.eq(1L))
+            .and(ACCOUNT.RELATED_ACCOUNT_ID.isDistinctFrom(investmentId))
+            .returning(ACCOUNT.UID)
+            .fetchOne(ACCOUNT.UID);
   }
 
   /**
@@ -282,6 +315,11 @@ final class AccountStore {
         .set(ACCOUNT.NOTES, in.notes())
         .where(ACCOUNT.ID.eq(id))
         .execute();
+    if (in.kind().equals("investment")
+        && relatedId != null
+        && !Objects.equals(relatedId, storedRelated)) {
+      leaveOutOfForecast(id, relatedId);
+    }
   }
 
   private static void checkNotes(String notes) {

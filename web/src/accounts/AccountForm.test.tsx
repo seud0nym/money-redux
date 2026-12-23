@@ -98,6 +98,14 @@ describe('kind-dependent fields', () => {
     expect(screen.queryByLabelText('Interest rate')).not.toBeInTheDocument()
   })
 
+  it('says under the related account that linking leaves it out of the forecast', async () => {
+    renderAt('/accounts/new')
+    await userEvent.selectOptions(await screen.findByLabelText('Kind'), 'investment')
+    expect(screen.getByLabelText('Related account')).toHaveAccessibleDescription(
+      'Linking a bank or cash account leaves it out of the forecast. To put it back, turn on Include in forecast on that account.',
+    )
+  })
+
   it('cannot change the kind of an existing account', async () => {
     renderAt('/accounts/a-1/edit')
     const kind = await screen.findByLabelText('Kind')
@@ -266,6 +274,17 @@ describe('validation and server errors', () => {
       await screen.findByText('The closing date cannot be before the opening date.'),
     ).toBeInTheDocument()
     expect(screen.getByLabelText('Closed on')).toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('asks for a reload after a save from an outdated page, and keeps what was typed', async () => {
+    put.mockResolvedValue({ data: undefined, error: { code: 'WEB_APP_OUTDATED', params: {} } })
+    renderAt('/accounts/a-1/edit')
+    const name = await screen.findByLabelText('Name')
+    await userEvent.type(name, ' edited')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText(/The app has been updated.*Reload the page/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('Canary Cheque edited')
+    expect(screen.queryByTestId('list-page')).not.toBeInTheDocument()
   })
 
   it('refuses a stale save and reloads on request', async () => {

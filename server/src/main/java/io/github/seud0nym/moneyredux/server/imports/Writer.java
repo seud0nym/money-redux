@@ -23,6 +23,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.V_ACCOUNT_BALANCE;
 
 import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.Holdings;
 import io.github.seud0nym.moneyredux.server.ScheduleStore;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.imports.ImportException.Reason;
@@ -225,7 +226,27 @@ final class Writer {
     }
   }
 
+  /**
+   * The bank and cash accounts that hold an investment account's cash, by Money id. Money stores
+   * them as ordinary accounts; they start out of the forecast.
+   */
+  private Set<Long> investmentCash() {
+    Map<Long, String> kinds = new HashMap<>();
+    Map<Long, Long> related = new HashMap<>();
+    for (Staged.Account a : s.accounts()) {
+      kinds.put(a.id(), a.kind());
+      if (a.relatedId() != null) {
+        related.put(a.id(), a.relatedId());
+      }
+    }
+    Set<Long> out = new HashSet<>();
+    Holdings.linkedCash(kinds, related).values().forEach(out::addAll);
+    out.removeIf(id -> !Holdings.CASH_KINDS.contains(kinds.get(id)));
+    return out;
+  }
+
   private void accounts(String base) {
+    Set<Long> investmentCash = investmentCash();
     for (Staged.Account a : s.accounts()) {
       Long group = accountGroups.get(a.kind());
       if (group == null) {
@@ -247,7 +268,9 @@ final class Writer {
               .set(ACCOUNT.OPENED_ON, a.openedOn())
               .set(ACCOUNT.CLOSED_ON, a.closedOn())
               .set(ACCOUNT.IS_FAVOURITE, a.favourite() ? 1L : 0L)
-              .set(ACCOUNT.INCLUDE_IN_FORECAST, FORECAST_KINDS.contains(a.kind()) ? 1L : 0L)
+              .set(
+                  ACCOUNT.INCLUDE_IN_FORECAST,
+                  FORECAST_KINDS.contains(a.kind()) && !investmentCash.contains(a.id()) ? 1L : 0L)
               .set(ACCOUNT.CREDIT_LIMIT_CENTS, a.creditLimitCents())
               .set(ACCOUNT.NOTES, a.notes())
               .set(ACCOUNT.MNY_ID, a.id())

@@ -1,6 +1,7 @@
 import createClient, { type Middleware } from 'openapi-fetch'
 import { markBookLocked, markUnauthorized } from './session'
 import type { paths } from './schema'
+import { BUILD_HEADER, webBuild } from './webBuild'
 
 /** Typed client for the server API; the types are generated from /api/openapi.json by `npm run generate:api`. */
 export const api = createClient<paths>({ baseUrl: '' })
@@ -35,4 +36,12 @@ export const sessionMiddleware: Middleware = {
   },
 }
 
-api.use(sessionMiddleware)
+/** Says which build this web app is: the server refuses a write from another than its own. */
+export const buildMiddleware: Middleware = {
+  onRequest({ request }) {
+    request.headers.set(BUILD_HEADER, webBuild())
+    return request
+  },
+}
+
+api.use(sessionMiddleware, buildMiddleware)

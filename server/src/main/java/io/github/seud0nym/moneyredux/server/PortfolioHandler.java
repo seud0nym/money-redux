@@ -52,7 +52,7 @@ final class PortfolioHandler {
             status = "200",
             content = {@OpenApiContent(from = Portfolio.class)}),
         @OpenApiResponse(
-            status = "404",
+            status = "409",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void get(Context ctx) {
@@ -63,7 +63,7 @@ final class PortfolioHandler {
   private static Portfolio read(DSLContext dsl) {
     String base = dsl.select(BOOK.BASE_CURRENCY_CODE).from(BOOK).fetchOne(BOOK.BASE_CURRENCY_CODE);
     if (base == null) {
-      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+      throw new ApiException(409, ErrorCode.NO_BASE_CURRENCY, Map.of());
     }
     return portfolio(base, InvestmentsHandler.read(dsl));
   }

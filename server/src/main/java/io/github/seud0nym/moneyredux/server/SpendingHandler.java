@@ -81,7 +81,7 @@ final class SpendingHandler {
             status = "400",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
-            status = "404",
+            status = "409",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void get(Context ctx) {
@@ -114,7 +114,7 @@ final class SpendingHandler {
   private static Spending spending(DSLContext dsl, String from, String to) {
     String base = dsl.select(BOOK.BASE_CURRENCY_CODE).from(BOOK).fetchOne(BOOK.BASE_CURRENCY_CODE);
     if (base == null) {
-      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+      throw new ApiException(409, ErrorCode.NO_BASE_CURRENCY, Map.of());
     }
     Map<Long, Node> categories = new HashMap<>();
     Long otherExpense = null;

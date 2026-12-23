@@ -22,11 +22,21 @@ public enum ErrorCode {
    * origin.
    */
   ORIGIN_NOT_ALLOWED,
+  /**
+   * A write from a web app built from another version than this server's, such as a tab open since
+   * before an upgrade. Nothing was written; reload the page. HTTP 409.
+   */
+  WEB_APP_OUTDATED,
   /** Standalone: the launch code is unknown, already used or expired. */
   LAUNCH_CODE_INVALID,
   /** Standalone: the server is shutting down and cannot take another window; launch again. */
   SHUTTING_DOWN,
   NOT_FOUND,
+  /**
+   * Forecast, spending and portfolio: the book has no base currency, as a new book made without an
+   * import has not, so there is nothing to add up. HTTP 409.
+   */
+  NO_BASE_CURRENCY,
   /** Bills: the schedule has no occurrence left to enter or skip. */
   BILL_ENDED,
   /** Bills: the occurrence named is not the schedule's next one (already entered or skipped). */

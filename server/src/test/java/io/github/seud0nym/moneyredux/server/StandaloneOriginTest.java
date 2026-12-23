@@ -143,6 +143,8 @@ class StandaloneOriginTest {
   private String[] withCookie(String... headers) {
     List<String> all =
         new ArrayList<>(List.of("Cookie", Guard.cookieName(port) + "=" + guard.token()));
+    // As the web app sends it, so that a write from a browser is not refused as an old one's.
+    all.addAll(List.of(WebBuildGuard.HEADER, BuildInfo.current().commit()));
     all.addAll(List.of(headers));
     return all.toArray(String[]::new);
   }

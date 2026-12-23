@@ -16,6 +16,11 @@ export class ApiError extends Error {
   }
 }
 
+/** True for a book with no base currency: there is nothing to add up, which is not a failure. */
+export function isNoBaseCurrency(err: unknown): boolean {
+  return err instanceof ApiError && err.code === 'NO_BASE_CURRENCY'
+}
+
 /** The error body of a failed request (`{code, params}`) as an {@link ApiError}; `UNKNOWN` if it is not one. */
 export function apiError(body: unknown): ApiError {
   if (typeof body !== 'object' || body === null) return new ApiError('UNKNOWN')

@@ -38,6 +38,9 @@ public final class Holdings {
   public static final Set<String> REMOVES =
       Set.of("sell", "remove_shares", "transfer_out", "short_sell", "transfer_in_short");
 
+  /** The kinds of linked cash account ({@link #linkedCash}) that start out of the forecast. */
+  public static final Set<String> CASH_KINDS = Set.of("bank", "cash");
+
   /** Quantities are units x 10^8 and prices x 10^10: their product is major units x 10^18. */
   private static final int QUANTITY_PRICE_SCALE = 18;
 
