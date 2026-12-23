@@ -373,13 +373,14 @@ One row: settings of this set of books.
 #### `app_user`
 
 People who use this book. Credentials and OIDC configuration are not stored here (open question 4).
-Standalone mode has one row. Made on first use, not with the book (D17): in v0.1, which has no login, the server
-ensures the `local` user whenever it opens the book.
+Standalone mode has one row. Made on first use, not with the book (D17): the server ensures the
+`local` user whenever it opens the book, and in server mode each other user when they sign in. Removing an account
+leaves its row and settings, so the same name added again finds them.
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | std | | | |
-| `subject` | TEXT UNIQUE | no | `local` in standalone; local account name or OIDC `sub` in server mode |
+| `subject` | TEXT UNIQUE | no | `local` in standalone; the local account's name in lower case, or later the OIDC `sub`, in server mode |
 | `display_name` | TEXT | no | |
 
 #### `user_setting`
@@ -1454,10 +1455,12 @@ whether the user is made when they first use the book.
 | **B. On first use: an idempotent ensure step** | Covers every way a book is made (empty, Money import, an existing file); the same step serves login later, at a user's first sign-in | The step must run before anything reads settings |
 
 **Decided: B.** `Users.ensure(subject, display name, locale)` inserts the `app_user` row and its `user_setting` row
-if either is missing, in one transaction, and never changes existing rows. In v0.1 there is no login in either mode,
-so the server ensures the user with subject `local` (display name `local`) every time it opens a book, standalone or
-server, with the machine's default locale; the household shares that user until login exists. With login, a user
-is ensured at their first sign-in with their subject. `BookSetup.create` makes no user.
+if either is missing, in one transaction, and never changes existing rows. The server ensures the user with subject `local` (display
+name `local`) every time it opens a book, standalone or server, with the machine's default locale. In v0.1, which had
+no login in either mode, the household shared that user. In server mode each user is now ensured with their subject at
+their first sign-in, or at their first request once the book is unlocked (issue #437). Their settings then start as a
+copy of the `local` user's, so a household keeps what it had chosen; `local` itself stays for standalone, and nobody is
+it on a server. `BookSetup.create` makes no user.
 
 Settings defaults for a new user come from the locale, reduced to language, script and region (`en` when it names
 no language):
@@ -1773,14 +1776,13 @@ How it is used:
 
 #### D18.5 Server mode unlock (Confirmed: unlock in the browser, plus an optional machine key file)
 
-- **Browser unlock (always available).** The server starts locked, exactly as standalone. Anyone the network rules
-  admit sees the unlock screen; whoever knows the password unlocks the book for the household until the server
-  stops. Until sign-in exists, an unlocked book is open to everyone admitted, as every book is today. Encryption
+- **Browser unlock (always available).** The server starts locked, exactly as standalone. Anyone who signs in sees the unlock screen; whoever knows the password unlocks the book for the household until the server
+  stops. An unlocked book is open to everyone who signs in (#437). Encryption
   protects the file at rest, not a running server.
   - **Only over TLS or loopback, for every route that carries a secret.** A password or a key must not cross the LAN
     in clear, in a request or in a response. The rule covers unlock, setup, encrypt, remove encryption, change
-    password, rotate, *Show recovery key*, the recovery-key claim, the machine key, and an import that sets a book
-    password. A request from a client that is not loopback, and that did not come through a proxy listed in
+    password, rotate, *Show recovery key*, the recovery-key claim, the machine key, an import that sets a book
+    password, and signing in, the first account and adding or removing one (#437). A request from a client that is not loopback, and that did not come through a proxy listed in
     `trusted-proxies` (Server mode access in `docs/architecture.md`; none by default) reporting
     `X-Forwarded-Proto: https`, is refused with 403 `SECRET_NEEDS_TLS`. The opt-out `allow-plain-secrets=true` is taken from the flag or the environment only
     (like `allow-shared-data-dir`), and while it is set the server logs a warning at every start. From a peer that is
@@ -1826,7 +1828,7 @@ How it is used:
   can read it. Contents that cannot be read or do not unwrap (`MACHINE_KEY_INVALID`, `UNLOCK_FAILED`) log
   `book.unlock_failed`, and the server starts locked.
 - **How this fits with sign-in (#126).** Unlocking the book and signing in are separate. #126 chose local accounts
-  first, then OIDC as an option (`docs/architecture.md`, Sign-in). When local accounts arrive, each such user can get
+  first, then OIDC as an option (`docs/architecture.md`, Sign-in). Local accounts are built (#437), without the next step: each such user can get
   their own wrap of the data key, from their own password (the D11 "several users" row), so the first sign-in after a restart also unlocks the book. Users who sign in
   with OIDC never give the app a password, so they unlock with the book password or rely on the machine key.
   Credentials stay in their separate server file (open question 4); the wraps stay in the key file.

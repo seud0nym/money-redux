@@ -480,7 +480,7 @@ public final class PerfCheck {
             Duration.ofSeconds(15));
     Clock clock = Clock.fixed(Instant.parse(TODAY + "T12:00:00Z"), ZoneOffset.UTC);
     WindowTracker tracker = WindowTracker.counting();
-    Javalin app = ServerApp.create(config, log, tracker, null, book, clock, null);
+    Javalin app = SignedInServer.create(config, log, tracker, null, book, clock, null);
     app.start(config.host(), config.port());
     try {
       String main;

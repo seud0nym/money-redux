@@ -1,0 +1,171 @@
+import {
+  Alert,
+  Button,
+  Group,
+  Modal,
+  PasswordInput,
+  Stack,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core'
+import { useState, type SyntheticEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+import { errorText } from '../api/errors'
+import { SecretsBlockedNotice } from '../book/SecretsBlockedNotice'
+import { Secret, useKnownBookState, useSecretsBlocked } from '../book/useBook'
+import { NewPasswordFields, useNewPassword } from './NewPasswordFields'
+import { useChangeUsers, type UserItem, useUsers } from './useSignIn'
+
+/**
+ * Settings → People, in server mode: who can sign in, adding someone and removing someone, each after
+ * the person signed in has typed their own password again.
+ */
+export function PeopleSettings() {
+  return useKnownBookState()?.signedIn ? <People /> : null
+}
+
+function People() {
+  const { t } = useTranslation()
+  const { data: users, error } = useUsers()
+  const blocked = useSecretsBlocked()
+  const [removing, setRemoving] = useState<UserItem | null>(null)
+  return (
+    <Stack gap="md" maw={560}>
+      <Title order={2}>{t('signIn.people.title')}</Title>
+      <Text>{t('signIn.people.intro')}</Text>
+      {error && (
+        <Alert color="red" role="alert">
+          {errorText(t, error)}
+        </Alert>
+      )}
+      {users?.map((user) => (
+        <Group key={user.name} justify="space-between" maw={420}>
+          <Text>{user.self ? t('signIn.people.self', { name: user.name }) : user.name}</Text>
+          {!blocked && users.length > 1 && (
+            <Button
+              variant="subtle"
+              size="compact-sm"
+              aria-label={t('signIn.people.removeLabel', { name: user.name })}
+              onClick={() => setRemoving(user)}
+            >
+              {t('signIn.people.remove')}
+            </Button>
+          )}
+        </Group>
+      ))}
+      {blocked ? <SecretsBlockedNotice /> : <AddPerson />}
+      {removing && <RemovePerson user={removing} onClose={() => setRemoving(null)} />}
+    </Stack>
+  )
+}
+
+function AddPerson() {
+  const { t } = useTranslation()
+  const add = useChangeUsers()
+  const [name, setName] = useState('')
+  const [own, setOwn] = useState('')
+  const password = useNewPassword()
+
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault()
+    if (!name.trim() || !own || !password.value) return
+    add.mutate(
+      { name, password: new Secret(password.value), ownPassword: new Secret(own) },
+      {
+        onSuccess: () => {
+          setName('')
+          password.clear()
+        },
+        onSettled: () => setOwn(''),
+      },
+    )
+  }
+
+  return (
+    <form onSubmit={submit} noValidate autoComplete="off">
+      <Stack gap="sm" maw={420}>
+        <Title order={3}>{t('signIn.people.addTitle')}</Title>
+        {add.error && (
+          <Alert color="red" role="alert">
+            {errorText(t, add.error)}
+          </Alert>
+        )}
+        {add.isSuccess && <Alert color="green">{t('signIn.people.added')}</Alert>}
+        <TextInput
+          label={t('signIn.name')}
+          value={name}
+          onChange={(e) => setName(e.currentTarget.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <NewPasswordFields fields={password} />
+        <OwnPassword value={own} onChange={setOwn} />
+        <Button
+          type="submit"
+          loading={add.isPending}
+          disabled={!name.trim() || !own || !password.value}
+          w="fit-content"
+        >
+          {t('signIn.people.add')}
+        </Button>
+      </Stack>
+    </form>
+  )
+}
+
+function RemovePerson({ user, onClose }: { user: UserItem; onClose: () => void }) {
+  const { t } = useTranslation()
+  const remove = useChangeUsers()
+  const [own, setOwn] = useState('')
+
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault()
+    if (!own) return
+    remove.mutate(
+      { name: user.name, ownPassword: new Secret(own) },
+      { onSuccess: onClose, onSettled: () => setOwn('') },
+    )
+  }
+
+  return (
+    <Modal
+      opened
+      onClose={onClose}
+      title={t('signIn.people.removeTitle', { name: user.name })}
+      closeButtonProps={{ 'aria-label': t('signIn.people.cancel') }}
+    >
+      <form onSubmit={submit} noValidate autoComplete="off">
+        <Stack gap="md">
+          <Text>{user.self ? t('signIn.people.removeSelf') : t('signIn.people.removeOther')}</Text>
+          {remove.error && (
+            <Alert color="red" role="alert">
+              {errorText(t, remove.error)}
+            </Alert>
+          )}
+          <OwnPassword value={own} onChange={setOwn} />
+          <Group justify="flex-end">
+            <Button variant="default" onClick={onClose}>
+              {t('signIn.people.cancel')}
+            </Button>
+            <Button type="submit" color="red" loading={remove.isPending} disabled={!own}>
+              {t('signIn.people.remove')}
+            </Button>
+          </Group>
+        </Stack>
+      </form>
+    </Modal>
+  )
+}
+
+function OwnPassword({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const { t } = useTranslation()
+  return (
+    <PasswordInput
+      label={t('signIn.people.ownPassword')}
+      value={value}
+      onChange={(e) => onChange(e.currentTarget.value)}
+      autoComplete="current-password"
+    />
+  )
+}

@@ -89,7 +89,7 @@ class TransactionsApiTest {
             true,
             Path.of("canary-data-dir").resolve("logs"),
             Duration.ofSeconds(15));
-    app = ServerApp.create(c, log, tracker, null, book, null);
+    app = SignedInServer.create(c, log, tracker, null, book, null);
     app.start(c.host(), c.port());
   }
 

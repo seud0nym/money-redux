@@ -684,6 +684,13 @@ class ServerSignInTest {
     assertEquals(200, post("/api/sign-out", null, aliceAgain).status());
     Resp payee = post("/api/payees", "{\"name\":\"CANARY_PAYEE\"}", alice);
     assertTrue(payee.status() < 300, payee.body());
+    String change =
+        "{\"name\":\"CANARY_PAYEE_2\",\"hidden\":false,\"defaultCategoryUid\":null,"
+            + "\"notes\":null,\"aliases\":[]}";
+    String path = "/api/payees/" + payee.json().get("uid").asText();
+    String version = send("GET", path, null, alice).json().get("version").asText();
+    Resp changed = send("PUT", path + "?version=" + version, change, alice);
+    assertEquals(200, changed.status(), changed.body());
     assertClosedForSessionEnd(leaving);
     await(() -> staying.messages.stream().anyMatch(m -> m.contains("\"change\"")));
     assertFalse(leaving.messages.stream().anyMatch(m -> m.contains("\"change\"")));

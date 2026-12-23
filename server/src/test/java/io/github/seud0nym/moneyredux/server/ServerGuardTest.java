@@ -61,7 +61,7 @@ class ServerGuardTest {
     if (withBook) {
       book = Book.create(tmp.resolve("synthetic-book.sqlite"), log);
     }
-    app = ServerApp.create(c, log, tracker, null, book, null);
+    app = SignedInServer.create(c, log, tracker, null, book, null);
     app.start(c.host(), c.port());
     return app.port();
   }

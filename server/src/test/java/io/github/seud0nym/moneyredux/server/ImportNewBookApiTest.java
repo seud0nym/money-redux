@@ -135,7 +135,7 @@ class ImportNewBookApiTest {
     extractor = new FakeExtractor();
     tracker = WindowTracker.counting();
     app =
-        ServerApp.create(
+        SignedInServer.create(
             c,
             log,
             tracker,

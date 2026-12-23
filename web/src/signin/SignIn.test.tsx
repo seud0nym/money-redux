@@ -1,0 +1,245 @@
+import { QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { I18nextProvider } from 'react-i18next'
+import { MemoryRouter } from 'react-router-dom'
+import { vi } from 'vitest'
+import { createQueryClient } from '../api/queryClient'
+import { markUnauthorized, resetUnauthorized } from '../api/session'
+import { App } from '../app/App'
+import { createI18n } from '../i18n'
+
+// Synthetic values only.
+const NAME = 'CANARY_Name'
+const PASSWORD = 'CANARY_PASSWORD_71fd'
+const CODE = 'CANAR-YC0DE-00000-00001'
+
+type Body = Record<string, unknown>
+const server = vi.hoisted(() => ({
+  signIn: undefined as unknown,
+  signInError: undefined as unknown,
+  signedIn: true as boolean | undefined,
+  secretsAllowed: true,
+  users: [] as { name: string; self: boolean }[],
+  post: vi.fn(),
+}))
+
+vi.mock('../api/client', () => ({
+  api: {
+    GET: vi.fn(async (path: string) => {
+      if (path === '/api/sign-in') return { data: server.signIn, error: server.signInError }
+      if (path === '/api/users') return { data: { users: server.users } }
+      if (path === '/api/book/state')
+        return {
+          data: {
+            state: 'UNLOCKED',
+            encrypted: true,
+            secretsAllowed: server.secretsAllowed,
+            signedIn: server.signedIn,
+          },
+        }
+      if (path === '/api/accounts') return { data: { groups: [], accounts: [] } }
+      if (path === '/api/currencies')
+        return { data: (await import('../test/currencies')).TEST_CURRENCIES }
+      return { data: undefined, error: { code: 'NOT_FOUND', params: {} } }
+    }),
+    POST: (path: string, init?: { body: Body }) => server.post(path, init?.body),
+  },
+}))
+
+function renderApp(path = '/accounts') {
+  const client = createQueryClient()
+  render(
+    <I18nextProvider i18n={createI18n('en')}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </I18nextProvider>,
+  )
+  return client
+}
+
+const signedOut = { signedIn: false, firstAccountNeeded: false, secretsAllowed: true }
+const refuse = (code: string) => ({ error: { code, params: {} } })
+
+beforeEach(() => {
+  server.signIn = signedOut
+  server.signInError = undefined
+  server.signedIn = true
+  server.secretsAllowed = true
+  server.users = [
+    { name: NAME, self: true },
+    { name: 'CANARY_Other', self: false },
+  ]
+  server.post = vi.fn(async () => ({ data: {} }))
+  resetUnauthorized()
+})
+
+describe('the sign-in gate', () => {
+  it('takes the app away when the session is over, drops what it held, and signs in again', async () => {
+    const client = renderApp()
+    expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
+    act(markUnauthorized)
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Accounts' })).not.toBeInTheDocument()
+    const held = client.getQueryCache().getAll()
+    expect(held.map((q) => q.queryKey[0])).toEqual(['sign-in'])
+
+    await userEvent.type(screen.getByLabelText('Name'), NAME)
+    await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
+    expect(server.post).toHaveBeenCalledExactlyOnceWith('/api/sign-in', {
+      name: NAME,
+      password: PASSWORD,
+    })
+  })
+
+  it('says that the name or password is wrong, and clears the password only', async () => {
+    server.post.mockResolvedValue(refuse('SIGN_IN_FAILED'))
+    renderApp()
+    act(markUnauthorized)
+    await userEvent.type(await screen.findByLabelText('Name'), NAME)
+    await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The name or the password is wrong.')
+    expect(screen.getByLabelText('Name')).toHaveValue(NAME)
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+  })
+
+  it('makes the first account with the code and a password typed twice', async () => {
+    server.signIn = { ...signedOut, firstAccountNeeded: true }
+    renderApp()
+    act(markUnauthorized)
+    await userEvent.type(await screen.findByLabelText('Code from the server'), CODE)
+    await userEvent.type(screen.getByLabelText('Name'), NAME)
+    await userEvent.type(screen.getByLabelText('New password'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('The same password again'), 'other')
+    const submit = screen.getByRole('button', { name: 'Make the account' })
+    expect(submit).toBeDisabled()
+    await userEvent.clear(screen.getByLabelText('The same password again'))
+    await userEvent.type(screen.getByLabelText('The same password again'), PASSWORD)
+    await userEvent.click(submit)
+    expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
+    expect(server.post).toHaveBeenCalledExactlyOnceWith('/api/sign-in/first', {
+      code: CODE,
+      name: NAME,
+      password: PASSWORD,
+    })
+  })
+
+  it('turns to the sign-in screen when another window made the first account', async () => {
+    server.signIn = { ...signedOut, firstAccountNeeded: true }
+    server.post.mockImplementation(async () => {
+      server.signIn = signedOut
+      return refuse('SIGN_IN_ACCOUNT_EXISTS')
+    })
+    renderApp()
+    act(markUnauthorized)
+    await userEvent.type(await screen.findByLabelText('Code from the server'), CODE)
+    await userEvent.type(screen.getByLabelText('Name'), NAME)
+    await userEvent.type(screen.getByLabelText('New password'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('The same password again'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Make the account' }))
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+  })
+
+  it.each([false, true])(
+    'asks for no password where it could not be sent (first account: %s)',
+    async (firstAccountNeeded) => {
+      server.signIn = { signedIn: false, firstAccountNeeded, secretsAllowed: false }
+      renderApp()
+      act(markUnauthorized)
+      expect(await screen.findByTestId('secrets-blocked')).toBeInTheDocument()
+      expect(screen.queryByLabelText('Name')).not.toBeInTheDocument()
+    },
+  )
+
+  it('goes on without asking when another tab has signed in', async () => {
+    renderApp()
+    act(markUnauthorized)
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+    server.signIn = { ...signedOut, signedIn: true }
+    act(() => void window.dispatchEvent(new Event('visibilitychange')))
+    expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
+  })
+
+  it('says to open the app again in standalone, which has no sign-in', async () => {
+    server.signIn = undefined
+    server.signInError = { code: 'UNAUTHORIZED', params: {} }
+    renderApp()
+    act(markUnauthorized)
+    expect(await screen.findByRole('alert', undefined, { timeout: 4000 })).toHaveTextContent(
+      'Open the app again',
+    )
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
+  })
+})
+
+describe('signing out', () => {
+  it('ends the session and shows the sign-in screen', async () => {
+    renderApp()
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+    expect(server.post.mock.calls[0][0]).toBe('/api/sign-out')
+  })
+
+  it('is not offered in standalone', async () => {
+    server.signedIn = false
+    renderApp()
+    expect(await screen.findByRole('button', { name: 'Lock now' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
+  })
+})
+
+describe('people in Settings', () => {
+  it('adds someone after your own password', async () => {
+    server.post.mockResolvedValue({
+      data: { users: [...server.users, { name: 'CANARY_New', self: false }] },
+    })
+    renderApp('/settings')
+    expect(await screen.findByText(`${NAME} (you)`)).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Name'), 'CANARY_New')
+    await userEvent.type(screen.getByLabelText('New password'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('The same password again'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('Your own password'), 'CANARY_OWN')
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(await screen.findByText('CANARY_New')).toBeInTheDocument()
+    expect(server.post).toHaveBeenCalledExactlyOnceWith('/api/users', {
+      name: 'CANARY_New',
+      password: PASSWORD,
+      ownPassword: 'CANARY_OWN',
+    })
+    expect(screen.getByLabelText('New password')).toHaveValue('')
+    expect(screen.getByLabelText('Your own password')).toHaveValue('')
+  })
+
+  it('removes someone after your own password', async () => {
+    server.post.mockResolvedValueOnce(refuse('SIGN_IN_FAILED'))
+    server.post.mockResolvedValueOnce({ data: { users: [server.users[0]] } })
+    renderApp('/settings')
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove CANARY_Other' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.type(dialog.getByLabelText('Your own password'), 'wrong')
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('password is wrong')
+    await userEvent.type(dialog.getByLabelText('Your own password'), 'CANARY_OWN')
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(screen.queryByText('CANARY_Other')).not.toBeInTheDocument())
+    expect(server.post).toHaveBeenLastCalledWith('/api/users/remove', {
+      name: 'CANARY_Other',
+      ownPassword: 'CANARY_OWN',
+    })
+    // The last account cannot be removed, so it is not offered.
+    expect(screen.queryByRole('button', { name: `Remove ${NAME}` })).not.toBeInTheDocument()
+  })
+
+  it('is not shown in standalone', async () => {
+    server.signedIn = false
+    renderApp('/settings')
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'People' })).not.toBeInTheDocument()
+  })
+})

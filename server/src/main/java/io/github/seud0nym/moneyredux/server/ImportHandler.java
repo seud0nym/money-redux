@@ -158,7 +158,7 @@ final class ImportHandler {
   private static String newBookLocale(Context ctx) {
     return makesBookFile(ctx)
         ? ctx.appData(ServerApp.BOOKS).locale().toLanguageTag()
-        : SettingsHandler.currentLocale(ServerApp.dsl(ctx));
+        : SettingsHandler.currentLocale(ctx);
   }
 
   /** What a new book may take as its base currency, from the seed (its table is still empty). */

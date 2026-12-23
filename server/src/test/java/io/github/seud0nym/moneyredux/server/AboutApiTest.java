@@ -45,7 +45,7 @@ class AboutApiTest {
     WindowTracker windows = WindowTracker.counting();
     ByteArrayOutputStream logs = new ByteArrayOutputStream();
     Javalin app =
-        ServerApp.create(
+        SignedInServer.create(
             config,
             Log.consoleOnly(new PrintStream(logs, true, StandardCharsets.UTF_8)),
             windows,

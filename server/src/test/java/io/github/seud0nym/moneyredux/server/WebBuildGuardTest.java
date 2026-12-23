@@ -57,7 +57,7 @@ class WebBuildGuardTest {
     Config c =
         new Config(
             Mode.SERVER, "127.0.0.1", 0, data, true, data.resolve("logs"), Duration.ofSeconds(15));
-    app = ServerApp.create(c, log, tracker, null, book, null);
+    app = SignedInServer.create(c, log, tracker, null, book, null);
     app.start(c.host(), c.port());
     RawRequest.Response made =
         send("POST", "/api/accounts", body(",\"statementDay\":15"), WebBuildGuard.HEADER, BUILD);

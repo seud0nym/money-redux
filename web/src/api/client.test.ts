@@ -17,7 +17,7 @@ async function check(response: Response) {
 describe('api client session middleware', () => {
   afterEach(() => resetUnauthorized())
 
-  it.each(['UNLOCK_FAILED', 'BACKUP_PASSWORD_WRONG'])(
+  it.each(['UNLOCK_FAILED', 'BACKUP_PASSWORD_WRONG', 'SIGN_IN_FAILED'])(
     'does not end the session on a wrong password (%s)',
     async (code) => {
       const response = respond(401, { code, params: {} })

@@ -12,7 +12,7 @@ class FakeSocket {
   static all: FakeSocket[] = []
   onopen: (() => void) | null = null
   onmessage: ((e: { data: string }) => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((e?: { code: number }) => void) | null = null
   url: string
   constructor(url: string) {
     this.url = url
@@ -106,6 +106,18 @@ describe('the window WebSocket', () => {
     ).toBeInTheDocument()
     await act(() => vi.advanceTimersByTimeAsync(60_000))
     expect(FakeSocket.all).toHaveLength(1)
+  })
+
+  it('stops, and asks for the sign-in again, when the server closes it with the session', async () => {
+    const fetched = vi.fn()
+    vi.stubGlobal('fetch', fetched)
+    mount()
+    act(() => FakeSocket.all[0].onopen?.())
+    act(() => FakeSocket.all[0].onclose?.({ code: 4401 }))
+    expect(screen.getByText(createI18n('en').t('errors.UNAUTHORIZED'))).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(FakeSocket.all).toHaveLength(1)
+    expect(fetched).not.toHaveBeenCalled()
   })
 
   it('keeps trying when the refused handshake was not a 401', async () => {

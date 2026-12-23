@@ -201,7 +201,7 @@ class ImportProtectedBookApiTest {
   private void serve() {
     Config c = config();
     tracker = WindowTracker.counting();
-    app = ServerApp.create(c, log, tracker, null, holder, Clock.systemUTC(), cfg -> {});
+    app = SignedInServer.create(c, log, tracker, null, holder, Clock.systemUTC(), cfg -> {});
     app.start(c.host(), 0);
   }
 

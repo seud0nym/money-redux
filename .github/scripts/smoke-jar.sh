@@ -44,11 +44,15 @@ for _ in $(seq 1 60); do
 done
 if [ -z "$port" ]; then echo "FAIL: the jar did not report that it started"; exit 1; fi
 
+# The one route that needs no session.
 ok=0
 for _ in $(seq 1 30); do
-  if curl -fs "http://127.0.0.1:$port/api/health" | grep -q '"status":"ok"'; then ok=1; break; fi
+  if curl -fs "http://127.0.0.1:$port/api/sign-in" | grep -q '"firstAccountNeeded":true'; then ok=1; break; fi
   sleep 1
 done
-if [ "$ok" != 1 ]; then echo "FAIL: /api/health did not answer"; exit 1; fi
+if [ "$ok" != 1 ]; then echo "FAIL: /api/sign-in did not answer"; exit 1; fi
+if [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/book/state")" != 401 ]; then
+  echo "FAIL: the API answered without a sign-in"; exit 1
+fi
 if ! curl -fs "http://127.0.0.1:$port/" | grep -qi 'id="root"'; then echo "FAIL: web UI not served"; exit 1; fi
 echo "PASS: jar serves the API and the web UI"

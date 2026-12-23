@@ -90,8 +90,9 @@ public final class Main {
   }
 
   /**
-   * Server mode: no token, lock file or window, and no login; {@link ServerApp} refuses clients
-   * outside the configured networks. The WebSocket only counts windows.
+   * Server mode: no token, lock file or window. {@link ServerApp} refuses clients outside the
+   * configured networks, and everyone else has to sign in ({@link SignIn}). The WebSocket only
+   * counts windows.
    */
   private static void runServer(Config config, Log log) {
     if (config.allowSharedDataDir()) {
@@ -122,6 +123,14 @@ public final class Main {
       System.exit(1); // lint-allow-console
       return;
     }
+    SignIn signIn;
+    try {
+      signIn = SignIn.open(config.dataDir(), log);
+    } catch (RuntimeException e) {
+      // Already logged.
+      System.exit(1); // lint-allow-console
+      return;
+    }
     // No book: the first window sets one up. Encrypted: it starts locked, and a window unlocks it
     // (D18.4, D18.5). Plain: opened now, as before.
     BookHolder books;
@@ -140,7 +149,8 @@ public final class Main {
     try {
       WindowTracker windows = WindowTracker.counting();
       Javalin app =
-          ServerApp.create(config, log, windows, null, books, Clock.systemDefaultZone(), null);
+          ServerApp.create(
+              config, log, windows, null, signIn, books, Clock.systemDefaultZone(), null);
       app.start(config.host(), config.port());
       // In this order: no new requests, then no windows or imports, then the book's checkpoint.
       shutdown = new ServerShutdown(log, List.of(app::stop, windows::close, books::close));
@@ -152,7 +162,9 @@ public final class Main {
           .with(Field.VERSION, Ident.of(build.version(), 1))
           .with(Field.COMMIT_SHORT, Ident.of(build.commitShort(), 2))
           .emit();
-      log.event(Code.SERVER_NO_LOGIN).emit();
+      if (signIn.firstAccountNeeded()) {
+        log.event(Code.SERVER_FIRST_ACCOUNT_NEEDED).emit();
+      }
     } catch (RuntimeException e) {
       log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
       try {

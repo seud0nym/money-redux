@@ -49,6 +49,7 @@ class SettingsApiTest {
     book = Book.create(tmp.resolve("x.db"), log);
     conn = book.connection();
     Users.ensure(book.dsl(), Users.LOCAL, Users.LOCAL, "en-US");
+    Users.ensureSignedIn(book.dsl(), SignedInServer.SUBJECT, SignedInServer.NAME);
     tracker = WindowTracker.counting();
     Config c =
         new Config(
@@ -59,7 +60,7 @@ class SettingsApiTest {
             true,
             Path.of("canary-data-dir").resolve("logs"),
             Duration.ofSeconds(15));
-    app = ServerApp.create(c, log, tracker, null, book, null);
+    app = SignedInServer.create(c, log, tracker, null, book, null);
     app.start(c.host(), c.port());
   }
 
@@ -98,7 +99,10 @@ class SettingsApiTest {
   private String row() throws Exception {
     try (PreparedStatement ps =
             conn.prepareStatement(
-                "select user_id || '|' || updated_at_ms || '|' || locale from user_setting");
+                "select user_id || '|' || updated_at_ms || '|' || locale from user_setting"
+                    + " where user_id = (select id from app_user where subject = '"
+                    + SignedInServer.SUBJECT
+                    + "')");
         ResultSet rs = ps.executeQuery()) {
       rs.next();
       return rs.getString(1);
@@ -126,7 +130,7 @@ class SettingsApiTest {
   }
 
   @Test
-  void readsTheLocalUsersSettings() throws Exception {
+  void aUserStartsWithTheHouseholdsSettings() throws Exception {
     JsonNode s = get(200);
     assertEquals("en-US", s.get("locale").asText());
     assertEquals(1, s.get("fyStartMonth").asInt());
@@ -205,12 +209,12 @@ class SettingsApiTest {
   }
 
   @Test
-  void aBookWithNoLocalUserAnswersNotFound() throws Exception {
+  void withoutHouseholdSettingsTheUserStartsWithTheDefaults() throws Exception {
     try (PreparedStatement ps = conn.prepareStatement("delete from app_user")) {
       ps.executeUpdate();
     }
-    assertEquals("NOT_FOUND", get(404).get("code").asText());
-    assertEquals("NOT_FOUND", put(VALID, 404).get("code").asText());
+    assertEquals("en", get(200).get("locale").asText());
+    assertEquals("en-AU", put(VALID, 200).get("locale").asText());
   }
 
   @Test

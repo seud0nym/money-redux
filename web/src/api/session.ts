@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from 'react'
 
 /**
- * Whether the server has refused this window's token (401): in standalone mode the cookie is missing
- * or from an earlier launch. Nothing recovers it but opening the app again, so the app stops retrying
- * and shows a message ({@link useUnauthorized}).
+ * Whether the server has refused this window's cookie (401). In standalone mode its token is missing
+ * or from an earlier launch, and nothing recovers it but opening the app again; in server mode the
+ * session is over, and signing in recovers it. The app stops retrying, and the sign-in gate takes its
+ * place ({@link useUnauthorized}).
  */
 let unauthorized = false
 const listeners = new Set<() => void>()
@@ -18,7 +19,7 @@ export function isUnauthorized() {
   return unauthorized
 }
 
-/** Test hook: forget a 401. */
+/** This window has signed in, so the server accepts its requests again. */
 export function resetUnauthorized() {
   unauthorized = false
   listeners.forEach((l) => l())
