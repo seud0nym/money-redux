@@ -235,6 +235,20 @@ export function RekeyDoneNotice() {
   )
 }
 
+/**
+ * On the unlock screen: a readable copy was left, and the book may not have opened again, so
+ * Settings, which reports it too, may be out of reach.
+ */
+export function PlainCopyLeftNotice() {
+  const { t } = useTranslation()
+  if (useRekeyDone() !== 'failedCopyLeft') return null
+  return (
+    <Alert color="red" role="alert" mb="md">
+      {t('errors.BOOK_REKEY_PLAIN_COPY_LEFT')}
+    </Alert>
+  )
+}
+
 /** Encrypt this book: a password, then the recovery key, then the copy (plain books only). */
 export function EncryptBook() {
   const { t } = useTranslation()

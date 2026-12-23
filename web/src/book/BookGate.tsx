@@ -8,6 +8,7 @@ import { onBookLocked } from '../api/session'
 import { Frame } from '../app/Frame'
 import { useImportEvents } from '../importer/useImport'
 import { ClaimRecoveryKeyPage } from './ClaimRecoveryKeyPage'
+import { PlainCopyLeftNotice } from './EncryptionSettings'
 import { NewBookPage } from './NewBookPage'
 import { NewPasswordPage } from './NewPasswordPage'
 import { SetupPage } from './SetupPage'
@@ -125,6 +126,7 @@ export function BookGate({
     case 'LOCKED':
       return (
         <Frame>
+          <PlainCopyLeftNotice />
           <UnlockPage onRecovery={recoveryStarted} />
         </Frame>
       )

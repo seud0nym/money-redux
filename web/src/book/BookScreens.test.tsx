@@ -392,7 +392,7 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
     await act(async () => answer(refused('BOOK_REKEY_PLAIN_COPY_LEFT')))
     act(() => applyBookStatus(client, { state: 'UNLOCKED', encrypted: true }))
     const notice = await screen.findByRole('alert')
-    expect(notice).toHaveTextContent(/still encrypted and still open/)
+    expect(notice).toHaveTextContent(/The book is as it was, and still encrypted/)
     expect(notice).toHaveTextContent(/an unencrypted copy of it could not be deleted/)
     expect(notice).toHaveTextContent(/at the next start/)
   })

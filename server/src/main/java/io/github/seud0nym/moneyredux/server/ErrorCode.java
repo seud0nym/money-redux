@@ -233,7 +233,8 @@ public enum ErrorCode {
   /**
    * As {@code BOOK_REKEY_FAILED}, for an encrypted book, but an unencrypted copy of it could not be
    * deleted and is still beside it: deleting it is tried again before the next change of key, when
-   * the book is locked or closed, and at the next start. HTTP 500.
+   * the book is locked or closed, and at the next start. The book is locked if it could not be
+   * opened again. HTTP 500.
    */
   BOOK_REKEY_PLAIN_COPY_LEFT,
   /**

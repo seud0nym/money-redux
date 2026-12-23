@@ -1188,8 +1188,9 @@ public final class BookHolder implements AutoCloseable {
    * book under it, as {@link #finishEncrypt} does.
    *
    * @throws ApiException as {@link #finishEncrypt}, with {@code BOOK_NOT_ENCRYPTED} for {@code
-   *     BOOK_ENCRYPTED}, and 500 {@code BOOK_REKEY_PLAIN_COPY_LEFT} (as {@code BOOK_REKEY_FAILED},
-   *     but a plain copy an earlier removal of encryption left could not be deleted)
+   *     BOOK_ENCRYPTED}, and 500 {@code BOOK_REKEY_PLAIN_COPY_LEFT} (nothing was tried, and the
+   *     change stays pending: a plain copy an earlier removal of encryption left could not be
+   *     deleted)
    */
   BookStatus finishRotate(char[] lastGroup) {
     return finishRekey(true, lastGroup);
@@ -1217,6 +1218,7 @@ public final class BookHolder implements AutoCloseable {
       throttle(client, exempt);
       byte[] oldKey = unwrapChecked(password, client, exempt).dataKey();
       try {
+        requireNoPlainCopyLeft();
         return rekey(oldKey, null, null, Code.BOOK_DECRYPTED);
       } finally {
         Arrays.fill(oldKey, (byte) 0);
@@ -1706,6 +1708,8 @@ public final class BookHolder implements AutoCloseable {
       if (!sameGroup(lastGroup, p.lastGroup())) {
         throw new ApiException(400, ErrorCode.RECOVERY_NOT_CONFIRMED, Map.of());
       }
+      // Before anything is tried: the confirmed key stays pending, to be used again.
+      requireNoPlainCopyLeft();
       BookStatus done;
       try {
         done =
@@ -1743,10 +1747,6 @@ public final class BookHolder implements AutoCloseable {
       throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
     }
     boolean wasEncrypted = oldKey != null;
-    if (!retryLeftCopy() && wasEncrypted && Rekey.plainCopyLeft(file)) {
-      // The new copy needs its name, so nothing is started.
-      throw new ApiException(500, ErrorCode.BOOK_REKEY_PLAIN_COPY_LEFT, Map.of());
-    }
     if (!closeToReplace(ErrorCode.BOOK_REKEY_FAILED)) {
       reopen(oldKey, wasEncrypted);
       throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
@@ -1767,13 +1767,28 @@ public final class BookHolder implements AutoCloseable {
     }
     boolean replaced = failed == null || failed.bookReplaced();
     if (!replaced) {
-      reopen(oldKey, wasEncrypted);
-      throw new ApiException(
-          500,
-          wasEncrypted && Rekey.plainCopyLeft(file)
-              ? ErrorCode.BOOK_REKEY_PLAIN_COPY_LEFT
-              : ErrorCode.BOOK_REKEY_FAILED,
-          Map.of());
+      boolean copyLeft = wasEncrypted && Rekey.plainCopyLeft(file);
+      try {
+        reopen(oldKey, wasEncrypted);
+      } catch (RuntimeException e) {
+        // The book is locked; what must still be told is the readable copy.
+        if (!copyLeft) {
+          throw e;
+        }
+        ApiException told = plainCopyLeft();
+        if (!(e instanceof ApiException)) {
+          // Not logged yet, as an ApiException's cause is: the app would log it, had it got there.
+          log.event(Code.REQUEST_FAILED)
+              .with(Field.STATUS, told.status())
+              .with(Field.ERROR_CODE, told.code())
+              .with(Field.EXCEPTION, e)
+              .emit();
+        }
+        throw told;
+      }
+      throw copyLeft
+          ? plainCopyLeft()
+          : new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
     }
     // The new recovery key was confirmed before the re-key, or there is none any more.
     recoveryConfirmed();
@@ -1875,6 +1890,23 @@ public final class BookHolder implements AutoCloseable {
    */
   private boolean retryLeftCopy() {
     return file == null || state == BookState.NO_BOOK || Rekey.removeLeftCopy(file, log);
+  }
+
+  /**
+   * Under attempts, before a change of key: a leftover copy is deleted if it now can be. The new
+   * copy needs its name, so a plain one that still cannot be deleted refuses the change, with the
+   * book still open.
+   *
+   * @throws ApiException 500 {@code BOOK_REKEY_PLAIN_COPY_LEFT}
+   */
+  private void requireNoPlainCopyLeft() {
+    if (!retryLeftCopy() && encrypted && Rekey.plainCopyLeft(file)) {
+      throw plainCopyLeft();
+    }
+  }
+
+  private static ApiException plainCopyLeft() {
+    return new ApiException(500, ErrorCode.BOOK_REKEY_PLAIN_COPY_LEFT, Map.of());
   }
 
   /**

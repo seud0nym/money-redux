@@ -1952,17 +1952,18 @@ the routes), with Settings → Security in the web:
   an encrypted book's change fails and a plain copy cannot be deleted, `<book>.rekey` is a readable copy of the book
   under a fixed name (#317), so the answer is 500 `BOOK_REKEY_PLAIN_COPY_LEFT` instead, and Settings says that the copy
   is there. `BookHolder` tries again to delete a leftover copy before the next change of key, at lock and at close, and
-  a start does as before; each failure is logged as `book.cleanup_failed`, by type only. While the copy cannot be
-  deleted, no other change of key is started, and the answer is the same. If the key file's rename (or deletion) fails
-  after the book's rename, or is not tried because the folder's fsync after the book's rename failed (`KEY_FILE_PENDING`
-  for both), the book is opened with its new key, the answer is 500 `BOOK_REKEY_KEY_FILE_PENDING`, which Settings
-  reports with what was done, and the next start finishes the key file. After removing encryption only a start does: it
-  sets the old key file aside, which the plain book does not need meanwhile. A waiting `<book>.keys.new` is also
-  finished by the next unlock, showing of the recovery key, password change, backup or making or revoking of a machine
-  key, if it comes first: each runs the same recovery. While the key file cannot be put in place, a backup answers 500
-  `BACKUP_FAILED` and those that need the book's password answer 500 `INTERNAL_ERROR`; unlocking with the recovery key
-  still works. A failed folder fsync after the key file's step is logged (`SYNC_FAILED`); the change stands, and the
-  book is durable by then, so a start can finish whatever a power cut undoes.
+  a start does as before; each failure is logged as `book.cleanup_failed`, by type only. If the book does not open again
+  either, it is locked, and the unlock screen says so too. While the copy cannot be deleted, no other change of key is
+  started: the answer is the same, and a confirmed recovery key stays pending. If the key file's rename (or deletion)
+  fails after the book's rename, or is not tried because the folder's fsync after the book's rename failed
+  (`KEY_FILE_PENDING` for both), the book is opened with its new key, the answer is 500 `BOOK_REKEY_KEY_FILE_PENDING`,
+  which Settings reports with what was done, and the next start finishes the key file. After removing encryption only a
+  start does: it sets the old key file aside, which the plain book does not need meanwhile. A waiting `<book>.keys.new`
+  is also finished by the next unlock, showing of the recovery key, password change, backup or making or revoking of a
+  machine key, if it comes first: each runs the same recovery. While the key file cannot be put in place, a backup
+  answers 500 `BACKUP_FAILED` and those that need the book's password answer 500 `INTERNAL_ERROR`; unlocking with the
+  recovery key still works. A failed folder fsync after the key file's step is logged (`SYNC_FAILED`); the change
+  stands, and the book is durable by then, so a start can finish whatever a power cut undoes.
 - **Rotation makes a new key file**, whose wraps are bound to the new data key. The password's wrap is made from the
   password typed again. The machine key's (D18.5) can be made only with the machine key, which the server does not keep:
   step 1 checks and reads `book-key-file` again, and if the key in it opens the old machine wrap, the new key file gets

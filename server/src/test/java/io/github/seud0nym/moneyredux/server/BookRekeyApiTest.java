@@ -267,7 +267,14 @@ class BookRekeyApiTest {
 
   private void assertNothingLogged() {
     String all = logged();
-    for (String s : List.of(PASSWORD, NEW_PASSWORD, WRONG_PASSWORD, CANARY_PAYEE, CANARY_DIR)) {
+    for (String s :
+        List.of(
+            PASSWORD,
+            NEW_PASSWORD,
+            WRONG_PASSWORD,
+            CANARY_PAYEE,
+            CANARY_DIR,
+            "CANARY_COPY_LEFT_7e02")) {
       assertFalse(all.contains(s), "the log holds a canary of length " + s.length());
     }
     for (String s : secrets) {
@@ -537,6 +544,11 @@ class BookRekeyApiTest {
   }
 
   /**
+   * Ends {@link #blockTheCopyDuringTheNextRekey}. Volatile: the listener runs on a server thread.
+   */
+  private volatile boolean blockNoMore;
+
+  /**
    * From the next re-key on, something at the copy's name that cannot be deleted: a folder that
    * holds something, on any system. Put there once the book is closed, so that key change fails.
    * Returns what to delete to let the folder be deleted.
@@ -546,7 +558,7 @@ class BookRekeyApiTest {
     Path inside = copy.resolve("CANARY_COPY_LEFT_7e02");
     holder.onChange(
         s -> {
-          if (s.state() == BookState.REKEYING && !Files.exists(copy)) {
+          if (s.state() == BookState.REKEYING && !blockNoMore) {
             assertDoesNotThrow(
                 () -> {
                   Files.createDirectory(copy);
@@ -613,6 +625,54 @@ class BookRekeyApiTest {
     assertState(decrypt(PASSWORD, "true"), "UNLOCKED", false);
 
     assertFalse(Files.exists(Rekey.copyPathFor(file)));
+    assertServesData();
+    assertNothingLogged();
+  }
+
+  @Test
+  void aConfirmedNewKeyRefusedForAPlainCopyLeftCanBeUsedOnceTheCopyIsGone() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("copy-rotate.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    Path inside = blockTheCopyDuringTheNextRekey(file);
+    assertError(decrypt(PASSWORD, "true"), 500, "BOOK_REKEY_PLAIN_COPY_LEFT");
+    String recovery = shown(beginRotate());
+    assertError(finish("/api/book/rotate", lastGroup(recovery)), 500, "BOOK_REKEY_PLAIN_COPY_LEFT");
+
+    Files.delete(inside);
+    Files.delete(Rekey.copyPathFor(file));
+    // As the failed removal leaves it, now deletable; the next re-key is not blocked again.
+    Files.write(Rekey.copyPathFor(file), SQLITE_HEADER);
+    blockNoMore = true;
+
+    assertState(finish("/api/book/rotate", lastGroup(recovery)), "UNLOCKED", true);
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertState(unlockWithRecoveryKey(recovery), "UNLOCKED", true);
+    assertServesData();
+    assertNothingLogged();
+  }
+
+  @Test
+  void aPlainCopyLeftIsReportedEvenWhenTheBookCannotBeOpenedAgain() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("copy-unopened.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    blockTheCopyDuringTheNextRekey(file);
+    Path away = file.resolveSibling("away");
+    holder.onChange(
+        s -> {
+          if (s.state() == BookState.REKEYING) {
+            assertDoesNotThrow(() -> Files.move(file, away));
+          }
+        });
+
+    assertError(decrypt(PASSWORD, "true"), 500, "BOOK_REKEY_PLAIN_COPY_LEFT");
+
+    assertState(get("/api/book/state"), "LOCKED", true);
+    Files.move(away, file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
     assertServesData();
     assertNothingLogged();
   }

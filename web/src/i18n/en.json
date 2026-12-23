@@ -432,7 +432,7 @@
     "SHUTTING_DOWN": "The app is closing. Open it again.",
     "BOOK_ENCRYPTED": "This book is already encrypted.",
     "BOOK_REKEY_FAILED": "The book's encryption could not be changed. The book is as it was, and still open.",
-    "BOOK_REKEY_PLAIN_COPY_LEFT": "The book's encryption could not be changed. The book is as it was, still encrypted and still open. But an unencrypted copy of it could not be deleted and remains beside it, where anyone who can read your files can read it. The app tries again to delete it when you lock the book and at the next start: close the app or stop the server, and start it again.",
+    "BOOK_REKEY_PLAIN_COPY_LEFT": "The book's encryption could not be changed. The book is as it was, and still encrypted. But an unencrypted copy of it could not be deleted. Until the app can delete it, it remains beside the book, where anyone who can read your files can read it. The app tries again when you lock the book and at the next start: close the app or stop the server, and start it again.",
     "BOOK_REKEY_KEY_FILE_PENDING": "The change is made and the book is open, but its key file is not finished yet. Close the app or stop the server, and start it again to finish. If the book is encrypted, its recovery key unlocks it until then.",
     "BACKUP_FAILED": "The backup could not be made. The server's disk may be full, or the book may be damaged: the server's log has the reason.",
     "BACKUP_TOO_LARGE": "The backup would be too large for the app to restore, so none was made. To keep a copy of this book, stop the server or close the app, then copy the book file, and its key file if there is one, somewhere safe.",
