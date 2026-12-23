@@ -13,10 +13,13 @@ package io.github.seud0nym.moneyredux.server;
  * @param stateNumber increased by one on every change of {@code state}, and greater after a restart
  *     than before it: a window that sees an open book under another number than the one it knew
  *     missed the book closing, and drops what it holds of it (D18.4)
+ * @param passwordChanges how many times the book password has been changed since the server
+ *     started: a window that noted the old password was kept drops its notice when this moves
  */
 public record BookStatus(
     BookState state,
     boolean encrypted,
     boolean recoveryKeyPending,
     int replacements,
-    long stateNumber) {}
+    long stateNumber,
+    int passwordChanges) {}

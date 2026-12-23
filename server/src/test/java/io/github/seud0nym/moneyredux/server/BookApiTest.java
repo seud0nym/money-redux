@@ -266,7 +266,8 @@ class BookApiTest {
             + state
             + "\",\"encrypted\":"
             + encrypted
-            + ",\"recoveryKeyPending\":false,\"replacements\":0,\"stateNumber\":N}";
+            + ",\"recoveryKeyPending\":false,\"replacements\":0,\"stateNumber\":N"
+            + ",\"passwordChanges\":0}";
     return messages.stream()
         .map(m -> m.replaceAll("\\s", "").replaceAll("\"stateNumber\":\\d+", "\"stateNumber\":N"))
         .anyMatch(exact::equals);

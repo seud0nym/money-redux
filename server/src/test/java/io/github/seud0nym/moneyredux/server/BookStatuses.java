@@ -9,6 +9,6 @@ final class BookStatuses {
 
   /** The state given, with no recovery key to confirm, of a book no restore has replaced. */
   static void assertStatus(BookState state, boolean encrypted, BookStatus actual) {
-    assertEquals(new BookStatus(state, encrypted, false, 0, actual.stateNumber()), actual);
+    assertEquals(new BookStatus(state, encrypted, false, 0, actual.stateNumber(), 0), actual);
   }
 }

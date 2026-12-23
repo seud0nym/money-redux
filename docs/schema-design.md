@@ -1675,7 +1675,9 @@ How it is used:
 - This changes D11's "Forgotten password" row for the file key; D11's table gets a note pointing here.
 - *Built (#292)* in the web: after an unlock with the recovery key, the window that sent it asks for a new password
   before it shows the book, and sets it with `POST /api/book/password` and that key, which it holds in memory until
-  then. *Later* skips the step and leaves a notice until the book is next locked.
+  then. *Later* skips the step and leaves a notice until the book is next locked or the password is changed in any window:
+  the book's state carries `passwordChanges`, which counts the changes since the server started, and is pushed to
+  every window when it moves.
 
 #### D18.4 Standalone unlock
 

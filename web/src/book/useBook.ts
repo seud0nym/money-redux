@@ -16,7 +16,7 @@ import type { components } from '../api/schema'
  */
 export type BookStatus = Omit<components['schemas']['BookStatus'], Defaulted> &
   Partial<Pick<components['schemas']['BookStatus'], Defaulted>>
-type Defaulted = 'recoveryKeyPending' | 'replacements' | 'stateNumber'
+type Defaulted = 'passwordChanges' | 'recoveryKeyPending' | 'replacements' | 'stateNumber'
 
 /**
  * The state as the window holds it: {@link BookStatus}, plus whether this window may send a password
@@ -677,6 +677,8 @@ const OLD_PASSWORD_KEPT = 'moneyredux.oldPasswordKept'
 export type OldPassword = {
   /** The state number of that opening: once the book is closed, the note no longer applies. */
   stateNumber: number
+  /** The password changes counted then: once it moves, a new password has been set somewhere. */
+  passwordChanges: number
   /** The key file was found missing or invalid, so no password opens the book. */
   keyFileUnusable: boolean
 }

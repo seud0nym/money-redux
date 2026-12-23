@@ -5,21 +5,27 @@ import { useKnownBookState, useOldPasswordKept } from './useBook'
 
 /**
  * After an unlock with the recovery key that set no new password: says so until the book is next
- * closed. Settings → Security changes the password, with the recovery key.
+ * closed or the password is changed in any window. Settings → Security changes the password, with the recovery key.
  */
 export function OldPasswordNotice() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const data = useKnownBookState()
   const kept = useOldPasswordKept()
-  if (data?.state !== 'UNLOCKED' || !data.encrypted || kept?.stateNumber !== data.stateNumber) {
+  if (
+    data?.state !== 'UNLOCKED' ||
+    !data.encrypted ||
+    !kept ||
+    kept.stateNumber !== data.stateNumber ||
+    (data.passwordChanges ?? 0) !== kept.passwordChanges
+  ) {
     return null
   }
   return (
     <Alert color="yellow" role="status" mb="md">
       <Group justify="space-between" wrap="nowrap">
         <Text size="sm">
-          {kept?.keyFileUnusable ? t('book.notice.noPassword') : t('book.notice.oldPassword')}
+          {kept.keyFileUnusable ? t('book.notice.noPassword') : t('book.notice.oldPassword')}
         </Text>
         <Button
           size="compact-sm"
