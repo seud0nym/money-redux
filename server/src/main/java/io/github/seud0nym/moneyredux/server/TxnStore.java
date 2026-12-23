@@ -59,7 +59,7 @@ import org.jooq.impl.DSL;
  * it was: that says only that the row's own data changed, which a re-import reads as an edit made
  * in the app. An update that changes nothing moves nothing.
  */
-final class TxnStore {
+public final class TxnStore {
 
   static final String STANDARD = "standard";
   static final String INVESTMENT = "investment";
@@ -745,7 +745,7 @@ final class TxnStore {
    * As {@link #touch}, for a change that reaches many transactions at once, such as a merge of
    * payees or categories. Call it before the change, while {@code txnIds} still selects them.
    */
-  static void touchAll(DSLContext dsl, Select<Record1<Long>> txnIds) {
+  public static void touchAll(DSLContext dsl, Select<Record1<Long>> txnIds) {
     TxnSplit mine = TXN_SPLIT.as("mine");
     TxnSplit other = TXN_SPLIT.as("other");
     dsl.update(TXN)

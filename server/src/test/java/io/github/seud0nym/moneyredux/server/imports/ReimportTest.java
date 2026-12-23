@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.db.tables.records.CategoryRecord;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -1397,6 +1398,197 @@ class ReimportTest {
 
     assertEquals(0, count(CLASSIFICATION_VALUE, app));
     assertEquals(1L, r.synced("classification_value", SyncAction.INSERTED));
+  }
+
+  // ---- Money renaming or moving onto a row made in the app (issue #425) ----
+
+  @Test
+  void aCategoryMoneyRenamesOntoAnUnusedAppOneTakesItsPlace() {
+    run(money());
+    long spare = id(CATEGORY, 305);
+    long top = appCategory(null, "canary_new");
+    long sub = appCategory(id(CATEGORY, 301), "CANARY_NEW_SUB");
+    StagingFixture renamed =
+        money()
+            .set("category", 305, "name", "CANARY_NEW")
+            .set("category", 302, "name", "CANARY_NEW_SUB");
+
+    ImportResult r = runConfirming(2, renamed);
+
+    assertEquals(0, count(CATEGORY, top) + count(CATEGORY, sub));
+    assertEquals(spare, id(CATEGORY, 305));
+    assertEquals("CANARY_NEW", categoryOf(spare).getName());
+    assertEquals("CANARY_NEW_SUB", categoryOf(id(CATEGORY, 302)).getName());
+    assertEquals(2L, r.synced("category", SyncAction.APP_REMOVED));
+  }
+
+  @Test
+  void aCategoryMoneyMovesOntoAnUnusedAppOneTakesItsPlace() {
+    run(money());
+    long app = appCategory(id(CATEGORY, 303), "CANARY_GROCERIES");
+
+    ImportResult r = runConfirming(1, money().set("category", 302, "parent_id", 303L));
+
+    assertEquals(0, count(CATEGORY, app));
+    assertEquals(id(CATEGORY, 303), categoryOf(id(CATEGORY, 302)).getParentId());
+    assertEquals(1L, r.synced("category", SyncAction.APP_REMOVED));
+  }
+
+  /** What used the app's category is on Money's: the two are the same one (D15). */
+  @Test
+  void anAppCategoryInUseIsMergedIntoTheOneMoneyRenamesOntoIt() {
+    run(money());
+    long app = appCategory(null, "CANARY_NEW");
+    // One has the name of Money's subcategory, so is that one; the other is the app's alone.
+    long same = appCategory(app, "canary_groceries");
+    long own = appCategory(app, "CANARY_OWN");
+    long ownBelow = appCategory(own, "CANARY_OWN_BELOW");
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long txn = appTxn(account, null, app, -50);
+    long onSame = appTxn(account, null, same, -60);
+    long onBelow = appTxn(account, null, ownBelow, -70);
+    long bill = appBill(account, null);
+    bk.dsl()
+        .update(SCHEDULE_SPLIT)
+        .set(SCHEDULE_SPLIT.CATEGORY_ID, app)
+        .where(SCHEDULE_SPLIT.SCHEDULE_ID.eq(bill))
+        .execute();
+    bk.dsl()
+        .update(PAYEE)
+        .set(PAYEE.DEFAULT_CATEGORY_ID, app)
+        .where(PAYEE.MNY_ID.eq(201L))
+        .execute();
+    long held = bk.dsl().selectFrom(TXN).where(TXN.ID.eq(txn)).fetchSingle().getRevision();
+    long food = id(CATEGORY, 301);
+    long groceries = id(CATEGORY, 302);
+
+    ImportResult r = runConfirming(2, money().set("category", 301, "name", "CANARY_NEW"));
+
+    assertEquals(0, count(CATEGORY, app) + count(CATEGORY, same));
+    assertEquals(food, lineCategory(txn));
+    assertEquals(groceries, lineCategory(onSame));
+    assertEquals(ownBelow, lineCategory(onBelow));
+    assertEquals(food, categoryOf(own).getParentId());
+    assertEquals(1L, categoryOf(own).getDepth());
+    assertEquals(2L, categoryOf(ownBelow).getDepth());
+    assertEquals(
+        food,
+        bk.dsl()
+            .selectFrom(SCHEDULE_SPLIT)
+            .where(SCHEDULE_SPLIT.SCHEDULE_ID.eq(bill))
+            .fetchSingle()
+            .getCategoryId());
+    assertEquals(
+        food,
+        bk.dsl()
+            .selectFrom(PAYEE)
+            .where(PAYEE.MNY_ID.eq(201L))
+            .fetchSingle()
+            .getDefaultCategoryId());
+    assertTrue(
+        bk.dsl().selectFrom(TXN).where(TXN.ID.eq(txn)).fetchSingle().getRevision() > held,
+        "an editor holding the old version is refused");
+    assertEquals(2L, r.synced("category", SyncAction.APP_REMOVED));
+  }
+
+  @Test
+  void aValueMoneyRenamesOntoAnUnusedAppOneTakesItsPlace() {
+    run(money());
+    long value = id(CLASSIFICATION_VALUE, 601);
+    long app = appValue(null, "canary_new");
+
+    ImportResult r =
+        runConfirming(1, money().set("classification_value", 601, "name", "CANARY_NEW"));
+
+    assertEquals(0, count(CLASSIFICATION_VALUE, app));
+    assertEquals(value, id(CLASSIFICATION_VALUE, 601));
+    assertEquals(1L, r.synced("classification_value", SyncAction.APP_REMOVED));
+  }
+
+  @Test
+  void anAppValueInUseIsMergedIntoTheOneMoneyRenamesOntoIt() {
+    StagingFixture first = money().classificationValue(602, 1701L, 601L, "CANARY_SUB");
+    run(first);
+    long app = appValue(null, "CANARY_NEW");
+    long same = appValue(app, "canary_sub");
+    long own = appValue(app, "CANARY_OWN");
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long txn = appTxn(account, null, null, -50);
+    tag(txn, app);
+    tag(appTxn(account, null, null, -70), own);
+    long onSame = appTxn(account, null, null, -60);
+    bk.dsl()
+        .insertInto(SPLIT_CLASSIFICATION)
+        .set(SPLIT_CLASSIFICATION.SPLIT_ID, lineId(onSame, 0))
+        .set(SPLIT_CLASSIFICATION.CLASSIFICATION_ID, id(CLASSIFICATION, 1701))
+        .set(SPLIT_CLASSIFICATION.VALUE_ID, same)
+        .execute();
+    long held = bk.dsl().selectFrom(TXN).where(TXN.ID.eq(txn)).fetchSingle().getRevision();
+    long value = id(CLASSIFICATION_VALUE, 601);
+    long sub = id(CLASSIFICATION_VALUE, 602);
+
+    ImportResult r =
+        runConfirming(
+            2,
+            money()
+                .classificationValue(602, 1701L, 601L, "CANARY_SUB")
+                .set("classification_value", 601, "name", "CANARY_NEW"));
+
+    assertEquals(0, count(CLASSIFICATION_VALUE, app) + count(CLASSIFICATION_VALUE, same));
+    assertEquals(
+        value,
+        bk.dsl()
+            .selectFrom(TXN_CLASSIFICATION)
+            .where(TXN_CLASSIFICATION.TXN_ID.eq(txn))
+            .fetchSingle()
+            .getValueId());
+    assertEquals(
+        sub,
+        bk.dsl()
+            .selectFrom(SPLIT_CLASSIFICATION)
+            .where(SPLIT_CLASSIFICATION.SPLIT_ID.eq(lineId(onSame, 0)))
+            .fetchSingle()
+            .getValueId());
+    assertEquals(
+        value,
+        bk.dsl()
+            .selectFrom(CLASSIFICATION_VALUE)
+            .where(CLASSIFICATION_VALUE.ID.eq(own))
+            .fetchSingle()
+            .getParentId());
+    assertTrue(
+        bk.dsl().selectFrom(TXN).where(TXN.ID.eq(txn)).fetchSingle().getRevision() > held,
+        "an editor holding the old version is refused");
+    assertEquals(2L, r.synced("classification_value", SyncAction.APP_REMOVED));
+  }
+
+  /** A system role the app's category holds goes to the one that takes its place. */
+  @Test
+  void theRoleOfAnAppCategoryGoesToTheOneThatTakesItsPlace() {
+    run(money());
+    long app = appCategory(null, "CANARY_NEW");
+    bk.dsl()
+        .update(CATEGORY)
+        .set(CATEGORY.ROLE, "canary_role")
+        .where(CATEGORY.ID.eq(app))
+        .execute();
+
+    runConfirming(1, money().set("category", 305, "name", "CANARY_NEW"));
+
+    assertEquals(0, count(CATEGORY, app));
+    assertEquals("canary_role", categoryOf(id(CATEGORY, 305)).getRole());
+  }
+
+  private CategoryRecord categoryOf(long id) {
+    return bk.dsl().selectFrom(CATEGORY).where(CATEGORY.ID.eq(id)).fetchSingle();
+  }
+
+  private long lineCategory(long txnId) {
+    return bk.dsl()
+        .selectFrom(TXN_SPLIT)
+        .where(TXN_SPLIT.TXN_ID.eq(txnId))
+        .fetchSingle()
+        .getCategoryId();
   }
 
   /**
