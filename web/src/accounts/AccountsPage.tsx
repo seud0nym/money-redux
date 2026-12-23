@@ -17,8 +17,10 @@ import type { components } from '../api/schema'
 import { useMinorUnits } from '../api/useCurrencies'
 import { Amount } from '../app/Amount'
 import type { MinorUnits } from '../lib/currency'
+import { formatScaled } from '../lib/scaled'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { FavouriteStar } from './FavouriteStar'
+import { shownCents, withoutCountedCash } from './accountValue'
 import { useAccounts } from './useAccounts'
 
 type Account = components['schemas']['AccountSummary']
@@ -29,13 +31,19 @@ interface Section {
   accounts: Account[]
 }
 
-/** Per-currency totals as exact integers: a group can hold accounts in more than one currency. */
+/**
+ * Per-currency totals as exact integers: a group can hold accounts in more than one currency. An
+ * account of unknown value is counted in `unknown`, not in the balance, which is null when no
+ * account has a known one.
+ */
 function totals(accounts: Account[]) {
-  const sums = new Map<string, { balance: bigint; cleared: bigint }>()
+  const sums = new Map<string, { balance: bigint | null; cleared: bigint; unknown: number }>()
   for (const a of accounts) {
     const currency = a.currency ?? ''
-    const sum = sums.get(currency) ?? { balance: 0n, cleared: 0n }
-    sum.balance += BigInt(a.balanceCents)
+    const sum = sums.get(currency) ?? { balance: null, cleared: 0n, unknown: 0 }
+    const cents = shownCents(a)
+    if (cents === null) sum.unknown += 1
+    else sum.balance = (sum.balance ?? 0n) + BigInt(cents)
     sum.cleared += BigInt(a.clearedBalanceCents)
     sums.set(currency, sum)
   }
@@ -51,7 +59,7 @@ function AccountSection({
   units: MinorUnits
   locale?: string
 }) {
-  const money = (cents: bigint | number, currency: string) => (
+  const money = (cents: bigint | number | null, currency: string) => (
     <Amount cents={cents} currency={currency} units={units} locale={locale} />
   )
   const { t } = useTranslation()
@@ -83,7 +91,7 @@ function AccountSection({
                   </Text>
                 )}
               </Table.Td>
-              <Table.Td ta="right">{money(a.balanceCents, a.currency ?? '')}</Table.Td>
+              <Table.Td ta="right">{money(shownCents(a), a.currency ?? '')}</Table.Td>
               <Table.Td ta="right">{money(a.clearedBalanceCents, a.currency ?? '')}</Table.Td>
               <Table.Td ta="right">
                 <Anchor
@@ -100,7 +108,17 @@ function AccountSection({
         <Table.Tfoot>
           {totals(section.accounts).map(([currency, sum]) => (
             <Table.Tr key={currency} data-testid="group-total">
-              <Table.Th>{t('accounts.total')}</Table.Th>
+              <Table.Th>
+                {t('accounts.total')}
+                {sum.unknown > 0 && (
+                  <Text size="xs" c="dimmed">
+                    {t('accounts.unknownValues', {
+                      count: sum.unknown,
+                      number: formatScaled(sum.unknown, 0, locale),
+                    })}
+                  </Text>
+                )}
+              </Table.Th>
               <Table.Th ta="right">{money(sum.balance, currency)}</Table.Th>
               <Table.Th ta="right">{money(sum.cleared, currency)}</Table.Th>
               <Table.Th />
@@ -123,7 +141,7 @@ export function AccountsPage() {
   if (isError || units.isError) return <Alert color="red">{t('accounts.failed')}</Alert>
 
   const groups = data.groups ?? []
-  const visible = (data.accounts ?? []).filter((a) => showClosed || !a.closed)
+  const visible = withoutCountedCash(data.accounts ?? []).filter((a) => showClosed || !a.closed)
   const sections: Section[] = groups.map((g) => ({
     key: g.uid ?? '',
     title: g.name ?? '',

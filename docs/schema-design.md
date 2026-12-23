@@ -2075,7 +2075,8 @@ the routes), with Settings → Security in the web:
 
 Run once by the driver build issue, and again before release:
 - **Book:** a synthetic generator (synthetic data only, canary payees) makes a large book: 30 years, 25 accounts,
-  300,000 transactions, 400,000 splits, 50 securities with daily prices, 200 schedules.
+  300,000 transactions, 400,000 splits, 50 securities with daily prices, 200 schedules (and, since issue #454, 5
+  investment accounts with 18,000 activities).
 - **Measured** in a fresh JVM each time, median and 95th percentile of 20 runs:
   - unlock: Argon2id, then the first query;
   - the register's first page, and a page deep into an account with 100,000 rows;
@@ -2184,6 +2185,22 @@ Run once by the driver build issue, and again before release:
 
   Every median is now within the 200 ms bar; the slowest sidebar runs are still a little over it. The other actions
   did not change beyond the noise.
+- **Investment values in the account list** (issue #454): `GET /api/accounts` now values each investment account, so
+  the perf book has 5 investment accounts more, with 18,000 activities in its 50 securities (a book generated before
+  this is refused: delete `server/target/perf/books`). The activities are added up in SQL, in the groups that no
+  split comes between, and the latest prices are read by one step into their key each; `GET /api/investments` shares
+  both. Medians in ms of the first request in a fresh JVM, old and new code alternated on the same books, 64 MiB
+  cache, sqlite-jdbc-crypt, 10 to 20 runs each in a 4-core container:
+
+  | | before: plain | cipher | after: plain | cipher |
+  |---|---|---|---|---|
+  | account list, book without investment accounts | 125 | - | 133 | - |
+  | account list, book with them | 132-156 | 171-174 | 202-204 | 223-256 |
+  | the same, second request | 49-57 | 48-50 | 73-83 | 68-81 |
+  | investments (after the account lists) | 612-709 | 801-878 | 242-285 | 335-351 |
+
+  The first request on the encrypted book with investments is over the 200 ms bar by the figures above: about 110 ms
+  of it is reading and decrypting the balances' index, as before, and about 45 ms the investments.
 
 #### D18.12 Build issues
 

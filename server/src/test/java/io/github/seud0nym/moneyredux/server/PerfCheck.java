@@ -71,6 +71,15 @@ public final class PerfCheck {
   private static final int PAYEES = 2_000;
   private static final int SECURITIES = 50;
   private static final int SCHEDULES = 200;
+
+  /**
+   * Investment accounts, after the {@link #ACCOUNTS} others, each with one of those as its cash.
+   */
+  private static final int INVESTMENT_ACCOUNTS = 5;
+
+  /** Each investment account buys each of this many securities once a month. */
+  private static final int HELD_SECURITIES = 10;
+
   private static final int MAIN_NORMAL = 95_000;
   private static final int OTHER_NORMAL = 185_000;
   private static final int TRANSFER_PAIRS = 10_000;
@@ -132,7 +141,7 @@ public final class PerfCheck {
 
   /**
    * 30 years, 25 accounts, 300,000 transactions (one account with 100,000), 400,000 splits, 50
-   * securities with daily prices, 200 schedules.
+   * securities with daily prices, 200 schedules; and 5 investment accounts with 18,000 activities.
    */
   private static void generate(Path file, byte[] key) throws SQLException {
     Random rnd = new Random(18_11);
@@ -146,6 +155,7 @@ public final class PerfCheck {
         long[] payees = payees(c);
         transactions(c, rnd, accounts, payees, expense, income);
         securities(c, rnd);
+        investments(c);
         schedules(c, rnd, accounts, payees, expense);
         c.commit();
       }
@@ -360,6 +370,48 @@ public final class PerfCheck {
     }
   }
 
+  /** Investment accounts that buy a unit of each of their securities every month. */
+  private static void investments(Connection c) throws SQLException {
+    try (PreparedStatement account =
+            c.prepareStatement(
+                "insert into account(id, uid, name, kind, currency_code, opened_on, is_value_only,"
+                    + " is_favourite, include_in_forecast, sort_order, related_account_id)"
+                    + " values (?, ?, ?, 'investment', 'AUD', '1996-01-01', 0, 0, 0, ?, ?)");
+        PreparedStatement txn =
+            c.prepareStatement(
+                "insert into txn(id, uid, account_id, posted_on, kind, amount_cents,"
+                    + " cleared_state) values (?, ?, ?, ?, 'investment', 0, 'reconciled')");
+        PreparedStatement activity =
+            c.prepareStatement(
+                "insert into investment_txn(txn_id, security_id, activity, quantity_e8,"
+                    + " total_cents) values (?, ?, 'buy', 100000000, 10000)")) {
+      for (int a = 1; a <= INVESTMENT_ACCOUNTS; a++) {
+        account.setLong(1, ACCOUNTS + a);
+        account.setString(2, Uid.next());
+        account.setString(3, "CANARY_PERF_INVESTMENT_" + a);
+        account.setInt(4, ACCOUNTS + a);
+        account.setLong(5, 1 + a);
+        account.addBatch();
+      }
+      account.executeBatch();
+      long id = ids(c, "select max(id) from txn").getFirst();
+      for (LocalDate d = FIRST; !d.isAfter(LAST); d = d.plusMonths(1)) {
+        for (int h = 0; h < INVESTMENT_ACCOUNTS * HELD_SECURITIES; h++) {
+          txn.setLong(1, ++id);
+          txn.setString(2, Uid.next());
+          txn.setLong(3, ACCOUNTS + 1 + h / HELD_SECURITIES);
+          txn.setString(4, d.toString());
+          txn.addBatch();
+          activity.setLong(1, id);
+          activity.setLong(2, 1 + h % SECURITIES);
+          activity.addBatch();
+        }
+        txn.executeBatch();
+        activity.executeBatch();
+      }
+    }
+  }
+
   private static void schedules(
       Connection c, Random rnd, long[] accounts, long[] payees, List<Long> expense)
       throws SQLException {
@@ -413,8 +465,8 @@ public final class PerfCheck {
     Book book = PerfBooks.open(file, key, cacheKib, log);
     Object accountCount = book.dsl().fetchValue("select count(*) from account");
     ms.put("open", since(t));
-    if (!(accountCount instanceof Number n) || n.intValue() != ACCOUNTS) {
-      throw new IllegalStateException("not the perf book");
+    if (!(accountCount instanceof Number n) || n.intValue() != ACCOUNTS + INVESTMENT_ACCOUNTS) {
+      throw new IllegalStateException("not the perf book, or one made before this version");
     }
 
     Config config =

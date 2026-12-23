@@ -1,21 +1,22 @@
 package io.github.seud0nym.moneyredux.server;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
-import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.DELETED_ROW;
 import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_LOT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.LOT_DISPOSAL;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY_PRICE;
-import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY_SPLIT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.V_ACCOUNT_BALANCE;
 
+import io.github.seud0nym.moneyredux.server.InvestmentValues.Held;
+import io.github.seud0nym.moneyredux.server.InvestmentValues.Key;
+import io.github.seud0nym.moneyredux.server.InvestmentValues.Price;
+import io.github.seud0nym.moneyredux.server.InvestmentValues.SecurityInfo;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.db.tables.InvestmentTxn;
-import io.github.seud0nym.moneyredux.server.db.tables.SecurityPrice;
 import io.github.seud0nym.moneyredux.server.db.tables.Txn;
 import io.javalin.http.Context;
 import io.javalin.openapi.HttpMethod;
@@ -57,14 +58,6 @@ final class InvestmentsHandler {
       Set.of("uid", "postedOn", "valueCents", "currencyCode", "memo");
 
   private InvestmentsHandler() {}
-
-  /** A holding's key: the account and the security. */
-  private record Key(long accountId, long securityId) {}
-
-  private record SecurityInfo(
-      String uid, String name, String symbol, String currency, int minorUnits) {}
-
-  private record Price(String asOf, long priceE10) {}
 
   /**
    * A holding as listed, with what the list rounds or leaves out.
@@ -114,92 +107,14 @@ final class InvestmentsHandler {
             .groupBy(TXN.ACCOUNT_ID)
             .fetchMap(r -> r.value1(), r -> r.value2());
 
-    Map<Long, SecurityInfo> securities = new HashMap<>();
-    dsl.select(
-            SECURITY.ID,
-            SECURITY.UID,
-            SECURITY.NAME,
-            SECURITY.SYMBOL,
-            SECURITY.CURRENCY_CODE,
-            CURRENCY.MINOR_UNITS)
-        .from(SECURITY)
-        .join(CURRENCY)
-        .on(CURRENCY.CODE.eq(SECURITY.CURRENCY_CODE))
-        .forEach(
-            r ->
-                securities.put(
-                    r.get(SECURITY.ID),
-                    new SecurityInfo(
-                        r.get(SECURITY.UID),
-                        r.get(SECURITY.NAME),
-                        r.get(SECURITY.SYMBOL),
-                        r.get(SECURITY.CURRENCY_CODE),
-                        Math.toIntExact(r.get(CURRENCY.MINOR_UNITS)))));
-
-    // The latest price of each security up to today: the key (security_id, as_of) is the index.
-    SecurityPrice later = SECURITY_PRICE.as("later");
-    Map<Long, Price> prices = new HashMap<>();
-    dsl.select(SECURITY_PRICE.SECURITY_ID, SECURITY_PRICE.AS_OF, SECURITY_PRICE.PRICE_E10)
-        .from(SECURITY_PRICE)
-        .where(SECURITY_PRICE.AS_OF.le(today))
-        .andNotExists(
-            DSL.selectOne()
-                .from(later)
-                .where(later.SECURITY_ID.eq(SECURITY_PRICE.SECURITY_ID))
-                .and(later.AS_OF.gt(SECURITY_PRICE.AS_OF))
-                .and(later.AS_OF.le(today)))
-        .forEach(
-            r ->
-                prices.put(
-                    r.get(SECURITY_PRICE.SECURITY_ID),
-                    new Price(r.get(SECURITY_PRICE.AS_OF), r.get(SECURITY_PRICE.PRICE_E10))));
-
-    // Only splits in effect: a split announced for a later date changes nothing yet.
-    Map<Long, List<Holdings.Split>> splits = new HashMap<>();
-    dsl.select(
-            SECURITY_SPLIT.SECURITY_ID,
-            SECURITY_SPLIT.EFFECTIVE_ON,
-            SECURITY_SPLIT.NEW_UNITS,
-            SECURITY_SPLIT.OLD_UNITS)
-        .from(SECURITY_SPLIT)
-        .where(SECURITY_SPLIT.EFFECTIVE_ON.le(today))
-        .forEach(
-            r ->
-                Holdings.add(
-                    splits,
-                    r.get(SECURITY_SPLIT.SECURITY_ID),
-                    new Holdings.Split(
-                        r.get(SECURITY_SPLIT.EFFECTIVE_ON),
-                        r.get(SECURITY_SPLIT.NEW_UNITS),
-                        r.get(SECURITY_SPLIT.OLD_UNITS))));
+    Map<Long, SecurityInfo> securities = InvestmentValues.securities(dsl);
+    Map<Long, Price> prices = InvestmentValues.latestPrices(dsl, today);
+    Map<Long, List<Holdings.Split>> splits = InvestmentValues.splits(dsl, today);
 
     // Each holding's activities and lots; the key set keeps every security the account has an
     // activity or a lot for, sold-out ones included.
-    Set<Key> keys = new LinkedHashSet<>();
-    Map<Key, List<Holdings.Activity>> activities = new HashMap<>();
-    dsl.select(
-            TXN.ACCOUNT_ID,
-            INVESTMENT_TXN.SECURITY_ID,
-            TXN.POSTED_ON,
-            INVESTMENT_TXN.ACTIVITY,
-            INVESTMENT_TXN.QUANTITY_E8)
-        .from(INVESTMENT_TXN)
-        .join(TXN)
-        .on(TXN.ID.eq(INVESTMENT_TXN.TXN_ID))
-        .where(TXN.IS_VOID.eq(0L))
-        .and(INVESTMENT_TXN.SECURITY_ID.isNotNull())
-        .forEach(
-            r -> {
-              Key key = new Key(r.get(TXN.ACCOUNT_ID), r.get(INVESTMENT_TXN.SECURITY_ID));
-              keys.add(key);
-              Holdings.add(
-                  activities,
-                  key,
-                  new Holdings.Activity(
-                      r.get(TXN.POSTED_ON),
-                      r.get(INVESTMENT_TXN.ACTIVITY),
-                      r.get(INVESTMENT_TXN.QUANTITY_E8)));
-            });
+    Map<Key, List<Holdings.Activity>> activities = InvestmentValues.activities(dsl, today);
+    Set<Key> keys = new LinkedHashSet<>(activities.keySet());
 
     InvestmentTxn close = INVESTMENT_TXN.as("close");
     Txn closeTxn = TXN.as("close_txn");
@@ -377,34 +292,18 @@ final class InvestmentsHandler {
     boolean valueOnly = r.get(ACCOUNT.IS_VALUE_ONLY) == 1;
     long cash = balances.getOrDefault(accountId, 0L);
 
-    List<Long> values = new ArrayList<>();
+    List<Held> held = new ArrayList<>();
     List<Long> costs = new ArrayList<>();
     List<Long> realised = new ArrayList<>();
     for (HoldingItem h : holdings) {
       realised.add(h.realisedGainCents());
-      // A sold-out holding adds nothing, whatever its price or currency.
-      Long value = h.marketValueCents();
-      if (Holdings.isHeld(h.quantityE8(), value)) {
-        values.add(h.currency().equals(currency) ? value : null);
-      }
+      held.add(new Held(h.currency(), h.quantityE8(), h.marketValueCents()));
       if (h.quantityE8() != 0) {
         costs.add(h.costBasisCents());
       }
     }
-    Long marketValue = Holdings.sum(values);
+    Long marketValue = InvestmentValues.marketValue(currency, held);
     Long costBasis = Holdings.sum(costs);
-
-    Long value;
-    if (valueOnly) {
-      value = cash;
-    } else if (marketValue == null
-        || linkedCash.stream().anyMatch(l -> !l.currency().equals(currency))) {
-      value = null;
-    } else {
-      List<Long> parts = new ArrayList<>(List.of(marketValue, cash));
-      linkedCash.forEach(l -> parts.add(l.balanceCents()));
-      value = Holdings.sum(parts);
-    }
 
     return new InvestmentAccount(
         r.get(ACCOUNT.UID),
@@ -420,7 +319,7 @@ final class InvestmentsHandler {
         costBasis,
         Holdings.difference(marketValue, costBasis),
         Holdings.sum(realised),
-        value);
+        InvestmentValues.value(valueOnly, currency, cash, marketValue, linkedCash));
   }
 
   @OpenApi(

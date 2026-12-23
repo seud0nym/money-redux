@@ -18,6 +18,7 @@ import { Link } from 'react-router-dom'
 import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { parseAmount } from '../lib/amount'
+import { UNKNOWN_AMOUNT as UNKNOWN } from '../app/Amount'
 import type { MinorUnits } from '../lib/currency'
 import { formatDate, today } from '../lib/date'
 import { newUid } from '../lib/uid'
@@ -34,8 +35,6 @@ import {
 } from './useInvestments'
 
 /** A cents figure, or a dash when the server could not work it out. */
-const UNKNOWN = '\u2014'
-
 function money(
   cents: number | null | undefined,
   currency: string,

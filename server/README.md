@@ -350,7 +350,9 @@ investment activities, tax lots, stock splits and latest prices (`InvestmentsHan
   price dated before a split is put in today's units (divided by `new_units / old_units`), and the price returned is
   that adjusted one. An account's value adds its own cash and the balances of its linked cash accounts, as Money
   shows it: every non-investment account linked to it, whichever of the two names the other. A
-  value-only account (D5) is valued at its balance, which its valuation adjustments set.
+  value-only account (D5) is valued at its balance, which its valuation adjustments set. `GET /api/accounts` gives
+  the same value (`valueCents`; one rule and the same reads, `InvestmentValues`) and says which accounts are the
+  linked cash of which investment accounts (`linkedCashOf`), so that a list can leave out what a value counts.
 
 Every product of scaled values is exact (`BigInteger`). Rounding is half-up, once for each figure the API returns
 for a holding, and once for each part that adds up to one: the cost basis is the sum of each lot's rounded cost

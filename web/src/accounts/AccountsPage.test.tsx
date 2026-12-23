@@ -34,6 +34,7 @@ function acct(
   balanceCents: number,
   clearedBalanceCents: number,
   closed: boolean,
+  over: { valueOnly?: boolean; valueCents?: number | null; linkedCashOf?: string[] } = {},
 ) {
   return {
     uid,
@@ -45,6 +46,10 @@ function acct(
     clearedBalanceCents,
     closed,
     favourite: false,
+    valueOnly: false,
+    valueCents: null as number | null,
+    linkedCashOf: [] as string[],
+    ...over,
   }
 }
 
@@ -150,6 +155,183 @@ describe('account list', () => {
     get.mockResolvedValue({ data: undefined, error: {} })
     renderPage()
     expect(await screen.findByText('The accounts could not be loaded.')).toBeInTheDocument()
+  })
+})
+
+// Issue 454: an investment account is one line with its whole value; its linked cash is not listed.
+describe('investment accounts', () => {
+  const DASH = '\u2014'
+  const ONE_UNKNOWN = 'Without 1 account whose value is unknown'
+  const TWO_UNKNOWN = 'Without 2 accounts whose value is unknown'
+
+  const groups = [
+    { uid: 'g-1', name: 'Everyday', sortOrder: 1 },
+    { uid: 'g-2', name: 'Investing', sortOrder: 2 },
+  ]
+
+  function invest(
+    uid: string,
+    name: string,
+    valueCents: number | null,
+    { closed = false, valueOnly = false, currency = 'USD', balance = 100, cleared = 200 } = {},
+  ) {
+    return acct(uid, name, 'investment', 'g-2', currency, balance, cleared, closed, {
+      valueCents,
+      valueOnly,
+    })
+  }
+
+  const cashOf = (investments: string[], closed = false) =>
+    acct('c-1', 'Canary Linked Cash', 'bank', 'g-1', 'USD', 777700, 666600, closed, {
+      linkedCashOf: investments,
+    })
+  const plain = acct('b-1', 'Canary Plain', 'bank', 'g-1', 'USD', 1100, 1100, false)
+
+  function show(accounts: unknown[]) {
+    get.mockReset()
+    get.mockResolvedValue({ data: { groups, accounts }, error: undefined })
+    renderPage()
+  }
+
+  const cellsOf = (name: string) =>
+    [...screen.getByRole('link', { name }).closest('tr')!.cells].map((c) => c.textContent)
+  const region = (name: string) => screen.getByRole('region', { name })
+  const totalsOf = (name: string) => within(region(name)).getAllByTestId('group-total')
+  const loaded = (name: string) => screen.findByRole('link', { name })
+  const toggleClosed = () =>
+    userEvent.click(screen.getByRole('switch', { name: 'Show closed accounts' }))
+
+  it('shows the value in place of the balance, leaving the cleared column as it was', async () => {
+    show([invest('i-1', 'Canary Shares', 9876543)])
+    await loaded('Canary Shares')
+    expect(cellsOf('Canary Shares')[1]).toBe('$98,765.43')
+    expect(cellsOf('Canary Shares')[2]).toBe('$2.00')
+    expect(screen.queryByText('$1.00')).not.toBeInTheDocument()
+  })
+
+  it('shows zero and negative values as amounts, not as unknown', async () => {
+    show([invest('i-1', 'Canary Zero', 0), invest('i-2', 'Canary Negative', -501)])
+    await loaded('Canary Zero')
+    expect(cellsOf('Canary Zero')[1]).toBe('$0.00')
+    expect(cellsOf('Canary Negative')[1]).toBe('-$5.01')
+  })
+
+  it('shows a dash when the value is unknown', async () => {
+    show([invest('i-1', 'Canary Shares', null)])
+    await loaded('Canary Shares')
+    expect(cellsOf('Canary Shares')[1]).toBe(DASH)
+    expect(cellsOf('Canary Shares')[2]).toBe('$2.00')
+  })
+
+  it("counts an investment account's value, not its balance, in the group total", async () => {
+    show([
+      invest('i-1', 'Canary Shares', 500000),
+      acct('b-2', 'Canary Other', 'bank', 'g-2', 'USD', 1001, 1000, false),
+    ])
+    await loaded('Canary Shares')
+    const [total] = totalsOf('Investing')
+    expect(total).toHaveTextContent('$5,010.01')
+    expect(total).toHaveTextContent('$12.00')
+    expect(total).not.toHaveTextContent('whose value is unknown')
+  })
+
+  it('totals the known values and says one account is left out', async () => {
+    show([invest('i-1', 'Canary Shares', 500000), invest('i-2', 'Canary Unknown', null)])
+    await loaded('Canary Shares')
+    const [total] = totalsOf('Investing')
+    expect(total).toHaveTextContent('$5,000.00')
+    expect(total).toHaveTextContent('$4.00')
+    expect(total).toHaveTextContent(ONE_UNKNOWN)
+  })
+
+  it('says how many accounts are left out when more than one value is unknown', async () => {
+    show([
+      invest('i-1', 'Canary Shares', 500000),
+      invest('i-2', 'Canary Unknown', null),
+      invest('i-3', 'Canary Unknown Too', null),
+    ])
+    await loaded('Canary Shares')
+    expect(totalsOf('Investing')[0]).toHaveTextContent('$5,000.00')
+    expect(totalsOf('Investing')[0]).toHaveTextContent(TWO_UNKNOWN)
+  })
+
+  it('shows a dash as the total of a currency with no known value, for that currency only', async () => {
+    show([
+      invest('i-1', 'Canary Shares', 500000),
+      invest('i-2', 'Canary Euro Unknown', null, { currency: 'EUR' }),
+    ])
+    await loaded('Canary Shares')
+    const [usd, eur] = totalsOf('Investing')
+    expect(usd).toHaveTextContent('$5,000.00')
+    expect(usd).not.toHaveTextContent('whose value is unknown')
+    expect(eur).toHaveTextContent(DASH)
+    expect(eur).toHaveTextContent(ONE_UNKNOWN)
+    expect(eur).toHaveTextContent('€2.00')
+    expect(eur).not.toHaveTextContent('€0.00')
+    expect(eur).not.toHaveTextContent('€1.00')
+  })
+
+  it("does not list or count an open investment account's cash, closed accounts shown or not", async () => {
+    show([invest('i-1', 'Canary Shares', 500000), cashOf(['i-1']), plain])
+    await loaded('Canary Shares')
+    for (const toggle of [false, true]) {
+      if (toggle) await toggleClosed()
+      expect(screen.queryByRole('link', { name: 'Canary Linked Cash' })).not.toBeInTheDocument()
+      const [total] = totalsOf('Everyday')
+      expect(total.textContent?.match(/\$11\.00/g)).toHaveLength(2)
+    }
+  })
+
+  it('does not list a closed cash account of an open investment account', async () => {
+    show([invest('i-1', 'Canary Shares', 500000), cashOf(['i-1'], true), plain])
+    await loaded('Canary Shares')
+    await toggleClosed()
+    expect(screen.queryByRole('link', { name: 'Canary Linked Cash' })).not.toBeInTheDocument()
+  })
+
+  it('lists and counts an open cash account of a closed investment account', async () => {
+    show([invest('i-1', 'Canary Shares', 500000, { closed: true }), cashOf(['i-1']), plain])
+    await loaded('Canary Plain')
+    for (const toggle of [false, true]) {
+      if (toggle) await toggleClosed()
+      expect(cellsOf('Canary Linked Cash')[1]).toBe('$7,777.00')
+      expect(totalsOf('Everyday')[0]).toHaveTextContent('$7,788.00')
+    }
+  })
+
+  it('does not list cash when it and its investment account are both closed', async () => {
+    show([invest('i-1', 'Canary Shares', 500000, { closed: true }), cashOf(['i-1'], true), plain])
+    await loaded('Canary Plain')
+    await toggleClosed()
+    expect(screen.getByRole('link', { name: 'Canary Shares' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Canary Linked Cash' })).not.toBeInTheDocument()
+    expect(totalsOf('Everyday')[0]).not.toHaveTextContent('$7,788.00')
+  })
+
+  it('lists and counts the cash of a value-only investment account', async () => {
+    show([invest('i-1', 'Canary Shares', 500000, { valueOnly: true }), cashOf(['i-1']), plain])
+    await loaded('Canary Shares')
+    expect(cellsOf('Canary Linked Cash')[1]).toBe('$7,777.00')
+    expect(totalsOf('Everyday')[0]).toHaveTextContent('$7,788.00')
+  })
+
+  it('hides cash when any one of its investment accounts counts it', async () => {
+    show([
+      invest('i-1', 'Canary Value Only', 100, { valueOnly: true }),
+      invest('i-2', 'Canary Shut Shares', 200, { closed: true }),
+      invest('i-3', 'Canary Shares', 500000),
+      cashOf(['i-1', 'i-2', 'i-3']),
+      plain,
+    ])
+    await loaded('Canary Shares')
+    expect(screen.queryByRole('link', { name: 'Canary Linked Cash' })).not.toBeInTheDocument()
+  })
+
+  it('has no heading for a group whose only account is hidden cash', async () => {
+    show([invest('i-1', 'Canary Shares', 500000), cashOf(['i-1'])])
+    await loaded('Canary Shares')
+    expect(screen.queryByRole('region', { name: 'Everyday' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('region')).toHaveLength(1)
   })
 })
 
