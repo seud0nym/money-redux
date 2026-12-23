@@ -1147,7 +1147,7 @@ final class BookHandler {
               + " is needed, or a book was made there meanwhile) or BOOK_BUSY, 423"
               + " BOOK_LOCKED, 500 RESTORE_FAILED (the book is unchanged) or"
               + " RESTORE_KEY_FILE_PENDING (the backup is restored and open; its key file is"
-              + " finished at the next start).",
+              + " finished at the next unlock or start).",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
