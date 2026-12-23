@@ -6,8 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.seud0nym.moneyredux.server.standalone.InstanceLock;
+import io.github.seud0nym.moneyredux.server.standalone.StandaloneException;
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,6 +42,12 @@ class StandaloneExitTest {
   private Process child;
   private Thread reader;
   private final StringBuilder output = new StringBuilder();
+
+  /** Put ahead of the next child's class path, to shadow a resource; null for none. */
+  private Path classPathFirst;
+
+  /** The next child's port; 0 for a free one. */
+  private int port;
 
   @AfterEach
   void tearDown() throws Exception {
@@ -81,12 +91,16 @@ class StandaloneExitTest {
     command.add(main.getName());
     command.add("--mode=standalone");
     command.add("--host=127.0.0.1");
-    command.add("--port=0");
+    command.add("--port=" + port);
     command.add(openWindow);
     command.add("--data-dir=" + dataDir());
     ProcessBuilder pb = new ProcessBuilder(command).redirectErrorStream(true);
     // In the environment, not on the command line, which is short on Windows.
-    pb.environment().put("CLASSPATH", System.getProperty("java.class.path"));
+    String classPath = System.getProperty("java.class.path");
+    pb.environment()
+        .put(
+            "CLASSPATH",
+            classPathFirst == null ? classPath : classPathFirst + File.pathSeparator + classPath);
     pb.environment().keySet().removeIf(k -> k.startsWith("MONEYREDUX_"));
     child = pb.start();
     reader =
@@ -151,6 +165,30 @@ class StandaloneExitTest {
     assertTrue(out.contains("event=server.stopped"), out);
     assertFalse(out.contains("shutdown_step_failed"), out);
     assertFalse(out.contains("stop_signals_unhandled"), out);
+  }
+
+  @Test
+  void unreadableBuildMetadataStopsTheStartBeforeTheListenerAndALaterLaunchWorks()
+      throws Exception {
+    classPathFirst = BrokenBuildMetadata.in(tmp);
+    // The port is taken, so a start that got as far as listening would fail on that instead.
+    try (ServerSocket taken = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+      port = taken.getLocalPort();
+      startChild(FailingLaunch.class, "--open-window=false");
+      assertEquals(StandaloneException.Reason.START_FAILED.exitCode(), awaitExit(), this::output);
+    }
+    BrokenBuildMetadata.assertStoppedTheStart(output(), "reason=START_FAILED");
+    assertFalse(output().contains("event=book.opened"), this::output);
+    // Printed by the child while it still ran: exiting would have released the lock anyway.
+    assertTrue(output().contains(FailingLaunch.LOCK_FREE), this::output);
+
+    classPathFirst = null;
+    port = 0;
+    synchronized (output) {
+      output.setLength(0);
+    }
+    startServer();
+    assertEquals(0, stop(), this::output);
   }
 
   @Test
