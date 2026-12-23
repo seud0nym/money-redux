@@ -70,7 +70,8 @@ heap dump option (such as `HeapDumpOnOutOfMemoryError`) on a real book: a heap d
 
 **Memory.** The server needs a Java heap of at least 128 MiB, or an encrypted book cannot be unlocked. `-Xms128m`
 makes sure of it on a small machine without limiting the heap on a larger one; if you set `-Xmx` yourself, make it
-128 MiB or more. Allow the machine at least 512 MiB of memory.
+128 MiB or more. Allow the machine at least 512 MiB of memory. Importing a large Money file needs more, above all
+importing it again: see the heap sizes under [Running in a container](#running-in-a-container).
 
 Double-clicking the jar does the same on a desktop where `.jar` files open with Java. Standalone mode starts the
 server on a free loopback port and opens the app in its own window; closing the window stops the server. For a
@@ -133,10 +134,22 @@ volumes:
 can read, and core dumps are off. A crash file holds some of the app's memory: **never paste or attach anything from
 `crash/` to an issue**, and never turn on a heap dump option (through `JAVA_TOOL_OPTIONS`, say) on a real book.
 
-**Memory.** Give the container at least 512 MiB. Creating and unlocking a new encrypted book takes about 300 MiB,
-and a 256 MiB limit gets the container killed. The image starts Java with `-Xms128m`, the heap needed to unlock an
-encrypted book, and lets it grow with the memory available. If you set `JAVA_TOOL_OPTIONS`, any `-Xmx` must be
-128 MiB or more.
+**Memory.** Give the container at least 512 MiB to create and use a new book. Creating and unlocking a new encrypted
+book takes about 300 MiB, and a 256 MiB limit gets the container killed. The image starts Java with `-Xms128m`, the
+heap needed to unlock an encrypted book. If you set `JAVA_TOOL_OPTIONS`, any `-Xmx` must be 128 MiB or more.
+
+**Importing a Money file needs more, and importing it again needs the most.** Java's heap is by default a quarter of
+the container's limit, so set it with `-Xmx` to import in a smaller container. These limits were enough to import a
+synthetic file into a new encrypted book:
+
+| Transactions | Money file | First import | Importing it again |
+|---|---|---|---|
+| about 100,000 | 150 MB | `--memory 768m` | `--memory 2g -e JAVA_TOOL_OPTIONS=-Xmx1g` |
+| about 300,000 | 440 MB | `--memory 1536m` | `--memory 4g -e JAVA_TOOL_OPTIONS=-Xmx3g` |
+
+A first import of the smaller file failed with 512 MiB, and of the larger one with 1 GiB. With too little memory an
+import fails, or runs for many minutes without finishing; give the container more and try again. In Compose, set
+`mem_limit` and, under `environment`, `JAVA_TOOL_OPTIONS`.
 
 These publish the port on the host's loopback address only, so only that machine is meant to reach it. Docker Engine before 28.0.0 let other hosts on the same local network reach
 loopback-published ports; use 28.0.0 or later, and still keep untrusted hosts off the network. To serve your
