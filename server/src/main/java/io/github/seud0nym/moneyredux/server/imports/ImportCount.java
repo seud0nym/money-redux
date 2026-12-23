@@ -31,6 +31,11 @@ public enum ImportCount {
   CATEGORY,
   /** A staged category whose id is also a classification value. */
   CATEGORY_SKIPPED_CLASSIFICATION,
+  /**
+   * One of Money's two category headings, INCOME and EXPENSE: not a category here (D4). What names
+   * one directly has no category, and is counted by the {@code *_CATEGORY_GROUPING} counts.
+   */
+  CATEGORY_GROUPING,
   /** A sub-category whose staged kind differs from its parent's: it takes the parent's. */
   CATEGORY_KIND_FROM_PARENT,
   CLASSIFICATION,
@@ -42,6 +47,8 @@ public enum ImportCount {
   TXN,
   /** Split lines, synthesised transfer lines included, opening lines not. */
   TXN_SPLIT,
+  /** A line whose category in Money is one of its headings: imported with none. */
+  TXN_SPLIT_CATEGORY_GROUPING,
   /** The one line given to each side of a transfer, which staging stores without lines. */
   TRANSFER_SPLIT_SYNTHESISED,
   TRANSFER_PAIR,
@@ -74,6 +81,8 @@ public enum ImportCount {
   LOT_DISPOSAL_WITHOUT_CLOSE_TXN,
   LOAN,
   LOAN_RATE,
+  /** A loan whose interest category in Money is one of its headings: imported with none. */
+  LOAN_CATEGORY_GROUPING,
   /**
    * A loan whose payments are not worked out: not monthly or weekly, no rate, or not exactly one
    * active schedule paying it.
@@ -82,6 +91,8 @@ public enum ImportCount {
   SCHEDULE,
   /** Schedule lines, synthesised transfer lines included. */
   SCHEDULE_SPLIT,
+  /** A schedule line whose category in Money is one of its headings: imported with none. */
+  SCHEDULE_SPLIT_CATEGORY_GROUPING,
   /** The line given to a scheduled transfer that staging stores without lines. */
   SCHEDULE_TRANSFER_SPLIT_SYNTHESISED,
   /** A loan payment schedule whose principal and interest are worked out for each payment. */
@@ -110,6 +121,11 @@ public enum ImportCount {
   BUDGET_LEFTOVER_ITEM,
   BUDGET_GROUP,
   BUDGET_LINE,
+  /**
+   * A budget line whose category in Money is one of its headings: imported with none, so by its
+   * name or a stand-in.
+   */
+  BUDGET_LINE_CATEGORY_GROUPING,
   /** A budget line with neither category nor name, named by its Money id. */
   BUDGET_LINE_NAME_STAND_IN,
   /** Money's link from a budget line to another: not stored. */

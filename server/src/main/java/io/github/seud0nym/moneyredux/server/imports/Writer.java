@@ -92,6 +92,8 @@ final class Writer {
     for (ImportCount c : ImportCount.values()) {
       counts.put(c, 0L);
     }
+    counts.put(ImportCount.CATEGORY_GROUPING, (long) s.groupings().ids().size());
+    counts.putAll(s.groupings().uses());
   }
 
   ImportResult run() {

@@ -31,6 +31,7 @@ final class BudgetWriter {
   private final Ctx c;
   private final StagedPlanning p;
   private final Map<Long, Long> categories;
+  private final Groupings groupings;
 
   private final Map<Long, Long> groups = new HashMap<>();
   private Long liveId;
@@ -39,6 +40,7 @@ final class BudgetWriter {
     this.c = c;
     this.p = s.planning();
     this.categories = categories;
+    this.groupings = s.groupings();
   }
 
   void write() {
@@ -111,7 +113,9 @@ final class BudgetWriter {
         date(item.startsOn(), item.id());
       }
       Long category = null;
-      if (item.categoryId() != null) {
+      if (groupings.contains(item.categoryId())) {
+        c.add(ImportCount.BUDGET_LINE_CATEGORY_GROUPING);
+      } else if (item.categoryId() != null) {
         category = categories.get(item.categoryId());
         if (category == null) {
           throw Ctx.stop(Reason.CATEGORY_SKIPPED_IN_USE, item.id());

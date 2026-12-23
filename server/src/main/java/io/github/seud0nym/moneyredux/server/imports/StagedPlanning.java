@@ -79,14 +79,22 @@ record StagedPlanning(
 
   record Goal(long id, String name, String targetOn, Long amountCents) {}
 
-  static StagedPlanning read(DSLContext db) {
+  static StagedPlanning read(DSLContext db, Groupings groupings) {
     return new StagedPlanning(
         rows(
                 db,
                 "LLLLLL",
                 "select account_id, annual_rate_e6, payment_cents, balloon_cents, payment_count,"
                     + " interest_category_id from loan order by account_id")
-            .map(r -> new Loan(lng(r, 0), opt(r, 1), opt(r, 2), opt(r, 3), opt(r, 4), opt(r, 5))),
+            .map(
+                r ->
+                    new Loan(
+                        lng(r, 0),
+                        opt(r, 1),
+                        opt(r, 2),
+                        opt(r, 3),
+                        opt(r, 4),
+                        groupings.drop(opt(r, 5), ImportCount.LOAN_CATEGORY_GROUPING))),
         rows(
                 db,
                 "LLLLSLSLLLSSSLLLLSL",
@@ -121,7 +129,14 @@ record StagedPlanning(
                 "LLLLS",
                 "select schedule_id, split_no, category_id, amount_cents, memo from schedule_split"
                     + " order by schedule_id, split_no")
-            .map(r -> new ScheduleSplit(lng(r, 0), lng(r, 1), opt(r, 2), lng(r, 3), str(r, 4))),
+            .map(
+                r ->
+                    new ScheduleSplit(
+                        lng(r, 0),
+                        lng(r, 1),
+                        groupings.drop(opt(r, 2), ImportCount.SCHEDULE_SPLIT_CATEGORY_GROUPING),
+                        lng(r, 3),
+                        str(r, 4))),
         rows(db, "LLS", "select id, is_live, starts_on from budget order by id")
             .map(r -> new Budget(lng(r, 0), bool(r, 1), str(r, 2))),
         rows(db, "LLSS", "select id, budget_id, kind, name from budget_group order by id")

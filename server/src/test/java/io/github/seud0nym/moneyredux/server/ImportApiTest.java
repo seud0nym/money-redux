@@ -856,6 +856,14 @@ class ImportApiTest {
     assertTrue(st.get("result").get("checksPassed").asBoolean());
     assertTrue(st.get("result").get("counts").get("ACCOUNT").asLong() > 0);
     assertTrue(accountCount() > 0);
+    // Spending is by the categories under Money's EXPENSE heading, not one line for them all.
+    List<String> spent = new ArrayList<>();
+    for (JsonNode c :
+        json("GET", "/api/spending?from=2000-01-01&to=2030-12-31", null, 200).get("categories")) {
+      spent.add(c.get("name").asText());
+    }
+    assertTrue(spent.size() > 2, "one entry for each category");
+    assertFalse(spent.contains("EXPENSE"));
     assertTempRootEmpty();
     assertNoCanaryInLog();
     // The importer's own log files carry no path or upload name either.

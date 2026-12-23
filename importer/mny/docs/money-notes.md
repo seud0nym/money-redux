@@ -155,12 +155,18 @@ using structure only (see `privacy-and-logging.md`).
 ## Categories (`CAT`, `CT`)
 
 - `hcat`, `hcatParent`, `nLevel` (0 to 2), `hct` (classification), `szFull` (full path), `fHidden`, `fTax`,
-  `lType` (0 necessary, 1 discretionary, 2 or 3 income). Staging keeps only `kind` (income or expense) and the parent link.
+  `lType` (0 necessary, 1 discretionary, 2 or 3 income). Staging keeps only `kind` (income or expense), the parent link and `is_grouping` (below).
 - Seen in the real file: 4 top-level rows with `lType = -1`, and `lType` 0 to 3 on every other row. Kinds are
   consistent from parent to child. Two of the four are the income and expense grouping rows. The other two have no
   children and are Money **classifications** (the user confirmed): extra tags alongside the category, referenced from
   `TRN.lHcls1` and `lHcls2`, not categories. `CT` (2 rows) probably describes them **(unverified)**. Staging keeps
   them for now (as childless top-level categories defaulting to expense) until the target is decided; see the project decisions.
+- The income and expense grouping rows (INCOME and EXPENSE in English), verified on the synthetic sample (2026-12-23,
+  issue 452): they are the only two rows with no parent, `hct` 0 and `lType` -1. The other rows with `lType` -1 belong
+  to a classification (`hct` 1 or 2), and every other category has a parent. The real file has the same pattern (above).
+  Staging marks them by that rule, never by name, as names differ by language (`category.is_grouping`).
+  - Money uses a grouping row as a category itself: in the sample 53 transaction lines, all in loan accounts, name
+    INCOME. They are the principal part of loan payments. None name EXPENSE.
 - Classifications, verified on the synthetic sample (2026-12-07) against what its README says was entered (two
   classifications, one value with a sub-value, two classified transactions):
   - `CT` has one row per dimension. `ctid` 0 (`hct` 0, named "Category") is Money's category dimension: every category

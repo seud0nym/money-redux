@@ -613,4 +613,66 @@ class TransformTest {
     assertEquals(1, r.tally().get(Adjustment.PARENT_CYCLE));
     assertEquals(6, r.tally().get(Adjustment.MOVED_TO_CLASSIFICATION_VALUE));
   }
+
+  private static List<Long> groupings(Categories.Result r) {
+    return r.categories().stream()
+        .filter(Categories.Category::grouping)
+        .map(Categories.Category::id)
+        .toList();
+  }
+
+  @Test
+  void moneysTwoHeadingsAreFoundByTheirTypeAndPlaceNotTheirName() {
+    var r =
+        Categories.transform(
+            List.of(
+                new Categories.Row(1, null, "CANARY_IN", -1L, false, 0L),
+                new Categories.Row(2, -1L, "CANARY_OUT", -1L, false, 0L),
+                new Categories.Row(3, 1L, "Wages", 2L, false, 0L),
+                new Categories.Row(4, 2L, "Food", 0L, false, 0L),
+                new Categories.Row(5, 4L, "No type of its own", -1L, false, 0L),
+                new Categories.Row(6, 99L, "Parent missing", -1L, false, 0L),
+                new Categories.Row(7, null, "INCOME", 2L, false, 0L),
+                new Categories.Row(8, null, "Null type", null, false, 0L),
+                new Categories.Row(9, null, "Classification value", -1L, false, 1L)),
+            Set.of(0L, 1L),
+            Set.of(1L));
+    assertEquals(List.of(1L, 2L), groupings(r));
+    assertEquals(2, r.tally().get(Adjustment.CATEGORY_GROUPING));
+    assertEquals(8, r.categories().size(), "a heading is staged like any category");
+  }
+
+  @Test
+  void moneysHeadingsAreFoundWithoutTheDimensionColumn() {
+    var r =
+        Categories.transform(
+            List.of(
+                cat(1, null, "CANARY_OUT", -1L), cat(2, 1L, "Food", 0L), cat(3, null, "V", -1L)));
+    assertEquals(List.of(1L), groupings(r));
+    assertEquals(1, r.classValues().size(), "childless: a classification value, as before");
+  }
+
+  @Test
+  void namesUnderAHeadingAreFreeAtTheTopLevelOfTheirKind() {
+    var r =
+        Categories.transform(
+            List.of(
+                cat(1, null, "CANARY_IN", -1L),
+                cat(2, null, "CANARY_OUT", -1L),
+                cat(3, 1L, "Other", 2L),
+                cat(4, 2L, "Other", 0L),
+                cat(5, 99L, "Fees", 0L),
+                cat(6, 2L, "fees", 0L),
+                cat(7, 2L, "CANARY_OUT", 0L),
+                cat(8, 6L, "Fees", 0L)));
+    Map<Long, String> names = new java.util.HashMap<>();
+    r.categories().forEach(c -> names.put(c.id(), c.name()));
+    assertEquals("Other", names.get(3L));
+    assertEquals("Other", names.get(4L), "the same name once in each kind");
+    assertEquals("Fees", names.get(5L));
+    assertEquals("fees (2)", names.get(6L), "beside one whose parent is missing");
+    assertEquals("CANARY_OUT", names.get(7L), "a heading's own name is free under it");
+    assertEquals("Fees", names.get(8L));
+    assertEquals(1, r.tally().get(Adjustment.NAME_DUPLICATE_RENAMED));
+  }
 }

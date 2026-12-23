@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Name;
@@ -31,6 +32,7 @@ record Staged(
     List<Account> accounts,
     List<Payee> payees,
     List<Category> categories,
+    Groupings groupings,
     List<Classification> classifications,
     List<Value> values,
     List<Txn> txns,
@@ -68,6 +70,7 @@ record Staged(
 
   record Payee(long id, String name, Long parentId, boolean hidden) {}
 
+  /** Money's headings left out ({@link Groupings}): one under a heading has no parent. */
   record Category(long id, Long parentId, String name, String kind) {}
 
   record Classification(long id, String name, Long slot) {}
@@ -88,6 +91,7 @@ record Staged(
       Long scheduleId,
       String scheduleOccurrenceOn) {}
 
+  /** {@code categoryId} is null too where Money names one of its headings. */
   record Split(long txnId, long splitNo, Long categoryId, long amountCents, String memo) {}
 
   record SplitTransfer(long txnId, long splitNo, long transferTxnId) {}
@@ -152,6 +156,11 @@ record Staged(
     for (Record r : rows(db, "LL", "select account_id, balance_cents from v_account_balance")) {
       balances.put(r.get(0, Long.class), r.get(1, Long.class));
     }
+    Groupings groupings =
+        new Groupings(
+            Set.copyOf(
+                rows(db, "L", "select id from category where is_grouping = 1")
+                    .map(r -> lng(r, 0))));
     return new Staged(
         meta.get("extractor_version"),
         identity(meta.get("source_identity")),
@@ -185,8 +194,18 @@ record Staged(
                         opt(r, 13))),
         rows(db, "LSLL", "select id, name, parent_id, is_hidden from payee order by id")
             .map(r -> new Payee(lng(r, 0), str(r, 1), opt(r, 2), bool(r, 3))),
-        rows(db, "LLSS", "select id, parent_id, name, kind from category order by id")
-            .map(r -> new Category(lng(r, 0), opt(r, 1), str(r, 2), str(r, 3))),
+        rows(
+                db,
+                "LLSS",
+                "select id, parent_id, name, kind from category where is_grouping = 0 order by id")
+            .map(
+                r ->
+                    new Category(
+                        lng(r, 0),
+                        groupings.contains(opt(r, 1)) ? null : opt(r, 1),
+                        str(r, 2),
+                        str(r, 3))),
+        groupings,
         rows(db, "LSL", "select id, name, slot from classification order by id")
             .map(r -> new Classification(lng(r, 0), str(r, 1), opt(r, 2))),
         rows(
@@ -220,7 +239,14 @@ record Staged(
                 "LLLLS",
                 "select txn_id, split_no, category_id, amount_cents, memo from txn_split"
                     + " order by txn_id, split_no")
-            .map(r -> new Split(lng(r, 0), lng(r, 1), opt(r, 2), lng(r, 3), str(r, 4))),
+            .map(
+                r ->
+                    new Split(
+                        lng(r, 0),
+                        lng(r, 1),
+                        groupings.drop(opt(r, 2), ImportCount.TXN_SPLIT_CATEGORY_GROUPING),
+                        lng(r, 3),
+                        str(r, 4))),
         rows(
                 db,
                 "LLL",
@@ -240,7 +266,7 @@ record Staged(
             .map(r -> new SplitClass(lng(r, 0), lng(r, 1), lng(r, 2), lng(r, 3))),
         balances,
         StagedInvestments.read(db),
-        StagedPlanning.read(db));
+        StagedPlanning.read(db, groupings));
   }
 
   /**

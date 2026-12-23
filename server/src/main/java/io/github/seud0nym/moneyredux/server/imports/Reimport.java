@@ -35,6 +35,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.db.DefaultSchema;
+import io.github.seud0nym.moneyredux.server.db.tables.records.CategoryRecord;
 import io.github.seud0nym.moneyredux.server.imports.ImportException.Reason;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
@@ -82,6 +83,8 @@ import org.jooq.impl.DSL;
  *       below: settings Money does not hold, such as an account's group). Those are kept. A
  *       transaction's schedule link and how a card is paid are the app's too, but where the book
  *       has none they are filled from Money's.
+ *   <li>Money's two category headings, INCOME and EXPENSE, are taken out of a book that still has
+ *       them as categories, and what is under them moves to the top level ({@link BookGroupings}).
  *   <li>A row updated or deleted that was edited in the app since the previous import ({@code
  *       updated_at_ms} later than that run's finish) is counted as a replaced app edit.
  *   <li>A transaction whose header or lines change moves on its revision, the version an editor
@@ -750,6 +753,8 @@ final class Reimport {
             .set(IMPORT_RUN.STATUS, "running")
             .returning(IMPORT_RUN.ID)
             .fetchOne(IMPORT_RUN.ID);
+    BookGroupings groupings = new BookGroupings(db, staged.groupings().ids());
+    groupings.moveUp();
     adoptSameNames();
     AppEntries app = new AppEntries(db);
     app.removeFromMoneysAccounts();
@@ -797,10 +802,27 @@ final class Reimport {
                     .fetchOne(CATEGORY.MNY_ID));
           }
         });
+    CategoryRecord unmerged = groupings.name(app);
+    if (unmerged != null) {
+      stopForAppRow(spec(CATEGORY), unmerged.getMnyId());
+    }
     valuesInTheWay.forEach(app::mergeValue);
     // Once Money's rows are back to Money's payees and categories, and before the rows gone from
     // Money, which the app's may still use.
     app.removeUnused();
+    // First what nothing uses now that Money's rows are written, such as a hidden category that was
+    // the default of a payee gone from Money: it must not be in the way of moving the rest up.
+    for (int i = SPECS.size() - 1; i >= 0; i--) {
+      Spec s = SPECS.get(i);
+      deleteUnused(s, plans.get(s).gone);
+    }
+    groupings
+        .empty()
+        .forEach(
+            (t, n) -> {
+              counts.get(t).merge(SyncAction.UPDATED, n, Long::sum);
+              counts.get(t).merge(SyncAction.REPLACED_APP_EDITS, n, Long::sum);
+            });
     for (int i = SPECS.size() - 1; i >= 0; i--) {
       Spec s = SPECS.get(i);
       remove(s, plans.get(s));
