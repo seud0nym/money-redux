@@ -393,9 +393,10 @@ export function useBeginEncrypt() {
  * group is part of the key, so the mutation is forgotten as soon as nothing shows it.
  */
 export function useFinishEncrypt() {
+  const client = useQueryClient()
   return useStateChange(async (lastGroup: string) => {
     const { data, error } = await api.POST('/api/book/encrypt', { body: { lastGroup } })
-    return reportRekey(data, error, 'encrypted')
+    return reportRekey(client, data, error, 'encrypted')
   }, KEY_CHANGE)
 }
 
@@ -422,21 +423,18 @@ export function useFinishRotate() {
   const client = useQueryClient()
   return useStateChange(async (lastGroup: string) => {
     const { data, error } = await api.POST('/api/book/rotate', { body: { lastGroup } })
-    const status = reportRekey(data, error, 'rotated')
-    // The new key file holds the password's wrap only. Set here, not left to the socket's status,
-    // which this window may miss.
-    machineWrapDropped(client)
-    return status
+    return reportRekey(client, data, error, 'rotated')
   }, KEY_CHANGE)
 }
 
 /** Remove the book's encryption: the password typed again, once the warning is confirmed. */
 export function useRemoveEncryption() {
+  const client = useQueryClient()
   return useStateChange(async (password: Secret) => {
     const { data, error } = await api.POST('/api/book/decrypt', {
       body: { password: password.take(), confirmNotEncrypted: true },
     })
-    return reportRekey(data, error, 'decrypted')
+    return reportRekey(client, data, error, 'decrypted')
   }, KEY_CHANGE)
 }
 
@@ -472,11 +470,13 @@ export function useChangePassword() {
   )
 }
 
+/** What a re-key did. With `Pending`: it is done, but a start is still to finish the key file. */
+export type RekeyKind = 'encrypted' | 'decrypted' | 'rotated'
+
 /** A change to the book's encryption, or a restore, that has just finished, for the screen to report. */
 export type RekeyDone =
-  | 'encrypted'
-  | 'decrypted'
-  | 'rotated'
+  | RekeyKind
+  | `${RekeyKind}Pending`
   | 'passwordChanged'
   | 'failed'
   | 'restored'
@@ -484,16 +484,25 @@ export type RekeyDone =
   | 'restorePending'
 
 function reportRekey(
+  client: QueryClient,
   data: BookStatus | undefined,
   error: unknown,
-  done: 'encrypted' | 'decrypted' | 'rotated',
+  done: RekeyKind,
 ): BookStatus {
-  if (error || !data) {
-    const failure = apiError(error)
-    if (failure.code === 'BOOK_REKEY_FAILED') setRekeyDone('failed')
-    throw failure
+  const failure = error || !data ? apiError(error) : null
+  const pending = failure?.code === 'BOOK_REKEY_KEY_FILE_PENDING'
+  if (!failure || pending) {
+    setRekeyDone(pending ? `${done}Pending` : done)
+    // The new key file holds the password's wrap only. Set here, not left to the socket's status,
+    // which this window may miss.
+    if (done === 'rotated') machineWrapDropped(client)
   }
-  setRekeyDone(done)
+  if (pending) {
+    // The change is made all the same: ask, in case this window heard nothing of it.
+    void client.invalidateQueries({ queryKey: BOOK_STATE_KEY })
+  }
+  if (failure?.code === 'BOOK_REKEY_FAILED') setRekeyDone('failed')
+  if (failure || !data) throw failure
   return data
 }
 
@@ -510,7 +519,9 @@ const rekeyDoneListeners = new Set<() => void>()
 export function setRekeyDone(done: RekeyDone | null) {
   if (
     done === 'rotated' ||
+    done === 'rotatedPending' ||
     done === 'decrypted' ||
+    done === 'decryptedPending' ||
     done === 'restored' ||
     done === 'restorePending'
   )

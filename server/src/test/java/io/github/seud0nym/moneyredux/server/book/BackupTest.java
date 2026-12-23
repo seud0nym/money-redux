@@ -43,6 +43,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
@@ -629,6 +630,96 @@ class BackupTest {
         BookUnlock.withPassword(to, PASSWORD, log).close();
       }
       assertEquals(CANARY_BACKED_UP, bookName(to, backedUpKey));
+    }
+    assertFalse(Files.exists(Rekey.copyPathFor(to)));
+    assertFalse(Files.exists(Rekey.newKeyFilePathFor(to)));
+    assertEquals(Recovery.NOTHING, Rekey.recover(to, log));
+    assertNothingSecret(out.toString(UTF_8));
+  }
+
+  /** Issue #316: a power cut may still undo the restored book's rename or link. */
+  @ParameterizedTest(name = "over {0}, encrypted backup {1}, a power cut undoes it {2}")
+  @CsvSource({
+    "NONE,false,false",
+    "NONE,false,true",
+    "NONE,true,false",
+    "NONE,true,true",
+    "PLAIN,false,false",
+    "PLAIN,true,false",
+    "PLAIN,true,true",
+    "ENCRYPTED,false,false",
+    "ENCRYPTED,false,true",
+    "ENCRYPTED,true,false",
+    "ENCRYPTED,true,true"
+  })
+  void aRestoredBookThatMayNotBeDurableLeavesTheKeyFilesForAStart(
+      Live live, boolean encrypted, boolean undone) throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    Path from = folder("from").resolve("book.db");
+    byte[] backedUpKey = makeBook(from, CANARY_BACKED_UP, encrypted ? PASSWORD : null);
+    byte[] container = backupOf(from, backedUpKey);
+    Path to = folder("to").resolve("book.db");
+    byte[] liveKey =
+        live == Live.NONE
+            ? null
+            : makeBook(to, CANARY_LIVE, live == Live.ENCRYPTED ? LIVE_PASSWORD : null);
+    byte[] liveBook = live == Live.NONE ? null : Files.readAllBytes(to);
+    byte[] liveKeys = live == Live.ENCRYPTED ? Files.readAllBytes(KeyFile.pathFor(to)) : null;
+    Backup.Staged staged = stage(container, encrypted ? PASSWORD : null, null, to);
+    AtomicInteger syncs = new AtomicInteger();
+
+    RekeyException e =
+        assertThrows(
+            RekeyException.class,
+            () ->
+                Rekey.putInPlace(
+                    to,
+                    staged.keys(),
+                    live != Live.NONE,
+                    log,
+                    book -> {
+                      if (syncs.incrementAndGet() == 1) {
+                        throw new IOException();
+                      }
+                    },
+                    step -> {}));
+
+    // With no key file to change, there is nothing to wait for.
+    boolean pending = encrypted || live == Live.ENCRYPTED;
+    assertEquals(
+        pending ? RekeyException.Reason.KEY_FILE_PENDING : RekeyException.Reason.SYNC_FAILED,
+        e.reason());
+    assertTrue(e.bookReplaced());
+    assertEquals(encrypted, Files.exists(Rekey.newKeyFilePathFor(to)));
+    assertEquals(live == Live.ENCRYPTED, Files.exists(KeyFile.pathFor(to)));
+    if (live == Live.ENCRYPTED) {
+      assertArrayEquals(liveKeys, Files.readAllBytes(KeyFile.pathFor(to)));
+    }
+    if (undone && live == Live.NONE) {
+      // The copy kept its own name, unless the file system has no hard links.
+      assumeTrue(Files.exists(Rekey.copyPathFor(to)), "needs hard links");
+      Files.delete(to);
+    } else if (undone) {
+      Files.move(to, Rekey.copyPathFor(to));
+      Files.write(to, liveBook);
+    }
+
+    Rekey.recover(to, log);
+
+    if (!undone) {
+      assertEquals(encrypted, Files.exists(KeyFile.pathFor(to)));
+      if (encrypted) {
+        BookUnlock.withPassword(to, PASSWORD, log).close();
+      }
+      assertEquals(CANARY_BACKED_UP, bookName(to, backedUpKey));
+    } else if (live == Live.NONE) {
+      assertFalse(Files.exists(to));
+      assertFalse(Files.exists(KeyFile.pathFor(to)));
+    } else {
+      assertEquals(CANARY_LIVE, bookName(to, liveKey));
+      if (live == Live.ENCRYPTED) {
+        BookUnlock.withPassword(to, LIVE_PASSWORD, log).close();
+      }
     }
     assertFalse(Files.exists(Rekey.copyPathFor(to)));
     assertFalse(Files.exists(Rekey.newKeyFilePathFor(to)));

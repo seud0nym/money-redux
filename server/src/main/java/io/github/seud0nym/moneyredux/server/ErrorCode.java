@@ -210,6 +210,11 @@ public enum ErrorCode {
    * use, unchanged (docs/schema-design.md D18.6). HTTP 500.
    */
   BOOK_REKEY_FAILED,
+  /**
+   * Encrypting the book, removing its encryption or replacing its key is done and the book is open,
+   * but its key file is not in place, or not yet gone: the next start finishes it. HTTP 500.
+   */
+  BOOK_REKEY_KEY_FILE_PENDING,
   /** The book could not be backed up; the log says why. HTTP 500. */
   BACKUP_FAILED,
   /** The backup would be larger than a restore accepts, so none is made. HTTP 409. */
