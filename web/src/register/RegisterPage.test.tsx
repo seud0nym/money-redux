@@ -236,6 +236,15 @@ describe('register columns', () => {
     ).toBeInTheDocument()
   })
 
+  // Issue 454: a linked cash account is not on the Accounts page, so it is edited from here.
+  it('links to the screen that edits the account', async () => {
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'Edit Canary Cheque' })).toHaveAttribute(
+      'href',
+      '/accounts/a-1/edit',
+    )
+  })
+
   it('has a header row with the eight columns in order', async () => {
     renderPage()
     const grid = await findGrid()

@@ -1,8 +1,8 @@
-/// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
+import { configDefaults } from 'vitest/config'
 
 const brand = fileURLToPath(new URL('../docs/brand', import.meta.url))
 
@@ -60,6 +60,8 @@ export default defineConfig(({ command }) => ({
   },
   test: {
     environment: 'jsdom',
+    // The layout tests need a real browser (vitest.browser.config.ts).
+    exclude: [...configDefaults.exclude, '**/*.browser.test.tsx'],
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     css: false,

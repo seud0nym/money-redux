@@ -10,10 +10,11 @@
     "dev": "vite",
     "generate:api": "node scripts/generate-api.mjs",
     "build": "npm run typecheck && vite build",
-    "typecheck": "npm run generate:api && tsc --noEmit",
+    "typecheck": "npm run generate:api && tsc --noEmit && tsc --noEmit -p tsconfig.browser.json",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:layout": "vitest run --config vitest.browser.config.ts"
   },
   "dependencies": {
     "@mantine/core": "^9.9.1",
@@ -39,12 +40,14 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "@vitest/browser-playwright": "^5.1.2",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",
     "jsdom": "^31.3.0",
     "openapi-typescript": "^7.13.0",
+    "playwright": "^1.63.0",
     "postcss": "^8.5.35",
     "postcss-preset-mantine": "^1.18.0",
     "postcss-simple-vars": "^7.0.1",
