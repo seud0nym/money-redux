@@ -130,9 +130,21 @@ final class TooDeepCategories {
   /** The category under this parent with this name, or that is to have it back. */
   private CategoryRecord named(long parentId, String name) {
     return db.selectFrom(CATEGORY).where(CATEGORY.PARENT_ID.eq(parentId)).fetch().stream()
-        .filter(c -> name.equalsIgnoreCase(goneNames.getOrDefault(c.getId(), c.getName())))
+        .filter(c -> noCase(name).equals(noCase(goneNames.getOrDefault(c.getId(), c.getName()))))
         .findFirst()
         .orElse(null);
+  }
+
+  /** As the column's {@code NOCASE} collation compares: only ASCII letters fold. */
+  private static String noCase(String name) {
+    var out = new StringBuilder(name);
+    for (int i = 0; i < out.length(); i++) {
+      char c = out.charAt(i);
+      if (c >= 'A' && c <= 'Z') {
+        out.setCharAt(i, (char) (c + ('a' - 'A')));
+      }
+    }
+    return out.toString();
   }
 
   private CategoryRecord fetch(long id) {

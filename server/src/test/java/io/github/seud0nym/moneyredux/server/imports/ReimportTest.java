@@ -2652,6 +2652,23 @@ class ReimportTest {
   }
 
   @Test
+  void namesThatDifferInTheCaseOfAnAccentedLetterAreNotMerged() {
+    run(
+        money()
+            .category(307, 301L, "CANARY_MID", "expense")
+            .category(308, 302L, "CANARY_\u00e9", "expense"));
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long sub = usedAppCategory(account, id(CATEGORY, 307), "CANARY_\u00c9");
+
+    run(
+        money()
+            .category(307, 302L, "CANARY_MID", "expense")
+            .category(308, 302L, "CANARY_\u00e9", "expense"));
+
+    assertUnder(sub, id(CATEGORY, 302), 2L, "CANARY_\u00c9");
+  }
+
+  @Test
   void anUnusedAppSubcategoryThatNoLongerFitsIsRemovedOnceConfirmed() {
     run(money().category(307, 301L, "CANARY_MID", "expense"));
     long sub = appCategory(id(CATEGORY, 307), "CANARY_APP_SUB");
