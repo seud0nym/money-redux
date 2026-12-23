@@ -629,6 +629,65 @@ class BookRekeyApiTest {
   }
 
   @Test
+  void aBackupFinishesAPendingKeyFileFirst() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pending-backup.sqlite");
+    encryptedBook(file);
+    start(file);
+    rotateLeavingTheKeyFilePending(file);
+    byte[] pending = Files.readAllBytes(Rekey.newKeyFilePathFor(file));
+
+    Resp r = post("/api/book/backup", "{\"backupPassword\":" + q(NEW_PASSWORD) + "}");
+
+    assertEquals(200, r.status(), r.body());
+    assertFalse(Files.exists(Rekey.newKeyFilePathFor(file)));
+    assertArrayEquals(pending, Files.readAllBytes(KeyFile.pathFor(file)));
+    assertTrue(logged().contains("book.rekey_recovered"));
+    assertNothingLogged();
+  }
+
+  @Test
+  void makingAMachineKeyFinishesAPendingKeyFileFirst() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pending-machine.sqlite");
+    encryptedBook(file);
+    start(file);
+    rotateLeavingTheKeyFilePending(file);
+
+    Resp r = post("/api/book/machine-key", "{\"password\":" + q(PASSWORD) + "}");
+
+    assertEquals(200, r.status(), r.body());
+    secrets.add(r.json().get("machineKey").asText());
+    assertFalse(Files.exists(Rekey.newKeyFilePathFor(file)));
+    assertTrue(KeyFile.read(file, log).holders().contains(KeyFile.MACHINE));
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    assertServesData();
+    assertNothingLogged();
+  }
+
+  @Test
+  void revokingAMachineKeyFinishesAPendingKeyFileFirst() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pending-revoke.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    Path keys = KeyFile.pathFor(file);
+    byte[] without = Files.readAllBytes(keys);
+    Resp made = post("/api/book/machine-key", "{\"password\":" + q(PASSWORD) + "}");
+    assertEquals(200, made.status(), made.body());
+    secrets.add(made.json().get("machineKey").asText());
+    // The key file with the machine wrap is pending, and the one before it is in place.
+    Files.move(keys, Rekey.newKeyFilePathFor(file));
+    Files.write(keys, without);
+
+    Resp r = post("/api/book/machine-key/revoke", "{\"password\":" + q(PASSWORD) + "}");
+
+    assertEquals(200, r.status(), r.body());
+    assertFalse(Files.exists(Rekey.newKeyFilePathFor(file)));
+    assertFalse(KeyFile.read(file, log).holders().contains(KeyFile.MACHINE));
+    assertNothingLogged();
+  }
+
+  @Test
   void aPendingKeyFileThatCannotBeFinishedFailsThePasswordButNotTheRecoveryKey() throws Exception {
     Path file = tmp.resolve(CANARY_DIR).resolve("pending-stuck.sqlite");
     byte[] key = encryptedBook(file);
@@ -650,6 +709,13 @@ class BookRekeyApiTest {
         post("/api/book/recovery-key", "{\"password\":" + q(PASSWORD) + "}"),
         500,
         "INTERNAL_ERROR");
+    assertError(
+        post("/api/book/backup", "{\"backupPassword\":" + q(NEW_PASSWORD) + "}"),
+        500,
+        "BACKUP_FAILED");
+    for (String path : List.of("/api/book/machine-key", "/api/book/machine-key/revoke")) {
+      assertError(post(path, "{\"password\":" + q(PASSWORD) + "}"), 500, "INTERNAL_ERROR");
+    }
     assertState(post("/api/book/lock", null), "LOCKED", true);
     assertError(unlock(PASSWORD), 500, "INTERNAL_ERROR");
     assertState(get("/api/book/state"), "LOCKED", true);
