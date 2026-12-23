@@ -278,6 +278,7 @@ final class InvestmentsHandler {
     dsl.select(
             ACCOUNT.ID,
             ACCOUNT.UID,
+            ACCOUNT.NAME,
             ACCOUNT.KIND,
             ACCOUNT.CURRENCY_CODE,
             ACCOUNT.RELATED_ACCOUNT_ID)
@@ -295,6 +296,7 @@ final class InvestmentsHandler {
                   id,
                   new LinkedCash(
                       r.get(ACCOUNT.UID),
+                      r.get(ACCOUNT.NAME),
                       r.get(ACCOUNT.CURRENCY_CODE),
                       balances.getOrDefault(id, 0L)));
             });

@@ -1055,6 +1055,7 @@ class InvestmentsApiTest {
     assertEquals(1, account.get("linkedCash").size());
     JsonNode linked = account.get("linkedCash").get(0);
     assertEquals(bank, linked.get("accountUid").asText());
+    assertEquals("CANARY_CASH", linked.get("name").asText());
     assertEquals("AUD", linked.get("currency").asText());
     assertEquals(7_000, linked.get("balanceCents").asLong()); // 10,000 - 3,000
     assertCents(68_340, account, "valueCents"); // 13,340 + 48,000 + 7,000

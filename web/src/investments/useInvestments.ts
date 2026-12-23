@@ -6,6 +6,7 @@ import { isCurrencyChanged } from '../register/useEntry'
 
 type ApiAccount = components['schemas']['InvestmentAccount']
 type ApiHolding = components['schemas']['HoldingItem']
+type ApiLinkedCash = components['schemas']['LinkedCash']
 
 /** The generated types leave every text field optional; the server always sends them, so they are made plain here. */
 export type Holding = Omit<ApiHolding, 'securityUid' | 'securityName' | 'currency'> & {
@@ -13,11 +14,20 @@ export type Holding = Omit<ApiHolding, 'securityUid' | 'securityName' | 'currenc
   securityName: string
   currency: string
 }
-export type InvestmentAccount = Omit<ApiAccount, 'uid' | 'name' | 'currency' | 'holdings'> & {
+export type LinkedCash = Omit<ApiLinkedCash, 'accountUid' | 'name' | 'currency'> & {
+  accountUid: string
+  name: string
+  currency: string
+}
+export type InvestmentAccount = Omit<
+  ApiAccount,
+  'uid' | 'name' | 'currency' | 'holdings' | 'linkedCash'
+> & {
   uid: string
   name: string
   currency: string
   holdings: Holding[]
+  linkedCash: LinkedCash[]
 }
 
 function plain(a: ApiAccount): InvestmentAccount {
@@ -31,6 +41,12 @@ function plain(a: ApiAccount): InvestmentAccount {
       securityUid: h.securityUid ?? '',
       securityName: h.securityName ?? '',
       currency: h.currency ?? '',
+    })),
+    linkedCash: (a.linkedCash ?? []).map((l) => ({
+      ...l,
+      accountUid: l.accountUid ?? '',
+      name: l.name ?? '',
+      currency: l.currency ?? '',
     })),
   }
 }

@@ -281,6 +281,95 @@ describe('investments page', () => {
     expect(uids[2]).not.toBe(uids[0])
   })
 
+  it('shows each cash balance below the holdings, adding up to the account’s value', async () => {
+    get.mockResolvedValue({
+      data: {
+        accounts: [
+          account({
+            linkedCash: [
+              { accountUid: 'c-1', name: 'Canary Cash', currency: 'USD', balanceCents: 7000 },
+            ],
+            valueCents: 17500,
+          }),
+        ],
+      },
+      error: undefined,
+    })
+    renderPage()
+    const section = await screen.findByRole('region', { name: 'Canary Brokerage' })
+    const lines = within(section).getAllByTestId('account-cash')
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toHaveTextContent('Canary Cash$70.00')
+    expect(within(section).getByRole('link', { name: 'Canary Cash' })).toHaveAttribute(
+      'href',
+      '/accounts/c-1',
+    )
+    expect(lines[1]).toHaveTextContent('Cash in this account$5.00')
+    // $100.00 of holdings, plus $75.00 of cash.
+    expect(within(section).getByTestId('account-sum')).toHaveTextContent('Value$175.00')
+    expect(screen.getByTestId('grand-market')).toHaveTextContent('$100.00')
+    expect(screen.getByTestId('grand-cash')).toHaveTextContent('$75.00')
+    expect(screen.getByTestId('grand-value')).toHaveTextContent('$175.00')
+  })
+
+  it('totals cash apart from the accounts kept by valuation', async () => {
+    renderPage()
+    const totals = await screen.findByRole('region', { name: 'All accounts' })
+    // $100.00 of holdings + $5.00 of cash + $2,000.00 kept by valuation = $2,105.00.
+    expect(within(totals).getByTestId('grand-cash')).toHaveTextContent('$5.00')
+    expect(within(totals).getByTestId('grand-valued')).toHaveTextContent('$2,000.00')
+  })
+
+  it('shows a linked account in another currency in that currency, with the value unknown', async () => {
+    get.mockResolvedValue({
+      data: {
+        accounts: [
+          account({
+            cashCents: 0,
+            linkedCash: [
+              { accountUid: 'c-1', name: 'Canary Euros', currency: 'EUR', balanceCents: 1234 },
+            ],
+            valueCents: null,
+          }),
+        ],
+      },
+      error: undefined,
+    })
+    renderPage()
+    const section = await screen.findByRole('region', { name: 'Canary Brokerage' })
+    expect(within(section).getByTestId('account-cash')).toHaveTextContent('€12.34')
+    expect(within(section).getByTestId('account-sum')).toHaveTextContent('—')
+    expect(within(section).getByTestId('account-value')).toHaveTextContent('—')
+    expect(screen.getAllByTestId('grand-cash').map((row) => row.textContent)).toEqual([
+      'CashUSD$0.00',
+      'CashEUR€12.34',
+    ])
+  })
+
+  it('shows the cash of an account with no holdings', async () => {
+    get.mockResolvedValue({
+      data: {
+        accounts: [account({ holdings: [], marketValueCents: 0, valueCents: 500 })],
+      },
+      error: undefined,
+    })
+    renderPage()
+    const section = await screen.findByRole('region', { name: 'Canary Brokerage' })
+    expect(within(section).getByTestId('account-cash')).toHaveTextContent('$5.00')
+    expect(within(section).getByTestId('account-sum')).toHaveTextContent('$5.00')
+  })
+
+  it('adds no cash lines to an account with no cash', async () => {
+    get.mockResolvedValue({
+      data: { accounts: [account({ cashCents: 0, valueCents: 10000 })] },
+      error: undefined,
+    })
+    renderPage()
+    const section = await screen.findByRole('region', { name: 'Canary Brokerage' })
+    expect(within(section).queryByTestId('account-cash')).not.toBeInTheDocument()
+    expect(within(section).queryByTestId('account-sum')).not.toBeInTheDocument()
+  })
+
   // Issue 210: Intl reports 0 digits for AFN; the book (ISO 4217) has 2, the scale of valueCents.
   it("shows and records an AFN valuation at the book's minor units, not Intl's", async () => {
     get.mockResolvedValue({
