@@ -289,7 +289,7 @@ export function Shell() {
           </Group>
         </Group>
       </AppShell.Header>
-      <AppShell.Main>
+      <AppShell.Main className={classes.main}>
         {unauthorized && (
           <Alert color="red" role="alert" mb="md">
             {t('errors.UNAUTHORIZED')}
