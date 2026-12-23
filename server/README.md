@@ -201,6 +201,11 @@ contents do not unlock the book (a damaged file, or a key that was revoked or re
 `book.unlock_failed` and starts locked; browser unlock still works. The key is read into a byte array and zeroed
 after use; it is never in a flag or the environment, which show up in `docker inspect` and process listings.
 
+Replacing the recovery key (*Settings → Security*) keeps the machine key if the file still holds it: the server reads
+the file again then. If it does not (or `book-key-file` is not set), the screen says before the change that the
+machine key will stop working; make a new one afterwards. Changing the password keeps the machine key, except when it
+is changed with the recovery key.
+
 **What it protects.** A stolen backup or a stolen book file on its own: neither holds the machine key. **What it does
 not.** A stolen server, or a copy of its disk, with the key file on it: whoever has both can open the book, as the
 server does. Keep the key file off backups of the data folder.

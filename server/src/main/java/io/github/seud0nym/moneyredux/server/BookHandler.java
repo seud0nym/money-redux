@@ -183,6 +183,12 @@ final class BookHandler {
   /** Response of {@code POST /api/book/setup/key}: in 14 groups of four joined by {@code -}. */
   public record NewRecoveryKey(String recoveryKey) {}
 
+  /**
+   * Response of {@code POST /api/book/rotate/key}: the new recovery key, grouped, and whether the
+   * book has a machine key that stops working once the recovery key is replaced.
+   */
+  public record ReplacementRecoveryKey(String recoveryKey, boolean machineKeyDropped) {}
+
   /** Response of {@code POST /api/book/recovery-key}: grouped, and as 64 hex digits. */
   public record RecoveryKeyShown(String recoveryKey, String hex) {}
 
@@ -688,7 +694,9 @@ final class BookHandler {
       operationId = "beginRotateBookKey",
       summary = "Replace the recovery key, step 1: type the password again and get the new key",
       description =
-          "The book stays as it is until step 2. Errors: 400 INVALID_REQUEST, 401 UNLOCK_FAILED,"
+          "The book stays as it is until step 2. machineKeyDropped: the book has a machine key that"
+              + " step 2 will stop from unlocking it, because the server's machine key file does not"
+              + " hold it. Errors: 400 INVALID_REQUEST, 401 UNLOCK_FAILED,"
               + " 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED, NO_BOOK, BOOK_KEY_FILE_MISSING or"
               + " BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED, 429 UNLOCK_THROTTLED.",
       tags = {"Book"},
@@ -699,7 +707,7 @@ final class BookHandler {
       responses = {
         @OpenApiResponse(
             status = "200",
-            content = {@OpenApiContent(from = NewRecoveryKey.class)}),
+            content = {@OpenApiContent(from = ReplacementRecoveryKey.class)}),
         @OpenApiResponse(
             status = "400",
             content = {@OpenApiContent(from = ErrorBody.class)}),
@@ -724,13 +732,22 @@ final class BookHandler {
     requireSafeForSecrets(ctx);
     try (SecretBody body = SecretBody.read(ctx, Set.of(PASSWORD))) {
       byte[] bytes = PasswordKey.utf8Nfc(CharBuffer.wrap(body.requiredString(PASSWORD)));
-      char[] key;
+      BookHolder.Rotation begun;
       try {
-        key = holder(ctx).beginRotate(bytes, clientKey(ctx), exempt(ctx));
+        begun = holder(ctx).beginRotate(bytes, clientKey(ctx), exempt(ctx));
       } finally {
         Arrays.fill(bytes, (byte) 0);
       }
-      writeKey(ctx, key);
+      char[] key = begun.recoveryKey();
+      try {
+        writeSecretJson(
+            ctx,
+            new String[] {RECOVERY_KEY},
+            new char[][] {key},
+            ",\"machineKeyDropped\":" + begun.machineKeyDropped());
+      } finally {
+        Arrays.fill(key, '\0');
+      }
     }
   }
 
@@ -1306,7 +1323,14 @@ final class BookHandler {
    * escape.
    */
   private static void writeSecretJson(Context ctx, String[] names, char[][] values) {
-    int size = 2;
+    writeSecretJson(ctx, names, values, "");
+  }
+
+  /**
+   * @param more JSON that holds no secret, written after the values: empty, or {@code ,"name":…}
+   */
+  private static void writeSecretJson(Context ctx, String[] names, char[][] values, String more) {
+    int size = 2 + more.length();
     for (int i = 0; i < names.length; i++) {
       size += names[i].length() + values[i].length + 6;
     }
@@ -1318,6 +1342,7 @@ final class BookHandler {
       }
       out.put('"').put(names[i]).put("\":\"").put(values[i]).put('"');
     }
+    out.put(more);
     out.put('}');
     out.flip();
     ByteBuffer encoded = StandardCharsets.UTF_8.encode(out);

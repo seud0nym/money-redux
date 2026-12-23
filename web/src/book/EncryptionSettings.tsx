@@ -23,6 +23,7 @@ import {
   useFinishEncrypt,
   useFinishRotate,
   useRekeyDone,
+  useMachineKey,
   useMachineKeyBusy,
   useStageKeyChange,
   useRemoveEncryption,
@@ -326,11 +327,26 @@ export function EncryptedBookActions() {
   )
 }
 
+/** Before a change that the book's machine key does not survive: the server will start locked. */
+function MachineKeyStops({ text }: { text: string }) {
+  const { t } = useTranslation()
+  return (
+    <Alert
+      color="yellow"
+      title={t('book.security.machineKeyStopsTitle')}
+      data-testid="machine-key-stops"
+    >
+      <Text size="sm">{text}</Text>
+    </Alert>
+  )
+}
+
 /** Change password: the current one (or the recovery key), then the new one twice. */
 function ChangePassword({ onDone }: { onDone: () => void }) {
   const { t } = useTranslation()
   const change = useChangePassword()
   const machineKeyBusy = useMachineKeyBusy()
+  const machineKey = useMachineKey()
   const [withKey, setWithKey] = useState(false)
   const [current, setCurrent] = useState('')
   const [password, setPassword] = useState('')
@@ -391,6 +407,9 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
         >
           {withKey ? t('book.security.useCurrentPassword') : t('book.security.useRecoveryKey')}
         </Button>
+        {withKey && machineKey.data ? (
+          <MachineKeyStops text={t('book.security.changeMachineKey')} />
+        ) : null}
         <NewPassword
           password={password}
           again={again}
@@ -425,34 +444,42 @@ function ReplaceRecoveryKey({ onDone }: { onDone: () => void }) {
   const begin = useBeginRotate()
   const finish = useFinishRotate()
   const [password, setPassword] = useState('')
-  const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+  const [begun, setBegun] = useState<{ recoveryKey: string; machineKeyDropped: boolean } | null>(
+    null,
+  )
   // Until it is confirmed or this form is left, a machine key must not be made or revoked. The
   // form can stay mounted after the confirmation, if this window missed the re-keying screen.
-  useStageKeyChange(recoveryKey !== null && !finish.isSuccess)
+  useStageKeyChange(begun !== null && !finish.isSuccess)
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!password) return
     begin.mutate(new Secret(password), {
-      onSuccess: (key) => {
-        setRecoveryKey(key)
+      onSuccess: (answer) => {
+        setBegun(answer)
+        // The key now lives only in this component's state, not in the mutation cache.
         begin.reset()
       },
       onSettled: () => setPassword(''),
     })
   }
 
-  if (recoveryKey) {
+  if (begun) {
     return (
       <ConfirmNewKey
-        recoveryKey={recoveryKey}
+        recoveryKey={begun.recoveryKey}
         submitLabel={t('book.security.rotateFinish')}
         pending={finish.isPending}
         error={rekeyFormError(finish.error)}
-        onConfirm={(lastGroup) => finish.mutate(lastGroup)}
+        onConfirm={(lastGroup) =>
+          finish.mutate({ lastGroup, machineKeyDropped: begun.machineKeyDropped })
+        }
         onBack={onDone}
       >
         <Text size="sm">{t('book.security.rotateOldKey')}</Text>
+        {begun.machineKeyDropped ? (
+          <MachineKeyStops text={t('book.security.rotateMachineKey')} />
+        ) : null}
       </ConfirmNewKey>
     )
   }

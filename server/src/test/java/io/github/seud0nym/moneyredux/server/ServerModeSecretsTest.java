@@ -480,6 +480,157 @@ class ServerModeSecretsTest {
     assertEquals(200, post("/api/book/unlock", pw(PASSWORD)).status());
   }
 
+  // ---- the machine key when the recovery key is replaced or the password changed (issue #311)
+  // ----
+
+  private String bookState() throws Exception {
+    return get("/api/book/state").json().get("state").asText();
+  }
+
+  private boolean machineKeyPresent() throws Exception {
+    return get("/api/book/machine-key").json().get("present").asBoolean();
+  }
+
+  /** Replaces the recovery key; returns whether step 1 said the machine key would stop working. */
+  private boolean replaceRecoveryKey() throws Exception {
+    boolean before = machineKeyPresent();
+    Resp begun = post("/api/book/rotate/key", pw(PASSWORD));
+    assertEquals(200, begun.status(), begun.body());
+    assertEquals("no-store", begun.headers().firstValue("Cache-Control").orElse(null));
+    // Said before anything changes: until step 2 the machine key is still there.
+    assertEquals(before, machineKeyPresent());
+    String recovery = begun.json().get("recoveryKey").asText();
+    String group = recovery.substring(recovery.length() - 4);
+    Resp done = post("/api/book/rotate", "{\"lastGroup\":\"" + group + "\"}");
+    assertEquals(200, done.status(), done.body());
+    assertFalse(logged().contains(recovery));
+    JsonNode dropped = begun.json().get("machineKeyDropped");
+    assertTrue(dropped.isBoolean(), "machineKeyDropped is always answered");
+    return dropped.asBoolean();
+  }
+
+  /** The password still opens the book, and nothing secret was logged. */
+  private void assertPasswordOpensAndNothingLogged(String password, String... machineKeys)
+      throws Exception {
+    if (!"LOCKED".equals(bookState())) {
+      assertEquals(200, post("/api/book/lock", "{}").status());
+    }
+    assertEquals(200, post("/api/book/unlock", pw(password)).status());
+    for (String key : machineKeys) {
+      assertFalse(logged().contains(key), "the machine key is never logged");
+    }
+    assertFalse(logged().contains(password));
+    assertFalse(logged().contains(CANARY_KEY_DIR), "the key file's path is never logged");
+  }
+
+  @Test
+  void replacingTheRecoveryKeyKeepsTheMachineKeyTheServersFileHolds() throws Exception {
+    encryptedBookUnlocked("rotate-kept.sqlite");
+    String key = makeMachineKey();
+    bookKeyFile = writeKeyFile(key + "\n");
+    restart();
+    assertEquals("UNLOCKED", bookState());
+
+    assertFalse(replaceRecoveryKey(), "the machine key is kept");
+    assertTrue(machineKeyPresent());
+
+    restart();
+    assertEquals("UNLOCKED", bookState(), "the same file still unlocks the book at start");
+    // And once more, from the wrap the first rotation made.
+    assertFalse(replaceRecoveryKey());
+    restart();
+    assertEquals("UNLOCKED", bookState());
+    assertPasswordOpensAndNothingLogged(PASSWORD, key);
+  }
+
+  @Test
+  void replacingTheRecoveryKeySaysTheMachineKeyStopsWhenTheServerHasNoKeyFile() throws Exception {
+    Path file = encryptedBookUnlocked("rotate-no-file.sqlite");
+    String key = makeMachineKey();
+
+    assertTrue(replaceRecoveryKey(), "the machine key cannot be kept, and the answer says so");
+    assertFalse(machineKeyPresent());
+    assertEquals(List.of(KeyFile.PASSWORD), KeyFile.read(file, log).holders());
+
+    bookKeyFile = writeKeyFile(key);
+    restart();
+    assertEquals("LOCKED", bookState());
+    assertPasswordOpensAndNothingLogged(PASSWORD, key);
+  }
+
+  @Test
+  void replacingTheRecoveryKeyDoesNotLetAnotherMachineKeyInTheFileOpenTheBook() throws Exception {
+    Path file = encryptedBookUnlocked("rotate-other-key.sqlite");
+    String replaced = makeMachineKey();
+    String current = makeMachineKey();
+    bookKeyFile = writeKeyFile(replaced);
+    restart();
+    assertEquals("LOCKED", bookState());
+    assertEquals(200, post("/api/book/unlock", pw(PASSWORD)).status());
+
+    assertTrue(replaceRecoveryKey());
+    assertEquals(List.of(KeyFile.PASSWORD), KeyFile.read(file, log).holders());
+    restart();
+    assertEquals("LOCKED", bookState());
+    assertPasswordOpensAndNothingLogged(PASSWORD, replaced, current);
+  }
+
+  @Test
+  void replacingTheRecoveryKeySaysTheMachineKeyStopsWhenTheFileCannotBeRead() throws Exception {
+    encryptedBookUnlocked("rotate-unreadable.sqlite");
+    String key = makeMachineKey();
+    bookKeyFile = writeKeyFile(key);
+    restart();
+    assertEquals("UNLOCKED", bookState());
+
+    // Damaged while the server runs.
+    Files.writeString(bookKeyFile, "CANARY_GARBAGE_MACHINE_KEY");
+    assertTrue(replaceRecoveryKey());
+    assertFalse(machineKeyPresent());
+    assertFalse(logged().contains("CANARY_GARBAGE_MACHINE_KEY"));
+
+    // The same when it is gone.
+    makeMachineKey();
+    Files.delete(bookKeyFile);
+    assertTrue(replaceRecoveryKey());
+    assertPasswordOpensAndNothingLogged(PASSWORD, key);
+  }
+
+  @Test
+  void replacingTheRecoveryKeyWithoutAMachineKeyMakesNoneAndSaysNothingStops() throws Exception {
+    Path file = encryptedBookUnlocked("rotate-none.sqlite");
+    String key = makeMachineKey();
+    assertEquals(200, post("/api/book/machine-key/revoke", pw(PASSWORD)).status());
+    // The file holds a revoked key: replacing the recovery key must not bring it back.
+    bookKeyFile = writeKeyFile(key);
+    restart();
+    assertEquals(200, post("/api/book/unlock", pw(PASSWORD)).status());
+
+    assertFalse(replaceRecoveryKey(), "there was no machine key to stop working");
+    assertEquals(List.of(KeyFile.PASSWORD), KeyFile.read(file, log).holders());
+    restart();
+    assertEquals("LOCKED", bookState());
+    assertPasswordOpensAndNothingLogged(PASSWORD, key);
+  }
+
+  @Test
+  void changingThePasswordKeepsTheMachineKey() throws Exception {
+    encryptedBookUnlocked("password-keeps.sqlite");
+    String key = makeMachineKey();
+    String next = "CANARY_NEXT_PASSWORD_73bd";
+    Resp changed =
+        post(
+            "/api/book/password",
+            "{\"password\":\"" + PASSWORD + "\",\"newPassword\":\"" + next + "\"}");
+    assertEquals(200, changed.status(), changed.body());
+    assertTrue(machineKeyPresent());
+
+    bookKeyFile = writeKeyFile(key);
+    restart();
+    assertEquals("UNLOCKED", bookState(), "the machine key still unlocks the book at start");
+    assertPasswordOpensAndNothingLogged(next, key);
+  }
+
   @Test
   void revokingWhenThereIsNoMachineKeyChangesNothing() throws Exception {
     Path file = encryptedBookUnlocked("revoke-none.sqlite");

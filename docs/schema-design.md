@@ -1805,6 +1805,7 @@ How it is used:
   - The key itself is only ever in that file, never in an environment variable or a flag. Those show up in
     `docker inspect`, in process listings and in crash reports. The file's *path* is an ordinary setting
     (flag, `MONEYREDUX_BOOK_KEY_FILE` or `money-redux.properties`) and, like every path, is never logged.
+  - The server reads the file again when the recovery key is replaced, so that the machine key keeps working (D18.6).
   - The key is read into a byte array, used to unwrap the data key, and zeroed. The importer (which the server calls
     in-process, through `MnyExtractor`) is given neither the machine key nor the book password.
   - The docs say plainly what it protects: a stolen backup or book file alone, not a stolen server with the
@@ -1940,9 +1941,15 @@ the routes), with Settings → Security in the web:
   first: it runs the same recovery. While the key file cannot be put in place, a backup answers 500 `BACKUP_FAILED`
   and those that need the book's password answer 500 `INTERNAL_ERROR`; unlocking with the recovery key still works. A
   failed folder fsync after a rename is logged; the change stands.
-- **Rotation makes a new key file** with the password's wrap only: a machine wrap (D18.5) cannot be made again
-  without the machine key, so it is made again afterwards. Changing the password with the recovery key also makes
-  the key file afresh, since the old one may be missing or another book's.
+- **Rotation makes a new key file**, whose wraps are bound to the new data key. The password's wrap is made from the
+  password typed again. The machine key's (D18.5) can be made only with the machine key, which the server does not
+  keep: step 1 reads `book-key-file` again, and if the key in it opens the old machine wrap, the new key file gets one
+  for the same machine key, and the server goes on unlocking by itself (issue #311). A leaked recovery key does not
+  give away the machine key, so keeping it does not weaken the rotation. With no such file (standalone, say), or one
+  that cannot be read or holds another key, the machine wrap goes: step 1 answers `machineKeyDropped: true`, and the
+  screen says before step 2 that the server will start locked until a new machine key is made. Changing the password
+  with the current password keeps the machine wrap. Changing it with the recovery key makes the key file afresh, with
+  the password's wrap only, since the old one may be missing or another book's; the screens say so first.
 - **Crash recovery** is `Rekey.recover`, the first thing `BookStarter` does, with the four cases above
   (`book.rekey_recovered` with what it did). A key file set aside goes to `<book>.keys.unused`, or
   `.keys.unused.<n>` if that name is taken. `RekeyTest` simulates a crash after each step of each change, and

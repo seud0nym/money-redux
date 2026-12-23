@@ -641,16 +641,55 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     expect(screen.getByRole('button', { name: 'Make a machine key' })).toBeEnabled()
   })
 
-  it('records at once that a finished rotation dropped the machine key', async () => {
+  it.each([
+    [true, 'warns before the recovery key is replaced that the machine key will stop working'],
+    [false, 'says nothing of the machine key when replacing the recovery key keeps it'],
+  ])('machineKeyDropped %s: %s', async (machineKeyDropped) => {
+    get.mockResolvedValue({ data: { present: true } })
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY, machineKeyDropped } })
+    const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    await userEvent.click(screen.getByRole('button', { name: 'Replace recovery key' }))
+    await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Get a new recovery key' }))
+    expect(await screen.findByTestId('recovery-key')).toHaveTextContent(KEY)
+    // The replacement itself has not been sent: this is the step it is confirmed in.
+    expect(post).toHaveBeenCalledTimes(1)
+    if (machineKeyDropped) {
+      expect(screen.getByTestId('machine-key-stops')).toHaveTextContent(/starts locked/)
+    } else {
+      expect(screen.queryByTestId('machine-key-stops')).toBeNull()
+    }
+    post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
+    await userEvent.type(screen.getByLabelText(/last group of four/), 'Z9Y8')
+    await userEvent.click(screen.getByRole('button', { name: 'Replace the key' }))
+    await waitFor(() => expect(client.getQueryData(['machine-key'])).toBe(!machineKeyDropped))
+    expect(post).toHaveBeenLastCalledWith('/api/book/rotate', { body: { lastGroup: 'Z9Y8' } })
+  })
+
+  it('warns that a password changed with the recovery key removes the machine key', async () => {
+    get.mockResolvedValue({ data: { present: true } })
+    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    expect(await screen.findByTestId('machine-key-state')).toHaveTextContent('has a machine key')
+    await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
+    expect(screen.queryByTestId('machine-key-stops')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Use the recovery key instead' }))
+    expect(screen.getByTestId('machine-key-stops')).toHaveTextContent(/use the current password/)
+    await userEvent.click(screen.getByRole('button', { name: 'Use the current password instead' }))
+    expect(screen.queryByTestId('machine-key-stops')).toBeNull()
+  })
+
+  it('records at once whether a finished rotation dropped the machine key', async () => {
     const client = allowedClient('UNLOCKED', true)
     client.setQueryData(['machine-key'], true)
-    post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
+    post.mockResolvedValue({ data: { state: 'UNLOCKED', encrypted: true } })
     const { result } = renderHook(() => useFinishRotate(), {
       wrapper: ({ children }) => (
         <QueryClientProvider client={client}>{children}</QueryClientProvider>
       ),
     })
-    await act(() => result.current.mutateAsync('Z9Y8'))
+    await act(() => result.current.mutateAsync({ lastGroup: 'Z9Y8', machineKeyDropped: false }))
+    expect(client.getQueryData(['machine-key'])).toBe(true)
+    await act(() => result.current.mutateAsync({ lastGroup: 'Z9Y8', machineKeyDropped: true }))
     expect(client.getQueryData(['machine-key'])).toBe(false)
   })
 
