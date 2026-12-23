@@ -1,0 +1,52 @@
+# Installs the built MSI on a throwaway CI runner, starts the installed launcher in server mode on the default data
+# folder, and checks that it answers with the launch options in effect. Prints pass or fail only.
+$ErrorActionPreference = "Stop"
+
+# It installs, and runs server mode (no login) on the default data folder: never on a PC that holds a book.
+if ($env:CI -ne "true" -or (Test-Path (Join-Path $env:LOCALAPPDATA "MoneyRedux"))) {
+    throw "FAIL: run only on a throwaway CI runner"
+}
+
+$msi = @(Get-ChildItem server/target/installer -Filter *.msi)
+if ($msi.Count -ne 1) { throw "FAIL: expected one installer" }
+$install = Start-Process msiexec -ArgumentList "/i", "`"$($msi[0].FullName)`"", "/qn", "/norestart" -Wait -PassThru
+if ($install.ExitCode -ne 0) { throw "FAIL: msiexec exited with $($install.ExitCode)" }
+
+$exe = Join-Path $env:LOCALAPPDATA "Programs\Money Redux\Money Redux.exe"
+if (-not (Test-Path $exe)) { throw "FAIL: the launcher is not where it should be installed" }
+
+$port = 18080
+$crash = Join-Path $env:LOCALAPPDATA "MoneyRedux\crash"
+$app = Start-Process $exe -ArgumentList "--mode=server", "--host=127.0.0.1", "--port=$port" -PassThru
+try {
+    $ok = $false
+    foreach ($i in 1..60) {
+        try {
+            $health = Invoke-RestMethod "http://127.0.0.1:$port/api/health" -TimeoutSec 5
+            if ($health.status -eq "ok") { $ok = $true; break }
+        } catch { Start-Sleep -Seconds 1 }
+    }
+    if (-not $ok) { throw "FAIL: /api/health did not answer" }
+    $web = Invoke-WebRequest "http://127.0.0.1:$port/" -UseBasicParsing
+    if ($web.Content -notmatch 'id="root"') { throw "FAIL: web UI not served" }
+    if (-not (Test-Path $crash)) { throw "FAIL: no crash folder" }
+
+    # The launcher must have expanded LOCALAPPDATA: ask the running JVM what it was started with.
+    # The JVM lists the launcher's jar as its command.
+    $jvm = (& jcmd -l | Select-String "money-redux.jar" | Select-Object -First 1)
+    if (-not $jvm) { throw "FAIL: no running server JVM" }
+    $line = ($jvm.Line -split ' ')[0]
+    $flags = (& jcmd $line VM.command_line) -join "`n"
+    $expected = "-XX:ErrorFile=$($env:LOCALAPPDATA)/MoneyRedux/crash/hs_err_pid"
+    if (-not $flags.Contains($expected)) { throw "FAIL: the crash file option was not expanded" }
+    if (-not $flags.Contains("-Xms128m")) { throw "FAIL: the heap floor is missing" }
+} finally {
+    # The launcher runs the JVM in a child process: stop both.
+    taskkill /PID $app.Id /T /F | Out-Null
+}
+
+$remove = Start-Process msiexec -ArgumentList "/x", "`"$($msi[0].FullName)`"", "/qn", "/norestart" -Wait -PassThru
+if ($remove.ExitCode -ne 0) { throw "FAIL: uninstall exited with $($remove.ExitCode)" }
+if (Test-Path $exe) { throw "FAIL: uninstall left the launcher behind" }
+if (-not (Test-Path $crash)) { throw "FAIL: uninstall removed the data folder" }
+Write-Output "PASS: the installer installs an app that starts, and uninstalling keeps the data folder"

@@ -121,6 +121,36 @@ jobs:
       - name: Smoke test the image
         run: bash .github/scripts/smoke-image.sh money-redux:ci
 
+  # Builds the Windows installer from the tested jar (packaging/windows), installs it, checks that the installed app
+  # starts with its launch options, and uninstalls it.
+  installer:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: jar
+          path: server/target
+
+      - name: Build the installer
+        shell: pwsh
+        run: packaging/windows/build-installer.ps1
+
+      - name: Smoke test the installer
+        shell: pwsh
+        run: .github/scripts/smoke-installer.ps1
+
   # D18.1: the same server build and tests on xerial's driver, so the server can fall back to it if sqlite-jdbc-crypt
   # falls behind on a fix. Plain books only: the encryption tests check that an encrypted book refuses to open there.
   # Allowed to fail (the job shows red in the checks list but does not block a merge); it is how we learn early if

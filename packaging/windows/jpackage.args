@@ -1,0 +1,28 @@
+# The Windows installer's jpackage options. build-installer.ps1 adds the input folder, output folder and version.
+# LaunchHeapTest and InstallerOptionsTest read this file.
+--type msi
+--name "Money Redux"
+--vendor "Money Redux"
+--description "Personal finance app"
+--about-url https://github.com/seud0nym/money-redux
+--icon docs/brand/app.ico
+--main-jar money-redux.jar
+
+# Per user, so no administrator rights are needed. Programs/ keeps the app well away from the data folder,
+# %LOCALAPPDATA%\MoneyRedux, which installing and uninstalling must never touch.
+--win-per-user-install
+--install-dir "Programs/Money Redux"
+--win-menu
+--win-menu-group "Money Redux"
+--win-shortcut
+# Never change this: it is how a newer installer replaces the installed app.
+--win-upgrade-uuid 80d9fa91-31ef-4f6a-a3ea-05bfe8601495
+
+# The launcher's JVM options. It writes them to app\Money Redux.cfg and expands $LOCALAPPDATA at each start.
+# -Xms128m is a floor, not a cap: unlocking an encrypted book needs a 128 MiB heap (D18.2).
+--java-options -Xms128m
+# A crash file or a minidump holds the book's data (D18.7): crash files go to the owner-only crash folder in the
+# default data folder, which the server makes at start, and no minidump is written.
+--java-options -XX:ErrorFile=$LOCALAPPDATA/MoneyRedux/crash/hs_err_pid%p.log
+--java-options -XX:ReplayDataFile=$LOCALAPPDATA/MoneyRedux/crash/replay_pid%p.log
+--java-options -XX:-CreateCoredumpOnCrash

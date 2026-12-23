@@ -10,6 +10,7 @@ All lettering is converted to outlines, so no font needs to be installed.
 | `icon-dark.svg`, `icon-512.png`, `icon-192.png`, `icon-64.png` | App icon (PWA manifest, installers, docs) |
 | `icon-light.svg` | App icon for places that need a light tile |
 | `apple-touch-icon.png` | 180 px home-screen icon for iOS and iPadOS |
+| `app.ico` | Windows installer, launcher and shortcuts (16 to 256 px) |
 | `favicon.svg`, `favicon.ico`, `favicon-32.png`, `favicon-16.png` | Browser tab icon; at this size the stamp is a plain red mark |
 
 ## Colours

@@ -56,6 +56,7 @@ non-negotiable.
 | `importer/mny/` | Microsoft Money importer (Java, Jackcess): raw archive and target-neutral staging database. `README.md`, `docs/money-notes.md` (verified Money facts), `docs/staging-schema.md` (output contract), `schema/` (staging SQL and tests) |
 | `server/` | Java, Javalin, jOOQ, Flyway: the app server and JSON API (not started) |
 | `web/` | React, TypeScript, Vite, Mantine: the UI, built by the server's Maven build and served by it. `README.md` |
+| `packaging/windows/` | The Windows installer: `jpackage` options and the build script |
 | `docs/` | `architecture.md` (decisions), `privacy-and-logging.md` (logging rules) |
 | `.claude/` | Shared Claude Code settings, hooks, agents and commands |
 

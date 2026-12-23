@@ -58,6 +58,11 @@ class LaunchHeapTest {
   }
 
   @Test
+  void theWindowsInstallerRunsWithAtLeastTheSmallestHeap() throws Exception {
+    assertHeap(InstallerOptions.javaOptions(), "jpackage.args");
+  }
+
+  @Test
   void everyDocumentedJarCommandRunsWithAtLeastTheSmallestHeap() throws Exception {
     for (String doc : List.of("README.md", "server/README.md")) {
       int found = 0;

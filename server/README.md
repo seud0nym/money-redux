@@ -94,6 +94,9 @@ logs neither is safe to share: **never paste or attach anything from `crash/` to
   `-XX:ReplayDataFile`, and core dumps off
   (`ulimit -c 0` and `-XX:-CreateCoredumpOnCrash`). The path stays `/data/crash` if `MONEYREDUX_DATA_DIR` is changed.
   Java is process 1 there, so a new crash file replaces the last one.
+- The Windows installer's launcher passes both options, pointing at `%LOCALAPPDATA%\MoneyRedux\crash`, and
+  `-XX:-CreateCoredumpOnCrash`. As in the container, the path stays there if the data folder is changed; if that
+  folder was then never made, Java puts a crash file somewhere else, such as the current or temporary folder.
 - From the jar, pass both options and `-XX:-CreateCoredumpOnCrash` yourself and run `ulimit -c 0` first ([Running the
   jar](../README.md#running-the-jar)). The JVM does not make the folder: if it is missing, the crash file goes to the
   current folder.
