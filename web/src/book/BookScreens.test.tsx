@@ -280,6 +280,9 @@ describe('SetupPage', () => {
         secretsAllowed: true,
       }),
     )
+    // The group is part of the key: forgotten once the screen that sent it is gone.
+    cleanup()
+    await waitFor(() => expect(mutationCacheText(client)).not.toContain('z9y8'))
   })
 
   it('makes a plain book only after the confirmation that states the risk', async () => {
