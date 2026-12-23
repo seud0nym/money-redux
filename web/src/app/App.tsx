@@ -43,7 +43,7 @@ const theme = createTheme({
   },
 })
 
-export function App() {
+export function App({ stillUnlocked }: { stillUnlocked?: boolean }) {
   const { t } = useTranslation()
 
   // The window's title. index.html holds the English name, shown until this runs.
@@ -53,7 +53,7 @@ export function App() {
 
   return (
     <MantineProvider theme={theme} defaultColorScheme="auto">
-      <BookGate>
+      <BookGate stillUnlocked={stillUnlocked}>
         {/* Inside the gate: the user's settings are book data, fetched afresh at each unlock. */}
         <FormatSettingsProvider>
           <Routes>

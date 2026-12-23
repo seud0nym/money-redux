@@ -873,6 +873,10 @@
     },
     "lost": "With neither the password nor the recovery key, the book is lost. No one can open it, the project included.",
     "lock": "Lock now",
+    "stillUnlocked": {
+      "message": "Your book was still unlocked from a moment ago, so no password was needed.",
+      "dismiss": "Dismiss"
+    },
     "unlock": {
       "title": "Unlock your book",
       "intro": "Your book is encrypted. Enter its password to open it.",

@@ -17,10 +17,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 /**
  * Standalone security (docs/architecture.md, Standalone security). Every request must carry a
@@ -42,15 +44,21 @@ import java.util.Map;
  *
  * <p>{@code GET /launch?code=<code>} spends a one-time launch code (valid {@link
  * #LAUNCH_CODE_LIFETIME}), sets the cookie (HttpOnly, SameSite=Strict, Path=/) and redirects (303)
- * to {@code /}; a bad, used or expired code gives 403 {@code LAUNCH_CODE_INVALID}. The token itself
- * never appears in a URL. {@code POST /api/launch-codes} (token required) returns {@code {"code":
- * "..."}}: how a second launch, which reads the token from the lock file, opens a window here.
+ * to {@code /}, or to {@link #STILL_UNLOCKED_TARGET} when the code was issued for a launch that
+ * found an encrypted book still unlocked with no window on it, so that the window can say why it
+ * asked for no password; a bad, used or expired code gives 403 {@code LAUNCH_CODE_INVALID}. The
+ * token itself never appears in a URL. {@code POST /api/launch-codes} (token required) returns
+ * {@code {"code": "..."}}: how a second launch, which reads the token from the lock file, opens a
+ * window here.
  */
 public final class Guard {
 
   public static final Duration LAUNCH_CODE_LIFETIME = Duration.ofSeconds(60);
   public static final String LAUNCH_PATH = "/launch";
   public static final String LAUNCH_CODES_PATH = "/api/launch-codes";
+
+  /** Where a launch that found the book still unlocked lands; the web app reads the parameter. */
+  public static final String STILL_UNLOCKED_TARGET = "/?stillUnlocked=1";
 
   static final String COOKIE_PREFIX = "mr_token_";
   private static final String API_PREFIX = "/api/";
@@ -64,13 +72,18 @@ public final class Guard {
   private final String token;
   private final byte[] tokenBytes;
   private final Runnable onLaunchCode;
+  private final BooleanSupplier stillUnlocked;
   private final Clock clock;
-  private final Map<String, Instant> codes = new HashMap<>();
+  private final Map<String, Code> codes = new HashMap<>();
 
-  private Guard(String token, Runnable onLaunchCode, Clock clock) {
+  /** A pending launch code: until when it can be spent, and where it then leads. */
+  private record Code(Instant expiry, String target) {}
+
+  private Guard(String token, Runnable onLaunchCode, BooleanSupplier stillUnlocked, Clock clock) {
     this.token = token;
     this.tokenBytes = token.getBytes(StandardCharsets.US_ASCII);
     this.onLaunchCode = onLaunchCode;
+    this.stillUnlocked = stillUnlocked;
     this.clock = clock;
   }
 
@@ -81,7 +94,17 @@ public final class Guard {
    *     expectWindow}); it may throw an {@link ApiException} to refuse
    */
   public static Guard create(Runnable onLaunchCode) {
-    return new Guard(randomSecret(), onLaunchCode, Clock.systemUTC());
+    return create(onLaunchCode, () -> false);
+  }
+
+  /**
+   * As {@link #create(Runnable)}.
+   *
+   * @param stillUnlocked asked as each launch code is issued: whether its window will find an
+   *     encrypted book unlocked that no window is showing
+   */
+  public static Guard create(Runnable onLaunchCode, BooleanSupplier stillUnlocked) {
+    return new Guard(randomSecret(), onLaunchCode, stillUnlocked, Clock.systemUTC());
   }
 
   /** The per-launch token. */
@@ -108,16 +131,20 @@ public final class Guard {
       onLaunchCode.run();
     }
     String code = randomSecret();
+    String target = stillUnlocked.getAsBoolean() ? STILL_UNLOCKED_TARGET : "/";
     synchronized (codes) {
       Instant now = clock.instant();
-      codes.values().removeIf(expiry -> !expiry.isAfter(now));
+      codes.values().removeIf(pending -> !pending.expiry().isAfter(now));
       if (codes.size() >= MAX_PENDING_CODES) {
         // Drop the oldest-expiring code: a window that slow will simply need another launch.
-        Iterator<Map.Entry<String, Instant>> oldest =
-            codes.entrySet().stream().sorted(Map.Entry.comparingByValue()).limit(1).iterator();
+        Iterator<Map.Entry<String, Code>> oldest =
+            codes.entrySet().stream()
+                .sorted(Map.Entry.comparingByValue(Comparator.comparing(Code::expiry)))
+                .limit(1)
+                .iterator();
         codes.remove(oldest.next().getKey());
       }
-      codes.put(code, now.plus(LAUNCH_CODE_LIFETIME));
+      codes.put(code, new Code(now.plus(LAUNCH_CODE_LIFETIME), target));
     }
     return code;
   }
@@ -160,7 +187,8 @@ public final class Guard {
   }
 
   private void launch(Context ctx) {
-    if (!spend(ctx.queryParam("code"))) {
+    String target = spend(ctx.queryParam("code"));
+    if (target == null) {
       throw new ApiException(403, ErrorCode.LAUNCH_CODE_INVALID, Map.of());
     }
     int port = ctx.req().getLocalPort();
@@ -169,16 +197,19 @@ public final class Guard {
     // Keep the spent code out of caches and out of the next page's Referer.
     ctx.header("Cache-Control", "no-store");
     ctx.header("Referrer-Policy", "no-referrer");
-    ctx.redirect("/", io.javalin.http.HttpStatus.SEE_OTHER);
+    ctx.redirect(target, io.javalin.http.HttpStatus.SEE_OTHER);
   }
 
-  private boolean spend(String code) {
+  /** Where the code leads; null if it cannot be spent. */
+  private String spend(String code) {
     if (code == null) {
-      return false;
+      return null;
     }
     synchronized (codes) {
-      Instant expiry = codes.remove(code);
-      return expiry != null && clock.instant().isBefore(expiry);
+      Code pending = codes.remove(code);
+      return pending != null && clock.instant().isBefore(pending.expiry())
+          ? pending.target()
+          : null;
     }
   }
 

@@ -22,6 +22,7 @@ import { useImportEvents } from '../importer/useImport'
 import { ClaimRecoveryKeyPage } from './ClaimRecoveryKeyPage'
 import { NewPasswordPage } from './NewPasswordPage'
 import { SetupPage } from './SetupPage'
+import { StillUnlockedNotice } from './StillUnlockedNotice'
 import { UnlockPage } from './UnlockPage'
 import { BOOK_STATE_KEY, type BookStatus, noteOldPasswordKept, useBookState } from './useBook'
 
@@ -62,8 +63,15 @@ function Frame({ children }: { children: ReactNode }) {
  * an unlock elsewhere). Without that socket for a while, it cannot tell whether an open book was
  * locked, and shows none of it until it can. When this window opened the book with its recovery
  * key, a new password is asked for first (D18.3); the key is held in this component's state only.
+ * A window the server marked as launched onto a book still unlocked says so, over the app (D18.4).
  */
-export function BookGate({ children }: { children: ReactNode }) {
+export function BookGate({
+  children,
+  stillUnlocked = false,
+}: {
+  children: ReactNode
+  stillUnlocked?: boolean
+}) {
   const { t } = useTranslation()
   const client = useQueryClient()
   const outOfReach = useImportEvents()
@@ -78,6 +86,9 @@ export function BookGate({ children }: { children: ReactNode }) {
   const [uploading, setUploading] = useState(false)
   const claimed = useCallback(() => setClaimToken(null), [])
   const [recovery, setRecovery] = useState<Recovery | null>(null)
+  // The notice of a launch onto an unlocked book, with the opening it was first true of.
+  const [notice, setNotice] = useState<{ opening?: string } | null>(stillUnlocked ? {} : null)
+  const closeNotice = useCallback(() => setNotice(null), [])
   const recovered = useCallback(() => setRecovery(null), [])
   const recoveryStarted = useCallback((key: string, keyFileUnusable: boolean) => {
     setRecovery({ key })
@@ -106,6 +117,13 @@ export function BookGate({ children }: { children: ReactNode }) {
   // Another book, after a restore, starts from fresh screens, whatever this window heard of it; so
   // does a book that was locked and unlocked again, which has another state number.
   const opening = `${data?.replacements ?? 0}/${data?.stateNumber ?? 0}`
+  // It is true of the first state the window sees only: once the book has been closed, a password
+  // has been asked for.
+  if (notice && data) {
+    if (data.state !== 'UNLOCKED' || !data.encrypted) setNotice(null)
+    else if (notice.opening === undefined) setNotice({ opening })
+    else if (notice.opening !== opening) setNotice(null)
+  }
   const loader = (
     <Center h="50vh">
       <Loader aria-label={t('book.loading')} />
@@ -186,6 +204,11 @@ export function BookGate({ children }: { children: ReactNode }) {
           </Frame>
         )
       }
-      return <Fragment key={opening}>{children}</Fragment>
+      return (
+        <>
+          <Fragment key={opening}>{children}</Fragment>
+          {notice && <StillUnlockedNotice onClose={closeNotice} />}
+        </>
+      )
   }
 }

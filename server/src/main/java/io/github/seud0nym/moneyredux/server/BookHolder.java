@@ -290,6 +290,11 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
+  /** Whether an encrypted book is open now. Read without the lock, so it never waits. */
+  public boolean isUnlockedEncrypted() {
+    return state == BookState.UNLOCKED && encrypted;
+  }
+
   /** Under the write lock: the only way the state changes, so that its number does too. */
   private void enter(BookState next) {
     state = next;

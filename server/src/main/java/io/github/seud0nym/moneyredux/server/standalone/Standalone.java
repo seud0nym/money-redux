@@ -331,7 +331,9 @@ public final class Standalone {
               if (!windows.expectWindow()) {
                 throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
               }
-            });
+            },
+            // A launch in the shutdown grace finds the book as the last window left it (D18.4).
+            () -> windows.open() == 0 && books.isUnlockedEncrypted());
     try {
       Javalin app =
           ServerApp.create(config, log, windows, guard, books, Clock.systemDefaultZone(), extra);
