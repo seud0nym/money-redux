@@ -42,7 +42,7 @@ function Frame({ children }: { children: ReactNode }) {
         <Image
           src={scheme === 'dark' ? logoDark : logoLight}
           alt={t('app.logoAlt')}
-          h={40}
+          h={96}
           w="auto"
           fit="contain"
           style={{ alignSelf: 'flex-start' }}

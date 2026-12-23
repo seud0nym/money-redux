@@ -1,0 +1,32 @@
+/* The header's icons take the text's colour, in both themes. */
+.icon {
+  color: var(--mantine-color-text);
+}
+
+/* The page being shown: a bar under its icon, so the mark is not by colour alone. A border stays
+   visible in forced-colours mode, where backgrounds and shadows do not. */
+.entry[aria-current='page'] {
+  background-color: var(--mantine-color-default-hover);
+}
+
+.entry[aria-current='page']::after {
+  content: '';
+  position: absolute;
+  inset: auto 6px 1px;
+  border-bottom: 3px solid currentColor;
+}
+
+.drawerEntry {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  border-left: 3px solid var(--mantine-color-body);
+  color: var(--mantine-color-text);
+}
+
+.drawerEntry[aria-current='page'] {
+  border-left-color: currentColor;
+  background-color: var(--mantine-color-default-hover);
+  font-weight: 700;
+}

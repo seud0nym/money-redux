@@ -34,9 +34,11 @@ const ENTRIES = [
 ]
 
 // jsdom has no layout, so the widths the header measures are made up: the logo, the hidden copy of
-// the menu (by the length of its text, as a longer language is wider) and the buttons.
+// the menu (its icons, and the server's state by the length of its text, as a longer language is
+// wider) and the buttons.
 const LOGO = 120
-const ACTIONS = 130
+const ACTIONS = 80
+const ICON = 40
 const PER_LETTER = 10
 
 /** A window of the given width, which `resize` changes. */
@@ -63,7 +65,10 @@ function windowOf(initial: number) {
     this: HTMLElement,
   ) {
     if (this instanceof HTMLImageElement) return LOGO
-    if (this.hasAttribute('data-menu-ruler')) return this.textContent.length * PER_LETTER
+    if (this.hasAttribute('data-menu-ruler')) {
+      const icons = this.querySelectorAll('[data-menu-entry]').length
+      return icons * ICON + this.textContent.length * PER_LETTER
+    }
     if (this.closest('header') && this.querySelector(':scope > button')) return ACTIONS
     if (this.parentElement?.tagName === 'HEADER') return width
     return 0
@@ -95,9 +100,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-// The English header needs about 1030 here, the pseudo-locale's over 1500.
+// The English header needs about 710 here, the pseudo-locale's over 800.
 const NARROW = 600
-const WIDE = 1200
+const WIDE = 750
 
 describe('header menu in a narrow window', () => {
   it('puts every entry and the server state behind a menu button', async () => {
@@ -114,6 +119,19 @@ describe('header menu in a narrow window', () => {
     expect(links.map((l) => l.textContent)).toEqual(ENTRIES)
     expect(await within(menu).findByText('Server: Running')).toBeInTheDocument()
     expect(button).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('names each entry in words beside its icon, and marks the page being shown', async () => {
+    windowOf(NARROW)
+    renderApp()
+    await userEvent.click(await openButton())
+    const menu = within(await screen.findByRole('dialog', { name: 'Menu' }))
+
+    for (const link of menu.getAllByRole('link')) {
+      expect(link.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    }
+    expect(menu.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
+    expect(menu.getByRole('link', { name: 'About' })).not.toHaveAttribute('aria-current')
   })
 
   it('keeps Lock now and the theme button in the header', async () => {
@@ -195,5 +213,48 @@ describe('header menu with longer translations', () => {
     renderApp('pseudo')
     expect(await screen.findByRole('button', { name: /Öþéñ ɱéñü/ })).toBeInTheDocument()
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+  })
+})
+
+describe('header menu of icons', () => {
+  const menu = async () => within(await screen.findByRole('navigation'))
+
+  it('shows each entry as an icon that is named for assistive technology', async () => {
+    windowOf(WIDE)
+    renderApp()
+    const nav = await menu()
+    for (const name of ENTRIES) {
+      const link = nav.getByRole('link', { name })
+      expect(link).toHaveTextContent('')
+      expect(link.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    }
+  })
+
+  it('shows the name in a tooltip on hover', async () => {
+    windowOf(WIDE)
+    renderApp()
+    await userEvent.hover((await menu()).getByRole('link', { name: 'Payees' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Payees')
+  })
+
+  it('shows the name in a tooltip on keyboard focus', async () => {
+    windowOf(WIDE)
+    renderApp()
+    const home = (await menu()).getByRole('link', { name: 'Home' })
+    for (let i = 0; i < 5 && document.activeElement !== home; i++) await userEvent.tab()
+    expect(home).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Home')
+  })
+
+  it('marks only the page being shown', async () => {
+    windowOf(WIDE)
+    renderApp()
+    const nav = await menu()
+    expect(nav.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
+
+    await userEvent.click(nav.getByRole('link', { name: 'About' }))
+
+    expect(nav.getByRole('link', { name: 'About' })).toHaveAttribute('aria-current', 'page')
+    expect(nav.getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current')
   })
 })
