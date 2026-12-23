@@ -27,6 +27,11 @@ public enum ErrorCode {
   /** Standalone: the server is shutting down and cannot take another window; launch again. */
   SHUTTING_DOWN,
   NOT_FOUND,
+  /**
+   * Forecast, spending and portfolio: the book has no base currency, as a new book made without an
+   * import has not, so there is nothing to add up. HTTP 409.
+   */
+  NO_BASE_CURRENCY,
   /** Bills: the schedule has no occurrence left to enter or skip. */
   BILL_ENDED,
   /** Bills: the occurrence named is not the schedule's next one (already entered or skipped). */

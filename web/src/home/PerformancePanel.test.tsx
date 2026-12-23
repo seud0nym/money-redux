@@ -233,6 +233,16 @@ describe('investment performance panel', () => {
     expect(screen.getAllByRole('link', { name: 'Investments' })).toHaveLength(2)
   })
 
+  it('shows an empty state, not an error, when the book has no base currency', async () => {
+    get.mockResolvedValue({ data: undefined, error: { code: 'NO_BASE_CURRENCY' } })
+    renderPanels()
+    expect(
+      await screen.findByText('Nothing to show yet: this book has no base currency.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('The investments could not be loaded.')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Investments' })).toBeInTheDocument()
+  })
+
   it('takes its text from the catalogue', async () => {
     renderPanels({ lng: 'pseudo' })
     expect(await screen.findByRole('heading', { name: pseudo('Best') })).toBeInTheDocument()

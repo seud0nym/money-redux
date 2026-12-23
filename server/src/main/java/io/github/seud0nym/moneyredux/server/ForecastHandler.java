@@ -79,6 +79,9 @@ final class ForecastHandler {
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
             status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void get(Context ctx) {
@@ -164,7 +167,7 @@ final class ForecastHandler {
       DSLContext dsl, List<Member> members, LocalDate today, LocalDate until) {
     String base = dsl.select(BOOK.BASE_CURRENCY_CODE).from(BOOK).fetchOne(BOOK.BASE_CURRENCY_CODE);
     if (base == null) {
-      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+      throw new ApiException(409, ErrorCode.NO_BASE_CURRENCY, Map.of());
     }
     List<ScheduleStore.Loaded> schedules = ScheduleStore.active(dsl);
     // Projected once, together: a loan payment's split counts every schedule's movements into the

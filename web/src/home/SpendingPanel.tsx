@@ -1,6 +1,7 @@
 import { ActionIcon, Alert, Box, Group, Loader, Stack, Text, Title } from '@mantine/core'
 import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { isNoBaseCurrency } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { Amount } from '../app/Amount'
 import type { MinorUnits } from '../lib/currency'
@@ -169,6 +170,9 @@ export function SpendingPanel() {
 
   if (spending.isPending || units.isPending) {
     return <Loader aria-label={t('home.spending.loading')} />
+  }
+  if (isNoBaseCurrency(spending.error) && !units.isError) {
+    return <Text c="dimmed">{t('errors.NO_BASE_CURRENCY')}</Text>
   }
   if (spending.isError || units.isError) {
     return <Alert color="red">{t('home.spending.failed')}</Alert>

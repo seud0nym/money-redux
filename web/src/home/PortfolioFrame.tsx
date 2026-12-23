@@ -2,6 +2,7 @@ import { Alert, Anchor, Loader, Text } from '@mantine/core'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
+import { isNoBaseCurrency } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import type { components } from '../api/schema'
 import type { MinorUnits } from '../lib/currency'
@@ -22,6 +23,19 @@ export function PortfolioFrame({
   if (portfolio.isPending || units.isPending) {
     return <Loader aria-label={t('home.investments.loading')} />
   }
+  const link = (
+    <Anchor component={Link} to="/investments">
+      {t('home.investments.all')}
+    </Anchor>
+  )
+  if (isNoBaseCurrency(portfolio.error) && !units.isError) {
+    return (
+      <>
+        <Text c="dimmed">{t('errors.NO_BASE_CURRENCY')}</Text>
+        {link}
+      </>
+    )
+  }
   if (portfolio.isError || units.isError) {
     return <Alert color="red">{t('home.investments.failed')}</Alert>
   }
@@ -30,9 +44,7 @@ export function PortfolioFrame({
   return (
     <>
       {none ? <Text c="dimmed">{t('home.investments.none')}</Text> : children(data, units.data)}
-      <Anchor component={Link} to="/investments">
-        {t('home.investments.all')}
-      </Anchor>
+      {link}
     </>
   )
 }

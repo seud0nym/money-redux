@@ -356,3 +356,30 @@ describe('loading and failure', () => {
     expect(screen.queryByText('Full forecast')).not.toBeInTheDocument()
   })
 })
+
+describe('a book with no base currency', () => {
+  const noBase = (accountList: object) =>
+    get.mockImplementation(async (path: string) =>
+      path === '/api/accounts'
+        ? { data: accountList, error: undefined }
+        : { data: undefined, error: { code: 'NO_BASE_CURRENCY' } },
+    )
+  const failed = 'The forecast could not be loaded.'
+  const message = 'Nothing to show yet: this book has no base currency.'
+
+  it('says only that there are no accounts when it has none', async () => {
+    noBase({ groups: [], accounts: [] })
+    renderPanel()
+    await waitFor(() => expect(forecastCalls()).toHaveLength(1))
+    expect(await screen.findByText('No accounts to show.')).toBeInTheDocument()
+    expect(screen.queryByText(failed)).not.toBeInTheDocument()
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
+  })
+
+  it('shows an empty state, not an error, when it has accounts', async () => {
+    noBase(accounts)
+    renderPanel()
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.queryByText(failed)).not.toBeInTheDocument()
+  })
+})
