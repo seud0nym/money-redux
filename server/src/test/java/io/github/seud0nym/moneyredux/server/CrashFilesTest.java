@@ -9,13 +9,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The container image keeps crash files and core dumps out of harm's way (D18.7). */
+/**
+ * The container image and the Windows installer keep crash files and core dumps out of harm's way
+ * (D18.7).
+ */
 class CrashFilesTest {
 
   private static final Path DOCKERFILE = Path.of("..", "Dockerfile");
@@ -37,8 +41,47 @@ class CrashFilesTest {
   }
 
   @Test
+  void theInstalledLauncherWritesCrashFilesToTheDefaultDataFolderAndNoDump() throws Exception {
+    // The launcher expands $LOCALAPPDATA; the folder must be the one the server makes at start.
+    String local = tmp.toString();
+    Path dataDir = Config.defaultDataDir("Windows 11", Map.of("LOCALAPPDATA", local), tmp);
+    List<String> options =
+        InstallerOptions.javaOptions().stream()
+            .map(o -> o.replace("$LOCALAPPDATA", local))
+            .toList();
+
+    for (String option :
+        List.of("-XX:ErrorFile=/hs_err_pid%p.log", "-XX:ReplayDataFile=/replay_pid%p.log")) {
+      String[] parts = option.split("=/", 2);
+      List<Path> files =
+          options.stream()
+              .filter(o -> o.startsWith(parts[0] + "="))
+              .map(o -> Path.of(o.substring(parts[0].length() + 1)))
+              .toList();
+      assertEquals(List.of(dataDir.resolve("crash").resolve(parts[1])), files, parts[0]);
+    }
+    assertTrue(options.contains("-XX:-CreateCoredumpOnCrash"));
+  }
+
+  @Test
+  void theInstallerNeverInstallsIntoTheDataFolder() throws Exception {
+    // A per-user install is relative to %LOCALAPPDATA%, where the data folder also lives.
+    Path local = tmp;
+    Path dataDir =
+        Config.defaultDataDir("Windows 11", Map.of("LOCALAPPDATA", local.toString()), tmp);
+    assertTrue(InstallerOptions.words().contains("--win-per-user-install"));
+    List<String> installDirs = InstallerOptions.values("--install-dir");
+    assertEquals(1, installDirs.size());
+    Path installDir = local.resolve(installDirs.getFirst());
+
+    assertFalse(installDir.startsWith(dataDir));
+    assertFalse(dataDir.startsWith(installDir));
+  }
+
+  @Test
   void noShippedLaunchAsksForAHeapDump() throws Exception {
-    for (String file : List.of("Dockerfile", "README.md", "server/README.md")) {
+    for (String file :
+        List.of("Dockerfile", "README.md", "server/README.md", "packaging/windows/jpackage.args")) {
       String text = Files.readString(Path.of("..", file), StandardCharsets.UTF_8);
       assertFalse(text.contains("-XX:+HeapDump"), file);
     }

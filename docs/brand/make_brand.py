@@ -167,4 +167,7 @@ png(svgs["favicon.svg"], 32, OUT / "favicon-32.png")
 png(svgs["favicon.svg"], 16, OUT / "favicon-16.png")
 ico = [png_image(svgs["favicon.svg"], 16), png_image(svgs["favicon.svg"], 32), png_image(svgs["icon-dark.svg"], 48)]
 ico[2].save(OUT / "favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)], append_images=ico[:2])
+# The Windows installer and its shortcuts.
+app = [png_image(svgs["favicon.svg"], s) for s in (16, 32)] + [png_image(svgs["icon-dark.svg"], s) for s in (48, 64, 256)]
+app[-1].save(OUT / "app.ico", sizes=[i.size for i in app], append_images=app[:-1])
 print("\n".join(sorted(p.name for p in OUT.iterdir())))

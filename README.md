@@ -78,6 +78,30 @@ household server, add `--mode=server` (settings: [`server/README.md`](server/REA
 
 The Money importer can already be run on its own: see [`importer/mny/README.md`](importer/mny/README.md).
 
+## Installing on Windows
+
+Tagged releases attach an installer, `money-redux-<tag>.msi`, to the GitHub releases page. It brings its own Java, so
+the only other thing needed is Microsoft Edge, which Windows includes, for the app's window. It installs for the current user only, to
+`%LOCALAPPDATA%\Money Redux App`, with no administrator rights, and adds Start menu and desktop shortcuts. The installer is not signed yet, so Windows
+SmartScreen warns about it: choose *More info*, then *Run anyway*, only for a file downloaded from this repository's
+releases page.
+
+**Memory.** Allow the machine at least 512 MiB of memory for the installed app. It starts Java with `-Xms128m`, the
+heap needed to unlock an encrypted book, and lets it grow with the memory available.
+
+Uninstalling the app keeps your books: they are in the data folder, `%LOCALAPPDATA%\MoneyRedux`
+([Data folder](server/README.md#data-folder)). **Crash files** go to the `crash` folder there, and no memory dump is
+written. **Never paste or attach anything from `crash/` to an issue.**
+
+To build the installer yourself, on Windows with JDK 25 and the [WiX Toolset](https://wixtoolset.org/), after
+`mvn -B verify`:
+
+```
+powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
+```
+
+The installer is written to `server/target/installer`.
+
 ## Running in a container
 
 A container image for server mode is published to the GitHub Container Registry on every push to `main`
