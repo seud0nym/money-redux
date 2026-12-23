@@ -82,6 +82,7 @@ describe('ImportPage', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/api/import')
     expect((init.headers as Record<string, string>)['X-MoneyRedux-Request']).toBeTruthy()
+    expect((init.headers as Record<string, string>)['X-MoneyRedux-Build']).toBe('dev')
     const form = init.body as FormData
     expect(form.get('password')).toBe('canary-password')
     expect(form.get('file')).toBeInstanceOf(File)

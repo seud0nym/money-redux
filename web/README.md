@@ -12,7 +12,8 @@ The Maven build runs it (`mvn -B verify`; `-Dweb.skip=true` skips it): after the
 on the server's classpath.
 
 A production build embeds the commit Maven recorded (`server/target/classes/git.properties`), which the About page
-compares with the server's.
+compares with the server's. The API client also sends it with every request, and the server refuses a write from another
+build (`server/README.md`, Web app version). A raw `fetch` that changes data must send it too (`src/api/webBuild.ts`).
 
 | Script                 | What                                                                                                                                                                                                                                                                                   |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

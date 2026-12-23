@@ -268,6 +268,17 @@ describe('validation and server errors', () => {
     expect(screen.getByLabelText('Closed on')).toHaveAttribute('aria-invalid', 'true')
   })
 
+  it('asks for a reload after a save from an outdated page, and keeps what was typed', async () => {
+    put.mockResolvedValue({ data: undefined, error: { code: 'WEB_APP_OUTDATED', params: {} } })
+    renderAt('/accounts/a-1/edit')
+    const name = await screen.findByLabelText('Name')
+    await userEvent.type(name, ' edited')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText(/The app has been updated.*Reload the page/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('Canary Cheque edited')
+    expect(screen.queryByTestId('list-page')).not.toBeInTheDocument()
+  })
+
   it('refuses a stale save and reloads on request', async () => {
     put.mockResolvedValue({ data: undefined, error: { code: 'STALE', params: {} } })
     renderAt('/accounts/a-1/edit')

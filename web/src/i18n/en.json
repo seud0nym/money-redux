@@ -297,6 +297,7 @@
     "BAD_REQUEST": "{{field}} is not valid.",
     "NOT_FOUND": "Not found: it may have been deleted.",
     "CONFLICT": "{{field}} would duplicate one that exists.",
+    "WEB_APP_OUTDATED": "The app has been updated since this page was opened, so nothing was saved. Reload the page and try again. What you typed stays here until you reload.",
     "MOVE_CYCLE": "A category cannot be moved under itself or one of its subcategories.",
     "MOVE_KIND_MISMATCH": "An income category and an expense category cannot be put under each other.",
     "MOVE_TOO_DEEP": "Moving it there would make categories more than three levels deep.",
