@@ -4,6 +4,7 @@ import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { resetUnauthorized, useUnauthorized } from '../api/session'
+import { BOOK_STATE_KEY } from '../book/useBook'
 import { createI18n } from '../i18n'
 import { reconnectDelay, useImportEvents } from './useImport'
 
@@ -132,6 +133,27 @@ describe('the window WebSocket', () => {
     act(() => FakeSocket.all[0].onclose?.())
     await act(() => vi.advanceTimersByTimeAsync(3000 + reconnectDelay(0)))
     expect(FakeSocket.all).toHaveLength(2)
+  })
+
+  it('keeps every field of a book state, the password changes among them', () => {
+    const client = createQueryClient()
+    render(
+      <I18nextProvider i18n={createI18n('en')}>
+        <QueryClientProvider client={client}>
+          <Probe />
+        </QueryClientProvider>
+      </I18nextProvider>,
+    )
+    const state = {
+      state: 'UNLOCKED',
+      encrypted: true,
+      recoveryKeyPending: false,
+      replacements: 0,
+      stateNumber: 2,
+      passwordChanges: 1,
+    }
+    act(() => FakeSocket.all[0].onmessage?.({ data: JSON.stringify({ type: 'book', ...state }) }))
+    expect(client.getQueryData(BOOK_STATE_KEY)).toMatchObject(state)
   })
 
   it('stops reconnecting when the window goes away', async () => {

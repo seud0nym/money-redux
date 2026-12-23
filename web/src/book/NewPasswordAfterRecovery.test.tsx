@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
@@ -165,6 +165,17 @@ describe('after an unlock with the recovery key', () => {
     await screen.findByText('REGISTER')
     expect(screen.queryByRole('status')).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Set a new password' })).toBeNull()
+  })
+
+  it('drops the notice when the password is changed in another window', async () => {
+    const client = openGate()
+    await unlockWithKey()
+    await step()
+    await userEvent.click(screen.getByRole('button', { name: 'Later' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('is still the old one')
+
+    act(() => applyBookStatus(client, { ...status('UNLOCKED', 2), passwordChanges: 1 }))
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
   })
 
   it('forgets the step when the book is locked before it is answered', async () => {

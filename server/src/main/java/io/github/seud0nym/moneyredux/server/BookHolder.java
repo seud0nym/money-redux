@@ -113,6 +113,9 @@ public final class BookHolder implements AutoCloseable {
   /** How many times a restore has replaced the open book ({@link BookStatus}). */
   private volatile int replacements;
 
+  /** How many times the book password has been changed ({@link BookStatus}). */
+  private volatile int passwordChanges;
+
   /**
    * The number of the current state ({@link BookStatus}); written with it, by {@link #enter}. It
    * starts at the time, not at zero, so that a restart gives no number a window already knows: the
@@ -280,7 +283,8 @@ public final class BookHolder implements AutoCloseable {
           encrypted,
           state == BookState.UNLOCKED && encrypted && recoveryUnconfirmed,
           replacements,
-          stateNumber);
+          stateNumber,
+          passwordChanges);
     } finally {
       rw.readLock().unlock();
     }
@@ -1144,7 +1148,10 @@ public final class BookHolder implements AutoCloseable {
         Arrays.fill(dataKey, (byte) 0);
       }
       log.event(Code.BOOK_PASSWORD_CHANGED).emit();
-      return status();
+      passwordChanges++;
+      BookStatus changed = status();
+      notifyListeners(changed);
+      return changed;
     } finally {
       attempts.unlock();
     }

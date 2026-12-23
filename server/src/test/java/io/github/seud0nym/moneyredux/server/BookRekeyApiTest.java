@@ -536,6 +536,10 @@ class BookRekeyApiTest {
 
   // ---- change password ----
 
+  private int passwordChanges() throws Exception {
+    return get("/api/book/state").json().required("passwordChanges").asInt();
+  }
+
   @Test
   void changePasswordWithTheCurrentPasswordReplacesTheKeyFileAndNeverTouchesTheBook()
       throws Exception {
@@ -549,7 +553,9 @@ class BookRekeyApiTest {
     assertError(changePasswordWithPassword(WRONG_PASSWORD, NEW_PASSWORD), 401, "UNLOCK_FAILED");
     assertArrayEquals(keysBefore, Files.readAllBytes(KeyFile.pathFor(file)));
 
+    assertEquals(0, passwordChanges());
     assertState(changePasswordWithPassword(PASSWORD, NEW_PASSWORD), "UNLOCKED", true);
+    assertEquals(1, passwordChanges(), "other windows learn of the change");
 
     assertArrayEquals(bookBefore, Files.readAllBytes(file), "the book is not touched");
     assertFalse(Arrays.equals(keysBefore, Files.readAllBytes(KeyFile.pathFor(file))));

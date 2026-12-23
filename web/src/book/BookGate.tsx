@@ -85,7 +85,11 @@ export function BookGate({ children }: { children: ReactNode }) {
     return (status?: BookStatus) => {
       if (!status) return setRecovery(null)
       const stateNumber = status.stateNumber ?? 0
-      noteOldPasswordKept({ stateNumber, keyFileUnusable })
+      noteOldPasswordKept({
+        stateNumber,
+        passwordChanges: status.passwordChanges ?? 0,
+        keyFileUnusable,
+      })
       setRecovery((sent) => sent && { ...sent, stateNumber })
     }
   }, [])
