@@ -7,6 +7,7 @@ import { ApiError, errorText } from '../api/errors'
 import { formatAmountInput, parseAmount } from '../lib/amount'
 import type { MinorUnits } from '../lib/currency'
 import { dateFormatter } from '../lib/date'
+import { BillName } from './billName'
 import type { Bill } from './useBills'
 import { isStaleSchedule, useChangeOccurrence, useSchedule } from './useSchedule'
 import type { ScheduleDetail } from './useSchedule'
@@ -135,11 +136,11 @@ function OccurrenceForm({
   return (
     <form onSubmit={submit}>
       <Stack>
+        <Text fw={500}>
+          <BillName bill={bill} />
+        </Text>
         <Text size="sm">
-          {t('bills.occurrence.intro', {
-            payee: bill.payeeName ?? '',
-            date: dateFormatter(locale)(occurrenceOn),
-          })}
+          {t('bills.occurrence.intro', { date: dateFormatter(locale)(occurrenceOn) })}
         </Text>
         <TextInput
           type="date"

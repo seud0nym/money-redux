@@ -33,8 +33,7 @@
     },
     "bills": {
       "title": "Bills and deposits",
-      "more": "See more",
-      "noPayee": "No payee"
+      "more": "See more"
     },
     "forecast": {
       "title": "Cash flow forecast",
@@ -747,6 +746,8 @@
     "amount": "Amount",
     "overdue": "Overdue",
     "noAccount": "No account: a reminder only",
+    "noPayee": "No payee",
+    "transferAndMore": "{{transfer}} and more",
     "splitsMismatch": "The lines do not add up to the amount",
     "enter": "Enter",
     "skip": "Skip",
@@ -836,7 +837,7 @@
     },
     "occurrence": {
       "title": "Change this occurrence",
-      "intro": "{{payee}}, scheduled for {{date}}. The other occurrences are not changed.",
+      "intro": "Scheduled for {{date}}. The other occurrences are not changed.",
       "dueOn": "Due",
       "undo": "Undo change"
     },
