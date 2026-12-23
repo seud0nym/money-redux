@@ -58,7 +58,7 @@ class ServerAppTest {
     tracker = WindowTracker.counting();
     guard = mode == Mode.STANDALONE ? Guard.create(() -> {}) : null;
     app =
-        ServerApp.create(
+        SignedInServer.create(
             c,
             log,
             tracker,

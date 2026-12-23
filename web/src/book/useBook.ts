@@ -22,10 +22,12 @@ type Defaulted =
 
 /**
  * The state as the window holds it: {@link BookStatus}, plus whether this window may send a password
- * or key (from `GET /api/book/state`; unknown until that has answered).
+ * or key and whether it is signed in, as only server mode asks (from `GET /api/book/state`; unknown
+ * until that has answered).
  */
 export type BookView = BookStatus & {
   secretsAllowed?: components['schemas']['BookStateView']['secretsAllowed']
+  signedIn?: components['schemas']['BookStateView']['signedIn']
 }
 
 /** The query key of the book's state. Every other query holds book data. */
@@ -105,13 +107,17 @@ const pushes = new WeakMap<QueryClient, number>()
 /**
  * Takes a new book state, from a mutation or the WebSocket. When the book closes, its data goes
  * ({@link forgetBookData}); when it opens, or a new book gets its base currency and starter data,
- * everything is fetched afresh. Whether secrets may be sent
- * is a property of this window, not of the book, so it is kept.
+ * everything is fetched afresh. Whether secrets may be sent and someone is signed in are properties
+ * of this window, not of the book, so they are kept.
  */
 export function applyBookStatus(client: QueryClient, status: BookStatus) {
   pushes.set(client, (pushes.get(client) ?? 0) + 1)
   const before = client.getQueryData<BookView>(BOOK_STATE_KEY)
-  const view: BookView = { ...status, secretsAllowed: before?.secretsAllowed }
+  const view: BookView = {
+    ...status,
+    secretsAllowed: before?.secretsAllowed,
+    signedIn: before?.signedIn,
+  }
   client.setQueryData(BOOK_STATE_KEY, view)
   forgetBookData(client, before, view)
   if (!closed(view) && before && (closed(before) || (before.newBook && !view.newBook)))
@@ -136,7 +142,7 @@ export function useBookState() {
       if ((pushes.get(client) ?? 0) !== sent && current) {
         // A newer state arrived meanwhile (a lock over the socket): keep it, with what only this
         // answer says.
-        return { ...current, secretsAllowed: data.secretsAllowed }
+        return { ...current, secretsAllowed: data.secretsAllowed, signedIn: data.signedIn }
       }
       forgetBookData(client, current, data)
       return data

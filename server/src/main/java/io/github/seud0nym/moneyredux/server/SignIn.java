@@ -1,0 +1,403 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static java.nio.charset.StandardCharsets.US_ASCII;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.UserAccounts.FileException;
+import io.github.seud0nym.moneyredux.server.UserAccounts.User;
+import io.github.seud0nym.moneyredux.server.book.PasswordKey;
+import io.github.seud0nym.moneyredux.server.book.Users;
+import io.github.seud0nym.moneyredux.server.log.Code;
+import io.github.seud0nym.moneyredux.server.log.Field;
+import io.javalin.config.JavalinConfig;
+import io.javalin.http.Context;
+import java.io.IOException;
+import java.nio.CharBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.InstantSource;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.jooq.DSLContext;
+
+/**
+ * Server mode's sign-in (docs/architecture.md, Sign-in): the local accounts, the sessions, and the
+ * rule that every {@code /api/} request and the WebSocket need a session, else 401 {@code
+ * UNAUTHORIZED}. Only the routes of {@link #OPEN}, which sign in, do without. It adds to the
+ * network, {@code Host} and {@code Origin} checks of {@link ServerGuard}, which run first.
+ *
+ * <p>The first account needs a one-time code that only the server's operator can read: while there
+ * is no account, each start writes a new one to {@link #CODE_FILE}, an owner-only file in the data
+ * folder, and making the account deletes it. Whoever has an account can add and remove others.
+ *
+ * <p>Wrong passwords and codes are throttled as failed unlocks are ({@link UnlockThrottle}), apart
+ * from them, and counted by client and name: signing in to one's own account must not clear the
+ * count of guesses at another's. The password typed again to change the accounts is counted by user
+ * alone, outside the limit for all clients. One attempt is checked at a time, so guesses sent
+ * together are throttled too, and Argon2id's memory is needed once. Never logged: a name, a
+ * password, the code, a token or a path.
+ */
+public final class SignIn {
+
+  /** The accounts, in the data folder. */
+  static final String ACCOUNTS_FILE = "sign-in.json";
+
+  /** The code that proves who makes the first account, in the data folder. */
+  static final String CODE_FILE = "sign-in-code.txt";
+
+  /** The WebSocket's close code when its session has ended (from 4000 on, codes are the app's). */
+  static final int SOCKET_SESSION_ENDED = 4401;
+
+  private static final String COOKIE_PREFIX = "mr_session_";
+
+  /** The request attribute that holds the {@link Sessions.Session}, once checked. */
+  private static final String SESSION_ATTR = "moneyredux.session";
+
+  /** What is served without a session, as method and path. */
+  private static final Set<String> OPEN =
+      Set.of(
+          "GET " + SignInHandler.PATH,
+          "POST " + SignInHandler.PATH,
+          "POST " + SignInHandler.FIRST_PATH);
+
+  /** Without the letters that are taken for digits (I, L and O) and U, as in the recovery key. */
+  private static final String CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+  /** 20 characters of 5 bits: 100 bits. */
+  private static final int CODE_CHARS = 20;
+
+  private static final int CODE_GROUP = 5;
+
+  private static final SecureRandom RANDOM = new SecureRandom();
+
+  private final Path codeFile;
+  private final Log log;
+  private final UnlockThrottle throttle;
+  private final Sessions sessions;
+
+  // Guarded by this, as is what the accounts hold.
+  private final UserAccounts accounts;
+
+  /** The first account's code, without its hyphens; null once there is an account. */
+  private byte[] code;
+
+  private SignIn(
+      Path folder,
+      Log log,
+      UnlockThrottle throttle,
+      InstantSource clock,
+      PasswordKey.Params params) {
+    this.codeFile = folder.resolve(CODE_FILE);
+    this.log = log;
+    this.throttle = throttle;
+    this.sessions = new Sessions(clock);
+    try {
+      this.accounts = new UserAccounts(folder.resolve(ACCOUNTS_FILE), params, log);
+      if (accounts.isEmpty()) {
+        this.code = writeCode();
+      } else {
+        // Left if the server stopped just after the first account was made.
+        Files.deleteIfExists(codeFile);
+      }
+    } catch (IOException | FileException e) {
+      throw failed(e);
+    }
+  }
+
+  /**
+   * Reads the accounts in the data folder; with none, writes a new code for the first.
+   *
+   * @throws UserAccounts.FileException a file could not be read or written: already logged
+   */
+  public static SignIn open(Path folder, Log log) {
+    return open(
+        folder, log, new UnlockThrottle(), InstantSource.system(), PasswordKey.Params.DEFAULT);
+  }
+
+  static SignIn open(
+      Path folder,
+      Log log,
+      UnlockThrottle throttle,
+      InstantSource clock,
+      PasswordKey.Params params) {
+    return new SignIn(folder, log, throttle, clock, params);
+  }
+
+  // ---- the check --------------------------------------------------------------------------------
+
+  /** Adds the check to the app; after {@link ServerGuard}'s. */
+  void install(JavalinConfig cfg) {
+    cfg.routes.before(ctx -> check(ctx, false));
+    // The WebSocket upgrade does not pass through the HTTP before-handlers.
+    cfg.routes.wsBeforeUpgrade(ctx -> check(ctx, true));
+  }
+
+  private void check(Context ctx, boolean upgrade) {
+    String path = ctx.path();
+    if (!upgrade
+        && (!path.startsWith(ServerApp.API_PREFIX)
+            || OPEN.contains(ctx.req().getMethod() + " " + path))) {
+      return;
+    }
+    // A window left open keeps asking for the server's health and connects its socket again by
+    // itself: neither says that anyone is there.
+    boolean use = !upgrade && !path.equals(HealthHandler.PATH);
+    Sessions.Session session = sessions.find(token(ctx), use);
+    if (session == null) {
+      throw new ApiException(401, ErrorCode.UNAUTHORIZED, Map.of());
+    }
+    ctx.attribute(SESSION_ATTR, session);
+  }
+
+  /** The session of a request or a socket that passed the check. */
+  static Sessions.Session session(Map<String, Object> attributes) {
+    return (Sessions.Session) attributes.get(SESSION_ATTR);
+  }
+
+  /**
+   * The {@code app_user.subject} the request is for: in server mode, the user signed in, whose row
+   * is made here if it was not at the sign-in (there was no open book then, or a restore has
+   * replaced it since); in standalone, {@link Users#LOCAL}.
+   */
+  static String subject(Context ctx, DSLContext dsl) {
+    Sessions.Session session = ctx.attribute(SESSION_ATTR);
+    if (session == null) {
+      return Users.LOCAL;
+    }
+    Users.ensureSignedIn(dsl, session.user().subject(), session.user().name());
+    return session.user().subject();
+  }
+
+  Sessions sessions() {
+    return sessions;
+  }
+
+  // ---- signing in and out -----------------------------------------------------------------------
+
+  /** Whether there is no account yet. */
+  public synchronized boolean firstAccountNeeded() {
+    return accounts.isEmpty();
+  }
+
+  /** Whether the request's cookie is of a session that is not over; not counted as its use. */
+  boolean signedIn(Context ctx) {
+    return sessions.find(token(ctx), false) != null;
+  }
+
+  /**
+   * Makes the first account and signs in.
+   *
+   * @param password as {@link PasswordKey#utf8Nfc}; the caller zeroes it, and the code
+   * @throws ApiException 409 {@code SIGN_IN_ACCOUNT_EXISTS}, 403 {@code SIGN_IN_CODE_WRONG}, 429
+   *     {@code UNLOCK_THROTTLED}, 400 {@code USER_NAME_INVALID}, 500 {@code INTERNAL_ERROR}
+   */
+  synchronized User first(Context ctx, char[] typedCode, char[] name, byte[] password) {
+    if (!accounts.isEmpty()) {
+      throw new ApiException(409, ErrorCode.SIGN_IN_ACCOUNT_EXISTS, Map.of());
+    }
+    String key = BookHandler.clientKey(ctx);
+    boolean exempt = BookHandler.exempt(ctx);
+    throttle(key, exempt);
+    byte[] typed = codeBytes(typedCode);
+    boolean right = MessageDigest.isEqual(code, typed);
+    Arrays.fill(typed, (byte) 0);
+    if (!right) {
+      throw refused(key, exempt, 403, ErrorCode.SIGN_IN_CODE_WRONG);
+    }
+    throttle.succeeded(key);
+    User user = add(name, password);
+    code = null;
+    try {
+      Files.deleteIfExists(codeFile);
+    } catch (IOException e) {
+      // Of no use any more, and deleted at the next start.
+      log.event(Code.SIGN_IN_FILE_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+    start(ctx, user);
+    return user;
+  }
+
+  /**
+   * Signs in: a new session, whose cookie goes with the response. One the browser had is ended.
+   *
+   * @throws ApiException 401 {@code SIGN_IN_FAILED}, the same whether the name or the password is
+   *     wrong; 429 {@code UNLOCK_THROTTLED}
+   */
+  synchronized User signIn(Context ctx, char[] name, byte[] password) {
+    User user = authenticate(ctx, CharBuffer.wrap(name), password);
+    start(ctx, user);
+    return user;
+  }
+
+  /** Ends the request's session and takes the cookie back. */
+  void signOut(Context ctx) {
+    sessions.end(session(ctx.attributeMap()));
+    setCookie(ctx, "", "; Max-Age=0");
+    log.event(Code.SIGNED_OUT).emit();
+  }
+
+  // ---- the accounts -----------------------------------------------------------------------------
+
+  synchronized List<User> users() {
+    return accounts.users();
+  }
+
+  /**
+   * Adds an account, once the user signed in has typed their own password again.
+   *
+   * @throws ApiException as {@link #signIn} for their own password, and 400 {@code
+   *     USER_NAME_INVALID}, 409 {@code USER_EXISTS} or 500 {@code INTERNAL_ERROR}
+   */
+  synchronized void addUser(Context ctx, byte[] ownPassword, char[] name, byte[] password) {
+    confirm(ctx, ownPassword);
+    add(name, password);
+  }
+
+  /**
+   * Removes an account and ends its sessions, once the user signed in has typed their own password
+   * again. Its {@code app_user} row and settings stay in the book.
+   *
+   * @throws ApiException as {@link #signIn} for their own password, and 404 {@code NOT_FOUND}, 409
+   *     {@code LAST_USER} or 500 {@code INTERNAL_ERROR}
+   */
+  synchronized void removeUser(Context ctx, byte[] ownPassword, char[] name) {
+    confirm(ctx, ownPassword);
+    User removed;
+    try {
+      removed = accounts.remove(CharBuffer.wrap(name));
+    } catch (FileException e) {
+      throw internal(e);
+    }
+    log.event(Code.SIGN_IN_USER_REMOVED).emit();
+    sessions.endAllOf(removed);
+  }
+
+  // ---- inside; callers hold the lock ------------------------------------------------------------
+
+  private User add(char[] name, byte[] password) {
+    User user;
+    try {
+      user = accounts.add(CharBuffer.wrap(name), password);
+    } catch (FileException e) {
+      throw internal(e);
+    }
+    log.event(Code.SIGN_IN_USER_ADDED).emit();
+    return user;
+  }
+
+  private User authenticate(Context ctx, CharSequence name, byte[] password) {
+    // The name typed, whether or not it has an account: the throttle must not tell the two apart.
+    String key = BookHandler.clientKey(ctx) + "\n" + UserAccounts.subjectOf(name);
+    return check(key, BookHandler.exempt(ctx), name, password);
+  }
+
+  /**
+   * Checks the own password of the user signed in. Outside the limit that all clients share, which
+   * anyone can use up with wrong sign-ins: that must not stop an account from being removed.
+   * Counted for the user instead, from whatever address.
+   */
+  private void confirm(Context ctx, byte[] ownPassword) {
+    User user = session(ctx.attributeMap()).user();
+    check("\n" + user.subject(), true, user.name(), ownPassword);
+  }
+
+  private User check(String key, boolean exempt, CharSequence name, byte[] password) {
+    throttle(key, exempt);
+    User user = accounts.check(name, password);
+    if (user == null) {
+      throw refused(key, exempt, 401, ErrorCode.SIGN_IN_FAILED);
+    }
+    throttle.succeeded(key);
+    return user;
+  }
+
+  private void throttle(String key, boolean exempt) {
+    try {
+      throttle.check(key, exempt);
+    } catch (ApiException e) {
+      log.event(Code.SIGN_IN_THROTTLED)
+          .with(Field.SECONDS, Long.parseLong(e.params().get("retryAfterSeconds")))
+          .emit();
+      throw e;
+    }
+  }
+
+  private ApiException refused(String key, boolean exempt, int status, ErrorCode error) {
+    int failures = throttle.failed(key, exempt);
+    log.event(Code.SIGN_IN_FAILED).with(Field.FAILURES, failures).emit();
+    return new ApiException(status, error, Map.of());
+  }
+
+  private void start(Context ctx, User user) {
+    Sessions.Session before = sessions.find(token(ctx), false);
+    setCookie(ctx, sessions.start(user), "");
+    if (before != null) {
+      sessions.end(before);
+    }
+    log.event(Code.SIGNED_IN).emit();
+  }
+
+  private FileException failed(Exception e) {
+    log.event(Code.SIGN_IN_FILE_FAILED).with(Field.EXCEPTION, e).emit();
+    return e instanceof FileException f ? f : new FileException(e);
+  }
+
+  private ApiException internal(FileException e) {
+    failed(e);
+    return new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
+  }
+
+  // ---- the cookie -------------------------------------------------------------------------------
+
+  /**
+   * Cookies are not kept apart by port, so servers on one host must not overwrite each other's. Two
+   * containers there listen on the same port inside: give one another port, or its own host name.
+   */
+  private static String cookieName(Context ctx) {
+    return COOKIE_PREFIX + ctx.req().getLocalPort();
+  }
+
+  private static String token(Context ctx) {
+    return ctx.cookie(cookieName(ctx));
+  }
+
+  private static void setCookie(Context ctx, String token, String more) {
+    String secure = Boolean.TRUE.equals(ctx.attribute(ServerGuard.HTTPS_ATTR)) ? "; Secure" : "";
+    ctx.header(
+        "Set-Cookie",
+        cookieName(ctx) + "=" + token + "; Path=/; HttpOnly; SameSite=Strict" + secure + more);
+  }
+
+  // ---- the first account's code -----------------------------------------------------------------
+
+  /** A new code, in its file for the operator; returned as it is compared. */
+  private byte[] writeCode() throws IOException {
+    byte[] made = new byte[CODE_CHARS];
+    StringBuilder shown = new StringBuilder();
+    for (int i = 0; i < CODE_CHARS; i++) {
+      char c = CODE_ALPHABET.charAt(RANDOM.nextInt(CODE_ALPHABET.length()));
+      made[i] = (byte) c;
+      shown.append(i > 0 && i % CODE_GROUP == 0 ? "-" : "").append(c);
+    }
+    UserAccounts.writeNew(codeFile, shown.append('\n').toString().getBytes(US_ASCII));
+    return made;
+  }
+
+  /** A typed code as it is compared: upper case, without hyphens and spaces. */
+  private static byte[] codeBytes(char[] typed) {
+    byte[] out = new byte[typed.length];
+    int n = 0;
+    for (char c : typed) {
+      if (c != '-' && !Character.isWhitespace(c)) {
+        // Anything that is not ASCII is in no code.
+        char upper = Character.toUpperCase(c);
+        out[n++] = upper < 128 ? (byte) upper : 0;
+      }
+    }
+    return Arrays.copyOf(out, n);
+  }
+}

@@ -206,7 +206,8 @@ final class BookHandler {
   /**
    * Response of {@code GET /api/book/state}: the book's status, and whether this client may send a
    * password or recovery key. When it may not ({@code SECRET_NEEDS_TLS}), the screens say so
-   * instead of asking for one, so a secret never crosses the network only to be refused.
+   * instead of asking for one, so a secret never crosses the network only to be refused. Signed in:
+   * this window can sign out; false in standalone, which has no sign-in.
    */
   public record BookStateView(
       BookState state,
@@ -216,7 +217,8 @@ final class BookHandler {
       long stateNumber,
       int passwordChanges,
       boolean newBook,
-      boolean secretsAllowed) {}
+      boolean secretsAllowed,
+      boolean signedIn) {}
 
   @OpenApi(
       path = STATE_PATH,
@@ -243,7 +245,8 @@ final class BookHandler {
             s.stateNumber(),
             s.passwordChanges(),
             s.newBook(),
-            safeForSecrets(ctx)));
+            safeForSecrets(ctx),
+            SignIn.session(ctx.attributeMap()) != null));
   }
 
   @OpenApi(
@@ -1283,13 +1286,14 @@ final class BookHandler {
     return resolved != null ? resolved : Cidr.literal(ctx.req().getRemoteAddr());
   }
 
-  private static String clientKey(Context ctx) {
+  /** The client, for a throttle. */
+  static String clientKey(Context ctx) {
     InetAddress c = client(ctx);
     return c == null ? "unknown" : c.getHostAddress();
   }
 
   /** Loopback, or the standalone window (which only loopback can reach, holding the cookie). */
-  private static boolean exempt(Context ctx) {
+  static boolean exempt(Context ctx) {
     if (ctx.appData(ServerApp.MODE) == Mode.STANDALONE) {
       return true;
     }

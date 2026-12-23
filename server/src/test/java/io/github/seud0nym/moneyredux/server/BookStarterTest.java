@@ -269,7 +269,8 @@ class BookStarterTest {
     WindowTracker tracker = WindowTracker.counting();
     try (BookHolder holder = BookStarter.start(config, log)) {
       Javalin app =
-          ServerApp.create(config, log, tracker, null, holder, Clock.systemDefaultZone(), null);
+          SignedInServer.create(
+              config, log, tracker, null, holder, Clock.systemDefaultZone(), null);
       app.start(config.host(), 0);
       try {
         HttpResponse<String> r =
@@ -317,7 +318,8 @@ class BookStarterTest {
     WindowTracker tracker = WindowTracker.counting();
     try (BookHolder holder = BookStarter.start(config, log)) {
       Javalin app =
-          ServerApp.create(config, log, tracker, null, holder, Clock.systemDefaultZone(), null);
+          SignedInServer.create(
+              config, log, tracker, null, holder, Clock.systemDefaultZone(), null);
       app.start(config.host(), 0);
       try {
         HttpResponse<String> r =

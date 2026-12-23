@@ -48,6 +48,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import org.jooq.DSLContext;
 import org.jooq.impl.DSL;
 
 /**
@@ -712,12 +713,13 @@ public final class BookHolder implements AutoCloseable {
    *
    * @param name the book's name, checked; never logged
    * @param baseCurrency a current currency, checked
+   * @param localeOf the locale of the user who asks, read from the open book
    * @throws ApiException 409 {@code NO_BOOK}, {@code BOOK_EXISTS} if it has the row already, or
    *     {@code BOOK_BUSY} while an import runs or book requests do not end in time, 423 {@code
    *     BOOK_LOCKED}
    * @throws BookException {@code SETUP_FAILED}, with nothing changed
    */
-  BookStatus setUpNewBook(String name, String baseCurrency) {
+  BookStatus setUpNewBook(String name, String baseCurrency, Function<DSLContext, String> localeOf) {
     attempts.lock();
     try {
       requireOpen();
@@ -732,8 +734,7 @@ public final class BookHolder implements AutoCloseable {
           throw conflict(ErrorCode.BOOK_BUSY);
         }
         try {
-          BookSetup.create(
-              book.dsl(), name, baseCurrency, SettingsHandler.currentLocale(book.dsl()));
+          BookSetup.create(book.dsl(), name, baseCurrency, localeOf.apply(book.dsl()));
         } catch (BookException e) {
           if (e.reason() == BookException.Reason.ALREADY_SET_UP) {
             throw conflict(ErrorCode.BOOK_EXISTS);

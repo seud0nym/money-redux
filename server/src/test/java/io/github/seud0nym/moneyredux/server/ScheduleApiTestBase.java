@@ -85,7 +85,7 @@ abstract class ScheduleApiTestBase {
             Path.of("canary-data-dir").resolve("logs"),
             Duration.ofSeconds(15));
     Clock clock = Clock.fixed(Instant.parse(TODAY + "T12:00:00Z"), ZoneOffset.UTC);
-    app = ServerApp.create(c, log, tracker, null, book, clock, null);
+    app = SignedInServer.create(c, log, tracker, null, book, clock, null);
     app.start(c.host(), c.port());
   }
 

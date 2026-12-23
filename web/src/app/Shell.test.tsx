@@ -41,6 +41,13 @@ const ACTIONS = 80
 const ICON = 40
 const PER_LETTER = 10
 
+/**
+ * An open tooltip. jsdom lays nothing out, so Mantine takes the button for scrolled out of view and
+ * hides its tooltip as soon as it has placed it: a look-up of visible ones finds it only if it is
+ * quicker. A closed tooltip is not in the page at all.
+ */
+const SHOWN = { hidden: true }
+
 /** A window of the given width, which `resize` changes. */
 function windowOf(initial: number) {
   let width = initial
@@ -234,7 +241,7 @@ describe('header menu of icons', () => {
     windowOf(WIDE)
     renderApp()
     await userEvent.hover((await menu()).getByRole('link', { name: 'Payees' }))
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Payees')
+    expect(await screen.findByRole('tooltip', SHOWN)).toHaveTextContent('Payees')
   })
 
   it('shows the name in a tooltip on keyboard focus', async () => {
@@ -243,7 +250,7 @@ describe('header menu of icons', () => {
     const home = (await menu()).getByRole('link', { name: 'Home' })
     for (let i = 0; i < 5 && document.activeElement !== home; i++) await userEvent.tab()
     expect(home).toHaveFocus()
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Home')
+    expect(await screen.findByRole('tooltip', SHOWN)).toHaveTextContent('Home')
   })
 
   it('marks only the page being shown', async () => {

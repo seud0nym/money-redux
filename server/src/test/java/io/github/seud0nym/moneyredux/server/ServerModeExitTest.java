@@ -181,6 +181,35 @@ class ServerModeExitTest {
   }
 
   @Test
+  void aSecondStartWithAnotherBookEndsAndLeavesTheFilesOfTheRunningServer() throws Exception {
+    startServer();
+    Path codeFile = dataDir().resolve(SignIn.CODE_FILE);
+    String code = java.nio.file.Files.readString(codeFile);
+    Path upload = dataDir().resolve(ImportStarter.TEMP_DIR).resolve("canary-upload");
+    java.nio.file.Files.createDirectories(upload.getParent());
+    java.nio.file.Files.writeString(upload, "synthetic");
+    Process running = child;
+    // The book's own lock does not stop this one, as it has another book.
+    appArgs.add("--book-file=" + dataDir().resolve("other").resolve("other.sqlite"));
+    try {
+      launch();
+      assertTrue(child.waitFor(WAIT_SECONDS, TimeUnit.SECONDS), () -> "never exited:\n" + output());
+      reader.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+      assertEquals(1, child.exitValue(), this::output);
+      assertTrue(output().contains("event=server.data_dir_in_use"), this::output);
+      assertFalse(output().contains(dataDir().toString()), "no path is logged");
+      assertTrue(running.isAlive(), this::output);
+      assertTrue(java.nio.file.Files.exists(upload), "the running import keeps its files");
+      // Not in an assertion's message: the code is a secret.
+      assertTrue(code.equals(java.nio.file.Files.readString(codeFile)), "the code is unchanged");
+      assertFalse(output().contains(code.strip()), "the code is not logged");
+    } finally {
+      running.destroyForcibly();
+      running.waitFor(30, TimeUnit.SECONDS);
+    }
+  }
+
+  @Test
   void aCleanShutdownExitsZero() throws Exception {
     startServer();
 
@@ -227,6 +256,22 @@ class ServerModeExitTest {
     String out = output();
     assertTrue(out.contains("event=server.plain_secrets_allowed"), out);
     assertEquals(0, stop(), this::output);
+  }
+
+  @Test
+  void aBookAtTheLockFilesPathStopsTheStartAndIsKept() throws Exception {
+    Path book = dataDir().resolve("money-redux.lock");
+    java.nio.file.Files.createDirectories(dataDir());
+    java.nio.file.Files.writeString(book, "CANARY_BOOK");
+    appArgs.add("--book-file=" + book);
+    launch();
+
+    assertTrue(child.waitFor(WAIT_SECONDS, TimeUnit.SECONDS), () -> "never exited:\n" + output());
+    reader.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+    assertEquals(2, child.exitValue(), this::output);
+    assertTrue(output().contains("BOOK_FILE_RESERVED"), this::output);
+    assertFalse(output().contains("money-redux.lock"), "no file name is logged");
+    assertEquals("CANARY_BOOK", java.nio.file.Files.readString(book));
   }
 
   @Test

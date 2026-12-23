@@ -549,7 +549,7 @@ public final class KeyFile {
    * if the folder is one). Only where folders can be opened, which is POSIX: elsewhere (Windows) it
    * is skipped, and on POSIX a failure is thrown.
    */
-  static void syncFolder(Path bookFile) throws IOException {
+  public static void syncFolder(Path bookFile) throws IOException {
     Path folder = bookFile.toAbsolutePath().getParent();
     if (folder == null || !folder.getFileSystem().supportedFileAttributeViews().contains("posix")) {
       return;

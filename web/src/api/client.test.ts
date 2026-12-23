@@ -10,14 +10,30 @@ const respond = (status: number, body: unknown) =>
 
 /** Runs the middleware on a response, as the client does after each request. */
 async function check(response: Response) {
-  // Only the response is read; the rest of the context does not matter here.
-  await sessionMiddleware.onResponse!({ response } as never)
+  await send()(response)
+}
+
+/** Sends a request through the middleware; what it returns answers it. */
+function send() {
+  // Only these are read; the rest of the context does not matter here.
+  const request = new Request('http://localhost/api/accounts')
+  void sessionMiddleware.onRequest!({ request } as never)
+  return (response: Response) => sessionMiddleware.onResponse!({ request, response } as never)
 }
 
 describe('api client session middleware', () => {
   afterEach(() => resetUnauthorized())
 
-  it.each(['UNLOCK_FAILED', 'BACKUP_PASSWORD_WRONG'])(
+  it('ignores a late refusal of a request from before the last sign-in', async () => {
+    const answerOld = send()
+    resetUnauthorized()
+    await answerOld(respond(401, { code: 'UNAUTHORIZED', params: {} }))
+    expect(isUnauthorized()).toBe(false)
+    await check(respond(401, { code: 'UNAUTHORIZED', params: {} }))
+    expect(isUnauthorized()).toBe(true)
+  })
+
+  it.each(['UNLOCK_FAILED', 'BACKUP_PASSWORD_WRONG', 'SIGN_IN_FAILED'])(
     'does not end the session on a wrong password (%s)',
     async (code) => {
       const response = respond(401, { code, params: {} })

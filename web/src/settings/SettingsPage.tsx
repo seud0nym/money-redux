@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
 import { BackupSettings } from '../book/BackupSettings'
 import { SecuritySettings } from '../book/SecuritySettings'
+import { PeopleSettings } from '../signin/PeopleSettings'
 import { type UserSettings, useSaveSettings, useSettings } from './useSettings'
 
 const FIELDS = ['locale', 'fyStartMonth', 'fyStartDay', 'firstDayOfWeek'] as const
@@ -134,6 +135,7 @@ export function SettingsPage() {
       ) : (
         <Form initial={data} />
       )}
+      <PeopleSettings />
       <SecuritySettings />
       <BackupSettings />
     </Stack>

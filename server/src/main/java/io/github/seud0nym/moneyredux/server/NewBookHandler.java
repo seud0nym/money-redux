@@ -64,7 +64,7 @@ final class NewBookHandler {
   static void info(Context ctx) {
     List<String> choices = Seed.currentCurrencyCodes();
     String preferred =
-        ImportHandler.localeCurrency(SettingsHandler.currentLocale(ServerApp.dsl(ctx)));
+        ImportHandler.localeCurrency(SettingsHandler.currentLocale(ctx, ServerApp.dsl(ctx)));
     ctx.json(new NewBookInfo(choices, choices.contains(preferred) ? preferred : null));
   }
 
@@ -109,6 +109,8 @@ final class NewBookHandler {
     if (!Seed.currentCurrencyCodes().contains(currency)) {
       throw RequestBody.badRequest(BASE_CURRENCY);
     }
-    ctx.json(ctx.appData(ServerApp.BOOKS).setUpNewBook(name, currency));
+    ctx.json(
+        ctx.appData(ServerApp.BOOKS)
+            .setUpNewBook(name, currency, dsl -> SettingsHandler.currentLocale(ctx, dsl)));
   }
 }

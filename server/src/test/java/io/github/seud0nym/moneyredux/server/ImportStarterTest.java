@@ -212,7 +212,8 @@ class ImportStarterTest {
     Book book = Book.create(data.resolve("book.sqlite"), log);
     WindowTracker tracker = WindowTracker.counting();
     try (ImportService imports = ImportStarter.open(c, book, log)) {
-      Javalin app = ServerApp.create(c, log, tracker, null, book, Clock.systemUTC(), imports, null);
+      Javalin app =
+          SignedInServer.create(c, log, tracker, null, book, Clock.systemUTC(), imports, null);
       app.start(c.host(), c.port());
       try {
         assertEquals(data.resolve(ImportStarter.TEMP_DIR).toRealPath(), imports.tempRoot());

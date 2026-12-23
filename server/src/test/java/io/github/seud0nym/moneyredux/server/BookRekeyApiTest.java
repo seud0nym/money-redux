@@ -115,7 +115,8 @@ class BookRekeyApiTest {
             Duration.ofSeconds(15));
     holder = BookStarter.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> FROZEN_NANOS));
     tracker = WindowTracker.counting();
-    app = ServerApp.create(c, log, tracker, null, holder, Clock.systemDefaultZone(), cfg -> {});
+    app =
+        SignedInServer.create(c, log, tracker, null, holder, Clock.systemDefaultZone(), cfg -> {});
     app.start(c.host(), 0);
   }
 

@@ -187,7 +187,7 @@ class ImportApiTest {
             Path.of("canary-data-dir").resolve("logs"),
             Duration.ofSeconds(15));
     ImportService imports = withService ? new ImportService(book, ex, tempRoot, log) : null;
-    app = ServerApp.create(c, log, tracker, null, book, Clock.systemUTC(), imports, null);
+    app = SignedInServer.create(c, log, tracker, null, book, Clock.systemUTC(), imports, null);
     app.start(c.host(), c.port());
   }
 

@@ -11,6 +11,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.Mode;
 import io.github.seud0nym.moneyredux.server.ServerApp;
+import io.github.seud0nym.moneyredux.server.SignedInServer;
 import io.github.seud0nym.moneyredux.server.WindowTracker;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
@@ -76,7 +77,7 @@ class GuardTest {
     Log log = Log.consoleOnly(new PrintStream(buffer, true, StandardCharsets.UTF_8));
     tracker = WindowTracker.counting();
     guard = mode == Mode.STANDALONE ? Guard.create(codesIssued::incrementAndGet) : null;
-    app = ServerApp.create(c, log, tracker, guard, null);
+    app = SignedInServer.create(c, log, tracker, guard, null);
     app.start(c.host(), c.port());
     port = app.port();
   }
@@ -485,7 +486,7 @@ class GuardTest {
   }
 
   @Test
-  void serverModeWebSocketConnectsWithoutACookieAndIsCounted() throws Exception {
+  void serverModeWebSocketNeedsNoTokenAndIsCounted() throws Exception {
     start(Mode.SERVER);
     socket = connect(null);
     awaitOpen(1);

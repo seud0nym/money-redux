@@ -11,14 +11,17 @@ import org.jooq.exception.DataAccessException;
 
 /**
  * The people who use a book and their settings (docs/schema-design.md, section 3.1 and decision
- * D17). A user and its {@code user_setting} row are made on first use, not with the book: in v0.1,
- * which has no login, the server ensures the {@link #LOCAL} user whenever it opens a book, so a
- * book made empty and a book made by a Money import both get one; with login, a user is ensured at
- * their first sign-in.
+ * D17). A user and its {@code user_setting} row are made on first use, not with the book: the
+ * server ensures the {@link #LOCAL} user whenever it opens a book, so a book made empty and a book
+ * made by a Money import both get one; in server mode, each user is ensured at their first sign-in,
+ * with a copy of that user's settings.
  */
 public final class Users {
 
-  /** The subject of the single user in v0.1, in both modes, until login exists. */
+  /**
+   * The subject of standalone's single user. In server mode nobody is this user: its settings are
+   * the household's, which a new user starts with, and it is there for a book moved to standalone.
+   */
   public static final String LOCAL = "local";
 
   /** Financial-year start by region, as month and day; any other region starts on 1 January. */
@@ -32,7 +35,7 @@ public final class Users {
    * user or settings row is never changed: the display name and locale are used only for rows this
    * call makes.
    *
-   * @param subject {@link #LOCAL}, or later a local account name or OIDC {@code sub}
+   * @param subject {@link #LOCAL}, or a local account's name in lower case
    * @param displayName the name for a new user
    * @param locale a BCP 47 tag the new settings' defaults come from; null or not a language means
    *     {@code en}
@@ -48,49 +51,115 @@ public final class Users {
       throw new IllegalArgumentException("displayName");
     }
     Locale settingsLocale = settingsLocale(locale);
+    int[] fy = FY_START.getOrDefault(settingsLocale.getCountry(), new int[] {1, 1});
     try {
-      // A user that already has its settings needs no write, so a book that is ready opens
-      // without waiting for SQLite's write lock.
-      Long ready =
-          dsl.select(APP_USER.ID)
-              .from(APP_USER)
-              .join(USER_SETTING)
-              .on(USER_SETTING.USER_ID.eq(APP_USER.ID))
-              .where(APP_USER.SUBJECT.eq(subject))
-              .fetchOne(APP_USER.ID);
+      Long ready = ready(dsl, subject);
       if (ready != null) {
         return ready;
       }
-      return dsl.transactionResult(
-          cfg -> {
-            DSLContext tx = cfg.dsl();
-            tx.insertInto(APP_USER)
-                .set(APP_USER.UID, Uid.next())
-                .set(APP_USER.SUBJECT, subject)
-                .set(APP_USER.DISPLAY_NAME, displayName)
-                .onConflict(APP_USER.SUBJECT)
-                .doNothing()
-                .execute();
-            long id = tx.fetchValue(APP_USER.ID, APP_USER.SUBJECT.eq(subject));
-            int[] fy = FY_START.getOrDefault(settingsLocale.getCountry(), new int[] {1, 1});
-            tx.insertInto(USER_SETTING)
-                .set(USER_SETTING.USER_ID, id)
-                .set(USER_SETTING.LOCALE, settingsLocale.toLanguageTag())
-                .set(USER_SETTING.FY_START_MONTH, (long) fy[0])
-                .set(USER_SETTING.FY_START_DAY, (long) fy[1])
-                .set(
-                    USER_SETTING.FIRST_DAY_OF_WEEK,
-                    (long) WeekFields.of(settingsLocale).getFirstDayOfWeek().getValue())
-                .onConflict(USER_SETTING.USER_ID)
-                .doNothing()
-                .execute();
-            return id;
-          });
+      return make(
+          dsl,
+          subject,
+          displayName,
+          settingsLocale.toLanguageTag(),
+          fy[0],
+          fy[1],
+          WeekFields.of(settingsLocale).getFirstDayOfWeek().getValue());
     } catch (DataAccessException e) {
       // The message can echo SQL with bound values (the subject and name), so only the reason is
       // kept.
       throw new BookException(BookException.Reason.USER_SETUP_FAILED, e);
     }
+  }
+
+  /**
+   * Makes sure someone who signed in to server mode has a user and settings: at first a copy of the
+   * {@link #LOCAL} user's settings, so that nobody's dates or language change when a household
+   * starts to sign in, or the defaults if the book has no such user. Existing rows are never
+   * changed, the {@link #LOCAL} user's included.
+   *
+   * @param subject the account's name in lower case
+   * @param displayName the account's name
+   * @throws BookException {@code USER_SETUP_FAILED} on a database error; nothing is kept
+   */
+  public static void ensureSignedIn(DSLContext dsl, String subject, String displayName) {
+    try {
+      if (ready(dsl, subject) != null) {
+        return;
+      }
+      // Read before the transaction, so that it starts with a write and waits for its turn.
+      var household =
+          dsl.select(
+                  USER_SETTING.LOCALE,
+                  USER_SETTING.FY_START_MONTH,
+                  USER_SETTING.FY_START_DAY,
+                  USER_SETTING.FIRST_DAY_OF_WEEK)
+              .from(USER_SETTING)
+              .join(APP_USER)
+              .on(APP_USER.ID.eq(USER_SETTING.USER_ID))
+              .where(APP_USER.SUBJECT.eq(LOCAL))
+              .fetchOne();
+      if (household == null) {
+        ensure(dsl, subject, displayName, null);
+        return;
+      }
+      make(
+          dsl,
+          subject,
+          displayName,
+          household.value1(),
+          household.value2(),
+          household.value3(),
+          household.value4());
+    } catch (DataAccessException e) {
+      throw new BookException(BookException.Reason.USER_SETUP_FAILED, e);
+    }
+  }
+
+  /**
+   * The id of a user that already has its settings, else null. Such a user needs no write, so a
+   * book that is ready opens without waiting for SQLite's write lock.
+   */
+  private static Long ready(DSLContext dsl, String subject) {
+    return dsl.select(APP_USER.ID)
+        .from(APP_USER)
+        .join(USER_SETTING)
+        .on(USER_SETTING.USER_ID.eq(APP_USER.ID))
+        .where(APP_USER.SUBJECT.eq(subject))
+        .fetchOne(APP_USER.ID);
+  }
+
+  /** Makes the rows that are missing, in one transaction; returns the user's id. */
+  private static long make(
+      DSLContext dsl,
+      String subject,
+      String displayName,
+      String locale,
+      long fyStartMonth,
+      long fyStartDay,
+      long firstDayOfWeek) {
+    return dsl.transactionResult(
+        cfg -> {
+          DSLContext tx = cfg.dsl();
+          tx.insertInto(APP_USER)
+              .set(APP_USER.UID, Uid.next())
+              .set(APP_USER.SUBJECT, subject)
+              .set(APP_USER.DISPLAY_NAME, displayName)
+              .onConflict(APP_USER.SUBJECT)
+              .doNothing()
+              .execute();
+          long id = tx.fetchValue(APP_USER.ID, APP_USER.SUBJECT.eq(subject));
+          tx.insertInto(USER_SETTING)
+              .set(USER_SETTING.USER_ID, id)
+              .set(USER_SETTING.LOCALE, locale)
+              .set(USER_SETTING.FY_START_MONTH, fyStartMonth)
+              .set(USER_SETTING.FY_START_DAY, fyStartDay)
+              .set(USER_SETTING.FIRST_DAY_OF_WEEK, firstDayOfWeek)
+              .onConflict(USER_SETTING.USER_ID)
+              .doNothing()
+              .execute();
+          return id;
+        });
   }
 
   /** The tag's language, script and region only; {@code en} when it names no language. */

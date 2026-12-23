@@ -11,9 +11,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Server-mode access control (docs/architecture.md, Server mode access). Server mode has no login
- * yet, so every request, the static UI and the WebSocket included, must come from the household
- * network:
+ * Server-mode access control (docs/architecture.md, Server mode access). Every request, the static
+ * UI and the WebSocket included, must come from the household network; {@link SignIn} then asks for
+ * a session:
  *
  * <ol>
  *   <li>The client is the connection's peer, unless the peer is a trusted proxy: then {@code

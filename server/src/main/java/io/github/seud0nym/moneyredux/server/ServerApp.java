@@ -177,13 +177,7 @@ public final class ServerApp {
         extra);
   }
 
-  /**
-   * As above, with the book in whatever state it starts in (docs/schema-design.md D18.4): its own
-   * routes ({@link BookHandler}) are served in every state, every other book route only while it is
-   * unlocked (423 {@code BOOK_LOCKED} otherwise). Each change of state, and each import's progress,
-   * is sent to every window connected to {@link #WS_PATH}; a window that connects is sent the
-   * current state. With no holder, no book route is registered.
-   */
+  /** As below, with no sign-in: for standalone, as every method above is. */
   public static Javalin create(
       Config config,
       Log log,
@@ -192,9 +186,34 @@ public final class ServerApp {
       BookHolder books,
       Clock clock,
       Consumer<JavalinConfig> extra) {
+    return create(config, log, windows, guard, null, books, clock, extra);
+  }
+
+  /**
+   * As above, with the book in whatever state it starts in (docs/schema-design.md D18.4): its own
+   * routes ({@link BookHandler}) are served in every state, every other book route only while it is
+   * unlocked (423 {@code BOOK_LOCKED} otherwise). Each change of state, and each import's progress,
+   * is sent to every window connected to {@link #WS_PATH}; a window that connects is sent the
+   * current state. With no holder, no book route is registered.
+   *
+   * @param signIn server mode's sign-in, which it cannot be served without; null in standalone
+   */
+  public static Javalin create(
+      Config config,
+      Log log,
+      WindowTracker windows,
+      Guard guard,
+      SignIn signIn,
+      BookHolder books,
+      Clock clock,
+      Consumer<JavalinConfig> extra) {
     if ((config.mode() == Mode.STANDALONE) != (guard != null)) {
       // Standalone without its checks would expose the API to every local user and web page.
       throw new IllegalArgumentException("standalone mode needs a guard, server mode none");
+    }
+    if ((config.mode() == Mode.SERVER) != (signIn != null)) {
+      // Server mode without a sign-in would open the book to everyone on the network.
+      throw new IllegalArgumentException("server mode needs a sign-in, standalone mode none");
     }
     if (books != null) {
       WarmUp.start(log);
@@ -255,7 +274,7 @@ public final class ServerApp {
           cfg.appData(CHANGES, changes);
           cfg.appData(ABOUT_SCHEMA_VERSION, () -> books == null ? null : books.schemaVersion());
 
-          keepTelling(cfg, sockets, log);
+          keepTelling(cfg, sockets, signIn, log);
 
           cfg.registerPlugin(
               new OpenApiPlugin(openApi -> openApi.withDocumentationPath(OPENAPI_PATH)));
@@ -275,10 +294,14 @@ public final class ServerApp {
           if (guard != null) {
             guard.install(cfg);
           } else {
-            // Server mode has no login yet: only the household network is served.
+            // Only the household network is served, and of it only who has signed in.
             new ServerGuard(config.access()).install(cfg);
+            signIn.install(cfg);
           }
           new WebBuildGuard(BuildInfo.current().commit()).install(cfg);
+          if (signIn != null) {
+            SignInHandler.install(cfg, signIn, books, log);
+          }
           cfg.routes.get(HealthHandler.PATH, HealthHandler::get);
           cfg.routes.get(AboutHandler.PATH, AboutHandler::get);
           if (books != null) {
@@ -362,6 +385,10 @@ public final class ServerApp {
                     ctx -> {
                       ctx.enableAutomaticPings(PING_INTERVAL.toMillis(), TimeUnit.MILLISECONDS);
                       windows.opened();
+                      if (signIn != null && !holdSocket(ctx, signIn, sockets, log)) {
+                        // The session ended as the socket opened: it is sent nothing.
+                        return;
+                      }
                       if (books == null) {
                         sockets.add(ctx);
                         return;
@@ -380,6 +407,9 @@ public final class ServerApp {
                 ws.onClose(
                     ctx -> {
                       sockets.remove(ctx);
+                      if (signIn != null) {
+                        releaseSocket(ctx, signIn);
+                      }
                       windows.closed();
                     });
               });
@@ -461,11 +491,13 @@ public final class ServerApp {
   }
 
   /**
-   * While the server runs, sends every window {@link AliveMessage} each {@link #ALIVE_INTERVAL}.
-   * Not under the monitor of the book's messages: a change of state that waits must not make every
-   * window believe that its connection is dead.
+   * While the server runs, sends every window {@link AliveMessage} each {@link #ALIVE_INTERVAL},
+   * but first ends the sessions whose time is up, with their sockets. Not under the monitor of the
+   * book's messages: a change of state that waits must not make every window believe that its
+   * connection is dead.
    */
-  private static void keepTelling(JavalinConfig cfg, Set<WsContext> sockets, Log log) {
+  private static void keepTelling(
+      JavalinConfig cfg, Set<WsContext> sockets, SignIn signIn, Log log) {
     ScheduledExecutorService timer =
         Executors.newSingleThreadScheduledExecutor(
             r -> {
@@ -477,11 +509,51 @@ public final class ServerApp {
     cfg.events.serverStarted(
         () ->
             timer.scheduleAtFixedRate(
-                () -> broadcast(sockets, AliveMessage.ALIVE, log, Code.CHANGE_BROADCAST_FAILED),
+                () -> {
+                  if (signIn != null) {
+                    signIn.sessions().sweep();
+                  }
+                  broadcast(sockets, AliveMessage.ALIVE, log, Code.CHANGE_BROADCAST_FAILED);
+                },
                 every,
                 every,
                 TimeUnit.MILLISECONDS));
     cfg.events.serverStopping(timer::shutdownNow);
+  }
+
+  /** The socket attribute that holds what closes the socket when its session ends. */
+  private static final String CLOSER_ATTR = "moneyredux.closer";
+
+  /**
+   * Ties a socket to the session that opened it: when the session ends, the socket is sent nothing
+   * more and is closed with {@link SignIn#SOCKET_SESSION_ENDED}. Its pings do not keep the session
+   * alive: only requests do.
+   *
+   * @return false if the session has ended already; the socket is closed
+   */
+  private static boolean holdSocket(WsContext ctx, SignIn signIn, Set<WsContext> sockets, Log log) {
+    Runnable closer =
+        () -> {
+          sockets.remove(ctx);
+          try {
+            ctx.closeSession(SignIn.SOCKET_SESSION_ENDED, "");
+          } catch (RuntimeException e) {
+            log.event(Code.SIGN_IN_SOCKET_CLOSE_FAILED).with(Field.EXCEPTION, e).emit();
+          }
+        };
+    ctx.attribute(CLOSER_ATTR, closer);
+    if (signIn.sessions().onEnd(SignIn.session(ctx.attributeMap()), closer)) {
+      return true;
+    }
+    closer.run();
+    return false;
+  }
+
+  private static void releaseSocket(WsContext ctx, SignIn signIn) {
+    Runnable closer = ctx.attribute(CLOSER_ATTR);
+    if (closer != null) {
+      signIn.sessions().forget(SignIn.session(ctx.attributeMap()), closer);
+    }
   }
 
   /** Sends {@code message} to every connected window; one that cannot be reached is dropped. */

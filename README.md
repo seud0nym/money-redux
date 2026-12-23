@@ -111,7 +111,7 @@ non-root user, listens on port 8080 and keeps all its files in the `/data` volum
 your books.
 
 ```
-docker run -d --name money-redux -p 127.0.0.1:8080:8080 -v money-redux-data:/data ghcr.io/seud0nym/money-redux:latest
+docker run -d --name money-redux -p 127.0.0.1:8080:8080 -e MONEYREDUX_ALLOW_PLAIN_SECRETS=true -v money-redux-data:/data ghcr.io/seud0nym/money-redux:latest
 ```
 
 Or with Compose (`compose.yaml`):
@@ -122,6 +122,8 @@ services:
     image: ghcr.io/seud0nym/money-redux:latest
     ports:
       - "127.0.0.1:8080:8080"
+    environment:
+      MONEYREDUX_ALLOW_PLAIN_SECRETS: "true" # only while published on loopback: see below
     volumes:
       - money-redux-data:/data
     restart: unless-stopped
@@ -152,14 +154,33 @@ import fails, or runs for many minutes without finishing; give the container mor
 `mem_limit` and, under `environment`, `JAVA_TOOL_OPTIONS`.
 
 These publish the port on the host's loopback address only, so only that machine is meant to reach it. Docker Engine before 28.0.0 let other hosts on the same local network reach
-loopback-published ports; use 28.0.0 or later, and still keep untrusted hosts off the network. To serve your
-household, publish on a LAN address instead (`-p <lan-address>:8080:8080`, or `"<lan-address>:8080:8080"` in Compose).
-Publishing on all host addresses (`-p 8080:8080`, or `"8080:8080"`) is an explicit opt-in: do it only on a host no
-untrusted network can reach.
+loopback-published ports; use 28.0.0 or later, and still keep untrusted hosts off the network.
 
-Then open `http://127.0.0.1:8080` (or `http://<lan-address>:8080`).
+`MONEYREDUX_ALLOW_PLAIN_SECRETS=true` lets passwords and keys, the book's recovery key included, travel over plain
+HTTP, which is safe there because they never leave the machine; without it the app refuses, since inside a container
+it cannot tell that you are on the same machine.
 
-**What is exposed.** Server mode has no authentication yet and must sit behind a trusted network or reverse proxy: anyone it serves can read and change all your books. It listens on
+To serve your household, put a reverse proxy that adds TLS on the same host, list its address, as the container sees
+it, in `MONEYREDUX_TRUSTED_PROXIES`, and remove `MONEYREDUX_ALLOW_PLAIN_SECRETS`: nobody can sign in over plain HTTP
+from another machine, because the password would cross the network in clear. Keeping the setting and publishing on a
+LAN address (`-p <lan-address>:8080:8080`) also works, and lets anyone who can watch your network read the passwords
+and the recovery key. Publishing on all host addresses (`-p 8080:8080`, or `"8080:8080"`) is an explicit opt-in: do it
+only on a host no untrusted network can reach.
+
+Then open `http://127.0.0.1:8080`, or your proxy's `https://` address.
+
+**The first account.** The app asks for a code that proves you run the server. Read it with:
+
+```
+docker exec money-redux cat /data/sign-in-code.txt
+```
+
+Type it with a name and a password. Add the rest of the household in *Settings → People*. If you upgrade from a
+version without a sign-in, your books are kept, and the first start asks for this first account too. More, including
+forgotten passwords and monitoring: [Sign-in](server/README.md#sign-in).
+
+**What is exposed.** Everyone who signs in can read and change all your books; there are no roles. The sign-in is one
+layer, not a reason to put the app on the internet. It listens on
 every address of the container (`0.0.0.0:8080`) and serves only clients on private and local networks (loopback,
 10/8, 172.16/12, 192.168/16, link-local, IPv6 unique-local), refusing everyone else with 403. That default checks
 the kind of address, not whose it is: a guest, IoT or neighbouring private network that can reach the server is

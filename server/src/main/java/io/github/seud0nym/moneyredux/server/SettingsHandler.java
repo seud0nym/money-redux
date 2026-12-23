@@ -22,8 +22,9 @@ import org.jooq.Record4;
 
 /**
  * {@code GET} and {@code PUT /api/settings}: the current user's locale, financial-year start and
- * first day of the week. The current user is {@link Users#LOCAL} until there is a login. A refused
- * value is a {@code BAD_REQUEST} naming the field, never the value.
+ * first day of the week. The current user is the one signed in or, in standalone, which has no
+ * sign-in, {@link Users#LOCAL} ({@link SignIn#subject}). A refused value is a {@code BAD_REQUEST}
+ * naming the field, never the value.
  */
 final class SettingsHandler {
 
@@ -69,7 +70,8 @@ final class SettingsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void get(Context ctx) {
-    ctx.json(read(ServerApp.dsl(ctx)));
+    DSLContext dsl = ServerApp.dsl(ctx);
+    ctx.json(read(dsl, SignIn.subject(ctx, dsl)));
   }
 
   @OpenApi(
@@ -98,6 +100,7 @@ final class SettingsHandler {
       })
   static void put(Context ctx) {
     DSLContext dsl = ServerApp.dsl(ctx);
+    String subject = SignIn.subject(ctx, dsl);
     RequestBody body = RequestBody.read(ctx, FIELDS);
     String locale = locale(body.requiredString("locale"));
     int month = (int) inRange(body.requiredLong("fyStartMonth"), 1, 12, "fyStartMonth");
@@ -117,12 +120,12 @@ final class SettingsHandler {
             .set(USER_SETTING.FIRST_DAY_OF_WEEK, (long) firstDay)
             .where(
                 USER_SETTING.USER_ID.eq(
-                    dsl.select(APP_USER.ID).from(APP_USER).where(APP_USER.SUBJECT.eq(Users.LOCAL))))
+                    dsl.select(APP_USER.ID).from(APP_USER).where(APP_USER.SUBJECT.eq(subject))))
             .execute();
     if (changed == 0) {
       throw notFound();
     }
-    ctx.json(read(dsl));
+    ctx.json(read(dsl, subject));
   }
 
   private static long inRange(long value, int min, int max, String field) {
@@ -133,16 +136,17 @@ final class SettingsHandler {
   }
 
   /** The current user's locale tag, or null if the user has no settings. */
-  static String currentLocale(DSLContext dsl) {
+  static String currentLocale(Context ctx, DSLContext dsl) {
+    String subject = SignIn.subject(ctx, dsl);
     return dsl.select(USER_SETTING.LOCALE)
         .from(USER_SETTING)
         .join(APP_USER)
         .on(APP_USER.ID.eq(USER_SETTING.USER_ID))
-        .where(APP_USER.SUBJECT.eq(Users.LOCAL))
+        .where(APP_USER.SUBJECT.eq(subject))
         .fetchOne(USER_SETTING.LOCALE);
   }
 
-  private static UserSettings read(DSLContext dsl) {
+  private static UserSettings read(DSLContext dsl, String subject) {
     Record4<String, Long, Long, Long> r =
         dsl.select(
                 USER_SETTING.LOCALE,
@@ -152,7 +156,7 @@ final class SettingsHandler {
             .from(USER_SETTING)
             .join(APP_USER)
             .on(APP_USER.ID.eq(USER_SETTING.USER_ID))
-            .where(APP_USER.SUBJECT.eq(Users.LOCAL))
+            .where(APP_USER.SUBJECT.eq(subject))
             .fetchOne();
     if (r == null) {
       throw notFound();

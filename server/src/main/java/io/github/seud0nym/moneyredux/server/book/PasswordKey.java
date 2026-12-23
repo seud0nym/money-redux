@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.text.Normalizer;
 import java.util.Arrays;
+import java.util.concurrent.locks.ReentrantLock;
 import org.bouncycastle.crypto.generators.Argon2BytesGenerator;
 import org.bouncycastle.crypto.params.Argon2Parameters;
 
@@ -66,10 +67,16 @@ public final class PasswordKey {
      * too small for the app, and refusing it would report a sound key file as damaged. A larger
      * cost must fit in {@code 1 / HEAP_SHARE} of the heap.
      */
-    boolean affordable(long maxHeapBytes) {
+    public boolean affordable(long maxHeapBytes) {
       return memoryKib <= DEFAULT.memoryKib || memoryKib * 1024L <= maxHeapBytes / HEAP_SHARE;
     }
   }
+
+  /**
+   * Held while a key is made from a password, whoever asks: a sign-in, an unlock or a backup. Each
+   * takes 64 MiB, and the smallest heap the app supports has room for one at a time.
+   */
+  static final ReentrantLock MEMORY = new ReentrantLock();
 
   private PasswordKey() {}
 
@@ -94,7 +101,8 @@ public final class PasswordKey {
 
   /**
    * Argon2id over the password bytes with the salt and parameters: {@link #KEY_BYTES} bytes, no
-   * secret and no associated data. The password is not changed; the caller zeroes it.
+   * secret and no associated data. The password is not changed; the caller zeroes it. One runs at a
+   * time ({@link #MEMORY}).
    */
   public static byte[] derive(byte[] password, byte[] salt, Params params) {
     if (salt.length != SALT_BYTES) {
@@ -109,12 +117,14 @@ public final class PasswordKey {
             .withParallelism(params.parallelism())
             .build();
     Argon2BytesGenerator generator = new Argon2BytesGenerator();
+    MEMORY.lock();
     try {
       generator.init(parameters);
       byte[] key = new byte[KEY_BYTES];
       generator.generateBytes(password, key);
       return key;
     } finally {
+      MEMORY.unlock();
       parameters.clear();
     }
   }

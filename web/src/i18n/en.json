@@ -447,7 +447,13 @@
     "SCHEDULE_HAS_ENTRIES": "Transactions were entered from this schedule, so it can only be ended.",
     "SCHEDULE_NO_OCCURRENCE": "There would be no occurrence to come. Check the dates and the number of payments, or end the bill.",
     "SCHEDULE_METHOD_NOT_ALLOWED": "This way of working out the amount is only kept on a bill imported with it.",
-    "NOT_AN_OCCURRENCE": "That date is no longer one of this bill's occurrences."
+    "NOT_AN_OCCURRENCE": "That date is no longer one of this bill's occurrences.",
+    "SIGN_IN_FAILED": "The name or the password is wrong.",
+    "SIGN_IN_CODE_WRONG": "That is not the code in the server's data folder. It changes each time the server starts.",
+    "SIGN_IN_ACCOUNT_EXISTS": "The first account has been made already. Sign in with it.",
+    "USER_NAME_INVALID": "That name cannot be used. Use up to 64 visible characters; \"local\" is taken by the app.",
+    "USER_EXISTS": "Someone already has that name.",
+    "LAST_USER": "The last account cannot be removed: nobody could sign in."
   },
   "settings": {
     "title": "Settings",
@@ -1118,6 +1124,40 @@
       "confirm": "Merge “{{from}}” into “{{into}}”?",
       "warning": "Everything that uses “{{from}}” moves across, and “{{from}}” is deleted. This cannot be undone.",
       "sameSubcategory": "Both have a subcategory with the same name. Rename one of them first."
+    }
+  },
+  "signIn": {
+    "title": "Sign in",
+    "name": "Name",
+    "password": "Password",
+    "submit": "Sign in",
+    "out": "Sign out",
+    "loading": "Checking who is signed in",
+    "retry": "Try again",
+    "forgot": "Forgot your password? Someone else who can sign in can remove your account and add it again with the same name: your settings are kept. If nobody can sign in, see Sign-in in the server's README.",
+    "newPassword": "New password",
+    "again": "The same password again",
+    "first": {
+      "title": "Make the first account",
+      "intro": "Nobody can sign in to this server yet. Whoever runs it makes the first account, with a code only they can read; other people are added in Settings afterwards.",
+      "code": "Code from the server",
+      "codeHint": "It is in the file sign-in-code.txt in the server's data folder. A new one is written each time the server starts.",
+      "submit": "Make the account"
+    },
+    "people": {
+      "title": "People",
+      "intro": "Everyone here can sign in and use the whole book. Each has their own language and date settings.",
+      "self": "{{name}} (you)",
+      "remove": "Remove",
+      "removeLabel": "Remove {{name}}",
+      "addTitle": "Add someone",
+      "add": "Add",
+      "added": "Added. They can sign in now.",
+      "ownPassword": "Your own password",
+      "removeTitle": "Remove {{name}}?",
+      "removeSelf": "You will be signed out and can no longer sign in. Nothing in the book is removed.",
+      "removeOther": "They will be signed out and can no longer sign in. Nothing in the book is removed.",
+      "cancel": "Cancel"
     }
   }
 }

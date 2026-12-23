@@ -115,7 +115,7 @@ class WarmUpTest {
       try (Book book = Book.create(Path.of("book.sqlite").toAbsolutePath(), log)) {
         boolean served = args[0].equals("server");
         // With no book to serve there is no warm-up.
-        ServerApp.create(
+        SignedInServer.create(
             config, log, WindowTracker.counting(), null, served ? book : null, null, null);
         for (Thread t : Thread.getAllStackTraces().keySet()) {
           if (t.getName().equals(WarmUp.THREAD_NAME)) {

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
-import { isUnauthorized, markBookLocked, markUnauthorized } from '../api/session'
+import { isUnauthorized, markBookLocked, markUnauthorizedLater } from '../api/session'
 import { BUILD_HEADER, webBuild } from '../api/webBuild'
 import {
   applyBookStatus,
@@ -152,6 +152,7 @@ export function useStartImport({
       // The file goes last: the server reads the other parts first.
       form.append('file', file)
       onUploading?.(true)
+      const refused = markUnauthorizedLater()
       try {
         const response = await fetch('/api/import', {
           method: 'POST',
@@ -161,7 +162,11 @@ export function useStartImport({
         // As the typed client does: the book was locked, so the gate asks for its state again.
         if (response.status === 423) markBookLocked()
         const body: unknown = await response.json().catch(() => null)
-        if (!response.ok) throw apiError(body)
+        if (!response.ok) {
+          const failure = apiError(body)
+          if (failure.code === 'UNAUTHORIZED') refused()
+          throw failure
+        }
         const { claimToken, ...status } = body as components['schemas']['ImportStarted']
         onStarted?.(claimToken ?? null)
         return status as ImportStatus
@@ -187,9 +192,12 @@ export function useStartImport({
   })
 }
 
+/** The server's close code for a socket whose session has ended (`SignIn.SOCKET_SESSION_ENDED`). */
+const SOCKET_SESSION_ENDED = 4401
+
 /**
  * Holds the server's WebSocket open for the whole window, as the standalone server needs: it shuts
- * down when no window holds one. Reconnects with backoff after a drop or a silence, and stops for good on a 401
+ * down when no window holds one. Reconnects with backoff after a drop or a silence, and stops on a 401
  * (a browser does not show a socket's handshake status, so a socket that never opened is followed by
  * a plain request to find out). It also listens for the import's progress: the import screen
  * shows it, and when a run finishes every query is refetched, so other open screens (accounts,
@@ -207,6 +215,7 @@ export function useImportEvents(): boolean {
     let socket: WebSocket | undefined
     let retry: ReturnType<typeof setTimeout> | undefined
     let stopped = false
+    const refused = markUnauthorizedLater()
     let wasConnected = false
     let attempt = 0
     let probe: AbortController | undefined
@@ -316,7 +325,7 @@ export function useImportEvents(): boolean {
         fetch('/api/health', { signal: probe.signal }).then(
           (r) => {
             clearTimeout(timer)
-            if (r.status === 401) markUnauthorized()
+            if (r.status === 401) refused()
             else again()
           },
           () => {
@@ -325,7 +334,11 @@ export function useImportEvents(): boolean {
           },
         )
       }
-      current.onclose = end
+      current.onclose = (event) => {
+        // Signed out here or in another tab, expired, or the account was removed.
+        if (event?.code === SOCKET_SESSION_ENDED && !ended) refused()
+        end()
+      }
     }
     startGrace()
     connect()

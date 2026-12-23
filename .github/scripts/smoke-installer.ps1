@@ -2,7 +2,7 @@
 # folder, and checks that it answers with the launch options in effect. Prints pass or fail only.
 $ErrorActionPreference = "Stop"
 
-# It installs, and runs server mode (no login) on the default data folder: never on a PC that holds a book.
+# It installs, and runs server mode (no account) on the default data folder: never on a PC that holds a book.
 if ($env:CI -ne "true" -or (Test-Path (Join-Path $env:LOCALAPPDATA "MoneyRedux"))) {
     throw "FAIL: run only on a throwaway CI runner"
 }
@@ -22,11 +22,11 @@ try {
     $ok = $false
     foreach ($i in 1..60) {
         try {
-            $health = Invoke-RestMethod "http://127.0.0.1:$port/api/health" -TimeoutSec 5
-            if ($health.status -eq "ok") { $ok = $true; break }
+            $signIn = Invoke-RestMethod "http://127.0.0.1:$port/api/sign-in" -TimeoutSec 5
+            if ($signIn.firstAccountNeeded) { $ok = $true; break }
         } catch { Start-Sleep -Seconds 1 }
     }
-    if (-not $ok) { throw "FAIL: /api/health did not answer" }
+    if (-not $ok) { throw "FAIL: /api/sign-in did not answer" }
     $web = Invoke-WebRequest "http://127.0.0.1:$port/" -UseBasicParsing
     if ($web.Content -notmatch 'id="root"') { throw "FAIL: web UI not served" }
     if (-not (Test-Path $crash)) { throw "FAIL: no crash folder" }

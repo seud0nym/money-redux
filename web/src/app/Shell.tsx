@@ -42,18 +42,12 @@ import { PlainBookNotice } from '../book/PlainBookNotice'
 import { RestorePendingNotice } from '../book/BackupSettings'
 import { RecoveryKeyNotice } from '../book/RecoveryKeyNotice'
 import { useKnownBookState, useLock, useSecretsBlocked } from '../book/useBook'
+import { SignOutButton } from '../signin/SignOutButton'
+import { ICON, ICON_BUTTON, TOOLTIP_EVENTS } from './iconButton'
 import classes from './Shell.module.css'
-
-/** The header's icon buttons, menu and actions alike. */
-const ICON_BUTTON = { variant: 'subtle', color: 'gray', size: 'lg' } as const
-
-const ICON = { size: 22, stroke: 1.7, 'aria-hidden': true } as const
 
 /** Between the menu's icons, in pixels. */
 const MENU_GAP = 4
-
-/** A tooltip for keyboard users too; Mantine's own shows on hover only. */
-const TOOLTIP_EVENTS = { hover: true, focus: true, touch: false }
 
 function ThemeToggle() {
   const { t } = useTranslation()
@@ -284,6 +278,7 @@ export function Shell() {
             {!narrow && <HealthBadge />}
             <Group ref={actions} gap="sm" wrap="nowrap">
               <LockButton />
+              <SignOutButton />
               <ThemeToggle />
             </Group>
           </Group>

@@ -11,6 +11,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.text.Normalizer;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 
 /** Argon2id password keys (docs/schema-design.md D18.2). Synthetic passwords, canary strings. */
@@ -177,5 +180,21 @@ class PasswordKeyTest {
     PasswordKey.derive(password, salt, CHEAP);
     assertArrayEquals("CANARY_PASSWORD_5e1d".getBytes(UTF_8), password);
     assertArrayEquals(counting16(), salt);
+  }
+
+  @Test
+  void oneKeyIsMadeAtATimeWhoeverAsks() throws Exception {
+    byte[] password = "CANARY_PASSWORD_5e1d".getBytes(UTF_8);
+    byte[] alone = PasswordKey.derive(password, counting16(), CHEAP);
+    CompletableFuture<byte[]> waiting;
+    PasswordKey.MEMORY.lock();
+    try {
+      waiting =
+          CompletableFuture.supplyAsync(() -> PasswordKey.derive(password, counting16(), CHEAP));
+      assertThrows(TimeoutException.class, () -> waiting.get(300, TimeUnit.MILLISECONDS));
+    } finally {
+      PasswordKey.MEMORY.unlock();
+    }
+    assertArrayEquals(alone, waiting.get(30, TimeUnit.SECONDS));
   }
 }

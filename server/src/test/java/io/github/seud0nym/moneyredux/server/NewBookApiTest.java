@@ -118,7 +118,7 @@ class NewBookApiTest {
     holder = BookStarter.start(c, log, locale, new UnlockThrottle(() -> 1_000_000_000_000L));
     tracker = WindowTracker.counting();
     app =
-        ServerApp.create(
+        SignedInServer.create(
             c,
             log,
             tracker,

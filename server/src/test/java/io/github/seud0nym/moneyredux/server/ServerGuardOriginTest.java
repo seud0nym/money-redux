@@ -92,7 +92,7 @@ class ServerGuardOriginTest {
           throw new ExtractFailed(ExtractFailed.Kind.FAILED);
         };
     ImportService imports = new ImportService(book, counting, tmp.resolve("imp"), log);
-    app = ServerApp.create(c, log, tracker, null, book, Clock.systemUTC(), imports, null);
+    app = SignedInServer.create(c, log, tracker, null, book, Clock.systemUTC(), imports, null);
     app.start(c.host(), c.port());
     return app.port();
   }

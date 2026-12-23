@@ -6,7 +6,10 @@ package io.github.seud0nym.moneyredux.server;
  */
 public enum ErrorCode {
   BAD_REQUEST,
-  /** Standalone: the request did not carry this launch's token cookie. */
+  /**
+   * Standalone: the request did not carry this launch's token cookie. Server mode: it carried no
+   * session that is still valid; sign in. HTTP 401.
+   */
   UNAUTHORIZED,
   /**
    * The {@code Host} header is not one this server answers to: standalone, its loopback address and
@@ -167,7 +170,24 @@ public enum ErrorCode {
   BOOK_LOCKED,
   /** Unlock, or show the recovery key: the password or the recovery key is wrong. HTTP 401. */
   UNLOCK_FAILED,
-  /** Too many failed unlocks: parameter {@code retryAfterSeconds} only (D18.8). HTTP 429. */
+  /** Sign-in: the name or the password is wrong; which one is not said. HTTP 401. */
+  SIGN_IN_FAILED,
+  /**
+   * Sign-in: the code for the first account is not the one in the server's data folder. HTTP 403.
+   */
+  SIGN_IN_CODE_WRONG,
+  /** Sign-in: the first account has been made already; sign in with an account. HTTP 409. */
+  SIGN_IN_ACCOUNT_EXISTS,
+  /** Accounts to sign in with: the name is blank, too long, reserved or has hidden characters. */
+  USER_NAME_INVALID,
+  /** Accounts to sign in with: the name is taken, whatever its case. HTTP 409. */
+  USER_EXISTS,
+  /** Accounts to sign in with: the last one cannot be removed. HTTP 409. */
+  LAST_USER,
+  /**
+   * Too many failed unlocks or sign-ins: parameter {@code retryAfterSeconds} only (D18.8). HTTP
+   * 429.
+   */
   UNLOCK_THROTTLED,
   /**
    * Server mode: a route that carries a password or a key, from a client that is not loopback

@@ -59,7 +59,7 @@ class CurrenciesApiTest {
             true,
             Path.of("CANARY_DATA_DIR").resolve("logs"),
             Duration.ofSeconds(15));
-    app = ServerApp.create(c, log, tracker, null, book, null);
+    app = SignedInServer.create(c, log, tracker, null, book, null);
     app.start(c.host(), c.port());
   }
 

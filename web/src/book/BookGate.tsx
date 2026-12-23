@@ -1,23 +1,11 @@
-import {
-  Alert,
-  Button,
-  Center,
-  Container,
-  Group,
-  Image,
-  Loader,
-  Stack,
-  Text,
-  useComputedColorScheme,
-} from '@mantine/core'
+import { Alert, Button, Center, Group, Loader, Text } from '@mantine/core'
 import { useQueryClient } from '@tanstack/react-query'
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import logoDark from '@brand/logo-dark.svg'
-import logoLight from '@brand/logo-light.svg'
 import { errorText } from '../api/errors'
-import { onBookLocked, useUnauthorized } from '../api/session'
+import { onBookLocked } from '../api/session'
+import { Frame } from '../app/Frame'
 import { useImportEvents } from '../importer/useImport'
 import { ClaimRecoveryKeyPage } from './ClaimRecoveryKeyPage'
 import { NewBookPage } from './NewBookPage'
@@ -32,27 +20,6 @@ type Recovery = {
   key: string
   /** The state number of the opening it made; absent until the unlock has answered. */
   stateNumber?: number
-}
-
-/** The unlock and setup screens' frame: the logo, no navigation, no book data. */
-function Frame({ children }: { children: ReactNode }) {
-  const { t } = useTranslation()
-  const scheme = useComputedColorScheme('light')
-  return (
-    <Container size="sm" py="xl">
-      <Stack gap="xl">
-        <Image
-          src={scheme === 'dark' ? logoDark : logoLight}
-          alt={t('app.logoAlt')}
-          h={96}
-          w="auto"
-          fit="contain"
-          style={{ alignSelf: 'flex-start' }}
-        />
-        {children}
-      </Stack>
-    </Container>
-  )
 }
 
 /**
@@ -81,7 +48,6 @@ export function BookGate({
     () => onBookLocked(() => void client.invalidateQueries({ queryKey: BOOK_STATE_KEY })),
     [client],
   )
-  const unauthorized = useUnauthorized()
   const { data, isPending, isFetching, error, refetch } = useBookState()
   const navigate = useNavigate()
   const [claimToken, setClaimToken] = useState<string | null>(null)
@@ -132,15 +98,6 @@ export function BookGate({
     </Center>
   )
 
-  if (unauthorized) {
-    return (
-      <Frame>
-        <Alert color="red" role="alert">
-          {t('errors.UNAUTHORIZED')}
-        </Alert>
-      </Frame>
-    )
-  }
   // Until the state route says whether this window may send a secret, the screens that ask for one
   // wait, rather than show a form (or a refusal) that may be wrong.
   if (isPending || (data?.secretsAllowed === undefined && isFetching)) return loader

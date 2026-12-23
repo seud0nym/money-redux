@@ -104,7 +104,8 @@ logs neither is safe to share: **never paste or attach anything from `crash/` to
 
 ## Server mode access
 
-Server mode has no login yet (decisions: `docs/architecture.md`, Server mode access and Sign-in). It binds
+Decisions: `docs/architecture.md`, Server mode access. Everyone these rules admit must also sign in (Sign-in, below).
+Server mode binds
 `0.0.0.0:8080` by default, and `ServerGuard` refuses, before any route runs (API, WebSocket and static UI alike), every request that
 does not come from the household network:
 
@@ -157,13 +158,43 @@ The two network settings are comma-separated IP addresses or CIDR ranges; settin
 default list. Names are never looked up. The default admits any private address, not only the household's: if a
 guest, IoT or other private network can reach the server, set `allowed-networks` to the household's own ranges
 (for example `192.168.1.0/24,127.0.0.1`), or keep the port reachable from the household network only. Widening `allowed-networks` beyond the household's own addresses (for
-example `0.0.0.0/0`) serves your books to whoever can reach the port. At every start the server logs the warning
-`server.no_login`.
+example `0.0.0.0/0`) lets whoever can reach the port try to sign in.
+
+## Sign-in
+
+Decision: `docs/architecture.md`, Sign-in. Server mode only: each person signs in with a name and a password. Code:
+`SignIn`, `UserAccounts`, `Sessions`, `SignInHandler`.
+
+- **The first account.** While there is no account, each start writes a one-time code to `sign-in-code.txt` in the data
+  folder, readable by the server's user only, and logs the warning `server.first_account_needed`. Open the app in a
+  browser and type the code with a name and a password. In a container:
+  `docker exec money-redux cat /data/sign-in-code.txt`. The file is deleted once the account is made.
+- **Other people.** *Settings → People* lists the accounts, and adds and removes them, after you type your own
+  password. Everyone who signs in can use everything; there are no roles. Removing an account signs that person out
+  everywhere. Their own settings stay in the book for if the name is added again.
+- **A password needs TLS or loopback** (Secrets over TLS, below). From another machine over plain HTTP nobody can sign
+  in: put a proxy that adds TLS in front, or accept the risk with `allow-plain-secrets=true`. In a container even the
+  host's own browser is another machine, because its requests arrive from the container network's gateway.
+- **Forgotten passwords.** Someone else who can sign in removes the account and adds it again. If nobody can, stop the
+  server, delete `sign-in.json` from the data folder and start it: it writes a new code for a first account. The books
+  are not touched, and an encrypted book still needs its own password.
+- **`sign-in.json`** holds the names and Argon2id hashes of the passwords, readable by the server's user only. It is not in the book or in
+  a backup made with *Settings → Backup*, so a server restored on a new machine starts with a first account again. A
+  copy of the whole data folder does hold it. The names, not the passwords, are also in the book and its backups, beside each
+  person's settings, and stay there after an account is removed. If it is damaged the server does not start (`sign_in.file_failed`).
+- **Sessions** end 12 hours after the last request, 30 days after signing in, at a sign-out and at a restart of the server.
+- **A host name of its own.** Browsers do not keep cookies apart by port, so any other service on the same host name
+  receives this app's session cookie and could use it. Give the app its own name in the proxy (such as
+  `money.example.lan`), unless you trust everything else on that name.
+- **One server per data folder.** A second one, even with another book, logs `server.data_dir_in_use` and exits.
+- **Monitoring.** `GET /api/sign-in` answers 200 without a session; `GET /api/health` and every other `/api/` route
+  answer 401. A script signs in with `POST /api/sign-in` (`{"name": …, "password": …}`) and sends the cookie it gets.
 
 ## Secrets over TLS
 
 Decision: `docs/schema-design.md` D18.5. In server mode a password or a key must not cross the network in clear,
-in a request or in a response. Every route that carries one (unlock, setup, encrypt, remove encryption, change
+in a request or in a response. Every route that carries one (signing in, the first
+account, adding and removing accounts, unlock, setup, encrypt, remove encryption, change
 password, replace the recovery key, *Show recovery key*, the machine key, the import that makes the book, the claim and
 confirmation of its recovery key, backup and restore, and *Lock now*, which only a window that could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:
 
@@ -585,8 +616,8 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
   one transaction, and returns the user's id; it never changes existing rows (D17), and a user that already has its
   settings is only read, so opening a ready book takes no write lock. Settings defaults come from the
   locale: first day of week from CLDR, financial year 1 July for AU, 1 April for NZ, 6 April for GB, else 1 January.
-  `BookStarter` calls it for `Users.LOCAL` with the machine's locale every time it opens the book, since v0.1 has no
-  login. A database error is `BookException` reason `USER_SETUP_FAILED`, and nothing is kept.
+  `BookStarter` calls it for `Users.LOCAL` with the machine's locale every time it opens the book.
+  `Users.ensureSignedIn` does the same for someone signed in to a server, starting from the `local` user's settings. A database error is `BookException` reason `USER_SETUP_FAILED`, and nothing is kept.
 - The JDBC driver is `sqlite-jdbc-crypt` (`io.github.willena:sqlite-jdbc`), a fork of xerial's with the same API that
   also writes the SQLCipher 4 format (`docs/schema-design.md` D18.1). `Book.create(file, dataKey, log)` and
   `Book.open(file, dataKey, log)` take an optional 32-byte data key: with one, the book is encrypted (raw key,

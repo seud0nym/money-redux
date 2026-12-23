@@ -7,6 +7,7 @@ import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.github.seud0nym.moneyredux.server.standalone.AppWindow;
 import io.github.seud0nym.moneyredux.server.standalone.DataFolder;
+import io.github.seud0nym.moneyredux.server.standalone.InstanceLock;
 import io.github.seud0nym.moneyredux.server.standalone.Standalone;
 import io.github.seud0nym.moneyredux.server.standalone.StandaloneException;
 import io.javalin.Javalin;
@@ -62,6 +63,8 @@ public final class Main {
               Path.of(System.getProperty("user.home")));
       // In both modes, before the log folder, which defaults to inside it, is created.
       DataFolder.prepare(config);
+      // Before anything of the app's in the folder is written.
+      BookFileCheck.check(config);
     } catch (ConfigException e) {
       Log early = Log.consoleOnly(System.err); // lint-allow-console
       Log.Event event = early.event(Code.CONFIG_INVALID).with(Field.CONFIG_REASON, e.reason());
@@ -98,8 +101,10 @@ public final class Main {
   }
 
   /**
-   * Server mode: no token, lock file or window, and no login; {@link ServerApp} refuses clients
-   * outside the configured networks. The WebSocket only counts windows.
+   * Server mode: no token or window. One app at a time uses a data folder, in either mode ({@link
+   * InstanceLock}): the accounts and an import's working files are its own. {@link ServerApp}
+   * refuses clients outside the configured networks, and everyone else has to sign in ({@link
+   * SignIn}). The WebSocket only counts windows.
    */
   private static void runServer(Config config, Log log) {
     if (config.allowSharedDataDir()) {
@@ -130,6 +135,21 @@ public final class Main {
       System.exit(1); // lint-allow-console
       return;
     }
+    // Before anything there is touched: starting empties the import folder and makes a new code for
+    // the first account, and an app that runs on this folder with another book still needs both.
+    InstanceLock lock;
+    try {
+      lock = InstanceLock.tryAcquire(config.dataDir()).orElse(null);
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      System.exit(1); // lint-allow-console
+      return;
+    }
+    if (lock == null) {
+      log.event(Code.SERVER_DATA_DIR_IN_USE).emit();
+      System.exit(1); // lint-allow-console
+      return;
+    }
     // No book: the first window sets one up. Encrypted: it starts locked, and a window unlocks it
     // (D18.4, D18.5). Plain: opened now, as before.
     BookHolder books;
@@ -146,12 +166,21 @@ public final class Main {
     ServerShutdown shutdown;
     CountDownLatch stop;
     try {
+      SignIn signIn = SignIn.open(config.dataDir(), log);
       WindowTracker windows = WindowTracker.counting();
       Javalin app =
-          ServerApp.create(config, log, windows, null, books, Clock.systemDefaultZone(), null);
+          ServerApp.create(
+              config, log, windows, null, signIn, books, Clock.systemDefaultZone(), null);
       app.start(config.host(), config.port());
       // In this order: no new requests, then no windows or imports, then the book's checkpoint.
-      shutdown = new ServerShutdown(log, List.of(app::stop, windows::close, books::close));
+      // The data folder is let go only once the book is closed. If that fails, an import may still
+      // be at work there, and the process keeps the lock until it ends.
+      ServerShutdown.Step closeBooks =
+          () -> {
+            books.close();
+            lock.close();
+          };
+      shutdown = new ServerShutdown(log, List.of(app::stop, windows::close, closeBooks));
       // Before announcing the start: a stop from then on must run the shutdown.
       stop = takeStopSignals(shutdown::run, log);
       log.event(Code.SERVER_STARTED)
@@ -160,9 +189,14 @@ public final class Main {
           .with(Field.VERSION, Ident.of(build.version(), 1))
           .with(Field.COMMIT_SHORT, Ident.of(build.commitShort(), 2))
           .emit();
-      log.event(Code.SERVER_NO_LOGIN).emit();
+      if (signIn.firstAccountNeeded()) {
+        log.event(Code.SERVER_FIRST_ACCOUNT_NEEDED).emit();
+      }
     } catch (RuntimeException e) {
-      log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      // A failure of the sign-in's files is already logged.
+      if (!(e instanceof UserAccounts.FileException)) {
+        log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      }
       try {
         books.close();
       } catch (RuntimeException ignored) {

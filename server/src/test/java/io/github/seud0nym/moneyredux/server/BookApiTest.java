@@ -134,7 +134,8 @@ class BookApiTest {
     holder = BookStarter.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> FROZEN_NANOS));
     tracker = WindowTracker.counting();
     guard = mode == Mode.STANDALONE ? Guard.create(() -> {}) : null;
-    app = ServerApp.create(c, log, tracker, guard, holder, Clock.systemDefaultZone(), cfg -> {});
+    app =
+        SignedInServer.create(c, log, tracker, guard, holder, Clock.systemDefaultZone(), cfg -> {});
     app.start(c.host(), 0);
   }
 

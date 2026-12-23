@@ -2,9 +2,11 @@ package io.github.seud0nym.moneyredux.server.standalone;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.AclEntry;
@@ -50,6 +52,15 @@ class InstanceLockTest {
     try (InstanceLock _ = InstanceLock.tryAcquire(nested).orElseThrow()) {
       assertTrue(Files.isRegularFile(nested.resolve(InstanceLock.FILE_NAME)));
     }
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  void aLinkInPlaceOfTheLockFileIsRefusedAndWhatItLeadsToIsKept() throws Exception {
+    Path other = Files.writeString(dir.resolve("other"), "CANARY_LOCK_LINKED");
+    Files.createSymbolicLink(lockFile(), other);
+    assertThrows(IOException.class, () -> InstanceLock.tryAcquire(dir));
+    assertEquals("CANARY_LOCK_LINKED", Files.readString(other));
   }
 
   @Test

@@ -5,7 +5,7 @@ One Java application and one web UI run in two modes, with the same code, UI and
 | Mode | Runs on | Binds | Data |
 |---|---|---|---|
 | Standalone | One PC (Windows, Linux or macOS) | `127.0.0.1` only | SQLite file in the user's folder |
-| Server | Container or LXC on a home server | The household LAN only; no login yet (local accounts, then OIDC: Sign-in, below) | SQLite file on the server's local disk |
+| Server | Container or LXC on a home server | The household LAN only, with a sign-in (local accounts now, OIDC later: Sign-in, below) | SQLite file on the server's local disk |
 
 Moving from standalone to server is a copy of the data file.
 
@@ -31,7 +31,7 @@ Moving from standalone to server is a copy of the data file.
 | Internationalisation | Foundations in v1, English only: react-i18next with a lint rule against hard-coded text; `Intl` formatting by locale and currency; locale-aware amount entry; error codes from the server; financial-year start and first day of week as settings; per-locale starter categories; a pseudo-locale for development | Cheap from the first component, costly to retrofit |
 | Configuration | Command-line flags, then `MONEYREDUX_*` environment variables, then an optional `money-redux.properties`, then defaults. Standalone by default; the container sets server mode. Data: the per-user app-data folder (`%LOCALAPPDATA%\MoneyRedux`, `~/Library/Application Support/MoneyRedux`, `$XDG_DATA_HOME/money-redux`, which is `~/.local/share/money-redux` if unset; the `money-redux` folder that early builds used on Windows and macOS is not read or migrated: Data folder, below), `/data` in the container; one file per set of books, logs in their own folder. In both modes the data folder must be private to its owner (Data folder, below) | One typed config class, no library |
 | Standalone security | Binds `127.0.0.1` on a random free port; a per-launch random token set as a cookie when the window opens; `Host` header checked; and a request that can change data (any method but `GET`, `HEAD` and `OPTIONS`) or a WebSocket upgrade is refused with `ORIGIN_NOT_ALLOWED`, before any route runs, unless it comes from the window's own origin, port included (issues #126, #293; the rules are under Origin in Server mode access). The window is always an app-mode Edge or Chrome/Chromium with its own profile, which loads only this app (no extensions, so none can open a welcome page in another window, and no sync, so a signed-in Microsoft account installs nothing; issue #245); with neither installed the launch stops with `standalone.failed` (`NO_BROWSER`, exit code 3) instead of opening the default browser (issue #60) | Stops other local users and web pages from calling the API. A cookie is scoped by host, not port, so a profile that also visits other sites would send the token to any other service on loopback, where another local user could read it. `SameSite=Strict` alone does not separate ports: a page on another port of the same loopback host is same-site, so the browser sends the cookie with its requests, and without the origin check such a page could lock the book, which needs no CORS preflight |
-| Server mode (v0.1) | `0.0.0.0:8080`, TLS from a reverse proxy, forwarded headers trusted only from configured proxies; no login yet, so the app itself refuses clients outside the household network (Server mode access, below) | Login comes after v0.1 |
+| Server mode | `0.0.0.0:8080`, TLS from a reverse proxy, forwarded headers trusted only from configured proxies; the app itself refuses clients outside the household network (Server mode access, below), and everyone it admits signs in (Sign-in, below) | Two layers: a network rule set wrongly, or a program on a household device, does not open the books by itself |
 | Server and standalone stop | SIGINT or SIGTERM wakes the main thread, which stops the HTTP server, the windows, imports and the book (its checkpoint), logging any failed step and running the rest, then exits 0, or 1 if a step failed. The signals are taken with `sun.misc.Signal`, through reflection because javac's warning for it cannot be suppressed. Any other JVM shutdown runs the same steps in a hook, with the JVM's own status; a JVM that will not hand the signals over (`-Xrs`) logs `server.stop_signals_unhandled` at start (issues #166 and #225; standalone runs its own shutdown, the same one as an idle stop, and takes the lock file's release with it. A stop while standalone is still opening the book ends the start at once with status 1, and the operating system releases the lock; from the moment the book is open, a stop runs the shutdown, issue #242) | A service manager or container sees a failed shutdown. `System.exit` from a shutdown hook blocks, and `Runtime.halt` skips the other hooks, such as the importer's, which deletes its copy of a Money file |
 | Tooling | Spotless with google-java-format; npm with `.nvmrc`; Prettier and ESLint; Vitest with Testing Library; shared privacy-safe logging in `common/` | One style and one logging API across modules |
 | Test data | Synthetic `.mny` samples may be committed, only under `importer/mny/src/test/resources/synthetic/`, each listed in its README; CI fails on a `.mny` anywhere else | Real end-to-end import tests in CI without any risk to real data |
@@ -41,13 +41,13 @@ Moving from standalone to server is a copy of the data file.
 
 ## Server mode access
 
-Decided in issue #81, for v0.1.
+Decided in issue #81, for v0.1, which had no sign-in. The rules stay now that there is one (issue #437).
 
 - **Audience.** One household on its own LAN, optionally behind a reverse proxy on that LAN that adds TLS. Never
   the internet: not by a published port, a port forward or an internet-facing proxy. Remote use goes through the
   household's VPN.
-- **No login in v0.1.** The app does not authenticate users yet: anyone the network rules below let in can read and
-  change every book. Login comes after v0.1 and adds to these rules rather than replacing them (Sign-in, below).
+- **The rules below come first, then the sign-in.** Whoever they let in must also sign in, except for the web app's own
+  files and the routes that sign in (Sign-in, below).
 - **The app enforces the network boundary itself**, on every request (the API, the WebSocket and the static UI),
   before any route runs, with a 403 error code:
   - The client is the connection's peer. A peer in `trusted-proxies` (none by default) must send
@@ -91,14 +91,14 @@ Decided in issue #81, for v0.1.
     - **No `Origin` is accepted**, unless `Sec-Fetch-Site` says the request crosses origins. Browsers send
       `Origin` on every request this check covers, so a request without one comes from a client that is not a
       browser (curl, a script); such a client could send any `Origin` it liked, so refusing it would protect
-      nothing, and the network checks above already apply to it. The WebSocket follows the same rule. Once there is
-      a login, such a client needs a session like any other (Sign-in, below).
+      nothing, and the network checks above already apply to it. The WebSocket follows the same rule. Such a client needs a
+      session like any other (Sign-in, below).
     - Standalone checks its data-changing requests and its WebSocket upgrade by the same rules (issue #293), after
       its `Host` check and before its token. There too a request with no `Origin` is accepted, but it needs the
       token: a second launch, which is not a browser, asks the running server for a launch code this way.
     - Reads (`GET`) are not checked: a page on another site cannot read the response, as the server sends no CORS
-      headers, and JSON writes already need a preflight (`application/json`). Login (after v0.1) needs this check
-      for its session cookie too.
+      headers, and JSON writes already need a preflight (`application/json`). The session cookie needs this check
+      too: `SameSite` ignores ports.
 - **Secrets only over TLS or loopback** (schema design D18.5, issue #273). Every route that carries a password or a
   key answers 403 `SECRET_NEEDS_TLS` unless the client is loopback or the request came through a trusted proxy that
   reports `X-Forwarded-Proto: https`; from any other peer that header is ignored. The app serves plain HTTP and
@@ -109,13 +109,14 @@ Decided in issue #81, for v0.1.
 - **Limits.** The app sees only the last hop's address. A NAT, port forward or proxy in front that is not listed as
   trusted, and that hides the client's address without adding a forwarding header, makes outside requests look
   local. The Origin check stops cross-site writes from a browser, not a program on a household device, which can
-  send any request the network rules admit; only login will.
+  send any request the network rules admit; the sign-in stops that one.
 - **The default bind stays `0.0.0.0:8080`**, which a container needs: the network rules, not the bind, decide who is
-  served. The server logs the warning `server.no_login` at every start.
+  served.
 
 ## Sign-in
 
-Decided in issue #126 (confirmed 2026-12-22); not built yet. It adds to the network, `Host` and `Origin` rules above, which stay.
+Decided in issue #126 (confirmed 2026-12-22). Local accounts are built (issue #437); OIDC is not. It adds to the
+network, `Host` and `Origin` rules above, which stay.
 
 | Option | For | Against |
 |---|---|---|
@@ -130,19 +131,52 @@ Decided in issue #126 (confirmed 2026-12-22); not built yet. It adds to the netw
 - **Local accounts** have a name and a password. Passwords are stored only as Argon2id hashes, in a server file
   separate from the book (schema design, open question 4), so a copied book or backup holds no credentials. A
   password follows the rule for secrets: TLS or loopback only (`SECRET_NEEDS_TLS`).
+- **The first account needs a code from the server.** While there is no account, each start writes a new one-time code
+  (20 characters, 100 bits) to `sign-in-code.txt`, an owner-only file in the data folder, and logs the warning
+  `server.first_account_needed`, without the code. The first-account screen asks for it with a name and a password, so
+  whoever reaches the server first cannot take it: only someone who can read the server's files can. Making the
+  account deletes the file. The code is written only once the data folder's lock is held (Book files, below), so a
+  second start by mistake does not replace the one the running server waits for. A setting that holds a password was rejected, as it would stay in the environment and in
+  `docker inspect`; so was a code in the log, because logs are shared.
+- **After that, people add each other.** Anyone signed in can add and remove accounts (*Settings → People*), after
+  typing their own password again. There are no roles, so no administrator. The last account cannot be removed.
+- **Names.** At most 64 characters, matched ignoring case. The lower-case name is the `app_user` subject. `local` is
+  reserved: it is standalone's user, below.
+- **The accounts file** is `sign-in.json` in the data folder: owner-only, written whole and swapped in. A damaged one
+  stops the start; it is never taken for a server without accounts, which would offer the first account again. If
+  every password is lost, the operator deletes the file and restarts: the next first account needs a new code.
+- **Wrong passwords are throttled** as failed unlocks are, apart from them and counted by client and name, so signing
+  in to one's own account does not clear the guesses at another's. The password typed again to add or remove an account
+  is counted by user, outside the limit that all clients share, so a flood of wrong sign-ins cannot stop a removal.
+  Whoever has the use of a person's open session can hold that person's own changes up this way, for at most five
+  minutes at a time; someone else can still remove the account. One attempt is checked at a time. An unknown name takes
+  as long as a wrong password and gets the same answer.
+- **The `local` user** (schema design D17) stays as it is, for standalone. Nobody is it in server mode. A new user's
+  settings start as a copy of its settings, so a household that already used the server keeps what it had chosen, and
+  each person changes only their own from then on.
 - **OIDC** comes second, as an option the operator configures. Its users are the provider's `sub`. A user name in a
   proxy's header is never accepted as a sign-in.
 - **A session** is a random token in a cookie (`HttpOnly`, `SameSite`, and `Secure` over TLS), checked on every
-  `/api/` request except those needed to sign in, else 401 `UNAUTHORIZED`. The server keeps the session, so signing
-  out, an expiry or removing a user ends it at once. `SameSite` does not replace the Origin check: it ignores ports.
+  `/api/` request except those needed to sign in, else 401 `UNAUTHORIZED`. The server keeps the session, so signing out, an expiry or
+  removing a user ends it at once. `SameSite` does not replace the Origin check: it ignores ports. So does the
+  cookie itself: a browser sends it to every service on the same host name, whatever the port, so the app should have
+  a host name of its own unless every other service on that name is trusted. A session ends 12
+  hours after its last request, and 30 days after the sign-in at the latest. Sessions are held in memory only, so a
+  restart signs everyone out. `GET /api/health` and connecting the WebSocket never keep one alive, as a window
+  left open does both by itself. What such a window fetches again after someone's change, a finished import or a
+  dropped connection does count as use; the 30 days end it all the same.
+- **Open without a session:** `GET /api/sign-in` (whether this browser is signed in, whether the first account is
+  still to be made, and whether a password may be sent), `POST /api/sign-in`, `POST /api/sign-in/first`, and the web
+  app's files, which hold no data. Everything else under `/api/`, `/api/health`, `/api/about` and the OpenAPI
+  description included, needs one.
 - **Signing in and unlocking the book stay separate** (schema design D18.5). A signed-in user may use the book;
   roles are not part of this decision.
 - **Never logged, nor in an error parameter:** account names, passwords, session tokens, a provider's `sub` (it can be
   an email address) and the OIDC client secret.
-- **What `/api/ws` requires then.** The upgrade passes the network, `Host` and `Origin` checks as now, and must also
+- **What `/api/ws` requires.** The upgrade passes the network, `Host` and `Origin` checks, and must also
   carry a valid session, else 401 `UNAUTHORIZED` before it opens. So a client that sends no `Origin` needs a session
   too. Nothing, the book's state included, is sent to a socket without one. A socket belongs to the session that
-  opened it: the server closes it when that session ends, and its pings do not keep a session alive.
+  opened it: the server closes it (code 4401) when that session ends, and its pings do not keep a session alive.
 
 ## Book files
 
@@ -159,8 +193,13 @@ Decided in issue #164.
   on the same book, in either mode, logs `book.failed` with `IN_USE` and exits without touching the first one's
   files; a lock file that cannot be opened or locked stops the start too (`LOCK_FAILED`). The empty file stays,
   and a process that dies holds no lock. If the book's folder does not exist yet, start makes nothing and takes
-  no lock; setup or restore takes it when it makes the folder, and answers `BOOK_BUSY` if another app has it. The
-  lock is per book: two servers sharing a data folder with different books is issue #192.
+  no lock; setup or restore takes it when it makes the folder, and answers `BOOK_BUSY` if another app has it. This
+  lock is per book; the data folder has its own.
+- **One running app per data folder.** Both modes take an OS lock on `money-redux.lock` in the data folder at start,
+  before the book is opened, and hold it until the book is closed (issue #192). A server that finds it taken, whatever
+  book it was given, logs `server.data_dir_in_use` and exits: the first account's code, the accounts and an import's
+  working files belong to the app already running. A `book-file` that is one of the app's own files there, such as the lock file, is
+  refused before the lock is taken (`config.invalid`, `BOOK_FILE_RESERVED`), as the app would empty or replace the book.
 - **A shared location is logged, not refused.** The book may be deliberately placed in a shared folder (#79), so
   startup is not stopped and an existing folder or file is never changed. If group or others can write to the
   book's folder (the real one, if the book is a symbolic link), or read the book file, the app logs the typed event `book.location_shared` (warn), without a path.
@@ -177,8 +216,8 @@ Decided in issue #77; the standalone rule is from issue #64.
   not find. `server/README.md` (Data folder) gives the steps.
 - **Both modes refuse a data folder that group or others can write to.** Whoever can write to it can replace the
   book, its WAL or the lock file, and the app trusts what it opens. In server mode the folder holds the whole
-  household's books and the app has no login yet, so the folder's permissions are their only local protection: the
-  same rule as standalone, by the same code (`DataFolder.prepare`).
+  household's books and the accounts, and the sign-in does not guard files, so the folder's permissions are their only
+  local protection: the same rule as standalone, by the same code (`DataFolder.prepare`).
 - **What is checked.** Before anything is written (the log folder defaults to inside the data folder), a missing
   folder is created owner-only (`rwx------`), and the per-user default, which is the app's own, is restricted again
   on every start. A folder that is configured (`data-dir`), or a default path that is a symbolic link, is never

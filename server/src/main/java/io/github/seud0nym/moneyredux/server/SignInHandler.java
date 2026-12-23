@@ -1,0 +1,390 @@
+package io.github.seud0nym.moneyredux.server;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.PasswordKey;
+import io.github.seud0nym.moneyredux.server.book.Users;
+import io.github.seud0nym.moneyredux.server.log.Code;
+import io.github.seud0nym.moneyredux.server.log.Field;
+import io.javalin.config.JavalinConfig;
+import io.javalin.http.Context;
+import io.javalin.openapi.HttpMethod;
+import io.javalin.openapi.OpenApi;
+import io.javalin.openapi.OpenApiContent;
+import io.javalin.openapi.OpenApiRequestBody;
+import io.javalin.openapi.OpenApiResponse;
+import java.nio.CharBuffer;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * The routes of server mode's sign-in ({@link SignIn}): signing in and out, the first account, and
+ * the accounts. Not registered in standalone. Those that carry a password follow the secrets rule
+ * (403 {@code SECRET_NEEDS_TLS}) and read their body with {@link SecretBody}. Names travel in
+ * bodies, never in a URL, which a proxy may log.
+ */
+final class SignInHandler {
+
+  static final String PATH = "/api/sign-in";
+  static final String FIRST_PATH = "/api/sign-in/first";
+  static final String OUT_PATH = "/api/sign-out";
+  static final String USERS_PATH = "/api/users";
+  static final String REMOVE_USER_PATH = "/api/users/remove";
+
+  private static final String CODE = "code";
+  private static final String NAME = "name";
+  private static final String PASSWORD = "password";
+  private static final String OWN_PASSWORD = "ownPassword";
+
+  private final SignIn signIn;
+  private final BookHolder books;
+  private final Log log;
+
+  private SignInHandler(SignIn signIn, BookHolder books, Log log) {
+    this.signIn = signIn;
+    this.books = books;
+    this.log = log;
+  }
+
+  /**
+   * Registers the routes.
+   *
+   * @param books the book its users' rows are made in; may be null
+   */
+  static void install(JavalinConfig cfg, SignIn signIn, BookHolder books, Log log) {
+    SignInHandler h = new SignInHandler(signIn, books, log);
+    cfg.routes.get(PATH, h::state);
+    cfg.routes.post(PATH, h::signIn);
+    cfg.routes.post(FIRST_PATH, h::first);
+    cfg.routes.post(OUT_PATH, h::signOut);
+    cfg.routes.get(USERS_PATH, h::users);
+    cfg.routes.post(USERS_PATH, h::addUser);
+    cfg.routes.post(REMOVE_USER_PATH, h::removeUser);
+  }
+
+  /**
+   * What the sign-in screen needs to know; given to anyone the network rules admit, so it names
+   * nobody.
+   *
+   * @param signedIn the request carried a session
+   * @param firstAccountNeeded there is no account yet: the first is made with the server's code
+   * @param secretsAllowed this client may send a password
+   */
+  public record SignInState(boolean signedIn, boolean firstAccountNeeded, boolean secretsAllowed) {}
+
+  /** Request of {@code POST /api/sign-in}. */
+  public record SignInRequest(String name, String password) {}
+
+  /** Request of {@code POST /api/sign-in/first}: the code is in the server's data folder. */
+  public record FirstAccount(String code, String name, String password) {}
+
+  /** Request of {@code POST /api/users}: the new account, and the caller's own password again. */
+  public record NewUser(String name, String password, String ownPassword) {}
+
+  /** Request of {@code POST /api/users/remove}: whose account, and the caller's own password. */
+  public record RemoveUser(String name, String ownPassword) {}
+
+  /**
+   * @param self this is the account signed in
+   */
+  public record UserItem(String name, boolean self) {}
+
+  /** Everyone who can sign in, in the order their accounts were made. */
+  public record UserList(List<UserItem> users) {}
+
+  @OpenApi(
+      path = PATH,
+      methods = HttpMethod.GET,
+      operationId = "getSignIn",
+      summary = "Server mode: whether this window is signed in, and what it can do if not",
+      description = "Needs no session, so it also shows that the server is up.",
+      tags = {"Sign-in"},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = SignInState.class)})
+      })
+  private void state(Context ctx) {
+    answer(ctx, signIn.signedIn(ctx));
+  }
+
+  @OpenApi(
+      path = PATH,
+      methods = HttpMethod.POST,
+      operationId = "signIn",
+      summary = "Server mode: sign in with a local account",
+      description =
+          "Answers with the session's cookie. Errors: 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (the"
+              + " name or the password: not said which), 403 SECRET_NEEDS_TLS, 429 UNLOCK_THROTTLED"
+              + " (retryAfterSeconds).",
+      tags = {"Sign-in"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = SignInRequest.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = SignInState.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void signIn(Context ctx) throws Exception {
+    BookHandler.requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(NAME, PASSWORD))) {
+      char[] name = body.requiredString(NAME);
+      byte[] password = bytes(body, PASSWORD);
+      try {
+        ensureInBook(ctx, signIn.signIn(ctx, name, password));
+      } finally {
+        Arrays.fill(password, (byte) 0);
+      }
+    }
+    answer(ctx, true);
+  }
+
+  @OpenApi(
+      path = FIRST_PATH,
+      methods = HttpMethod.POST,
+      operationId = "makeFirstAccount",
+      summary = "Server mode: make the first account with the server's code, and sign in",
+      description =
+          "The code is in sign-in-code.txt in the server's data folder while there is no account."
+              + " Errors: 400 INVALID_REQUEST or USER_NAME_INVALID, 403 SECRET_NEEDS_TLS or"
+              + " SIGN_IN_CODE_WRONG, 409 SIGN_IN_ACCOUNT_EXISTS, 429 UNLOCK_THROTTLED"
+              + " (retryAfterSeconds).",
+      tags = {"Sign-in"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = FirstAccount.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = SignInState.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void first(Context ctx) throws Exception {
+    BookHandler.requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(CODE, NAME, PASSWORD))) {
+      char[] code = body.requiredString(CODE);
+      char[] name = newName(body);
+      byte[] password = bytes(body, PASSWORD);
+      try {
+        ensureInBook(ctx, signIn.first(ctx, code, name, password));
+      } finally {
+        Arrays.fill(password, (byte) 0);
+      }
+    }
+    answer(ctx, true);
+  }
+
+  @OpenApi(
+      path = OUT_PATH,
+      methods = HttpMethod.POST,
+      operationId = "signOut",
+      summary = "Server mode: end this browser's session, and close its windows' connections",
+      tags = {"Sign-in"},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = SignInState.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void signOut(Context ctx) {
+    signIn.signOut(ctx);
+    answer(ctx, false);
+  }
+
+  @OpenApi(
+      path = USERS_PATH,
+      methods = HttpMethod.GET,
+      operationId = "listUsers",
+      summary = "Server mode: everyone who can sign in",
+      tags = {"Sign-in"},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = UserList.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void users(Context ctx) {
+    String self = SignIn.session(ctx.attributeMap()).user().subject();
+    ctx.json(
+        new UserList(
+            signIn.users().stream()
+                .map(u -> new UserItem(u.name(), u.subject().equals(self)))
+                .toList()));
+  }
+
+  @OpenApi(
+      path = USERS_PATH,
+      methods = HttpMethod.POST,
+      operationId = "addUser",
+      summary = "Server mode: add an account, after your own password is typed again",
+      description =
+          "Errors: 400 INVALID_REQUEST or USER_NAME_INVALID, 401 SIGN_IN_FAILED (your own"
+              + " password), 403 SECRET_NEEDS_TLS, 409 USER_EXISTS, 429 UNLOCK_THROTTLED"
+              + " (retryAfterSeconds).",
+      tags = {"Sign-in"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = NewUser.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = UserList.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void addUser(Context ctx) {
+    BookHandler.requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(NAME, PASSWORD, OWN_PASSWORD))) {
+      char[] name = newName(body);
+      byte[] password = bytes(body, PASSWORD);
+      byte[] own = bytes(body, OWN_PASSWORD);
+      try {
+        signIn.addUser(ctx, own, name, password);
+      } finally {
+        Arrays.fill(password, (byte) 0);
+        Arrays.fill(own, (byte) 0);
+      }
+    }
+    users(ctx);
+  }
+
+  @OpenApi(
+      path = REMOVE_USER_PATH,
+      methods = HttpMethod.POST,
+      operationId = "removeUser",
+      summary = "Server mode: remove an account, after your own password is typed again",
+      description =
+          "Ends the account's sessions; its settings stay in the book, for an account made again"
+              + " with the name. Errors: 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (your own"
+              + " password), 403 SECRET_NEEDS_TLS, 404 NOT_FOUND, 409 LAST_USER, 429"
+              + " UNLOCK_THROTTLED (retryAfterSeconds).",
+      tags = {"Sign-in"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = RemoveUser.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = UserList.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void removeUser(Context ctx) {
+    BookHandler.requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(NAME, OWN_PASSWORD))) {
+      char[] name = body.requiredString(NAME);
+      byte[] own = bytes(body, OWN_PASSWORD);
+      try {
+        signIn.removeUser(ctx, own, name);
+      } finally {
+        Arrays.fill(own, (byte) 0);
+      }
+    }
+    users(ctx);
+  }
+
+  private void answer(Context ctx, boolean signedIn) {
+    ctx.json(
+        new SignInState(signedIn, signIn.firstAccountNeeded(), BookHandler.safeForSecrets(ctx)));
+  }
+
+  /**
+   * The name for a new account: an empty one is told apart from none, as a name that will not do.
+   */
+  private static char[] newName(SecretBody body) {
+    char[] name = body.string(NAME);
+    if (name == null) {
+      throw SecretBody.invalid();
+    }
+    return name;
+  }
+
+  private static byte[] bytes(SecretBody body, String field) {
+    return PasswordKey.utf8Nfc(CharBuffer.wrap(body.requiredString(field)));
+  }
+
+  /**
+   * Makes the user's row in the open book, if it is their first sign-in (D17). With no open book,
+   * or if it fails, their first request for their settings makes it ({@link SignIn#subject}).
+   */
+  private void ensureInBook(Context ctx, UserAccounts.User user) throws Exception {
+    if (books == null || books.status().state() != BookState.UNLOCKED) {
+      return;
+    }
+    try {
+      books.serve(ctx, c -> Users.ensureSignedIn(ServerApp.dsl(c), user.subject(), user.name()));
+    } catch (BookException e) {
+      log.event(Code.BOOK_FAILED)
+          .with(Field.BOOK_REASON, e.reason())
+          .with(Field.EXCEPTION, e)
+          .emit();
+    } catch (ApiException e) {
+      if (e.code() != ErrorCode.BOOK_LOCKED) {
+        throw e;
+      }
+      // Locked meanwhile.
+    }
+  }
+}

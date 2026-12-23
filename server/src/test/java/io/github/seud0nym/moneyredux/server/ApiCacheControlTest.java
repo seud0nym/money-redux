@@ -64,7 +64,7 @@ class ApiCacheControlTest {
     guard = mode == Mode.STANDALONE ? Guard.create(() -> {}) : null;
     book = Book.create(tmp.resolve("synthetic-book.sqlite"), log);
     app =
-        ServerApp.create(
+        SignedInServer.create(
             c,
             log,
             tracker,

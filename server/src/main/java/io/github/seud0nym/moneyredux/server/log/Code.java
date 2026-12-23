@@ -10,8 +10,32 @@ import java.util.Set;
 public enum Code implements LogCode {
   SERVER_STARTED(
       "server.started", Level.INFO, EnumSet.of(MODE, PORT), EnumSet.of(VERSION, COMMIT_SHORT)),
-  /** Server mode has no login: whoever {@code Config.access} lets in can read and change books. */
-  SERVER_NO_LOGIN("server.no_login", Level.WARN, EnumSet.noneOf(Field.class)),
+  /**
+   * Server mode has no account yet, so nobody can use it: the first is made in the browser, with
+   * the code in {@code sign-in-code.txt} in the data folder.
+   */
+  SERVER_FIRST_ACCOUNT_NEEDED(
+      "server.first_account_needed", Level.WARN, EnumSet.noneOf(Field.class)),
+  /** Someone signed in; never who. */
+  SIGNED_IN("sign_in.signed_in", Level.INFO, EnumSet.noneOf(Field.class)),
+  SIGNED_OUT("sign_in.signed_out", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** A wrong name, password or first-account code: the client's consecutive failures so far. */
+  SIGN_IN_FAILED("sign_in.failed", Level.WARN, EnumSet.of(FAILURES)),
+  /** A sign-in was refused unheard: the client, or every client, must wait. */
+  SIGN_IN_THROTTLED("sign_in.throttled", Level.WARN, EnumSet.of(SECONDS)),
+  SIGN_IN_USER_ADDED("sign_in.user_added", Level.INFO, EnumSet.noneOf(Field.class)),
+  SIGN_IN_USER_REMOVED("sign_in.user_removed", Level.INFO, EnumSet.noneOf(Field.class)),
+  /**
+   * The accounts file or the first account's code file could not be read, written or deleted. At
+   * start the server then stops: a damaged accounts file is never taken for no accounts.
+   */
+  SIGN_IN_FILE_FAILED("sign_in.file_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
+  /** The new accounts file is in use, but a power cut could still bring the old one back. */
+  SIGN_IN_FILE_NOT_SYNCED("sign_in.file_not_synced", Level.WARN, EnumSet.of(EXCEPTION)),
+  /** A window's connection could not be closed as its session ended; it is sent nothing more. */
+  SIGN_IN_SOCKET_CLOSE_FAILED("sign_in.socket_close_failed", Level.WARN, EnumSet.of(EXCEPTION)),
+  /** Server mode: another app, in either mode, runs on the data folder; this start ended. */
+  SERVER_DATA_DIR_IN_USE("server.data_dir_in_use", Level.ERROR, EnumSet.noneOf(Field.class)),
   /**
    * Server mode with {@code allow-shared-data-dir}: group or others may write to the data folder.
    */
