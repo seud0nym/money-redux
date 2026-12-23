@@ -267,7 +267,10 @@ class BookApiTest {
             + "\",\"encrypted\":"
             + encrypted
             + ",\"recoveryKeyPending\":false,\"replacements\":0,\"stateNumber\":N"
-            + ",\"passwordChanges\":0}";
+            + ",\"passwordChanges\":0,\"newBook\":"
+            // The books made here have no book row.
+            + state.equals("UNLOCKED")
+            + "}";
     return messages.stream()
         .map(m -> m.replaceAll("\\s", "").replaceAll("\"stateNumber\":\\d+", "\"stateNumber\":N"))
         .anyMatch(exact::equals);

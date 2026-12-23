@@ -913,6 +913,11 @@
       "back": "Choose another password",
       "restoreIntro": "Do you have a backup of a book made with this app? Restore it, on this computer or a new one."
     },
+    "new": {
+      "title": "Name your book",
+      "intro": "Choose the book's base currency, the one its totals are shown in, and give it a name. It starts with a set of common categories, which you can change later.",
+      "importIntro": "Do you have a Microsoft Money file? Import it now instead: once your book has its own categories, a Money file can no longer be imported into it."
+    },
     "claim": {
       "intro": "Your book is made, and your Money file is imported.",
       "loading": "Getting the recovery key",

@@ -1,5 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
+
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Backup;
 import io.github.seud0nym.moneyredux.server.book.BackupException;
@@ -7,6 +9,7 @@ import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.BookKeyException;
 import io.github.seud0nym.moneyredux.server.book.BookLock;
+import io.github.seud0nym.moneyredux.server.book.BookSetup;
 import io.github.seud0nym.moneyredux.server.book.BookUnlock;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.MachineKey;
@@ -110,6 +113,13 @@ public final class BookHolder implements AutoCloseable {
    */
   private volatile boolean recoveryUnconfirmed;
 
+  /**
+   * The open book has no {@code book} row yet ({@link BookStatus}). Read when a book opens, and
+   * false once {@link #setUpNewBook} or an import has made the row. An import clears it from its
+   * own thread, so without the locks.
+   */
+  private volatile boolean newBook;
+
   /** How many times a restore has replaced the open book ({@link BookStatus}). */
   private volatile int replacements;
 
@@ -203,7 +213,7 @@ public final class BookHolder implements AutoCloseable {
     this.state = state;
     this.encrypted = encrypted;
     if (book != null) {
-      attach(book, importsFor == null ? null : importsFor.apply(book));
+      attach(book, importsFor == null ? null : importsFor.apply(book), isNew(book));
       hear(imports);
     } else if (state == BookState.NO_BOOK && importsFor != null) {
       newBookImports = importsFor.apply(null);
@@ -269,7 +279,7 @@ public final class BookHolder implements AutoCloseable {
             BookState.UNLOCKED,
             false,
             null);
-    h.attach(book, imports);
+    h.attach(book, imports, isNew(book));
     h.hear(imports);
     return h;
   }
@@ -284,7 +294,8 @@ public final class BookHolder implements AutoCloseable {
           state == BookState.UNLOCKED && encrypted && recoveryUnconfirmed,
           replacements,
           stateNumber,
-          passwordChanges);
+          passwordChanges,
+          state == BookState.UNLOCKED && newBook);
     } finally {
       rw.readLock().unlock();
     }
@@ -664,6 +675,49 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
+  /**
+   * Gives the open book, which has no {@code book} row, its name, its base currency and the starter
+   * data ({@link BookSetup#create}), in the user's language.
+   *
+   * @param name the book's name, checked; never logged
+   * @param baseCurrency a current currency, checked
+   * @throws ApiException 409 {@code NO_BOOK}, {@code BOOK_EXISTS} if it has the row already, or
+   *     {@code BOOK_BUSY} while an import runs, 423 {@code BOOK_LOCKED}
+   * @throws BookException {@code SETUP_FAILED}, with nothing changed
+   */
+  BookStatus setUpNewBook(String name, String baseCurrency) {
+    // One at a time, and never while an import of this window's or another's fills the book.
+    attempts.lock();
+    try {
+      requireOpen();
+      rw.readLock().lock();
+      try {
+        if (!newBook) {
+          throw conflict(ErrorCode.BOOK_EXISTS);
+        }
+        if (imports != null && ImportStatus.RUNNING.equals(imports.status().state())) {
+          throw conflict(ErrorCode.BOOK_BUSY);
+        }
+        try {
+          BookSetup.create(
+              book.dsl(), name, baseCurrency, SettingsHandler.currentLocale(book.dsl()));
+        } catch (BookException e) {
+          if (e.reason() == BookException.Reason.ALREADY_SET_UP) {
+            throw conflict(ErrorCode.BOOK_EXISTS);
+          }
+          throw e;
+        }
+        newBook = false;
+      } finally {
+        rw.readLock().unlock();
+      }
+    } finally {
+      attempts.unlock();
+    }
+    notifyListeners(status());
+    return status();
+  }
+
   // ---- a book made by an import (D18.10) -------------------------------------------------------
 
   /**
@@ -781,7 +835,8 @@ public final class BookHolder implements AutoCloseable {
             // The server stopped meanwhile: close() closes the book.
             return;
           }
-          attach(made, newBookImports);
+          // Kept only once the import has filled it, its book row included.
+          attach(made, newBookImports, false);
           enter(BookState.UNLOCKED);
           encrypted = isEncrypted;
           recoveryUnconfirmed = isEncrypted;
@@ -1897,7 +1952,9 @@ public final class BookHolder implements AutoCloseable {
    */
   private void publish(Book opened, boolean isEncrypted) {
     ImportService service;
+    boolean isNew;
     try {
+      isNew = isNew(opened);
       Users.ensure(opened.dsl(), Users.LOCAL, Users.LOCAL, locale.toLanguageTag());
       service = importsFor == null ? null : importsFor.apply(opened);
     } catch (RuntimeException e) {
@@ -1919,7 +1976,7 @@ public final class BookHolder implements AutoCloseable {
         closeQuietly(service, opened);
         throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
       }
-      attach(opened, service);
+      attach(opened, service, isNew);
       hear(service);
       enter(BookState.UNLOCKED);
       encrypted = isEncrypted;
@@ -1936,15 +1993,26 @@ public final class BookHolder implements AutoCloseable {
     notifyListeners(status());
   }
 
-  private void attach(Book opened, ImportService service) {
+  private void attach(Book opened, ImportService service, boolean isNew) {
     book = opened;
     imports = service;
+    newBook = isNew;
+  }
+
+  private static boolean isNew(Book opened) {
+    return !opened.dsl().fetchExists(BOOK);
   }
 
   /** Passes a service's news on to {@link #onImportChange}'s listeners; once per service. */
   private void hear(ImportService service) {
     if (service != null) {
-      service.onChange(s -> importListeners.forEach(l -> l.accept(s)));
+      service.onChange(
+          s -> {
+            if (ImportStatus.DONE.equals(s.state())) {
+              newBook = false;
+            }
+            importListeners.forEach(l -> l.accept(s));
+          });
     }
   }
 
