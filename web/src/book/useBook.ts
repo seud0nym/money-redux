@@ -428,7 +428,8 @@ export function useFinishEncrypt() {
 
 /**
  * Replace the recovery key, step 1: the password typed again; answers the new recovery key, which
- * the caller copies into component state and then resets the mutation.
+ * the caller copies into component state and then resets the mutation, and whether the book has a
+ * machine key that step 2 will stop from working (the server's machine key file does not hold it).
  */
 export function useBeginRotate() {
   return useMutation({
@@ -439,18 +440,24 @@ export function useBeginRotate() {
         body: { password: password.take() },
       })
       if (error || !data?.recoveryKey) throw apiError(error)
-      return data.recoveryKey
+      return { recoveryKey: data.recoveryKey, machineKeyDropped: data.machineKeyDropped === true }
     },
   })
 }
 
-/** Replace the recovery key, step 2: the new key's last group typed back; the book is re-encrypted. */
+/**
+ * Replace the recovery key, step 2: the new key's last group typed back; the book is re-encrypted.
+ * `machineKeyDropped` is step 1's answer.
+ */
 export function useFinishRotate() {
   const client = useQueryClient()
-  return useStateChange(async (lastGroup: string) => {
-    const { data, error } = await api.POST('/api/book/rotate', { body: { lastGroup } })
-    return reportRekey(client, data, error, 'rotated')
-  }, KEY_CHANGE)
+  return useStateChange(
+    async ({ lastGroup, machineKeyDropped }: { lastGroup: string; machineKeyDropped: boolean }) => {
+      const { data, error } = await api.POST('/api/book/rotate', { body: { lastGroup } })
+      return reportRekey(client, data, error, 'rotated', machineKeyDropped)
+    },
+    KEY_CHANGE,
+  )
 }
 
 /** Remove the book's encryption: the password typed again, once the warning is confirmed. */
@@ -514,14 +521,14 @@ function reportRekey(
   data: BookStatus | undefined,
   error: unknown,
   done: RekeyKind,
+  machineKeyDropped = false,
 ): BookStatus {
   const failure = error || !data ? apiError(error) : null
   const pending = failure?.code === 'BOOK_REKEY_KEY_FILE_PENDING'
   if (!failure || pending) {
     setRekeyDone(pending ? `${done}Pending` : done)
-    // The new key file holds the password's wrap only. Set here, not left to the socket's status,
-    // which this window may miss.
-    if (done === 'rotated') machineWrapDropped(client)
+    // Set here, not left to the socket's status, which this window may miss.
+    if (machineKeyDropped) machineWrapDropped(client)
   }
   if (pending) {
     // The change is made all the same: ask, in case this window heard nothing of it.
@@ -628,7 +635,7 @@ const MACHINE_KEY_MUTATION = ['machine-key-change']
 /**
  * Whether a machine key is being made or revoked in this window. Re-keying, removing encryption and
  * changing the password wait for it, and it waits for them ({@link useBookChangeBusy}): a re-key
- * drops the machine wrap, so the two must not overlap, or a key could be shown for a book it no
+ * can drop the machine wrap, so the two must not overlap, or a key could be shown for a book it no
  * longer opens.
  */
 export function useMachineKeyBusy(): boolean {

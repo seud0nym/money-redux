@@ -1,7 +1,10 @@
 package io.github.seud0nym.moneyredux.server;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.BookKeyException;
+import io.github.seud0nym.moneyredux.server.book.MachineKey;
 import io.github.seud0nym.moneyredux.server.log.Code;
+import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -78,6 +81,32 @@ final class MachineKeyFile {
     if (perms.contains(PosixFilePermission.GROUP_READ)
         || perms.contains(PosixFilePermission.OTHERS_READ)) {
       log.event(Code.SERVER_BOOK_KEY_FILE_READABLE).emit();
+    }
+  }
+
+  /**
+   * The machine key, read while the server runs (the recovery key is being replaced, D18.6): the
+   * file may have changed since the start, so {@link #check}'s checks are made again first.
+   *
+   * @return 32 bytes, which the caller zeroes; null if no file is set, it is refused ({@code
+   *     config.invalid}, as at start) or it holds no machine key ({@code book.unlock_failed})
+   */
+  static byte[] checkAndRead(Config config, Log log) {
+    if (config.bookKeyFile() == null) {
+      return null;
+    }
+    try {
+      check(config, log);
+      return MachineKey.read(config.bookKeyFile(), log);
+    } catch (ConfigException e) {
+      log.event(Code.CONFIG_INVALID)
+          .with(Field.CONFIG_REASON, e.reason())
+          .with(Field.CONFIG_KEY, e.key())
+          .emit();
+      return null;
+    } catch (BookKeyException e) {
+      // Logged by MachineKey with its reason.
+      return null;
     }
   }
 
