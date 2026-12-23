@@ -45,7 +45,7 @@ export function ForecastPanel() {
           </Suspense>
         </>
       )}
-      <Anchor component={Link} to="/bills">
+      <Anchor component={Link} to="/bills#forecast">
         {t('home.forecast.full')}
       </Anchor>
     </>
