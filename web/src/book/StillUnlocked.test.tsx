@@ -180,6 +180,28 @@ describe('a window launched onto a book still unlocked', () => {
     expect(screen.queryByRole('textbox', { name: PAGE })).toBeNull()
     expect(shown()).toBe(false)
   })
+
+  it('stays while Lock now is running', async () => {
+    post.mockReturnValue(new Promise(() => {}))
+    await openWindow()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lock now' }))
+    await alive(2 * STILL_UNLOCKED_MS)
+
+    expect(shown()).toBe(true)
+  })
+
+  it('stays, saying why, when Lock now fails', async () => {
+    post.mockResolvedValue({ data: undefined, error: { code: 'BOOK_BUSY', params: {} } })
+    await openWindow()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lock now' }))
+    await alive(2 * STILL_UNLOCKED_MS)
+
+    expect(shown()).toBe(true)
+    const busy = createI18n('en').t('errors.BOOK_BUSY')
+    expect(screen.getByRole('status')).toHaveTextContent(busy)
+  })
 })
 
 describe('the launch mark', () => {
