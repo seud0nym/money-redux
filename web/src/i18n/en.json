@@ -857,6 +857,12 @@
     "stateFailed": "The app could not find out whether the book is open.",
     "retry": "Try again",
     "rekeying": "The book is being copied and put in place. This takes a few seconds.",
+    "newPassword": {
+      "title": "Set a new password",
+      "intro": "You opened the book with its recovery key. Choose a new password for the next time. If the book has a machine key, it stops working: make a new one in Settings → Security.",
+      "submit": "Set password",
+      "later": "Later"
+    },
     "lost": "With neither the password nor the recovery key, the book is lost. No one can open it, the project included.",
     "lock": "Lock now",
     "unlock": {
@@ -907,6 +913,9 @@
     "notice": {
       "plain": "This book is not encrypted. Anyone who can read your files, your backups or your disk can read it.",
       "encrypt": "Encrypt",
+      "oldPassword": "You have not set a new password, so any password in the key file is still the old one.",
+      "noPassword": "You have not set a new password, and this book has no working password: only its recovery key opens it.",
+      "setPassword": "Set a new password",
       "recoveryKey": "You have not saved your recovery key. If you forget your password, it is the only other way to open your book.",
       "saveRecoveryKey": "Save it now",
       "dismiss": "Hide until the app is next opened"

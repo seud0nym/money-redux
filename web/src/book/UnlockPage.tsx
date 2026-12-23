@@ -3,16 +3,21 @@ import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
 import { SecretsBlockedNotice } from './SecretsBlockedNotice'
-import { Secret, useSecretsBlocked, useUnlock } from './useBook'
+import { type RecoveryAnswered, Secret, useSecretsBlocked, useUnlock } from './useBook'
 
 /** Errors that mean the password cannot work: only the recovery key can open the book. */
 const NEEDS_RECOVERY_KEY = new Set(['BOOK_KEY_FILE_MISSING', 'BOOK_KEY_FILE_INVALID'])
 
 /**
  * The unlock screen: the book's password, or (Forgot password?) its recovery key. Neither is kept
- * once the request is sent, and the browser is not offered either to save (#250).
+ * once the request is sent, and the browser is not offered either to save (#250). A recovery key is
+ * also handed to `onRecovery`, for the step that sets a new password with it (D18.3).
  */
-export function UnlockPage() {
+export function UnlockPage({
+  onRecovery,
+}: {
+  onRecovery?: (recoveryKey: string, keyFileUnusable: boolean) => RecoveryAnswered
+}) {
   const { t } = useTranslation()
   const unlock = useUnlock()
   const blocked = useSecretsBlocked()
@@ -33,7 +38,11 @@ export function UnlockPage() {
     if (recovery) {
       if (!recoveryKey.trim()) return
       // Kept after a failure: a 56-character key with one typing error is fixed, not retyped.
-      unlock.mutate({ recoveryKey: new Secret(recoveryKey.trim()) }, { onError })
+      const key = recoveryKey.trim()
+      unlock.mutate(
+        { recoveryKey: new Secret(key), answered: onRecovery?.(key, recoveryOnly) },
+        { onError },
+      )
     } else {
       if (!password) return
       unlock.mutate(

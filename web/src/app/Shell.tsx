@@ -23,6 +23,7 @@ import logoLight from '@brand/logo-light.svg'
 import { errorText } from '../api/errors'
 import { useUnauthorized } from '../api/session'
 import { useHealth } from '../api/useHealth'
+import { OldPasswordNotice } from '../book/OldPasswordNotice'
 import { PlainBookNotice } from '../book/PlainBookNotice'
 import { RestorePendingNotice } from '../book/BackupSettings'
 import { RecoveryKeyNotice } from '../book/RecoveryKeyNotice'
@@ -240,6 +241,7 @@ export function Shell() {
         )}
         <PlainBookNotice />
         <RecoveryKeyNotice />
+        <OldPasswordNotice />
         <RestorePendingNotice />
         <Outlet />
       </AppShell.Main>

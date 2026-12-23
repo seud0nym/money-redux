@@ -218,17 +218,33 @@ export function useStateChange<T>(send: (input: T) => Promise<BookStatus>, optio
   })
 }
 
+/**
+ * Called by an unlock with the recovery key once its answer is in, with the new state, or with
+ * nothing when it failed. It runs within the request, so it is heard even when the socket's status
+ * has already taken the unlock screen away.
+ */
+export type RecoveryAnswered = (status?: BookStatus) => void
+
 /** Unlocks with the password, or with the recovery key. */
 export function useUnlock() {
-  return useStateChange(async (input: { password: Secret } | { recoveryKey: Secret }) => {
-    const body =
-      'password' in input
-        ? { password: input.password.take() }
-        : { recoveryKey: input.recoveryKey.take() }
-    const { data, error } = await api.POST('/api/book/unlock', { body })
-    if (error || !data) throw apiError(error)
-    return data
-  }, SECRET_MUTATION)
+  return useStateChange(
+    async (input: { password: Secret } | { recoveryKey: Secret; answered?: RecoveryAnswered }) => {
+      const body =
+        'password' in input
+          ? { password: input.password.take() }
+          : { recoveryKey: input.recoveryKey.take() }
+      let status: BookStatus | undefined
+      try {
+        const { data, error } = await api.POST('/api/book/unlock', { body })
+        if (error || !data) throw apiError(error)
+        status = data
+        return data
+      } finally {
+        if ('recoveryKey' in input) input.answered?.(status)
+      }
+    },
+    SECRET_MUTATION,
+  )
 }
 
 /** Lock now: closes the book and shows the unlock screen in every window. */
@@ -431,7 +447,13 @@ export function useRemoveEncryption() {
 export function useChangePassword() {
   const client = useQueryClient()
   return useStateChange(
-    async (input: ({ password: Secret } | { recoveryKey: Secret }) & { newPassword: Secret }) => {
+    async (
+      input: ({ password: Secret } | { recoveryKey: Secret }) & {
+        newPassword: Secret
+        /** Heard even when the form that sent the change has been taken off the screen. */
+        changed?: () => void
+      },
+    ) => {
       const current =
         'password' in input
           ? { password: input.password.take() }
@@ -441,7 +463,9 @@ export function useChangePassword() {
       })
       if (error || !data) throw apiError(error)
       setRekeyDone('passwordChanged')
+      forgetOldPasswordKept()
       if (!('password' in input)) machineWrapDropped(client)
+      input.changed?.()
       return data
     },
     KEY_CHANGE,
@@ -644,4 +668,67 @@ export function useRevokeMachineKey() {
 /** Saves the machine key as a text file, made in the browser, under {@link MACHINE_KEY_FILE}. */
 export function downloadMachineKey(text: string) {
   saveText(text, MACHINE_KEY_FILE)
+}
+
+/** Session storage: which opening of the book left the old password in place. Not a secret. */
+const OLD_PASSWORD_KEPT = 'moneyredux.oldPasswordKept'
+
+/** The book was opened with its recovery key, and no new password has been set since. */
+export type OldPassword = {
+  /** The state number of that opening: once the book is closed, the note no longer applies. */
+  stateNumber: number
+  /** The key file was found missing or invalid, so no password opens the book. */
+  keyFileUnusable: boolean
+}
+
+// Held here as well, for a browser that refuses session storage.
+let oldPassword: string | null = null
+const oldPasswordListeners = new Set<() => void>()
+
+function readOldPassword(): string | null {
+  try {
+    return sessionStorage.getItem(OLD_PASSWORD_KEPT)
+  } catch {
+    return oldPassword
+  }
+}
+
+function writeOldPassword(value: string | null) {
+  oldPassword = value
+  try {
+    if (value === null) sessionStorage.removeItem(OLD_PASSWORD_KEPT)
+    else sessionStorage.setItem(OLD_PASSWORD_KEPT, value)
+  } catch {
+    // Storage refused: kept for this page only.
+  }
+  oldPasswordListeners.forEach((l) => l())
+}
+
+/** Notes that the password was not changed after a recovery, for {@link useOldPasswordKept}. */
+export function noteOldPasswordKept(note: OldPassword) {
+  writeOldPassword(JSON.stringify(note))
+}
+
+function forgetOldPasswordKept() {
+  writeOldPassword(null)
+}
+
+/** What {@link noteOldPasswordKept} last noted, or null. It outlasts a reload of the page. */
+export function useOldPasswordKept(): OldPassword | null {
+  const value = useSyncExternalStore((onChange) => {
+    oldPasswordListeners.add(onChange)
+    return () => {
+      oldPasswordListeners.delete(onChange)
+    }
+  }, readOldPassword)
+  return value === null ? null : parseOldPassword(value)
+}
+
+/** A saved note that cannot be read is no note: it must not stop the app from showing. */
+function parseOldPassword(value: string): OldPassword | null {
+  try {
+    return JSON.parse(value) as OldPassword | null
+  } catch {
+    return null
+  }
 }
