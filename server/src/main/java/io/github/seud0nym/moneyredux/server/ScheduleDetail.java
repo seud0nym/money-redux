@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * One schedule with its lines and one-off exceptions: the answer of every {@code /api/schedules}
- * route. Amounts are minor units of the account's currency, signed from its point of view.
+ * route. Amounts are minor units of {@code currency}, signed from the account's point of view.
  *
  * @param version changes whenever the schedule, one of its lines or one of its exceptions changes,
  *     whoever changes it (entering or skipping a bill too); the write routes take the version read
@@ -16,6 +16,7 @@ import java.util.List;
  *     the edit with Money's values, schema design D15)
  * @param hasEntries a transaction was entered from it, so it cannot be deleted (end it instead)
  * @param accountUid the pay-from account, or null for a reminder with no account
+ * @param currency the pay-from account's currency, or the book's base currency with no account
  * @param nextDueOn the next unpaid occurrence; null once ended
  * @param occurrencesDone occurrences entered or skipped so far
  * @param lines the stored lines in display order; none when the schedule has none (one
@@ -30,7 +31,7 @@ public record ScheduleDetail(
     boolean hasEntries,
     @OpenApiNullable String accountUid,
     @OpenApiNullable String accountName,
-    @OpenApiNullable String currency,
+    String currency,
     @OpenApiNullable String payeeUid,
     @OpenApiNullable String payeeName,
     @OpenApiNullable String memo,

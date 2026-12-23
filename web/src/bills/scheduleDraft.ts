@@ -31,8 +31,9 @@ export interface ScheduleDraft {
   accountUid: string
   /**
    * The account's currency when it was chosen: the one the amounts are typed in. A save names it,
-   * and the server refuses it if the account's currency has changed since. Empty until an account
-   * is chosen, and kept while none is, so that choosing one again cannot relabel the amounts.
+   * and the server refuses it if the account's currency has changed since. For a stored reminder
+   * with no account it is the book's base currency, and no save names it. Empty on a new schedule
+   * until an account is chosen. Kept while none is, so that choosing one cannot relabel the amounts.
    */
   currency: string
   payeeUid?: string
@@ -128,7 +129,7 @@ export function draftFromSchedule(s: ScheduleDetail, ctx: EntryContext): Schedul
     version: s.version,
     type,
     accountUid: s.accountUid ?? '',
-    currency: s.accountUid ? currency : '',
+    currency,
     payeeUid: s.payeeUid ?? undefined,
     payeeName: s.payeeUid ? (s.payeeName ?? '') : undefined,
     payeeText: s.payeeUid ? (s.payeeName ?? '') : '',
@@ -203,7 +204,10 @@ export function toInput(
     return n
   }
 
-  if (!d.accountUid) throw new ApiError('BAD_REQUEST', { field: 'accountUid' })
+  // Only a reminder stored with no account may be saved without one.
+  if (!d.accountUid && !(stored && !stored.accountUid)) {
+    throw new ApiError('BAD_REQUEST', { field: 'accountUid' })
+  }
   if (!d.startOn) throw new ApiError('DATE_REQUIRED', { field: 'startOn' })
   const total = cents(d.amount, 'amountCents')
   const split = d.type !== 'transfer' && d.lines.length > 1
@@ -235,13 +239,13 @@ export function toInput(
   const nextDueOn = d.uid && stored && d.nextDueOn !== stored.nextDueOn ? d.nextDueOn || null : null
   return {
     uid: d.uid ? null : (d.newUid ?? null),
-    accountUid: d.accountUid,
+    accountUid: d.accountUid || null,
     payeeUid: picked ? (d.payeeUid as string) : null,
     newPayeeName: !picked && payeeText ? payeeText : null,
     memo: d.memo.trim() || null,
     number: d.number.trim() || null,
     amountCents: total,
-    currencyCode: d.currency,
+    currencyCode: d.accountUid ? d.currency : null,
     amountMethod: d.amountMethod,
     estimateCount: d.amountMethod === 'average' ? count(d.estimateCount, 'estimateCount') : null,
     frequency: d.frequency,

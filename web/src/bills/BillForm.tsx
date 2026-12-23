@@ -145,6 +145,8 @@ function BillForm({
     schedule ? draftFromSchedule(schedule, contextFor(schedule.accountUid ?? '')) : undefined,
   )
   const [draft, setDraft] = useState<ScheduleDraft>(() => stored ?? newSchedule(today()))
+  // A reminder stored with no account may stay without one.
+  const withoutAccount = stored !== undefined && !stored.accountUid
   const [error, setError] = useState<unknown>()
   const [splitOpen, setSplitOpen] = useState(false)
   const [ending, setEnding] = useState(false)
@@ -194,8 +196,9 @@ function BillForm({
   function setAccount(accountUid: string) {
     const next = contextFor(accountUid)
     setDraft((d) => {
-      // With no account chosen, the amounts keep the currency they were typed in.
-      if (!accountUid) return { ...d, accountUid }
+      // With no account chosen, the amounts keep the currency they were typed in, unless the
+      // schedule can be saved that way: then they are in the base currency.
+      if (!accountUid && !withoutAccount) return { ...d, accountUid }
       // Amounts typed in another currency are not amounts in this account's.
       const restart = d.currency !== '' && d.currency !== next.currency
       return {
@@ -318,7 +321,10 @@ function BillForm({
               label={t(draft.type === 'deposit' ? 'bills.form.intoAccount' : 'bills.form.account')}
               value={draft.accountUid}
               data={[
-                { value: '', label: t('bills.form.chooseAccount') },
+                {
+                  value: '',
+                  label: withoutAccount ? t('bills.noAccount') : t('bills.form.chooseAccount'),
+                },
                 ...fromAccounts.map(accountOption),
               ]}
               onChange={(e) => setAccount(e.currentTarget.value)}
