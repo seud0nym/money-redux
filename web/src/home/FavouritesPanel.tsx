@@ -1,6 +1,7 @@
 import { Alert, Anchor, Group, Loader, Table, Text } from '@mantine/core'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
+import { shownCents } from '../accounts/accountValue'
 import { useAccounts } from '../accounts/useAccounts'
 import { useMinorUnits } from '../api/useCurrencies'
 import { Amount } from '../app/Amount'
@@ -35,7 +36,7 @@ function Favourites() {
             </Table.Td>
             <Table.Td ta="right">
               <Amount
-                cents={a.balanceCents}
+                cents={shownCents(a)}
                 currency={a.currency ?? ''}
                 units={units.data}
                 locale={locale}

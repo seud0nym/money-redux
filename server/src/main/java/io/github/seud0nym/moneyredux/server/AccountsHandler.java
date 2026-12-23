@@ -13,8 +13,13 @@ import io.javalin.openapi.OpenApiContent;
 import io.javalin.openapi.OpenApiParam;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.jooq.DSLContext;
 import org.jooq.Record;
 import org.jooq.Select;
@@ -24,7 +29,8 @@ import org.jooq.Select;
  * PUT /api/accounts/{uid}}. A {@code PUT} sends the {@code version} read ({@link
  * AccountDetail#version()}) and a different one is refused with {@code STALE}; closing an account
  * is setting {@code closedOn}, reopening is clearing it. Rules: {@link AccountStore}. Balances come
- * from the {@code v_account_balance} view: sums of integer cents in SQL, no arithmetic here.
+ * from the {@code v_account_balance} view: sums of integer cents in SQL. An investment account's
+ * value follows the rule of {@code GET /api/investments} ({@link InvestmentValues}).
  */
 final class AccountsHandler {
 
@@ -37,7 +43,7 @@ final class AccountsHandler {
       path = LIST_PATH,
       methods = HttpMethod.GET,
       operationId = "listAccounts",
-      summary = "Account groups and accounts with balances",
+      summary = "Account groups and accounts with balances, and each investment account's value",
       tags = {"Accounts"},
       responses = {
         @OpenApiResponse(
@@ -45,7 +51,12 @@ final class AccountsHandler {
             content = {@OpenApiContent(from = AccountList.class)})
       })
   static void list(Context ctx) {
-    DSLContext dsl = ServerApp.dsl(ctx);
+    // One read transaction: in WAL mode it reads one snapshot, so values and balances agree.
+    ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> read(tx.dsl())));
+  }
+
+  /** The list. Call it in a transaction, so that its parts agree. */
+  static AccountList read(DSLContext dsl) {
     List<AccountGroupItem> groups =
         groupsQuery(dsl)
             .fetch(
@@ -54,22 +65,77 @@ final class AccountsHandler {
                         r.get(ACCOUNT_GROUP.UID),
                         r.get(ACCOUNT_GROUP.NAME),
                         r.get(ACCOUNT_GROUP.SORT_ORDER)));
-    List<AccountSummary> accounts =
-        accountsQuery(dsl)
-            .fetch(
-                r ->
-                    new AccountSummary(
-                        r.get(ACCOUNT.UID),
-                        r.get(ACCOUNT.NAME),
-                        r.get(ACCOUNT.KIND),
-                        r.get(ACCOUNT_GROUP.UID),
-                        r.get(ACCOUNT.CURRENCY_CODE),
-                        r.get(V_ACCOUNT_BALANCE.BALANCE_CENTS),
-                        r.get(V_ACCOUNT_BALANCE.CLEARED_BALANCE_CENTS),
-                        r.get(ACCOUNT.CLOSED_ON) != null,
-                        r.get(ACCOUNT.CLOSED_ON),
-                        r.get(ACCOUNT.IS_FAVOURITE) == 1));
-    ctx.json(new AccountList(groups, accounts));
+    List<? extends Record> rows = accountsQuery(dsl).fetch();
+
+    // Every account's cash as an investment account may count it, in list order.
+    Map<Long, LinkedCash> cash = new LinkedHashMap<>();
+    Map<Long, String> kinds = new HashMap<>();
+    Map<Long, Long> related = new HashMap<>();
+    Map<Long, String> investing = new HashMap<>();
+    for (Record r : rows) {
+      long id = r.get(ACCOUNT.ID);
+      String currency = r.get(ACCOUNT.CURRENCY_CODE);
+      cash.put(
+          id,
+          new LinkedCash(
+              r.get(ACCOUNT.UID),
+              r.get(ACCOUNT.NAME),
+              currency,
+              r.get(V_ACCOUNT_BALANCE.BALANCE_CENTS)));
+      kinds.put(id, r.get(ACCOUNT.KIND));
+      if (r.get(ACCOUNT.RELATED_ACCOUNT_ID) != null) {
+        related.put(id, r.get(ACCOUNT.RELATED_ACCOUNT_ID));
+      }
+      if (invests(r)) {
+        investing.put(id, currency);
+      }
+    }
+    Map<Long, Set<Long>> linked = Holdings.linkedCash(kinds, related);
+    Map<Long, List<String>> linkedCashOf = new HashMap<>();
+    for (Record r : rows) {
+      for (long cashId : linked.getOrDefault(r.get(ACCOUNT.ID), Set.of())) {
+        Holdings.add(linkedCashOf, cashId, r.get(ACCOUNT.UID));
+      }
+    }
+    Map<Long, Long> marketValues =
+        investing.isEmpty()
+            ? Map.of()
+            : InvestmentValues.marketValues(dsl, LocalDate.now().toString(), investing);
+
+    List<AccountSummary> accounts = new ArrayList<>();
+    for (Record r : rows) {
+      long id = r.get(ACCOUNT.ID);
+      boolean valueOnly = r.get(ACCOUNT.IS_VALUE_ONLY) == 1;
+      long balance = r.get(V_ACCOUNT_BALANCE.BALANCE_CENTS);
+      accounts.add(
+          new AccountSummary(
+              r.get(ACCOUNT.UID),
+              r.get(ACCOUNT.NAME),
+              r.get(ACCOUNT.KIND),
+              r.get(ACCOUNT_GROUP.UID),
+              r.get(ACCOUNT.CURRENCY_CODE),
+              balance,
+              r.get(V_ACCOUNT_BALANCE.CLEARED_BALANCE_CENTS),
+              r.get(ACCOUNT.CLOSED_ON) != null,
+              r.get(ACCOUNT.CLOSED_ON),
+              r.get(ACCOUNT.IS_FAVOURITE) == 1,
+              valueOnly,
+              invests(r)
+                  ? InvestmentValues.value(
+                      valueOnly,
+                      r.get(ACCOUNT.CURRENCY_CODE),
+                      balance,
+                      // No holdings ever: securities worth nothing, which is not unknown.
+                      marketValues.containsKey(id) ? marketValues.get(id) : Long.valueOf(0),
+                      linked.getOrDefault(id, Set.of()).stream().map(cash::get).toList())
+                  : null,
+              linkedCashOf.getOrDefault(id, List.of())));
+    }
+    return new AccountList(groups, accounts);
+  }
+
+  private static boolean invests(Record r) {
+    return "investment".equals(r.get(ACCOUNT.KIND));
   }
 
   /** The sidebar's groups, in their order. */
@@ -82,6 +148,7 @@ final class AccountsHandler {
   /** The sidebar's accounts with their balances, in their order. */
   static Select<? extends Record> accountsQuery(DSLContext dsl) {
     return dsl.select(
+            ACCOUNT.ID,
             ACCOUNT.UID,
             ACCOUNT.NAME,
             ACCOUNT.KIND,
@@ -90,7 +157,9 @@ final class AccountsHandler {
             V_ACCOUNT_BALANCE.BALANCE_CENTS,
             V_ACCOUNT_BALANCE.CLEARED_BALANCE_CENTS,
             ACCOUNT.CLOSED_ON,
-            ACCOUNT.IS_FAVOURITE)
+            ACCOUNT.IS_FAVOURITE,
+            ACCOUNT.IS_VALUE_ONLY,
+            ACCOUNT.RELATED_ACCOUNT_ID)
         .from(ACCOUNT)
         .join(V_ACCOUNT_BALANCE)
         .on(V_ACCOUNT_BALANCE.ACCOUNT_ID.eq(ACCOUNT.ID))

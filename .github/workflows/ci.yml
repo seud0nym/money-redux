@@ -82,6 +82,14 @@ jobs:
           MONEYREDUX_REQUIRE_SQLCIPHER_CLI: 'true'
         run: mvn -B -ntp verify
 
+      # Layout needs a real browser, which the Maven build does not ask of whoever runs it, so these run here. The
+      # web's packages and generated API types are already there from the build above.
+      - name: Header layout tests (real browser)
+        working-directory: web
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:layout
+
       # The shaded jar must start on its own and serve the bundled web UI and the API.
       - name: Smoke test the runnable jar
         run: bash .github/scripts/smoke-jar.sh server/target/money-redux.jar
