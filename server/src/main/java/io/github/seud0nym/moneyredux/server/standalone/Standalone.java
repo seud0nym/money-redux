@@ -272,6 +272,15 @@ public final class Standalone {
       started.shutdown();
       throw fail(log, StandaloneException.Reason.PROFILE_RESET_FAILED, e);
     }
+    // Read before the book opens, and so before the listener starts or the lock file is published:
+    // unreadable metadata then stops the start with only the lock to release (issue #337).
+    BuildInfo build;
+    try {
+      build = BuildInfo.current();
+    } catch (RuntimeException e) {
+      started.shutdown();
+      throw fail(log, StandaloneException.Reason.START_FAILED, e);
+    }
     // The lock is held, so only this instance opens the book. Found before the window timers
     // start: a slow open or migration of a plain book must not count against the first-window
     // allowance, or the idle shutdown could release the lock while it is still running. An
@@ -290,7 +299,7 @@ public final class Standalone {
     synchronized (started) {
       started.onShutdown(books);
       opened.accept(started);
-      serve(config, log, opener, timing, extra, lock, started, books);
+      serve(config, log, opener, timing, extra, lock, started, books, build);
     }
     return started;
   }
@@ -307,7 +316,8 @@ public final class Standalone {
       Consumer<JavalinConfig> extra,
       InstanceLock lock,
       Started started,
-      BookHolder books) {
+      BookHolder books,
+      BuildInfo build) {
     // The window tracker counts the unlock and setup screens' windows too: their sockets connect
     // while the book is locked, so a slow password does not stop the server.
     WindowTracker windows =
@@ -338,7 +348,6 @@ public final class Standalone {
       started.shutdown();
       throw fail(log, StandaloneException.Reason.LOCK_FAILED, e);
     }
-    BuildInfo build = BuildInfo.current();
     log.event(Code.SERVER_STARTED)
         .with(Field.MODE, config.mode())
         .with(Field.PORT, port)

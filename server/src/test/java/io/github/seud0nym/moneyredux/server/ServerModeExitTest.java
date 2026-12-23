@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -37,7 +40,13 @@ class ServerModeExitTest {
   /** Further server arguments for the next start. */
   private final List<String> appArgs = new ArrayList<>();
 
+  /** The next child's port; 0 for a free one. */
+  private int port;
+
   private final StringBuilder output = new StringBuilder();
+
+  /** Put ahead of the next child's class path, to shadow a resource; null for none. */
+  private Path classPathFirst;
 
   @AfterEach
   void tearDown() throws Exception {
@@ -81,12 +90,16 @@ class ServerModeExitTest {
     command.add(Main.class.getName());
     command.add("--mode=server");
     command.add("--host=127.0.0.1");
-    command.add("--port=0");
+    command.add("--port=" + port);
     command.add("--data-dir=" + dataDir());
     command.addAll(appArgs);
     ProcessBuilder pb = new ProcessBuilder(command).redirectErrorStream(true);
     // In the environment, not on the command line, which is short on Windows.
-    pb.environment().put("CLASSPATH", System.getProperty("java.class.path"));
+    String classPath = System.getProperty("java.class.path");
+    pb.environment()
+        .put(
+            "CLASSPATH",
+            classPathFirst == null ? classPath : classPathFirst + File.pathSeparator + classPath);
     pb.environment().keySet().removeIf(k -> k.startsWith("MONEYREDUX_"));
     child = pb.start();
     reader =
@@ -141,6 +154,29 @@ class ServerModeExitTest {
 
     String out = output();
     assertTrue(out.contains("event=server.crash_dir_unusable"), out);
+    assertEquals(0, stop(), this::output);
+  }
+
+  @Test
+  void unreadableBuildMetadataStopsTheStartBeforeTheListenerAndALaterStartWorks() throws Exception {
+    classPathFirst = BrokenBuildMetadata.in(tmp);
+    // The port is taken, so a start that got as far as listening would fail on that instead.
+    try (ServerSocket taken = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+      port = taken.getLocalPort();
+      launch();
+
+      assertTrue(child.waitFor(WAIT_SECONDS, TimeUnit.SECONDS), () -> "never exited:\n" + output());
+      reader.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+    }
+    assertEquals(1, child.exitValue(), this::output);
+    BrokenBuildMetadata.assertStoppedTheStart(output(), "event=server.start_failed");
+
+    classPathFirst = null;
+    port = 0;
+    synchronized (output) {
+      output.setLength(0);
+    }
+    startServer();
     assertEquals(0, stop(), this::output);
   }
 

@@ -112,6 +112,16 @@ public final class Main {
       System.exit(2); // lint-allow-console
       return;
     }
+    // Read before the book opens and the listener starts, so that unreadable metadata stops the
+    // start with nothing to close (issue #337).
+    BuildInfo build;
+    try {
+      build = BuildInfo.current();
+    } catch (RuntimeException e) {
+      log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      System.exit(1); // lint-allow-console
+      return;
+    }
     // No book: the first window sets one up. Encrypted: it starts locked, and a window unlocks it
     // (D18.4, D18.5). Plain: opened now, as before.
     BookHolder books;
@@ -139,8 +149,8 @@ public final class Main {
       log.event(Code.SERVER_STARTED)
           .with(Field.MODE, config.mode())
           .with(Field.PORT, app.port())
-          .with(Field.VERSION, Ident.of(BuildInfo.current().version(), 1))
-          .with(Field.COMMIT_SHORT, Ident.of(BuildInfo.current().commitShort(), 2))
+          .with(Field.VERSION, Ident.of(build.version(), 1))
+          .with(Field.COMMIT_SHORT, Ident.of(build.commitShort(), 2))
           .emit();
       log.event(Code.SERVER_NO_LOGIN).emit();
     } catch (RuntimeException e) {
