@@ -404,6 +404,10 @@ public final class BookHolder implements AutoCloseable {
         case LOCKED -> {}
       }
       throttle(client, exempt);
+      // The recovery key does not read the key file, so it unlocks even if this cannot finish.
+      if (!finishPendingKeyFile() && password != null) {
+        throw internal();
+      }
       Book opened;
       try {
         opened =
@@ -1109,6 +1113,7 @@ public final class BookHolder implements AutoCloseable {
       if (!encrypted) {
         throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
       }
+      finishPendingKeyFile();
       if (file == null
           || !Files.notExists(Rekey.newKeyFilePathFor(file), LinkOption.NOFOLLOW_LINKS)) {
         // Startup recovery could otherwise replace the password wraps written here.
@@ -1345,7 +1350,8 @@ public final class BookHolder implements AutoCloseable {
         KeyFile keys = null;
         if (encrypted) {
           if (!Files.notExists(Rekey.newKeyFilePathFor(file), LinkOption.NOFOLLOW_LINKS)) {
-            // The key file in place is the one before the last re-key: the next start finishes it.
+            // The key file in place is the one before the last re-key: the next unlock or start
+            // finishes it.
             throw new ApiException(500, ErrorCode.BACKUP_FAILED, Map.of());
           }
           try {
@@ -1394,8 +1400,8 @@ public final class BookHolder implements AutoCloseable {
    *     {@code RECOVERY_KEY_INVALID}, 401 {@code BACKUP_PASSWORD_WRONG} or {@code UNLOCK_FAILED},
    *     409 {@code BOOK_EXISTS} (not confirmed, or one appeared meanwhile) or {@code BOOK_BUSY},
    *     423 {@code BOOK_LOCKED}, 500 {@code RESTORE_FAILED}; the live book is then unchanged. Or
-   *     500 {@code RESTORE_KEY_FILE_PENDING}: the backup is restored, and the next start finishes
-   *     its key file
+   *     500 {@code RESTORE_KEY_FILE_PENDING}: the backup is restored, and the next unlock or start
+   *     finishes its key file
    */
   BookStatus restore(
       InputStream in,
@@ -1495,7 +1501,7 @@ public final class BookHolder implements AutoCloseable {
     keyFileUnchecked = byRecoveryKey && staged.dataKey() != null;
     log.event(Code.BOOK_RESTORED).emit();
     if (failed != null && failed.reason() == RekeyException.Reason.KEY_FILE_PENDING) {
-      // The book is open; the next start finishes its key file.
+      // The book is open; the next unlock or start finishes its key file.
       throw new ApiException(500, ErrorCode.RESTORE_KEY_FILE_PENDING, Map.of());
     }
     return status();
@@ -1627,7 +1633,7 @@ public final class BookHolder implements AutoCloseable {
     reopen(newKey, newKey != null);
     log.event(done).emit();
     if (failed != null && failed.reason() == RekeyException.Reason.KEY_FILE_PENDING) {
-      // The book is open with its new key; the next start finishes the key file.
+      // The book is open with its new key; the next unlock or start finishes the key file.
       throw internal();
     }
     return status();
@@ -1706,11 +1712,30 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
+   * Under attempts, so that no re-key or restore is running: puts in place the key file that one
+   * could not rename over the old one ({@code KEY_FILE_PENDING}), as a start does.
+   *
+   * @return false if the book was replaced and its key file is still pending; {@link Rekey#recover}
+   *     has logged why
+   */
+  private boolean finishPendingKeyFile() {
+    if (file == null || Files.notExists(Rekey.newKeyFilePathFor(file), LinkOption.NOFOLLOW_LINKS)) {
+      return true;
+    }
+    Rekey.recover(file, log);
+    return !Rekey.keyFilePending(file);
+  }
+
+  /**
    * Under attempts, after the throttle's check: the data key from the key file with the password,
    * checked to open this book (the key file could be another book's, paired with this one by a
    * restore, with the same password). The caller zeroes the key.
    */
   private Unwrapped unwrapChecked(byte[] password, String client, boolean exempt) {
+    if (!finishPendingKeyFile()) {
+      // The key file in place is the one before the re-key: its password wrap is not to be tried.
+      throw internal();
+    }
     KeyFile keys;
     byte[] dataKey;
     try {

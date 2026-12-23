@@ -561,22 +561,99 @@ class BookRekeyApiTest {
     assertNothingLogged();
   }
 
+  /**
+   * Rotates the key of an unlocked book, then puts the old key file back and leaves the new one at
+   * {@code <book>.keys.new}, as a rotation that could not rename it does. Returns the new recovery
+   * key.
+   */
+  private String rotateLeavingTheKeyFilePending(Path file) throws Exception {
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    byte[] oldKeys = Files.readAllBytes(KeyFile.pathFor(file));
+    String recovery = shown(beginRotate());
+    assertState(finish("/api/book/rotate", lastGroup(recovery)), "UNLOCKED", true);
+    Files.move(KeyFile.pathFor(file), Rekey.newKeyFilePathFor(file));
+    Files.write(KeyFile.pathFor(file), oldKeys);
+    return recovery;
+  }
+
   @Test
-  void changePasswordRefusesToOverwriteKeyWrapsWhilePromotionIsPending() throws Exception {
-    Path file = tmp.resolve(CANARY_DIR).resolve("pending.sqlite");
+  void unlockWithThePasswordFinishesAPendingKeyFileFirst() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pending-unlock.sqlite");
     encryptedBook(file);
+    start(file);
+    rotateLeavingTheKeyFilePending(file);
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+
+    assertFalse(Files.exists(Rekey.newKeyFilePathFor(file)));
+    assertServesData();
+    assertTrue(logged().contains("book.rekey_recovered"));
+    assertNothingLogged();
+  }
+
+  @Test
+  void showingTheRecoveryKeyFinishesAPendingKeyFileFirst() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pending-show.sqlite");
+    encryptedBook(file);
+    start(file);
+    String recovery = rotateLeavingTheKeyFilePending(file);
+
+    Resp r = post("/api/book/recovery-key", "{\"password\":" + q(PASSWORD) + "}");
+
+    assertEquals(recovery, shown(r));
+    assertFalse(Files.exists(Rekey.newKeyFilePathFor(file)));
+    assertNothingLogged();
+  }
+
+  @Test
+  void changePasswordFinishesAPendingKeyFileFirst() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pending-change.sqlite");
+    encryptedBook(file);
+    start(file);
+    rotateLeavingTheKeyFilePending(file);
+
+    assertState(changePasswordWithPassword(PASSWORD, NEW_PASSWORD), "UNLOCKED", true);
+
+    assertFalse(Files.exists(Rekey.newKeyFilePathFor(file)));
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertState(unlock(NEW_PASSWORD), "UNLOCKED", true);
+    assertServesData();
+    assertNothingLogged();
+  }
+
+  @Test
+  void aPendingKeyFileThatCannotBeFinishedFailsThePasswordButNotTheRecoveryKey() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pending-stuck.sqlite");
+    byte[] key = encryptedBook(file);
+    String recovery = new String(RecoveryKey.format(key));
+    secrets.add(recovery);
     start(file);
     assertState(unlock(PASSWORD), "UNLOCKED", true);
     Path keys = KeyFile.pathFor(file);
     byte[] before = Files.readAllBytes(keys);
+    // Nothing can be renamed over a folder that holds something, on any system.
     Path pending = Rekey.newKeyFilePathFor(file);
-    Files.copy(keys, pending);
+    Files.write(pending, before);
+    Files.delete(keys);
+    Files.createDirectory(keys);
+    Files.writeString(keys.resolve("CANARY_PENDING_52d1"), "");
 
     assertError(changePasswordWithPassword(PASSWORD, NEW_PASSWORD), 500, "INTERNAL_ERROR");
-
-    assertArrayEquals(before, Files.readAllBytes(keys));
+    assertError(
+        post("/api/book/recovery-key", "{\"password\":" + q(PASSWORD) + "}"),
+        500,
+        "INTERNAL_ERROR");
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertError(unlock(PASSWORD), 500, "INTERNAL_ERROR");
+    assertState(get("/api/book/state"), "LOCKED", true);
     assertArrayEquals(before, Files.readAllBytes(pending));
+
+    assertState(unlockWithRecoveryKey(recovery), "UNLOCKED", true);
     assertServesData();
+    assertTrue(logged().contains("book.cleanup_failed"));
+    assertFalse(logged().contains("CANARY_PENDING_52d1"));
+    assertNothingLogged();
   }
 
   @Test

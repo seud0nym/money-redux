@@ -431,7 +431,7 @@
     "BACKUP_FAILED": "The backup could not be made. The server's disk may be full, or the book may be damaged: the server's log has the reason.",
     "BACKUP_TOO_LARGE": "The backup would be too large for the app to restore, so none was made. To keep a copy of this book, stop the server or close the app, then copy the book file, and its key file if there is one, somewhere safe.",
     "BACKUP_PASSWORD_UNCHECKED": "This book was opened with its recovery key, so the app cannot tell whether its password would open the backup. Lock the book and unlock it with its password, or change the password in Security above. Then make the backup.",
-    "RESTORE_KEY_FILE_PENDING": "The backup is restored and its book is open, but its key file is not in place yet. Close the app or stop the server, and start it again to finish. Until then, only the recovery key unlocks an encrypted book.",
+    "RESTORE_KEY_FILE_PENDING": "The backup is restored and its book is open, but its key file is not in place yet. Close the app or stop the server, and start it again to finish. For an encrypted book, locking and unlocking it also finishes, and until then the recovery key still unlocks it.",
     "BACKUP_PASSWORD_WRONG": "That is not the backup's password.",
     "BACKUP_INVALID": "This file is not a complete backup of a book: it is damaged, cut off or something else. Nothing was changed.",
     "BACKUP_TOO_NEW": "This backup was made by a newer version of the app. Update the app, then restore it.",
