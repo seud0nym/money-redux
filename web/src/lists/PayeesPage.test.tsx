@@ -340,6 +340,30 @@ describe('payees page', () => {
       expect(screen.queryByText('Show earlier')).not.toBeInTheDocument()
     }, 60_000)
 
+    it('starts at the letter again when it is pressed again', async () => {
+      renderPage()
+      const m = await letter('Payees starting with M')
+      await userEvent.click(m)
+      await screen.findByText('Mike Canary')
+      await userEvent.click(screen.getByText('Show earlier').closest('button')!)
+      await screen.findByText('Canary 1249')
+      await userEvent.click(m)
+      await waitFor(() => expect(screen.queryByText('Canary 1249')).not.toBeInTheDocument())
+      expect(screen.getByText('Mike Canary')).toBeInTheDocument()
+    }, 60_000)
+
+    it('says when the letters could not be loaded', async () => {
+      get.mockImplementation(async (path: string) =>
+        path === '/api/payees/letters'
+          ? { data: undefined, error: { code: 'INTERNAL', params: {} } }
+          : { data: { payees: PAYEES }, error: undefined },
+      )
+      renderPage()
+      expect(await screen.findByText('The letters could not be loaded.')).toBeInTheDocument()
+      expect(screen.queryByRole('group', { name: 'Jump to letter' })).not.toBeInTheDocument()
+      expect(screen.getByText('Canary Alpha')).toBeInTheDocument()
+    })
+
     it('keeps to the letter when a change moves where it starts', async () => {
       renderPage()
       await userEvent.click(await letter('Payees starting with M'))

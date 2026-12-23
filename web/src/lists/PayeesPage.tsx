@@ -17,11 +17,15 @@ export function PayeesPage() {
   const [query] = useDebouncedValue(search.trim(), 200)
   const letters = usePayeeLetters(showHidden)
   // The letter, not its place in the list: a hide, rename or merge moves the place.
-  const [letter, setLetter] = useState<string | null>(null)
+  // Each press is its own jump, so pressing a letter again drops the earlier pages loaded since.
+  const [{ letter, jump }, setJump] = useState<{ letter: string | null; jump: number }>({
+    letter: null,
+    jump: 0,
+  })
   // A search has its own order, so the letters are put away while one is typed or shown.
   const searching = search.trim() !== '' || query !== ''
   const start = query ? 0 : (letters.data?.find((l) => l.letter === letter)?.offset ?? 0)
-  const payees = usePayeePages(query, showHidden, start)
+  const payees = usePayeePages(query, showHidden, start, jump)
   const hide = useHidePayee()
   const [editing, setEditing] = useState<PayeeItem | null>(null)
   const [merging, setMerging] = useState<PayeeItem | null>(null)
@@ -36,8 +40,15 @@ export function PayeesPage() {
         showHidden={showHidden}
         onShowHidden={setShowHidden}
       />
-      {!searching && letters.data && (
-        <LetterBar letters={letters.data} selected={letter} onSelect={setLetter} />
+      {!searching && letters.data && !letters.isError && (
+        <LetterBar
+          letters={letters.data}
+          selected={letter}
+          onSelect={(chosen) => setJump({ letter: chosen, jump: jump + 1 })}
+        />
+      )}
+      {!searching && letters.isError && (
+        <Alert color="red">{t('lists.payees.lettersFailed')}</Alert>
       )}
       {payees.isPending && <Loader aria-label={t('lists.loading')} />}
       {payees.isError && <Alert color="red">{t('lists.payees.failed')}</Alert>}

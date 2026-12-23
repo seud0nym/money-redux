@@ -1039,6 +1039,7 @@
       "empty": "No payees to show.",
       "showEarlier": "Show earlier",
       "letters": "Jump to letter",
+      "lettersFailed": "The letters could not be loaded.",
       "letter": "Payees starting with {{letter}}",
       "digits": "Payees starting with a digit or symbol",
       "afterZ": "Payees listed after Z, such as accented letters",

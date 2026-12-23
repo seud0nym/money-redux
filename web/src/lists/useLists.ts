@@ -42,11 +42,11 @@ async function payeePage(
 
 /**
  * The payees, a page at a time: a book can hold thousands. `start` is where in the list to begin;
- * the pages before it load backwards from there.
+ * the pages before it load backwards from there. A new `jump` starts again, at the same place too.
  */
-export function usePayeePages(q: string, includeHidden: boolean, start: number) {
+export function usePayeePages(q: string, includeHidden: boolean, start: number, jump: number) {
   return useInfiniteQuery({
-    queryKey: ['payees', 'manage', q, includeHidden, start],
+    queryKey: ['payees', 'manage', q, includeHidden, start, jump],
     queryFn: ({ pageParam, signal }) =>
       payeePage(q, includeHidden, pageParam.offset, signal, pageParam.limit),
     initialPageParam: { offset: start, limit: PAGE },
