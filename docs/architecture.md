@@ -198,7 +198,8 @@ Decided in issue #164.
 - **One running app per data folder.** Both modes take an OS lock on `money-redux.lock` in the data folder at start,
   before the book is opened, and hold it until the book is closed (issue #192). A server that finds it taken, whatever
   book it was given, logs `server.data_dir_in_use` and exits: the first account's code, the accounts and an import's
-  working files belong to the app already running.
+  working files belong to the app already running. A `book-file` that is one of the app's own files there, such as the lock file, is
+  refused before the lock is taken (`config.invalid`, `BOOK_FILE_RESERVED`), as the app would empty or replace the book.
 - **A shared location is logged, not refused.** The book may be deliberately placed in a shared folder (#79), so
   startup is not stopped and an existing folder or file is never changed. If group or others can write to the
   book's folder (the real one, if the book is a symbolic link), or read the book file, the app logs the typed event `book.location_shared` (warn), without a path.

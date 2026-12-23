@@ -259,6 +259,22 @@ class ServerModeExitTest {
   }
 
   @Test
+  void aBookAtTheLockFilesPathStopsTheStartAndIsKept() throws Exception {
+    Path book = dataDir().resolve("money-redux.lock");
+    java.nio.file.Files.createDirectories(dataDir());
+    java.nio.file.Files.writeString(book, "CANARY_BOOK");
+    appArgs.add("--book-file=" + book);
+    launch();
+
+    assertTrue(child.waitFor(WAIT_SECONDS, TimeUnit.SECONDS), () -> "never exited:\n" + output());
+    reader.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+    assertEquals(2, child.exitValue(), this::output);
+    assertTrue(output().contains("BOOK_FILE_RESERVED"), this::output);
+    assertFalse(output().contains("money-redux.lock"), "no file name is logged");
+    assertEquals("CANARY_BOOK", java.nio.file.Files.readString(book));
+  }
+
+  @Test
   void aMachineKeyFileInsideTheDataFolderStopsTheStartWithConfigInvalid() throws Exception {
     Path keyFile = dataDir().resolve("machine.key");
     java.nio.file.Files.createDirectories(dataDir());

@@ -50,6 +50,9 @@ final class UserAccounts {
   /** The longest name, in characters. */
   static final int MAX_NAME = 64;
 
+  /** Follows the name of the accounts file while a new one is written. */
+  static final String TEMP_SUFFIX = ".tmp";
+
   private static final int FORMAT = 1;
   private static final long MAX_FILE_BYTES = 1024 * 1024;
   private static final SecureRandom RANDOM = new SecureRandom();
@@ -289,7 +292,7 @@ final class UserAccounts {
           .put("salt", Base64.getEncoder().encodeToString(a.salt()))
           .put("hash", Base64.getEncoder().encodeToString(a.hash()));
     }
-    Path temp = file.resolveSibling(file.getFileName() + ".tmp");
+    Path temp = file.resolveSibling(file.getFileName() + TEMP_SUFFIX);
     try {
       byte[] json = JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(root);
       if (json.length > MAX_FILE_BYTES) {

@@ -63,6 +63,8 @@ public final class Main {
               Path.of(System.getProperty("user.home")));
       // In both modes, before the log folder, which defaults to inside it, is created.
       DataFolder.prepare(config);
+      // Before anything of the app's in the folder is written.
+      BookFileCheck.check(config);
     } catch (ConfigException e) {
       Log early = Log.consoleOnly(System.err); // lint-allow-console
       Log.Event event = early.event(Code.CONFIG_INVALID).with(Field.CONFIG_REASON, e.reason());

@@ -18,6 +18,8 @@ public final class ConfigException extends Exception implements FailureWrapper {
     DATA_DIR_NOT_PRIVATE,
     /** The data folder could not be created, restricted or checked. */
     DATA_DIR_UNUSABLE,
+    /** The book file is one of the app's own files in the data folder. */
+    BOOK_FILE_RESERVED,
     /**
      * The machine key file ({@code book-key-file}) is inside the data folder or the book's folder,
      * where a backup of one would carry both.
