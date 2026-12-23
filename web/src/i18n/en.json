@@ -815,7 +815,10 @@
       "end": "End bill",
       "endTitle": "End bill",
       "endConfirm": "End this bill? There will be no more occurrences. Transactions already entered are kept. This cannot be undone.",
-      "ended": "This bill has ended and can no longer be changed."
+      "ended": "This bill has ended and can no longer be changed.",
+      "delete": "Delete bill",
+      "deleteTitle": "Delete bill",
+      "deleteConfirm": "Delete this bill? It will be removed, along with any changes made to single occurrences. This cannot be undone."
     },
     "occurrence": {
       "title": "Change this occurrence",

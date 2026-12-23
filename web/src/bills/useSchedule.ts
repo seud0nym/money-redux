@@ -123,6 +123,20 @@ export function useEndSchedule() {
   })
 }
 
+/** Deletes a schedule that no transaction was entered from, at the version read. */
+export function useDeleteSchedule() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ uid, version }: { uid: string; version: number }) => {
+      const { error, response } = await api.DELETE('/api/schedules/{uid}', {
+        params: { path: { uid }, query: { version } },
+      })
+      if (error || !response.ok) throw apiError(error)
+    },
+    onSuccess: () => refresh(client),
+  })
+}
+
 /** What happens to one occurrence: changed (date, amount or both), or the change undone. */
 export interface OccurrenceWrite {
   uid: string
