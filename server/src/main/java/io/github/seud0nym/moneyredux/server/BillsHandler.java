@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
@@ -81,10 +82,12 @@ final class BillsHandler {
     List<List<Occurrences.Occurrence>> projected =
         Occurrences.project(
             ScheduleStore.plans(schedules), until, ScheduleStore.booked(dsl), today);
+    // What the amounts of a reminder with no account are in: nothing else says.
+    String base = dsl.select(BOOK.BASE_CURRENCY_CODE).from(BOOK).fetchOne(BOOK.BASE_CURRENCY_CODE);
     for (int i = 0; i < schedules.size(); i++) {
       ScheduleStore.Loaded s = schedules.get(i);
       for (Occurrences.Occurrence o : projected.get(i)) {
-        entries.add(new Entry(o.dueOn(), s.id(), o.occurrenceOn(), bill(s, o, today)));
+        entries.add(new Entry(o.dueOn(), s.id(), o.occurrenceOn(), bill(s, o, today, base)));
       }
     }
     entries.sort(
@@ -94,7 +97,8 @@ final class BillsHandler {
     return new BillList(entries.stream().map(Entry::bill).toList());
   }
 
-  private static Bill bill(ScheduleStore.Loaded s, Occurrences.Occurrence o, LocalDate today) {
+  private static Bill bill(
+      ScheduleStore.Loaded s, Occurrences.Occurrence o, LocalDate today, String base) {
     List<BillLine> lines = new ArrayList<>(s.lines().size());
     for (int i = 0; i < s.lines().size(); i++) {
       ScheduleStore.LineInfo l = s.lines().get(i);
@@ -116,7 +120,7 @@ final class BillsHandler {
         o.dueOn().isBefore(today),
         s.accountUid(),
         s.accountName(),
-        s.currency(),
+        s.currency() != null ? s.currency() : base,
         s.payeeUid(),
         s.payeeName(),
         s.memo(),
