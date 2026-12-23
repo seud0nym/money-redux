@@ -632,10 +632,12 @@ class BookRekeyApiTest {
     assertState(unlock(PASSWORD), "UNLOCKED", true);
     Path keys = KeyFile.pathFor(file);
     byte[] before = Files.readAllBytes(keys);
-    // A folder cannot be renamed over the key file.
+    // Nothing can be renamed over a folder that holds something, on any system.
     Path pending = Rekey.newKeyFilePathFor(file);
-    Files.createDirectory(pending);
-    Files.writeString(pending.resolve("CANARY_PENDING_52d1"), "");
+    Files.write(pending, before);
+    Files.delete(keys);
+    Files.createDirectory(keys);
+    Files.writeString(keys.resolve("CANARY_PENDING_52d1"), "");
 
     assertError(changePasswordWithPassword(PASSWORD, NEW_PASSWORD), 500, "INTERNAL_ERROR");
     assertError(
@@ -645,7 +647,7 @@ class BookRekeyApiTest {
     assertState(post("/api/book/lock", null), "LOCKED", true);
     assertError(unlock(PASSWORD), 500, "INTERNAL_ERROR");
     assertState(get("/api/book/state"), "LOCKED", true);
-    assertArrayEquals(before, Files.readAllBytes(keys));
+    assertArrayEquals(before, Files.readAllBytes(pending));
 
     assertState(unlockWithRecoveryKey(recovery), "UNLOCKED", true);
     assertServesData();
