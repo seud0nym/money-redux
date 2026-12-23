@@ -45,17 +45,20 @@ function AppAccounts({ names = [] }: { names?: string[] }) {
   )
 }
 
-/** What a refused re-import would remove, and the box that lets the next one do it. */
+/**
+ * What a refused re-import would remove, and the box that lets the next one do it. Without
+ * `onConfirm`, for a window that may not import, there is no box.
+ */
 function Removal({
   removal,
-  confirmed,
+  confirmed = false,
   onConfirm,
-  disabled,
+  disabled = false,
 }: {
   removal: NonNullable<ImportStatus['removal']>
-  confirmed: boolean
-  onConfirm: (confirmed: boolean) => void
-  disabled: boolean
+  confirmed?: boolean
+  onConfirm?: (confirmed: boolean) => void
+  disabled?: boolean
 }) {
   const { t } = useTranslation()
   const number = new Intl.NumberFormat(useFormatLocale())
@@ -75,13 +78,17 @@ function Removal({
         </Table>
         <AppAccounts names={removal.appAccounts} />
         <Text>{t('import.unchanged')}</Text>
-        <Checkbox
-          label={t('import.removal.confirm', { count: removal.total })}
-          checked={confirmed}
-          onChange={(e) => onConfirm(e.currentTarget.checked)}
-          disabled={disabled}
-        />
-        <Text>{t('import.removal.again')}</Text>
+        {onConfirm && (
+          <>
+            <Checkbox
+              label={t('import.removal.confirm', { count: removal.total })}
+              checked={confirmed}
+              onChange={(e) => onConfirm(e.currentTarget.checked)}
+              disabled={disabled}
+            />
+            <Text>{t('import.removal.again')}</Text>
+          </>
+        )}
       </Stack>
     </Alert>
   )
@@ -234,6 +241,7 @@ export function ImportPage({
         // The server refuses every import from this window, with a password or without.
         <Stack gap="sm" maw={480} align="flex-start">
           <SecretsBlockedNotice />
+          {removal && <Removal removal={removal} />}
           {back}
         </Stack>
       ) : (

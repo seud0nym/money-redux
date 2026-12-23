@@ -233,6 +233,23 @@ describe('ImportPage', () => {
       expect(screen.queryByText('The import did not finish')).not.toBeInTheDocument()
     })
 
+    it('says so without the box in a window that may not send secrets', async () => {
+      info(refused)
+      const client = createQueryClient()
+      client.setQueryData(BOOK_STATE_KEY, {
+        state: 'UNLOCKED',
+        encrypted: false,
+        secretsAllowed: false,
+      })
+      renderPage(false, client)
+      expect(await screen.findByTestId('secrets-blocked')).toBeInTheDocument()
+      expect(
+        screen.getByRole('table', { name: 'Entries made here would be removed' }),
+      ).toBeInTheDocument()
+      expect(screen.getByText('Your book was not changed.')).toBeInTheDocument()
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    })
+
     it('sends the number confirmed only when the box is ticked', async () => {
       info(refused)
       const form = stubUpload()
