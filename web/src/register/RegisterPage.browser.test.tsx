@@ -211,11 +211,13 @@ describe.each([
 })
 
 it('keeps the form in view with the filters on two lines', async () => {
-  await open(1920, 700)
-  const filters = () => screen.getByLabelText('Jump to date').getBoundingClientRect().top
-  const oneLine = filters()
-  await resize(800, 700)
-  expect(filters()).toBeGreaterThan(oneLine + 20)
+  await open(900, 700)
+  const text = screen.getByLabelText('Filter')
+  const jump = screen.getByLabelText('Jump to date')
+  // Where the line breaks depends on the machine's fonts. A wide first filter breaks it on any.
+  text.style.width = '30rem'
+  await settle()
+  expect(jump.getBoundingClientRect().top).toBeGreaterThan(text.getBoundingClientRect().bottom)
   expectFitted()
 })
 
