@@ -726,6 +726,135 @@ class RekeyTest {
     assertEquals(rows, countsWithPassword(file, NEW_PASSWORD), op.name());
   }
 
+  // ---- a file at the key file's name that is not the book's (issue #429) ------------------------
+
+  private static final String CANARY_STRAY = "CANARY_STRAY_KEY_FILE_6d20";
+
+  /** Every step of encrypting; null: before it starts. */
+  static Stream<Step> encryptSteps() {
+    return Stream.concat(
+        Stream.of((Step) null),
+        Stream.of(Step.COPIED, Step.VERIFIED, Step.NEW_KEY_FILE_WRITTEN, Step.BOOK_REPLACED));
+  }
+
+  @ParameterizedTest(name = "appears after {0}")
+  @MethodSource("encryptSteps")
+  void encryptingSetsAsideAFileThatIsAtTheKeyFilesName(Step appears) throws Exception {
+    makePlain(file);
+    Map<String, Long> rows = countsPlain(file);
+    byte[] newKey = BookUnlock.newDataKey();
+    if (appears == null) {
+      Files.writeString(KeyFile.pathFor(file), CANARY_STRAY);
+    }
+
+    Rekey.run(
+        file,
+        null,
+        newKey,
+        keysFor(newKey, NEW_PASSWORD),
+        log,
+        step -> {
+          if (step == appears) {
+            assertDoesNotThrow(() -> Files.writeString(KeyFile.pathFor(file), CANARY_STRAY));
+          }
+        });
+
+    assertEquals(CANARY_STRAY, Files.readString(Rekey.unusedKeyFilePathFor(file)));
+    assertNewBookOpens(Op.ENCRYPT, null, newKey, rows);
+    assertNoRekeyResidue(file);
+    assertEquals(Recovery.NOTHING, Rekey.recover(file, log));
+    assertStrayLogged(List.of(newKey));
+  }
+
+  @Test
+  void encryptingKeepsAnEarlierUnusedKeyFileToo() throws Exception {
+    makePlain(file);
+    Files.writeString(Rekey.unusedKeyFilePathFor(file), "CANARY_EARLIER_UNUSED_KEY_FILE");
+    Files.writeString(KeyFile.pathFor(file), CANARY_STRAY);
+    byte[] newKey = BookUnlock.newDataKey();
+
+    Rekey.encrypt(file, newKey, keysFor(newKey, NEW_PASSWORD), log);
+
+    assertEquals(
+        "CANARY_EARLIER_UNUSED_KEY_FILE", Files.readString(Rekey.unusedKeyFilePathFor(file)));
+    assertEquals(CANARY_STRAY, Files.readString(sibling(file, ".keys.unused.2")));
+    assertArrayEquals(newKey, KeyFile.read(file, log).unwrap(KeyFile.PASSWORD, NEW_PASSWORD));
+  }
+
+  @ParameterizedTest(name = "crashed after {0}")
+  @MethodSource("encryptCrashes")
+  void aCrashWhileEncryptingKeepsAFileThatWasAtTheKeyFilesName(Step crashAfter) throws Exception {
+    makePlain(file);
+    Map<String, Long> rows = countsPlain(file);
+    Files.writeString(KeyFile.pathFor(file), CANARY_STRAY);
+    byte[] newKey = BookUnlock.newDataKey();
+
+    RekeyCrash.runAndCrashAfter(file, null, newKey, keysFor(newKey, NEW_PASSWORD), log, crashAfter);
+    // Twice: a start that deletes the copy leaves the file beside the plain book for the next.
+    Rekey.recover(file, log);
+    Rekey.recover(file, log);
+
+    assertEquals(CANARY_STRAY, Files.readString(Rekey.unusedKeyFilePathFor(file)));
+    assertNoRekeyResidue(file);
+    if (crashAfter == Step.BOOK_REPLACED || crashAfter == Step.KEY_FILE_REPLACED) {
+      assertNewBookOpens(Op.ENCRYPT, null, newKey, rows);
+    } else {
+      assertFalse(Files.exists(KeyFile.pathFor(file)));
+      assertEquals(rows, countsPlain(file));
+    }
+    assertEquals(Recovery.NOTHING, Rekey.recover(file, log));
+    assertStrayLogged(List.of(newKey));
+  }
+
+  static Stream<Step> encryptCrashes() {
+    return Stream.of(Step.values()).filter(s -> s != Step.BOOK_LINKED);
+  }
+
+  /** A crash after the key file took its name, before the staged name was dropped. */
+  @Test
+  void aStagedKeyFileThatIsASecondLinkToTheKeyFileIsRemovedAtStart() throws Exception {
+    byte[] key = makeEncrypted(file);
+    try {
+      Files.createLink(Rekey.newKeyFilePathFor(file), KeyFile.pathFor(file));
+    } catch (IOException | UnsupportedOperationException e) {
+      assumeTrue(false, "needs hard links");
+    }
+
+    assertEquals(Recovery.KEY_FILE_FINISHED, Rekey.recover(file, log));
+
+    assertNoRekeyResidue(file);
+    assertArrayEquals(key, KeyFile.read(file, log).unwrap(KeyFile.PASSWORD, PASSWORD));
+    assertEquals(Recovery.NOTHING, Rekey.recover(file, log));
+  }
+
+  @Test
+  void rotatingLeavesNoCopyOfTheOldWraps() throws Exception {
+    byte[] oldKey = makeEncrypted(file);
+    byte[] oldKeyFile = bytes(KeyFile.pathFor(file));
+    byte[] newKey = BookUnlock.newDataKey();
+
+    Rekey.rotate(file, oldKey, newKey, keysFor(newKey, NEW_PASSWORD), log);
+
+    assertArrayEquals(newKey, KeyFile.read(file, log).unwrap(KeyFile.PASSWORD, NEW_PASSWORD));
+    try (Stream<Path> files = Files.list(file.getParent())) {
+      for (Path p : files.toList()) {
+        assertFalse(Arrays.equals(oldKeyFile, bytes(p)), "a copy of the old key file is left");
+      }
+    }
+    assertFalse(Files.exists(Rekey.unusedKeyFilePathFor(file)));
+    assertFalse(out.toString(UTF_8).contains("book.key_file_unused"));
+  }
+
+  private void assertStrayLogged(List<byte[]> keys) {
+    String logged = out.toString(UTF_8);
+    assertTrue(logged.contains("book.key_file_unused"), "setting it aside is logged");
+    String all = logged + console.toString(UTF_8);
+    assertFalse(all.contains(CANARY_STRAY), "the file's content is logged");
+    for (String secret : forbidden(keys)) {
+      assertFalse(all.contains(secret), "logged a secret of length " + secret.length());
+    }
+  }
+
   @Test
   void aKeysNewBesideAPlainBookIsSetAsideAsKeysUnusedAndTheBookOpens() throws Exception {
     makePlain(file);
