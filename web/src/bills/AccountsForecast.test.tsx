@@ -378,4 +378,66 @@ describe('forecast chart options', () => {
     ])
     expect(tip).toBe('1/2/30<br/>Total: $600.00<br/>Canary Euro: €70.00')
   })
+
+  type Line = {
+    name: string
+    z?: number
+    areaStyle?: { color: string; opacity: number }
+    lineStyle: { color?: string; type?: string | number[] }
+    markPoint?: { data: unknown[] }
+  }
+  const build = (set: typeof forecastSet, dark: boolean) =>
+    forecastOption(set, {
+      names,
+      totalName: 'Total',
+      lowName: 'Low point',
+      digits: TEST_MINOR_UNITS,
+      locale: 'en-US',
+      dark,
+    })
+  const linesOf = (o: ReturnType<typeof build>) => o.series as unknown as Line[]
+
+  it.each([false, true])('draws the total as an area behind the accounts (dark: %s)', (dark) => {
+    const [total, ...rest] = linesOf(build(forecastSet, dark))
+    expect(total.name).toBe('total')
+    expect(total.areaStyle?.opacity).toBeLessThan(0.5)
+    for (const a of rest) {
+      expect(a.areaStyle).toBeUndefined()
+      expect(a.z).toBeGreaterThan(total.z!)
+    }
+  })
+
+  it.each([false, true])('sets faint grid lines and a stronger zero line (dark: %s)', (dark) => {
+    const o = build(forecastSet, dark)
+    const grid = o.yAxis.splitLine.lineStyle.color
+    const zero = o.xAxis.axisLine.lineStyle.color
+    expect(o.xAxis.axisLine.onZero).toBe(true)
+    expect(zero).not.toBe(grid)
+    expect(linesOf(o).map((s) => s.lineStyle.color)).not.toContain(grid)
+  })
+
+  it('shows one account once, with the low points on its line', () => {
+    const one = {
+      ...forecastSet,
+      accounts: [forecastSet.accounts[0], forecastSet.accounts[2]],
+    }
+    const o = build(one, false)
+    const lines = linesOf(o)
+    expect(lines.map((s) => s.name)).toEqual(['account:a-1', 'account:a-4'])
+    expect(lines[0].areaStyle).toBeUndefined()
+    expect(lines[0].markPoint?.data).toHaveLength(1)
+    expect(lines[1].markPoint).toBeUndefined()
+    expect(o.legend.selected).toEqual({ 'account:a-4': false })
+  })
+
+  it.each([false, true])('gives each of many accounts its own look (dark: %s)', (dark) => {
+    const many = {
+      ...forecastSet,
+      accounts: Array.from({ length: 12 }, (_, i) => line(`m-${i}`, 'USD', true, [1, 2, 3])),
+    }
+    const looks = linesOf(build(many, dark))
+      .slice(1)
+      .map((s) => JSON.stringify([s.lineStyle.color, s.lineStyle.type]))
+    expect(new Set(looks).size).toBe(12)
+  })
 })

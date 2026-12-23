@@ -1,6 +1,7 @@
 import { ActionIcon, Box, Group, Loader, Stack, Text, useComputedColorScheme } from '@mantine/core'
 import { Suspense, lazy, useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { CHART_COLORS } from '../lib/chartColors'
 import { dateFormatter, today } from '../lib/date'
 import type { MinorUnits } from '../lib/currency'
 import { formatMoney } from '../lib/money'
@@ -14,11 +15,7 @@ const AllocationChart = lazy(() =>
   import('./AllocationChart').then((m) => ({ default: m.AllocationChart })),
 )
 
-// A validated categorical palette, one colour for each slice of its own, then grey for "Other".
-const COLORS = {
-  light: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17'],
-  dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23'],
-}
+// One palette colour for each slice of its own, then grey for "Other".
 const OTHER_COLOR = '#868e96'
 
 const plain = { listStyle: 'none', margin: 0, padding: 0 } as const
@@ -62,7 +59,7 @@ function Line({
 function Allocation({ data, units }: { data: Portfolio; units: MinorUnits }) {
   const { t } = useTranslation()
   const locale = useFormatLocale()
-  const colors = COLORS[useComputedColorScheme('light') === 'dark' ? 'dark' : 'light']
+  const colors = CHART_COLORS[useComputedColorScheme('light') === 'dark' ? 'dark' : 'light']
   const [open, setOpen] = useState(false)
   const otherId = useId()
   const leftOutId = useId()

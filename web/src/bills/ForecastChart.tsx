@@ -10,6 +10,7 @@ import * as echarts from 'echarts/core'
 import { SVGRenderer } from 'echarts/renderers'
 import { useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { CHART_COLORS } from '../lib/chartColors'
 import { dateFormatter } from '../lib/date'
 import { formatMoney } from '../lib/money'
 import { useFormatLocale } from '../settings/FormatSettings'
@@ -26,6 +27,30 @@ echarts.use([
 
 const TOTAL_KEY = 'total'
 const ACCOUNT_KEY = 'account:'
+
+// Account lines cross each other, so they take only the palette's first three colours, which are
+// safe in any pairing, and then change their dash: twelve accounts before a look repeats.
+const LINE_COLORS = 3
+const DASHES = ['solid', [8, 4], [2, 3], [10, 3, 2, 3]]
+
+const CHROME = {
+  light: {
+    grid: '#ececec',
+    zero: '#5c5f66',
+    total: '#868e96',
+    fill: 0.22,
+    text: '#444',
+    off: '#ccc',
+  },
+  dark: {
+    grid: '#353535',
+    zero: '#a6a7ab',
+    total: '#909296',
+    fill: 0.28,
+    text: '#c9c9c9',
+    off: '#5c5f66',
+  },
+}
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -44,8 +69,9 @@ export interface ForecastOptionInput {
 }
 
 /**
- * The chart options for a forecast: a line for the total and one for each account, each toggled
- * from the legend. An account outside the total's currency starts hidden, as its balances do not
+ * The chart options for a forecast: the total as an area and a line for each account over it, each
+ * toggled from the legend. A total of one account is that account's line, not drawn again, and
+ * carries the low points. An account outside the total's currency starts hidden, as its balances do not
  * share the total's scale. Balances are plotted as numbers of minor units, which are exact below
  * 2^53; every label and tooltip is formatted from the integer cents with `Intl`.
  */
@@ -75,13 +101,68 @@ export function forecastOption(forecast: ForecastSet, input: ForecastOptionInput
     [TOTAL_KEY, money],
     ...accounts.map((a) => [a.key, moneyIn(a.currency)] as const),
   ])
+  const theme = dark ? 'dark' : 'light'
+  const chrome = CHROME[theme]
+  const counted = accounts.filter((a) => a.inTotal)
+  const only = counted.length === 1 ? counted[0] : undefined
+  const markPoint = {
+    symbol: 'circle',
+    symbolSize: 12,
+    itemStyle: { color: '#d93a2f' },
+    label: { show: false },
+    tooltip: {
+      formatter: (p: { name?: string; value?: unknown }) =>
+        `${lowName}: ${date(p.name ?? '')} ${money(Number(p.value))}`,
+    },
+    data: lows.map((d) => ({
+      name: d.on,
+      coord: [d.on, d.balanceCents],
+      value: d.balanceCents,
+    })),
+  }
+  const total = {
+    name: TOTAL_KEY,
+    type: 'line',
+    step: 'end',
+    showSymbol: false,
+    z: 1,
+    // The legend's symbol takes the item's colour, not the line's.
+    itemStyle: { color: chrome.total },
+    lineStyle: { width: 1, color: chrome.total },
+    // With two or more accounts the total is a light area behind them, filled to the zero line.
+    areaStyle:
+      counted.length > 1
+        ? { color: chrome.total, opacity: chrome.fill, origin: 'auto' }
+        : undefined,
+    data: days.map((d) => d.balanceCents),
+    markPoint,
+  }
+  // Accounts in the total start shown, so they take the first looks.
+  const looks = [...counted, ...accounts.filter((a) => !a.inTotal)]
+  const lines = accounts.map((a) => {
+    const i = looks.indexOf(a)
+    const color = CHART_COLORS[theme][i % LINE_COLORS]
+    return {
+      name: a.key,
+      type: 'line',
+      step: 'end',
+      showSymbol: false,
+      z: 3,
+      itemStyle: { color },
+      lineStyle: { width: 2, color, type: DASHES[Math.floor(i / LINE_COLORS) % DASHES.length] },
+      data: a.days.map((d) => d.balanceCents),
+      markPoint: a === only ? markPoint : undefined,
+    }
+  })
   return {
     animation: false,
-    textStyle: { color: dark ? '#c9c9c9' : '#444' },
+    textStyle: { color: chrome.text },
     legend: {
       top: 0,
       type: 'scroll',
-      textStyle: { color: dark ? '#c9c9c9' : '#444' },
+      textStyle: { color: chrome.text },
+      // A switched-off line must look off in either theme.
+      inactiveColor: chrome.off,
       formatter: (key: string) => labels.get(key) ?? key,
       selected: Object.fromEntries(accounts.filter((a) => !a.inTotal).map((a) => [a.key, false])),
     },
@@ -101,48 +182,19 @@ export function forecastOption(forecast: ForecastSet, input: ForecastOptionInput
     xAxis: {
       type: 'category',
       data: days.map((d) => d.on),
-      axisLabel: { formatter: (v: string) => date(v) },
+      axisLabel: { color: chrome.text, formatter: (v: string) => date(v) },
       axisPointer: { label: { formatter: (p: { value: string }) => date(p.value) } },
+      // The axis sits at zero, so this is the zero line when balances cross it.
+      axisLine: { onZero: true, lineStyle: { color: chrome.zero } },
     },
     yAxis: {
       type: 'value',
       // Ticks stay whole cents: the money formatter takes integers only.
       minInterval: 1,
-      axisLabel: { formatter: (v: number) => money(v) },
+      axisLabel: { color: chrome.text, formatter: (v: number) => money(v) },
+      splitLine: { lineStyle: { color: chrome.grid } },
     },
-    series: [
-      {
-        name: TOTAL_KEY,
-        type: 'line',
-        step: 'end',
-        showSymbol: false,
-        lineStyle: { width: 3 },
-        data: days.map((d) => d.balanceCents),
-        markPoint: {
-          symbol: 'circle',
-          symbolSize: 12,
-          itemStyle: { color: '#d93a2f' },
-          label: { show: false },
-          tooltip: {
-            formatter: (p: { name?: string; value?: unknown }) =>
-              `${lowName}: ${date(p.name ?? '')} ${money(Number(p.value))}`,
-          },
-          data: lows.map((d) => ({
-            name: d.on,
-            coord: [d.on, d.balanceCents],
-            value: d.balanceCents,
-          })),
-        },
-      },
-      ...accounts.map((a) => ({
-        name: a.key,
-        type: 'line',
-        step: 'end',
-        showSymbol: false,
-        lineStyle: { width: 1.5 },
-        data: a.days.map((d) => d.balanceCents),
-      })),
-    ],
+    series: only ? lines : [total, ...lines],
   }
 }
 
