@@ -57,6 +57,11 @@ class StandaloneOriginTest {
   private Guard guard;
   private WindowTracker tracker;
   private BookHolder holder;
+
+  /** Opened by the test itself, so the holder leaves them for the test to close. */
+  private Book ownBook;
+
+  private ImportService ownImports;
   private int port;
 
   @AfterEach
@@ -69,6 +74,12 @@ class StandaloneOriginTest {
     }
     if (holder != null) {
       holder.close();
+    }
+    if (ownImports != null) {
+      ownImports.close(); // first: it waits for a run that is using the book
+    }
+    if (ownBook != null) {
+      ownBook.close();
     }
   }
 
@@ -94,13 +105,14 @@ class StandaloneOriginTest {
   /** An open plain book, with an import service whose extractor only counts calls. */
   private void startWithImports() throws Exception {
     Path file = tmp.resolve("synthetic-book.sqlite");
-    Book book = Book.create(file, log);
+    ownBook = Book.create(file, log);
     Extractor counting =
         (money, password, workDir) -> {
           extractions.incrementAndGet();
           throw new ExtractFailed(ExtractFailed.Kind.FAILED);
         };
-    start(file, BookHolder.of(book, new ImportService(book, counting, tmp.resolve("imp"), log)));
+    ownImports = new ImportService(ownBook, counting, tmp.resolve("imp"), log);
+    start(file, BookHolder.of(ownBook, ownImports));
   }
 
   /** An encrypted book, unlocked from the window's own origin. */
