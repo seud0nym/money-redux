@@ -48,6 +48,7 @@ import type { BillType, Frequency, ScheduleDraft } from './scheduleDraft'
 import { ruleSummary } from './summary'
 import {
   isStaleSchedule,
+  useDeleteSchedule,
   useEndSchedule,
   useSaveSchedule,
   useSchedule,
@@ -58,7 +59,7 @@ import type { ScheduleDetail } from './useSchedule'
 /** How many coming dates the preview lists. */
 const PREVIEW = 5
 
-/** The bill screen: `/bills/new` creates a schedule, `/bills/:uid/edit` edits and ends one. */
+/** The bill screen: `/bills/new` creates a schedule, `/bills/:uid/edit` edits, ends or deletes one. */
 export function BillScreen() {
   const { uid } = useParams()
   return <BillSession key={uid ?? 'new'} uid={uid} />
@@ -147,9 +148,11 @@ function BillForm({
   const [error, setError] = useState<unknown>()
   const [splitOpen, setSplitOpen] = useState(false)
   const [ending, setEnding] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const save = useSaveSchedule()
   const end = useEndSchedule()
-  const busy = save.isPending || end.isPending
+  const remove = useDeleteSchedule()
+  const busy = save.isPending || end.isPending || remove.isPending
 
   const live = contextFor(draft.accountUid)
   // As in the register: an amount typed keeps the currency it was typed in, so that the server can
@@ -266,6 +269,21 @@ function BillForm({
         onSuccess: () => void navigate('/bills'),
         onError: (err) => {
           setEnding(false)
+          setError(err)
+        },
+      },
+    )
+  }
+
+  function confirmDelete() {
+    if (!draft.uid || draft.version === undefined) return
+    setError(undefined)
+    remove.mutate(
+      { uid: draft.uid, version: draft.version },
+      {
+        onSuccess: () => void navigate('/bills'),
+        onError: (err) => {
+          setDeleting(false)
           setError(err)
         },
       },
@@ -544,7 +562,7 @@ function BillForm({
               </Alert>
             )}
             <Group justify="space-between">
-              <div>
+              <Group gap="xs">
                 {stored && !ended && (
                   <Button
                     variant="default"
@@ -555,7 +573,17 @@ function BillForm({
                     {t('bills.form.end')}
                   </Button>
                 )}
-              </div>
+                {schedule && !schedule.hasEntries && (
+                  <Button
+                    variant="default"
+                    color="red"
+                    disabled={busy}
+                    onClick={() => setDeleting(true)}
+                  >
+                    {t('bills.form.delete')}
+                  </Button>
+                )}
+              </Group>
               <Group gap="xs">
                 <Button variant="default" onClick={() => void navigate('/bills')}>
                   {t('register.entry.cancel')}
@@ -596,6 +624,23 @@ function BillForm({
             </Button>
             <Button color="red" loading={end.isPending} onClick={confirmEnd}>
               {t('bills.form.end')}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+      <Modal
+        opened={deleting}
+        onClose={() => setDeleting(false)}
+        title={t('bills.form.deleteTitle')}
+      >
+        <Stack>
+          <Text size="sm">{t('bills.form.deleteConfirm')}</Text>
+          <Group justify="end">
+            <Button variant="default" onClick={() => setDeleting(false)}>
+              {t('register.entry.cancel')}
+            </Button>
+            <Button color="red" loading={remove.isPending} onClick={confirmDelete}>
+              {t('bills.form.delete')}
             </Button>
           </Group>
         </Stack>

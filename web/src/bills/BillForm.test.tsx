@@ -368,6 +368,55 @@ describe('bill editor', () => {
       params: { path: { uid: 's-1' }, query: { version: 7 } },
     })
   })
+
+  async function confirmDelete() {
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete bill' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(del).not.toHaveBeenCalled()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete bill' }))
+  }
+
+  it('deletes a bill that nothing was entered from, after confirming', async () => {
+    del.mockResolvedValue({ error: undefined, response: { ok: true } })
+    screenAt('/bills/s-1/edit')
+    await confirmDelete()
+    expect(await screen.findByTestId('bills-list')).toBeInTheDocument()
+    expect(del).toHaveBeenCalledWith('/api/schedules/{uid}', {
+      params: { path: { uid: 's-1' }, query: { version: 7 } },
+    })
+  })
+
+  it('offers to delete an ended bill that nothing was entered from', async () => {
+    detail.active = false
+    screenAt('/bills/s-1/edit')
+    expect(await screen.findByRole('button', { name: 'Delete bill' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'End bill' })).not.toBeInTheDocument()
+  })
+
+  it('offers no delete once a transaction was entered from the bill', async () => {
+    detail.hasEntries = true
+    screenAt('/bills/s-1/edit')
+    expect(await screen.findByRole('button', { name: 'End bill' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete bill' })).not.toBeInTheDocument()
+  })
+
+  it('offers no delete for a new bill', async () => {
+    screenAt('/bills/new')
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete bill' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['STALE', 'changed elsewhere'],
+    ['SCHEDULE_HAS_ENTRIES', 'it can only be ended'],
+  ])('shows a delete refused with %s and stays on the bill', async (code, text) => {
+    del.mockResolvedValue({ error: { code, params: {} }, response: { ok: false } })
+    screenAt('/bills/s-1/edit')
+    await confirmDelete()
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('bills-list')).not.toBeInTheDocument()
+  })
 })
 
 describe('changing one occurrence', () => {
