@@ -94,8 +94,7 @@ vi.mock('./ForecastChart', async (orig) => ({
   ),
 }))
 
-function renderPage(path = '/bills') {
-  const client = createQueryClient()
+function renderPage(path = '/bills', client = createQueryClient()) {
   seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
@@ -214,6 +213,26 @@ describe('arriving for the forecast', () => {
     await screen.findAllByTestId('bill')
     expect(scrolled).toHaveLength(1)
     expect(scrolled[0]).toContainElement(forecast)
+  })
+
+  it('waits for cached bills to be refreshed, and scrolls only once', async () => {
+    let answer = () => {}
+    const held = new Promise((resolve) => {
+      answer = () => resolve({ data: { bills }, error: undefined })
+    })
+    const serve = get.getMockImplementation()!
+    get.mockImplementation((path: string) => (path === '/api/bills' ? held : serve(path)))
+    const client = createQueryClient()
+    client.setQueryData(['bills', null], [bills[0]])
+    renderPage('/bills#forecast', client)
+    await screen.findByRole('region', { name: 'Forecast' })
+    expect(screen.getAllByTestId('bill')).toHaveLength(1)
+    expect(scrolled).toHaveLength(0)
+    answer()
+    await waitFor(() => expect(screen.getAllByTestId('bill')).toHaveLength(4))
+    expect(scrolled).toHaveLength(1)
+    await client.invalidateQueries({ queryKey: ['bills'] })
+    expect(scrolled).toHaveLength(1)
   })
 
   it('stays at the top when opened from the menu', async () => {

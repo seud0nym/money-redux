@@ -186,11 +186,16 @@ function BillsSection({ units, locale }: { units: MinorUnits; locale?: string })
  */
 function ForecastSection() {
   const wanted = useLocation().hash === '#forecast'
-  const settled = !useBills().isPending
+  // Home's bills panel has usually filled the cache, so wait for the refresh too.
+  const settled = !useBills().isFetching
   const ref = useRef<HTMLDivElement>(null)
+  // Once only: a later refresh, as after entering a bill, must not move the page.
+  const done = useRef(false)
 
   useEffect(() => {
-    if (wanted && settled) ref.current?.scrollIntoView()
+    if (!wanted || !settled || done.current) return
+    done.current = true
+    ref.current?.scrollIntoView()
   }, [wanted, settled])
 
   return (
