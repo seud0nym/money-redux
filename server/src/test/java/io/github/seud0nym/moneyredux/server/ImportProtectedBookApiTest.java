@@ -101,6 +101,11 @@ class ImportProtectedBookApiTest {
   /** Sent as {@code X-Forwarded-For} when set: a LAN client behind a trusted proxy. */
   private String forwardedFor;
 
+  /**
+   * Sent as {@code X-Forwarded-Proto} when set: what that proxy says of the client's connection.
+   */
+  private String forwardedProto;
+
   /** What one HTTP call returned. */
   private record Resp(int status, String body, HttpHeaders headers) {
     JsonNode json() throws Exception {
@@ -238,6 +243,9 @@ class ImportProtectedBookApiTest {
     }
     if (forwardedFor != null) {
       b.header("X-Forwarded-For", forwardedFor);
+    }
+    if (forwardedProto != null) {
+      b.header("X-Forwarded-Proto", forwardedProto);
     }
     b.method(
         method,
@@ -872,6 +880,29 @@ class ImportProtectedBookApiTest {
     assertEquals(List.of(), extractor.passwords, "nothing ran");
     assertNoBookAndNoKeyFile();
     assertFalse(logged().contains("CANARY_PASSWORD"));
+  }
+
+  @Test
+  void aLanClientWithoutHttpsCannotReimportWithOrWithoutAMoneyPassword() throws Exception {
+    access = NetworkAccess.parse("127.0.0.0/8,192.168.0.0/16", "127.0.0.1", null);
+    start();
+    forwardedFor = "127.0.0.1";
+    importDone(none());
+    Map<String, String> withoutPassword = reimport(NEW_MONEY_PASSWORD);
+    withoutPassword.remove("password");
+    forwardedFor = LAN;
+    for (Map<String, String> fields : List.of(reimport(NEW_MONEY_PASSWORD), withoutPassword)) {
+      assertError(upload(fields), 403, "SECRET_NEEDS_TLS");
+    }
+    // Refused before the upload is looked at: one that is not even a form gets the same answer.
+    assertError(post("/api/import", "{}"), 403, "SECRET_NEEDS_TLS");
+    assertEquals(List.of(MONEY_PASSWORD), extractor.passwords, "no refused import ran");
+    assertFalse(logged().contains("CANARY_PASSWORD"));
+
+    forwardedProto = "https";
+    assertEquals(202, upload(reimport(NEW_MONEY_PASSWORD)).status());
+    await("the import over HTTPS to run", () -> extractor.passwords.size() == 2);
+    awaitFinished();
   }
 
   // ---- logging ---------------------------------------------------------------------------------

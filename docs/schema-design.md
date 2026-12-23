@@ -1782,8 +1782,8 @@ How it is used:
   protects the file at rest, not a running server.
   - **Only over TLS or loopback, for every route that carries a secret.** A password or a key must not cross the LAN
     in clear, in a request or in a response. The rule covers unlock, setup, encrypt, remove encryption, change
-    password, rotate, *Show recovery key*, the recovery-key claim, the machine key, an import that sets a book
-    password, and signing in, the first account and adding or removing one (#437). A request from a client that is not loopback, and that did not come through a proxy listed in
+    password, rotate, *Show recovery key*, the recovery-key claim, the machine key, every import of a Money
+    file, and signing in, the first account and adding or removing one (#437). A request from a client that is not loopback, and that did not come through a proxy listed in
     `trusted-proxies` (Server mode access in `docs/architecture.md`; none by default) reporting
     `X-Forwarded-Proto: https`, is refused with 403 `SECRET_NEEDS_TLS`. The opt-out `allow-plain-secrets=true` is taken from the flag or the environment only
     (like `allow-shared-data-dir`), and while it is set the server logs a warning at every start. From a peer that is
@@ -1816,8 +1816,10 @@ How it is used:
 - *Built (#273)* in `server/.../server`: `ServerGuard` marks a request that came through a trusted proxy reporting
   one `X-Forwarded-Proto`, `https` (any case); `BookHandler` lets a secret route through for a loopback client, such
   a request, or with `allow-plain-secrets`, and answers every other client 403 `SECRET_NEEDS_TLS`; the same rule
-  gives `secretsAllowed`. The import that makes the book and the recovery key's claim and confirmation (#266) use the
-  same rule. `BOOK_KEY_FILE_MISSING` and `BOOK_KEY_FILE_INVALID` from any book route reach a client that is
+  gives `secretsAllowed`. Every import and the recovery key's claim and confirmation (#266) use the
+  same rule. For an import into a book that exists (#345) it does not matter whether the Money file has a password: the
+  server would know only after reading the upload, when the password had already crossed the network.
+  `BOOK_KEY_FILE_MISSING` and `BOOK_KEY_FILE_INVALID` from any book route reach a client that is
   not loopback as 401 `UNLOCK_FAILED`. *Settings → Security → Machine key*: `GET /api/book/machine-key`
   (`present`), `POST /api/book/machine-key` (the password typed again; the new key in the body, `no-store`, never
   kept; any earlier machine wrap replaced) and `POST /api/book/machine-key/revoke` (the password typed again), both

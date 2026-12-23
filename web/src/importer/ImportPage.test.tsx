@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { onBookLocked } from '../api/session'
+import { BOOK_STATE_KEY } from '../book/useBook'
 import { createI18n } from '../i18n'
 import { ImportPage } from './ImportPage'
 import { useImportEvents } from './useImport'
@@ -25,6 +26,14 @@ vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...arg
 
 function renderPage(withEvents = false, client = createQueryClient()) {
   client.setDefaultOptions({ queries: { retry: false } })
+  // As the book gate leaves it before it shows any page.
+  if (!client.getQueryData(BOOK_STATE_KEY)) {
+    client.setQueryData(BOOK_STATE_KEY, {
+      state: 'UNLOCKED',
+      encrypted: false,
+      secretsAllowed: true,
+    })
+  }
   return render(
     <MantineProvider env="test">
       <I18nextProvider i18n={createI18n('en-US')}>
@@ -150,6 +159,22 @@ describe('ImportPage', () => {
     expect(box).toBeChecked()
     await user.upload(input, new File(['y'], 'canary-two.mny'))
     expect(screen.getByLabelText(/older snapshot/i)).not.toBeChecked()
+  })
+
+  it('shows the blocked notice instead of the form when this window may not send secrets', async () => {
+    info({ ...idle, state: 'FAILED', reason: 'DIFFERENT_FILE' })
+    const client = createQueryClient()
+    client.setQueryData(BOOK_STATE_KEY, {
+      state: 'UNLOCKED',
+      encrypted: false,
+      secretsAllowed: false,
+    })
+    renderPage(false, client)
+    expect(await screen.findByTestId('secrets-blocked')).toHaveTextContent(/a Money file/)
+    expect(document.querySelector('input')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Import' })).not.toBeInTheDocument()
+    // What the last import did is still told.
+    expect(screen.getByText('Your book was not changed.')).toBeInTheDocument()
   })
 
   it('shows the counts, checks and replaced edits of a finished re-import', async () => {
