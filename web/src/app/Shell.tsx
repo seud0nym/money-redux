@@ -5,16 +5,30 @@ import {
   Badge,
   Box,
   Burger,
-  Button,
   Drawer,
   Group,
   Image,
   Stack,
   Tooltip,
+  UnstyledButton,
   useComputedColorScheme,
   useMantineColorScheme,
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
+import {
+  IconCalendarDue,
+  IconBuildingBank,
+  IconChartLine,
+  IconFileImport,
+  IconHome,
+  IconInfoCircle,
+  IconLock,
+  IconMoon,
+  IconSettings,
+  IconSun,
+  IconTags,
+  IconUsers,
+} from '@tabler/icons-react'
 import { type Ref, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { NavLink, Outlet } from 'react-router-dom'
@@ -28,22 +42,33 @@ import { PlainBookNotice } from '../book/PlainBookNotice'
 import { RestorePendingNotice } from '../book/BackupSettings'
 import { RecoveryKeyNotice } from '../book/RecoveryKeyNotice'
 import { useKnownBookState, useLock, useSecretsBlocked } from '../book/useBook'
+import classes from './Shell.module.css'
+
+/** The header's icon buttons, menu and actions alike. */
+const ICON_BUTTON = { variant: 'subtle', color: 'gray', size: 'lg' } as const
+
+const ICON = { size: 22, stroke: 1.7, 'aria-hidden': true } as const
+
+/** Between the menu's icons, in pixels. */
+const MENU_GAP = 4
+
+/** A tooltip for keyboard users too; Mantine's own shows on hover only. */
+const TOOLTIP_EVENTS = { hover: true, focus: true, touch: false }
 
 function ThemeToggle() {
   const { t } = useTranslation()
   const { setColorScheme } = useMantineColorScheme()
   const scheme = useComputedColorScheme('light')
-  // Decorative glyph, not user-facing text.
-  const icon = scheme === 'dark' ? '\u2600' : '\u263E'
+  const Icon = scheme === 'dark' ? IconSun : IconMoon
   return (
-    <Tooltip label={t('theme.toggle')}>
+    <Tooltip label={t('theme.toggle')} events={TOOLTIP_EVENTS}>
       <ActionIcon
-        variant="default"
-        size="lg"
+        {...ICON_BUTTON}
+        className={classes.icon}
         aria-label={t('theme.toggle')}
         onClick={() => setColorScheme(scheme === 'dark' ? 'light' : 'dark')}
       >
-        <span aria-hidden="true">{icon}</span>
+        <Icon {...ICON} />
       </ActionIcon>
     </Tooltip>
   )
@@ -70,39 +95,70 @@ function LockButton() {
   // Not offered where the book could not be unlocked again (server mode, plain HTTP from the LAN).
   if (!data?.encrypted || blocked) return null
   return (
-    <Tooltip label={lock.error ? errorText(t, lock.error) : t('book.lock')}>
-      <Button
-        variant="default"
-        size="sm"
+    <Tooltip label={lock.error ? errorText(t, lock.error) : t('book.lock')} events={TOOLTIP_EVENTS}>
+      <ActionIcon
+        {...ICON_BUTTON}
+        // A failed lock stands out, in a filled button rather than by the icon's colour alone.
+        variant={lock.error ? 'filled' : ICON_BUTTON.variant}
+        color={lock.error ? 'red' : ICON_BUTTON.color}
+        className={lock.error ? undefined : classes.icon}
+        aria-label={t('book.lock')}
         loading={lock.isPending}
-        color={lock.error ? 'red' : undefined}
         onClick={() => lock.mutate()}
       >
-        {t('book.lock')}
-      </Button>
+        <IconLock {...ICON} />
+      </ActionIcon>
     </Tooltip>
   )
 }
 
 /** The header's menu, in the order shown. */
 const NAV_ENTRIES = [
-  { to: '/', label: 'nav.home' },
-  { to: '/accounts', label: 'nav.accounts' },
-  { to: '/bills', label: 'nav.bills' },
-  { to: '/investments', label: 'nav.investments' },
-  { to: '/payees', label: 'nav.payees' },
-  { to: '/categories', label: 'nav.categories' },
-  { to: '/import', label: 'nav.import' },
-  { to: '/settings', label: 'nav.settings' },
-  { to: '/about', label: 'nav.about' },
+  { to: '/', label: 'nav.home', icon: IconHome },
+  { to: '/accounts', label: 'nav.accounts', icon: IconBuildingBank },
+  { to: '/bills', label: 'nav.bills', icon: IconCalendarDue },
+  { to: '/investments', label: 'nav.investments', icon: IconChartLine },
+  { to: '/payees', label: 'nav.payees', icon: IconUsers },
+  { to: '/categories', label: 'nav.categories', icon: IconTags },
+  { to: '/import', label: 'nav.import', icon: IconFileImport },
+  { to: '/settings', label: 'nav.settings', icon: IconSettings },
+  { to: '/about', label: 'nav.about', icon: IconInfoCircle },
 ] as const
 
-function NavLinks({ onClick }: { onClick?: () => void }) {
+/** The full menu: an icon each, named by its tooltip. The router sets `aria-current`. */
+function IconMenu() {
   const { t } = useTranslation()
-  return NAV_ENTRIES.map(({ to, label }) => (
-    <NavLink key={to} to={to} end={to === '/'} onClick={onClick}>
+  return NAV_ENTRIES.map(({ to, label, icon: Icon }) => (
+    <Tooltip key={to} label={t(label)} events={TOOLTIP_EVENTS}>
+      <ActionIcon
+        {...ICON_BUTTON}
+        component={NavLink}
+        to={to}
+        end={to === '/'}
+        className={`${classes.icon} ${classes.entry}`}
+        aria-label={t(label)}
+      >
+        <Icon {...ICON} />
+      </ActionIcon>
+    </Tooltip>
+  ))
+}
+
+/** The drawer's menu, with the names in words: touch screens have no tooltips. */
+function DrawerMenu({ onClick }: { onClick: () => void }) {
+  const { t } = useTranslation()
+  return NAV_ENTRIES.map(({ to, label, icon: Icon }) => (
+    <UnstyledButton
+      key={to}
+      component={NavLink}
+      to={to}
+      end={to === '/'}
+      className={classes.drawerEntry}
+      onClick={onClick}
+    >
+      <Icon {...ICON} />
       {t(label)}
-    </NavLink>
+    </UnstyledButton>
   ))
 }
 
@@ -130,8 +186,8 @@ function NarrowMenu() {
         closeButtonProps={{ 'aria-label': t('nav.closeMenu') }}
       >
         <Stack gap="lg" align="flex-start">
-          <Stack component="nav" gap="lg" align="flex-start">
-            <NavLinks onClick={close} />
+          <Stack component="nav" gap="xs" align="stretch" w="100%">
+            <DrawerMenu onClick={close} />
           </Stack>
           <HealthBadge />
         </Stack>
@@ -174,10 +230,10 @@ function useMenuFits() {
 
 /**
  * The hidden copy that `useMenuFits` measures. Its side padding stands for the header's own padding
- * and the gaps around the menu; plain text, so that nothing in it is a second link.
+ * and the gaps around the menu; empty boxes of the icons' size, so that nothing in it is a second
+ * link.
  */
 function MenuRuler({ ref }: { ref: Ref<HTMLDivElement> }) {
-  const { t } = useTranslation()
   return (
     <Box
       pos="absolute"
@@ -187,9 +243,9 @@ function MenuRuler({ ref }: { ref: Ref<HTMLDivElement> }) {
       aria-hidden
     >
       <Group ref={ref} w="max-content" px="xl" gap="sm" wrap="nowrap" data-menu-ruler>
-        <Group gap="md" wrap="nowrap">
-          {NAV_ENTRIES.map(({ to, label }) => (
-            <span key={to}>{t(label)}</span>
+        <Group gap={MENU_GAP} wrap="nowrap">
+          {NAV_ENTRIES.map(({ to }) => (
+            <ActionIcon key={to} component="span" {...ICON_BUTTON} data-menu-entry />
           ))}
         </Group>
         <HealthBadge />
@@ -215,12 +271,12 @@ export function Shell() {
               ref={logo}
               src={scheme === 'dark' ? logoDark : logoLight}
               alt={t('app.logoAlt')}
-              h={36}
+              h={52}
               w="auto"
             />
             {!narrow && (
-              <Group component="nav" gap="md" wrap="nowrap" style={{ whiteSpace: 'nowrap' }}>
-                <NavLinks />
+              <Group component="nav" gap={MENU_GAP} wrap="nowrap">
+                <IconMenu />
               </Group>
             )}
           </Group>

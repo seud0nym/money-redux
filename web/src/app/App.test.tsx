@@ -104,7 +104,7 @@ describe('app shell', () => {
     renderAt('/')
     const menu = within(await screen.findByRole('navigation'))
     const links = menu.getAllByRole('link')
-    expect(links.slice(0, 2).map((l) => l.textContent)).toEqual(['Home', 'Accounts'])
+    expect(links.slice(0, 2).map((l) => l.getAttribute('aria-label'))).toEqual(['Home', 'Accounts'])
     expect(links[0]).toHaveAttribute('href', '/')
     expect(links[1]).toHaveAttribute('href', '/accounts')
     await userEvent.click(links[1])

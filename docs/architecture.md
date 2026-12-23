@@ -17,6 +17,7 @@ Moving from standalone to server is a copy of the data file.
 | API contract | OpenAPI description published by the server; the web build generates TypeScript types from it | A breaking API change fails to compile instead of failing at runtime |
 | Frontend | React + TypeScript + Vite single-page app, installable as a PWA | Largest ecosystem and data-grid libraries; widely known by contributors |
 | UI libraries | Mantine (components), TanStack Table and Virtual (register), TanStack Query (API data), Apache ECharts (charts) | Polished defaults and responsive layout; a virtualised register for tens of thousands of rows |
+| Icons | Tabler Icons (`@tabler/icons-react`, MIT): each icon imported by name, so the bundle holds only those used, and nothing is fetched at run time | One maintained set with a consistent stroke style, under the project's licence, and the set Mantine's own examples use |
 | Database | SQLite in both modes, `STRICT` tables, WAL mode | One file to back up and move; one engine to test |
 | Data access | jOOQ with code generated from the Flyway migrations, behind a data-access layer | Queries checked at compile time; a later Postgres option stays contained |
 | Backup | A full backup is one `age` file with its own password, holding the book's file and, when the book is encrypted, its key file; a restore checks all of it before it replaces a book (schema design D13; built, #277) | One file to keep elsewhere, readable without the app by any `age` tool; a bad backup never costs the live book |
