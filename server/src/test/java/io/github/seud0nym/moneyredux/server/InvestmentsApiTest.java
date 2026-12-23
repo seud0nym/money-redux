@@ -1865,7 +1865,297 @@ class InvestmentsApiTest {
     post(valuations(v), valuationBody("2024-01-01", Long.MAX_VALUE - 1), 201);
   }
 
-  // ---- 10. privacy -----------------------------------------------------------------------------
+  // ---- 10. account list (issue 454) ------------------------------------------------------------
+
+  /** GET /api/accounts. */
+  private JsonNode listedAccounts() throws Exception {
+    return get("/api/accounts", 200).get("accounts");
+  }
+
+  /** One item of GET /api/accounts, which must carry the three fields, null or not. */
+  private JsonNode listedAccount(String uid) throws Exception {
+    for (JsonNode a : listedAccounts()) {
+      if (uid.equals(a.get("uid").asText())) {
+        assertTrue(a.has("valueOnly"), "valueOnly is given");
+        assertTrue(a.has("valueCents"), "valueCents is given");
+        assertTrue(a.has("linkedCashOf") && a.get("linkedCashOf").isArray(), "linkedCashOf");
+        return a;
+      }
+    }
+    throw new AssertionError("account not listed: " + uid);
+  }
+
+  private List<String> linkedCashOf(String uid) throws Exception {
+    List<String> uids = new ArrayList<>();
+    for (JsonNode u : listedAccount(uid).get("linkedCashOf")) {
+      uids.add(u.asText());
+    }
+    return uids;
+  }
+
+  /** Every investment account in the account list has the value the investments list gives it. */
+  private void assertListValuesMatchInvestments() throws Exception {
+    Map<String, Long> listed = new LinkedHashMap<>();
+    for (JsonNode a : listedAccounts()) {
+      if ("investment".equals(a.get("kind").asText())) {
+        assertTrue(a.has("valueCents"), "valueCents is given");
+        listed.put(
+            a.get("uid").asText(), isNull(a, "valueCents") ? null : a.get("valueCents").asLong());
+      }
+    }
+    Map<String, Long> invested = new LinkedHashMap<>();
+    for (JsonNode a : investments().get("accounts")) {
+      invested.put(
+          a.get("uid").asText(), isNull(a, "valueCents") ? null : a.get("valueCents").asLong());
+    }
+    assertEquals(invested, listed);
+  }
+
+  @Test
+  void theAccountListGivesSecuritiesPlusOwnCashPlusLinkedCashAndKeepsTheBalances()
+      throws Exception {
+    String bank = account("CANARY_CASH", "bank");
+    cash(bank, "2024-01-01", 7_000);
+    String a = account("CANARY_SHARES", "investment", "AUD", false, 0, null, bank);
+    cash(a, "2024-01-01", 48_000);
+    String s = security("CANARY_FUND");
+    buyLot(a, "2024-01-01", s, 10 * U, 10_000, null);
+    price(s, "2024-02-01", cents(1234));
+
+    JsonNode investment = listedAccount(a);
+
+    assertCents(67_340, investment, "valueCents"); // 12,340 + 48,000 + 7,000
+    assertCents(48_000, investment, "balanceCents");
+    assertCents(48_000, investment, "clearedBalanceCents");
+    assertFalse(investment.get("valueOnly").asBoolean());
+    assertEquals(List.of(), linkedCashOf(a));
+    assertNullField(listedAccount(bank), "valueCents");
+    assertCents(7_000, listedAccount(bank), "balanceCents");
+    assertEquals(List.of(a), linkedCashOf(bank));
+    assertEquals(2, listedAccounts().size());
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void voidTransactionsAndVoidActivitiesDoNotChangeTheListValue() throws Exception {
+    String bank = account("CANARY_CASH", "bank");
+    cash(bank, "2024-01-01", 200);
+    txn(bank, "2024-01-02", "standard", 9_999, 1);
+    String a = account("CANARY_SHARES", "investment", "AUD", false, 0, null, bank);
+    cash(a, "2024-01-01", 500);
+    txn(a, "2024-01-02", "standard", 8_888, 1);
+    String s = security("CANARY_FUND");
+    String onlyVoid = security("CANARY_FUND void, never priced");
+    inv(a, "2024-01-01", s, "buy", 10 * U);
+    inv(a, "2024-01-02", s, "buy", 5 * U, 0, 1);
+    inv(a, "2024-01-02", onlyVoid, "buy", 5 * U, 0, 1);
+    price(s, "2024-02-01", cents(100));
+
+    assertCents(1_700, listedAccount(a), "valueCents"); // 1,000 + 500 + 200
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void theListValueRoundsEachHoldingHalfUpToCents() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s1 = security("CANARY_FUND one");
+    String s2 = security("CANARY_FUND two");
+    inv(a, "2024-12-31", s1, "buy", U);
+    inv(a, "2024-12-31", s2, "buy", U);
+    price(s1, "2024-12-31", 150_000_000L); // 1.5 cents -> 2
+    price(s2, "2024-12-31", 150_000_000L);
+
+    assertCents(4, listedAccount(a), "valueCents");
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void aSoldOutHoldingWithoutAPriceLeavesTheListValueKnown() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    cash(a, "2024-01-01", 2_500);
+    String s = security("CANARY_FUND");
+    long lot = buyLot(a, "2024-01-01", s, 4 * U, 4_000, null);
+    String sell = inv(a, "2024-02-01", s, "sell", 4 * U, 4_500, 0);
+    dispose(lot, sell, "2024-02-01", 4 * U);
+
+    assertCents(2_500, listedAccount(a), "valueCents");
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void anUnpricedHeldSecurityMakesTheListValueNullButNotTheBalance() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    cash(a, "2024-01-01", 2_500);
+    inv(a, "2024-01-01", security("CANARY_FUND"), "buy", U);
+
+    assertNullField(listedAccount(a), "valueCents");
+    assertCents(2_500, listedAccount(a), "balanceCents");
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void aHeldSecurityInAnotherCurrencyMakesTheListValueNull() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND", null, "USD");
+    inv(a, "2024-01-01", s, "buy", U);
+    price(s, "2024-02-01", cents(100));
+
+    assertNullField(listedAccount(a), "valueCents");
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void linkedCashInAnotherCurrencyMakesTheListValueNull() throws Exception {
+    String usd = account("CANARY_CASH", "bank", "USD", false, 0, null, null);
+    cash(usd, "2024-01-01", 1_234);
+    String a = account("CANARY_SHARES", "investment", "AUD", false, 0, null, usd);
+    cash(a, "2024-01-01", 100);
+
+    assertNullField(listedAccount(a), "valueCents");
+    assertEquals(List.of(a), linkedCashOf(usd));
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void aValueOnlyAccountsListValueIsItsBalanceEvenWithLinkedCash() throws Exception {
+    String bank = account("CANARY_CASH", "bank");
+    cash(bank, "2024-01-01", 7_000);
+    String v = account("CANARY_SHARES", "investment", "AUD", true, 0, null, bank);
+    cash(v, "2024-01-01", 100_000);
+    txn(v, "2024-12-31", "valuation", -1_000, 0);
+    txn(v, "2025-01-01", "valuation", 9_999, 1); // void
+
+    assertTrue(listedAccount(v).get("valueOnly").asBoolean());
+    assertCents(99_000, listedAccount(v), "valueCents");
+    assertCents(99_000, listedAccount(v), "balanceCents");
+    assertEquals(List.of(v), linkedCashOf(bank));
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void anAccountThatNeverHeldASecurityIsWorthItsOwnAndLinkedCash() throws Exception {
+    String empty = account("CANARY_SHARES empty", "investment");
+    String bank = account("CANARY_CASH", "bank");
+    cash(bank, "2024-01-01", -900);
+    String a = account("CANARY_SHARES", "investment", "AUD", false, 0, null, bank);
+    cash(a, "2024-01-01", 400);
+
+    assertCents(0, listedAccount(empty), "valueCents");
+    assertCents(-500, listedAccount(a), "valueCents");
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void theListValueUsesOnlyPricesAndSplitsUpToToday() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 10 * U);
+    splitOf(s, "2024-06-01", 2, 1);
+    splitOf(s, "2999-01-01", 3, 1);
+    price(s, "2024-07-01", cents(100));
+    price(s, "2999-01-02", cents(5_000));
+
+    assertCents(2_000, listedAccount(a), "valueCents"); // 20 units x 1.00
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void linkedCashOfNamesTheInvestmentAccountWhicheverSideHoldsTheLink() throws Exception {
+    String fromInvestment = account("CANARY_CASH one", "bank");
+    String a = account("CANARY_SHARES one", "investment", "AUD", false, 0, null, fromInvestment);
+    String b = account("CANARY_SHARES two", "investment");
+    String fromCash = account("CANARY_CASH two", "cash", "AUD", false, 0, null, b);
+    String both = account("CANARY_CASH three", "bank");
+    String c = account("CANARY_SHARES three", "investment", "AUD", false, 0, null, both);
+    exec("update account set related_account_id = ? where uid = ?", id("account", c), both);
+    String unlinked = account("CANARY_CASH four", "bank");
+
+    assertEquals(List.of(a), linkedCashOf(fromInvestment));
+    assertEquals(List.of(b), linkedCashOf(fromCash));
+    assertEquals(List.of(c), linkedCashOf(both));
+    assertEquals(List.of(), linkedCashOf(unlinked));
+    assertEquals(List.of(), linkedCashOf(a));
+    assertEquals(List.of(), linkedCashOf(b));
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void oneCashAccountOfTwoInvestmentAccountsListsThemInListOrder() throws Exception {
+    String bank = account("CANARY_CASH", "bank");
+    cash(bank, "2024-01-01", 1_000);
+    String later = account("CANARY_SHARES a", "investment", "AUD", false, 2, null, bank);
+    String earlier = account("CANARY_SHARES b", "investment", "AUD", false, 1, null, bank);
+
+    assertEquals(List.of(earlier, later), linkedCashOf(bank));
+    assertCents(1_000, listedAccount(earlier), "valueCents");
+    assertCents(1_000, listedAccount(later), "valueCents");
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void aLinkBetweenTwoInvestmentAccountsMakesNeitherTheOthersLinkedCash() throws Exception {
+    String a = account("CANARY_SHARES a", "investment");
+    cash(a, "2024-01-01", 100);
+    String b = account("CANARY_SHARES b", "investment", "AUD", false, 0, null, a);
+    cash(b, "2024-01-01", 2_000);
+
+    assertEquals(List.of(), linkedCashOf(a));
+    assertEquals(List.of(), linkedCashOf(b));
+    assertCents(100, listedAccount(a), "valueCents");
+    assertCents(2_000, listedAccount(b), "valueCents");
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void accountsOfOtherKindsHaveNoListValue() throws Exception {
+    List<String> others = new ArrayList<>();
+    for (String kind : List.of("bank", "credit_card", "cash", "loan", "asset", "liability")) {
+      String uid = account("CANARY_CASH " + kind, kind);
+      cash(uid, "2024-01-01", 424_242);
+      others.add(uid);
+    }
+    String house = valueOnly("CANARY_CASH valued asset", "asset");
+    cash(house, "2024-01-01", 999_999);
+    others.add(house);
+
+    for (String uid : others) {
+      assertNullField(listedAccount(uid), "valueCents");
+    }
+    assertTrue(listedAccount(house).get("valueOnly").asBoolean());
+    assertFalse(listedAccount(others.get(0)).get("valueOnly").asBoolean());
+  }
+
+  @Test
+  void closedAccountsStillCarryTheirValueAndLinkedCashOf() throws Exception {
+    String bank = account("CANARY_CASH", "bank", "AUD", false, 0, "2024-12-31", null);
+    cash(bank, "2024-01-01", 300);
+    String a = account("CANARY_SHARES", "investment", "AUD", false, 0, "2024-12-31", bank);
+    cash(a, "2024-12-31", 50);
+
+    assertCents(350, listedAccount(a), "valueCents");
+    assertEquals(List.of(a), linkedCashOf(bank));
+    assertListValuesMatchInvestments();
+  }
+
+  @Test
+  void activitiesWhoseQuantitiesAddUpBeyondSixtyFourBitsStillNetToTheHolding() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    long huge = 6_000_000_000_000_000_001L;
+    inv(a, "2024-01-01", s, "buy", huge);
+    inv(a, "2024-01-02", s, "buy", huge);
+    inv(a, "2024-01-03", s, "sell", huge);
+    inv(a, "2024-01-04", s, "sell", huge - U);
+    price(s, "2024-01-05", cents(1234));
+
+    JsonNode h = holding(a, s);
+
+    assertEquals(U, h.get("quantityE8").asLong());
+    assertCents(1234, h, "marketValueCents");
+    assertListValuesMatchInvestments();
+  }
+
+  // ---- 11. privacy -----------------------------------------------------------------------------
 
   @Test
   void namesSymbolsAndMemosNeverReachTheLogEvenAfterErrorResponses() throws Exception {

@@ -71,8 +71,11 @@ public final class Holdings {
   /** A stock split: from {@code effectiveOn}, {@code oldUnits} became {@code newUnits}. */
   record Split(String effectiveOn, long newUnits, long oldUnits) {}
 
-  /** One investment activity on the holding: its date, activity and unsigned quantity. */
-  record Activity(String postedOn, String activity, Long quantityE8) {}
+  /**
+   * One investment activity on the holding, or several of a kind that no split comes between, added
+   * together: its date, activity and unsigned quantity, which may be null.
+   */
+  record Activity(String postedOn, String activity, BigInteger quantityE8) {}
 
   /**
    * A lot's disposal. The close fields describe the closing activity, or are null when there is
@@ -156,7 +159,12 @@ public final class Holdings {
      * date} contributes its new units, each other split its old units.
      */
     BigInteger scaled(long quantity, String date) {
-      BigInteger q = BigInteger.valueOf(quantity);
+      return scaled(BigInteger.valueOf(quantity), date);
+    }
+
+    /** As {@link #scaled(long, String)}, for a sum of quantities. */
+    BigInteger scaled(BigInteger quantity, String date) {
+      BigInteger q = quantity;
       for (Split s : splits) {
         q =
             q.multiply(

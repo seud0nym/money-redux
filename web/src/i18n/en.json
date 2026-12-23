@@ -112,6 +112,8 @@
     "balance": "Balance",
     "cleared": "Cleared",
     "total": "Total",
+    "unknownValues_one": "Without {{number}} account whose value is unknown",
+    "unknownValues_other": "Without {{number}} accounts whose value is unknown",
     "closedTag": "(closed)",
     "showClosed": "Show closed accounts",
     "loading": "Loading accounts",
