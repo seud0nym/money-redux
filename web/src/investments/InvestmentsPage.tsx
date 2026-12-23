@@ -1,5 +1,6 @@
 import {
   Alert,
+  Anchor,
   Button,
   Group,
   Loader,
@@ -11,8 +12,9 @@ import {
   TextInput,
   Title,
 } from '@mantine/core'
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { parseAmount } from '../lib/amount'
@@ -43,13 +45,13 @@ function money(
   return cents == null ? UNKNOWN : formatMoney(cents, currency, units(currency), locale)
 }
 
-/** Per-currency totals as exact integers; a currency's figure is unknown if any account's is. */
-function totalsBy(
-  accounts: InvestmentAccount[],
-  pick: (a: InvestmentAccount) => number | null | undefined,
+/** Per-currency totals as exact integers; a currency's figure is unknown if any item's is. */
+function totalsBy<T extends { currency: string }>(
+  items: T[],
+  pick: (item: T) => number | null | undefined,
 ): [string, bigint | null][] {
   const sums = new Map<string, bigint | null>()
-  for (const a of accounts) {
+  for (const a of items) {
     const v = pick(a)
     const prev = sums.get(a.currency)
     if (prev === null || v == null) sums.set(a.currency, null)
@@ -158,6 +160,74 @@ function HoldingRow({
         {open && <PriceForm holding={h} onClose={() => setOpen(false)} />}
       </Table.Td>
     </Table.Tr>
+  )
+}
+
+/** A line of cash, or of the account's value, with its amount under the holdings' market values. */
+function AmountRow({
+  label,
+  amount,
+  testId,
+  total = false,
+}: {
+  label: ReactNode
+  amount: string
+  testId: string
+  total?: boolean
+}) {
+  const Cell = total ? Table.Th : Table.Td
+  return (
+    <Table.Tr data-testid={testId}>
+      <Cell colSpan={3}>{label}</Cell>
+      <Cell ta="right">{amount}</Cell>
+      <Cell colSpan={4} />
+    </Table.Tr>
+  )
+}
+
+/**
+ * The account's cash and, after it, its value: the holdings' total above plus these lines. It sits
+ * below that total so that the figures add up downwards.
+ */
+function CashRows({
+  account: a,
+  units,
+  locale,
+}: {
+  account: InvestmentAccount
+  units: MinorUnits
+  locale?: string
+}) {
+  const { t } = useTranslation()
+  if (a.linkedCash.length === 0 && a.cashCents === 0) return null
+  return (
+    <>
+      {a.linkedCash.map((l) => (
+        <AmountRow
+          key={l.accountUid}
+          testId="account-cash"
+          label={
+            <Anchor component={Link} to={`/accounts/${l.accountUid}`}>
+              {l.name}
+            </Anchor>
+          }
+          amount={money(l.balanceCents, l.currency, units, locale)}
+        />
+      ))}
+      {a.cashCents !== 0 && (
+        <AmountRow
+          testId="account-cash"
+          label={t('investments.ownCash')}
+          amount={money(a.cashCents, a.currency, units, locale)}
+        />
+      )}
+      <AmountRow
+        testId="account-sum"
+        label={t('investments.value')}
+        amount={money(a.valueCents, a.currency, units, locale)}
+        total
+      />
+    </>
   )
 }
 
@@ -314,6 +384,7 @@ function AccountSection({
               </Table.Th>
               <Table.Th />
             </Table.Tr>
+            <CashRows account={a} units={units} locale={locale} />
           </Table.Tfoot>
         </Table>
       )}
@@ -332,12 +403,29 @@ function GrandTotals({
 }) {
   const { t } = useTranslation()
   const held = accounts.filter((a) => !a.valueOnly)
+  const valued = accounts.filter((a) => a.valueOnly)
+  // Each balance counts under its own currency; a linked account can be in another one.
+  const cash = held.flatMap((a) => [
+    { currency: a.currency, cents: a.cashCents },
+    ...a.linkedCash.map((l) => ({ currency: l.currency, cents: l.balanceCents })),
+  ])
+  // Market value, cash and the accounts kept by valuation add up to the value.
   const rows = [
     { key: 'value', label: t('investments.value'), sums: totalsBy(accounts, (a) => a.valueCents) },
     {
       key: 'market',
       label: t('investments.marketValue'),
       sums: totalsBy(held, (a) => a.marketValueCents),
+    },
+    {
+      key: 'cash',
+      label: t('investments.cash'),
+      sums: totalsBy(cash, (c) => c.cents),
+    },
+    {
+      key: 'valued',
+      label: t('investments.keptByValuation'),
+      sums: totalsBy(valued, (a) => a.valueCents),
     },
     {
       key: 'unrealised',
