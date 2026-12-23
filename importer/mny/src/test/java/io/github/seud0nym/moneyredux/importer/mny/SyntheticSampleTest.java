@@ -411,6 +411,15 @@ class SyntheticSampleTest {
               "SELECT c.name FROM category c JOIN classification_value v ON v.name = c.name"
                   + " WHERE v.name IN ('Top Level', 'Sub Level', 'Class', 'Not a subclass')"),
           "classification values are not categories");
+      assertEquals(
+          List.of("EXPENSE|expense", "INCOME|income"),
+          strings(
+              c, "SELECT name || '|' || kind FROM category WHERE is_grouping = 1 ORDER BY name"),
+          "Money's two category headings");
+      assertEquals(
+          List.of(),
+          strings(c, "SELECT id FROM category WHERE is_grouping = 0 AND parent_id IS NULL"),
+          "every other category is under one of them");
 
       // Loans: every loan account has terms.
       List<String> loansWithoutTerms =

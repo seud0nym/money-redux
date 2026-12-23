@@ -34,7 +34,8 @@ final class StagingFixture implements AutoCloseable {
           "0008_source_identity.sql",
           "0009_bill_links.sql",
           "0010_holding_values.sql",
-          "0011_card_payment.sql");
+          "0011_card_payment.sql",
+          "0012_category_grouping.sql");
 
   /** The fixture's {@code meta.source_identity}: one synthetic Money file. */
   static final String IDENTITY = "0123456789abcdef".repeat(4);
@@ -65,7 +66,7 @@ final class StagingFixture implements AutoCloseable {
       for (String script : SCRIPTS) {
         apply(script);
       }
-      exec("insert into meta (key, value) values ('schema_version', '11')");
+      exec("insert into meta (key, value) values ('schema_version', '12')");
       exec("insert into meta (key, value) values ('source_identity', '" + IDENTITY + "')");
       exec("insert into meta (key, value) values ('extractor_version', 'test')");
       exec("insert into meta (key, value) values ('source_mtime', '" + SAVED_AT + "')");
@@ -209,6 +210,11 @@ final class StagingFixture implements AutoCloseable {
         parentId,
         name,
         kind);
+  }
+
+  /** One of Money's two category headings, INCOME and EXPENSE. */
+  StagingFixture grouping(long id, String name, String kind) {
+    return category(id, null, name, kind).set("category", id, "is_grouping", 1);
   }
 
   StagingFixture classification(long id, String name, Integer slot) {

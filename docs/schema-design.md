@@ -1016,6 +1016,9 @@ Income activities report under `investment_txn.category_id`, or the default role
 `classification_value` with `txn_classification` and `split_classification`. The split's value wins over the
 transaction's.
 
+Money's two grouping rows (INCOME and EXPENSE) are not imported: the categories under them are the top level (issue
+#452; section 6.1). A re-import takes them out of a book imported while they were still kept (D15).
+
 ### D5. Value-only accounts
 
 Valuation adjustments are `txn` rows with `kind = 'valuation'` and one uncategorised split. They change the balance
@@ -1312,6 +1315,17 @@ How it is done (`server/.../imports/Reimport`, issue #27):
 - "Hidden instead of deleted" applies to payees, categories, securities and classification values (the tables with
   `is_hidden`). A row of any other table gone from Money that rows made in the app still use stops the re-import
   (`DELETED_ROW_IN_USE`, with its Money id), and nothing changes.
+- Money's INCOME and EXPENSE headings, in a book imported while they were kept as categories (issue #452): the two rows
+  go, and every category under them moves to the top level (`imports/BookGroupings`).
+  - A category made in the app moves up too, with its subcategories, before Money's rows are matched. Where its name is
+    taken there, the rule for a rename applies once Money's rows are written: it takes its name if that is free by then,
+    and otherwise is merged into the category that has it, counted and confirmed. So is one of the app's at the top
+    level with the name of one of Money's that moves up.
+  - A category gone from Money that the app still uses moves up and stays hidden. Where one of the app's has its name
+    at the top level, the re-import stops (`HIDDEN_NAME_TAKEN`, below), until one of the two is renamed.
+  - What the app has on a heading itself (a line in an account made in the app, a payee's default category) has no
+    category from then on, as in the import: counted as updated and as a replaced app edit. Nothing else about it changes,
+    except that a budget line with no name of its own takes the heading's, as it needs one or the other.
 - An app row in the way of Money's (an account made in the app with the name Money now gives an account imported
   before) stops the re-import (`WRITE_FAILED`). So does a row to hide whose name a row Money added has taken (`HIDDEN_NAME_TAKEN`).
 - Rows made in the app that stay are not changed by a Money change either. A category whose kind Money changes takes its
@@ -2308,7 +2322,7 @@ issue #394). That also covers an account whose currency was changed in the app b
 
 ## 6. Staging to app mapping
 
-Staging version 11. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
+Staging version 12. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
 "Counted" means the import logs a count by reason, as the extractor does. The core ledger (institutions to
 classifications on transactions) is `server/.../imports/MnyImport`; its counts are the `ImportCount` constants and its
 stops the `ImportException.Reason` constants. Into a book that already has a Money import it re-imports instead (D15). A first import refuses a book that already has a ledger
@@ -2320,13 +2334,14 @@ book whose base currency has other than two decimal places.
 
 | Staging | App | Notes |
 |---|---|---|
-| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity`; `source_mtime` to `import_run.source_saved_at_ms`, `extracted_at` to `import_run.source_extracted_at_ms` | refuse a `schema_version` or `user_version` other than 11; a file without `source_identity`, `source_mtime` or `extracted_at`; and a `source_mtime` later than `extracted_at` (D15b) |
+| `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity`; `source_mtime` to `import_run.source_saved_at_ms`, `extracted_at` to `import_run.source_extracted_at_ms` | refuse a `schema_version` or `user_version` other than 12; a file without `source_identity`, `source_mtime` or `extracted_at`; and a `source_mtime` later than `extracted_at` (D15b) |
 | `institution` | `institution` | `name`, `notes` as is; `is_hidden` not stored (counted when set) |
 | `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5); `account_group_id` from the kind's `account_kind_default` (counted when there is none); `include_in_forecast` 1 for bank, cash and credit card |
 | `account.is_paid_in_full`, `statement_day` (staging 11) | `account.payment_rule` `statement_balance` with `statement_day` (D20) | only for a card paid in full whose closing day is known (counted): the rule needs the day. An open card paid in full without one is counted and keeps the amount on its bill, until the user sets both the day and the rule on the card. A card not paid in full gets neither. Set after the next-bill check (6.2), which compares with Money's amounts; the bill keeps its own amount and `amount_method`. `last_statement_on`, `src_cpm` not stored |
 | `account.opening_balance_cents` | `txn` `kind = 'opening'` + one split | skipped when 0; `posted_on` = `opened_on`, `reconciled`, one uncategorised line; inserted before the standard transactions |
 | `loan` | `loan` + `loan_rate` | one `loan_rate` effective `opened_on` (none when the rate is null); `interest_rule` from the payment schedule, the one active schedule that transfers to the loan and has a line in the loan's interest category: monthly x 1 → `monthly_rate`, weekly x n → `daily_365`, else `manual`. No rate, or not exactly one such schedule: `manual`, counted. Staging 7's schedule lines carry no transfer account, so on Money files every loan is `manual` today and its payment schedule keeps its staged lines. An interest category the import skipped: stop |
-| `category` | `category` | `depth` = the staging row's level (0 for no parent; deeper than 2: stop); `kind` as staged, except a sub-category whose staged kind differs from its parent's takes the parent's (the app's triggers require it; counted). A staging category row whose id is also a `classification_value` id is skipped and counted (money-notes says staging may still carry Money's classification headers as childless top-level categories) |
+| `category` | `category` | `depth` = the staging row's level, not counting Money's headings (0 for no parent or a heading; deeper than 2: stop); `kind` as staged, except a sub-category whose staged kind differs from its parent's takes the parent's (the app's triggers require it; counted). A staging category row whose id is also a `classification_value` id is skipped and counted (money-notes says staging may still carry Money's classification headers as childless top-level categories) |
+| `category` with `is_grouping` (staging 12) | none | Money's INCOME and EXPENSE headings (D4), counted. A category under one is top level, with its own staged `kind`. A line of a transaction or schedule, a loan's interest category or a budget line that names a heading gets no category, each counted (`*_CATEGORY_GROUPING`); a budget line is then known by its name, or the stand-in below. Staging carries no category on investment activities |
 | `payee` | `payee` | top-level rows (`parent_id` null) only; `is_hidden` as is |
 | `payee` with `parent_id` (staging 7) | `payee_alias` on the parent's payee, `exact`, priority 0 | Money's hidden name variations (verified on the synthetic sample). A variation with its payee's own name (ignoring case) adds nothing, counted; one repeated under the same payee is added once, counted. Stop on: a variation that is not hidden, a variation of a variation, a transaction whose payee is a variation, or the same variation under two payees |
 | `txn` | `txn` `kind = 'standard'` | `cleared_state`, `is_void`, `number`, `memo`, `payee_id` as is; inserted in staging `id` order |

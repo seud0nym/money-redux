@@ -5,6 +5,7 @@ import io.github.seud0nym.moneyredux.importer.mny.Step;
 import io.github.seud0nym.moneyredux.importer.mny.StepFailure;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -43,7 +44,10 @@ public final class Categories {
     }
   }
 
-  /** One staging category. {@code depth} is 0 for top level. */
+  /**
+   * One staging category. {@code depth} is 0 for top level. {@code grouping}: one of Money's two
+   * headings, INCOME and EXPENSE, which every category is under.
+   */
   public record Category(
       long id,
       Long parentId,
@@ -51,6 +55,7 @@ public final class Categories {
       Kind kind,
       int depth,
       boolean hidden,
+      boolean grouping,
       List<Adjustment> notes) {}
 
   /** Count of categories with one raw lType code (-1 for null) at one depth. */
@@ -84,6 +89,15 @@ public final class Categories {
       case 2, 3 -> Kind.INCOME;
       default -> null;
     };
+  }
+
+  /**
+   * Whether a category is one of Money's two headings: no parent and {@code CAT.lType} -1. Every
+   * other category is under one of them, with a type of 0 to 3 (verified on the synthetic sample).
+   * Classification values look the same, so they must be told apart first.
+   */
+  private static boolean isGrouping(Row r) {
+    return (r.parent() == null || r.parent() == -1) && r.lType() != null && r.lType() == -1;
   }
 
   /** As {@link #transform(List, Set, Set)} with no CT rows known: values are found by shape. */
@@ -193,6 +207,10 @@ public final class Categories {
     }
     Map<Long, Kind> kinds = new HashMap<>();
     Map<Long, Set<String>> siblingNames = new HashMap<>();
+    // A consumer that leaves the headings out has the categories under them at the top level, where
+    // a name must be free too.
+    Set<Long> groupings = new HashSet<>();
+    Map<Kind, Set<String>> topNames = new EnumMap<>(Kind.class);
     List<Category> out = new ArrayList<>(ordered.size());
     for (Row r : ordered) {
       List<Adjustment> n = notes.get(r.hcat());
@@ -230,6 +248,11 @@ public final class Categories {
         }
       }
       kinds.put(r.hcat(), kind);
+      boolean grouping = isGrouping(r);
+      if (grouping) {
+        groupings.add(r.hcat());
+        n.add(Adjustment.CATEGORY_GROUPING);
+      }
 
       String name = MoneyValues.clean(r.name());
       if (name == null) {
@@ -251,12 +274,18 @@ public final class Categories {
 
       Set<String> used =
           siblingNames.computeIfAbsent(p == null ? Long.MIN_VALUE : p, k -> new HashSet<>());
+      Set<String> usedAtTop =
+          !grouping && (p == null || groupings.contains(p))
+              ? topNames.computeIfAbsent(kind, k -> new HashSet<>())
+              : new HashSet<>();
       String candidate = name;
       int k = 1;
-      while (!used.add(Names.fold(candidate))) {
+      while (used.contains(Names.fold(candidate)) || usedAtTop.contains(Names.fold(candidate))) {
         k++;
         candidate = name + " (" + k + ")";
       }
+      used.add(Names.fold(candidate));
+      usedAtTop.add(Names.fold(candidate));
       if (k > 1) {
         n.add(Adjustment.NAME_DUPLICATE_RENAMED);
       }
@@ -266,7 +295,14 @@ public final class Categories {
       n.forEach(tally::add);
       out.add(
           new Category(
-              r.hcat(), p, candidate, kind, depth.get(r.hcat()), r.hidden(), List.copyOf(n)));
+              r.hcat(),
+              p,
+              candidate,
+              kind,
+              depth.get(r.hcat()),
+              r.hidden(),
+              grouping,
+              List.copyOf(n)));
     }
     return new Result(out, classValues, rows.size(), tally, typeCounts);
   }

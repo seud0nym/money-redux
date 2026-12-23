@@ -229,6 +229,8 @@ public enum Adjustment {
    * Top-level category with an unknown or null type code and no agreeing children; expense assumed.
    */
   KIND_DEFAULT_EXPENSE,
+  /** One of Money's two category headings (INCOME and EXPENSE), staged marked as such. */
+  CATEGORY_GROUPING,
   /** Category's own type disagrees with its parent's kind; its own was kept. */
   KIND_DIFFERS_FROM_PARENT,
   /** Category or payee is hidden in Money; emitted anyway (transactions can use it). */

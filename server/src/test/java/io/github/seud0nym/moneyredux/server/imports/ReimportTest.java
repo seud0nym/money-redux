@@ -1579,6 +1579,243 @@ class ReimportTest {
     assertEquals("canary_role", categoryOf(id(CATEGORY, 305)).getRole());
   }
 
+  // ---- a book that still has Money's two headings as categories (issue #452) ----
+
+  /**
+   * {@link #money} as Money keeps it: every category under a heading, one transaction line, the
+   * loan and a schedule line on the heading itself.
+   *
+   * @param marked whether staging says which rows are the headings; false gives the book an import
+   *     made before it did
+   */
+  private StagingFixture underHeadings(boolean marked) {
+    StagingFixture fx =
+        money()
+            .category(390, null, "CANARY_IN", "income")
+            .category(391, null, "CANARY_OUT", "expense")
+            .category(306, 390L, "CANARY_WAGES", "income")
+            .exec("update category set parent_id = 391 where id in (301, 303, 305)")
+            .exec("update txn_split set category_id = 391 where txn_id = 1006")
+            .exec("update loan set interest_category_id = 391")
+            .exec("update schedule_split set category_id = 391 where schedule_id = 901");
+    return marked ? fx.exec("update category set is_grouping = 1 where id in (390, 391)") : fx;
+  }
+
+  private void assertHeadingsAreGone(ImportResult r) {
+    assertEquals(0, bk.dsl().fetchCount(CATEGORY, CATEGORY.MNY_ID.in(390L, 391L)));
+    assertEquals(2L, r.synced("category", SyncAction.DELETED));
+    for (long mny : new long[] {301, 303, 305, 306}) {
+      assertNull(categoryOf(id(CATEGORY, mny)).getParentId(), "category " + mny);
+      assertEquals(0L, categoryOf(id(CATEGORY, mny)).getDepth(), "category " + mny);
+    }
+    assertEquals(0L, run(underHeadings(true)).synced(SyncAction.UPDATED), "and it stays so");
+  }
+
+  @Test
+  void aReimportTakesMoneysHeadingsOutOfABookThatHasThem() {
+    run(underHeadings(false));
+    assertEquals(id(CATEGORY, 391), categoryOf(id(CATEGORY, 301)).getParentId());
+    long food = id(CATEGORY, 301);
+    long balance = balance(101);
+
+    ImportResult r = run(underHeadings(true));
+
+    assertEquals(food, id(CATEGORY, 301), "the same category, moved");
+    assertEquals(1L, categoryOf(id(CATEGORY, 302)).getDepth());
+    assertEquals("income", categoryOf(id(CATEGORY, 306)).getKind());
+    assertNull(
+        bk.dsl()
+            .selectFrom(TXN_SPLIT)
+            .where(TXN_SPLIT.TXN_ID.eq(id(TXN, 1006)))
+            .fetchSingle()
+            .getCategoryId());
+    assertNull(bk.dsl().selectFrom(LOAN).fetchSingle().getInterestCategoryId());
+    assertNull(bk.dsl().selectFrom(SCHEDULE_SPLIT).fetchSingle().getCategoryId());
+    assertEquals(balance, balance(101));
+    assertEquals(2L, r.count(ImportCount.CATEGORY_GROUPING));
+    assertEquals(0L, r.synced(SyncAction.REPLACED_APP_EDITS));
+    assertHeadingsAreGone(r);
+  }
+
+  /** What was made in the app under a heading, or names one, is kept without it. */
+  @Test
+  void whatTheAppHasUnderAHeadingMovesUpWithIt() {
+    run(underHeadings(false));
+    long heading = id(CATEGORY, 391);
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long own = appCategory(heading, "CANARY_OWN");
+    long ownBelow = appCategory(own, "CANARY_OWN_BELOW");
+    long underMoneys = appCategory(id(CATEGORY, 301), "CANARY_OWN_FOOD");
+    long onBelow = appTxn(account, null, ownBelow, -10);
+    long onFood = appTxn(account, null, underMoneys, -20);
+    long onHeading = appTxn(account, null, heading, -30);
+    long held = bk.dsl().selectFrom(TXN).where(TXN.ID.eq(onHeading)).fetchSingle().getRevision();
+    bk.dsl()
+        .update(PAYEE)
+        .set(PAYEE.DEFAULT_CATEGORY_ID, heading)
+        .where(PAYEE.MNY_ID.eq(201L))
+        .execute();
+
+    ImportResult r = run(underHeadings(true));
+
+    assertNull(categoryOf(own).getParentId());
+    assertEquals("CANARY_OWN", categoryOf(own).getName());
+    assertEquals(own, categoryOf(ownBelow).getParentId());
+    assertEquals(1L, categoryOf(ownBelow).getDepth());
+    assertEquals(1L, categoryOf(underMoneys).getDepth());
+    assertEquals(ownBelow, lineCategory(onBelow));
+    assertEquals(underMoneys, lineCategory(onFood));
+    var line = bk.dsl().selectFrom(TXN_SPLIT).where(TXN_SPLIT.TXN_ID.eq(onHeading)).fetchSingle();
+    assertNull(line.getCategoryId());
+    assertEquals(-30L, line.getAmountCents());
+    assertTrue(
+        bk.dsl().selectFrom(TXN).where(TXN.ID.eq(onHeading)).fetchSingle().getRevision() > held,
+        "an editor holding the old version is refused");
+    assertNull(
+        bk.dsl()
+            .selectFrom(PAYEE)
+            .where(PAYEE.MNY_ID.eq(201L))
+            .fetchSingle()
+            .getDefaultCategoryId());
+    assertEquals(1L, r.synced("txn_split", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(1L, r.synced("payee", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(0L, r.synced(SyncAction.APP_REMOVED));
+    assertHeadingsAreGone(r);
+  }
+
+  @Test
+  void anAppCategoryWhoseNameIsTakenAtTheTopLevelIsMergedIntoTheOneThere() {
+    run(underHeadings(false));
+    long heading = id(CATEGORY, 391);
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    // One made at the top level has the name of Money's below the heading...
+    long top = appCategory(null, "canary_food");
+    long onTop = appTxn(account, null, top, -10);
+    // ...and two others share one of the app's.
+    long first = appCategory(null, "CANARY_TWICE");
+    long second = appCategory(heading, "canary_twice");
+    long below = appCategory(second, "CANARY_BELOW");
+    long onFirst = appTxn(account, null, first, -20);
+    long onSecond = appTxn(account, null, second, -30);
+    long onBelow = appTxn(account, null, below, -40);
+
+    ImportResult r = runConfirming(2, underHeadings(true));
+
+    assertEquals(id(CATEGORY, 301), lineCategory(onTop));
+    assertEquals(first, lineCategory(onFirst));
+    assertEquals(first, lineCategory(onSecond));
+    assertEquals(below, lineCategory(onBelow));
+    assertEquals(first, categoryOf(below).getParentId());
+    assertEquals(0, count(CATEGORY, top) + count(CATEGORY, second));
+    assertEquals(2L, r.synced("category", SyncAction.APP_REMOVED));
+    assertHeadingsAreGone(r);
+  }
+
+  /** The name is taken only until Money's own rename is applied. */
+  @Test
+  void anAppCategoryKeepsItsNameWhenMoneyFreesItAtTheTopLevel() {
+    run(underHeadings(false));
+    // Moved to the top level and renamed in the app; the re-import puts Money's name back.
+    long spare = id(CATEGORY, 305);
+    bk.dsl()
+        .update(CATEGORY)
+        .setNull(CATEGORY.PARENT_ID)
+        .set(CATEGORY.DEPTH, 0L)
+        .set(CATEGORY.NAME, "CANARY_OWN")
+        .where(CATEGORY.ID.eq(spare))
+        .execute();
+    long own = appCategory(id(CATEGORY, 391), "CANARY_OWN");
+    long txn = appTxn(appAccount("CANARY_APP_ACCOUNT", "cash"), null, own, -10);
+
+    ImportResult r = run(underHeadings(true));
+
+    assertEquals("CANARY_OWN", categoryOf(own).getName());
+    assertEquals(own, lineCategory(txn));
+    assertEquals("CANARY_SPARE_CAT", categoryOf(spare).getName());
+    assertHeadingsAreGone(r);
+  }
+
+  /** The app's category under the heading is the one Money now has too. */
+  @Test
+  void aCategoryMadeInBothUnderAHeadingIsMoneys() {
+    run(underHeadings(false));
+    long own = appCategory(id(CATEGORY, 391), "CANARY_NEW");
+    ImportResult r = run(underHeadings(true).category(309, 391L, "CANARY_NEW", "expense"));
+    assertEquals(own, id(CATEGORY, 309));
+    assertNull(categoryOf(own).getParentId());
+    assertEquals(0L, r.synced("category", SyncAction.INSERTED));
+    assertEquals(0L, r.synced("category", SyncAction.APP_REMOVED));
+  }
+
+  /** A category gone from Money that the app uses stays, hidden, and not under a heading. */
+  @Test
+  void aHiddenCategoryUnderAHeadingMovesUpWithIt() {
+    run(underHeadings(false));
+    long spare = id(CATEGORY, 305);
+    long txn = appTxn(appAccount("CANARY_APP_ACCOUNT", "cash"), null, spare, -100);
+    // Hidden while the book still had the headings.
+    run(underHeadings(false).exec("delete from category where id = 305"));
+    assertEquals(1L, categoryOf(spare).getIsHidden());
+    assertEquals(id(CATEGORY, 391), categoryOf(spare).getParentId());
+
+    run(underHeadings(true).exec("delete from category where id = 305"));
+
+    assertEquals(0, bk.dsl().fetchCount(CATEGORY, CATEGORY.MNY_ID.in(390L, 391L)));
+    assertNull(categoryOf(spare).getParentId());
+    assertEquals("CANARY_SPARE_CAT", categoryOf(spare).getName());
+    assertEquals(1L, categoryOf(spare).getIsHidden());
+    assertEquals(spare, lineCategory(txn));
+  }
+
+  @Test
+  void aCategoryGoneFromMoneyInTheSameReimportMovesUpAndIsHidden() {
+    run(underHeadings(false));
+    long spare = id(CATEGORY, 305);
+    appTxn(appAccount("CANARY_APP_ACCOUNT", "cash"), null, spare, -100);
+    ImportResult r = run(underHeadings(true).exec("delete from category where id = 305"));
+    assertEquals(0, bk.dsl().fetchCount(CATEGORY, CATEGORY.MNY_ID.in(390L, 391L)));
+    assertNull(categoryOf(spare).getParentId());
+    assertEquals("CANARY_SPARE_CAT", categoryOf(spare).getName());
+    assertEquals(1L, r.synced("category", SyncAction.HIDDEN));
+  }
+
+  @Test
+  void aHiddenCategoryCannotMoveUpOntoTheNameOfOneOfTheApps() {
+    run(underHeadings(false));
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    appTxn(account, null, id(CATEGORY, 305), -100);
+    appTxn(account, null, appCategory(null, "canary_spare_cat"), -200);
+    // Going in this re-import, and hidden by an earlier one.
+    assertEquals(
+        305L,
+        assertStops(
+                ImportException.Reason.HIDDEN_NAME_TAKEN,
+                underHeadings(true).exec("delete from category where id = 305"))
+            .mnyId());
+    run(underHeadings(false).exec("delete from category where id = 305"));
+    assertEquals(
+        305L,
+        assertStops(
+                ImportException.Reason.HIDDEN_NAME_TAKEN,
+                underHeadings(true).exec("delete from category where id = 305"))
+            .mnyId());
+  }
+
+  @Test
+  void twoCategoriesWithASystemRoleAreNotMergedAtTheTopLevel() {
+    run(underHeadings(false));
+    long top = appCategory(null, "CANARY_TWICE");
+    long under = appCategory(id(CATEGORY, 391), "CANARY_TWICE");
+    for (long category : new long[] {top, under}) {
+      bk.dsl()
+          .update(CATEGORY)
+          .set(CATEGORY.ROLE, "canary_role_" + category)
+          .where(CATEGORY.ID.eq(category))
+          .execute();
+    }
+    assertStops(ImportException.Reason.APP_ROW_CONFLICT, underHeadings(true));
+  }
+
   private CategoryRecord categoryOf(long id) {
     return bk.dsl().selectFrom(CATEGORY).where(CATEGORY.ID.eq(id)).fetchSingle();
   }

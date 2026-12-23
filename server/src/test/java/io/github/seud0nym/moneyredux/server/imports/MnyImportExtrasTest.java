@@ -511,6 +511,22 @@ class MnyImportExtrasTest {
   }
 
   @Test
+  void oneOfMoneysHeadingsAsTheCategoryOfALoanOrScheduleLineIsNone() {
+    ImportResult r =
+        run(
+            withLoan()
+                .grouping(401, "CANARY_OUT", "expense")
+                .exec("update loan set interest_category_id = 401")
+                .scheduleSplit(601, 0, 401L, -15_000)
+                .scheduleSplit(601, 1, 302L, -5_000));
+    assertNull(bk.dsl().selectFrom(LOAN).fetchSingle().getInterestCategoryId());
+    assertNull(lines(601).get(0).getCategoryId());
+    assertEquals(id(CATEGORY, 302), lines(601).get(1).getCategoryId());
+    assertEquals(1L, r.count(ImportCount.LOAN_CATEGORY_GROUPING));
+    assertEquals(1L, r.count(ImportCount.SCHEDULE_SPLIT_CATEGORY_GROUPING));
+  }
+
+  @Test
   void monthlyLoanPaymentIsWorkedOutAndMatchesStaging() {
     // Interest on 10,000.00 at 6% for a month: 50.00; principal 150.00.
     ImportResult r =
@@ -805,6 +821,24 @@ class MnyImportExtrasTest {
         .budgetItem(723, 702, 712L, null, 5L, "monthly", 1, 5L)
         .set("budget_item", 723, "name", "CANARY_OLD_LINE")
         .goal(731, "CANARY_GOAL", "2025-06-30", 500_000L);
+  }
+
+  @Test
+  void aBudgetLineForOneOfMoneysHeadingsIsANamedLine() {
+    ImportResult r =
+        run(
+            withBudget()
+                .grouping(401, "CANARY_OUT", "expense")
+                .set("budget_item", 721, "category_id", 401L)
+                .set("budget_item", 722, "category_id", 401L)
+                // Not in the live budget, so dropped and not counted here.
+                .set("budget_item", 723, "category_id", 401L));
+    var lines = bk.dsl().selectFrom(BUDGET_LINE).orderBy(BUDGET_LINE.MNY_ID).fetch();
+    assertEquals(List.of("#721", "CANARY_LINE"), lines.map(l -> l.getName()));
+    assertNull(lines.get(0).getCategoryId());
+    assertNull(lines.get(1).getCategoryId());
+    assertEquals(2L, r.count(ImportCount.BUDGET_LINE_CATEGORY_GROUPING));
+    assertEquals(1L, r.count(ImportCount.BUDGET_LINE_NAME_STAND_IN));
   }
 
   /**

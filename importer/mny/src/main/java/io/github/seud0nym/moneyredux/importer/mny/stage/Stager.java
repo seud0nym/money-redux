@@ -66,8 +66,9 @@ public final class Stager {
           "/schema/0008_source_identity.sql",
           "/schema/0009_bill_links.sql",
           "/schema/0010_holding_values.sql",
-          "/schema/0011_card_payment.sql");
-  static final String SCHEMA_VERSION = "11";
+          "/schema/0011_card_payment.sql",
+          "/schema/0012_category_grouping.sql");
+  static final String SCHEMA_VERSION = "12";
   private static final int MAX_CHECK_IDS = 20;
 
   /** Columns the transform reads. Names are Money's (see docs/money-notes.md). */
@@ -1293,7 +1294,7 @@ public final class Stager {
     }
     try (PreparedStatement ps =
         conn.prepareStatement(
-            "INSERT INTO category (id, parent_id, name, kind) VALUES (?, ?, ?, ?)")) {
+            "INSERT INTO category (id, parent_id, name, kind, is_grouping) VALUES (?, ?, ?, ?, ?)")) {
       for (Categories.Category c : t.categories().categories()) {
         ps.setLong(1, c.id());
         if (c.parentId() == null) {
@@ -1303,6 +1304,7 @@ public final class Stager {
         }
         ps.setString(3, c.name());
         ps.setString(4, c.kind().sql());
+        ps.setInt(5, c.grouping() ? 1 : 0);
         ps.addBatch();
       }
       ps.executeBatch();

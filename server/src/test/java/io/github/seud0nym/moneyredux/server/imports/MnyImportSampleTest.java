@@ -4,6 +4,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BUDGET_LINE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION_VALUE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_TXN;
@@ -114,6 +115,17 @@ class MnyImportSampleTest {
         }
       }
       assertTrue(compared > 0);
+
+      // Money's INCOME and EXPENSE headings are not categories (issue 452), and the 53 lines that
+      // name INCOME itself, the principal of loan payments, have none.
+      assertEquals(2L, r.count(ImportCount.CATEGORY_GROUPING));
+      assertEquals(53L, r.count(ImportCount.TXN_SPLIT_CATEGORY_GROUPING));
+      assertEquals(0, bk.dsl().fetchCount(CATEGORY, CATEGORY.NAME.in("INCOME", "EXPENSE")));
+      for (String kind : new String[] {"income", "expense"}) {
+        assertTrue(
+            bk.dsl().fetchCount(CATEGORY, CATEGORY.PARENT_ID.isNull(), CATEGORY.KIND.eq(kind)) > 1,
+            kind);
+      }
 
       // Payee Employer has its three name variations as exact aliases, and they are not payees.
       long employer =

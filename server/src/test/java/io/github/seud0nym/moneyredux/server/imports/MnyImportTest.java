@@ -781,6 +781,46 @@ class MnyImportTest {
   }
 
   @Test
+  void moneysHeadingsAreNotCategoriesAndTheOnesUnderThemAreTopLevel() {
+    ImportResult r =
+        run(
+            valid()
+                .grouping(401, "CANARY_IN", "expense")
+                .grouping(402, "CANARY_OUT", "expense")
+                .category(411, 401L, "CANARY_SAME", "income")
+                .category(412, 402L, "CANARY_SAME", "expense")
+                .category(413, 412L, "CANARY_L1", "expense")
+                .category(414, 413L, "CANARY_L2", "expense")
+                .txn(1002, 101, "2024-02-01", 700)
+                .split(1002, 0, 401L, 300, "CANARY_MEMO_TWO")
+                .split(1002, 1, 411L, 400, null)
+                .account(102, "CANARY_ACCT_TWO", "bank", "2024-01-01", 0)
+                .txn(1003, 101, "2024-02-02", -100)
+                .split(1003, 0, 402L, -100, null)
+                .txn(1004, 102, "2024-02-02", 100)
+                .split(1004, 0, 401L, 100, null)
+                .splitTransfer(1003, 0, 1004));
+
+    assertEquals(0, bk.dsl().fetchCount(CATEGORY, CATEGORY.MNY_ID.in(401L, 402L)));
+    var in = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(411L)).fetchSingle();
+    assertNull(in.getParentId());
+    assertEquals(0L, in.getDepth());
+    assertEquals("income", in.getKind(), "its own kind, not the one staging gave the heading");
+    var out = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(412L)).fetchSingle();
+    assertNull(out.getParentId());
+    assertEquals("expense", out.getKind());
+    var deepest = bk.dsl().selectFrom(CATEGORY).where(CATEGORY.MNY_ID.eq(414L)).fetchSingle();
+    assertEquals(2L, deepest.getDepth(), "three real levels");
+    assertNull(split(1002, 0).getCategoryId());
+    assertEquals(in.getId(), split(1002, 1).getCategoryId());
+    assertEquals(split(1004, 0).getId(), split(1003, 0).getTransferSplitId());
+    assertEquals(2L, r.count(ImportCount.CATEGORY_GROUPING));
+    assertEquals(5L, r.count(ImportCount.CATEGORY));
+    assertEquals(3L, r.count(ImportCount.TXN_SPLIT_CATEGORY_GROUPING));
+    assertEquals(0L, r.count(ImportCount.CATEGORY_KIND_FROM_PARENT));
+  }
+
+  @Test
   void skippedClassificationCategoryUsedByASplitStops() {
     assertStops(
         ImportException.Reason.CATEGORY_SKIPPED_IN_USE,
