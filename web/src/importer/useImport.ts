@@ -267,6 +267,7 @@ export function useImportEvents(): boolean {
           recoveryKeyPending?: boolean
           replacements?: number
           stateNumber?: number
+          passwordChanges?: number
         }
         try {
           message = JSON.parse(String(event.data))
@@ -283,6 +284,7 @@ export function useImportEvents(): boolean {
             recoveryKeyPending: message.recoveryKeyPending,
             replacements: message.replacements,
             stateNumber: message.stateNumber,
+            passwordChanges: message.passwordChanges,
           })
           told = true
           heard()
