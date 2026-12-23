@@ -2562,6 +2562,199 @@ class ReimportTest {
     assertTrue(bk.logged().contains("mny_id=305"));
   }
 
+  // ---- subcategories that no longer fit (issue 413) ----
+
+  /**
+   * An expense category made in the app under this one, used by a transaction in an app account.
+   */
+  private long usedAppCategory(long accountId, Long parentId, String name) {
+    long category = appCategory(parentId, name);
+    appTxn(accountId, null, category, -50);
+    return category;
+  }
+
+  private void assertUnder(long category, Long parentId, long depth, String name) {
+    var c = categoryOf(category);
+    assertEquals(parentId, c.getParentId());
+    assertEquals(depth, c.getDepth());
+    assertEquals(name, c.getName());
+  }
+
+  @Test
+  void anAppSubcategoryMoneysMoveWouldPutTooDeepMovesUpBesideItsOldParent() {
+    run(money().category(307, 301L, "CANARY_MID", "expense"));
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long sub = usedAppCategory(account, id(CATEGORY, 307), "CANARY_APP_SUB");
+
+    ImportResult r = run(money().category(307, 302L, "CANARY_MID", "expense"));
+
+    assertUnder(sub, id(CATEGORY, 302), 2L, "CANARY_APP_SUB");
+    assertEquals(2L, categoryOf(id(CATEGORY, 307)).getDepth());
+    assertEquals(2L, r.synced("category", SyncAction.UPDATED));
+    assertEquals(0L, r.synced(SyncAction.APP_REMOVED));
+  }
+
+  @Test
+  void onlyTheSubcategoriesThatNoLongerFitMoveUp() {
+    run(money());
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long sub = usedAppCategory(account, id(CATEGORY, 303), "CANARY_APP_SUB");
+    long leaf = usedAppCategory(account, sub, "CANARY_APP_LEAF");
+
+    run(money().set("category", 303, "parent_id", 301L));
+
+    assertUnder(sub, id(CATEGORY, 303), 2L, "CANARY_APP_SUB");
+    assertUnder(leaf, id(CATEGORY, 303), 2L, "CANARY_APP_LEAF");
+  }
+
+  @Test
+  void aWholeAppSubtreeMovesUpWhenNoneOfItFits() {
+    run(money());
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long sub = usedAppCategory(account, id(CATEGORY, 303), "CANARY_APP_SUB");
+    long leaf = usedAppCategory(account, sub, "CANARY_APP_LEAF");
+
+    run(money().set("category", 303, "parent_id", 302L));
+
+    assertUnder(sub, id(CATEGORY, 302), 2L, "CANARY_APP_SUB");
+    assertUnder(leaf, id(CATEGORY, 302), 2L, "CANARY_APP_LEAF");
+  }
+
+  @Test
+  void anAppSubcategoryUnderAMoneyCategoryMovedUpInTheAppStillFits() {
+    StagingSupplier file = () -> money().category(307, 302L, "CANARY_MID", "expense");
+    run(file.get());
+    moveCategory(307, null, 0);
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long sub = usedAppCategory(account, id(CATEGORY, 307), "CANARY_APP_SUB");
+
+    run(file.get());
+
+    assertUnder(sub, id(CATEGORY, 302), 2L, "CANARY_APP_SUB");
+    assertEquals(2L, categoryOf(id(CATEGORY, 307)).getDepth());
+  }
+
+  @Test
+  void anAppSubcategoryThatMovesUpOntoTheSameNameIsMerged() {
+    StagingSupplier file = () -> money().category(308, 302L, "CANARY_SAME", "expense");
+    run(file.get().category(307, 301L, "CANARY_MID", "expense"));
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long sub = appCategory(id(CATEGORY, 307), "Canary_Same");
+    long txn = appTxn(account, null, sub, -50);
+    StagingFixture moved = file.get().category(307, 302L, "CANARY_MID", "expense");
+    long removals = refusedRemoval(moved).total();
+
+    runConfirming(removals, moved);
+
+    assertEquals(1L, removals);
+    assertFalse(bk.dsl().fetchExists(CATEGORY, CATEGORY.ID.eq(sub)));
+    assertEquals(id(CATEGORY, 308), lineCategory(txn));
+  }
+
+  @Test
+  void namesThatDifferInTheCaseOfAnAccentedLetterAreNotMerged() {
+    run(
+        money()
+            .category(307, 301L, "CANARY_MID", "expense")
+            .category(308, 302L, "CANARY_\u00e9", "expense"));
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long sub = usedAppCategory(account, id(CATEGORY, 307), "CANARY_\u00c9");
+
+    run(
+        money()
+            .category(307, 302L, "CANARY_MID", "expense")
+            .category(308, 302L, "CANARY_\u00e9", "expense"));
+
+    assertUnder(sub, id(CATEGORY, 302), 2L, "CANARY_\u00c9");
+  }
+
+  @Test
+  void anUnusedAppSubcategoryThatNoLongerFitsIsRemovedOnceConfirmed() {
+    run(money().category(307, 301L, "CANARY_MID", "expense"));
+    long sub = appCategory(id(CATEGORY, 307), "CANARY_APP_SUB");
+    StagingFixture moved = money().category(307, 302L, "CANARY_MID", "expense");
+    assertEquals(1L, refusedRemoval(moved).total());
+
+    runConfirming(1, moved);
+
+    assertFalse(bk.dsl().fetchExists(CATEGORY, CATEGORY.ID.eq(sub)));
+  }
+
+  @Test
+  void aCategoryGoneFromMoneyAndStillUsedMovesUpAndIsHidden() {
+    run(
+        money()
+            .category(307, 301L, "CANARY_MID", "expense")
+            .category(308, 307L, "CANARY_LEAF", "expense"));
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long leaf = id(CATEGORY, 308);
+    appTxn(account, null, leaf, -50);
+
+    run(money().category(307, 302L, "CANARY_MID", "expense"));
+
+    assertUnder(leaf, id(CATEGORY, 302), 2L, "CANARY_LEAF");
+    assertEquals(1L, categoryOf(leaf).getIsHidden());
+  }
+
+  @Test
+  void aGoneCategoryCannotMoveUpOntoTheNameOfAnother() {
+    run(
+        money()
+            .category(307, 301L, "CANARY_MID", "expense")
+            .category(308, 307L, "CANARY_LEAF", "expense"));
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    appTxn(account, null, id(CATEGORY, 308), -50);
+
+    assertStops(
+        ImportException.Reason.HIDDEN_NAME_TAKEN,
+        money()
+            .category(307, 302L, "CANARY_MID", "expense")
+            .category(309, 302L, "CANARY_LEAF", "expense"));
+  }
+
+  @Test
+  void anAppSubcategoryIsMergedIntoAGoneOneOfItsNameThatStays() {
+    run(
+        money()
+            .category(307, 301L, "CANARY_MID", "expense")
+            .category(309, 302L, "CANARY_SAME", "expense"));
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    appTxn(account, null, id(CATEGORY, 309), -50);
+    long sub = appCategory(id(CATEGORY, 307), "Canary_Same");
+    long txn = appTxn(account, null, sub, -50);
+    StagingFixture moved = money().category(307, 302L, "CANARY_MID", "expense");
+
+    runConfirming(1, moved);
+
+    assertFalse(bk.dsl().fetchExists(CATEGORY, CATEGORY.ID.eq(sub)));
+    assertEquals(id(CATEGORY, 309), lineCategory(txn));
+    assertUnder(id(CATEGORY, 309), id(CATEGORY, 302), 2L, "CANARY_SAME");
+    assertEquals(1L, categoryOf(id(CATEGORY, 309)).getIsHidden());
+  }
+
+  @Test
+  void aGoneCategoryUsedOnlyByAnUnusedPayeeIsDeletedWhateverItsName() {
+    run(
+        money()
+            .category(307, 301L, "CANARY_MID", "expense")
+            .category(308, 307L, "CANARY_LEAF", "expense"));
+    long leaf = id(CATEGORY, 308);
+    bk.dsl()
+        .update(PAYEE)
+        .set(PAYEE.DEFAULT_CATEGORY_ID, leaf)
+        .where(PAYEE.ID.eq(appPayee("CANARY_APP_PAYEE")))
+        .execute();
+    bk.dsl().update(CATEGORY).set(CATEGORY.IS_HIDDEN, 1L).where(CATEGORY.ID.eq(leaf)).execute();
+
+    runConfirming(
+        1,
+        money()
+            .category(307, 302L, "CANARY_MID", "expense")
+            .category(309, 302L, "CANARY_LEAF", "expense"));
+
+    assertFalse(bk.dsl().fetchExists(CATEGORY, CATEGORY.ID.eq(leaf)));
+  }
+
   // ---- bill links (staging 9) ----
 
   /** The Money file with txn 1001 entered from schedule 901 for its 2024-01-15 occurrence. */
