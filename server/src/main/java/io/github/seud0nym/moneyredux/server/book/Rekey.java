@@ -367,6 +367,27 @@ public final class Rekey {
   }
 
   /**
+   * Whether the book was replaced and its new key file is still to take its place. A copy beside it
+   * that is another file means the book was not replaced, so the key file in place is its own; a
+   * copy that is a second link to the book (a restore into an empty place) means it was.
+   */
+  public static boolean keyFilePending(Path bookFile) {
+    if (Files.notExists(newKeyFilePathFor(bookFile), LinkOption.NOFOLLOW_LINKS)) {
+      return false;
+    }
+    Path copy = copyPathFor(bookFile);
+    if (Files.notExists(copy, LinkOption.NOFOLLOW_LINKS)) {
+      return true;
+    }
+    try {
+      return Files.isSameFile(copy, bookFile);
+    } catch (IOException e) {
+      // It cannot be told: the key file in place is not to be trusted.
+      return true;
+    }
+  }
+
+  /**
    * Crash recovery at start, before the book is looked at (D18.6): decided by what a re-key left
    * and by the book file itself. Failures are logged, not thrown.
    */

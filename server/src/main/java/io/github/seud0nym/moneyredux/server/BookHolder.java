@@ -1723,9 +1723,7 @@ public final class BookHolder implements AutoCloseable {
       return true;
     }
     Rekey.recover(file, log);
-    // A copy still there means the book was not replaced: the key file in place is its own.
-    return Files.notExists(Rekey.newKeyFilePathFor(file), LinkOption.NOFOLLOW_LINKS)
-        || !Files.notExists(Rekey.copyPathFor(file), LinkOption.NOFOLLOW_LINKS);
+    return !Rekey.keyFilePending(file);
   }
 
   /**

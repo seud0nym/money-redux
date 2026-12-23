@@ -285,6 +285,25 @@ class RekeyTest {
   // ---- the three operations --------------------------------------------------------------------
 
   @Test
+  void aKeyFileIsPendingOnlyOnceTheBookWasReplaced() throws Exception {
+    Path file = tmp.resolve("pending.sqlite");
+    Files.write(file, new byte[] {1});
+    Path keysNew = Rekey.newKeyFilePathFor(file);
+    Path copy = Rekey.copyPathFor(file);
+    assertFalse(Rekey.keyFilePending(file), "no .keys.new");
+
+    Files.write(keysNew, new byte[] {2});
+    assertTrue(Rekey.keyFilePending(file), "the copy took the book's name");
+
+    Files.write(copy, new byte[] {1});
+    assertFalse(Rekey.keyFilePending(file), "the copy is still its own file");
+
+    Files.delete(copy);
+    Files.createLink(copy, file);
+    assertTrue(Rekey.keyFilePending(file), "the copy is a second name for the book");
+  }
+
+  @Test
   void encryptMakesTheBookEncryptedAndItOpensWithTheNewKeyAndThePassword() throws Exception {
     makePlain(file);
     Map<String, Long> before = countsPlain(file);
