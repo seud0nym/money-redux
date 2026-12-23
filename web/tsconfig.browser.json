@@ -1,0 +1,6 @@
+{
+  // The layout tests apart: vitest's browser types add matchers that clash with jest-dom's.
+  "extends": "./tsconfig.json",
+  "include": ["src/vite-env.d.ts", "src/**/*.browser.test.tsx", "vitest.browser.config.ts"],
+  "exclude": []
+}
