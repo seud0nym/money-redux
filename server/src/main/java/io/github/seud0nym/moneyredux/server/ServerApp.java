@@ -285,8 +285,7 @@ public final class ServerApp {
             cfg.appData(BOOKS, books);
             BookHandler.install(cfg);
             cfg.routes.get(NewBookHandler.PATH, open(books, NewBookHandler::info));
-            // Not under the book's read lock, which it takes itself: it ends by telling every
-            // window.
+            // Not under the book's read lock: it takes the write lock.
             cfg.routes.post(NewBookHandler.PATH, NewBookHandler::create);
             // Every route below reads the book: served only while it is unlocked. The import is
             // also served while there is no book, which it then makes (D18.10).

@@ -306,6 +306,24 @@ public final class BookHolder implements AutoCloseable {
     return state == BookState.UNLOCKED && encrypted;
   }
 
+  /**
+   * Takes the write lock, which the caller unlocks, once the book requests in flight have ended.
+   *
+   * @throws ApiException 409 {@code BOOK_BUSY} if they do not end within {@link #LOCK_WAIT_SECONDS}
+   */
+  private Lock writeLockInTime() {
+    Lock write = rw.writeLock();
+    try {
+      if (!write.tryLock(LOCK_WAIT_SECONDS, TimeUnit.SECONDS)) {
+        throw conflict(ErrorCode.BOOK_BUSY);
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw conflict(ErrorCode.BOOK_BUSY);
+    }
+    return write;
+  }
+
   /** Under the write lock: the only way the state changes, so that its number does too. */
   private void enter(BookState next) {
     state = next;
@@ -511,15 +529,7 @@ public final class BookHolder implements AutoCloseable {
         return status();
       }
       dropRekeyPending();
-      Lock write = rw.writeLock();
-      try {
-        if (!write.tryLock(LOCK_WAIT_SECONDS, TimeUnit.SECONDS)) {
-          throw conflict(ErrorCode.BOOK_BUSY);
-        }
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw conflict(ErrorCode.BOOK_BUSY);
-      }
+      Lock write = writeLockInTime();
       boolean locked = false;
       try {
         if (imports != null && ImportStatus.RUNNING.equals(imports.status().state())) {
@@ -682,15 +692,17 @@ public final class BookHolder implements AutoCloseable {
    * @param name the book's name, checked; never logged
    * @param baseCurrency a current currency, checked
    * @throws ApiException 409 {@code NO_BOOK}, {@code BOOK_EXISTS} if it has the row already, or
-   *     {@code BOOK_BUSY} while an import runs, 423 {@code BOOK_LOCKED}
+   *     {@code BOOK_BUSY} while an import runs or book requests do not end in time, 423 {@code
+   *     BOOK_LOCKED}
    * @throws BookException {@code SETUP_FAILED}, with nothing changed
    */
   BookStatus setUpNewBook(String name, String baseCurrency) {
-    // One at a time, and never while an import of this window's or another's fills the book.
     attempts.lock();
     try {
       requireOpen();
-      rw.readLock().lock();
+      // Not the read lock: an import's upload holds that until its run has started, so a run that
+      // is to fill this book cannot start between the check for one and the end of the setup.
+      Lock write = writeLockInTime();
       try {
         if (!newBook) {
           throw conflict(ErrorCode.BOOK_EXISTS);
@@ -709,7 +721,7 @@ public final class BookHolder implements AutoCloseable {
         }
         newBook = false;
       } finally {
-        rw.readLock().unlock();
+        write.unlock();
       }
     } finally {
       attempts.unlock();
@@ -1716,15 +1728,7 @@ public final class BookHolder implements AutoCloseable {
    *     423 {@code BOOK_LOCKED}, 500 {@code failed}; the state is unchanged
    */
   private boolean closeToReplace(ErrorCode failed) {
-    Lock write = rw.writeLock();
-    try {
-      if (!write.tryLock(LOCK_WAIT_SECONDS, TimeUnit.SECONDS)) {
-        throw conflict(ErrorCode.BOOK_BUSY);
-      }
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw conflict(ErrorCode.BOOK_BUSY);
-    }
+    Lock write = writeLockInTime();
     boolean closedBook = false;
     boolean closeFailed = false;
     try {

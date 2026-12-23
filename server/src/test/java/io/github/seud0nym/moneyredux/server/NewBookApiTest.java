@@ -8,6 +8,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CURRENCY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -37,7 +38,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -64,6 +70,8 @@ class NewBookApiTest {
   private WindowTracker tracker;
   private BookHolder holder;
   private Javalin app;
+  private final CountDownLatch held = new CountDownLatch(1);
+  private final CountDownLatch release = new CountDownLatch(1);
 
   private record Resp(int status, String body) {
     JsonNode json() throws Exception {
@@ -109,7 +117,25 @@ class NewBookApiTest {
             Duration.ofSeconds(15));
     holder = BookStarter.start(c, log, locale, new UnlockThrottle(() -> 1_000_000_000_000L));
     tracker = WindowTracker.counting();
-    app = ServerApp.create(c, log, tracker, null, holder, Clock.systemDefaultZone(), cfg -> {});
+    app =
+        ServerApp.create(
+            c,
+            log,
+            tracker,
+            null,
+            holder,
+            Clock.systemDefaultZone(),
+            // A book request that stays in flight, as an import's upload does.
+            cfg ->
+                cfg.routes.get(
+                    "/api/test/hold",
+                    ctx ->
+                        holder.serve(
+                            ctx,
+                            c2 -> {
+                              held.countDown();
+                              release.await();
+                            })));
     app.start(c.host(), 0);
   }
 
@@ -416,6 +442,27 @@ class NewBookApiTest {
     assertFalse(failed.body().contains(NAME));
     assertFalse(logged().contains(NAME));
     assertTrue(isNewBook());
+  }
+
+  /**
+   * So an import whose upload is on its way has started, and is seen, before the book is filled.
+   */
+  @Test
+  void setupWaitsForTheBookRequestsInFlight() throws Exception {
+    start(rowlessBook());
+    try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+      Future<Resp> holding = pool.submit(() -> get("/api/test/hold"));
+      assertTrue(held.await(8, TimeUnit.SECONDS));
+      Future<Resp> setup = pool.submit(() -> post(NEW, newBook(NAME, "AUD")));
+      try {
+        assertThrows(TimeoutException.class, () -> setup.get(1, TimeUnit.SECONDS));
+      } finally {
+        release.countDown();
+      }
+      assertEquals(200, holding.get(8, TimeUnit.SECONDS).status());
+      ok(setup.get(8, TimeUnit.SECONDS));
+    }
+    assertFalse(isNewBook());
   }
 
   @Test
