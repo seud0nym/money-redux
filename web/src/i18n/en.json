@@ -910,7 +910,7 @@
     "notice": {
       "plain": "This book is not encrypted. Anyone who can read your files, your backups or your disk can read it.",
       "encrypt": "Encrypt",
-      "oldPassword": "You have not set a new password, so the old one is still the password in the key file.",
+      "oldPassword": "You have not set a new password, so any password in the key file is still the old one.",
       "noPassword": "You have not set a new password, and this book has no working password: only its recovery key opens it.",
       "setPassword": "Set a new password",
       "recoveryKey": "You have not saved your recovery key. If you forget your password, it is the only other way to open your book.",

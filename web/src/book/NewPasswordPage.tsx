@@ -28,9 +28,8 @@ export function NewPasswordPage({
     setTried(true)
     if (!password || password !== again) return
     change.mutate(
-      { recoveryKey: new Secret(recoveryKey), newPassword: new Secret(password) },
+      { recoveryKey: new Secret(recoveryKey), newPassword: new Secret(password), changed: onDone },
       {
-        onSuccess: onDone,
         onError: () => {
           setPassword('')
           setAgain('')

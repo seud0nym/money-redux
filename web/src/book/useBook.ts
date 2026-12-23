@@ -444,7 +444,13 @@ export function useRemoveEncryption() {
 export function useChangePassword() {
   const client = useQueryClient()
   return useStateChange(
-    async (input: ({ password: Secret } | { recoveryKey: Secret }) & { newPassword: Secret }) => {
+    async (
+      input: ({ password: Secret } | { recoveryKey: Secret }) & {
+        newPassword: Secret
+        /** Heard even when the form that sent the change has been taken off the screen. */
+        changed?: () => void
+      },
+    ) => {
       const current =
         'password' in input
           ? { password: input.password.take() }
@@ -456,6 +462,7 @@ export function useChangePassword() {
       setRekeyDone('passwordChanged')
       forgetOldPasswordKept()
       if (!('password' in input)) machineWrapDropped(client)
+      input.changed?.()
       return data
     },
     KEY_CHANGE,
@@ -711,5 +718,14 @@ export function useOldPasswordKept(): OldPassword | null {
       oldPasswordListeners.delete(onChange)
     }
   }, readOldPassword)
-  return value === null ? null : (JSON.parse(value) as OldPassword)
+  return value === null ? null : parseOldPassword(value)
+}
+
+/** A saved note that cannot be read is no note: it must not stop the app from showing. */
+function parseOldPassword(value: string): OldPassword | null {
+  try {
+    return JSON.parse(value) as OldPassword | null
+  } catch {
+    return null
+  }
 }

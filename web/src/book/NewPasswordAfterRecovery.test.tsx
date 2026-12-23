@@ -26,7 +26,8 @@ vi.mock('../api/client', () => ({
     POST: (...args: unknown[]) => post(...args),
   },
 }))
-vi.mock('../importer/useImport', () => ({ useImportEvents: () => false }))
+const socket = vi.hoisted(() => ({ outOfReach: false }))
+vi.mock('../importer/useImport', () => ({ useImportEvents: () => socket.outOfReach }))
 
 function status(state: 'LOCKED' | 'UNLOCKED', stateNumber: number) {
   return { state, encrypted: true, recoveryKeyPending: false, replacements: 0, stateNumber }
@@ -73,6 +74,7 @@ beforeEach(() => {
   post.mockReset()
   get.mockReset()
   sessionStorage.clear()
+  socket.outOfReach = false
 })
 
 describe('after an unlock with the recovery key', () => {
@@ -116,13 +118,42 @@ describe('after an unlock with the recovery key', () => {
     expect(screen.queryByText('REGISTER')).toBeNull()
   })
 
+  it('does not ask again when the answer comes while the server was out of reach', async () => {
+    const client = openGate()
+    await unlockWithKey()
+    await step()
+    let answer: (value: unknown) => void = () => {}
+    post.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    await setPassword(NEW_PASSWORD)
+    // The page is taken off the screen, and the answer arrives while it is gone.
+    socket.outOfReach = true
+    applyBookStatus(client, { ...status('UNLOCKED', 2), recoveryKeyPending: true })
+    await waitFor(() => expect(screen.queryByLabelText('New password')).toBeNull())
+    answer({ data: status('UNLOCKED', 2) })
+    await waitFor(() => expect(sessionStorage.length).toBe(0))
+    socket.outOfReach = false
+    applyBookStatus(client, status('UNLOCKED', 2))
+    await screen.findByText(REGISTER)
+  })
+
+  it('shows the book when the saved note cannot be read', async () => {
+    openGate()
+    await unlockWithKey()
+    await step()
+    cleanup()
+    sessionStorage.setItem('moneyredux.oldPasswordKept', '{CANARY')
+    openGate(status('UNLOCKED', 2))
+    await screen.findByText(REGISTER)
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('can be skipped, leaving a notice until the book is locked', async () => {
     const client = openGate()
     await unlockWithKey()
     await step()
     await userEvent.click(screen.getByRole('button', { name: 'Later' }))
     await screen.findByText('REGISTER')
-    expect(screen.getByRole('status')).toHaveTextContent('the old one is still the password')
+    expect(screen.getByRole('status')).toHaveTextContent('is still the old one')
     expect(post).toHaveBeenCalledTimes(1)
     // What outlasts the page holds no key and no password.
     expect(Object.values({ ...sessionStorage }).join()).not.toContain(KEY)
@@ -152,7 +183,7 @@ describe('after an unlock with the recovery key', () => {
     await step()
     cleanup()
     openGate(status('UNLOCKED', 2))
-    expect(await screen.findByRole('status')).toHaveTextContent('the old one is still')
+    expect(await screen.findByRole('status')).toHaveTextContent('is still the old one')
   })
 })
 
