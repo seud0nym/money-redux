@@ -248,6 +248,7 @@ function AccountForm({
           {s.related && (
             <NativeSelect
               label={t('errors.field.relatedAccountUid')}
+              description={t('accounts.form.relatedHint')}
               value={draft.relatedAccountUid}
               error={has('relatedAccountUid')}
               onChange={(e) => set('relatedAccountUid', e.currentTarget.value)}

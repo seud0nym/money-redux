@@ -25,7 +25,9 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -529,6 +531,213 @@ class AccountsWriteApiTest {
     assertTrue(account.get(0).contains("\"action\":\"created\"") && account.get(0).contains(a));
     assertTrue(account.get(1).contains("\"action\":\"updated\""));
     assertFalse(account.toString().contains("CANARY"));
+  }
+
+  // ---- linking a cash account to an investment account (issue #455) ----------------------------
+
+  private static String linkedTo(String uid) {
+    return ",\"relatedAccountUid\":\"" + uid + "\"";
+  }
+
+  private boolean inForecast(String uid) throws Exception {
+    return account(uid).get("includeInForecast").asBoolean();
+  }
+
+  private long version(String uid) throws Exception {
+    return account(uid).get("version").asLong();
+  }
+
+  private Reply link(String investment, String name, String cash) throws Exception {
+    Reply r = put(investment, version(investment), body(name, "investment", linkedTo(cash)));
+    assertEquals(200, r.status(), String.valueOf(r.body()));
+    return r;
+  }
+
+  /** The messages a window receives from now on. */
+  private List<String> listen() throws Exception {
+    List<String> seen = new CopyOnWriteArrayList<>();
+    HttpClient.newHttpClient()
+        .newWebSocketBuilder()
+        .buildAsync(
+            URI.create("ws://127.0.0.1:" + app.port() + "/api/ws"),
+            new WebSocket.Listener() {
+              @Override
+              public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
+                seen.add(data.toString());
+                w.request(1);
+                return null;
+              }
+            })
+        .get(5, TimeUnit.SECONDS)
+        .request(1);
+    long deadline = System.currentTimeMillis() + 5_000;
+    while (seen.isEmpty() && System.currentTimeMillis() < deadline) {
+      Thread.sleep(10);
+    }
+    assertFalse(seen.isEmpty());
+    return seen;
+  }
+
+  private List<JsonNode> accountMessages(List<String> seen) throws Exception {
+    List<JsonNode> out = new ArrayList<>();
+    for (String m : seen) {
+      JsonNode n = json.readTree(m);
+      if (n.path("entity").asText().equals("account")) {
+        out.add(n);
+      }
+    }
+    return out;
+  }
+
+  /** Waits for the message about {@code uid}: every earlier change's messages are in by then. */
+  private void awaitMessageAbout(List<String> seen, String uid) throws Exception {
+    long deadline = System.currentTimeMillis() + 5_000;
+    while (seen.stream().noneMatch(m -> m.contains(uid)) && System.currentTimeMillis() < deadline) {
+      Thread.sleep(20);
+    }
+    assertTrue(seen.stream().anyMatch(m -> m.contains(uid)), "the marker's message");
+  }
+
+  private JsonNode change(String uid, String action) throws Exception {
+    return json.readTree(
+        "{\"type\":\"change\",\"entity\":\"account\",\"uid\":\""
+            + uid
+            + "\",\"action\":\""
+            + action
+            + "\"}");
+  }
+
+  @Test
+  void creatingAnInvestmentAccountLinkedToACashAccountLeavesItOutOfTheForecast() throws Exception {
+    for (String kind : new String[] {"bank", "cash"}) {
+      String cash = created("CANARY_CASH_" + kind, kind, "");
+      long v = version(cash);
+      assertTrue(inForecast(cash));
+
+      created("CANARY_INV_" + kind, "investment", linkedTo(cash));
+
+      assertFalse(inForecast(cash), kind);
+      assertTrue(version(cash) > v, "the version moves");
+    }
+  }
+
+  @Test
+  void linkingACashAccountOnUpdateLeavesItOutAndOnlyTheNewlyLinkedOne() throws Exception {
+    String first = created("CANARY_FIRST", "bank", "");
+    String second = created("CANARY_SECOND", "cash", "");
+    String inv = created("CANARY_INV", "investment", "");
+
+    link(inv, "CANARY_INV", first);
+    assertFalse(inForecast(first));
+    assertTrue(inForecast(second));
+    long v = version(first);
+
+    link(inv, "CANARY_INV", second);
+    assertFalse(inForecast(second));
+    assertFalse(inForecast(first), "unlinking does not put it back");
+    assertEquals(v, version(first));
+  }
+
+  @Test
+  void savingTheSameLinkAgainLeavesTheUsersSettingAlone() throws Exception {
+    String cash = created("CANARY_CASH", "bank", "");
+    String inv = created("CANARY_INV", "investment", linkedTo(cash));
+    assertFalse(inForecast(cash));
+    Reply on = put(cash, version(cash), body("CANARY_CASH", "bank", ""));
+    assertEquals(200, on.status(), String.valueOf(on.body()));
+    assertTrue(inForecast(cash), "the user can turn it on again");
+    long v = version(cash);
+
+    link(inv, "CANARY_INV", cash);
+
+    assertTrue(inForecast(cash));
+    assertEquals(v, version(cash));
+  }
+
+  @Test
+  void aLinkTheCashAccountAlreadyHoldsIsNotANewLink() throws Exception {
+    String cash = created("CANARY_CASH", "bank", "");
+    String inv = created("CANARY_INV", "investment", "");
+    exec("update account set related_account_id = ? where uid = ?", id("account", inv), cash);
+    long v = version(cash);
+
+    link(inv, "CANARY_INV", cash);
+
+    assertTrue(inForecast(cash));
+    assertEquals(v, version(cash));
+  }
+
+  @Test
+  void linkingACreditCardLeavesItInTheForecast() throws Exception {
+    String card = created("CANARY_CARD", "credit_card", "");
+    String other = created("CANARY_CARD_TWO", "credit_card", "");
+    long v = version(card);
+    long vo = version(other);
+
+    String inv = created("CANARY_INV", "investment", linkedTo(card));
+    link(inv, "CANARY_INV", other);
+
+    assertTrue(inForecast(card));
+    assertTrue(inForecast(other));
+    assertEquals(v, version(card));
+    assertEquals(vo, version(other));
+  }
+
+  @Test
+  void aRefusedSaveWithANewLinkLeavesTheCashAccountAlone() throws Exception {
+    String cash = created("CANARY_CASH", "bank", "");
+    String inv = created("CANARY_INV", "investment", "");
+    long v = version(cash);
+    long vi = version(inv);
+
+    assertEquals(409, create(body("CANARY_INV", "investment", linkedTo(cash))).status());
+    assertEquals(409, put(inv, vi - 1, body("CANARY_INV", "investment", linkedTo(cash))).status());
+    assertEquals(
+        400,
+        put(
+                inv,
+                vi,
+                body("CANARY_INV", "investment", linkedTo(cash) + ",\"closedOn\":\"2019-12-31\""))
+            .status());
+
+    assertTrue(inForecast(cash));
+    assertEquals(v, version(cash));
+  }
+
+  @Test
+  void aNewLinkAnnouncesTheCashAccountAsUpdatedToo() throws Exception {
+    String first = created("CANARY_FIRST", "bank", "");
+    String second = created("CANARY_SECOND", "cash", "");
+    List<String> seen = listen();
+
+    String inv = created("CANARY_INV", "investment", linkedTo(first));
+    link(inv, "CANARY_INV", second);
+    String marker = created("CANARY_MARKER", "asset", "");
+    awaitMessageAbout(seen, marker);
+
+    List<JsonNode> got = accountMessages(seen);
+    assertEquals(5, got.size(), seen.toString());
+    assertEquals(
+        Set.of(change(inv, "created"), change(first, "updated")), Set.copyOf(got.subList(0, 2)));
+    assertEquals(
+        Set.of(change(inv, "updated"), change(second, "updated")), Set.copyOf(got.subList(2, 4)));
+    assertEquals(change(marker, "created"), got.get(4));
+  }
+
+  @Test
+  void aCashAccountAlreadyLeftOutKeepsItsVersionWhenLinked() throws Exception {
+    String cash = created("CANARY_CASH", "bank", "");
+    exec("update account set include_in_forecast = 0 where uid = ?", cash);
+    long v = version(cash);
+    List<String> seen = listen();
+
+    String inv = created("CANARY_INV", "investment", linkedTo(cash));
+    String marker = created("CANARY_MARKER", "asset", "");
+    awaitMessageAbout(seen, marker);
+
+    assertFalse(inForecast(cash));
+    assertEquals(v, version(cash));
+    assertEquals(List.of(change(inv, "created"), change(marker, "created")), accountMessages(seen));
   }
 
   // ---- values an import leaves (issue #387)

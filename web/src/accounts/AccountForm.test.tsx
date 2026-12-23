@@ -98,6 +98,14 @@ describe('kind-dependent fields', () => {
     expect(screen.queryByLabelText('Interest rate')).not.toBeInTheDocument()
   })
 
+  it('says under the related account that linking leaves it out of the forecast', async () => {
+    renderAt('/accounts/new')
+    await userEvent.selectOptions(await screen.findByLabelText('Kind'), 'investment')
+    expect(screen.getByLabelText('Related account')).toHaveAccessibleDescription(
+      'Linking a bank or cash account leaves it out of the forecast. To put it back, turn on Include in forecast on that account.',
+    )
+  })
+
   it('cannot change the kind of an existing account', async () => {
     renderAt('/accounts/a-1/edit')
     const kind = await screen.findByLabelText('Kind')

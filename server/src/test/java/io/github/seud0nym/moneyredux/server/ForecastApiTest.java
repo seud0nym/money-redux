@@ -443,6 +443,31 @@ class ForecastApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void transfersWithAnInvestmentCashAccountLeftOutStillCountOnTheForecastAccountsLine()
+      throws Exception {
+    String cheque = account("CANARY_CHEQUE", "bank");
+    String cash = account("CANARY_INVEST_CASH", "bank");
+    String invest = account("CANARY_INVEST", "investment");
+    setAccount(invest, "related_account_id", id("account", cash));
+    setAccount(invest, "include_in_forecast", 0);
+    setAccount(cash, "include_in_forecast", 0);
+    txn(cheque, "2025-01-01", 100_000);
+    txn(cash, "2025-01-01", 888_000);
+    String out = schedule(cheque, -5_000, "monthly", 1, "2025-01-20", "2025-01-20");
+    line(out, 0, -5_000, null, cash, null, null);
+    String back = schedule(cash, -2_000, "monthly", 1, "2025-01-25", "2025-01-25");
+    line(back, 0, -2_000, null, cheque, null, null);
+
+    JsonNode f = get("/api/forecast?until=2025-01-31", 200);
+
+    assertEquals(List.of(cheque), uids(f));
+    JsonNode l = lineOf(f, cheque);
+    assertEquals(95_000, balanceOn(l, "2025-01-20"));
+    assertEquals(97_000, balanceOn(l, "2025-01-25"));
+    assertEquals(97_000, f.get("endBalanceCents").asLong());
+  }
+
+  @Test
   void aSetWithNoAccountsGivesAnEmptyForecastOfZeros() throws Exception {
     String hidden = account("CANARY_HIDDEN", "bank");
     setAccount(hidden, "include_in_forecast", 0);
