@@ -1241,17 +1241,17 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
-   * Under attempts: the checks before a change to the key file that leaves the book alone, then the
-   * data key from the password, checked to open this book. The caller zeroes the key, and drops a
-   * pending rotation only once it has written: a refused request or a failed write leaves it.
+   * Under attempts: the checks before a change to the key file that leaves the book alone (a
+   * pending key file is finished first), then the data key from the password, checked to open this
+   * book. The caller zeroes the key, and drops a pending rotation only once it has written: a
+   * refused request or a failed write leaves it.
    */
   private Unwrapped beginKeyFileChange(byte[] password, String client, boolean exempt) {
     requireOpen();
     if (!encrypted) {
       throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
     }
-    if (file == null
-        || !Files.notExists(Rekey.newKeyFilePathFor(file), LinkOption.NOFOLLOW_LINKS)) {
+    if (file == null || !finishPendingKeyFile()) {
       // Startup recovery could otherwise replace the wraps written here.
       throw internal();
     }
@@ -1356,9 +1356,8 @@ public final class BookHolder implements AutoCloseable {
         requireNoImport();
         KeyFile keys = null;
         if (encrypted) {
-          if (!Files.notExists(Rekey.newKeyFilePathFor(file), LinkOption.NOFOLLOW_LINKS)) {
-            // The key file in place is the one before the last re-key: the next unlock or start
-            // finishes it.
+          if (!finishPendingKeyFile()) {
+            // The key file in place is the one before the last re-key: it is not to be backed up.
             throw new ApiException(500, ErrorCode.BACKUP_FAILED, Map.of());
           }
           try {

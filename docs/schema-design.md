@@ -1907,9 +1907,10 @@ the routes), with Settings → Security in the web:
   its old key, and the answer is 500 `BOOK_REKEY_FAILED`; `book.rekey_failed` logs the reason
   (`RekeyException.Reason`). If the key file's rename (or deletion) fails after the book's rename, the book is opened
   with its new key, the answer is 500 `INTERNAL_ERROR`, and the next start finishes the key file. So does the next
-  unlock, showing of the recovery key or password change, if it comes first: it runs the same recovery. While the key
-  file cannot be put in place, those that need the password answer 500 `INTERNAL_ERROR`; unlocking with the recovery
-  key still works. A failed folder fsync after a rename is logged; the change stands.
+  unlock, showing of the recovery key, password change, backup or making or revoking of a machine key, if it comes
+  first: it runs the same recovery. While the key file cannot be put in place, a backup answers 500 `BACKUP_FAILED`
+  and those that need the book's password answer 500 `INTERNAL_ERROR`; unlocking with the recovery key still works. A
+  failed folder fsync after a rename is logged; the change stands.
 - **Rotation makes a new key file** with the password's wrap only: a machine wrap (D18.5) cannot be made again
   without the machine key, so it is made again afterwards. Changing the password with the recovery key also makes
   the key file afresh, since the old one may be missing or another book's.
