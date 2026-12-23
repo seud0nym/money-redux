@@ -139,6 +139,7 @@
       "currencyLocked": "Fixed: this account came from Microsoft Money, or a transaction or a bill uses it.",
       "noGroup": "No group",
       "noRelated": "None",
+      "relatedHint": "Linking a bank or cash account leaves it out of the forecast. To put it back, turn on Include in forecast on that account.",
       "cardSection": "Credit card",
       "dayHint": "1 to 31, or -1 for the last day of the month",
       "paymentRuleHint": "What a bill that pays this card pays. The statement balance needs a statement closing day.",

@@ -144,14 +144,17 @@ final class AccountsHandler {
       })
   static void create(Context ctx) {
     AccountStore.Parsed in = AccountStore.parse(ctx);
-    AccountDetail out =
+    Saved saved =
         ServerApp.dsl(ctx)
             .transactionResult(
                 tx -> {
-                  String uid = new AccountStore(tx.dsl()).create(in.input(), in.groupSet());
-                  return detail(tx.dsl(), uid);
+                  AccountStore store = new AccountStore(tx.dsl());
+                  String uid = store.create(in.input(), in.groupSet());
+                  return new Saved(detail(tx.dsl(), uid), store.leftOutOfForecast());
                 });
+    AccountDetail out = saved.account();
     ServerApp.changed(ctx, ChangeMessage.ACCOUNT, out.uid(), ChangeMessage.CREATED);
+    cashChanged(ctx, saved);
     ctx.status(201).json(out);
   }
 
@@ -195,15 +198,26 @@ final class AccountsHandler {
     AccountInput in = AccountStore.parse(ctx).input();
     long version = TransactionsHandler.version(ctx);
     String uid = ctx.pathParam("uid");
-    AccountDetail out =
+    Saved saved =
         ServerApp.dsl(ctx)
             .transactionResult(
                 tx -> {
-                  new AccountStore(tx.dsl()).update(uid, version, in);
-                  return detail(tx.dsl(), uid);
+                  AccountStore store = new AccountStore(tx.dsl());
+                  store.update(uid, version, in);
+                  return new Saved(detail(tx.dsl(), uid), store.leftOutOfForecast());
                 });
     ServerApp.changed(ctx, ChangeMessage.ACCOUNT, uid, ChangeMessage.UPDATED);
-    ctx.json(out);
+    cashChanged(ctx, saved);
+    ctx.json(saved.account());
+  }
+
+  /** A saved account, and the cash account the save also changed by linking it, or null. */
+  private record Saved(AccountDetail account, String cashUid) {}
+
+  private static void cashChanged(Context ctx, Saved saved) {
+    if (saved.cashUid() != null) {
+      ServerApp.changed(ctx, ChangeMessage.ACCOUNT, saved.cashUid(), ChangeMessage.UPDATED);
+    }
   }
 
   /** One account's detail; 404 when there is none. */

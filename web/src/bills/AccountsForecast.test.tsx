@@ -191,6 +191,25 @@ describe('account picker', () => {
     expect(readForecastChoice().choice).toEqual(['a-1', 'a-4'])
   })
 
+  it('offers an open account the default set leaves out, and forecasts it once picked', async () => {
+    const without = { ...forecastSet, accounts: [forecastSet.accounts[0]] }
+    get.mockImplementation((path: string) =>
+      Promise.resolve({ data: path === '/api/accounts' ? accounts : without, error: undefined }),
+    )
+    renderForecast()
+    await screen.findByTestId('chart')
+    const section = screen.getByRole('region', { name: 'Forecast' })
+    await userEvent.click(
+      within(section)
+        .getAllByLabelText('Accounts')
+        .find((el) => el.tagName === 'INPUT')!,
+    )
+    await userEvent.click(await screen.findByRole('option', { name: 'Canary Saver' }))
+    await waitFor(() =>
+      expect(forecastCalls().at(-1)![1].params.query.account).toEqual(['a-1', 'a-2']),
+    )
+  })
+
   it('uses the remembered choice, dropping accounts that have closed', async () => {
     saveForecastChoice(['a-2', 'a-3'])
     renderForecast()

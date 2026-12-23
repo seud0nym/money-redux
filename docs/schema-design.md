@@ -119,6 +119,15 @@ How V7 (`V7__account_kind_default.sql`, issue #55) implements `account_kind_defa
   deleted by `CASCADE` with its group leaves no tombstone (the delete trigger checks the group still exists).
 - Index `account_kind_default (account_group_id)`, for the cascade.
 
+How V10 (`V10__investment_cash_forecast.sql`, issue #455) applies the default of `account.include_in_forecast`
+(section 3.2) to a book made before it:
+
+- It adds no table or column. It sets the flag to 0, once, on every bank or cash account linked to an investment account.
+  The default had always been 1, so nothing says which of those a user had chosen: at most a choice to put one back is lost.
+- It moves those rows' `updated_at_ms` by one, not to the time of the migration: the version changes, but a re-import
+  does not take the rows for ones edited in the app (D15). Sync (D7) would not see this change by its time either, and
+  need not: each copy of a book gets it by running the migration.
+
 Enums used in several tables:
 
 | Enum | Values |
@@ -495,7 +504,7 @@ Download settings (OFX URL, FID) are added with that feature.
 | `related_account_id` | FK `account` SET NULL | yes | an investment account's linked cash account. `CHECK (related_account_id != id)` |
 | `is_value_only` | INTEGER | no | value kept by valuation adjustments (D5), for asset and investment accounts |
 | `is_favourite` | INTEGER | no | |
-| `include_in_forecast` | INTEGER | no | no column default: the data layer sets it from the kind (1 for bank, cash, credit card) |
+| `include_in_forecast` | INTEGER | no | no column default: the data layer sets it from the kind (1 for bank, cash, credit card), except that a bank or cash account linked to an investment account (whichever names the other) holds its cash and starts at 0 (V10). Linking one to an investment account in the app sets it to 0 when the link is made. After that it is the user's |
 | `sort_order` | INTEGER | no | |
 | `account_number_last4` | TEXT | yes | last four characters as the institution shows them; for display and download matching (D11). `CHECK (length(account_number_last4) <= 4)` |
 | `account_number_secret` | BLOB | yes | the full number, only if the user opts in, as a versioned envelope (D11). Never indexed, never logged, never in a query predicate |
@@ -1298,6 +1307,8 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   `savings_goal.notes`. Where Money changes a kind the schema ties them to (an account that is no longer a credit
   card, a category no longer an expense), the app's values it no longer allows are cleared. Everything else the
   import writes, schedule and loan settings included, is Money's and is reset to Money's value.
+- The forecast flag stays as it is on an account already in the book, also when Money links it to an investment account
+  later. An account new in the re-import gets the import's default (3.2).
 - How a card is paid (issue #261): `statement_day` and `payment_rule` are the app's, but Money's "paid in full" fills
   them in on an imported card that has neither, so a book imported before staging 11 gets the setting, and so does a
   card later set to be paid in full in Money. A card with either one set keeps both, and one no longer paid in full in
@@ -2341,7 +2352,7 @@ book whose base currency has other than two decimal places.
 |---|---|---|
 | `meta` | `import_run.source_version`, `counts_json`; `source_identity` to `book.mny_identity`; `source_mtime` to `import_run.source_saved_at_ms`, `extracted_at` to `import_run.source_extracted_at_ms` | refuse a `schema_version` or `user_version` other than 12; a file without `source_identity`, `source_mtime` or `extracted_at`; and a `source_mtime` later than `extracted_at` (D15b) |
 | `institution` | `institution` | `name`, `notes` as is; `is_hidden` not stored (counted when set) |
-| `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5); `account_group_id` from the kind's `account_kind_default` (counted when there is none); `include_in_forecast` 1 for bank, cash and credit card |
+| `account` | `account` | `kind` as is; `closed_on` as is; `related_account_id`, `institution_id`, `is_favourite`, `credit_limit_cents`, `notes` as is; `src_limit_cents` dropped (counted when set on a non-card account); `currency_code` = the book's base currency (open question 5); `account_group_id` from the kind's `account_kind_default` (counted when there is none); `include_in_forecast` 1 for bank, cash and credit card, but 0 for a bank or cash account linked to an investment account, whichever of the two holds the link (3.2) |
 | `account.is_paid_in_full`, `statement_day` (staging 11) | `account.payment_rule` `statement_balance` with `statement_day` (D20) | only for a card paid in full whose closing day is known (counted): the rule needs the day. An open card paid in full without one is counted and keeps the amount on its bill, until the user sets both the day and the rule on the card. A card not paid in full gets neither. Set after the next-bill check (6.2), which compares with Money's amounts; the bill keeps its own amount and `amount_method`. `last_statement_on`, `src_cpm` not stored |
 | `account.opening_balance_cents` | `txn` `kind = 'opening'` + one split | skipped when 0; `posted_on` = `opened_on`, `reconciled`, one uncategorised line; inserted before the standard transactions |
 | `loan` | `loan` + `loan_rate` | one `loan_rate` effective `opened_on` (none when the rate is null); `interest_rule` from the payment schedule, the one active schedule that transfers to the loan and has a line in the loan's interest category: monthly x 1 → `monthly_rate`, weekly x n → `daily_365`, else `manual`. No rate, or not exactly one such schedule: `manual`, counted. Staging 7's schedule lines carry no transfer account, so on Money files every loan is `manual` today and its payment schedule keeps its staged lines. An interest category the import skipped: stop |

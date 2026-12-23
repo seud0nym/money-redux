@@ -736,6 +736,105 @@ class ReimportTest {
     assertEquals(0L, r.synced(SyncAction.REPLACED_APP_EDITS));
   }
 
+  // ---- investment cash accounts (issue #455) ----
+
+  private long forecastFlag(long mnyId) {
+    return bk.dsl()
+        .select(ACCOUNT.INCLUDE_IN_FORECAST)
+        .from(ACCOUNT)
+        .where(ACCOUNT.MNY_ID.eq(mnyId))
+        .fetchSingle(ACCOUNT.INCLUDE_IN_FORECAST);
+  }
+
+  private void setForecastFlag(long mnyId, long flag) {
+    bk.dsl()
+        .update(ACCOUNT)
+        .set(ACCOUNT.INCLUDE_IN_FORECAST, flag)
+        .where(ACCOUNT.MNY_ID.eq(mnyId))
+        .execute();
+  }
+
+  @Test
+  void aLinkedCashAccountTurnedBackOnStaysOnAfterAReimport() {
+    run(money());
+    assertEquals(0L, forecastFlag(101), "linked from the investment account");
+    setForecastFlag(101, 1);
+
+    run(money().set("account", 101, "name", "CANARY_BANK_RENAMED"));
+
+    assertEquals(1L, forecastFlag(101));
+  }
+
+  @Test
+  void aLinkedCashAccountLeftOutStaysOutAfterAReimport() {
+    run(money());
+
+    ImportResult r = run(money().set("account", 101, "name", "CANARY_BANK_RENAMED"));
+
+    assertEquals(1L, r.synced("account", SyncAction.UPDATED));
+    assertEquals(0L, forecastFlag(101));
+  }
+
+  @Test
+  void anUnlinkedAccountTurnedOffStaysOffAfterAReimport() {
+    run(money());
+    setForecastFlag(105, 0);
+
+    run(money().set("account", 105, "name", "CANARY_SPARE_RENAMED"));
+
+    assertEquals(0L, forecastFlag(105));
+  }
+
+  @Test
+  void aLinkedCashAccountMoneyAddsIsLeftOutOfTheForecast() {
+    run(money());
+
+    run(
+        money()
+            .account(106, "CANARY_NEW_CASH", "cash", "2024-12-31", 0)
+            .account(107, "CANARY_NEW_INVEST", "investment", "2024-12-31", 0)
+            .set("account", 106, "related_account_id", 107L));
+
+    assertEquals(0L, forecastFlag(106));
+  }
+
+  @Test
+  void aLinkMoneyMakesLaterDoesNotChangeTheSettingOfAnExistingAccount() {
+    run(money());
+
+    run(
+        money()
+            .account(106, "CANARY_NEW_INVEST", "investment", "2024-12-31", 0)
+            .set("account", 106, "related_account_id", 105L));
+
+    assertEquals(1L, forecastFlag(105));
+  }
+
+  @Test
+  void theMigrationsStampOnALinkedAccountIsNotCountedAsAReplacedAppEdit() {
+    run(money());
+    // As an account stood before the migration: not edited since the import.
+    bk.dsl()
+        .update(ACCOUNT)
+        .set(ACCOUNT.INCLUDE_IN_FORECAST, 1L)
+        .set(ACCOUNT.UPDATED_AT_MS, lastFinish() - 1_000)
+        .where(ACCOUNT.MNY_ID.eq(101L))
+        .execute();
+    // What the migration does to it.
+    bk.dsl()
+        .update(ACCOUNT)
+        .set(ACCOUNT.INCLUDE_IN_FORECAST, 0L)
+        .set(ACCOUNT.UPDATED_AT_MS, ACCOUNT.UPDATED_AT_MS.plus(1L))
+        .where(ACCOUNT.MNY_ID.eq(101L))
+        .execute();
+
+    ImportResult r = run(money().set("account", 101, "name", "CANARY_BANK_RENAMED"));
+
+    assertEquals(1L, r.synced("account", SyncAction.UPDATED));
+    assertEquals(0L, r.synced(SyncAction.REPLACED_APP_EDITS));
+    assertEquals(0L, forecastFlag(101));
+  }
+
   // ---- a security's currency (issue #341) ----
 
   /** {@link #money()} with a second security that Money has no price or activity for. */

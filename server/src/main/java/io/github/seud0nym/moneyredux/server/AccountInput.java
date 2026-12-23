@@ -10,6 +10,8 @@ import io.javalin.openapi.OpenApiRequired;
  * ({@code kind}), or on an account imported from Money or one a transaction or a schedule refers to
  * ({@code currencyCode}). The full account number is not editable here.
  *
+ * @param relatedAccountUid an investment account's linked cash account. Linking a bank or cash
+ *     account sets that account's {@code includeInForecast} to false; later saves leave it alone
  * @param statementDay the day a credit card's statement closes: 1 to 31, or -1 for the last day
  * @param paymentRule what a bill that pays the credit card pays: {@code statement_balance} (needs
  *     {@code statementDay}), or null for the amount on the bill

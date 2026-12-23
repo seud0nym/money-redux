@@ -566,6 +566,76 @@ class MnyImportTest {
     assertEquals(0L, account(102).getIncludeInForecast());
   }
 
+  // ---- investment cash accounts (issue 455) ----
+
+  private long forecastFlag(long mnyId) {
+    return account(mnyId).getIncludeInForecast();
+  }
+
+  @Test
+  void aBankAccountTheInvestmentAccountLinksToIsLeftOutOfTheForecast() {
+    importHappy();
+    assertEquals(accountId(104), account(103).getRelatedAccountId());
+    assertEquals(0L, forecastFlag(104));
+    assertEquals(1L, forecastFlag(101), "an unlinked bank account stays in");
+  }
+
+  @Test
+  void aBankAccountThatLinksToAnInvestmentAccountIsLeftOutOfTheForecast() {
+    run(
+        staging()
+            .account(101, "CANARY_ACCT_CASH_LOW", "bank", "2023-12-31", 0)
+            .account(102, "CANARY_ACCT_INVEST", "investment", "2024-01-01", 0)
+            .account(103, "CANARY_ACCT_CASH_HIGH", "bank", "2024-12-31", -999999)
+            .set("account", 101, "related_account_id", 102L)
+            .set("account", 103, "related_account_id", 102L));
+
+    assertEquals(0L, forecastFlag(101));
+    assertEquals(0L, forecastFlag(103));
+  }
+
+  @Test
+  void aCashKindAccountLinkedEitherWayIsLeftOutOfTheForecast() {
+    run(
+        staging()
+            .account(101, "CANARY_ACCT_WALLET_A", "cash", "2024-01-01", 0)
+            .account(102, "CANARY_ACCT_INVEST_A", "investment", "2024-01-01", 0)
+            .account(103, "CANARY_ACCT_WALLET_B", "cash", "2024-01-01", 0)
+            .account(104, "CANARY_ACCT_INVEST_B", "investment", "2024-01-01", 0)
+            .set("account", 102, "related_account_id", 101L)
+            .set("account", 103, "related_account_id", 104L));
+
+    assertEquals(0L, forecastFlag(101));
+    assertEquals(0L, forecastFlag(103));
+  }
+
+  @Test
+  void aCreditCardLinkedToAnInvestmentAccountStaysInTheForecast() {
+    run(
+        staging()
+            .account(101, "CANARY_ACCT_CARD_A", "credit_card", "2024-01-01", 0)
+            .account(102, "CANARY_ACCT_INVEST_A", "investment", "2024-01-01", 0)
+            .account(103, "CANARY_ACCT_CARD_B", "credit_card", "2024-01-01", 0)
+            .account(104, "CANARY_ACCT_INVEST_B", "investment", "2024-01-01", 0)
+            .set("account", 102, "related_account_id", 101L)
+            .set("account", 103, "related_account_id", 104L));
+
+    assertEquals(1L, forecastFlag(101));
+    assertEquals(1L, forecastFlag(103));
+  }
+
+  @Test
+  void aBankAccountLinkedToAnotherBankAccountStaysInTheForecast() {
+    run(
+        staging()
+            .account(101, "CANARY_ACCT_BANK_A", "bank", "2024-01-01", 0)
+            .account(102, "CANARY_ACCT_BANK_B", "bank", "2024-01-01", 0)
+            .set("account", 101, "related_account_id", 102L));
+
+    assertEquals(1L, forecastFlag(101));
+    assertEquals(1L, forecastFlag(102));
+  }
+
   // ---- opening balances ----
 
   @Test
