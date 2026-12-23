@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +44,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
@@ -743,6 +745,162 @@ class RekeyTest {
       assertFalse(Book.keyOpens(file, oldKey));
     }
     assertEquals(rows, countsWithPassword(file, NEW_PASSWORD), op.name());
+  }
+
+  // ---- the folder cannot be synced after the book's rename (issue #316) -------------------------
+
+  private static final String CANARY_SYNC = "CANARY_SYNC_FAILURE_41be";
+
+  /** A folder's fsync that fails on its {@code nth} call only, or on every call for 0. */
+  private static Rekey.FolderSync failingSync(int nth) {
+    AtomicInteger calls = new AtomicInteger();
+    return book -> {
+      int call = calls.incrementAndGet();
+      if (nth == 0 || call == nth) {
+        throw new IOException(CANARY_SYNC);
+      }
+      KeyFile.syncFolder(book);
+    };
+  }
+
+  /** What storage kept of a rename that was not synced, when the machine lost power. */
+  enum PowerCut {
+    KEEPS_THE_RENAME,
+    LOSES_THE_RENAME
+  }
+
+  static Stream<Arguments> unsyncedCases() {
+    return Stream.of(Op.values())
+        .flatMap(op -> Stream.of(PowerCut.values()).map(cut -> Arguments.of(op, cut)));
+  }
+
+  @ParameterizedTest(name = "{0}, a power cut {1}")
+  @MethodSource("unsyncedCases")
+  void aBookWhoseRenameMayNotBeDurableKeepsBothKeyFilesUntilAStart(Op op, PowerCut cut)
+      throws Exception {
+    byte[] oldKey = null;
+    byte[] oldKeyFile = null;
+    if (op == Op.ENCRYPT) {
+      makePlain(file);
+    } else {
+      oldKey = makeEncrypted(file);
+      oldKeyFile = bytes(KeyFile.pathFor(file));
+    }
+    byte[] from = oldKey;
+    byte[] newKey = op == Op.DECRYPT ? null : BookUnlock.newDataKey();
+    KeyFile newKeys = newKey == null ? null : keysFor(newKey, NEW_PASSWORD);
+    Map<String, Long> rows = oldKey == null ? countsPlain(file) : countsWithKey(file, oldKey);
+    byte[] oldBook = bytes(file);
+
+    // Only the first fsync fails: a later one that works must not let the key file go ahead.
+    RekeyException e =
+        attempt(() -> Rekey.run(file, from, newKey, newKeys, log, failingSync(1), step -> {}));
+
+    assertEquals(Reason.KEY_FILE_PENDING, e.reason());
+    assertTrue(e.bookReplaced());
+    if (op == Op.ENCRYPT) {
+      assertFalse(Files.exists(KeyFile.pathFor(file)), "no key file yet");
+    } else {
+      assertArrayEquals(oldKeyFile, bytes(KeyFile.pathFor(file)), "the old key file is kept");
+    }
+    assertEquals(newKeys != null, Files.exists(Rekey.newKeyFilePathFor(file)));
+
+    if (cut == PowerCut.LOSES_THE_RENAME) {
+      Files.move(file, Rekey.copyPathFor(file));
+      Files.write(file, oldBook);
+    }
+    Recovery recovery = Rekey.recover(file, log);
+
+    if (cut == PowerCut.LOSES_THE_RENAME) {
+      assertEquals(Recovery.COPY_DELETED, recovery);
+      assertArrayEquals(oldBook, bytes(file));
+      assertEquals(rows, op == Op.ENCRYPT ? countsPlain(file) : countsWithPassword(file, PASSWORD));
+      assertEquals(op != Op.ENCRYPT, Files.exists(KeyFile.pathFor(file)));
+    } else if (op == Op.DECRYPT) {
+      assertEquals(Recovery.KEY_FILE_SET_ASIDE, recovery);
+      assertEquals(rows, countsPlain(file));
+      assertArrayEquals(oldKeyFile, bytes(Rekey.unusedKeyFilePathFor(file)));
+    } else {
+      assertEquals(Recovery.KEY_FILE_FINISHED, recovery);
+      assertNewBookOpens(op, oldKey, newKey, rows);
+    }
+    assertNoRekeyResidue(file);
+    assertEquals(Recovery.NOTHING, Rekey.recover(file, log));
+    assertSyncFailureLoggedWithoutItsMessage();
+  }
+
+  private void assertSyncFailureLoggedWithoutItsMessage() {
+    String logged = out.toString(UTF_8);
+    assertTrue(logged.contains("book.cleanup_failed"), "the failed sync is logged");
+    assertFalse(logged.contains(CANARY_SYNC), "the exception's message is logged");
+    assertFalse(console.toString(UTF_8).contains(CANARY_SYNC));
+    assertFalse(String.join("\n", thrown).contains(CANARY_SYNC));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(Op.class)
+  void aStartThatCannotSyncTheFolderLeavesTheKeyFilesForTheNext(Op op) throws Exception {
+    byte[] oldKey = op == Op.ENCRYPT ? null : makeEncrypted(file);
+    if (op == Op.ENCRYPT) {
+      makePlain(file);
+    }
+    Path keys = KeyFile.pathFor(file);
+    byte[] oldKeyFile = op == Op.ENCRYPT ? null : bytes(keys);
+    byte[] newKey = op == Op.DECRYPT ? null : BookUnlock.newDataKey();
+    RekeyCrash.runAndCrashAfter(
+        file,
+        oldKey,
+        newKey,
+        newKey == null ? null : keysFor(newKey, NEW_PASSWORD),
+        log,
+        Step.BOOK_REPLACED);
+
+    assertEquals(Recovery.NOTHING, Rekey.recover(file, log, failingSync(0)));
+
+    if (op == Op.ENCRYPT) {
+      assertFalse(Files.exists(keys));
+    } else {
+      assertArrayEquals(oldKeyFile, bytes(keys));
+    }
+    assertEquals(newKey != null, Files.exists(Rekey.newKeyFilePathFor(file)));
+    assertEquals(newKey != null, Rekey.keyFilePending(file));
+    assertFalse(Files.exists(Rekey.unusedKeyFilePathFor(file)));
+
+    assertEquals(
+        op == Op.DECRYPT ? Recovery.KEY_FILE_SET_ASIDE : Recovery.KEY_FILE_FINISHED,
+        Rekey.recover(file, log));
+    assertNoRekeyResidue(file);
+    if (newKey != null) {
+      countsWithPassword(file, NEW_PASSWORD);
+    } else {
+      countsPlain(file);
+    }
+    assertSyncFailureLoggedWithoutItsMessage();
+  }
+
+  /** The book's rename is durable by then, so a start can finish whatever a power cut undoes. */
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(Op.class)
+  void aFailedSyncAfterTheKeyFilesStepIsReportedButEveryStepIsDone(Op op) throws Exception {
+    byte[] oldKey = op == Op.ENCRYPT ? null : makeEncrypted(file);
+    if (op == Op.ENCRYPT) {
+      makePlain(file);
+    }
+    byte[] newKey = op == Op.DECRYPT ? null : BookUnlock.newDataKey();
+    KeyFile newKeys = newKey == null ? null : keysFor(newKey, NEW_PASSWORD);
+
+    RekeyException e =
+        attempt(() -> Rekey.run(file, oldKey, newKey, newKeys, log, failingSync(2), step -> {}));
+
+    assertEquals(Reason.SYNC_FAILED, e.reason());
+    assertNoRekeyResidue(file);
+    assertEquals(newKey != null, Files.exists(KeyFile.pathFor(file)));
+    if (newKey != null) {
+      countsWithPassword(file, NEW_PASSWORD);
+    } else {
+      countsPlain(file);
+    }
+    assertSyncFailureLoggedWithoutItsMessage();
   }
 
   // ---- a file at the key file's name that is not the book's (issue #429) ------------------------

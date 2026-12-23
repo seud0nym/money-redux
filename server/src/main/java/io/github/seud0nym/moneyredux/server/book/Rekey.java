@@ -81,6 +81,12 @@ public final class Rekey {
     KEY_FILE_SET_ASIDE
   }
 
+  /** The folder's fsync, {@link KeyFile#syncFolder}; the tests pass one that fails. */
+  @FunctionalInterface
+  interface FolderSync {
+    void sync(Path bookFile) throws IOException;
+  }
+
   private Rekey() {}
 
   /** Where the copy is made: {@code <book file name>.rekey}, beside the book. */
@@ -135,6 +141,18 @@ public final class Rekey {
    */
   static void run(
       Path bookFile, byte[] oldKey, byte[] newKey, KeyFile newKeys, Log log, Consumer<Step> after) {
+    run(bookFile, oldKey, newKey, newKeys, log, KeyFile::syncFolder, after);
+  }
+
+  /** As above, with the swap's folder fsyncs made by {@code sync}. */
+  static void run(
+      Path bookFile,
+      byte[] oldKey,
+      byte[] newKey,
+      KeyFile newKeys,
+      Log log,
+      FolderSync sync,
+      Consumer<Step> after) {
     if ((newKey == null) != (newKeys == null) || (oldKey == null && newKey == null)) {
       throw new IllegalArgumentException("a re-key changes a key, with its wraps");
     }
@@ -187,7 +205,7 @@ public final class Rekey {
     }
     after.accept(Step.VERIFIED);
 
-    swap(bookFile, newKeys, true, oldKey != null, log, after);
+    swap(bookFile, newKeys, true, oldKey != null, log, sync, after);
   }
 
   /**
@@ -216,6 +234,17 @@ public final class Rekey {
   /** Both of the above, with {@code after} told of each step, as for {@link #run}. */
   static void putInPlace(
       Path bookFile, KeyFile newKeys, boolean replaces, Log log, Consumer<Step> after) {
+    putInPlace(bookFile, newKeys, replaces, log, KeyFile::syncFolder, after);
+  }
+
+  /** As above, with the swap's folder fsyncs made by {@code sync}. */
+  static void putInPlace(
+      Path bookFile,
+      KeyFile newKeys,
+      boolean replaces,
+      Log log,
+      FolderSync sync,
+      Consumer<Step> after) {
     try {
       if (!replaces) {
         requireNoBook(bookFile);
@@ -227,7 +256,7 @@ public final class Rekey {
       removeCopy(copyPathFor(bookFile), log);
       throw fail(log, notSwapped(replaces, e));
     }
-    swap(bookFile, newKeys, replaces, replaces && hasKeyFile(bookFile), log, after);
+    swap(bookFile, newKeys, replaces, replaces && hasKeyFile(bookFile), log, sync, after);
   }
 
   /** An early answer, before anything of that book's is touched: the link refuses it too. */
@@ -268,7 +297,8 @@ public final class Rekey {
   static void clearCopy(Path bookFile) throws IOException {
     Path copy = copyPathFor(bookFile);
     Path keysNew = newKeyFilePathFor(bookFile);
-    if (!unlinkCopy(bookFile, copy) && Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) {
+    if (!unlinkCopy(bookFile, copy, KeyFile::syncFolder)
+        && Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) {
       rollback(copy, keysNew);
     }
     if (!Files.notExists(keysNew, LinkOption.NOFOLLOW_LINKS)) {
@@ -280,6 +310,11 @@ public final class Rekey {
   /**
    * Step 5: the checked copy takes the book's name, then its key file the key file's. Up to the
    * book's rename, any failure leaves the old book as it was.
+   *
+   * <p>The key file is changed only once the book's rename is durable. If the folder's fsync after
+   * it fails, the swap stops there: a power cut may still undo the rename, and the old book would
+   * come back beside the new key file, or none. As it is, {@link #recover} finds either book with
+   * all it needs to open.
    *
    * @param replaces false when there must be no book: the copy is then linked to the name, which
    *     refuses one that is there, and its own name dropped
@@ -294,6 +329,7 @@ public final class Rekey {
       boolean replaces,
       boolean hadKeyFile,
       Log log,
+      FolderSync sync,
       Consumer<Step> after) {
     Path copy = copyPathFor(bookFile);
     Path keysNew = newKeyFilePathFor(bookFile);
@@ -316,9 +352,9 @@ public final class Rekey {
       if (!replaces) {
         requireNoBook(bookFile);
       }
-      if (!hadKeyFile && setAsideStray(bookFile, log)) {
+      if (!hadKeyFile && setAsideStray(bookFile, log, sync)) {
         // Durable before the book's rename is.
-        KeyFile.syncFolder(bookFile);
+        sync.sync(bookFile);
       }
       if (replaces) {
         Files.move(
@@ -331,20 +367,26 @@ public final class Rekey {
       throw fail(log, notSwapped(replaces, e));
     }
     // From here the change has happened: the new key opens the book.
-    boolean synced = syncFolder(bookFile, log);
+    boolean bookSynced = syncFolder(bookFile, log, sync);
+    boolean synced = bookSynced;
     if (!replaces) {
       after.accept(Step.BOOK_LINKED);
-      // Only once the book's own name is durable. If it stays, recover sees that it is the book.
-      deleteLogged(copy, log);
-      synced &= syncFolder(bookFile, log);
+      if (bookSynced) {
+        // Only once the book's own name is durable. If it stays, recover sees that it is the book.
+        deleteLogged(copy, log);
+        synced = syncFolder(bookFile, log, sync);
+      }
     }
     after.accept(Step.BOOK_REPLACED);
+    if (!bookSynced && (newKeys != null || hadKeyFile)) {
+      throw fail(log, new RekeyException(RekeyException.Reason.KEY_FILE_PENDING));
+    }
     try {
       synchronized (KeyFile.WRITES) {
         if (!hadKeyFile) {
-          setAsideStray(bookFile, log);
+          setAsideStray(bookFile, log, sync);
           if (newKeys != null) {
-            linkFirstKeyFile(keysNew, bookFile, log);
+            linkFirstKeyFile(keysNew, bookFile, log, sync);
           }
         } else if (newKeys != null) {
           Files.move(
@@ -359,7 +401,7 @@ public final class Rekey {
     } catch (IOException | RuntimeException e) {
       throw fail(log, new RekeyException(RekeyException.Reason.KEY_FILE_PENDING, e));
     }
-    synced &= syncFolder(bookFile, log);
+    synced &= syncFolder(bookFile, log, sync);
     after.accept(Step.KEY_FILE_REPLACED);
     if (!synced) {
       throw fail(log, new RekeyException(RekeyException.Reason.SYNC_FAILED));
@@ -390,18 +432,28 @@ public final class Rekey {
   /**
    * Crash recovery at start, before the book is looked at (D18.6): decided by what a re-key left
    * and by the book file itself. Failures are logged, not thrown.
+   *
+   * <p>As in the swap, the key file is changed only once the book's rename is durable: after a
+   * crash of the app alone, it may not be yet. If the folder's fsync fails, what the re-key left
+   * stays for the next call.
    */
   public static Recovery recover(Path bookFile, Log log) {
+    return recover(bookFile, log, KeyFile::syncFolder);
+  }
+
+  /** As above, with the folder's fsyncs made by {@code sync}. */
+  static Recovery recover(Path bookFile, Log log, FolderSync sync) {
     Path copy = copyPathFor(bookFile);
     Path keysNew = newKeyFilePathFor(bookFile);
     Recovery done;
     boolean unlinked = false;
     try {
-      unlinked = unlinkCopy(bookFile, copy);
+      unlinked = unlinkCopy(bookFile, copy, sync);
       if (Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) {
         rollback(copy, keysNew);
         done = Recovery.COPY_DELETED;
       } else if (Files.exists(keysNew, LinkOption.NOFOLLOW_LINKS)) {
+        sync.sync(bookFile);
         if (encrypted(bookFile)) {
           // Between the book's rename and the key file's: finish the last step.
           Files.move(
@@ -411,7 +463,7 @@ public final class Rekey {
               StandardCopyOption.REPLACE_EXISTING);
           // Still there if it was a second link to the key file: a rename then does nothing.
           Files.deleteIfExists(keysNew);
-          KeyFile.syncFolder(bookFile);
+          sync.sync(bookFile);
           done = Recovery.KEY_FILE_FINISHED;
         } else {
           setAside(keysNew, bookFile, log);
@@ -421,6 +473,7 @@ public final class Rekey {
           && Files.isRegularFile(bookFile, LinkOption.NOFOLLOW_LINKS)
           && !encrypted(bookFile)) {
         // Removing encryption, after the book's rename: the removal is complete.
+        sync.sync(bookFile);
         setAside(KeyFile.pathFor(bookFile), bookFile, log);
         done = Recovery.KEY_FILE_SET_ASIDE;
       } else if (unlinked) {
@@ -534,9 +587,9 @@ public final class Rekey {
   }
 
   /** The folder's fsync after a rename; a failure is logged and reported, not thrown. */
-  private static boolean syncFolder(Path bookFile, Log log) {
+  private static boolean syncFolder(Path bookFile, Log log, FolderSync sync) {
     try {
-      KeyFile.syncFolder(bookFile);
+      sync.sync(bookFile);
       return true;
     } catch (IOException | RuntimeException e) {
       log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
@@ -548,7 +601,8 @@ public final class Rekey {
    * {@code <book>.keys.new} takes the key file's name, for a book that had no key file: never over
    * a file that appears there, which is set aside instead.
    */
-  private static void linkFirstKeyFile(Path keysNew, Path bookFile, Log log) throws IOException {
+  private static void linkFirstKeyFile(Path keysNew, Path bookFile, Log log, FolderSync sync)
+      throws IOException {
     for (int tries = 1; ; tries++) {
       try {
         Book.link(keysNew, KeyFile.pathFor(bookFile));
@@ -557,7 +611,7 @@ public final class Rekey {
         if (tries == 10) {
           throw e;
         }
-        setAsideStray(bookFile, log);
+        setAsideStray(bookFile, log, sync);
       }
     }
     // Only a second link by now, if it is there at all.
@@ -566,15 +620,18 @@ public final class Rekey {
 
   /**
    * Makes the key file's name free, when what is there is not the book's: see {@link #setAside}.
+   * The folder is synced first: what is there may be the key file of the book that a removal of
+   * encryption replaced, whose rename was not yet durable.
    *
    * @return whether anything was there
    */
-  private static boolean setAsideStray(Path bookFile, Log log) throws IOException {
+  private static boolean setAsideStray(Path bookFile, Log log, FolderSync sync) throws IOException {
     Path keys = KeyFile.pathFor(bookFile);
     synchronized (KeyFile.WRITES) {
       if (!Files.exists(keys, LinkOption.NOFOLLOW_LINKS)) {
         return false;
       }
+      sync.sync(bookFile);
       setAside(keys, bookFile, log);
       return true;
     }
@@ -632,18 +689,20 @@ public final class Rekey {
 
   /**
    * When the copy is a second link to the book itself, the book was put in place: only the copy's
-   * name is removed, and a pending key file is left to be finished, not rolled back.
+   * name is removed, once the book's own is durable, and a pending key file is left to be finished,
+   * not rolled back.
    *
    * @return whether it was
    */
-  private static boolean unlinkCopy(Path bookFile, Path copy) throws IOException {
+  private static boolean unlinkCopy(Path bookFile, Path copy, FolderSync sync) throws IOException {
     if (!Files.isRegularFile(copy, LinkOption.NOFOLLOW_LINKS)
         || !Files.isRegularFile(bookFile, LinkOption.NOFOLLOW_LINKS)
         || !Files.isSameFile(copy, bookFile)) {
       return false;
     }
+    sync.sync(bookFile);
     Files.delete(copy);
-    KeyFile.syncFolder(bookFile);
+    sync.sync(bookFile);
     return true;
   }
 
