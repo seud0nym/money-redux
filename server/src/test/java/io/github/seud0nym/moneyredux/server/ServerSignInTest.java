@@ -811,6 +811,20 @@ class ServerSignInTest {
   }
 
   @Test
+  void anAccountsFileThatAsksForMoreMemoryThanTheHeapHasIsRefusedWhenRead() throws Exception {
+    startWithPlainBook();
+    firstAccount();
+    Path file = data.resolve(SignIn.ACCOUNTS_FILE);
+    long smallestHeap = 128L << 20;
+    UserAccounts.read(file, smallestHeap);
+    String json = Files.readString(file);
+    String greedy = json.replaceFirst("\"memoryKib\"\\s*:\\s*64\\b", "\"memoryKib\":655360");
+    assertFalse(greedy.equals(json));
+    Files.writeString(file, greedy);
+    assertThrows(UserAccounts.FileException.class, () -> UserAccounts.read(file, smallestHeap));
+  }
+
+  @Test
   void serverModeNeedsASignInAndStandaloneRefusesOne() {
     tracker = WindowTracker.counting();
     Clock day = Clock.systemDefaultZone();

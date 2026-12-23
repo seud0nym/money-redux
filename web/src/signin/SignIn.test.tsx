@@ -1,3 +1,4 @@
+import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -8,6 +9,9 @@ import { createQueryClient } from '../api/queryClient'
 import { markUnauthorized, resetUnauthorized } from '../api/session'
 import { App } from '../app/App'
 import { createI18n } from '../i18n'
+import { FormatSettingsProvider, useFormatSettings } from '../settings/FormatSettings'
+import { useSaveSettings } from '../settings/useSettings'
+import { SignInGate } from './SignInGate'
 
 // Synthetic values only.
 const NAME = 'CANARY_Name'
@@ -23,12 +27,15 @@ const server = vi.hoisted(() => ({
   bookState: 'UNLOCKED',
   users: [] as { name: string; self: boolean }[],
   post: vi.fn(),
+  put: vi.fn(),
+  settings: {},
 }))
 
 vi.mock('../api/client', () => ({
   api: {
     GET: vi.fn(async (path: string) => {
       if (path === '/api/sign-in') return { data: server.signIn, error: server.signInError }
+      if (path === '/api/settings') return { data: server.settings }
       if (path === '/api/users') return { data: { users: server.users } }
       if (path === '/api/book/state')
         return {
@@ -45,6 +52,7 @@ vi.mock('../api/client', () => ({
       return { data: undefined, error: { code: 'NOT_FOUND', params: {} } }
     }),
     POST: (path: string, init?: { body: Body }) => server.post(path, init?.body),
+    PUT: () => server.put(),
   },
 }))
 
@@ -75,6 +83,7 @@ beforeEach(() => {
     { name: NAME, self: true },
     { name: 'CANARY_Other', self: false },
   ]
+  server.settings = { locale: 'en-AU', fyStartMonth: 7, fyStartDay: 1, firstDayOfWeek: 1 }
   server.post = vi.fn(async () => ({ data: {} }))
   resetUnauthorized()
 })
@@ -86,8 +95,7 @@ describe('the sign-in gate', () => {
     act(markUnauthorized)
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Accounts' })).not.toBeInTheDocument()
-    const held = client.getQueryCache().getAll()
-    expect(held.map((q) => q.queryKey[0])).toEqual(['sign-in'])
+    expect(client.getQueryCache().getAll()).toEqual([])
 
     await userEvent.type(screen.getByLabelText('Name'), NAME)
     await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
@@ -97,6 +105,42 @@ describe('the sign-in gate', () => {
       name: NAME,
       password: PASSWORD,
     })
+  })
+
+  it("does not let the last person's unfinished save reach the next person's screens", async () => {
+    const saved = { locale: 'en-AU', fyStartMonth: 7, fyStartDay: 1, firstDayOfWeek: 1 }
+    let answer: (response: unknown) => void = () => {}
+    server.put = vi.fn(() => new Promise((resolve) => (answer = resolve)))
+    function Probe() {
+      const save = useSaveSettings()
+      return <button onClick={() => save.mutate(saved)}>{useFormatSettings().locale}</button>
+    }
+    server.settings = { ...saved, locale: 'fr-FR' }
+    render(
+      <I18nextProvider i18n={createI18n('en')}>
+        <QueryClientProvider client={createQueryClient()}>
+          <MantineProvider>
+            <SignInGate>
+              <FormatSettingsProvider>
+                <Probe />
+              </FormatSettingsProvider>
+            </SignInGate>
+          </MantineProvider>
+        </QueryClientProvider>
+      </I18nextProvider>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'fr-FR' }))
+    expect(server.put).toHaveBeenCalledOnce()
+    act(markUnauthorized)
+    server.settings = { ...saved, locale: 'nl-NL' }
+    await userEvent.type(await screen.findByLabelText('Name'), NAME)
+    await userEvent.type(screen.getByLabelText('Password'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('button', { name: 'nl-NL' })).toBeInTheDocument()
+
+    answer({ data: saved })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(screen.getByRole('button', { name: 'nl-NL' })).toBeInTheDocument()
   })
 
   it('says that the name or password is wrong, and clears the password only', async () => {

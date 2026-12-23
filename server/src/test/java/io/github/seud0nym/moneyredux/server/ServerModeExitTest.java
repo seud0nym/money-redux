@@ -181,6 +181,27 @@ class ServerModeExitTest {
   }
 
   @Test
+  void aSecondStartLeavesTheFirstAccountsCodeOfTheRunningServer() throws Exception {
+    startServer();
+    Path codeFile = dataDir().resolve(SignIn.CODE_FILE);
+    String code = java.nio.file.Files.readString(codeFile);
+    Process running = child;
+    try {
+      launch();
+      assertTrue(child.waitFor(WAIT_SECONDS, TimeUnit.SECONDS), () -> "never exited:\n" + output());
+      reader.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+      assertEquals(1, child.exitValue(), this::output);
+      assertTrue(running.isAlive(), this::output);
+      // Not in an assertion's message: the code is a secret.
+      assertTrue(code.equals(java.nio.file.Files.readString(codeFile)), "the code is unchanged");
+      assertFalse(output().contains(code.strip()), "the code is not logged");
+    } finally {
+      running.destroyForcibly();
+      running.waitFor(30, TimeUnit.SECONDS);
+    }
+  }
+
+  @Test
   void aCleanShutdownExitsZero() throws Exception {
     startServer();
 

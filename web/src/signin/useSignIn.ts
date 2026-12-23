@@ -1,4 +1,4 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { ApiError, apiError } from '../api/errors'
 import type { components } from '../api/schema'
@@ -15,12 +15,6 @@ function userItems(list: components['schemas']['UserList']): UserItem[] {
 
 const SIGN_IN_KEY = ['sign-in']
 const USERS_KEY = ['users']
-
-/** Drops all the window holds of the book and of who was signed in, but not the sign-in's own state. */
-export function forgetEverything(client: QueryClient) {
-  client.removeQueries({ predicate: (q) => q.queryKey[0] !== SIGN_IN_KEY[0] })
-  client.getMutationCache().clear()
-}
 
 /** What the sign-in screen shows; asked only once the server has refused this window's requests. */
 export function useSignInState() {

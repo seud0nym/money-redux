@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server.book;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 
+import com.exceptionfactory.jagged.RecipientStanzaWriter;
 import com.exceptionfactory.jagged.UnsupportedRecipientStanzaException;
 import com.exceptionfactory.jagged.framework.stream.StandardDecryptingChannelFactory;
 import com.exceptionfactory.jagged.framework.stream.StandardEncryptingChannelFactory;
@@ -26,6 +27,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.CharBuffer;
 import java.nio.channels.Channels;
+import java.nio.channels.WritableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -195,8 +197,7 @@ public final class Backup {
     var recipient =
         ScryptRecipientStanzaWriterFactory.newRecipientStanzaWriter(password, WORK_FACTOR);
     try (var file = OwnerOnly.createAndOpen(target);
-        var age =
-            new StandardEncryptingChannelFactory().newEncryptingChannel(file, List.of(recipient));
+        var age = encrypting(file, recipient);
         var zip = new ZipOutputStream(Channels.newOutputStream(age), StandardCharsets.UTF_8)) {
       // An encrypted book does not compress.
       zip.setLevel(keyJson != null ? Deflater.NO_COMPRESSION : Deflater.BEST_SPEED);
@@ -209,6 +210,18 @@ public final class Backup {
       zip.putNextEntry(new ZipEntry(BOOK_ENTRY));
       Files.copy(copy, zip);
       zip.closeEntry();
+    }
+  }
+
+  /** Writes the container's header, which is where scrypt takes its memory: one at a time. */
+  private static WritableByteChannel encrypting(
+      WritableByteChannel file, RecipientStanzaWriter recipient)
+      throws IOException, GeneralSecurityException {
+    PasswordKey.MEMORY.lock();
+    try {
+      return new StandardEncryptingChannelFactory().newEncryptingChannel(file, List.of(recipient));
+    } finally {
+      PasswordKey.MEMORY.unlock();
     }
   }
 
@@ -316,11 +329,18 @@ public final class Backup {
       byte[] prefix = buffered.readNBytes(AGE_PREFIX_BYTES);
       buffered.reset();
       requireAffordable(prefix, Runtime.getRuntime().maxMemory());
-      return Channels.newInputStream(
-          new StandardDecryptingChannelFactory()
-              .newDecryptingChannel(
-                  Channels.newChannel(buffered),
-                  List.of(ScryptRecipientStanzaReaderFactory.newRecipientStanzaReader(password))));
+      // Reads the header, which is where scrypt takes its memory: one at a time.
+      PasswordKey.MEMORY.lock();
+      try {
+        return Channels.newInputStream(
+            new StandardDecryptingChannelFactory()
+                .newDecryptingChannel(
+                    Channels.newChannel(buffered),
+                    List.of(
+                        ScryptRecipientStanzaReaderFactory.newRecipientStanzaReader(password))));
+      } finally {
+        PasswordKey.MEMORY.unlock();
+      }
     } catch (UnsupportedRecipientStanzaException e) {
       // The one recipient is there (checked above), so a failed tag is the password.
       boolean wrong =

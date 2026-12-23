@@ -135,7 +135,8 @@ network, `Host` and `Origin` rules above, which stay.
   (20 characters, 100 bits) to `sign-in-code.txt`, an owner-only file in the data folder, and logs the warning
   `server.first_account_needed`, without the code. The first-account screen asks for it with a name and a password, so
   whoever reaches the server first cannot take it: only someone who can read the server's files can. Making the
-  account deletes the file. A setting that holds a password was rejected, as it would stay in the environment and in
+  account deletes the file. The code is written only once the book's lock is held (Book files, below), so a second
+  start by mistake does not replace the one the running server waits for. A setting that holds a password was rejected, as it would stay in the environment and in
   `docker inspect`; so was a code in the log, because logs are shared.
 - **After that, people add each other.** Anyone signed in can add and remove accounts (*Settings → People*), after
   typing their own password again. There are no roles, so no administrator. The last account cannot be removed.

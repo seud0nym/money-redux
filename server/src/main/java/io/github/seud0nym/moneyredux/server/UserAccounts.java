@@ -115,7 +115,10 @@ final class UserAccounts {
             params,
             random(PasswordKey.SALT_BYTES),
             random(PasswordKey.KEY_BYTES));
-    this.accounts = Files.notExists(file, LinkOption.NOFOLLOW_LINKS) ? Map.of() : read(file);
+    this.accounts =
+        Files.notExists(file, LinkOption.NOFOLLOW_LINKS)
+            ? Map.of()
+            : read(file, Runtime.getRuntime().maxMemory());
   }
 
   boolean isEmpty() {
@@ -230,7 +233,11 @@ final class UserAccounts {
 
   // ---- the file ---------------------------------------------------------------------------------
 
-  private static Map<String, Account> read(Path file) {
+  /**
+   * @param maxHeapBytes this JVM's heap: a hash that would take more of it than one may is refused
+   *     here, before a sign-in runs out of memory ({@link PasswordKey.Params#affordable})
+   */
+  static Map<String, Account> read(Path file, long maxHeapBytes) {
     try {
       if (!Files.isRegularFile(file) || Files.size(file) > MAX_FILE_BYTES) {
         throw new FileException(null);
@@ -253,6 +260,7 @@ final class UserAccounts {
         byte[] salt = Base64.getDecoder().decode(node.path("salt").asText());
         byte[] hash = Base64.getDecoder().decode(node.path("hash").asText());
         if (name.isEmpty()
+            || !params.affordable(maxHeapBytes)
             || salt.length != PasswordKey.SALT_BYTES
             || hash.length != PasswordKey.KEY_BYTES
             || out.put(user.subject(), new Account(user, params, salt, hash)) != null) {

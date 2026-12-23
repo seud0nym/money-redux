@@ -131,17 +131,6 @@ public final class Main {
       System.exit(1); // lint-allow-console
       return;
     }
-    SignIn signIn;
-    try {
-      signIn = SignIn.open(config.dataDir(), log);
-    } catch (RuntimeException e) {
-      // A file's failure is already logged.
-      if (!(e instanceof UserAccounts.FileException)) {
-        log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
-      }
-      System.exit(1); // lint-allow-console
-      return;
-    }
     // No book: the first window sets one up. Encrypted: it starts locked, and a window unlocks it
     // (D18.4, D18.5). Plain: opened now, as before.
     BookHolder books;
@@ -158,6 +147,10 @@ public final class Main {
     ServerShutdown shutdown;
     CountDownLatch stop;
     try {
+      // Only with the book's lock held: a second start on this data folder has ended by now,
+      // without
+      // replacing the first account's code that the running server waits for.
+      SignIn signIn = SignIn.open(config.dataDir(), log);
       WindowTracker windows = WindowTracker.counting();
       Javalin app =
           ServerApp.create(
@@ -177,7 +170,10 @@ public final class Main {
         log.event(Code.SERVER_FIRST_ACCOUNT_NEEDED).emit();
       }
     } catch (RuntimeException e) {
-      log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      // A failure of the sign-in's files is already logged.
+      if (!(e instanceof UserAccounts.FileException)) {
+        log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      }
       try {
         books.close();
       } catch (RuntimeException ignored) {
