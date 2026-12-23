@@ -400,6 +400,25 @@ class NewBookApiTest {
   }
 
   @Test
+  void aDatabaseErrorIsAnInternalErrorThatEchoesNothingAndLeavesTheBookNew() throws Exception {
+    Path file = rowlessBook();
+    try (Book book = Book.open(file, log)) {
+      // In the way of the starter currencies.
+      book.dsl()
+          .insertInto(CURRENCY)
+          .set(CURRENCY.CODE, "ZAR")
+          .set(CURRENCY.MINOR_UNITS, 2L)
+          .execute();
+    }
+    start(file);
+    Resp failed = post(NEW, newBook(NAME, "AUD"));
+    assertError(failed, 500, "INTERNAL_ERROR");
+    assertFalse(failed.body().contains(NAME));
+    assertFalse(logged().contains(NAME));
+    assertTrue(isNewBook());
+  }
+
+  @Test
   void withNoBookFileTheChoicesAreLockedAndSetupIsNoBook() throws Exception {
     Path file = tmp.resolve("none.sqlite");
     start(file);
