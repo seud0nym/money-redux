@@ -174,12 +174,13 @@ class StandaloneExitTest {
     // The port is taken, so a start that got as far as listening would fail on that instead.
     try (ServerSocket taken = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
       port = taken.getLocalPort();
-      startChild(Main.class, "--open-window=false");
+      startChild(FailingLaunch.class, "--open-window=false");
       assertEquals(StandaloneException.Reason.START_FAILED.exitCode(), awaitExit(), this::output);
     }
     BrokenBuildMetadata.assertStoppedTheStart(output(), "reason=START_FAILED");
     assertFalse(output().contains("event=book.opened"), this::output);
-    assertLockReleased();
+    // Printed by the child while it still ran: exiting would have released the lock anyway.
+    assertTrue(output().contains(FailingLaunch.LOCK_FREE), this::output);
 
     classPathFirst = null;
     port = 0;
