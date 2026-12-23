@@ -48,7 +48,7 @@ public final class Rekey {
     BOOK_LINKED,
     /** {@code <book>.rekey} is renamed over the book (step 5.2). */
     BOOK_REPLACED,
-    /** {@code <book>.keys.new} is renamed over the key file, or the key file deleted (step 5.3). */
+    /** {@code <book>.keys.new} has the key file's name, or the key file is deleted (step 5.3). */
     KEY_FILE_REPLACED
   }
 
@@ -68,7 +68,9 @@ public final class Rekey {
     LINK_REMOVED,
     /**
      * No copy, but {@code <book>.keys.new} beside an encrypted book (a crash between the book's
-     * rename and the key file's): it is renamed over the key file.
+     * rename and the key file's): it is renamed over the key file, which is the old book's. A file
+     * that was not the old book's was set aside before the book's rename; one put there since
+     * cannot be told from the old key file.
      */
     KEY_FILE_FINISHED,
     /**
@@ -185,7 +187,7 @@ public final class Rekey {
     }
     after.accept(Step.VERIFIED);
 
-    swap(bookFile, newKeys, true, log, after);
+    swap(bookFile, newKeys, true, oldKey != null, log, after);
   }
 
   /**
@@ -203,7 +205,7 @@ public final class Rekey {
 
   /**
    * As {@link #replace}, where there is no book: one that has appeared there meanwhile is never
-   * replaced. A key file left without its book is set aside first, never replaced either.
+   * replaced. A key file left without its book is set aside, never replaced either.
    *
    * @throws RekeyException as {@link #replace}, or {@code BOOK_EXISTS}
    */
@@ -215,23 +217,37 @@ public final class Rekey {
   static void putInPlace(
       Path bookFile, KeyFile newKeys, boolean replaces, Log log, Consumer<Step> after) {
     try {
-      if (!replaces && Files.exists(bookFile, LinkOption.NOFOLLOW_LINKS)) {
-        // An early answer, before anything of that book's is touched: the link refuses it too.
-        throw new FileAlreadyExistsException(null);
+      if (!replaces) {
+        requireNoBook(bookFile);
       }
       if (Files.isSymbolicLink(bookFile)) {
         throw new IOException();
-      }
-      Path keys = KeyFile.pathFor(bookFile);
-      if (Files.notExists(bookFile, LinkOption.NOFOLLOW_LINKS)
-          && Files.exists(keys, LinkOption.NOFOLLOW_LINKS)) {
-        setAside(keys, bookFile, log);
       }
     } catch (IOException | RuntimeException e) {
       removeCopy(copyPathFor(bookFile), log);
       throw fail(log, notSwapped(replaces, e));
     }
-    swap(bookFile, newKeys, replaces, log, after);
+    swap(bookFile, newKeys, replaces, replaces && hasKeyFile(bookFile), log, after);
+  }
+
+  /** An early answer, before anything of that book's is touched: the link refuses it too. */
+  private static void requireNoBook(Path bookFile) throws FileAlreadyExistsException {
+    if (Files.exists(bookFile, LinkOption.NOFOLLOW_LINKS)) {
+      throw new FileAlreadyExistsException(null);
+    }
+  }
+
+  /**
+   * Whether a file at the key file's name is this book's: only an encrypted book has one. A book
+   * that is gone, or cannot be told to be encrypted, is taken to have none, since a key file is
+   * then set aside, not lost.
+   */
+  private static boolean hasKeyFile(Path bookFile) {
+    try {
+      return encrypted(bookFile);
+    } catch (BookException e) {
+      return false;
+    }
   }
 
   private static RekeyException notSwapped(boolean replaces, Exception e) {
@@ -267,9 +283,18 @@ public final class Rekey {
    *
    * @param replaces false when there must be no book: the copy is then linked to the name, which
    *     refuses one that is there, and its own name dropped
+   * @param hadKeyFile whether the old book is encrypted, so that the key file is its own, to be
+   *     replaced or deleted with it. Otherwise whatever is at that name is set aside: before the
+   *     book's rename, since {@link #recover} could not tell it from an old book's key file, and
+   *     again after it, for one that appeared meanwhile
    */
   private static void swap(
-      Path bookFile, KeyFile newKeys, boolean replaces, Log log, Consumer<Step> after) {
+      Path bookFile,
+      KeyFile newKeys,
+      boolean replaces,
+      boolean hadKeyFile,
+      Log log,
+      Consumer<Step> after) {
     Path copy = copyPathFor(bookFile);
     Path keysNew = newKeyFilePathFor(bookFile);
     boolean keyWriteAttempted = false;
@@ -288,6 +313,13 @@ public final class Rekey {
       after.accept(Step.NEW_KEY_FILE_WRITTEN);
     }
     try {
+      if (!replaces) {
+        requireNoBook(bookFile);
+      }
+      if (!hadKeyFile && setAsideStray(bookFile, log)) {
+        // Durable before the book's rename is.
+        KeyFile.syncFolder(bookFile);
+      }
       if (replaces) {
         Files.move(
             copy, bookFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -309,7 +341,12 @@ public final class Rekey {
     after.accept(Step.BOOK_REPLACED);
     try {
       synchronized (KeyFile.WRITES) {
-        if (newKeys != null) {
+        if (!hadKeyFile) {
+          setAsideStray(bookFile, log);
+          if (newKeys != null) {
+            linkFirstKeyFile(keysNew, bookFile, log);
+          }
+        } else if (newKeys != null) {
           Files.move(
               keysNew,
               KeyFile.pathFor(bookFile),
@@ -351,6 +388,8 @@ public final class Rekey {
               KeyFile.pathFor(bookFile),
               StandardCopyOption.ATOMIC_MOVE,
               StandardCopyOption.REPLACE_EXISTING);
+          // Still there if it was a second link to the key file: a rename then does nothing.
+          Files.deleteIfExists(keysNew);
           KeyFile.syncFolder(bookFile);
           done = Recovery.KEY_FILE_FINISHED;
         } else {
@@ -481,6 +520,42 @@ public final class Rekey {
     } catch (IOException | RuntimeException e) {
       log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
       return false;
+    }
+  }
+
+  /**
+   * {@code <book>.keys.new} takes the key file's name, for a book that had no key file: never over
+   * a file that appears there, which is set aside instead.
+   */
+  private static void linkFirstKeyFile(Path keysNew, Path bookFile, Log log) throws IOException {
+    for (int tries = 1; ; tries++) {
+      try {
+        Book.link(keysNew, KeyFile.pathFor(bookFile));
+        break;
+      } catch (FileAlreadyExistsException e) {
+        if (tries == 10) {
+          throw e;
+        }
+        setAsideStray(bookFile, log);
+      }
+    }
+    // Only a second link by now, if it is there at all.
+    Files.deleteIfExists(keysNew);
+  }
+
+  /**
+   * Makes the key file's name free, when what is there is not the book's: see {@link #setAside}.
+   *
+   * @return whether anything was there
+   */
+  private static boolean setAsideStray(Path bookFile, Log log) throws IOException {
+    Path keys = KeyFile.pathFor(bookFile);
+    synchronized (KeyFile.WRITES) {
+      if (!Files.exists(keys, LinkOption.NOFOLLOW_LINKS)) {
+        return false;
+      }
+      setAside(keys, bookFile, log);
+      return true;
     }
   }
 

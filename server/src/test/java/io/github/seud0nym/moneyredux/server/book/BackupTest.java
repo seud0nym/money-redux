@@ -650,6 +650,76 @@ class BackupTest {
     BookUnlock.withPassword(to, PASSWORD, log).close();
   }
 
+  /** Issue #429: a plain book has no key file, so one at that name is not the restore's to lose. */
+  @ParameterizedTest(name = "over {0}, encrypted backup {1}, appears after {2}")
+  @CsvSource({
+    "PLAIN,true,",
+    "PLAIN,true,NEW_KEY_FILE_WRITTEN",
+    "PLAIN,true,BOOK_REPLACED",
+    "PLAIN,false,",
+    "PLAIN,false,BOOK_REPLACED",
+    "NONE,true,NEW_KEY_FILE_WRITTEN",
+    "NONE,true,BOOK_REPLACED",
+    "NONE,false,BOOK_REPLACED"
+  })
+  void aFileAtTheKeyFilesNameIsSetAsideWhenTheOldBookHadNoKeyFile(
+      Live live, boolean encrypted, Step appears) throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    byte[] container = backup(encrypted);
+    Path to = folder("to").resolve("book.db");
+    if (live == Live.PLAIN) {
+      makeBook(to, CANARY_LIVE, null);
+    }
+    Backup.Staged staged = stage(container, encrypted ? PASSWORD : null, null, to);
+    byte[] stray = KeyFile.create(BookUnlock.newDataKey(), LIVE_PASSWORD, CHEAP).toJson();
+    if (appears == null) {
+      Files.write(KeyFile.pathFor(to), stray);
+    }
+
+    Rekey.putInPlace(
+        to,
+        staged.keys(),
+        live == Live.PLAIN,
+        log,
+        step -> {
+          if (step == appears) {
+            try {
+              Files.write(KeyFile.pathFor(to), stray);
+            } catch (IOException e) {
+              throw new AssertionError(e);
+            }
+          }
+        });
+
+    assertArrayEquals(stray, Files.readAllBytes(Rekey.unusedKeyFilePathFor(to)));
+    assertEquals(encrypted, Files.exists(KeyFile.pathFor(to)));
+    if (encrypted) {
+      BookUnlock.withPassword(to, PASSWORD, log).close();
+    } else {
+      assertEquals(CANARY_BACKED_UP, bookName(to, null));
+    }
+    assertFalse(Files.exists(Rekey.newKeyFilePathFor(to)));
+    assertEquals(Recovery.NOTHING, Rekey.recover(to, log));
+    String logged = out.toString(UTF_8);
+    assertTrue(logged.contains("book.key_file_unused"));
+    assertNothingSecret(logged);
+  }
+
+  @ParameterizedTest(name = "encrypted backup {0}")
+  @CsvSource({"true", "false"})
+  void restoringOverAnEncryptedBookLeavesNoCopyOfItsKeyFile(boolean encrypted) throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    byte[] container = backup(encrypted);
+    Path to = folder("to").resolve("book.db");
+    makeBook(to, CANARY_LIVE, LIVE_PASSWORD);
+
+    Rekey.replace(to, stage(container, encrypted ? PASSWORD : null, null, to).keys(), log);
+
+    assertEquals(encrypted, Files.exists(KeyFile.pathFor(to)));
+    assertFalse(Files.exists(Rekey.unusedKeyFilePathFor(to)));
+    assertFalse(out.toString(UTF_8).contains("book.key_file_unused"));
+  }
+
   /** Both ways a book can be there: seen at once, or only by the link that takes the name. */
   @ParameterizedTest(name = "encrypted backup {0}, only once the key file is written {1}")
   @CsvSource({"false,false", "true,false", "true,true"})

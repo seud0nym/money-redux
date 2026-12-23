@@ -1211,8 +1211,8 @@ password the user chooses.
   even if it missed the states in between, so no form of the old book is saved into the new one.
 - **When.** With no book (the setup screen), or over an open book once the user confirms that it is replaced. Not while
   the book is locked: whoever cannot open a book cannot replace it from the app either. To restore over a book that no
-  longer opens, move the book file and its `.keys` away and start the app again. A key file found without its book is set
-  aside as `.keys.unused`, never replaced.
+  longer opens, move the book file and its `.keys` away and start the app again. A key file found without its book, or
+  beside a plain one, is set aside as `.keys.unused`, never replaced.
 
 ### D15. Re-importing a Money file (confirmed 2026-12-05; entries made in the app, 2026-12-22)
 
@@ -1822,6 +1822,12 @@ in-place change.
    3. rename `<book>.keys.new` over `<book>.keys`. When removing encryption, delete `<book>.keys` instead (there is no
       `.keys.new`).
 
+   Only an encrypted book has a key file. When the old book is plain, or there was none, a file at `<book>.keys` is
+   not its own (one copied there while the app runs, say), so it is never replaced or deleted (#429): it is set aside
+   as `<book>.keys.unused`, with the same warning as at start, just before step 5.2, so that a crash after it cannot
+   lose the file; and again in step 5.3 if one appeared in between, where `<book>.keys.new` takes the name only while
+   it is free.
+
    Then reopen the book.
 6. Tell the user plainly. The rename in step 5 replaced the plain book's name, but not its blocks on the disk:
    *the old unencrypted book is gone from the folder, but its contents, and those of its old journal and WAL files,
@@ -1836,7 +1842,8 @@ encrypted one does not):
 - `<book>.rekey` is still there: the crash came before step 5.2. Delete it, its `-wal` and `-shm`, and any
   `<book>.keys.new`. The old book and key file are in use, unchanged.
 - No `<book>.rekey`, but `<book>.keys.new` is there and the book is encrypted: the crash came between 5.2 and 5.3.
-  Finish step 5.3.
+  Finish step 5.3, over the old book's key file if there is one. A file that was not the old book's was set aside before
+  5.2; one put there after 5.2 and before this start cannot be told from the old book's, and is replaced.
 - No `<book>.rekey`, and the book is plain but has a key file (removing encryption, crash after 5.2), or a
   `<book>.keys.new` that should not be there: rename it to `<book>.keys.unused`, never delete it, and log the
   warning `book.key_file_unused`.

@@ -987,8 +987,11 @@ class BookBackupApiTest {
     assertState(unlock(PASSWORD), "UNLOCKED", true);
     byte[] backup = backup();
     stopServer();
-    start(plainBook(bookPath()));
-    // Something that cannot be replaced has the key file's name.
+    encryptedBook(bookPath());
+    start(bookPath());
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    // Something that cannot be replaced has the name of the open book's key file.
+    Files.delete(KeyFile.pathFor(bookPath()));
     Path inTheWay = Files.createDirectory(KeyFile.pathFor(bookPath()));
     Files.createFile(inTheWay.resolve("entry"));
 

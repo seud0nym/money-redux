@@ -119,8 +119,8 @@ public enum Code implements LogCode {
   /** At start, what a re-key interrupted by a crash left was cleaned up or finished (D18.6). */
   BOOK_REKEY_RECOVERED("book.rekey_recovered", Level.WARN, EnumSet.of(REKEY_RECOVERY)),
   /**
-   * At start, a key file that no longer belongs to the book was renamed to {@code
-   * <book>.keys.unused}, never deleted (D18.6).
+   * A key file that does not belong to the book, found at start or when another was to take its
+   * name, was renamed to {@code <book>.keys.unused}, never deleted (D18.6).
    */
   BOOK_KEY_FILE_UNUSED("book.key_file_unused", Level.WARN, EnumSet.noneOf(Field.class)),
   /** A key file's temporary copy, left by a write that did not finish, was deleted at start. */
