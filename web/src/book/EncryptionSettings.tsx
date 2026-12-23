@@ -26,6 +26,7 @@ import {
   useMachineKeyBusy,
   useStageKeyChange,
   useRemoveEncryption,
+  type RekeyDone,
 } from './useBook'
 
 /*
@@ -168,9 +169,22 @@ function ResidueWarning() {
   )
 }
 
-/** The persistent notice reports re-key failures, including when the form has unmounted. */
+/** The persistent notice reports these, including when the form has unmounted. */
+const REPORTED_BY_NOTICE = ['BOOK_REKEY_FAILED', 'BOOK_REKEY_KEY_FILE_PENDING']
+
 function rekeyFormError(error: unknown) {
-  return error instanceof ApiError && error.code === 'BOOK_REKEY_FAILED' ? null : error
+  return error instanceof ApiError && REPORTED_BY_NOTICE.includes(error.code) ? null : error
+}
+
+/** The changes that are made, but whose key file a start is still to finish. */
+const PENDING = {
+  encryptedPending: 'encrypted',
+  decryptedPending: 'decrypted',
+  rotatedPending: 'rotated',
+} as const
+
+function isPending(done: RekeyDone): done is keyof typeof PENDING {
+  return done in PENDING
 }
 
 /** The change that just finished, reported after the re-keying screen gave the app back. */
@@ -181,19 +195,22 @@ export function RekeyDoneNotice() {
   if (!done || done === 'restored' || done === 'restoreFailed' || done === 'restorePending') {
     return null
   }
+  const pending = isPending(done)
+  const change = isPending(done) ? PENDING[done] : done
   return (
     <Alert
-      color={done === 'failed' ? 'red' : done === 'decrypted' ? 'yellow' : 'green'}
-      role={done === 'failed' ? 'alert' : 'status'}
+      color={change === 'failed' ? 'red' : pending || change === 'decrypted' ? 'yellow' : 'green'}
+      role={change === 'failed' || pending ? 'alert' : 'status'}
       withCloseButton
       closeButtonLabel={t('book.security.hide')}
       onClose={() => setRekeyDone(null)}
     >
       <Stack gap="xs">
         <Text size="sm">
-          {done === 'failed' ? t('errors.BOOK_REKEY_FAILED') : t(`book.security.done.${done}`)}
+          {change === 'failed' ? t('errors.BOOK_REKEY_FAILED') : t(`book.security.done.${change}`)}
         </Text>
-        {done === 'encrypted' && (
+        {pending && <Text size="sm">{t('errors.BOOK_REKEY_KEY_FILE_PENDING')}</Text>}
+        {change === 'encrypted' && (
           <>
             <Text size="sm">{t('book.security.residue')}</Text>
             <Text size="sm">{t('book.security.residueBackups')}</Text>

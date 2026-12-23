@@ -1014,7 +1014,8 @@ public final class BookHolder implements AutoCloseable {
    * @throws ApiException 400 {@code RECOVERY_NOT_CONFIRMED} (the change stays pending), 409 {@code
    *     SETUP_NOT_STARTED}, {@code BOOK_ENCRYPTED}, {@code NO_BOOK} or {@code BOOK_BUSY} (an import
    *     is running), 423 {@code BOOK_LOCKED}, 500 {@code BOOK_REKEY_FAILED} (the old book is open,
-   *     unchanged) or {@code INTERNAL_ERROR}
+   *     unchanged), {@code BOOK_REKEY_KEY_FILE_PENDING} (the change is made and the book open) or
+   *     {@code INTERNAL_ERROR}
    */
   BookStatus finishEncrypt(char[] lastGroup) {
     return finishRekey(false, lastGroup);
@@ -1077,7 +1078,7 @@ public final class BookHolder implements AutoCloseable {
    * @throws ApiException 401 {@code UNLOCK_FAILED}, 409 {@code BOOK_NOT_ENCRYPTED}, {@code
    *     NO_BOOK}, {@code BOOK_KEY_FILE_MISSING}, {@code BOOK_KEY_FILE_INVALID} or {@code
    *     BOOK_BUSY}, 423 {@code BOOK_LOCKED}, 429 {@code UNLOCK_THROTTLED}, 500 {@code
-   *     BOOK_REKEY_FAILED} or {@code INTERNAL_ERROR}
+   *     BOOK_REKEY_FAILED}, {@code BOOK_REKEY_KEY_FILE_PENDING} or {@code INTERNAL_ERROR}
    */
   BookStatus removeEncryption(byte[] password, String client, boolean exempt) {
     attempts.lock();
@@ -1644,8 +1645,8 @@ public final class BookHolder implements AutoCloseable {
     reopen(newKey, newKey != null);
     log.event(done).emit();
     if (failed != null && failed.reason() == RekeyException.Reason.KEY_FILE_PENDING) {
-      // The book is open with its new key; the next unlock or start finishes the key file.
-      throw internal();
+      // The book is open with its new key; the next start (or unlock) finishes the key file.
+      throw new ApiException(500, ErrorCode.BOOK_REKEY_KEY_FILE_PENDING, Map.of());
     }
     return status();
   }

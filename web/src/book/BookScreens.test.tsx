@@ -13,6 +13,7 @@ import { UnlockPage } from './UnlockPage'
 import {
   applyBookStatus,
   BOOK_STATE_KEY,
+  MACHINE_KEY_KEY,
   RECOVERY_KEY_FILE,
   Secret,
   setRekeyDone,
@@ -374,6 +375,29 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
     await act(async () => answer(refused('BOOK_REKEY_FAILED')))
     act(() => applyBookStatus(client, { state: 'UNLOCKED', encrypted: false }))
     expect(await screen.findByText(/The book is as it was/)).toBeInTheDocument()
+  })
+
+  it('reports a new recovery key whose key file is pending after Settings remounts', async () => {
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+    let answer: (value: unknown) => void = () => {}
+    post.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    function GatedSettings() {
+      return useKnownBookState()?.state === 'UNLOCKED' ? <SecuritySettings /> : null
+    }
+    const client = renderWith(<GatedSettings />, allowedClient('UNLOCKED', true))
+    client.setQueryData(MACHINE_KEY_KEY, true)
+    await userEvent.click(screen.getByRole('button', { name: 'Replace recovery key' }))
+    await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Get a new recovery key' }))
+    await userEvent.type(await screen.findByLabelText(/last group of four/), 'z9y8')
+    await userEvent.click(screen.getByRole('button', { name: 'Replace the key' }))
+    act(() => applyBookStatus(client, { state: 'REKEYING', encrypted: true }))
+    await act(async () => answer(refused('BOOK_REKEY_KEY_FILE_PENDING')))
+    act(() => applyBookStatus(client, { state: 'UNLOCKED', encrypted: true }))
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent('The recovery key is replaced.')
+    expect(notice).toHaveTextContent(/its key file is not finished yet/)
+    expect(client.getQueryData(MACHINE_KEY_KEY)).toBe(false)
   })
 
   it('changes the password with the current one, or with the recovery key', async () => {

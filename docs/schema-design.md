@@ -1856,7 +1856,8 @@ in-place change.
    with what it needs: the new book and `<book>.keys.new`, or, if the rename was lost, `<book>.rekey`, the old book and
    its own key file. The app goes on with the new book, as when step 5.3 itself fails. A swap with no key file to
    change (one plain book restored over another, or into an empty place) has nothing to stop. A restore into an
-   empty place (D13) also keeps the second name, `<book>.rekey`, until the book's own name is durable.
+   empty place (D13) also keeps the second name, `<book>.rekey`, until the book's own name is durable; on a file system
+   without hard links the copy was renamed (`Book.publishByClaim`), so there is no second name to keep.
 
    Only an encrypted book has a key file. When the old book is plain, or there was none, a file at `<book>.keys` is
    not its own (one copied there while the app runs, say), so it is never replaced or deleted (#429): it is set aside
@@ -1935,12 +1936,14 @@ the routes), with Settings → Security in the web:
   its old key, and the answer is 500 `BOOK_REKEY_FAILED`; `book.rekey_failed` logs the reason
   (`RekeyException.Reason`). If the key file's rename (or deletion) fails after the book's rename, or is not tried
   because the folder's fsync after the book's rename failed (`KEY_FILE_PENDING` for both), the book is opened with its
-  new key, the answer is 500 `INTERNAL_ERROR`, and the next start finishes the key file. So does the next unlock,
-  showing of the recovery key, password change, backup or making or revoking of a machine key, if it comes first: it
-  runs the same recovery. While the key file cannot be put in place, a backup answers 500 `BACKUP_FAILED` and those
-  that need the book's password answer 500 `INTERNAL_ERROR`; unlocking with the recovery key still works. A failed
-  folder fsync after the key file's step is logged (`SYNC_FAILED`); the change stands, and the book is durable by
-  then, so a start can finish whatever a power cut undoes.
+  new key, the answer is 500 `BOOK_REKEY_KEY_FILE_PENDING`, which Settings reports with what was done, and the next
+  start finishes the key file. After removing encryption only a start does: it sets the old key file aside, which the
+  plain book does not need meanwhile. A waiting `<book>.keys.new` is also finished by the next unlock, showing of the
+  recovery key, password change, backup or making or revoking of a machine key, if it comes first: each runs the same
+  recovery. While the key file cannot be put in place, a backup answers 500 `BACKUP_FAILED` and those that need the
+  book's password answer 500 `INTERNAL_ERROR`; unlocking with the recovery key still works. A failed folder fsync
+  after the key file's step is logged (`SYNC_FAILED`); the change stands, and the book is durable by then, so a start
+  can finish whatever a power cut undoes.
 - **Rotation makes a new key file** with the password's wrap only: a machine wrap (D18.5) cannot be made again
   without the machine key, so it is made again afterwards. Changing the password with the recovery key also makes
   the key file afresh, since the old one may be missing or another book's.
@@ -2001,6 +2004,7 @@ the routes), with Settings → Security in the web:
   | `RECOVERY_NOT_CONFIRMED` | 400 | The last group typed back does not match |
   | `BOOK_ENCRYPTED`, `BOOK_NOT_ENCRYPTED` | 409 | Encrypt, remove or change on a book in the wrong state |
   | `BOOK_REKEY_FAILED` | 500 | Encrypt, remove or rotate failed; the old book is in use, unchanged |
+  | `BOOK_REKEY_KEY_FILE_PENDING` | 500 | Encrypt, remove or rotate is done and the book is open; the next start finishes the key file (D18.6) |
 
 - **Requests that carry a secret** (unlock, setup, encrypt, change password, remove encryption, show recovery key,
   import with a book password) answer every parse or validation failure with a fixed code (`INVALID_REQUEST`) and
