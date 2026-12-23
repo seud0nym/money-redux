@@ -1344,6 +1344,10 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   subcategories with it (the schema's cascade), so one with a subcategory made in the app stops the re-import
   (`APP_ROW_CONFLICT`, with the category's Money id). An expense type the schema's cascade clears from an imported subcategory (its parent became
   income) comes back when Money moves it under an expense category.
+- A category Money does not have (made in the app, or gone from Money and still used) that Money's places would put
+  below the third level moves up beside its old parent, with what uses it (issue #413). One made in the app whose name
+  is taken there is merged into the one that has it; one gone from Money stops the re-import (`HIDDEN_NAME_TAKEN`).
+  Unused ones are removed as usual.
 - A book whose first import recorded no identity (one imported before `book.mny_identity` existed) cannot be
   re-imported (`BOOK_IDENTITY_MISSING`), unless the user confirms in the request that the staging file comes from
   the book's own Money file. The staging file's identity is then recorded in the re-import's transaction, so a

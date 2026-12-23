@@ -783,12 +783,19 @@ final class Reimport {
       Spec s = SPECS.get(i);
       deleteUnused(s, plans.get(s).gone);
     }
+    // Once the unused ones are gone, and before Money's are written under or above them.
+    TooDeepCategories tooDeep = new TooDeepCategories(db, moneyCategoryDepths());
     for (Spec s : SPECS) {
       write(s, plans.get(s));
     }
     for (Spec s : SPECS) {
       writeLate(s, plans.get(s));
     }
+    TooDeepCategories.Result putBack = tooDeep.putBack(app);
+    if (putBack.unmerged() != null) {
+      stopForAppRow(spec(CATEGORY), putBack.unmerged().getMnyId());
+    }
+    counts.get(CATEGORY).merge(SyncAction.UPDATED, putBack.moved(), Long::sum);
     fillCardPayments(plans.get(spec(ACCOUNT)));
     fillScheduleLinks(plans.get(spec(TXN)));
     categoriesInTheWay.forEach(
@@ -1026,6 +1033,19 @@ final class Reimport {
             .where(CLASSIFICATION_VALUE.ID.eq(app.get(CLASSIFICATION_VALUE.ID)))
             .execute();
         out.put(app.get(CLASSIFICATION_VALUE.ID), e.getValue().rec().get(CLASSIFICATION_VALUE.ID));
+      }
+    }
+    return out;
+  }
+
+  /** The depth Money gives each of its categories in the book, by the book's id. */
+  private Map<Long, Long> moneyCategoryDepths() {
+    Map<Long, Long> out = new HashMap<>();
+    Map<String, Row> moneys = fresh.owned(spec(CATEGORY));
+    for (Row r : real.owned(spec(CATEGORY)).values()) {
+      Row f = moneys.get(r.key());
+      if (f != null) {
+        out.put(r.rec().get(CATEGORY.ID), f.rec().get(CATEGORY.DEPTH));
       }
     }
     return out;
