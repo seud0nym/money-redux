@@ -25,3 +25,26 @@ export function withoutCountedCash(accounts: Account[]): Account[] {
       }),
   )
 }
+
+/**
+ * What adding up `listed` counts more than once, by currency: cash linked to several of the
+ * investment accounts in it, or listed beside one that counts it too.
+ */
+export function repeatedCash(listed: Account[], all: Account[]): Map<string, bigint> {
+  // An unknown value is not added up, so it counts no cash.
+  const counting = new Set(
+    listed.filter((a) => a.valueCents != null && !a.valueOnly).map((a) => a.uid),
+  )
+  const out = new Map<string, bigint>()
+  for (const cash of all) {
+    const times =
+      (cash.linkedCashOf ?? []).filter((uid) => counting.has(uid)).length +
+      (listed.includes(cash) ? 1 : 0)
+    if (times > 1) {
+      const currency = cash.currency ?? ''
+      const extra = BigInt(cash.balanceCents) * BigInt(times - 1)
+      out.set(currency, (out.get(currency) ?? 0n) + extra)
+    }
+  }
+  return out
+}

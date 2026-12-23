@@ -327,6 +327,33 @@ describe('investment accounts', () => {
     expect(screen.queryByRole('link', { name: 'Canary Linked Cash' })).not.toBeInTheDocument()
   })
 
+  it('counts cash that two investment accounts share once in the total', async () => {
+    show([
+      invest('i-1', 'Canary Shares', 877700),
+      invest('i-2', 'Canary Funds', 777800),
+      invest('i-3', 'Canary Unpriced', null),
+      invest('i-4', 'Canary Value Only', 50, { valueOnly: true }),
+      cashOf(['i-1', 'i-2', 'i-3', 'i-4']),
+    ])
+    await loaded('Canary Shares')
+    expect(cellsOf('Canary Shares')[1]).toBe('$8,777.00')
+    expect(cellsOf('Canary Funds')[1]).toBe('$7,778.00')
+    // 1,000.00 and 1.00 of securities, 7,777.00 of cash, and 0.50.
+    expect(totalsOf('Investing')[0]).toHaveTextContent(`Total${ONE_UNKNOWN}$8,778.50`)
+  })
+
+  it('counts cash listed in the group of its closed investment account once', async () => {
+    show([
+      invest('i-1', 'Canary Shut Shares', 777800, { closed: true }),
+      { ...cashOf(['i-1']), groupUid: 'g-2' },
+    ])
+    await loaded('Canary Linked Cash')
+    expect(totalsOf('Investing')[0]).toHaveTextContent('Total$7,777.00')
+    await toggleClosed()
+    expect(cellsOf('Canary Shut Shares')[1]).toBe('$7,778.00')
+    expect(totalsOf('Investing')[0]).toHaveTextContent('Total$7,778.00')
+  })
+
   it('has no heading for a group whose only account is hidden cash', async () => {
     show([invest('i-1', 'Canary Shares', 500000), cashOf(['i-1'])])
     await loaded('Canary Shares')
