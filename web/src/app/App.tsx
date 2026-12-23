@@ -1,6 +1,7 @@
 import { Loader, MantineProvider, createTheme } from '@mantine/core'
 import '@mantine/core/styles.css'
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Route, Routes } from 'react-router-dom'
 import { AboutPage } from '../about/AboutPage'
 import { PageErrorBoundary } from './PageErrorBoundary'
@@ -43,6 +44,13 @@ const theme = createTheme({
 })
 
 export function App() {
+  const { t } = useTranslation()
+
+  // The window's title. index.html holds the English name, shown until this runs.
+  useEffect(() => {
+    document.title = t('app.name')
+  }, [t])
+
   return (
     <MantineProvider theme={theme} defaultColorScheme="auto">
       <BookGate>

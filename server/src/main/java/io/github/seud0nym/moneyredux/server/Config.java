@@ -181,7 +181,12 @@ public record Config(
   static final String PROPERTIES_FILE = "money-redux.properties";
   private static final Set<String> LOOPBACK_HOSTS =
       Set.of("127.0.0.1", "localhost", "::1", "[::1]");
-  private static final String APP_DIR = "money-redux";
+
+  /** The app's folder on Windows and macOS, where the convention is the app's name, capitalised. */
+  private static final String APP_DIR = "MoneyRedux";
+
+  /** The app's folder on Linux, where the XDG convention is lowercase. */
+  private static final String XDG_APP_DIR = "money-redux";
 
   /**
    * @param osName {@code os.name}, to pick the per-user app-data folder
@@ -406,6 +411,6 @@ public record Config(
     String xdg = env.get("XDG_DATA_HOME");
     Path base =
         xdg == null || xdg.isBlank() ? home.resolve(".local").resolve("share") : Path.of(xdg);
-    return base.resolve(APP_DIR);
+    return base.resolve(XDG_APP_DIR);
   }
 }

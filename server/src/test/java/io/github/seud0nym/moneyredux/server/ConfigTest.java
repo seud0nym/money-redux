@@ -403,7 +403,7 @@ class ConfigTest {
   @Test
   void macDataDirIsApplicationSupportIgnoringXdg() throws Exception {
     Config c = Config.load(NO_ARGS, Map.of("XDG_DATA_HOME", "/ignored"), work, "Mac OS X", HOME);
-    assertEquals(HOME.resolve("Library/Application Support/money-redux"), c.dataDir());
+    assertEquals(HOME.resolve("Library/Application Support/MoneyRedux"), c.dataDir());
   }
 
   @Test
@@ -411,13 +411,13 @@ class ConfigTest {
     Config c =
         Config.load(
             NO_ARGS, Map.of("LOCALAPPDATA", "/canary/localappdata"), work, "Windows 11", HOME);
-    assertEquals(Path.of("/canary/localappdata").resolve("money-redux"), c.dataDir());
+    assertEquals(Path.of("/canary/localappdata").resolve("MoneyRedux"), c.dataDir());
   }
 
   @Test
   void windowsDataDirFallsBackToHomeAppDataLocal() throws Exception {
     Config c = Config.load(NO_ARGS, Map.of(), work, "Windows 10", HOME);
-    assertEquals(HOME.resolve("AppData/Local/money-redux"), c.dataDir());
+    assertEquals(HOME.resolve("AppData/Local/MoneyRedux"), c.dataDir());
   }
 
   @Test

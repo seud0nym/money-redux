@@ -28,7 +28,7 @@ Order: flags (`--key=value`), then `MONEYREDUX_*` environment variables, then `m
 | Mode | `--mode` | `MONEYREDUX_MODE` | `mode` | `standalone` (or `server`) |
 | Host | `--host` | `MONEYREDUX_HOST` | `host` | `127.0.0.1` standalone (loopback only: `localhost` and `::1` also accepted), `0.0.0.0` server |
 | Port | `--port` | `MONEYREDUX_PORT` | `port` | random free port standalone, `8080` server |
-| Data folder | `--data-dir` | `MONEYREDUX_DATA_DIR` | `data-dir` | per-user app-data folder (`docs/architecture.md`) |
+| Data folder | `--data-dir` | `MONEYREDUX_DATA_DIR` | `data-dir` | per-user app-data folder (Data folder, below) |
 | Log folder | `--log-dir` | `MONEYREDUX_LOG_DIR` | `log-dir` | `logs` inside the data folder |
 | Properties file | `--config` | `MONEYREDUX_CONFIG` | | `money-redux.properties` in the working folder, if present |
 | Shutdown grace | `--shutdown-grace` | `MONEYREDUX_SHUTDOWN_GRACE` | `shutdown-grace` | `15` seconds (10 to 30); standalone only |
@@ -43,6 +43,22 @@ Order: flags (`--key=value`), then `MONEYREDUX_*` environment variables, then `m
 A bad setting stops the server with a reason code and the setting's name, never its value.
 
 ## Data folder
+
+| Platform | Default data folder |
+|---|---|
+| Windows | `%LOCALAPPDATA%\MoneyRedux` |
+| macOS | `~/Library/Application Support/MoneyRedux` |
+| Linux | `$XDG_DATA_HOME/money-redux` (`~/.local/share/money-redux` if `XDG_DATA_HOME` is not set) |
+| Container | `/data` |
+
+Early builds used a folder named `money-redux` on Windows and macOS. It is no longer read, and nothing in it is
+migrated or deleted. When moving from an early build:
+
+- Close the early build's windows, and wait for it to stop, before starting the new one. The two use different lock
+  files, so the new one does not find the early build still running and starts a second server.
+- To keep using the old folder, point `--data-dir` at it.
+- Otherwise delete it once nothing in it is needed. If an import was interrupted it can still hold a working copy of
+  the Money file, and the app no longer clears that away: only a start with `--data-dir` pointing at the folder does.
 
 In both modes, before anything else is written (decision: `docs/architecture.md`, Data folder), the default per-user
 data folder is created owner-only (`rwx------`, or an owner-only ACL on Windows), and an existing one is restricted
@@ -273,7 +289,8 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
 
 CI cannot start a real browser. Before a release, with the runnable jar (`java -Xms128m -jar server.jar`) on each machine:
 
-1. Launch. One window opens (Edge on Windows, Chrome on macOS) and `money-redux.lock` in the data folder holds a port.
+1. Launch. One window opens (Edge on Windows, Chrome on macOS), titled `Money Redux`, and `money-redux.lock` in the
+   default data folder (Data folder, above) holds a port.
 2. Launch again. A second window opens on the same server: one server process, two windows.
 3. Close both windows. After the grace period (15 s by default) the server process exits and `money-redux.lock` is empty.
 4. On Windows, check the owner-only ACL on the lock file, the `browser/` folder and a launch page (`icacls <path>`
@@ -281,7 +298,9 @@ CI cannot start a real browser. Before a release, with the runnable jar (`java -
 
 5. On Windows, with a Microsoft account signed in to Windows and extensions installed in Edge (issue #245): the app
    window opens alone, no extension welcome pages appear, and `edge://extensions` in the app window's profile lists
-   none. Also check on a machine that ran an earlier build: the old profile is replaced on the first launch.
+   none. Also check on a machine that ran an earlier build: the old profile is replaced on the first launch. If that
+   build used the old `money-redux` folder, run this check with `--data-dir` pointing at it: a default launch does not
+   use the profile there.
 
 6. On Windows (issue #250), in the app window, import a password-protected Money file with its password typed in the
    import page. Record two results separately: no save-password prompt appears (this decides the check), and

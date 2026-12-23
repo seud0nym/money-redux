@@ -4,9 +4,11 @@ import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
+import indexHtml from '../../index.html?raw'
 import { createQueryClient } from '../api/queryClient'
 import { applyBookStatus } from '../book/useBook'
 import { createI18n, PSEUDO_LOCALE } from '../i18n'
+import en from '../i18n/en.json'
 import { pseudo } from '../i18n/pseudo'
 import { App } from './App'
 
@@ -79,9 +81,23 @@ describe('app shell', () => {
   it('shows the logo, the Home page and navigates to a route', async () => {
     renderAt('/')
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'money-redux' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Money Redux' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('link', { name: 'About' }))
     expect(screen.getByRole('heading', { name: 'About' })).toBeInTheDocument()
+  })
+
+  it('titles the window with the app name, from the catalogue', () => {
+    document.title = ''
+    const { unmount } = renderAt('/')
+    expect(document.title).toBe('Money Redux')
+    unmount()
+    renderAt('/', PSEUDO_LOCALE)
+    expect(document.title).toBe(pseudo('Money Redux'))
+  })
+
+  it('titles the page with the same name before the app has loaded', () => {
+    const page = new DOMParser().parseFromString(indexHtml, 'text/html')
+    expect(page.title).toBe(en.app.name)
   })
 
   it('shows the account list at /accounts, from a menu entry after Home', async () => {

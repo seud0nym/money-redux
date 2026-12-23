@@ -1,15 +1,15 @@
-# money-redux
+# Money Redux
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
-    <img src="docs/brand/logo-light.svg" alt="money-redux" width="360">
+    <img src="docs/brand/logo-light.svg" alt="Money Redux" width="360">
   </picture>
 </p>
 
 An open-source personal finance app for people who outgrew, or lost, Microsoft Money.
 
-Money was discontinued years ago, but plenty of people still keep their books in it. money-redux aims to replace it
+Money was discontinued years ago, but plenty of people still keep their books in it. Money Redux aims to replace it
 without losing any history: import your `.mny` file, then carry on recording, reconciling and forecasting, on your
 PC or from your phone.
 
