@@ -239,10 +239,13 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   401 `UNAUTHORIZED`; the static UI does not. The token never appears in a URL.
 - **Host check.** Every request needs `Host: 127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`, else 403
   `HOST_NOT_ALLOWED` (DNS-rebinding protection).
-- **WebSocket origin.** Besides the cookie, the `/api/ws` upgrade must come from the window's own origin
-  (`http://` and the `Host` it sent, port included), else 403 `ORIGIN_NOT_ALLOWED`: the browser would send the cookie
-  from a page on another port of the same loopback host too. `Origin: null` and a missing `Origin` are treated as in
-  server mode (Origin, above). A refused upgrade, in either mode, carries the status only, not the error body.
+- **Origin.** A request that can change data (any method but `GET`, `HEAD` and `OPTIONS`, so *Lock now* and the
+  import upload too) and the `/api/ws` upgrade must come from the window's own origin (`http://` and the `Host` it
+  sent, port included), else 403 `ORIGIN_NOT_ALLOWED`, whether or not it carries the cookie. `SameSite=Strict` does
+  not separate ports, so the browser would send the cookie from a page on another port of the same loopback host too.
+  `Origin: null` and a missing `Origin` are treated as in server mode (Origin, above); a request without one still
+  needs the cookie, as a second launch's does. A refused upgrade, in either mode, carries the status only, not the
+  error body.
 - **WebSocket `/api/ws`.** Each window holds one; the server pings it every 10 s, and sends `{"type":"alive"}` every
   3 s, by which the window knows the connection is not dead (`AliveMessage`). When the last one closes and none
   reconnects within the grace period (and the first window gets at least 60 s to arrive), the server stops HTTP,

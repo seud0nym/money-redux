@@ -104,6 +104,17 @@ public final class ServerGuard {
       }
     }
     ctx.attribute(HTTPS_ATTR, https);
+    checkOrigin(ctx, upgrade, scheme, authority);
+  }
+
+  /**
+   * Refuses a request that can change data (any method but {@code GET}, {@code HEAD} and {@code
+   * OPTIONS}), and a WebSocket upgrade, from another origin (see {@link #sameOrigin}). Standalone
+   * mode checks its requests with this too.
+   *
+   * @throws ApiException 403 {@code ORIGIN_NOT_ALLOWED}
+   */
+  public static void checkOrigin(Context ctx, boolean upgrade, String scheme, String authority) {
     if ((upgrade || !SAFE_METHODS.contains(ctx.req().getMethod()))
         && !sameOrigin(
             Collections.list(ctx.req().getHeaders("Origin")),
@@ -133,10 +144,9 @@ public final class ServerGuard {
    *       send, says the request crosses origins.
    * </ul>
    *
-   * Each header must appear at most once. Standalone mode checks its WebSocket upgrade with this
-   * too.
+   * Each header must appear at most once.
    */
-  public static boolean sameOrigin(
+  static boolean sameOrigin(
       List<String> origins, List<String> fetchSites, String scheme, String authority) {
     if (origins.size() > 1 || fetchSites.size() > 1) {
       return false;
