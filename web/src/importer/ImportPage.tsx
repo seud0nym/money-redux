@@ -17,7 +17,8 @@ import {
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
-import { Secret, useKnownBookState } from '../book/useBook'
+import { SecretsBlockedNotice } from '../book/SecretsBlockedNotice'
+import { Secret, useKnownBookState, useSecretsBlocked } from '../book/useBook'
 import { useFormatLocale } from '../settings/FormatSettings'
 import {
   BookProtection,
@@ -44,17 +45,20 @@ function AppAccounts({ names = [] }: { names?: string[] }) {
   )
 }
 
-/** What a refused re-import would remove, and the box that lets the next one do it. */
+/**
+ * What a refused re-import would remove, and the box that lets the next one do it. Without
+ * `onConfirm`, for a window that may not import, there is no box.
+ */
 function Removal({
   removal,
-  confirmed,
+  confirmed = false,
   onConfirm,
-  disabled,
+  disabled = false,
 }: {
   removal: NonNullable<ImportStatus['removal']>
-  confirmed: boolean
-  onConfirm: (confirmed: boolean) => void
-  disabled: boolean
+  confirmed?: boolean
+  onConfirm?: (confirmed: boolean) => void
+  disabled?: boolean
 }) {
   const { t } = useTranslation()
   const number = new Intl.NumberFormat(useFormatLocale())
@@ -74,13 +78,17 @@ function Removal({
         </Table>
         <AppAccounts names={removal.appAccounts} />
         <Text>{t('import.unchanged')}</Text>
-        <Checkbox
-          label={t('import.removal.confirm', { count: removal.total })}
-          checked={confirmed}
-          onChange={(e) => onConfirm(e.currentTarget.checked)}
-          disabled={disabled}
-        />
-        <Text>{t('import.removal.again')}</Text>
+        {onConfirm && (
+          <>
+            <Checkbox
+              label={t('import.removal.confirm', { count: removal.total })}
+              checked={confirmed}
+              onChange={(e) => onConfirm(e.currentTarget.checked)}
+              disabled={disabled}
+            />
+            <Text>{t('import.removal.again')}</Text>
+          </>
+        )}
       </Stack>
     </Alert>
   )
@@ -166,6 +174,7 @@ export function ImportPage({
   const info = useImportInfo()
   const start = useStartImport({ onUploading, onStarted })
   const book = useKnownBookState()
+  const blocked = useSecretsBlocked()
   const [file, setFile] = useState<File | null>(null)
   const [password, setPassword] = useState('')
   const [confirmOwnFile, setConfirmOwnFile] = useState(false)
@@ -196,6 +205,12 @@ export function ImportPage({
     (!newBook || bookDraft.chosen !== null) &&
     (!chooseProtection || chosenProtection(protection, password) !== null)
 
+  const back = onBack && (
+    <Button variant="subtle" onClick={onBack} disabled={running}>
+      {t('import.back')}
+    </Button>
+  )
+
   return (
     <Stack>
       <Title order={1}>{t('import.title')}</Title>
@@ -222,115 +237,120 @@ export function ImportPage({
         <Text c="dimmed">{t('import.marker.optional')}</Text>
       </Stack>
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (!file || !ready || running) return
-          const request = {
-            file,
-            password: new Secret(password),
-            confirmOwnFile,
-            confirmOlder,
-            confirmRemovals: removalConfirmed ? (removal.total ?? null) : null,
-            newBook: newBook ? (bookDraft.chosen ?? undefined) : undefined,
-            protection: chooseProtection
-              ? (chosenProtection(protection, password) ?? undefined)
-              : undefined,
-          }
-          // For one import only.
-          setConfirmedRemoval(null)
-          start.mutate(request, {
-            onSuccess: () => {
-              // The server has them now: no password stays in the page. The choice does.
-              setPassword('')
-              setProtection((chosen) => ({ ...chosen, password: '', again: '' }))
-            },
-          })
-        }}
-      >
-        <Stack gap="sm" maw={480}>
-          {newBook && (
-            <Stack gap="xs" component="section" aria-label={t('import.newBook.title')}>
-              <Title order={2} size="h4">
-                {t('import.newBook.title')}
-              </Title>
-              <Text>{t('import.newBook.intro')}</Text>
-              <NewBookFields
-                draft={bookDraft}
-                currencies={info.data.baseCurrencies ?? []}
-                disabled={running}
-              />
-            </Stack>
-          )}
-          <FileInput
-            label={t('import.file')}
-            accept=".mny,.mbf"
-            value={file}
-            onChange={(f) => {
-              setFile(f)
-              // The confirmations are for the file they were given for.
-              setConfirmOwnFile(false)
-              setConfirmOlder(false)
-              setConfirmedRemoval(null)
-            }}
-            disabled={running}
-          />
-          <PasswordInput
-            label={t('import.password')}
-            value={password}
-            onChange={(e) => setPassword(e.currentTarget.value)}
-            autoComplete="new-password"
-            description={
-              !chooseProtection && book?.encrypted ? t('import.bookPasswordKept') : undefined
+      {blocked ? (
+        // The server refuses every import from this window, with a password or without.
+        <Stack gap="sm" maw={480} align="flex-start">
+          <SecretsBlockedNotice />
+          {removal && <Removal removal={removal} />}
+          {back}
+        </Stack>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!file || !ready || running) return
+            const request = {
+              file,
+              password: new Secret(password),
+              confirmOwnFile,
+              confirmOlder,
+              confirmRemovals: removalConfirmed ? (removal.total ?? null) : null,
+              newBook: newBook ? (bookDraft.chosen ?? undefined) : undefined,
+              protection: chooseProtection
+                ? (chosenProtection(protection, password) ?? undefined)
+                : undefined,
             }
-            disabled={running}
-          />
-          {chooseProtection ? (
-            // Once the run has it, the passwords it shows the choice by are gone from the page.
-            status.state !== 'RUNNING' && (
-              <BookProtection
-                draft={protection}
-                onChange={setProtection}
-                moneyPassword={password}
-                disabled={running}
-              />
-            )
-          ) : (
-            <>
-              <Checkbox
-                label={t('import.confirmOwnFile')}
-                checked={confirmOwnFile}
-                onChange={(e) => setConfirmOwnFile(e.currentTarget.checked)}
-                disabled={running}
-              />
-              <Checkbox
-                label={t('import.confirmOlder')}
-                checked={confirmOlder}
-                onChange={(e) => setConfirmOlder(e.currentTarget.checked)}
-                disabled={running}
-              />
-              {removal && (
-                <Removal
-                  removal={removal}
-                  confirmed={removalConfirmed}
-                  onConfirm={(yes) => setConfirmedRemoval(yes ? removal : null)}
+            // For one import only.
+            setConfirmedRemoval(null)
+            start.mutate(request, {
+              onSuccess: () => {
+                // The server has them now: no password stays in the page. The choice does.
+                setPassword('')
+                setProtection((chosen) => ({ ...chosen, password: '', again: '' }))
+              },
+            })
+          }}
+        >
+          <Stack gap="sm" maw={480}>
+            {newBook && (
+              <Stack gap="xs" component="section" aria-label={t('import.newBook.title')}>
+                <Title order={2} size="h4">
+                  {t('import.newBook.title')}
+                </Title>
+                <Text>{t('import.newBook.intro')}</Text>
+                <NewBookFields
+                  draft={bookDraft}
+                  currencies={info.data.baseCurrencies ?? []}
                   disabled={running}
                 />
-              )}
-            </>
-          )}
-          <Group>
-            <Button type="submit" disabled={!file || !ready || running}>
-              {t('import.start')}
-            </Button>
-            {onBack && (
-              <Button variant="subtle" onClick={onBack} disabled={running}>
-                {t('import.back')}
-              </Button>
+              </Stack>
             )}
-          </Group>
-        </Stack>
-      </form>
+            <FileInput
+              label={t('import.file')}
+              accept=".mny,.mbf"
+              value={file}
+              onChange={(f) => {
+                setFile(f)
+                // The confirmations are for the file they were given for.
+                setConfirmOwnFile(false)
+                setConfirmOlder(false)
+                setConfirmedRemoval(null)
+              }}
+              disabled={running}
+            />
+            <PasswordInput
+              label={t('import.password')}
+              value={password}
+              onChange={(e) => setPassword(e.currentTarget.value)}
+              autoComplete="new-password"
+              description={
+                !chooseProtection && book?.encrypted ? t('import.bookPasswordKept') : undefined
+              }
+              disabled={running}
+            />
+            {chooseProtection ? (
+              // Once the run has it, the passwords it shows the choice by are gone from the page.
+              status.state !== 'RUNNING' && (
+                <BookProtection
+                  draft={protection}
+                  onChange={setProtection}
+                  moneyPassword={password}
+                  disabled={running}
+                />
+              )
+            ) : (
+              <>
+                <Checkbox
+                  label={t('import.confirmOwnFile')}
+                  checked={confirmOwnFile}
+                  onChange={(e) => setConfirmOwnFile(e.currentTarget.checked)}
+                  disabled={running}
+                />
+                <Checkbox
+                  label={t('import.confirmOlder')}
+                  checked={confirmOlder}
+                  onChange={(e) => setConfirmOlder(e.currentTarget.checked)}
+                  disabled={running}
+                />
+                {removal && (
+                  <Removal
+                    removal={removal}
+                    confirmed={removalConfirmed}
+                    onConfirm={(yes) => setConfirmedRemoval(yes ? removal : null)}
+                    disabled={running}
+                  />
+                )}
+              </>
+            )}
+            <Group>
+              <Button type="submit" disabled={!file || !ready || running}>
+                {t('import.start')}
+              </Button>
+              {back}
+            </Group>
+          </Stack>
+        </form>
+      )}
 
       {start.isError && <Alert color="red">{errorText(t, start.error)}</Alert>}
 

@@ -100,8 +100,8 @@ Decided in issue #81, for v0.1, which had no sign-in. The rules stay now that th
       headers, and JSON writes already need a preflight (`application/json`). The session cookie needs this check
       too: `SameSite` ignores ports.
 - **Secrets only over TLS or loopback** (schema design D18.5, issue #273). Every route that carries a password or a
-  key answers 403 `SECRET_NEEDS_TLS` unless the client is loopback or the request came through a trusted proxy that
-  reports `X-Forwarded-Proto: https`; from any other peer that header is ignored. The app serves plain HTTP and
+  key, and every import of a Money file (issue #345), answers 403 `SECRET_NEEDS_TLS` unless the client is loopback or
+  the request came through a trusted proxy that reports `X-Forwarded-Proto: https`; from any other peer that header is ignored. The app serves plain HTTP and
   cannot see the hop from the proxy, so `trusted-proxies` lists only a proxy on the same host (loopback, or a
   container network on that host); a proxy on another machine needs a protected link to the app (a VPN, or TLS
   between them), which the operator provides. The opt-out `allow-plain-secrets=true` comes from the flag or the
