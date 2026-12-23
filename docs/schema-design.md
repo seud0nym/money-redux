@@ -2063,6 +2063,11 @@ the routes), with Settings → Security in the web:
   if it differs; case, spaces and the look-alikes I, L and O are forgiven) and then writes the key file and makes the
   book; `POST /api/book/setup/plain` needs `confirmNotEncrypted: true`. The web keeps the recovery key in component
   state only. The notice's *Encrypt* opens Settings → Security, where *Encrypt this book* follows D18.6 (#274).
+- *Built (#485):* setup without an import ends by asking for the book's name and base currency. It is a step of its
+  own, after the file is made: `POST /api/book/new` writes the `book` row and the starter data (section 7) into the open
+  book, all or nothing. While an open book has no `book` row, `newBook` is true in its state and every window shows this
+  step instead of the app, so a book left at it, or made before it existed, is asked the next time it is opened. A
+  Money import can be chosen there instead; once the starter categories are in, a first import is refused (section 6).
 
 #### D18.10 Import from a password-protected Money file (decided by the user: the same password by default)
 
@@ -2469,6 +2474,9 @@ archive has the data) or stays empty:
 Loaded by the app when it creates a new book, not by Flyway, so migrations stay data-free and seed files can be
 localised. A Money import creates the book with currencies and account groups only; categories come from Money, plus
 any `role` categories it lacks.
+
+Setup without an import loads all four files (`BookSetup.create`, D18.9). A category the user made before that, with the
+kind, parent and name of a starter one, is kept and stands in for it; it takes the starter one's `role`.
 
 Budget groups in a Money import (confirmed 2026-12-10, issue #180): the import never loads `budget_group.csv`. The
 book's budget groups are the live Money budget's own, written by the importer with their Money ids, names and order,

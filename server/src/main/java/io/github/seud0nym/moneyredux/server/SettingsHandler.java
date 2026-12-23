@@ -136,8 +136,7 @@ final class SettingsHandler {
   }
 
   /** The current user's locale tag, or null if the user has no settings. */
-  static String currentLocale(Context ctx) {
-    DSLContext dsl = ServerApp.dsl(ctx);
+  static String currentLocale(Context ctx, DSLContext dsl) {
     String subject = SignIn.subject(ctx, dsl);
     return dsl.select(USER_SETTING.LOCALE)
         .from(USER_SETTING)

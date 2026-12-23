@@ -26,6 +26,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,7 +43,10 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
@@ -83,9 +87,18 @@ class ImportNewBookApiTest {
   private final class FakeExtractor implements Extractor {
     final List<String> passwords = new CopyOnWriteArrayList<>();
 
+    /** What a run waits for before it extracts; nothing unless a test sets it. */
+    volatile CountDownLatch gate = new CountDownLatch(0);
+
     @Override
     public Extraction extract(Path money, String password, Path workDir) {
       passwords.add(password);
+      try {
+        gate.await();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException(e);
+      }
       try {
         Path staging =
             Files.copy(
@@ -430,6 +443,72 @@ class ImportNewBookApiTest {
     assertFalse(body.get("newBook").asBoolean());
     assertEquals(0, body.get("baseCurrencies").size());
     assertTrue(body.get("defaultBaseCurrency").isNull());
+  }
+
+  @Test
+  void afterTheFirstImportTheBookIsNoLongerNewInItsStateOrOverTheSocket() throws Exception {
+    List<String> before = connect();
+    await("the new book on connect", () -> toldNewBook(before, true));
+    assertTrue(bookState().get("newBook").asBoolean());
+
+    assertEquals(202, post("AUD", CANARY_BOOK_NAME).statusCode());
+    assertEquals("DONE", awaitFinished().get("state").asText());
+
+    assertFalse(bookState().get("newBook").asBoolean());
+    await("the filled book, in the open window", () -> toldNewBook(before, false));
+    List<String> after = connect();
+    await("the filled book on connect", () -> toldNewBook(after, false));
+    assertFalse(toldNewBook(after, true));
+  }
+
+  @Test
+  void whileAnImportRunsTheBookCannotBeSetUpWithoutOne() throws Exception {
+    extractor.gate = new CountDownLatch(1);
+    try {
+      assertEquals(202, post("AUD", CANARY_BOOK_NAME).statusCode());
+      HttpResponse<String> r =
+          http.send(
+              HttpRequest.newBuilder(URI.create(url("/api/book/new")))
+                  .header("Content-Type", "application/json")
+                  .POST(
+                      HttpRequest.BodyPublishers.ofString(
+                          "{\"name\":\"CANARY_BOOK_NAME_B\",\"baseCurrency\":\"AUD\"}"))
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      assertEquals(409, r.statusCode(), r.body());
+      assertEquals("BOOK_BUSY", json.readTree(r.body()).get("code").asText());
+    } finally {
+      extractor.gate.countDown();
+    }
+    assertEquals("DONE", awaitFinished().get("state").asText());
+    assertEquals(CANARY_BOOK_NAME, bookName());
+  }
+
+  private JsonNode bookState() throws Exception {
+    return json.readTree(get("/api/book/state").body());
+  }
+
+  /** A window's socket, and the messages it is sent. */
+  private List<String> connect() throws Exception {
+    List<String> messages = new CopyOnWriteArrayList<>();
+    http.newWebSocketBuilder()
+        .buildAsync(
+            URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH),
+            new WebSocket.Listener() {
+              @Override
+              public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
+                messages.add(data.toString());
+                w.request(1);
+                return null;
+              }
+            })
+        .get(5, TimeUnit.SECONDS);
+    return messages;
+  }
+
+  private static boolean toldNewBook(List<String> messages, boolean newBook) {
+    return messages.stream()
+        .anyMatch(m -> m.contains("\"type\":\"book\"") && m.contains("\"newBook\":" + newBook));
   }
 
   @Test

@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
+import io.github.seud0nym.moneyredux.server.imports.ImportStatus;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.github.seud0nym.moneyredux.server.standalone.Guard;
@@ -244,6 +245,11 @@ public final class ServerApp {
                 BookState now = shown[0].state();
                 if (now == BookState.UNLOCKED || now == BookState.NO_BOOK) {
                   broadcast(sockets, ImportHandler.ImportMessage.of(status), log);
+                  if (shown[0].newBook() && ImportStatus.DONE.equals(status.state())) {
+                    // The import made the book row. Not from the holder: see above.
+                    shown[0] = shown[0].named();
+                    broadcast(sockets, BookHandler.BookMessage.of(shown[0]), log);
+                  }
                 }
               }
             });
@@ -301,6 +307,9 @@ public final class ServerApp {
           if (books != null) {
             cfg.appData(BOOKS, books);
             BookHandler.install(cfg);
+            cfg.routes.get(NewBookHandler.PATH, open(books, NewBookHandler::info));
+            // Not under the book's read lock: it takes the write lock.
+            cfg.routes.post(NewBookHandler.PATH, NewBookHandler::create);
             // Every route below reads the book: served only while it is unlocked. The import is
             // also served while there is no book, which it then makes (D18.10).
             if (books.importsEnabled()) {

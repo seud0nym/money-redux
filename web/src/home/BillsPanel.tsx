@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { useMinorUnits } from '../api/useCurrencies'
 import { Amount } from '../app/Amount'
+import { BillName } from '../bills/billName'
 import { useBills, type Bill } from '../bills/useBills'
 import { dateFormatter } from '../lib/date'
 import { useFormatLocale } from '../settings/FormatSettings'
@@ -50,7 +51,7 @@ function NextBills() {
               </Table.Td>
               <Table.Td>
                 <Anchor component={Link} to="/bills">
-                  {b.payeeName ?? t('home.bills.noPayee')}
+                  <BillName bill={b} />
                 </Anchor>
               </Table.Td>
               <Table.Td ta="right">

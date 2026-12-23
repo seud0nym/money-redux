@@ -138,7 +138,8 @@ final class BookHandler {
       boolean recoveryKeyPending,
       int replacements,
       long stateNumber,
-      int passwordChanges) {
+      int passwordChanges,
+      boolean newBook) {
     static BookMessage of(BookStatus status) {
       return new BookMessage(
           WS_TYPE,
@@ -147,7 +148,8 @@ final class BookHandler {
           status.recoveryKeyPending(),
           status.replacements(),
           status.stateNumber(),
-          status.passwordChanges());
+          status.passwordChanges(),
+          status.newBook());
     }
   }
 
@@ -208,6 +210,7 @@ final class BookHandler {
       int replacements,
       long stateNumber,
       int passwordChanges,
+      boolean newBook,
       boolean secretsAllowed,
       boolean signedIn) {}
 
@@ -235,6 +238,7 @@ final class BookHandler {
             s.replacements(),
             s.stateNumber(),
             s.passwordChanges(),
+            s.newBook(),
             safeForSecrets(ctx),
             SignIn.session(ctx.attributeMap()) != null));
   }

@@ -10,6 +10,7 @@ import { formatMoney } from '../lib/money'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { OccurrenceModal } from './OccurrenceModal'
 import { AccountsForecast } from './AccountsForecast'
+import { BillName, billName } from './billName'
 import { useAdvanceBill, useBills, type Bill } from './useBills'
 
 function BillRow({
@@ -33,6 +34,7 @@ function BillRow({
   const format = dateFormatter(locale)
   const date = (iso?: string) => (iso ? format(iso) : '')
   const canEnter = bill.accountUid != null && bill.linesMatch
+  const name = billName(t, bill)
   return (
     <Table.Tr data-testid="bill">
       <Table.Td>
@@ -43,7 +45,9 @@ function BillRow({
           </Badge>
         )}
       </Table.Td>
-      <Table.Td>{bill.payeeName}</Table.Td>
+      <Table.Td>
+        <BillName bill={bill} />
+      </Table.Td>
       <Table.Td>{bill.accountName ?? t('bills.noAccount')}</Table.Td>
       <Table.Td ta="right">
         {bill.currency
@@ -59,7 +63,7 @@ function BillRow({
               canEnter ? undefined : t(bill.accountUid ? 'bills.splitsMismatch' : 'bills.noAccount')
             }
             aria-label={t('bills.enterFor', {
-              payee: bill.payeeName ?? '',
+              payee: name,
               date: date(bill.dueOn),
             })}
             onClick={() => onEnter(bill)}
@@ -70,7 +74,7 @@ function BillRow({
             size="xs"
             variant="default"
             disabled={busy}
-            aria-label={t('bills.skipFor', { payee: bill.payeeName ?? '', date: date(bill.dueOn) })}
+            aria-label={t('bills.skipFor', { payee: name, date: date(bill.dueOn) })}
             onClick={() => onSkip(bill)}
           >
             {t('bills.skip')}
@@ -80,7 +84,7 @@ function BillRow({
             variant="default"
             disabled={busy}
             aria-label={t('bills.changeFor', {
-              payee: bill.payeeName ?? '',
+              payee: name,
               date: date(bill.dueOn),
             })}
             onClick={() => onChange(bill)}
@@ -92,7 +96,7 @@ function BillRow({
             variant="subtle"
             component={Link}
             to={`/bills/${encodeURIComponent(bill.scheduleUid ?? '')}/edit`}
-            aria-label={t('bills.editFor', { payee: bill.payeeName ?? '' })}
+            aria-label={t('bills.editFor', { payee: name })}
           >
             {t('bills.edit')}
           </Button>

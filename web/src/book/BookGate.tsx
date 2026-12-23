@@ -8,6 +8,7 @@ import { onBookLocked } from '../api/session'
 import { Frame } from '../app/Frame'
 import { useImportEvents } from '../importer/useImport'
 import { ClaimRecoveryKeyPage } from './ClaimRecoveryKeyPage'
+import { NewBookPage } from './NewBookPage'
 import { NewPasswordPage } from './NewPasswordPage'
 import { SetupPage } from './SetupPage'
 import { StillUnlockedNotice } from './StillUnlockedNotice'
@@ -30,6 +31,7 @@ type Recovery = {
  * an unlock elsewhere). Without that socket for a while, it cannot tell whether an open book was
  * locked, and shows none of it until it can. When this window opened the book with its recovery
  * key, a new password is asked for first (D18.3); the key is held in this component's state only.
+ * A new book that has no name or base currency yet is asked for them before the app is shown.
  * A window the server marked as launched onto a book still unlocked says so, over the app (D18.4).
  */
 export function BookGate({
@@ -158,6 +160,13 @@ export function BookGate({
         return (
           <Frame key={opening}>
             <NewPasswordPage recoveryKey={recovery.key} onDone={recovered} />
+          </Frame>
+        )
+      }
+      if (data.newBook) {
+        return (
+          <Frame key={opening}>
+            <NewBookPage onImportStarted={importStarted} />
           </Frame>
         )
       }

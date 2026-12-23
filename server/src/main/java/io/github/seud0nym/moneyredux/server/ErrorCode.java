@@ -36,8 +36,8 @@ public enum ErrorCode {
   SHUTTING_DOWN,
   NOT_FOUND,
   /**
-   * Forecast, spending and portfolio: the book has no base currency, as a new book made without an
-   * import has not, so there is nothing to add up. HTTP 409.
+   * Forecast, spending and portfolio: the book has no base currency, as a new book has not until it
+   * is named or filled by an import, so there is nothing to add up. HTTP 409.
    */
   NO_BASE_CURRENCY,
   /** Bills: the schedule has no occurrence left to enter or skip. */
@@ -159,8 +159,8 @@ public enum ErrorCode {
    */
   SECURITY_IN_USE,
   /**
-   * Import: the details of a new book (base currency, name) were sent, but the book has been made
-   * already. Nothing ran.
+   * Import, and naming a new book: the details of a new book (base currency, name) were sent, but
+   * the book has been made already. Nothing ran.
    */
   BOOK_EXISTS,
   /**
