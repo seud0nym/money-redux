@@ -146,7 +146,7 @@ describe('bills list', () => {
     const named = (uid: string, payeeName: string | null, lines: unknown[]) =>
       bill({ scheduleUid: uid, payeeName, lines })
     const list = [
-      named('t-1', null, [line('Canary Saver', -100)]),
+      named('t-1', null, [line('Canary Saver', 0)]),
       named('t-2', null, [line('Canary Source', 100)]),
       named('t-3', null, [line(null, -50), line('Canary Loan', -50)]),
       named('t-4', 'Canary Payee', [line('Canary Card', -100)]),

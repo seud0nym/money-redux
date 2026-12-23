@@ -8,7 +8,8 @@ function transferText(t: TFunction, bill: Bill): string | undefined {
   const lines = bill.lines ?? []
   const line = lines.find((l) => l.transferAccountName)
   if (!line) return undefined
-  const key = line.amountCents < 0 ? 'register.transferTo' : 'register.transferFrom'
+  // A card payment can be nothing when nothing is owed: it still goes to the card.
+  const key = line.amountCents > 0 ? 'register.transferFrom' : 'register.transferTo'
   const transfer = t(key, { account: line.transferAccountName })
   return lines.length > 1 ? t('bills.transferAndMore', { transfer }) : transfer
 }
