@@ -37,8 +37,11 @@ import org.eclipse.jetty.http.HttpException;
  * preflighted, which this server never allows. The file's name is never read.
  *
  * <p>Both are also served while there is no book: the import then makes it, protected as the user
- * chooses, by default with the Money file's own password (docs/schema-design.md D18.10). In server
- * mode only from a client that may send a secret (D18.5), as setup is.
+ * chooses, by default with the Money file's own password (docs/schema-design.md D18.10).
+ *
+ * <p>In server mode every import, into a new book or an open one, is taken only from a client that
+ * may send a secret (D18.5): it can carry the Money file's password, and that is known only once
+ * the upload has been read.
  */
 final class ImportHandler {
 
@@ -288,7 +291,7 @@ final class ImportHandler {
               + " then claimed with claimToken. If the import fails, no book is left. A book file"
               + " that exists keeps its own password: none of these may be sent (409 BOOK_EXISTS)."
               + " Header X-MoneyRedux-Request is required. Further errors: 403 SECRET_NEEDS_TLS"
-              + " (with no book, as for setup), 409 BOOK_BUSY or CONFLICT (an import is running),"
+              + " (with or without a password), 409 BOOK_BUSY or CONFLICT (an import is running),"
               + " 423 BOOK_LOCKED.",
       tags = {"Import"},
       requestBody =
@@ -335,11 +338,9 @@ final class ImportHandler {
       })
   static void start(Context ctx) {
     BookHandler.noStore(ctx);
+    // Before the body is read, and also for an import without a password, as setup does.
+    BookHandler.requireSafeForSecrets(ctx);
     boolean makesFile = makesBookFile(ctx);
-    if (makesFile) {
-      // Before the body is read, and also for a plain book, as setup does.
-      BookHandler.requireSafeForSecrets(ctx);
-    }
     String marker = ctx.header(REQUEST_HEADER);
     if (marker == null || marker.isBlank()) {
       throw RequestBody.badRequest("header");

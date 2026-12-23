@@ -195,7 +195,8 @@ Decision: `docs/architecture.md`, Sign-in. Server mode only: each person signs i
 Decision: `docs/schema-design.md` D18.5. In server mode a password or a key must not cross the network in clear,
 in a request or in a response. Every route that carries one (signing in, the first
 account, adding and removing accounts, unlock, setup, encrypt, remove encryption, change
-password, replace the recovery key, *Show recovery key*, the machine key, the import that makes the book, the claim and
+password, replace the recovery key, *Show recovery key*, the machine key, every import of a Money
+file, with a password or without, the claim and
 confirmation of its recovery key, backup and restore, and *Lock now*, which only a window that could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:
 
 - the client is loopback (the app on the server itself), or
