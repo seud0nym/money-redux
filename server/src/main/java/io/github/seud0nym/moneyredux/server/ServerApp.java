@@ -176,6 +176,18 @@ public final class ServerApp {
         extra);
   }
 
+  /** As below, without a sign-in: standalone only. */
+  public static Javalin create(
+      Config config,
+      Log log,
+      WindowTracker windows,
+      Guard guard,
+      BookHolder books,
+      Clock clock,
+      Consumer<JavalinConfig> extra) {
+    return create(config, log, windows, guard, null, books, clock, extra);
+  }
+
   /**
    * As above, with the book in whatever state it starts in (docs/schema-design.md D18.4): its own
    * routes ({@link BookHandler}) are served in every state, every other book route only while it is
@@ -188,6 +200,7 @@ public final class ServerApp {
       Log log,
       WindowTracker windows,
       Guard guard,
+      SignIn signIn,
       BookHolder books,
       Clock clock,
       Consumer<JavalinConfig> extra) {
