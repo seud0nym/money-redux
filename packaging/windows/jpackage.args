@@ -8,10 +8,11 @@
 --icon docs/brand/app.ico
 --main-jar money-redux.jar
 
-# Per user, so no administrator rights are needed. Programs/ keeps the app well away from the data folder,
-# %LOCALAPPDATA%\MoneyRedux, which installing and uninstalling must never touch.
+# Per user, so no administrator rights are needed. Both folders are in %LOCALAPPDATA%: uninstalling deletes the app's
+# whole folder, so it must never be the data folder, MoneyRedux. Keep it one folder deep: for a deeper one, jpackage
+# writes an installer that WiX rejects (no RemoveFolder entry for the parent).
 --win-per-user-install
---install-dir "Programs/Money Redux"
+--install-dir "Money Redux App"
 --win-menu
 --win-menu-group "Money Redux"
 --win-shortcut

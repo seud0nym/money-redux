@@ -12,7 +12,7 @@ if ($msi.Count -ne 1) { throw "FAIL: expected one installer" }
 $install = Start-Process msiexec -ArgumentList "/i", "`"$($msi[0].FullName)`"", "/qn", "/norestart" -Wait -PassThru
 if ($install.ExitCode -ne 0) { throw "FAIL: msiexec exited with $($install.ExitCode)" }
 
-$exe = Join-Path $env:LOCALAPPDATA "Programs\Money Redux\Money Redux.exe"
+$exe = Join-Path $env:LOCALAPPDATA "Money Redux App\Money Redux.exe"
 if (-not (Test-Path $exe)) { throw "FAIL: the launcher is not where it should be installed" }
 
 $port = 18080

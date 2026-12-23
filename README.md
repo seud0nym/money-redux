@@ -81,8 +81,8 @@ The Money importer can already be run on its own: see [`importer/mny/README.md`]
 ## Installing on Windows
 
 Tagged releases attach an installer, `money-redux-<tag>.msi`, to the GitHub releases page. It brings its own Java, so
-nothing else is needed but Microsoft Edge or Chrome for the app's window. It installs for the current user only, with
-no administrator rights, and adds Start menu and desktop shortcuts. The installer is not signed yet, so Windows
+nothing else is needed but Microsoft Edge or Chrome for the app's window. It installs for the current user only, to
+`%LOCALAPPDATA%\Money Redux App`, with no administrator rights, and adds Start menu and desktop shortcuts. The installer is not signed yet, so Windows
 SmartScreen warns about it: choose *More info*, then *Run anyway*, only for a file downloaded from this repository's
 releases page.
 

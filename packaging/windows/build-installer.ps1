@@ -28,8 +28,9 @@ foreach ($folder in $stage, $out) {
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item $Jar (Join-Path $stage "money-redux.jar")
 
+# --verbose shows why WiX refused, which is otherwise hidden.
 # Quoted: a bare @ is PowerShell's splatting operator.
-& jpackage "@packaging/windows/jpackage.args" --input $stage --dest $out --app-version $Version
+& jpackage "@packaging/windows/jpackage.args" --input $stage --dest $out --app-version $Version --verbose
 if ($LASTEXITCODE -ne 0) {
     throw "jpackage failed with exit code $LASTEXITCODE"
 }
