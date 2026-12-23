@@ -18,8 +18,8 @@ import java.util.function.LongSupplier;
  *       from that failure, at most {@value #MAX_DELAY_SECONDS}. A success resets the count.
  *   <li>Every client together: {@value #CEILING} failures within {@value #WINDOW_SECONDS} seconds
  *       hold every further attempt until the oldest of them is that old, so changing address does
- *       not dodge the rule. Exempt clients (loopback, the standalone window) are neither held by it
- *       nor counted in it.
+ *       not dodge the rule. Exempt attempts (from loopback or the standalone window, and the
+ *       password a signed-in user types again) are neither held by it nor counted in it.
  * </ul>
  *
  * Kept in memory: a restart resets it, which is acceptable because every attempt still costs a full

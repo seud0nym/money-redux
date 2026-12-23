@@ -34,6 +34,8 @@ public enum Code implements LogCode {
   SIGN_IN_FILE_NOT_SYNCED("sign_in.file_not_synced", Level.WARN, EnumSet.of(EXCEPTION)),
   /** A window's connection could not be closed as its session ended; it is sent nothing more. */
   SIGN_IN_SOCKET_CLOSE_FAILED("sign_in.socket_close_failed", Level.WARN, EnumSet.of(EXCEPTION)),
+  /** Server mode: another app, in either mode, runs on the data folder; this start ended. */
+  SERVER_DATA_DIR_IN_USE("server.data_dir_in_use", Level.ERROR, EnumSet.noneOf(Field.class)),
   /**
    * Server mode with {@code allow-shared-data-dir}: group or others may write to the data folder.
    */

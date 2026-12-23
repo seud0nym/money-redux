@@ -183,6 +183,10 @@ Decision: `docs/architecture.md`, Sign-in. Server mode only: each person signs i
   copy of the whole data folder does hold it. The names, not the passwords, are also in the book and its backups, beside each
   person's settings, and stay there after an account is removed. If it is damaged the server does not start (`sign_in.file_failed`).
 - **Sessions** end 12 hours after the last request, 30 days after signing in, at a sign-out and at a restart of the server.
+- **A host name of its own.** Browsers do not keep cookies apart by port, so any other service on the same host name
+  receives this app's session cookie and could use it. Give the app its own name in the proxy (such as
+  `money.example.lan`), unless you trust everything else on that name.
+- **One server per data folder.** A second one, even with another book, logs `server.data_dir_in_use` and exits.
 - **Monitoring.** `GET /api/sign-in` answers 200 without a session; `GET /api/health` and every other `/api/` route
   answer 401. A script signs in with `POST /api/sign-in` (`{"name": …, "password": …}`) and sends the cookie it gets.
 

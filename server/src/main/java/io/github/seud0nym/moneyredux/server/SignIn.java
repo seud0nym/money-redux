@@ -36,9 +36,10 @@ import org.jooq.DSLContext;
  *
  * <p>Wrong passwords and codes are throttled as failed unlocks are ({@link UnlockThrottle}), apart
  * from them, and counted by client and name: signing in to one's own account must not clear the
- * count of guesses at another's. One attempt is checked at a time, so guesses sent together are
- * throttled too, and Argon2id's memory is needed once. Never logged: a name, a password, the code,
- * a token or a path.
+ * count of guesses at another's. The password typed again to change the accounts is counted by user
+ * alone, outside the limit for all clients. One attempt is checked at a time, so guesses sent
+ * together are throttled too, and Argon2id's memory is needed once. Never logged: a name, a
+ * password, the code, a token or a path.
  */
 public final class SignIn {
 
@@ -199,12 +200,13 @@ public final class SignIn {
       throw new ApiException(409, ErrorCode.SIGN_IN_ACCOUNT_EXISTS, Map.of());
     }
     String key = BookHandler.clientKey(ctx);
-    throttle(ctx, key);
+    boolean exempt = BookHandler.exempt(ctx);
+    throttle(key, exempt);
     byte[] typed = codeBytes(typedCode);
     boolean right = MessageDigest.isEqual(code, typed);
     Arrays.fill(typed, (byte) 0);
     if (!right) {
-      throw refused(ctx, key, 403, ErrorCode.SIGN_IN_CODE_WRONG);
+      throw refused(key, exempt, 403, ErrorCode.SIGN_IN_CODE_WRONG);
     }
     throttle.succeeded(key);
     User user = add(name, password);
@@ -251,7 +253,7 @@ public final class SignIn {
    *     USER_NAME_INVALID}, 409 {@code USER_EXISTS} or 500 {@code INTERNAL_ERROR}
    */
   synchronized void addUser(Context ctx, byte[] ownPassword, char[] name, byte[] password) {
-    authenticate(ctx, session(ctx.attributeMap()).user().name(), ownPassword);
+    confirm(ctx, ownPassword);
     add(name, password);
   }
 
@@ -263,7 +265,7 @@ public final class SignIn {
    *     {@code LAST_USER} or 500 {@code INTERNAL_ERROR}
    */
   synchronized void removeUser(Context ctx, byte[] ownPassword, char[] name) {
-    authenticate(ctx, session(ctx.attributeMap()).user().name(), ownPassword);
+    confirm(ctx, ownPassword);
     User removed;
     try {
       removed = accounts.remove(CharBuffer.wrap(name));
@@ -290,18 +292,32 @@ public final class SignIn {
   private User authenticate(Context ctx, CharSequence name, byte[] password) {
     // The name typed, whether or not it has an account: the throttle must not tell the two apart.
     String key = BookHandler.clientKey(ctx) + "\n" + UserAccounts.subjectOf(name);
-    throttle(ctx, key);
+    return check(key, BookHandler.exempt(ctx), name, password);
+  }
+
+  /**
+   * Checks the own password of the user signed in. Outside the limit that all clients share, which
+   * anyone can use up with wrong sign-ins: that must not stop an account from being removed.
+   * Counted for the user instead, from whatever address.
+   */
+  private void confirm(Context ctx, byte[] ownPassword) {
+    User user = session(ctx.attributeMap()).user();
+    check("\n" + user.subject(), true, user.name(), ownPassword);
+  }
+
+  private User check(String key, boolean exempt, CharSequence name, byte[] password) {
+    throttle(key, exempt);
     User user = accounts.check(name, password);
     if (user == null) {
-      throw refused(ctx, key, 401, ErrorCode.SIGN_IN_FAILED);
+      throw refused(key, exempt, 401, ErrorCode.SIGN_IN_FAILED);
     }
     throttle.succeeded(key);
     return user;
   }
 
-  private void throttle(Context ctx, String key) {
+  private void throttle(String key, boolean exempt) {
     try {
-      throttle.check(key, BookHandler.exempt(ctx));
+      throttle.check(key, exempt);
     } catch (ApiException e) {
       log.event(Code.SIGN_IN_THROTTLED)
           .with(Field.SECONDS, Long.parseLong(e.params().get("retryAfterSeconds")))
@@ -310,8 +326,8 @@ public final class SignIn {
     }
   }
 
-  private ApiException refused(Context ctx, String key, int status, ErrorCode error) {
-    int failures = throttle.failed(key, BookHandler.exempt(ctx));
+  private ApiException refused(String key, boolean exempt, int status, ErrorCode error) {
+    int failures = throttle.failed(key, exempt);
     log.event(Code.SIGN_IN_FAILED).with(Field.FAILURES, failures).emit();
     return new ApiException(status, error, Map.of());
   }

@@ -250,8 +250,11 @@ describe('signing out', () => {
 
 describe('people in Settings', () => {
   it('adds someone after your own password', async () => {
-    server.post.mockResolvedValue({
-      data: { users: [...server.users, { name: 'CANARY_New', self: false }] },
+    // The answer is older than the list: someone else was added at the same time.
+    server.post.mockImplementation(() => {
+      const users = [...server.users, { name: 'CANARY_New', self: false }]
+      server.users = [...users, { name: 'CANARY_Meanwhile', self: false }]
+      return Promise.resolve({ data: { users } })
     })
     renderApp('/settings')
     expect(await screen.findByText(`${NAME} (you)`)).toBeInTheDocument()
@@ -261,6 +264,7 @@ describe('people in Settings', () => {
     await userEvent.type(screen.getByLabelText('Your own password'), 'CANARY_OWN')
     await userEvent.click(screen.getByRole('button', { name: 'Add' }))
     expect(await screen.findByText('CANARY_New')).toBeInTheDocument()
+    expect(await screen.findByText('CANARY_Meanwhile')).toBeInTheDocument()
     expect(server.post).toHaveBeenCalledExactlyOnceWith('/api/users', {
       name: 'CANARY_New',
       password: PASSWORD,
@@ -272,7 +276,10 @@ describe('people in Settings', () => {
 
   it('removes someone after your own password', async () => {
     server.post.mockResolvedValueOnce(refuse('SIGN_IN_FAILED'))
-    server.post.mockResolvedValueOnce({ data: { users: [server.users[0]] } })
+    server.post.mockImplementationOnce(() => {
+      server.users = [server.users[0]]
+      return Promise.resolve({ data: { users: server.users } })
+    })
     renderApp('/settings')
     await userEvent.click(await screen.findByRole('button', { name: 'Remove CANARY_Other' }))
     const dialog = within(await screen.findByRole('dialog'))

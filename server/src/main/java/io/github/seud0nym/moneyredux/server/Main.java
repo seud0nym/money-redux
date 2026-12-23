@@ -7,6 +7,7 @@ import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.github.seud0nym.moneyredux.server.standalone.AppWindow;
 import io.github.seud0nym.moneyredux.server.standalone.DataFolder;
+import io.github.seud0nym.moneyredux.server.standalone.InstanceLock;
 import io.github.seud0nym.moneyredux.server.standalone.Standalone;
 import io.github.seud0nym.moneyredux.server.standalone.StandaloneException;
 import io.javalin.Javalin;
@@ -98,9 +99,10 @@ public final class Main {
   }
 
   /**
-   * Server mode: no token, lock file or window. {@link ServerApp} refuses clients outside the
-   * configured networks, and everyone else has to sign in ({@link SignIn}). The WebSocket only
-   * counts windows.
+   * Server mode: no token or window. One app at a time uses a data folder, in either mode ({@link
+   * InstanceLock}): the accounts and an import's working files are its own. {@link ServerApp}
+   * refuses clients outside the configured networks, and everyone else has to sign in ({@link
+   * SignIn}). The WebSocket only counts windows.
    */
   private static void runServer(Config config, Log log) {
     if (config.allowSharedDataDir()) {
@@ -131,6 +133,21 @@ public final class Main {
       System.exit(1); // lint-allow-console
       return;
     }
+    // Before anything there is touched: starting empties the import folder and makes a new code for
+    // the first account, and an app that runs on this folder with another book still needs both.
+    InstanceLock lock;
+    try {
+      lock = InstanceLock.tryAcquire(config.dataDir()).orElse(null);
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      System.exit(1); // lint-allow-console
+      return;
+    }
+    if (lock == null) {
+      log.event(Code.SERVER_DATA_DIR_IN_USE).emit();
+      System.exit(1); // lint-allow-console
+      return;
+    }
     // No book: the first window sets one up. Encrypted: it starts locked, and a window unlocks it
     // (D18.4, D18.5). Plain: opened now, as before.
     BookHolder books;
@@ -147,9 +164,6 @@ public final class Main {
     ServerShutdown shutdown;
     CountDownLatch stop;
     try {
-      // Only with the book's lock held: a second start on this data folder has ended by now,
-      // without
-      // replacing the first account's code that the running server waits for.
       SignIn signIn = SignIn.open(config.dataDir(), log);
       WindowTracker windows = WindowTracker.counting();
       Javalin app =
@@ -157,7 +171,14 @@ public final class Main {
               config, log, windows, null, signIn, books, Clock.systemDefaultZone(), null);
       app.start(config.host(), config.port());
       // In this order: no new requests, then no windows or imports, then the book's checkpoint.
-      shutdown = new ServerShutdown(log, List.of(app::stop, windows::close, books::close));
+      // The data folder is let go only once the book is closed. If that fails, an import may still
+      // be at work there, and the process keeps the lock until it ends.
+      ServerShutdown.Step closeBooks =
+          () -> {
+            books.close();
+            lock.close();
+          };
+      shutdown = new ServerShutdown(log, List.of(app::stop, windows::close, closeBooks));
       // Before announcing the start: a stop from then on must run the shutdown.
       stop = takeStopSignals(shutdown::run, log);
       log.event(Code.SERVER_STARTED)

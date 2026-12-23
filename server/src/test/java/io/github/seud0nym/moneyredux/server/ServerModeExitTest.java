@@ -181,17 +181,25 @@ class ServerModeExitTest {
   }
 
   @Test
-  void aSecondStartLeavesTheFirstAccountsCodeOfTheRunningServer() throws Exception {
+  void aSecondStartWithAnotherBookEndsAndLeavesTheFilesOfTheRunningServer() throws Exception {
     startServer();
     Path codeFile = dataDir().resolve(SignIn.CODE_FILE);
     String code = java.nio.file.Files.readString(codeFile);
+    Path upload = dataDir().resolve(ImportStarter.TEMP_DIR).resolve("canary-upload");
+    java.nio.file.Files.createDirectories(upload.getParent());
+    java.nio.file.Files.writeString(upload, "synthetic");
     Process running = child;
+    // The book's own lock does not stop this one, as it has another book.
+    appArgs.add("--book-file=" + dataDir().resolve("other").resolve("other.sqlite"));
     try {
       launch();
       assertTrue(child.waitFor(WAIT_SECONDS, TimeUnit.SECONDS), () -> "never exited:\n" + output());
       reader.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
       assertEquals(1, child.exitValue(), this::output);
+      assertTrue(output().contains("event=server.data_dir_in_use"), this::output);
+      assertFalse(output().contains(dataDir().toString()), "no path is logged");
       assertTrue(running.isAlive(), this::output);
+      assertTrue(java.nio.file.Files.exists(upload), "the running import keeps its files");
       // Not in an assertion's message: the code is a secret.
       assertTrue(code.equals(java.nio.file.Files.readString(codeFile)), "the code is unchanged");
       assertFalse(output().contains(code.strip()), "the code is not logged");

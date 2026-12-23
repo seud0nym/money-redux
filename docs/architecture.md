@@ -135,8 +135,8 @@ network, `Host` and `Origin` rules above, which stay.
   (20 characters, 100 bits) to `sign-in-code.txt`, an owner-only file in the data folder, and logs the warning
   `server.first_account_needed`, without the code. The first-account screen asks for it with a name and a password, so
   whoever reaches the server first cannot take it: only someone who can read the server's files can. Making the
-  account deletes the file. The code is written only once the book's lock is held (Book files, below), so a second
-  start by mistake does not replace the one the running server waits for. A setting that holds a password was rejected, as it would stay in the environment and in
+  account deletes the file. The code is written only once the data folder's lock is held (Book files, below), so a
+  second start by mistake does not replace the one the running server waits for. A setting that holds a password was rejected, as it would stay in the environment and in
   `docker inspect`; so was a code in the log, because logs are shared.
 - **After that, people add each other.** Anyone signed in can add and remove accounts (*Settings → People*), after
   typing their own password again. There are no roles, so no administrator. The last account cannot be removed.
@@ -146,8 +146,11 @@ network, `Host` and `Origin` rules above, which stay.
   stops the start; it is never taken for a server without accounts, which would offer the first account again. If
   every password is lost, the operator deletes the file and restarts: the next first account needs a new code.
 - **Wrong passwords are throttled** as failed unlocks are, apart from them and counted by client and name, so signing
-  in to one's own account does not clear the guesses at another's. One attempt is checked at a time. An
-  unknown name takes as long as a wrong password and gets the same answer.
+  in to one's own account does not clear the guesses at another's. The password typed again to add or remove an account
+  is counted by user, outside the limit that all clients share, so a flood of wrong sign-ins cannot stop a removal.
+  Whoever has the use of a person's open session can hold that person's own changes up this way, for at most five
+  minutes at a time; someone else can still remove the account. One attempt is checked at a time. An unknown name takes
+  as long as a wrong password and gets the same answer.
 - **The `local` user** (schema design D17) stays as it is, for standalone. Nobody is it in server mode. A new user's
   settings start as a copy of its settings, so a household that already used the server keeps what it had chosen, and
   each person changes only their own from then on.
@@ -155,7 +158,9 @@ network, `Host` and `Origin` rules above, which stay.
   proxy's header is never accepted as a sign-in.
 - **A session** is a random token in a cookie (`HttpOnly`, `SameSite`, and `Secure` over TLS), checked on every
   `/api/` request except those needed to sign in, else 401 `UNAUTHORIZED`. The server keeps the session, so signing out, an expiry or
-  removing a user ends it at once. `SameSite` does not replace the Origin check: it ignores ports. A session ends 12
+  removing a user ends it at once. `SameSite` does not replace the Origin check: it ignores ports. So does the
+  cookie itself: a browser sends it to every service on the same host name, whatever the port, so the app should have
+  a host name of its own unless every other service on that name is trusted. A session ends 12
   hours after its last request, and 30 days after the sign-in at the latest. Sessions are held in memory only, so a
   restart signs everyone out. `GET /api/health` and connecting the WebSocket never keep one alive, as a window
   left open does both by itself. What such a window fetches again after someone's change, a finished import or a
@@ -188,8 +193,12 @@ Decided in issue #164.
   on the same book, in either mode, logs `book.failed` with `IN_USE` and exits without touching the first one's
   files; a lock file that cannot be opened or locked stops the start too (`LOCK_FAILED`). The empty file stays,
   and a process that dies holds no lock. If the book's folder does not exist yet, start makes nothing and takes
-  no lock; setup or restore takes it when it makes the folder, and answers `BOOK_BUSY` if another app has it. The
-  lock is per book: two servers sharing a data folder with different books is issue #192.
+  no lock; setup or restore takes it when it makes the folder, and answers `BOOK_BUSY` if another app has it. This
+  lock is per book; the data folder has its own.
+- **One running app per data folder.** Both modes take an OS lock on `money-redux.lock` in the data folder at start,
+  before the book is opened, and hold it until the book is closed (issue #192). A server that finds it taken, whatever
+  book it was given, logs `server.data_dir_in_use` and exits: the first account's code, the accounts and an import's
+  working files belong to the app already running.
 - **A shared location is logged, not refused.** The book may be deliberately placed in a shared folder (#79), so
   startup is not stopped and an existing folder or file is never changed. If group or others can write to the
   book's folder (the real one, if the book is a symbolic link), or read the book file, the app logs the typed event `book.location_shared` (warn), without a path.

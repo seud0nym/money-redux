@@ -80,7 +80,7 @@ export function useUsers() {
   })
 }
 
-/** Adds an account, or removes one; both answer with who is left. */
+/** Adds an account, or removes one. */
 export function useChangeUsers() {
   const client = useQueryClient()
   return useMutation({
@@ -88,12 +88,14 @@ export function useChangeUsers() {
     ...SECRET_MUTATION,
     mutationFn: async (input: { name: string; ownPassword: Secret; password?: Secret }) => {
       const body = { name: input.name, ownPassword: input.ownPassword.take() }
-      const { data, error } = input.password
+      const { error } = input.password
         ? await api.POST('/api/users', { body: { ...body, password: input.password.take() } })
         : await api.POST('/api/users/remove', { body })
-      if (error || !data) throw apiError(error)
-      return userItems(data)
+      if (error) throw apiError(error)
     },
-    onSuccess: (users) => client.setQueryData(USERS_KEY, users),
+    // Not the list in the answer: of two changes at once, the last to answer may be the older.
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: USERS_KEY })
+    },
   })
 }

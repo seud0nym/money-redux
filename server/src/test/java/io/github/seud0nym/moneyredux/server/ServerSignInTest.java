@@ -599,6 +599,23 @@ class ServerSignInTest {
   }
 
   @Test
+  void aFloodOfWrongSignInsDoesNotStopAUserFromBeingRemoved() throws Exception {
+    access = NetworkAccess.parse("127.0.0.0/8,192.168.0.0/16", "127.0.0.1", null);
+    forwardedFor = LAN;
+    forwardedProto = "https";
+    startWithPlainBook();
+    String alice = firstAccount();
+    addBob(alice);
+    for (int i = 0; i < UnlockThrottle.CEILING; i++) {
+      assertError(
+          post("/api/sign-in", creds("CanaryGuess" + i, WRONG_PW), null), 401, "SIGN_IN_FAILED");
+    }
+    assertError(post("/api/sign-in", creds(ALICE, PW), null), 429, "UNLOCK_THROTTLED");
+    Resp removed = post("/api/users/remove", removal(BOB, PW), alice);
+    assertEquals(List.of(ALICE + ":true"), users(removed));
+  }
+
+  @Test
   void removingAUserEndsTheirSessionsAndTheLastAccountCannotBeRemoved() throws Exception {
     startWithPlainBook();
     String alice = firstAccount();

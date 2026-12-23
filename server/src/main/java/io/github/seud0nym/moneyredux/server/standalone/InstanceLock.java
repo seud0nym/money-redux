@@ -10,12 +10,14 @@ import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 
 /**
  * The lock file {@value #FILE_NAME} in the data folder. The running instance holds an OS lock on it
@@ -85,6 +87,10 @@ public final class InstanceLock implements AutoCloseable {
     return Optional.of(new InstanceLock(channel, lock));
   }
 
+  /**
+   * Never through a link: in a folder that others may write to ({@code allow-shared-data-dir}) one
+   * could lead to any file of the app's user, which taking the lock would empty.
+   */
   private static FileChannel open(Path file) throws IOException {
     if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
       FileAttribute<?> ownerOnly =
@@ -92,7 +98,8 @@ public final class InstanceLock implements AutoCloseable {
       FileChannel channel =
           FileChannel.open(
               file,
-              java.util.Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE),
+              Set.of(
+                  StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS),
               ownerOnly);
       // A file left by an older run keeps its permissions: set them again.
       restrict(channel, file);
@@ -100,7 +107,8 @@ public final class InstanceLock implements AutoCloseable {
     }
     // Windows: an owner-only ACL, set before anything secret is written.
     FileChannel channel =
-        FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        FileChannel.open(
+            file, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
     restrict(channel, file);
     return channel;
   }
