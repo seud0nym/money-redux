@@ -590,10 +590,10 @@ class ServerModeSecretsTest {
     assertFalse(logged().contains("CANARY_GARBAGE_MACHINE_KEY"));
 
     // The same when it is gone.
-    makeMachineKey();
+    String second = makeMachineKey();
     Files.delete(bookKeyFile);
     assertTrue(replaceRecoveryKey());
-    assertPasswordOpensAndNothingLogged(PASSWORD, key);
+    assertPasswordOpensAndNothingLogged(PASSWORD, key, second);
   }
 
   @Test

@@ -1089,7 +1089,8 @@ public final class BookHolder implements AutoCloseable {
   /**
    * {@code to} with a wrap of {@code newKey} for the machine key that opens {@code from}'s machine
    * wrap, read from the server's machine key file; null if there is no such file, it cannot be read
-   * (logged by {@link MachineKey}) or it holds another key, which must not start to open the book.
+   * or it holds another key, which must not start to open the book. The last two are logged as
+   * {@code book.unlock_failed} with the reason, as at start.
    */
   private KeyFile rewrapMachineKey(KeyFile from, KeyFile to, byte[] newKey) {
     Path keyFile = machineKeyFile;
@@ -1107,6 +1108,10 @@ public final class BookHolder implements AutoCloseable {
       return to.withMachineWrap(machineKey, newKey);
     } catch (BookKeyException e) {
       // The file holds another machine key: the caller tells the user this one will stop working.
+      log.event(Code.BOOK_UNLOCK_FAILED)
+          .with(Field.BOOK_KEY_REASON, e.reason())
+          .with(Field.EXCEPTION, e)
+          .emit();
       return null;
     } finally {
       Arrays.fill(machineKey, (byte) 0);
