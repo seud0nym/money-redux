@@ -258,13 +258,16 @@ export function useBeginSetup() {
   })
 }
 
-/** Setup, step 2: the recovery key's last group typed back; makes the encrypted book. */
+/**
+ * Setup, step 2: the recovery key's last group typed back; makes the encrypted book. The group is
+ * part of the key, so the mutation is forgotten as soon as nothing shows it.
+ */
 export function useFinishSetup() {
   return useStateChange(async (lastGroup: string) => {
     const { data, error } = await api.POST('/api/book/setup/encrypted', { body: { lastGroup } })
     if (error || !data) throw apiError(error)
     return data
-  })
+  }, SECRET_MUTATION)
 }
 
 /** Setup without a password, once the user has confirmed the risk. */
