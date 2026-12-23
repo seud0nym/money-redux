@@ -39,7 +39,8 @@ const bills = [
     payeeName: 'Canary Reminder',
     accountUid: null,
     accountName: null,
-    currency: null,
+    currency: 'USD',
+    amountCents: -7777,
   }),
 ]
 
@@ -133,6 +134,8 @@ describe('bills list', () => {
     expect(rows[0]).toHaveTextContent('-$123.45')
     expect(rows[1]).toHaveTextContent('Overdue')
     expect(rows[0]).not.toHaveTextContent('Overdue')
+    // A reminder with no account is in the book's base currency, which the server sends.
+    expect(rows[3]).toHaveTextContent('-$77.77')
   })
 
   it('enters a bill with the occurrence it shows, then reads the list afresh', async () => {
