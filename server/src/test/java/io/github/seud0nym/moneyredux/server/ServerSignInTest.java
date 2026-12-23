@@ -478,6 +478,19 @@ class ServerSignInTest {
   }
 
   @Test
+  void signingInAsYourselfDoesNotClearTheCountOfGuessesAtSomeoneElse() throws Exception {
+    startWithPlainBook();
+    addBob(firstAccount());
+    for (int i = 0; i < 5; i++) {
+      assertError(post("/api/sign-in", creds(ALICE, WRONG_PW), null), 401, "SIGN_IN_FAILED");
+      signIn(BOB, BOB_PW);
+    }
+    assertError(post("/api/sign-in", creds(ALICE, PW), null), 429, "UNLOCK_THROTTLED");
+    String upper = ALICE.toUpperCase(Locale.ROOT);
+    assertError(post("/api/sign-in", creds(upper, PW), null), 429, "UNLOCK_THROTTLED");
+  }
+
+  @Test
   void theSessionCookieIsHttpOnlyStrictPerPortAndSecureOnlyBehindHttps() throws Exception {
     access = NetworkAccess.parse("127.0.0.0/8,192.168.0.0/16", "127.0.0.1", null);
     forwardedFor = "127.0.0.1";
@@ -791,6 +804,8 @@ class ServerSignInTest {
     firstAccount();
     stopServer();
     Files.writeString(data.resolve(SignIn.ACCOUNTS_FILE), "{CANARY_DAMAGED");
+    secrets.add("CANARY_DAMAGED");
+    secrets.add(tmp.toString());
     assertThrows(RuntimeException.class, this::openSignIn);
     assertFalse(Files.exists(data.resolve(SignIn.CODE_FILE)));
   }

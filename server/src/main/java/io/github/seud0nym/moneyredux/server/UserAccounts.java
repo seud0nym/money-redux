@@ -194,6 +194,15 @@ final class UserAccounts {
     return Normalizer.normalize(name, Normalizer.Form.NFC).strip();
   }
 
+  /**
+   * The account a typed name is for, whether or not there is one; empty for a name too long to be
+   * any account's.
+   */
+  static String subjectOf(CharSequence typedName) {
+    String subject = subject(clean(typedName));
+    return subject.length() > MAX_NAME ? "" : subject;
+  }
+
   private static String subject(String name) {
     return Normalizer.normalize(name.toLowerCase(Locale.ROOT), Normalizer.Form.NFC);
   }

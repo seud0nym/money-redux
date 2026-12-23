@@ -20,6 +20,7 @@ const server = vi.hoisted(() => ({
   signInError: undefined as unknown,
   signedIn: true as boolean | undefined,
   secretsAllowed: true,
+  bookState: 'UNLOCKED',
   users: [] as { name: string; self: boolean }[],
   post: vi.fn(),
 }))
@@ -32,7 +33,7 @@ vi.mock('../api/client', () => ({
       if (path === '/api/book/state')
         return {
           data: {
-            state: 'UNLOCKED',
+            state: server.bookState,
             encrypted: true,
             secretsAllowed: server.secretsAllowed,
             signedIn: server.signedIn,
@@ -69,6 +70,7 @@ beforeEach(() => {
   server.signInError = undefined
   server.signedIn = true
   server.secretsAllowed = true
+  server.bookState = 'UNLOCKED'
   server.users = [
     { name: NAME, self: true },
     { name: 'CANARY_Other', self: false },
@@ -186,6 +188,14 @@ describe('signing out', () => {
     expect(server.post.mock.calls[0][0]).toBe('/api/sign-out')
   })
 
+  it.each(['LOCKED', 'NO_BOOK'])('is offered before the book is open too (%s)', async (state) => {
+    server.bookState = state
+    renderApp()
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
+  })
+
   it('is not offered in standalone', async () => {
     server.signedIn = false
     renderApp()
@@ -234,6 +244,17 @@ describe('people in Settings', () => {
     })
     // The last account cannot be removed, so it is not offered.
     expect(screen.queryByRole('button', { name: `Remove ${NAME}` })).not.toBeInTheDocument()
+  })
+
+  it('shows the sign-in screen at once after removing yourself', async () => {
+    server.post.mockResolvedValue({ data: { users: [server.users[1]] } })
+    renderApp('/settings')
+    await userEvent.click(await screen.findByRole('button', { name: `Remove ${NAME}` }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.type(dialog.getByLabelText('Your own password'), 'CANARY_OWN')
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+    expect(screen.queryByText('CANARY_Other')).not.toBeInTheDocument()
   })
 
   it('is not shown in standalone', async () => {

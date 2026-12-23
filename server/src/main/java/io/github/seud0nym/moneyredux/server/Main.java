@@ -135,7 +135,10 @@ public final class Main {
     try {
       signIn = SignIn.open(config.dataDir(), log);
     } catch (RuntimeException e) {
-      // Already logged.
+      // A file's failure is already logged.
+      if (!(e instanceof UserAccounts.FileException)) {
+        log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      }
       System.exit(1); // lint-allow-console
       return;
     }

@@ -180,7 +180,8 @@ Decision: `docs/architecture.md`, Sign-in. Server mode only: each person signs i
   are not touched, and an encrypted book still needs its own password.
 - **`sign-in.json`** holds the names and Argon2id hashes of the passwords, readable by the server's user only. It is not in the book or in
   a backup made with *Settings → Backup*, so a server restored on a new machine starts with a first account again. A
-  copy of the whole data folder does hold it. If it is damaged the server does not start (`sign_in.file_failed`).
+  copy of the whole data folder does hold it. The names, not the passwords, are also in the book and its backups, beside each
+  person's settings, and stay there after an account is removed. If it is damaged the server does not start (`sign_in.file_failed`).
 - **Sessions** end 12 hours after the last request, 30 days after signing in, at a sign-out and at a restart of the server.
 - **Monitoring.** `GET /api/sign-in` answers 200 without a session; `GET /api/health` and every other `/api/` route
   answer 401. A script signs in with `POST /api/sign-in` (`{"name": …, "password": …}`) and sends the cookie it gets.

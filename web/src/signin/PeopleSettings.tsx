@@ -12,6 +12,7 @@ import {
 import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
+import { markUnauthorized } from '../api/session'
 import { SecretsBlockedNotice } from '../book/SecretsBlockedNotice'
 import { Secret, useKnownBookState, useSecretsBlocked } from '../book/useBook'
 import { NewPasswordFields, useNewPassword } from './NewPasswordFields'
@@ -124,7 +125,11 @@ function RemovePerson({ user, onClose }: { user: UserItem; onClose: () => void }
     if (!own) return
     remove.mutate(
       { name: user.name, ownPassword: new Secret(own) },
-      { onSuccess: onClose, onSettled: () => setOwn('') },
+      {
+        // Without an account the session is over: nothing it showed may stay.
+        onSuccess: user.self ? markUnauthorized : onClose,
+        onSettled: () => setOwn(''),
+      },
     )
   }
 

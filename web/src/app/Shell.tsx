@@ -23,7 +23,6 @@ import {
   IconHome,
   IconInfoCircle,
   IconLock,
-  IconLogout,
   IconMoon,
   IconSettings,
   IconSun,
@@ -43,19 +42,12 @@ import { PlainBookNotice } from '../book/PlainBookNotice'
 import { RestorePendingNotice } from '../book/BackupSettings'
 import { RecoveryKeyNotice } from '../book/RecoveryKeyNotice'
 import { useKnownBookState, useLock, useSecretsBlocked } from '../book/useBook'
-import { useSignOut } from '../signin/useSignIn'
+import { SignOutButton } from '../signin/SignOutButton'
+import { ICON, ICON_BUTTON, TOOLTIP_EVENTS } from './iconButton'
 import classes from './Shell.module.css'
-
-/** The header's icon buttons, menu and actions alike. */
-const ICON_BUTTON = { variant: 'subtle', color: 'gray', size: 'lg' } as const
-
-const ICON = { size: 22, stroke: 1.7, 'aria-hidden': true } as const
 
 /** Between the menu's icons, in pixels. */
 const MENU_GAP = 4
-
-/** A tooltip for keyboard users too; Mantine's own shows on hover only. */
-const TOOLTIP_EVENTS = { hover: true, focus: true, touch: false }
 
 function ThemeToggle() {
   const { t } = useTranslation()
@@ -109,32 +101,6 @@ function LockButton() {
         onClick={() => lock.mutate()}
       >
         <IconLock {...ICON} />
-      </ActionIcon>
-    </Tooltip>
-  )
-}
-
-/** Sign out: in server mode, where signing in is needed; for every window of this browser. */
-function SignOutButton() {
-  const { t } = useTranslation()
-  const signedIn = useKnownBookState()?.signedIn
-  const signOut = useSignOut()
-  if (!signedIn) return null
-  return (
-    <Tooltip
-      label={signOut.error ? errorText(t, signOut.error) : t('signIn.out')}
-      events={TOOLTIP_EVENTS}
-    >
-      <ActionIcon
-        {...ICON_BUTTON}
-        variant={signOut.error ? 'filled' : ICON_BUTTON.variant}
-        color={signOut.error ? 'red' : ICON_BUTTON.color}
-        className={signOut.error ? undefined : classes.icon}
-        aria-label={t('signIn.out')}
-        loading={signOut.isPending}
-        onClick={() => signOut.mutate()}
-      >
-        <IconLogout {...ICON} />
       </ActionIcon>
     </Tooltip>
   )

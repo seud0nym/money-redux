@@ -141,15 +141,18 @@ encrypted book, and lets it grow with the memory available. If you set `JAVA_TOO
 128 MiB or more.
 
 These publish the port on the host's loopback address only, so only that machine is meant to reach it. Docker Engine before 28.0.0 let other hosts on the same local network reach
-loopback-published ports; use 28.0.0 or later, and still keep untrusted hosts off the network. `MONEYREDUX_ALLOW_PLAIN_SECRETS=true`
-lets you type a password over plain HTTP, which is safe there because it never leaves the machine; without it the app
-refuses, since inside a container it cannot tell that you are on the same machine.
+loopback-published ports; use 28.0.0 or later, and still keep untrusted hosts off the network.
 
-To serve your household, put a reverse proxy that adds TLS on the same host, list its address, as the container
-sees it, in `MONEYREDUX_TRUSTED_PROXIES`, and remove `MONEYREDUX_ALLOW_PLAIN_SECRETS`: nobody can sign in over plain HTTP from another machine, because the
-password would cross the network in clear. Keeping the setting and publishing on a LAN address
-(`-p <lan-address>:8080:8080`) also works, and lets anyone who can watch your network read the passwords. Publishing on all host addresses (`-p 8080:8080`, or `"8080:8080"`) is an explicit opt-in: do it only on a host no
-untrusted network can reach.
+`MONEYREDUX_ALLOW_PLAIN_SECRETS=true` lets passwords and keys, the book's recovery key included, travel over plain
+HTTP, which is safe there because they never leave the machine; without it the app refuses, since inside a container
+it cannot tell that you are on the same machine.
+
+To serve your household, put a reverse proxy that adds TLS on the same host, list its address, as the container sees
+it, in `MONEYREDUX_TRUSTED_PROXIES`, and remove `MONEYREDUX_ALLOW_PLAIN_SECRETS`: nobody can sign in over plain HTTP
+from another machine, because the password would cross the network in clear. Keeping the setting and publishing on a
+LAN address (`-p <lan-address>:8080:8080`) also works, and lets anyone who can watch your network read the passwords
+and the recovery key. Publishing on all host addresses (`-p 8080:8080`, or `"8080:8080"`) is an explicit opt-in: do it
+only on a host no untrusted network can reach.
 
 Then open `http://127.0.0.1:8080`, or your proxy's `https://` address.
 

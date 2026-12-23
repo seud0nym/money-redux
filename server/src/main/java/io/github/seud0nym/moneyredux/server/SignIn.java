@@ -35,8 +35,10 @@ import org.jooq.DSLContext;
  * folder, and making the account deletes it. Whoever has an account can add and remove others.
  *
  * <p>Wrong passwords and codes are throttled as failed unlocks are ({@link UnlockThrottle}), apart
- * from them. One attempt is checked at a time, so guesses sent together are throttled too, and
- * Argon2id's memory is needed once. Never logged: a name, a password, the code, a token or a path.
+ * from them, and counted by client and name: signing in to one's own account must not clear the
+ * count of guesses at another's. One attempt is checked at a time, so guesses sent together are
+ * throttled too, and Argon2id's memory is needed once. Never logged: a name, a password, the code,
+ * a token or a path.
  */
 public final class SignIn {
 
@@ -140,8 +142,8 @@ public final class SignIn {
             || OPEN.contains(ctx.req().getMethod() + " " + path))) {
       return;
     }
-    // A window left open asks for the server's health and connects its socket again by itself:
-    // neither says that anyone is there.
+    // A window left open keeps asking for the server's health and connects its socket again by
+    // itself: neither says that anyone is there.
     boolean use = !upgrade && !path.equals(HealthHandler.PATH);
     Sessions.Session session = sessions.find(token(ctx), use);
     if (session == null) {
@@ -196,14 +198,15 @@ public final class SignIn {
     if (!accounts.isEmpty()) {
       throw new ApiException(409, ErrorCode.SIGN_IN_ACCOUNT_EXISTS, Map.of());
     }
-    throttle(ctx);
+    String key = BookHandler.clientKey(ctx);
+    throttle(ctx, key);
     byte[] typed = codeBytes(typedCode);
     boolean right = MessageDigest.isEqual(code, typed);
     Arrays.fill(typed, (byte) 0);
     if (!right) {
-      throw refused(ctx, 403, ErrorCode.SIGN_IN_CODE_WRONG);
+      throw refused(ctx, key, 403, ErrorCode.SIGN_IN_CODE_WRONG);
     }
-    throttle.succeeded(BookHandler.clientKey(ctx));
+    throttle.succeeded(key);
     User user = add(name, password);
     code = null;
     try {
@@ -285,18 +288,20 @@ public final class SignIn {
   }
 
   private User authenticate(Context ctx, CharSequence name, byte[] password) {
-    throttle(ctx);
+    // The name typed, whether or not it has an account: the throttle must not tell the two apart.
+    String key = BookHandler.clientKey(ctx) + "\n" + UserAccounts.subjectOf(name);
+    throttle(ctx, key);
     User user = accounts.check(name, password);
     if (user == null) {
-      throw refused(ctx, 401, ErrorCode.SIGN_IN_FAILED);
+      throw refused(ctx, key, 401, ErrorCode.SIGN_IN_FAILED);
     }
-    throttle.succeeded(BookHandler.clientKey(ctx));
+    throttle.succeeded(key);
     return user;
   }
 
-  private void throttle(Context ctx) {
+  private void throttle(Context ctx, String key) {
     try {
-      throttle.check(BookHandler.clientKey(ctx), BookHandler.exempt(ctx));
+      throttle.check(key, BookHandler.exempt(ctx));
     } catch (ApiException e) {
       log.event(Code.SIGN_IN_THROTTLED)
           .with(Field.SECONDS, Long.parseLong(e.params().get("retryAfterSeconds")))
@@ -305,8 +310,8 @@ public final class SignIn {
     }
   }
 
-  private ApiException refused(Context ctx, int status, ErrorCode error) {
-    int failures = throttle.failed(BookHandler.clientKey(ctx), BookHandler.exempt(ctx));
+  private ApiException refused(Context ctx, String key, int status, ErrorCode error) {
+    int failures = throttle.failed(key, BookHandler.exempt(ctx));
     log.event(Code.SIGN_IN_FAILED).with(Field.FAILURES, failures).emit();
     return new ApiException(status, error, Map.of());
   }
@@ -332,7 +337,10 @@ public final class SignIn {
 
   // ---- the cookie -------------------------------------------------------------------------------
 
-  /** Cookies are not kept apart by port, so servers on one host must not overwrite each other's. */
+  /**
+   * Cookies are not kept apart by port, so servers on one host must not overwrite each other's. Two
+   * containers there listen on the same port inside: give one another port, or its own host name.
+   */
   private static String cookieName(Context ctx) {
     return COOKIE_PREFIX + ctx.req().getLocalPort();
   }

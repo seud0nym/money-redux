@@ -144,7 +144,8 @@ network, `Host` and `Origin` rules above, which stay.
 - **The accounts file** is `sign-in.json` in the data folder: owner-only, written whole and swapped in. A damaged one
   stops the start; it is never taken for a server without accounts, which would offer the first account again. If
   every password is lost, the operator deletes the file and restarts: the next first account needs a new code.
-- **Wrong passwords are throttled** as failed unlocks are, apart from them, one attempt checked at a time. An
+- **Wrong passwords are throttled** as failed unlocks are, apart from them and counted by client and name, so signing
+  in to one's own account does not clear the guesses at another's. One attempt is checked at a time. An
   unknown name takes as long as a wrong password and gets the same answer.
 - **The `local` user** (schema design D17) stays as it is, for standalone. Nobody is it in server mode. A new user's
   settings start as a copy of its settings, so a household that already used the server keeps what it had chosen, and
@@ -155,7 +156,9 @@ network, `Host` and `Origin` rules above, which stay.
   `/api/` request except those needed to sign in, else 401 `UNAUTHORIZED`. The server keeps the session, so signing out, an expiry or
   removing a user ends it at once. `SameSite` does not replace the Origin check: it ignores ports. A session ends 12
   hours after its last request, and 30 days after the sign-in at the latest. Sessions are held in memory only, so a
-  restart signs everyone out. `GET /api/health` never keeps one alive: a window left open asks it by itself.
+  restart signs everyone out. `GET /api/health` and connecting the WebSocket never keep one alive, as a window
+  left open does both by itself. What such a window fetches again after someone's change, a finished import or a
+  dropped connection does count as use; the 30 days end it all the same.
 - **Open without a session:** `GET /api/sign-in` (whether this browser is signed in, whether the first account is
   still to be made, and whether a password may be sent), `POST /api/sign-in`, `POST /api/sign-in/first`, and the web
   app's files, which hold no data. Everything else under `/api/`, `/api/health`, `/api/about` and the OpenAPI
