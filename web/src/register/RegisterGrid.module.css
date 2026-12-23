@@ -1,11 +1,21 @@
 .grid {
   position: relative;
   overflow: auto;
-  height: max(20rem, calc(100dvh - 15rem));
+  /* The height that the rest of the page leaves, and at least the heading and a few rows: with a
+     notice above, a laptop's window has room for no more. */
+  flex: 1 0 10rem;
   border: 1px solid var(--mantine-color-default-border);
   border-radius: var(--mantine-radius-sm);
   font-size: var(--mantine-font-size-sm);
   outline: none;
+}
+
+/* As in Entry.module.css: here the entry form is in two columns, and so tall that a phone's page
+   scrolls however short the list is. */
+@media (max-width: 48em) {
+  .grid {
+    flex-basis: 20rem;
+  }
 }
 
 .grid:focus-visible {

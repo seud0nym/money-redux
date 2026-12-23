@@ -192,6 +192,32 @@ export function RegisterGrid({
     }
   }, [count, landing, virtualizer])
 
+  // The entry form under the grid takes height from it as it opens or grows. Scroll by what that
+  // hides of the active row, or, when that is not in view, of the last rows for a grid at its end.
+  const activeNow = useRef(activeIndex)
+  useEffect(() => {
+    activeNow.current = activeIndex
+  }, [activeIndex])
+  useEffect(() => {
+    const grid = scrollRef.current
+    if (!grid) return
+    let height = grid.clientHeight
+    const observer = new ResizeObserver(() => {
+      const before = height
+      height = grid.clientHeight
+      if (height >= before) return
+      const top = grid.scrollTop
+      const rowTop = HEADER_HEIGHT + activeNow.current * ROW_HEIGHT
+      const rowBottom = rowTop + ROW_HEIGHT
+      const activeShown =
+        activeNow.current >= 0 && rowBottom > top + HEADER_HEIGHT && rowTop < top + before
+      if (activeShown) grid.scrollTop = Math.max(top, rowBottom - height)
+      else if (top + before >= grid.scrollHeight - 1) grid.scrollTop = grid.scrollHeight
+    })
+    observer.observe(grid)
+    return () => observer.disconnect()
+  }, [])
+
   // Read on as the view nears a loaded edge, or while there are no rows at all (a filter that
   // matches none of those loaded). Before the grid has measured itself it shows no rows; that is
   // not an edge, so nothing is read until it has.

@@ -1,3 +1,9 @@
+/* A column at least as tall as the window, so that a page can fill what the notices leave of it. */
+.main {
+  display: flex;
+  flex-direction: column;
+}
+
 /* The header's icons take the text's colour, in both themes. */
 .icon {
   color: var(--mantine-color-text);
