@@ -120,6 +120,14 @@ describe('the window WebSocket', () => {
     expect(fetched).not.toHaveBeenCalled()
   })
 
+  it('does not end a new session when the socket of the last one is closed late', () => {
+    mount()
+    act(() => FakeSocket.all[0].onopen?.())
+    act(resetUnauthorized)
+    act(() => FakeSocket.all[0].onclose?.({ code: 4401 }))
+    expect(screen.queryByText(createI18n('en').t('errors.UNAUTHORIZED'))).not.toBeInTheDocument()
+  })
+
   it('keeps trying when the refused handshake was not a 401', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 503 }))
     mount()

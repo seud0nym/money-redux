@@ -7,12 +7,25 @@ import { useSyncExternalStore } from 'react'
  * place ({@link useUnauthorized}).
  */
 let unauthorized = false
+/** Counts the sign-ins of this window. */
+let signIns = 0
 const listeners = new Set<() => void>()
 
 export function markUnauthorized() {
   if (unauthorized) return
   unauthorized = true
   listeners.forEach((l) => l())
+}
+
+/**
+ * {@link markUnauthorized} for something that starts now (a request, a socket): it does nothing once
+ * the window has signed in again, so a late refusal of the last session does not end the new one.
+ */
+export function markUnauthorizedLater(): () => void {
+  const now = signIns
+  return () => {
+    if (signIns === now) markUnauthorized()
+  }
 }
 
 export function isUnauthorized() {
@@ -22,6 +35,7 @@ export function isUnauthorized() {
 /** This window has signed in, so the server accepts its requests again. */
 export function resetUnauthorized() {
   unauthorized = false
+  signIns++
   listeners.forEach((l) => l())
 }
 

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
-import { isUnauthorized, markBookLocked, markUnauthorized } from '../api/session'
+import { isUnauthorized, markBookLocked, markUnauthorizedLater } from '../api/session'
 import { BUILD_HEADER, webBuild } from '../api/webBuild'
 import {
   applyBookStatus,
@@ -152,6 +152,7 @@ export function useStartImport({
       // The file goes last: the server reads the other parts first.
       form.append('file', file)
       onUploading?.(true)
+      const refused = markUnauthorizedLater()
       try {
         const response = await fetch('/api/import', {
           method: 'POST',
@@ -163,7 +164,7 @@ export function useStartImport({
         const body: unknown = await response.json().catch(() => null)
         if (!response.ok) {
           const failure = apiError(body)
-          if (failure.code === 'UNAUTHORIZED') markUnauthorized()
+          if (failure.code === 'UNAUTHORIZED') refused()
           throw failure
         }
         const { claimToken, ...status } = body as components['schemas']['ImportStarted']
@@ -214,6 +215,7 @@ export function useImportEvents(): boolean {
     let socket: WebSocket | undefined
     let retry: ReturnType<typeof setTimeout> | undefined
     let stopped = false
+    const refused = markUnauthorizedLater()
     let wasConnected = false
     let attempt = 0
     let probe: AbortController | undefined
@@ -323,7 +325,7 @@ export function useImportEvents(): boolean {
         fetch('/api/health', { signal: probe.signal }).then(
           (r) => {
             clearTimeout(timer)
-            if (r.status === 401) markUnauthorized()
+            if (r.status === 401) refused()
             else again()
           },
           () => {
@@ -334,7 +336,7 @@ export function useImportEvents(): boolean {
       }
       current.onclose = (event) => {
         // Signed out here or in another tab, expired, or the account was removed.
-        if (event?.code === SOCKET_SESSION_ENDED && !ended) markUnauthorized()
+        if (event?.code === SOCKET_SESSION_ENDED && !ended) refused()
         end()
       }
     }

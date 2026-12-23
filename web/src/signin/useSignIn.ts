@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { ApiError, apiError } from '../api/errors'
 import type { components } from '../api/schema'
-import { markUnauthorized, resetUnauthorized } from '../api/session'
+import { markUnauthorizedLater, resetUnauthorized } from '../api/session'
 import { ALWAYS, type Secret, SECRET_MUTATION } from '../book/useBook'
 
 type SignInState = components['schemas']['SignInState']
@@ -60,10 +60,11 @@ export function useSignOut() {
   return useMutation({
     ...ALWAYS,
     mutationFn: async () => {
+      const signedOut = markUnauthorizedLater()
       const { error } = await api.POST('/api/sign-out')
       if (error) throw apiError(error)
+      signedOut()
     },
-    onSuccess: markUnauthorized,
   })
 }
 
