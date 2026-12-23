@@ -608,6 +608,7 @@ class BookRekeyApiTest {
     Files.delete(keys);
     assertState(unlock(PASSWORD), "UNLOCKED", true);
     assertFalse(Files.exists(Rekey.newKeyFilePathFor(file)));
+    assertFalse(logged().contains("CANARY_PENDING_52d1"));
     assertNothingLogged();
   }
 

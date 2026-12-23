@@ -443,9 +443,13 @@ function ReplaceRecoveryKey({ onDone }: { onDone: () => void }) {
   const finish = useFinishRotate()
   const [password, setPassword] = useState('')
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+  // The key is replaced even when its key file is still to be finished.
+  const replaced =
+    finish.isSuccess ||
+    (finish.error instanceof ApiError && finish.error.code === 'BOOK_REKEY_KEY_FILE_PENDING')
   // Until it is confirmed or this form is left, a machine key must not be made or revoked. The
   // form can stay mounted after the confirmation, if this window missed the re-keying screen.
-  useStageKeyChange(recoveryKey !== null && !finish.isSuccess)
+  useStageKeyChange(recoveryKey !== null && !replaced)
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
