@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Set;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
+import org.jooq.Field;
 import org.jooq.OrderField;
 import org.jooq.Record;
 import org.jooq.impl.DSL;
@@ -31,12 +32,14 @@ import org.jooq.impl.DSL;
  * {@link PayeeStore}) and {@code GET /api/payees/{uid}/last} (the latest transaction to copy on
  * entry). A search matches the payee's name or any of its aliases' patterns, as text anywhere in
  * them; regex aliases are matched as text, never run. Names starting with the search come first.
+ * {@code GET /api/payees/letters} says where each initial starts in the unsearched list.
  */
 final class PayeesHandler {
 
   private static final Set<String> NEW_PAYEE_FIELDS = Set.of("name", "defaultCategoryUid");
 
   static final String PATH = "/api/payees";
+  static final String LETTERS_PATH = "/api/payees/letters";
   static final String ITEM_PATH = "/api/payees/{uid}";
   static final String MERGE_PATH = "/api/payees/{uid}/merge";
   static final String LAST_PATH = "/api/payees/{uid}/last";
@@ -137,6 +140,58 @@ final class PayeesHandler {
               byName ? null : aliases.get(r.get(PAYEE.ID))));
     }
     ctx.json(new PayeeList(items));
+  }
+
+  @OpenApi(
+      path = LETTERS_PATH,
+      methods = HttpMethod.GET,
+      operationId = "payeeLetters",
+      summary =
+          "Where each initial starts in the unsearched payee list: # for names before A, then A to"
+              + " Z, then ~ for names after Z, which is where accented letters sort",
+      tags = {"Payees"},
+      queryParams = {
+        @OpenApiParam(
+            name = "includeHidden",
+            type = Boolean.class,
+            description = "Count hidden payees, default false")
+      },
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = PayeeLetters.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void letters(Context ctx) {
+    Condition where = Lists.includeHidden(ctx) ? DSL.trueCondition() : PAYEE.IS_HIDDEN.eq(0L);
+    // lower() folds only A to Z, as the NOCASE collation that orders the list does, so each
+    // group below is one unbroken run of that order.
+    Field<String> initial = DSL.lower(DSL.substring(PAYEE.NAME, 1, 1));
+    int[] counts = new int[28];
+    ServerApp.dsl(ctx)
+        .select(initial, DSL.count())
+        .from(PAYEE)
+        .where(where)
+        .groupBy(initial)
+        .forEach(r -> counts[group(r.value1())] += r.value2());
+    List<PayeeLetter> letters = new ArrayList<>();
+    int offset = 0;
+    for (int i = 0; i < counts.length; i++) {
+      String letter = i == 0 ? "#" : i == 27 ? "~" : String.valueOf((char) ('A' + i - 1));
+      letters.add(new PayeeLetter(letter, offset, counts[i]));
+      offset += counts[i];
+    }
+    ctx.json(new PayeeLetters(letters));
+  }
+
+  /** 0 for an initial that sorts before a, 1 to 26 for a to z, 27 for one that sorts after. */
+  private static int group(String initial) {
+    if (initial == null || initial.isEmpty() || initial.charAt(0) < 'a') {
+      return 0;
+    }
+    return initial.charAt(0) > 'z' ? 27 : initial.charAt(0) - 'a' + 1;
   }
 
   @OpenApi(

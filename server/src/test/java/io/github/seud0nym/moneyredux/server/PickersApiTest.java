@@ -233,6 +233,58 @@ class PickersApiTest {
   }
 
   @Test
+  void payeeLettersSayWhereEachInitialStartsInTheListsOrder() throws Exception {
+    // Synthetic names: the canary follows the initial under test.
+    for (String name :
+        List.of("zCANARY", "Émile CANARY", "{CANARY", "_CANARY", "1 CANARY", "aCANARY")) {
+      payee(name, 0);
+    }
+    payee("ACANARY two", 0);
+    payee("Bee CANARY", 1);
+
+    JsonNode letters = get("/api/payees/letters", 200).get("letters");
+    assertEquals(28, letters.size());
+    assertEquals("#", letters.get(0).get("letter").asText());
+    assertEquals("~", letters.get(27).get("letter").asText());
+    assertLetter(letters.get(0), "#", 0, 2);
+    assertLetter(letters.get(1), "A", 2, 2);
+    assertLetter(letters.get(2), "B", 4, 0);
+    assertLetter(letters.get(26), "Z", 4, 1);
+    assertLetter(letters.get(27), "~", 5, 2);
+
+    // Each offset is where the list itself has that group.
+    for (JsonNode letter : letters) {
+      if (letter.get("count").asInt() > 0) {
+        int offset = letter.get("offset").asInt();
+        String first =
+            get("/api/payees?limit=1&offset=" + offset, 200)
+                .get("payees")
+                .get(0)
+                .get("name")
+                .asText();
+        String group = letter.get("letter").asText();
+        switch (group) {
+          case "#" -> assertEquals("1 CANARY", first);
+          case "A" -> assertTrue(first.regionMatches(true, 0, "a", 0, 1), first);
+          case "Z" -> assertEquals("zCANARY", first);
+          default -> assertEquals("{CANARY", first);
+        }
+      }
+    }
+
+    JsonNode withHidden = get("/api/payees/letters?includeHidden=true", 200).get("letters");
+    assertLetter(withHidden.get(2), "B", 4, 1);
+    assertLetter(withHidden.get(26), "Z", 5, 1);
+    get("/api/payees/letters?includeHidden=maybe", 400);
+  }
+
+  private static void assertLetter(JsonNode node, String letter, int offset, int count) {
+    assertEquals(letter, node.get("letter").asText());
+    assertEquals(offset, node.get("offset").asInt());
+    assertEquals(count, node.get("count").asInt());
+  }
+
+  @Test
   void payeeListWithoutSearchIsAllVisibleByNameAndLimited() throws Exception {
     payee("CANARY_B", 0);
     payee("CANARY_a", 0);

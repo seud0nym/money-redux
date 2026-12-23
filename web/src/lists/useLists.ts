@@ -23,13 +23,14 @@ async function payeePage(
   includeHidden: boolean,
   offset: number,
   signal: AbortSignal,
+  limit: number = PAGE,
 ): Promise<PayeeItem[]> {
   const { data, error } = await api.GET('/api/payees', {
     params: {
       query: {
         q: q || undefined,
         includeHidden: includeHidden || undefined,
-        limit: PAGE,
+        limit,
         offset,
       },
     },
@@ -39,13 +40,39 @@ async function payeePage(
   return data.payees ?? []
 }
 
-/** The payees, a page at a time: a book can hold thousands. */
-export function usePayeePages(q: string, includeHidden: boolean) {
+/**
+ * The payees, a page at a time: a book can hold thousands. `start` is where in the list to begin;
+ * the pages before it load backwards from there. A new `jump` starts again, at the same place too.
+ */
+export function usePayeePages(q: string, includeHidden: boolean, start: number, jump: number) {
   return useInfiniteQuery({
-    queryKey: ['payees', 'manage', q, includeHidden],
-    queryFn: ({ pageParam, signal }) => payeePage(q, includeHidden, pageParam, signal),
-    initialPageParam: 0,
-    getNextPageParam: (last, pages) => (last.length === PAGE ? pages.length * PAGE : undefined),
+    queryKey: ['payees', 'manage', q, includeHidden, start, jump],
+    queryFn: ({ pageParam, signal }) =>
+      payeePage(q, includeHidden, pageParam.offset, signal, pageParam.limit),
+    initialPageParam: { offset: start, limit: PAGE },
+    getNextPageParam: (last, _pages, { offset, limit }) =>
+      last.length === limit ? { offset: offset + limit, limit: PAGE } : undefined,
+    getPreviousPageParam: (_first, _pages, { offset }) => {
+      if (offset === 0) return undefined
+      const previous = Math.max(0, offset - PAGE)
+      return { offset: previous, limit: offset - previous }
+    },
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** Where each initial starts in the unsearched list. */
+export function usePayeeLetters(includeHidden: boolean) {
+  return useQuery({
+    queryKey: ['payees', 'letters', includeHidden],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await api.GET('/api/payees/letters', {
+        params: { query: { includeHidden: includeHidden || undefined } },
+        signal,
+      })
+      if (error || !data) throw apiError(error)
+      return data.letters ?? []
+    },
     placeholderData: keepPreviousData,
   })
 }

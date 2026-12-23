@@ -51,11 +51,25 @@ const CATEGORIES = [
   { uid: 'c-2', name: 'Canary Pay', path: ['Canary Pay'], kind: 'income' },
 ].map((c) => ({ ...c, parentUid: null, depth: 0, hidden: false }))
 
+/** The groups as the server answers them, from how many payees each initial has. */
+function lettersOf(counts: Record<string, number>) {
+  let offset = 0
+  return ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', '~'].map((letter) => {
+    const group = { letter, offset, count: counts[letter] ?? 0 }
+    offset += group.count
+    return group
+  })
+}
+
+let letterCounts: (query: Record<string, unknown>) => Record<string, number>
+
 function serve(payees: (query: Record<string, unknown>) => unknown[]) {
   get.mockImplementation(async (path: string, options?: Options) => {
     const query = options?.params?.query ?? {}
     if (path === '/api/payees/{uid}')
       return { data: detail(options!.params!.path!.uid!), error: undefined }
+    if (path === '/api/payees/letters')
+      return { data: { letters: lettersOf(letterCounts(query)) }, error: undefined }
     if (path === '/api/categories') return { data: { categories: CATEGORIES }, error: undefined }
     return { data: { payees: payees(query) }, error: undefined }
   })
@@ -94,6 +108,7 @@ async function openEditor() {
 describe('payees page', () => {
   beforeEach(() => {
     for (const m of [get, post, put]) m.mockReset()
+    letterCounts = (q) => ({ C: q.includeHidden ? 3 : 2 })
     serve((q) => (q.includeHidden ? [...PAYEES, HIDDEN] : PAYEES))
     put.mockResolvedValue({ data: detail('p-1'), error: undefined })
     post.mockResolvedValue({ data: detail('p-2'), error: undefined })
@@ -269,5 +284,105 @@ describe('payees page', () => {
     await chooseMerge()
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(post).not.toHaveBeenCalled()
+  })
+
+  describe('letters', () => {
+    // 250 names before M, so M starts past the first page; then 3 from M.
+    const names = [
+      ...Array.from({ length: 250 }, (_, i) => `Canary ${1000 + i}`),
+      'Mike Canary',
+      'Mona Canary',
+      'November Canary',
+    ]
+    const all = names.map((name, i) => item(`n-${i}`, name))
+    const page = (q: Record<string, unknown>) =>
+      all.slice(q.offset as number, (q.offset as number) + (q.limit as number))
+
+    beforeEach(() => {
+      serve(page)
+      letterCounts = () => ({ C: 250, M: 2, N: 1 })
+    })
+
+    const letter = (name: string) => screen.findByRole('button', { name })
+
+    it('marks the letters with no payees unavailable, following Show hidden', async () => {
+      letterCounts = (q): Record<string, number> =>
+        q.includeHidden ? { C: 250, G: 1 } : { C: 250, '~': 1 }
+      renderPage()
+      expect(await letter('Payees starting with C')).toBeEnabled()
+      expect(await letter('Payees starting with G')).toBeDisabled()
+      expect(await letter('Payees starting with a digit or symbol')).toBeDisabled()
+      expect(await letter('Payees listed after Z, such as accented letters')).toBeEnabled()
+      await userEvent.click(screen.getByRole('switch', { name: 'Show hidden' }))
+      await waitFor(async () => expect(await letter('Payees starting with G')).toBeEnabled())
+      expect(
+        screen.queryByRole('button', { name: 'Payees listed after Z, such as accented letters' }),
+      ).not.toBeInTheDocument()
+    }, 30_000)
+
+    it('jumps to a letter not loaded yet, by keyboard, and goes on both ways', async () => {
+      renderPage()
+      const m = await letter('Payees starting with M')
+      m.focus()
+      await userEvent.keyboard('{Enter}')
+      expect(await screen.findByText('Mike Canary')).toBeInTheDocument()
+      expect(screen.queryByText('Canary 1249')).not.toBeInTheDocument()
+      expect(m).toHaveAttribute('aria-pressed', 'true')
+      expect(listQueries().at(-1)).toMatchObject({ offset: 250, limit: 200 })
+      expect(screen.queryByText('Show more')).not.toBeInTheDocument()
+      await userEvent.click(screen.getByText('Show earlier').closest('button')!)
+      expect(await screen.findByText('Canary 1249')).toBeInTheDocument()
+      expect(screen.getByText('Mike Canary')).toBeInTheDocument()
+      expect(listQueries().at(-1)).toMatchObject({ offset: 50, limit: 200 })
+      await userEvent.click(screen.getByText('Show earlier').closest('button')!)
+      expect(await screen.findByText('Canary 1000')).toBeInTheDocument()
+      expect(listQueries().at(-1)).toMatchObject({ offset: 0, limit: 50 })
+      expect(screen.queryByText('Show earlier')).not.toBeInTheDocument()
+    }, 60_000)
+
+    it('starts at the letter again when it is pressed again', async () => {
+      renderPage()
+      const m = await letter('Payees starting with M')
+      await userEvent.click(m)
+      await screen.findByText('Mike Canary')
+      await userEvent.click(screen.getByText('Show earlier').closest('button')!)
+      await screen.findByText('Canary 1249')
+      await userEvent.click(m)
+      await waitFor(() => expect(screen.queryByText('Canary 1249')).not.toBeInTheDocument())
+      expect(screen.getByText('Mike Canary')).toBeInTheDocument()
+    }, 60_000)
+
+    it('says when the letters could not be loaded', async () => {
+      get.mockImplementation(async (path: string) =>
+        path === '/api/payees/letters'
+          ? { data: undefined, error: { code: 'INTERNAL', params: {} } }
+          : { data: { payees: PAYEES }, error: undefined },
+      )
+      renderPage()
+      expect(await screen.findByText('The letters could not be loaded.')).toBeInTheDocument()
+      expect(screen.queryByRole('group', { name: 'Jump to letter' })).not.toBeInTheDocument()
+      expect(screen.getByText('Canary Alpha')).toBeInTheDocument()
+    })
+
+    it('keeps to the letter when a change moves where it starts', async () => {
+      renderPage()
+      await userEvent.click(await letter('Payees starting with M'))
+      await screen.findByText('Mike Canary')
+      // One payee before M is merged away.
+      all.splice(0, 1)
+      letterCounts = () => ({ C: 249, M: 2, N: 1 })
+      await userEvent.click(screen.getByRole('button', { name: 'Hide Mona Canary' }))
+      await waitFor(() => expect(listQueries().at(-1)).toMatchObject({ offset: 249 }))
+      expect(screen.getByText('Mike Canary')).toBeInTheDocument()
+      all.unshift(item('n-0', 'Canary 1000'))
+    }, 30_000)
+
+    it('puts the letters away while searching', async () => {
+      renderPage()
+      await letter('Payees starting with M')
+      await userEvent.type(screen.getByLabelText('Search'), 'Mo')
+      expect(screen.queryByRole('group', { name: 'Jump to letter' })).not.toBeInTheDocument()
+      await waitFor(() => expect(listQueries().at(-1)).toMatchObject({ q: 'Mo', offset: 0 }))
+    }, 30_000)
   })
 })
