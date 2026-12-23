@@ -321,6 +321,8 @@ public final class ServerApp {
             cfg.routes.delete(SecuritiesHandler.ITEM_PATH, open(books, SecuritiesHandler::delete));
             cfg.routes.get(PayeesHandler.PATH, open(books, PayeesHandler::list));
             cfg.routes.post(PayeesHandler.PATH, open(books, PayeesHandler::create));
+            // Before ITEM_PATH, which would otherwise take "letters" for a uid.
+            cfg.routes.get(PayeesHandler.LETTERS_PATH, open(books, PayeesHandler::letters));
             cfg.routes.get(PayeesHandler.LAST_PATH, open(books, PayeesHandler::last));
             cfg.routes.get(PayeesHandler.ITEM_PATH, open(books, PayeesHandler::get));
             cfg.routes.put(PayeesHandler.ITEM_PATH, open(books, PayeesHandler::update));
