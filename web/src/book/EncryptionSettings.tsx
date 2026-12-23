@@ -345,14 +345,9 @@ export function EncryptedBookActions() {
 }
 
 /** Before a change that the book's machine key does not survive: the server will start locked. */
-function MachineKeyStops({ text }: { text: string }) {
-  const { t } = useTranslation()
+function MachineKeyStops({ title, text }: { title: string; text: string }) {
   return (
-    <Alert
-      color="yellow"
-      title={t('book.security.machineKeyStopsTitle')}
-      data-testid="machine-key-stops"
-    >
+    <Alert color="yellow" title={title} data-testid="machine-key-stops">
       <Text size="sm">{text}</Text>
     </Alert>
   )
@@ -424,8 +419,12 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
         >
           {withKey ? t('book.security.useCurrentPassword') : t('book.security.useRecoveryKey')}
         </Button>
-        {withKey && machineKey.data ? (
-          <MachineKeyStops text={t('book.security.changeMachineKey')} />
+        {/* Also while it is not known whether the book has one: the change does not wait for it. */}
+        {withKey && machineKey.data !== false ? (
+          <MachineKeyStops
+            title={t('book.machineKey.title')}
+            text={t('book.security.changeMachineKey')}
+          />
         ) : null}
         <NewPassword
           password={password}
@@ -499,7 +498,10 @@ function ReplaceRecoveryKey({ onDone }: { onDone: () => void }) {
       >
         <Text size="sm">{t('book.security.rotateOldKey')}</Text>
         {begun.machineKeyDropped ? (
-          <MachineKeyStops text={t('book.security.rotateMachineKey')} />
+          <MachineKeyStops
+            title={t('book.security.machineKeyStopsTitle')}
+            text={t('book.security.rotateMachineKey')}
+          />
         ) : null}
       </ConfirmNewKey>
     )

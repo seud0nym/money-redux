@@ -961,7 +961,7 @@
       "newPasswordAgain": "Type the new password again",
       "changeTitle": "Change password",
       "changeIntro": "Only the key file that the password opens is replaced; the book itself is not changed. Backups made before keep the password they were made with.",
-      "changeMachineKey": "Changing the password with the recovery key removes the book's machine key, so the server starts locked until someone unlocks it. To keep the machine key, use the current password. Otherwise, make a new machine key afterwards and save it in the server's machine key file.",
+      "changeMachineKey": "If the book has a machine key, changing the password with the recovery key removes it, and the server then starts locked until someone unlocks it. To keep the machine key, use the current password. Otherwise, make a new machine key afterwards and save it in the server's machine key file.",
       "changeSubmit": "Change password",
       "rotateTitle": "Replace recovery key",
       "rotateIntro": "If someone else may have seen your recovery key, replace it. The book is re-encrypted with a new key, which takes a few seconds, and the old recovery key no longer opens it.",

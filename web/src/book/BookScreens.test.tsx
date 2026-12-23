@@ -696,10 +696,22 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     expect(post).toHaveBeenLastCalledWith('/api/book/rotate', { body: { lastGroup: 'Z9Y8' } })
   })
 
-  it('warns that a password changed with the recovery key removes the machine key', async () => {
-    get.mockResolvedValue({ data: { present: true } })
+  it('does not warn of a machine key the book does not have', async () => {
+    get.mockResolvedValue({ data: { present: false } })
     renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
-    expect(await screen.findByTestId('machine-key-state')).toHaveTextContent('has a machine key')
+    expect(await screen.findByTestId('machine-key-state')).toHaveTextContent('no machine key')
+    await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Use the recovery key instead' }))
+    expect(screen.queryByTestId('machine-key-stops')).toBeNull()
+  })
+
+  it.each([
+    ['has a machine key', { data: { present: true } }],
+    ['could not find out', refused('INTERNAL_ERROR')],
+  ])('warns that the recovery key removes the machine key: %s', async (state, answer) => {
+    get.mockResolvedValue(answer)
+    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+    expect(await screen.findByText(new RegExp(state))).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
     expect(screen.queryByTestId('machine-key-stops')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Use the recovery key instead' }))
