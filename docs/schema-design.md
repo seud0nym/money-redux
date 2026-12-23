@@ -1850,6 +1850,14 @@ in-place change.
    3. rename `<book>.keys.new` over `<book>.keys`. When removing encryption, delete `<book>.keys` instead (there is no
       `.keys.new`).
 
+   **If the folder's fsync after step 5.2 fails, the swap stops before step 5.3** (#316). A power cut could otherwise
+   keep the key file's change but lose the book's rename, and the old book would come back beside a key file that does
+   not open it. Stopping keeps `<book>.keys` as it was and `<book>.keys.new` beside it, so a start finds either book
+   with what it needs: the new book and `<book>.keys.new`, or, if the rename was lost, `<book>.rekey`, the old book and
+   its own key file. The app goes on with the new book, as when step 5.3 itself fails. A swap with no key file to
+   change (one plain book restored over another, or into an empty place) has nothing to stop. A restore into an
+   empty place (D13) also keeps the second name, `<book>.rekey`, until the book's own name is durable.
+
    Only an encrypted book has a key file. When the old book is plain, or there was none, a file at `<book>.keys` is
    not its own (one copied there while the app runs, say), so it is never replaced or deleted (#429): it is set aside
    as `<book>.keys.unused`, with the same warning as at start, just before step 5.2, so that a crash after it cannot
@@ -1864,7 +1872,9 @@ in-place change.
    backups. The app does not pretend to wipe anything.
 
 **Crash recovery at start**, decided by the file itself (a plain SQLite file begins with `SQLite format 3\0`; an
-encrypted one does not):
+encrypted one does not). When the app alone crashed, the book's rename may still not be durable, so recovery follows the
+rule of step 5 too: it fsyncs the folder before it changes a key file or removes a second name, and if that fails it
+leaves everything for the next start or unlock:
 - `<book>.rekey` is the book itself, by a second hard link: the crash came while a restore with no book (D13) took the
   book's name. Remove the second name, and go on with the cases below.
 - `<book>.rekey` is still there: the crash came before step 5.2. Delete it, its `-wal` and `-shm`, and any
@@ -1923,12 +1933,14 @@ the routes), with Settings → Security in the web:
   Replacing the wraps inside the copy is left to D11's build.
 - **Failures.** Up to the book's rename, the copy and any `.keys.new` are deleted, the old book is opened again with
   its old key, and the answer is 500 `BOOK_REKEY_FAILED`; `book.rekey_failed` logs the reason
-  (`RekeyException.Reason`). If the key file's rename (or deletion) fails after the book's rename, the book is opened
-  with its new key, the answer is 500 `INTERNAL_ERROR`, and the next start finishes the key file. So does the next
-  unlock, showing of the recovery key, password change, backup or making or revoking of a machine key, if it comes
-  first: it runs the same recovery. While the key file cannot be put in place, a backup answers 500 `BACKUP_FAILED`
-  and those that need the book's password answer 500 `INTERNAL_ERROR`; unlocking with the recovery key still works. A
-  failed folder fsync after a rename is logged; the change stands.
+  (`RekeyException.Reason`). If the key file's rename (or deletion) fails after the book's rename, or is not tried
+  because the folder's fsync after the book's rename failed (`KEY_FILE_PENDING` for both), the book is opened with its
+  new key, the answer is 500 `INTERNAL_ERROR`, and the next start finishes the key file. So does the next unlock,
+  showing of the recovery key, password change, backup or making or revoking of a machine key, if it comes first: it
+  runs the same recovery. While the key file cannot be put in place, a backup answers 500 `BACKUP_FAILED` and those
+  that need the book's password answer 500 `INTERNAL_ERROR`; unlocking with the recovery key still works. A failed
+  folder fsync after the key file's step is logged (`SYNC_FAILED`); the change stands, and the book is durable by
+  then, so a start can finish whatever a power cut undoes.
 - **Rotation makes a new key file** with the password's wrap only: a machine wrap (D18.5) cannot be made again
   without the machine key, so it is made again afterwards. Changing the password with the recovery key also makes
   the key file afresh, since the old one may be missing or another book's.
