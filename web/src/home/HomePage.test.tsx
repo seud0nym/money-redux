@@ -33,6 +33,9 @@ const acct = (uid: string, name: string, balanceCents: number, over: object = {}
   clearedBalanceCents: 0,
   closed: false,
   favourite: true,
+  valueOnly: false,
+  valueCents: null as number | null,
+  linkedCashOf: [] as string[],
   ...over,
 })
 
@@ -200,6 +203,48 @@ describe('favourite accounts panel', () => {
     expect(fav.queryByText('Canary Plain')).not.toBeInTheDocument()
     expect(fav.queryByText('Canary Shut')).not.toBeInTheDocument()
     expect(fav.getByText('$1,234.56')).toBeInTheDocument()
+  })
+
+  it("shows a favourite investment account's value, and a dash when it is unknown", async () => {
+    const investment = (uid: string, name: string, valueCents: number | null) =>
+      acct(uid, name, 31313, { kind: 'investment', valueCents })
+    serve({
+      accountList: {
+        groups: [],
+        accounts: [
+          investment('a-7', 'Canary Shares', 9876543),
+          investment('a-8', 'Canary Unknown', null),
+        ],
+      },
+    })
+    renderPage()
+    const row = (name: string) => screen.getByRole('link', { name }).closest('tr')!
+    await screen.findByRole('link', { name: 'Canary Shares' })
+    expect(row('Canary Shares').cells[1].textContent).toBe('$98,765.43')
+    expect(row('Canary Unknown').cells[1].textContent).toBe('\u2014')
+    expect(within(panel(FAV)).queryByText('$313.13')).not.toBeInTheDocument()
+  })
+
+  it('still lists a favourite account that is linked cash', async () => {
+    serve({
+      accountList: {
+        groups: [],
+        accounts: [
+          acct('a-7', 'Canary Shares', 0, {
+            kind: 'investment',
+            valueCents: 500000,
+            favourite: false,
+          }),
+          acct('a-8', 'Canary Linked Cash', 777700, { linkedCashOf: ['a-7'] }),
+        ],
+      },
+    })
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'Canary Linked Cash' })).toHaveAttribute(
+      'href',
+      '/accounts/a-8',
+    )
+    expect(within(panel(FAV)).getByText('$7,777.00')).toBeInTheDocument()
   })
 
   it('marks negative balances, and only those, with a minus sign and an attribute', async () => {

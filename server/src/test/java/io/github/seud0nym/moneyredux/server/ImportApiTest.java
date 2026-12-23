@@ -44,7 +44,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -874,6 +876,48 @@ class ImportApiTest {
         assertFalse(text.contains(UPLOAD_NAME), "importer log has no upload name");
       }
     }
+  }
+
+  @Test
+  void theSyntheticSamplesAccountListGivesTheSameValuesAsItsInvestments() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    Path sample = Path.of("../importer/mny/src/test/resources/synthetic/sample.mny");
+    app.stop();
+    tracker.close();
+    startServer(new MnyExtractor(tmp.resolve("importer-logs")), true);
+    HttpResponse<String> r =
+        postImport(multipart(Files.readAllBytes(sample), UPLOAD_NAME, null, null), true);
+    assertEquals(202, r.statusCode(), r.body());
+    JsonNode st = awaitFinished();
+    assertEquals("DONE", st.get("state").asText(), st.toString());
+
+    Map<String, JsonNode> listed = new HashMap<>();
+    for (JsonNode a : json("GET", "/api/accounts", null, 200).get("accounts")) {
+      listed.put(a.get("uid").asText(), a);
+    }
+    JsonNode invested = json("GET", "/api/investments", null, 200).get("accounts");
+    assertTrue(invested.size() > 0, "the sample has investment accounts");
+    int nonZero = 0;
+    int linked = 0;
+    for (JsonNode i : invested) {
+      String uid = i.get("uid").asText();
+      JsonNode a = listed.get(uid);
+      assertTrue(a != null && a.has("valueCents"), "valueCents is given");
+      assertEquals(i.get("valueCents").isNull(), a.get("valueCents").isNull());
+      assertEquals(i.get("valueCents").asLong(), a.get("valueCents").asLong());
+      if (!a.get("valueCents").isNull() && a.get("valueCents").asLong() != 0) {
+        nonZero++;
+      }
+      for (JsonNode c : i.get("linkedCash")) {
+        List<String> of = new ArrayList<>();
+        JsonNode cash = listed.get(c.get("accountUid").asText());
+        cash.get("linkedCashOf").forEach(u -> of.add(u.asText()));
+        assertTrue(of.contains(uid), "linkedCashOf names the investment account");
+        linked++;
+      }
+    }
+    assertTrue(nonZero > 0, "at least one value is known and not zero");
+    assertTrue(linked > 0, "the sample has linked cash");
   }
 
   // ---- uploads bigger than memory --------------------------------------------------------------

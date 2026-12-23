@@ -45,6 +45,10 @@ final class WarmUp {
     DSLContext dsl = DSL.using(SQLDialect.SQLITE);
     AccountsHandler.groupsQuery(dsl).getSQL();
     AccountsHandler.accountsQuery(dsl).getSQL();
+    InvestmentValues.activitiesQuery(dsl, "").getSQL();
+    InvestmentValues.securitiesQuery(dsl).getSQL();
+    InvestmentValues.latestPricesQuery(dsl, "").getSQL();
+    InvestmentValues.splitsQuery(dsl, "").getSQL();
     RegisterHandler.rowsQuery(dsl, DSL.noCondition(), 1, true).getSQL();
     RegisterHandler.totalsQuery(dsl, 0, null, null, RegisterHandler.Before.none()).getSQL();
   }

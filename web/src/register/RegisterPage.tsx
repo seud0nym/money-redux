@@ -1,8 +1,19 @@
-import { Alert, Button, Group, Loader, Modal, Stack, Text, TextInput, Title } from '@mantine/core'
+import {
+  Alert,
+  Anchor,
+  Button,
+  Group,
+  Loader,
+  Modal,
+  Stack,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { useAccount, useAccounts } from '../accounts/useAccounts'
 import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
@@ -194,7 +205,18 @@ function AccountRegister({ uid }: { uid: string }) {
 
   return (
     <Stack>
-      <Title order={1}>{account.data?.name ?? t('register.title')}</Title>
+      <Group justify="space-between">
+        <Title order={1}>{account.data?.name ?? t('register.title')}</Title>
+        {account.data && (
+          <Anchor
+            component={Link}
+            to={`/accounts/${uid}/edit`}
+            aria-label={t('accounts.editNamed', { name: account.data.name })}
+          >
+            {t('accounts.edit')}
+          </Anchor>
+        )}
+      </Group>
       <Group align="end" wrap="wrap">
         <TextInput
           label={t('register.filter')}
