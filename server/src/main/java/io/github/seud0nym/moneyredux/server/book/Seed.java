@@ -70,6 +70,15 @@ public final class Seed {
         .toList();
   }
 
+  /** The codes of the current (not historic) currencies, by code. */
+  public static List<String> currentCurrencyCodes() {
+    return currencyRows().stream()
+        .filter(c -> c.historic() == 0)
+        .map(Currency::code)
+        .sorted()
+        .toList();
+  }
+
   /** Every currency, none enabled: the book's base currency is enabled when the book is made. */
   public static int currencies(DSLContext dsl) {
     List<Currency> rows = currencyRows();
@@ -169,6 +178,12 @@ public final class Seed {
   /**
    * The starter categories for a locale. Each row's {@code path} is its kind followed by stable
    * keys ({@code expense/food/groceries}); a parent must come before its children.
+   *
+   * <p>A book can hold categories the user made before it was set up. One with the kind, place and
+   * name of a starter category is kept as it is and stands in for it; it takes only the starter
+   * category's {@code role}, which the app needs some category to have.
+   *
+   * @return how many categories the file names
    */
   public static int categories(DSLContext dsl, String locale) {
     String file = localised(locale, "category.csv");
@@ -212,6 +227,26 @@ public final class Seed {
           Map<String, Long> ids = new HashMap<>();
           for (Category c : rows) {
             Long parentId = c.parentPath() == null ? null : ids.get(c.parentPath());
+            Long own =
+                cfg.dsl()
+                    .select(CATEGORY.ID)
+                    .from(CATEGORY)
+                    .where(
+                        CATEGORY.PARENT_ID.isNotDistinctFrom(parentId),
+                        CATEGORY.KIND.eq(c.kind()),
+                        CATEGORY.NAME.eq(c.name()))
+                    .fetchOne(CATEGORY.ID);
+            if (own != null) {
+              if (c.role() != null) {
+                cfg.dsl()
+                    .update(CATEGORY)
+                    .set(CATEGORY.ROLE, c.role())
+                    .where(CATEGORY.ID.eq(own))
+                    .execute();
+              }
+              ids.put(c.path(), own);
+              continue;
+            }
             long id =
                 cfg.dsl()
                     .insertInto(CATEGORY)

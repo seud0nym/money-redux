@@ -167,7 +167,7 @@ final class ImportHandler {
   }
 
   /** The currency of a locale tag's region, or null when it has none or none is known. */
-  private static String localeCurrency(String tag) {
+  static String localeCurrency(String tag) {
     if (tag == null) {
       return null;
     }
@@ -203,12 +203,23 @@ final class ImportHandler {
     if (currency == null || !baseCurrencies().contains(currency)) {
       throw RequestBody.badRequest(BASE_CURRENCY_PART);
     }
+    String checked = bookName(name, BOOK_NAME_PART);
+    String locale = newBookLocale(ctx);
+    return new MnyImport.NewBook(checked, currency, locale == null ? "en" : locale);
+  }
+
+  /**
+   * A new book's name without the spaces around it.
+   *
+   * @throws ApiException 400 {@code BAD_REQUEST} naming {@code field} when it is missing, blank or
+   *     longer than {@link #MAX_BOOK_NAME}
+   */
+  static String bookName(String name, String field) {
     String stripped = name == null ? "" : name.strip();
     if (stripped.isEmpty() || stripped.codePointCount(0, stripped.length()) > MAX_BOOK_NAME) {
-      throw RequestBody.badRequest(BOOK_NAME_PART);
+      throw RequestBody.badRequest(field);
     }
-    String locale = newBookLocale(ctx);
-    return new MnyImport.NewBook(stripped, currency, locale == null ? "en" : locale);
+    return stripped;
   }
 
   /**

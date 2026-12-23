@@ -12,11 +12,13 @@ import type { components } from '../api/schema'
 
 /**
  * The state as unlock, lock, setup and the WebSocket give it. Without `recoveryKeyPending` there is
- * no recovery key to confirm, and without `stateNumber` no missed lock is seen by it.
+ * no recovery key to confirm, without `stateNumber` no missed lock is seen by it, and without
+ * `newBook` the book has its name and base currency.
  */
 export type BookStatus = Omit<components['schemas']['BookStatus'], Defaulted> &
   Partial<Pick<components['schemas']['BookStatus'], Defaulted>>
-type Defaulted = 'passwordChanges' | 'recoveryKeyPending' | 'replacements' | 'stateNumber'
+type Defaulted =
+  'newBook' | 'passwordChanges' | 'recoveryKeyPending' | 'replacements' | 'stateNumber'
 
 /**
  * The state as the window holds it: {@link BookStatus}, plus whether this window may send a password
@@ -102,7 +104,8 @@ const pushes = new WeakMap<QueryClient, number>()
 
 /**
  * Takes a new book state, from a mutation or the WebSocket. When the book closes, its data goes
- * ({@link forgetBookData}); when it opens, everything is fetched afresh. Whether secrets may be sent
+ * ({@link forgetBookData}); when it opens, or a new book gets its base currency and starter data,
+ * everything is fetched afresh. Whether secrets may be sent
  * is a property of this window, not of the book, so it is kept.
  */
 export function applyBookStatus(client: QueryClient, status: BookStatus) {
@@ -111,7 +114,8 @@ export function applyBookStatus(client: QueryClient, status: BookStatus) {
   const view: BookView = { ...status, secretsAllowed: before?.secretsAllowed }
   client.setQueryData(BOOK_STATE_KEY, view)
   forgetBookData(client, before, view)
-  if (!closed(view) && before && closed(before)) void client.invalidateQueries(BOOK_DATA)
+  if (!closed(view) && before && (closed(before) || (before.newBook && !view.newBook)))
+    void client.invalidateQueries(BOOK_DATA)
 }
 
 /**
@@ -292,6 +296,28 @@ export function useSetupPlain() {
     const { data, error } = await api.POST('/api/book/setup/plain', {
       body: { confirmNotEncrypted: true },
     })
+    if (error || !data) throw apiError(error)
+    return data
+  })
+}
+
+/** The base currencies a new book may take, and the one to offer first. */
+export function useNewBook() {
+  return useQuery({
+    ...ALWAYS,
+    queryKey: ['new-book'],
+    queryFn: async () => {
+      const { data, error } = await api.GET('/api/book/new')
+      if (error || !data) throw apiError(error)
+      return data
+    },
+  })
+}
+
+/** Gives the open book, which has none yet, its name, base currency and starter data. */
+export function useSetUpNewBook() {
+  return useStateChange(async (body: { name: string; baseCurrency: string }) => {
+    const { data, error } = await api.POST('/api/book/new', { body })
     if (error || !data) throw apiError(error)
     return data
   })

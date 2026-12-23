@@ -9,11 +9,9 @@ import {
   List,
   Loader,
   PasswordInput,
-  Select,
   Stack,
   Table,
   Text,
-  TextInput,
   Title,
 } from '@mantine/core'
 import { useState } from 'react'
@@ -27,10 +25,8 @@ import {
   DEFAULT_PROTECTION,
   type ProtectionDraft,
 } from './BookProtection'
+import { NewBookFields, useNewBookDraft } from './NewBookFields'
 import { type ImportStatus, useImportInfo, useStartImport } from './useImport'
-
-/** The longest book name the server takes, in characters. */
-const MAX_BOOK_NAME = 100
 
 /** The accounts made only here, which a re-import leaves alone: one may be Money's under another name. */
 function AppAccounts({ names = [] }: { names?: string[] }) {
@@ -177,9 +173,7 @@ export function ImportPage({
   // The refusal confirmed, not its number: a later one has to be confirmed again, also with the
   // same number, as it may not be for the same entries.
   const [confirmedRemoval, setConfirmedRemoval] = useState<ImportStatus['removal'] | null>(null)
-  // Until the user picks one, the server's default (from their locale) and the generic name apply.
-  const [baseCurrency, setBaseCurrency] = useState<string | null | undefined>(undefined)
-  const [bookName, setBookName] = useState<string | undefined>(undefined)
+  const bookDraft = useNewBookDraft(info.data?.defaultBaseCurrency)
   const [protection, setProtection] = useState<ProtectionDraft>(DEFAULT_PROTECTION)
 
   if (info.isPending) {
@@ -196,13 +190,10 @@ export function ImportPage({
   const removalConfirmed = removal !== null && removal === confirmedRemoval
   // A new book (no book yet) is made by its first import, which needs its base currency and name.
   const newBook = info.data.newBook === true
-  const currency =
-    baseCurrency === undefined ? (info.data.defaultBaseCurrency ?? null) : baseCurrency
-  const name = bookName ?? t('import.newBook.defaultName')
   // There is no book file either: this import makes it, protected as chosen here.
   const chooseProtection = info.data.chooseProtection === true
   const ready =
-    (!newBook || (currency != null && name.trim() !== '')) &&
+    (!newBook || bookDraft.chosen !== null) &&
     (!chooseProtection || chosenProtection(protection, password) !== null)
 
   return (
@@ -241,8 +232,7 @@ export function ImportPage({
             confirmOwnFile,
             confirmOlder,
             confirmRemovals: removalConfirmed ? (removal.total ?? null) : null,
-            newBook:
-              newBook && currency ? { baseCurrency: currency, name: name.trim() } : undefined,
+            newBook: newBook ? (bookDraft.chosen ?? undefined) : undefined,
             protection: chooseProtection
               ? (chosenProtection(protection, password) ?? undefined)
               : undefined,
@@ -265,20 +255,9 @@ export function ImportPage({
                 {t('import.newBook.title')}
               </Title>
               <Text>{t('import.newBook.intro')}</Text>
-              <Select
-                label={t('import.newBook.baseCurrency')}
-                data={info.data.baseCurrencies ?? []}
-                value={currency}
-                onChange={setBaseCurrency}
-                searchable
-                allowDeselect={false}
-                disabled={running}
-              />
-              <TextInput
-                label={t('import.newBook.name')}
-                value={name}
-                onChange={(e) => setBookName(e.currentTarget.value)}
-                maxLength={MAX_BOOK_NAME}
+              <NewBookFields
+                draft={bookDraft}
+                currencies={info.data.baseCurrencies ?? []}
                 disabled={running}
               />
             </Stack>

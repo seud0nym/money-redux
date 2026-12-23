@@ -15,6 +15,9 @@ package io.github.seud0nym.moneyredux.server;
  *     missed the book closing, and drops what it holds of it (D18.4)
  * @param passwordChanges how many times the book password has been changed since the server
  *     started: a window that noted the old password was kept drops its notice when this moves
+ * @param newBook an open book with no {@code book} row yet, so no name, base currency or starter
+ *     data: setup made it, and it has been neither named ({@link NewBookHandler}) nor filled by an
+ *     import; false in every other state
  */
 public record BookStatus(
     BookState state,
@@ -22,4 +25,12 @@ public record BookStatus(
     boolean recoveryKeyPending,
     int replacements,
     long stateNumber,
-    int passwordChanges) {}
+    int passwordChanges,
+    boolean newBook) {
+
+  /** The same state of a book that has its {@code book} row now. */
+  BookStatus named() {
+    return new BookStatus(
+        state, encrypted, recoveryKeyPending, replacements, stateNumber, passwordChanges, false);
+  }
+}
