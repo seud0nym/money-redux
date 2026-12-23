@@ -67,7 +67,7 @@ function newClient() {
 
 function renderWith(node: ReactNode, client: QueryClient = newClient()) {
   render(
-    <MantineProvider>
+    <MantineProvider env="test">
       <I18nextProvider i18n={createI18n('en')}>
         <QueryClientProvider client={client}>
           <MemoryRouter>{node}</MemoryRouter>
