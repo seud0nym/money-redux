@@ -518,6 +518,7 @@ export type RekeyDone =
   | `${RekeyKind}Pending`
   | 'passwordChanged'
   | 'failed'
+  | 'failedCopyLeft'
   | 'restored'
   | 'restoreFailed'
   | 'restorePending'
@@ -541,6 +542,7 @@ function reportRekey(
     void client.invalidateQueries({ queryKey: BOOK_STATE_KEY })
   }
   if (failure?.code === 'BOOK_REKEY_FAILED') setRekeyDone('failed')
+  if (failure?.code === 'BOOK_REKEY_PLAIN_COPY_LEFT') setRekeyDone('failedCopyLeft')
   if (failure || !data) throw failure
   return data
 }

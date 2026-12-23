@@ -1947,18 +1947,22 @@ the routes), with Settings → Security in the web:
   refused before any copy is made (`ACCOUNT_KEY_UNSUPPORTED`, reported as `BOOK_REKEY_FAILED`), rather than copied
   without its wraps replaced; a book without them passes with `book_key_wrap` empty, or absent, before and after.
   Replacing the wraps inside the copy is left to D11's build.
-- **Failures.** Up to the book's rename, the copy and any `.keys.new` are deleted, the old book is opened again with
-  its old key, and the answer is 500 `BOOK_REKEY_FAILED`; `book.rekey_failed` logs the reason
-  (`RekeyException.Reason`). If the key file's rename (or deletion) fails after the book's rename, or is not tried
-  because the folder's fsync after the book's rename failed (`KEY_FILE_PENDING` for both), the book is opened with its
-  new key, the answer is 500 `BOOK_REKEY_KEY_FILE_PENDING`, which Settings reports with what was done, and the next
-  start finishes the key file. After removing encryption only a start does: it sets the old key file aside, which the
-  plain book does not need meanwhile. A waiting `<book>.keys.new` is also finished by the next unlock, showing of the
-  recovery key, password change, backup or making or revoking of a machine key, if it comes first: each runs the same
-  recovery. While the key file cannot be put in place, a backup answers 500 `BACKUP_FAILED` and those that need the
-  book's password answer 500 `INTERNAL_ERROR`; unlocking with the recovery key still works. A failed folder fsync
-  after the key file's step is logged (`SYNC_FAILED`); the change stands, and the book is durable by then, so a start
-  can finish whatever a power cut undoes.
+- **Failures.** Up to the book's rename, the copy and any `.keys.new` are deleted, the old book is opened again with its
+  old key, and the answer is 500 `BOOK_REKEY_FAILED`; `book.rekey_failed` logs the reason (`RekeyException.Reason`). If
+  an encrypted book's change fails and a plain copy cannot be deleted, `<book>.rekey` is a readable copy of the book
+  under a fixed name (#317), so the answer is 500 `BOOK_REKEY_PLAIN_COPY_LEFT` instead, and Settings says that the copy
+  is there. `BookHolder` tries again to delete a leftover copy before the next change of key, at lock and at close, and
+  a start does as before; each failure is logged as `book.cleanup_failed`, by type only. While the copy cannot be
+  deleted, no other change of key is started, and the answer is the same. If the key file's rename (or deletion) fails
+  after the book's rename, or is not tried because the folder's fsync after the book's rename failed (`KEY_FILE_PENDING`
+  for both), the book is opened with its new key, the answer is 500 `BOOK_REKEY_KEY_FILE_PENDING`, which Settings
+  reports with what was done, and the next start finishes the key file. After removing encryption only a start does: it
+  sets the old key file aside, which the plain book does not need meanwhile. A waiting `<book>.keys.new` is also
+  finished by the next unlock, showing of the recovery key, password change, backup or making or revoking of a machine
+  key, if it comes first: each runs the same recovery. While the key file cannot be put in place, a backup answers 500
+  `BACKUP_FAILED` and those that need the book's password answer 500 `INTERNAL_ERROR`; unlocking with the recovery key
+  still works. A failed folder fsync after the key file's step is logged (`SYNC_FAILED`); the change stands, and the
+  book is durable by then, so a start can finish whatever a power cut undoes.
 - **Rotation makes a new key file**, whose wraps are bound to the new data key. The password's wrap is made from the
   password typed again. The machine key's (D18.5) can be made only with the machine key, which the server does not keep:
   step 1 checks and reads `book-key-file` again, and if the key in it opens the old machine wrap, the new key file gets
@@ -2027,6 +2031,7 @@ the routes), with Settings → Security in the web:
   | `RECOVERY_NOT_CONFIRMED` | 400 | The last group typed back does not match |
   | `BOOK_ENCRYPTED`, `BOOK_NOT_ENCRYPTED` | 409 | Encrypt, remove or change on a book in the wrong state |
   | `BOOK_REKEY_FAILED` | 500 | Encrypt, remove or rotate failed; the old book is in use, unchanged |
+  | `BOOK_REKEY_PLAIN_COPY_LEFT` | 500 | As `BOOK_REKEY_FAILED`, for an encrypted book, but a plain copy of it is still beside it (D18.6) |
   | `BOOK_REKEY_KEY_FILE_PENDING` | 500 | Encrypt, remove or rotate is done and the book is open; the next start finishes the key file (D18.6) |
 
 - **Requests that carry a secret** (unlock, setup, encrypt, change password, remove encryption, show recovery key,

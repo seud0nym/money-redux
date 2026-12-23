@@ -525,6 +525,75 @@ class RekeyTest {
   }
 
   @Test
+  void aFailedDecryptWhoseCopyCannotBeDeletedLeavesAPlainCopyUntilARetryRemovesIt()
+      throws Exception {
+    byte[] key = makeEncrypted(file);
+    Snapshot before = Snapshot.of(file);
+    Path copy = Rekey.copyPathFor(file);
+    Path held = copy.resolve("held");
+
+    RekeyException failure =
+        attempt(
+            () ->
+                Rekey.run(
+                    file,
+                    key,
+                    null,
+                    null,
+                    log,
+                    step -> {
+                      if (step == Step.VERIFIED) {
+                        // The plain copy itself, now in a folder that so cannot be deleted.
+                        assertDoesNotThrow(
+                            () -> {
+                              Path aside = file.resolveSibling("aside");
+                              Files.move(copy, aside);
+                              Files.createDirectory(copy);
+                              Files.move(aside, held);
+                            });
+                      }
+                    }));
+
+    assertEquals(Reason.SWAP_FAILED, failure.reason());
+    before.assertUnchanged(file);
+    assertTrue(isPlainOnDisk(held));
+    assertTrue(Rekey.plainCopyLeft(file));
+    assertFalse(Rekey.removeLeftCopy(file, log));
+    assertTrue(Rekey.plainCopyLeft(file));
+
+    Files.delete(held);
+    assertTrue(Rekey.removeLeftCopy(file, log));
+    assertFalse(Rekey.plainCopyLeft(file));
+    assertFalse(Files.exists(copy));
+    before.assertUnchanged(file);
+    assertTrue(Rekey.removeLeftCopy(file, log), "nothing left to remove");
+    String logged = out.toString(UTF_8) + console.toString(UTF_8);
+    assertTrue(logged.contains("book.cleanup_failed"));
+    assertFalse(logged.contains("CANARY"), "a failed deletion is logged by its type only");
+  }
+
+  @Test
+  void aCopyLeftIsPlainUnlessItIsEmptyOrLooksEncrypted() throws Exception {
+    makeEncrypted(file);
+    Path copy = Rekey.copyPathFor(file);
+    assertFalse(Rekey.plainCopyLeft(file), "no copy");
+
+    Files.createFile(copy);
+    assertFalse(Rekey.plainCopyLeft(file), "nothing was written to it");
+
+    Files.write(copy, bytes(file));
+    assertFalse(Rekey.plainCopyLeft(file), "encrypted");
+
+    // Other pages can be written before the first: until then there is a hole before them.
+    Files.write(copy, new byte[8192]);
+    assertTrue(Rekey.plainCopyLeft(file), "half written");
+
+    Files.delete(copy);
+    makePlain(copy);
+    assertTrue(Rekey.plainCopyLeft(file), "plain");
+  }
+
+  @Test
   void aNonEmptyWalBesideTheClosedBookFailsBeforeTheSwapAndLeavesTheOldBookAndNoCopy()
       throws Exception {
     makePlain(file);

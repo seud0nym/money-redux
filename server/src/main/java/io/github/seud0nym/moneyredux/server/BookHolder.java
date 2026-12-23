@@ -551,6 +551,7 @@ public final class BookHolder implements AutoCloseable {
         return status();
       }
       dropRekeyPending();
+      retryLeftCopy();
       Lock write = writeLockInTime();
       boolean locked = false;
       try {
@@ -1187,7 +1188,8 @@ public final class BookHolder implements AutoCloseable {
    * book under it, as {@link #finishEncrypt} does.
    *
    * @throws ApiException as {@link #finishEncrypt}, with {@code BOOK_NOT_ENCRYPTED} for {@code
-   *     BOOK_ENCRYPTED}
+   *     BOOK_ENCRYPTED}, and 500 {@code BOOK_REKEY_PLAIN_COPY_LEFT} (as {@code BOOK_REKEY_FAILED},
+   *     but a plain copy an earlier removal of encryption left could not be deleted)
    */
   BookStatus finishRotate(char[] lastGroup) {
     return finishRekey(true, lastGroup);
@@ -1201,7 +1203,8 @@ public final class BookHolder implements AutoCloseable {
    * @throws ApiException 401 {@code UNLOCK_FAILED}, 409 {@code BOOK_NOT_ENCRYPTED}, {@code
    *     NO_BOOK}, {@code BOOK_KEY_FILE_MISSING}, {@code BOOK_KEY_FILE_INVALID} or {@code
    *     BOOK_BUSY}, 423 {@code BOOK_LOCKED}, 429 {@code UNLOCK_THROTTLED}, 500 {@code
-   *     BOOK_REKEY_FAILED}, {@code BOOK_REKEY_KEY_FILE_PENDING} or {@code INTERNAL_ERROR}
+   *     BOOK_REKEY_FAILED}, {@code BOOK_REKEY_PLAIN_COPY_LEFT} (the same, but the plain copy could
+   *     not be deleted), {@code BOOK_REKEY_KEY_FILE_PENDING} or {@code INTERNAL_ERROR}
    */
   BookStatus removeEncryption(byte[] password, String client, boolean exempt) {
     attempts.lock();
@@ -1740,6 +1743,10 @@ public final class BookHolder implements AutoCloseable {
       throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
     }
     boolean wasEncrypted = oldKey != null;
+    if (!retryLeftCopy() && wasEncrypted && Rekey.plainCopyLeft(file)) {
+      // The new copy needs its name, so nothing is started.
+      throw new ApiException(500, ErrorCode.BOOK_REKEY_PLAIN_COPY_LEFT, Map.of());
+    }
     if (!closeToReplace(ErrorCode.BOOK_REKEY_FAILED)) {
       reopen(oldKey, wasEncrypted);
       throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
@@ -1761,7 +1768,12 @@ public final class BookHolder implements AutoCloseable {
     boolean replaced = failed == null || failed.bookReplaced();
     if (!replaced) {
       reopen(oldKey, wasEncrypted);
-      throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
+      throw new ApiException(
+          500,
+          wasEncrypted && Rekey.plainCopyLeft(file)
+              ? ErrorCode.BOOK_REKEY_PLAIN_COPY_LEFT
+              : ErrorCode.BOOK_REKEY_FAILED,
+          Map.of());
     }
     // The new recovery key was confirmed before the re-key, or there is none any more.
     recoveryConfirmed();
@@ -1851,6 +1863,18 @@ public final class BookHolder implements AutoCloseable {
     }
     Rekey.recover(file, log);
     return !Rekey.keyFilePending(file);
+  }
+
+  /**
+   * Under attempts, so that no re-key or restore is using it: tries again to delete the copy that
+   * one could not, which may be a plain copy of an encrypted book. Before the next change of key,
+   * at lock and at close; a start does it too. With no book yet, whatever is there is not touched:
+   * the book's lock may not be held.
+   *
+   * @return false if there is still a copy; {@link Rekey#recover} has logged why, by type only
+   */
+  private boolean retryLeftCopy() {
+    return file == null || state == BookState.NO_BOOK || Rekey.removeLeftCopy(file, log);
   }
 
   /**
@@ -1963,6 +1987,7 @@ public final class BookHolder implements AutoCloseable {
     try {
       dropPending();
       dropRekeyPending();
+      retryLeftCopy();
       making = newBookImports;
     } finally {
       attempts.unlock();

@@ -377,6 +377,26 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
     expect(await screen.findByText(/The book is as it was/)).toBeInTheDocument()
   })
 
+  it('reports a plain copy left by a failed removal of encryption after Settings remounts', async () => {
+    let answer: (value: unknown) => void = () => {}
+    post.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    function GatedSettings() {
+      return useKnownBookState()?.state === 'UNLOCKED' ? <SecuritySettings /> : null
+    }
+    const client = renderWith(<GatedSettings />, allowedClient('UNLOCKED', true))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove encryption' }))
+    await userEvent.click(screen.getByLabelText(/I understand that the book/))
+    await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Remove encryption' }))
+    act(() => applyBookStatus(client, { state: 'REKEYING', encrypted: true }))
+    await act(async () => answer(refused('BOOK_REKEY_PLAIN_COPY_LEFT')))
+    act(() => applyBookStatus(client, { state: 'UNLOCKED', encrypted: true }))
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent(/still encrypted and still open/)
+    expect(notice).toHaveTextContent(/an unencrypted copy of it could not be deleted/)
+    expect(notice).toHaveTextContent(/at the next start/)
+  })
+
   it('reports a new recovery key whose key file is pending after Settings remounts', async () => {
     post.mockResolvedValueOnce({ data: { recoveryKey: KEY, machineKeyDropped: true } })
     let answer: (value: unknown) => void = () => {}

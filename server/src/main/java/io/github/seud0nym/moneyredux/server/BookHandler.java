@@ -769,8 +769,10 @@ final class BookHandler {
               + " REKEYING. The old recovery key no longer opens it. Errors: 400 INVALID_REQUEST or"
               + " RECOVERY_NOT_CONFIRMED, 403 SECRET_NEEDS_TLS, 409 SETUP_NOT_STARTED,"
               + " BOOK_NOT_ENCRYPTED, NO_BOOK or BOOK_BUSY, 423 BOOK_LOCKED, 500 BOOK_REKEY_FAILED"
-              + " (the book is unchanged) or BOOK_REKEY_KEY_FILE_PENDING (the key is replaced and"
-              + " the book open; its key file is finished at the next start).",
+              + " (the book is unchanged), BOOK_REKEY_PLAIN_COPY_LEFT (the same, but an unencrypted"
+              + " copy left beside the book by an earlier attempt to remove its encryption cannot be"
+              + " deleted) or BOOK_REKEY_KEY_FILE_PENDING (the key is replaced and the"
+              + " book open; its key file is finished at the next start).",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -815,7 +817,9 @@ final class BookHandler {
               + " last; meanwhile its state is REKEYING. Errors: 400 INVALID_REQUEST, 401"
               + " UNLOCK_FAILED, 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED, NO_BOOK,"
               + " BOOK_KEY_FILE_MISSING, BOOK_KEY_FILE_INVALID or BOOK_BUSY, 423 BOOK_LOCKED, 429"
-              + " UNLOCK_THROTTLED, 500 BOOK_REKEY_FAILED (the book is unchanged) or"
+              + " UNLOCK_THROTTLED, 500 BOOK_REKEY_FAILED (the book is unchanged),"
+              + " BOOK_REKEY_PLAIN_COPY_LEFT (the same, but the unencrypted copy could not be"
+              + " deleted: it stays beside the book until a later try or the next start) or"
               + " BOOK_REKEY_KEY_FILE_PENDING (the book is plain and open; its old key file is set"
               + " aside at the next start).",
       tags = {"Book"},

@@ -170,7 +170,11 @@ function ResidueWarning() {
 }
 
 /** The persistent notice reports these, including when the form has unmounted. */
-const REPORTED_BY_NOTICE = ['BOOK_REKEY_FAILED', 'BOOK_REKEY_KEY_FILE_PENDING']
+const REPORTED_BY_NOTICE = [
+  'BOOK_REKEY_FAILED',
+  'BOOK_REKEY_PLAIN_COPY_LEFT',
+  'BOOK_REKEY_KEY_FILE_PENDING',
+]
 
 function rekeyFormError(error: unknown) {
   return error instanceof ApiError && REPORTED_BY_NOTICE.includes(error.code) ? null : error
@@ -182,6 +186,16 @@ const PENDING = {
   decryptedPending: 'decrypted',
   rotatedPending: 'rotated',
 } as const
+
+/** The changes that were not made: the book is as it was. */
+const FAILED = {
+  failed: 'BOOK_REKEY_FAILED',
+  failedCopyLeft: 'BOOK_REKEY_PLAIN_COPY_LEFT',
+} as const
+
+function isFailed(done: RekeyDone): done is keyof typeof FAILED {
+  return done in FAILED
+}
 
 function isPending(done: RekeyDone): done is keyof typeof PENDING {
   return done in PENDING
@@ -199,15 +213,15 @@ export function RekeyDoneNotice() {
   const change = isPending(done) ? PENDING[done] : done
   return (
     <Alert
-      color={change === 'failed' ? 'red' : pending || change === 'decrypted' ? 'yellow' : 'green'}
-      role={change === 'failed' || pending ? 'alert' : 'status'}
+      color={isFailed(change) ? 'red' : pending || change === 'decrypted' ? 'yellow' : 'green'}
+      role={isFailed(change) || pending ? 'alert' : 'status'}
       withCloseButton
       closeButtonLabel={t('book.security.hide')}
       onClose={() => setRekeyDone(null)}
     >
       <Stack gap="xs">
         <Text size="sm">
-          {change === 'failed' ? t('errors.BOOK_REKEY_FAILED') : t(`book.security.done.${change}`)}
+          {isFailed(change) ? t(`errors.${FAILED[change]}`) : t(`book.security.done.${change}`)}
         </Text>
         {pending && <Text size="sm">{t('errors.BOOK_REKEY_KEY_FILE_PENDING')}</Text>}
         {change === 'encrypted' && (
