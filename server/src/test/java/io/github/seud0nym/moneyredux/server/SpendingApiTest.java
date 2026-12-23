@@ -153,6 +153,13 @@ class SpendingApiTest extends ScheduleApiTestBase {
   // ---- response and dates ----------------------------------------------------------------------
 
   @Test
+  void aBookWithNoBaseCurrencySaysSo() throws Exception {
+    exec("delete from book");
+
+    assertEquals("NO_BASE_CURRENCY", get("/api/spending", 409).get("code").asText());
+  }
+
+  @Test
   void emptyBookReturnsBaseCurrencyDefaultDatesAndNoCategories() throws Exception {
     JsonNode s = spending("");
     assertEquals("AUD", s.get("currency").asText());

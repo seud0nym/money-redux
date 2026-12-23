@@ -729,11 +729,11 @@ class ForecastApiTest extends ScheduleApiTestBase {
   }
 
   @Test
-  void aMissingBookIsNotFound() throws Exception {
+  void aBookWithNoBaseCurrencySaysSo() throws Exception {
     exec("delete from book");
 
-    JsonNode e = get("/api/forecast?until=2025-02-01", 404);
-    assertEquals("NOT_FOUND", e.get("code").asText());
+    JsonNode e = get("/api/forecast?until=2025-02-01", 409);
+    assertEquals("NO_BASE_CURRENCY", e.get("code").asText());
   }
 
   @Test
