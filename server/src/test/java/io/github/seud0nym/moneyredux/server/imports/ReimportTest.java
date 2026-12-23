@@ -2695,6 +2695,51 @@ class ReimportTest {
             .category(309, 302L, "CANARY_LEAF", "expense"));
   }
 
+  @Test
+  void anAppSubcategoryIsMergedIntoAGoneOneOfItsNameThatStays() {
+    run(
+        money()
+            .category(307, 301L, "CANARY_MID", "expense")
+            .category(309, 302L, "CANARY_SAME", "expense"));
+    long account = appAccount("CANARY_APP_ACCOUNT", "cash");
+    appTxn(account, null, id(CATEGORY, 309), -50);
+    long sub = appCategory(id(CATEGORY, 307), "Canary_Same");
+    long txn = appTxn(account, null, sub, -50);
+    StagingFixture moved = money().category(307, 302L, "CANARY_MID", "expense");
+
+    runConfirming(1, moved);
+
+    assertFalse(bk.dsl().fetchExists(CATEGORY, CATEGORY.ID.eq(sub)));
+    assertEquals(id(CATEGORY, 309), lineCategory(txn));
+    assertUnder(id(CATEGORY, 309), id(CATEGORY, 302), 2L, "CANARY_SAME");
+    assertEquals(1L, categoryOf(id(CATEGORY, 309)).getIsHidden());
+  }
+
+  @Test
+  void aGoneCategoryUsedOnlyByAnUnusedPayeeIsDeletedWhateverItsName() {
+    run(
+        money()
+            .category(307, 301L, "CANARY_MID", "expense")
+            .category(308, 307L, "CANARY_LEAF", "expense"));
+    long leaf = id(CATEGORY, 308);
+    bk.dsl()
+        .update(PAYEE)
+        .set(PAYEE.DEFAULT_CATEGORY_ID, leaf)
+        .where(PAYEE.ID.eq(appPayee("CANARY_APP_PAYEE")))
+        .execute();
+    bk.dsl().update(CATEGORY).set(CATEGORY.IS_HIDDEN, 1L).where(CATEGORY.ID.eq(leaf)).execute();
+
+    runConfirming(
+        1,
+        money()
+            .category(307, 302L, "CANARY_MID", "expense")
+            .category(309, 302L, "CANARY_LEAF", "expense"));
+
+    assertFalse(bk.dsl().fetchExists(CATEGORY, CATEGORY.ID.eq(leaf)));
+  }
+
+  // ---- bill links (staging 9) ----
+
   /** The Money file with txn 1001 entered from schedule 901 for its 2024-01-15 occurrence. */
   private StagingFixture moneyWithBillLink() {
     return money()

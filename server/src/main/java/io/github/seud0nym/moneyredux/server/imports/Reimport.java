@@ -784,7 +784,7 @@ final class Reimport {
       deleteUnused(s, plans.get(s).gone);
     }
     // Once the unused ones are gone, and before Money's are written under or above them.
-    TooDeepCategories tooDeep = new TooDeepCategories(db, moneyCategoryDepths());
+    TooDeepCategories tooDeep = setAsideTooDeep(plans.get(spec(CATEGORY)));
     for (Spec s : SPECS) {
       write(s, plans.get(s));
     }
@@ -1036,6 +1036,24 @@ final class Reimport {
       }
     }
     return out;
+  }
+
+  /**
+   * The categories Money does not have that Money's places would put too deep. One gone from Money
+   * that was already hidden gets its name back with the others.
+   */
+  private TooDeepCategories setAsideTooDeep(Plan p) {
+    Map<Long, String> goneNames = new HashMap<>();
+    for (Row r : p.gone) {
+      goneNames.put(r.rec().get(CATEGORY.ID), r.rec().get(CATEGORY.NAME));
+    }
+    TooDeepCategories tooDeep = new TooDeepCategories(db, moneyCategoryDepths(), goneNames);
+    for (Row r : p.gone) {
+      if (tooDeep.setAside(r.rec().get(CATEGORY.ID))) {
+        leftHidden.get(CATEGORY).remove(r.key());
+      }
+    }
+    return tooDeep;
   }
 
   /** The depth Money gives each of its categories in the book, by the book's id. */

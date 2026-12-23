@@ -1346,7 +1346,7 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   income) comes back when Money moves it under an expense category.
 - A category Money does not have (made in the app, or gone from Money and still used) that Money's places would put
   below the third level moves up beside its old parent, with what uses it (issue #413). One made in the app whose name
-  is taken there is merged into the one that has it; one gone from Money stops the re-import (`HIDDEN_NAME_TAKEN`).
+  is taken there is merged into the one that has it; one gone from Money, if still used, stops the re-import (`HIDDEN_NAME_TAKEN`).
   Unused ones are removed as usual.
 - A book whose first import recorded no identity (one imported before `book.mny_identity` existed) cannot be
   re-imported (`BOOK_IDENTITY_MISSING`), unless the user confirms in the request that the staging file comes from

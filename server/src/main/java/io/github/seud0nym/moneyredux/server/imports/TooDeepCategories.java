@@ -3,7 +3,6 @@ package io.github.seud0nym.moneyredux.server.imports;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 
 import io.github.seud0nym.moneyredux.server.db.tables.records.CategoryRecord;
-import io.github.seud0nym.moneyredux.server.imports.ImportException.Reason;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -32,14 +31,19 @@ final class TooDeepCategories {
 
   private final DSLContext db;
 
+  /** The names of the categories gone from Money, which have placeholders until they are hidden. */
+  private final Map<Long, String> goneNames;
+
   /** Parents first. */
   private final List<Aside> aside = new ArrayList<>();
 
   /**
    * @param moneyDepths the depth Money gives each of its categories in the book, by the book's id
+   * @param goneNames the names of those gone from Money and still in the book, by id
    */
-  TooDeepCategories(DSLContext db, Map<Long, Long> moneyDepths) {
+  TooDeepCategories(DSLContext db, Map<Long, Long> moneyDepths, Map<Long, String> goneNames) {
     this.db = db;
+    this.goneNames = goneNames;
     Map<Long, CategoryRecord> all = db.selectFrom(CATEGORY).fetchMap(CATEGORY.ID);
     Map<Long, Long> depths = new HashMap<>(moneyDepths);
     for (CategoryRecord r : all.values()) {
@@ -69,13 +73,20 @@ final class TooDeepCategories {
     return known;
   }
 
+  /** Whether this category was set aside, to be put back under a placeholder name if gone. */
+  boolean setAside(long id) {
+    return aside.stream().anyMatch(a -> a.before().getId() == id);
+  }
+
   /** What {@link #putBack} did. */
   record Result(long moved, CategoryRecord unmerged) {}
 
   /**
    * Once Money's categories are written: puts each one under the nearest of its old parent and that
    * parent's ancestors with room for it. One made in the app whose name is taken there is merged
-   * into the one that has it.
+   * into the one that has it. One gone from Money keeps a placeholder name: it is deleted if
+   * nothing turns out to use it, and otherwise takes its name back when it is hidden, which stops
+   * the re-import if another has it.
    *
    * @return how many made in the app moved, and the category one could not be merged into, since
    *     both have a system role (else null)
@@ -89,16 +100,14 @@ final class TooDeepCategories {
       while (parent.getDepth() >= MAX_DEPTH) {
         parent = fetch(parent.getParentId());
       }
-      CategoryRecord same =
-          db.selectFrom(CATEGORY)
-              .where(CATEGORY.PARENT_ID.eq(parent.getId()))
-              .and(CATEGORY.NAME.eq(c.getName()))
-              .fetchOne();
+      // Gone from Money: the name is left for the re-import to give back.
+      boolean gone = c.getMnyId() != null;
+      CategoryRecord same = gone ? null : named(parent.getId(), c.getName());
       if (same == null) {
         // The kind is the parent's, which Money may have changed (never for one made in the app).
         var update =
             db.update(CATEGORY)
-                .set(CATEGORY.NAME, c.getName())
+                .set(CATEGORY.NAME, gone ? PLACEHOLDER + c.getUid() : c.getName())
                 .set(CATEGORY.PARENT_ID, parent.getId())
                 .set(CATEGORY.DEPTH, parent.getDepth() + 1)
                 .set(CATEGORY.KIND, parent.getKind());
@@ -106,11 +115,9 @@ final class TooDeepCategories {
           update = update.setNull(CATEGORY.EXPENSE_TYPE);
         }
         update.where(CATEGORY.ID.eq(c.getId())).execute();
-        if (c.getMnyId() == null) {
+        if (!gone) {
           moved++;
         }
-      } else if (c.getMnyId() != null) {
-        throw new ImportException(Reason.HIDDEN_NAME_TAKEN, null, c.getMnyId());
       } else if (app.mergeCategory(c.getId(), same.getId())) {
         mergedInto.put(c.getId(), same.getId());
       } else {
@@ -118,6 +125,14 @@ final class TooDeepCategories {
       }
     }
     return new Result(moved, null);
+  }
+
+  /** The category under this parent with this name, or that is to have it back. */
+  private CategoryRecord named(long parentId, String name) {
+    return db.selectFrom(CATEGORY).where(CATEGORY.PARENT_ID.eq(parentId)).fetch().stream()
+        .filter(c -> name.equalsIgnoreCase(goneNames.getOrDefault(c.getId(), c.getName())))
+        .findFirst()
+        .orElse(null);
   }
 
   private CategoryRecord fetch(long id) {
