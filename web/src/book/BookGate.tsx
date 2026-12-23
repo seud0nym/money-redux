@@ -20,9 +20,17 @@ import { errorText } from '../api/errors'
 import { onBookLocked, useUnauthorized } from '../api/session'
 import { useImportEvents } from '../importer/useImport'
 import { ClaimRecoveryKeyPage } from './ClaimRecoveryKeyPage'
+import { NewPasswordPage } from './NewPasswordPage'
 import { SetupPage } from './SetupPage'
 import { UnlockPage } from './UnlockPage'
-import { BOOK_STATE_KEY, useBookState } from './useBook'
+import { BOOK_STATE_KEY, type BookStatus, noteOldPasswordKept, useBookState } from './useBook'
+
+/** A recovery key this window sent, until a new password is set with it or the step is skipped. */
+type Recovery = {
+  key: string
+  /** The state number of the opening it made; absent until the unlock has answered. */
+  stateNumber?: number
+}
 
 /** The unlock and setup screens' frame: the logo, no navigation, no book data. */
 function Frame({ children }: { children: ReactNode }) {
@@ -52,7 +60,8 @@ function Frame({ children }: { children: ReactNode }) {
  * it is held in this component's state only. It holds the app's WebSocket in every state, so the
  * standalone server counts this window, and the state follows changes made in any window (Lock now,
  * an unlock elsewhere). Without that socket for a while, it cannot tell whether an open book was
- * locked, and shows none of it until it can.
+ * locked, and shows none of it until it can. When this window opened the book with its recovery
+ * key, a new password is asked for first (D18.3); the key is held in this component's state only.
  */
 export function BookGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation()
@@ -68,6 +77,22 @@ export function BookGate({ children }: { children: ReactNode }) {
   const [claimToken, setClaimToken] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const claimed = useCallback(() => setClaimToken(null), [])
+  const [recovery, setRecovery] = useState<Recovery | null>(null)
+  const recovered = useCallback(() => setRecovery(null), [])
+  const recoveryStarted = useCallback((key: string, keyFileUnusable: boolean) => {
+    setRecovery({ key })
+    // Kept by the mutation cache with the unlock, so it must not close over the key.
+    return (status?: BookStatus) => {
+      if (!status) return setRecovery(null)
+      const stateNumber = status.stateNumber ?? 0
+      noteOldPasswordKept({ stateNumber, keyFileUnusable })
+      setRecovery((sent) => sent && { ...sent, stateNumber })
+    }
+  }, [])
+  // The book has closed since: the key goes, and the next opening asks for nothing.
+  if (recovery?.stateNumber !== undefined && (data?.stateNumber ?? 0) > recovery.stateNumber) {
+    setRecovery(null)
+  }
   const importStarted = (token: string | null) => {
     setClaimToken(token)
     // Where the app opens once the book is made: the import's result.
@@ -119,7 +144,7 @@ export function BookGate({ children }: { children: ReactNode }) {
     case 'LOCKED':
       return (
         <Frame>
-          <UnlockPage />
+          <UnlockPage onRecovery={recoveryStarted} />
         </Frame>
       )
     case 'REKEYING':
@@ -145,6 +170,15 @@ export function BookGate({ children }: { children: ReactNode }) {
         return (
           <Frame>
             <Loader aria-label={t('book.claim.loading')} />
+          </Frame>
+        )
+      }
+      // The socket can say the book is open before the unlock that opened it has answered.
+      if (recovery && recovery.stateNumber === undefined) return loader
+      if (recovery && recovery.stateNumber === (data.stateNumber ?? 0)) {
+        return (
+          <Frame key={opening}>
+            <NewPasswordPage recoveryKey={recovery.key} onDone={recovered} />
           </Frame>
         )
       }

@@ -1668,6 +1668,9 @@ How it is used:
 - **With neither the password nor the recovery key, the book is lost.** No one can open it, the project included.
   The setup screen, the recovery-key screen and the unlock screen's "Forgot password?" all say so in those words.
 - This changes D11's "Forgotten password" row for the file key; D11's table gets a note pointing here.
+- *Built (#292)* in the web: after an unlock with the recovery key, the window that sent it asks for a new password
+  before it shows the book, and sets it with `POST /api/book/password` and that key, which it holds in memory until
+  then. *Later* skips the step and leaves a notice until the book is next locked.
 
 #### D18.4 Standalone unlock
 
