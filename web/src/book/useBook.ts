@@ -12,13 +12,19 @@ import type { components } from '../api/schema'
 
 /**
  * The state as unlock, lock, setup and the WebSocket give it. Without `recoveryKeyPending` there is
- * no recovery key to confirm, without `stateNumber` no missed lock is seen by it, and without
- * `newBook` the book has its name and base currency.
+ * no recovery key to confirm, without `stateNumber` no missed lock is seen by it, without
+ * `newBook` the book has its name and base currency, and without `plainCopyLeft` no unencrypted copy
+ * of it is known to be beside it.
  */
 export type BookStatus = Omit<components['schemas']['BookStatus'], Defaulted> &
   Partial<Pick<components['schemas']['BookStatus'], Defaulted>>
 type Defaulted =
-  'newBook' | 'passwordChanges' | 'recoveryKeyPending' | 'replacements' | 'stateNumber'
+  | 'newBook'
+  | 'passwordChanges'
+  | 'plainCopyLeft'
+  | 'recoveryKeyPending'
+  | 'replacements'
+  | 'stateNumber'
 
 /**
  * The state as the window holds it: {@link BookStatus}, plus whether this window may send a password
@@ -518,7 +524,6 @@ export type RekeyDone =
   | `${RekeyKind}Pending`
   | 'passwordChanged'
   | 'failed'
-  | 'failedCopyLeft'
   | 'restored'
   | 'restoreFailed'
   | 'restorePending'
@@ -542,7 +547,11 @@ function reportRekey(
     void client.invalidateQueries({ queryKey: BOOK_STATE_KEY })
   }
   if (failure?.code === 'BOOK_REKEY_FAILED') setRekeyDone('failed')
-  if (failure?.code === 'BOOK_REKEY_PLAIN_COPY_LEFT') setRekeyDone('failedCopyLeft')
+  if (failure?.code === 'BOOK_REKEY_PLAIN_COPY_LEFT') {
+    setRekeyDone('failed')
+    // The copy is reported from the book's state: ask, in case this window heard nothing of it.
+    void client.invalidateQueries({ queryKey: BOOK_STATE_KEY })
+  }
   if (failure || !data) throw failure
   return data
 }

@@ -139,7 +139,8 @@ final class BookHandler {
       int replacements,
       long stateNumber,
       int passwordChanges,
-      boolean newBook) {
+      boolean newBook,
+      boolean plainCopyLeft) {
     static BookMessage of(BookStatus status) {
       return new BookMessage(
           WS_TYPE,
@@ -149,7 +150,8 @@ final class BookHandler {
           status.replacements(),
           status.stateNumber(),
           status.passwordChanges(),
-          status.newBook());
+          status.newBook(),
+          status.plainCopyLeft());
     }
   }
 
@@ -217,6 +219,7 @@ final class BookHandler {
       long stateNumber,
       int passwordChanges,
       boolean newBook,
+      boolean plainCopyLeft,
       boolean secretsAllowed,
       boolean signedIn) {}
 
@@ -245,6 +248,7 @@ final class BookHandler {
             s.stateNumber(),
             s.passwordChanges(),
             s.newBook(),
+            s.plainCopyLeft(),
             safeForSecrets(ctx),
             SignIn.session(ctx.attributeMap()) != null));
   }

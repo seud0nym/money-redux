@@ -1950,11 +1950,12 @@ the routes), with Settings → Security in the web:
 - **Failures.** Up to the book's rename, the copy and any `.keys.new` are deleted, the old book is opened again with its
   old key, and the answer is 500 `BOOK_REKEY_FAILED`; `book.rekey_failed` logs the reason (`RekeyException.Reason`). If
   an encrypted book's change fails and a plain copy cannot be deleted, `<book>.rekey` is a readable copy of the book
-  under a fixed name (#317), so the answer is 500 `BOOK_REKEY_PLAIN_COPY_LEFT` instead, and Settings says that the copy
-  is there. `BookHolder` tries again to delete a leftover copy before the next change of key, at lock and at close, and
-  a start does as before; each failure is logged as `book.cleanup_failed`, by type only. If the book does not open again
-  either, it is locked, and the unlock screen says so too. While the copy cannot be deleted, no other change of key is
-  started: the answer is the same, and a confirmed recovery key stays pending. If the key file's rename (or deletion)
+  under a fixed name (#317), so the answer is 500 `BOOK_REKEY_PLAIN_COPY_LEFT` instead, and the book's state has
+  `plainCopyLeft` true, in every window and after a restart, for as long as the copy is there: Settings and the unlock
+  screen say so. `BookHolder` tries again to delete a leftover copy before the next change of key, at lock and at close,
+  and a start does as before; each failure is logged as `book.cleanup_failed`, by type only. If the book does not open
+  again either, the answer is the same, and the book is locked. While the copy cannot be deleted, no other change of key
+  is started: the answer is the same, and a confirmed recovery key stays pending. If the key file's rename (or deletion)
   fails after the book's rename, or is not tried because the folder's fsync after the book's rename failed
   (`KEY_FILE_PENDING` for both), the book is opened with its new key, the answer is 500 `BOOK_REKEY_KEY_FILE_PENDING`,
   which Settings reports with what was done, and the next start finishes the key file. After removing encryption only a

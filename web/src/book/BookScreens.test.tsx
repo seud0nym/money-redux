@@ -28,6 +28,7 @@ import {
 const PASSWORD = 'CANARY_PASSWORD_9c1e'
 const KEY = 'ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789-ABCD-EFGH-JKMN-PQRS-TVWX-Z9Y8'
 const HEX = 'ab'.repeat(32)
+const COPY_LEFT = /An unencrypted copy of this book is still beside it/
 
 const post = vi.fn()
 const get = vi.fn()
@@ -390,11 +391,15 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Remove encryption' }))
     act(() => applyBookStatus(client, { state: 'REKEYING', encrypted: true }))
     await act(async () => answer(refused('BOOK_REKEY_PLAIN_COPY_LEFT')))
+    act(() => applyBookStatus(client, { state: 'UNLOCKED', encrypted: true, plainCopyLeft: true }))
+    expect(await screen.findByText(/The book is as it was/)).toBeInTheDocument()
+    expect(screen.getByText(COPY_LEFT)).toBeInTheDocument()
+
+    // Another change reported in its place leaves the warning, which goes with the copy.
+    act(() => setRekeyDone('passwordChanged'))
+    expect(screen.getByText(COPY_LEFT)).toBeInTheDocument()
     act(() => applyBookStatus(client, { state: 'UNLOCKED', encrypted: true }))
-    const notice = await screen.findByRole('alert')
-    expect(notice).toHaveTextContent(/The book is as it was, and still encrypted/)
-    expect(notice).toHaveTextContent(/an unencrypted copy of it could not be deleted/)
-    expect(notice).toHaveTextContent(/at the next start/)
+    expect(screen.queryByText(COPY_LEFT)).toBeNull()
   })
 
   it('reports a new recovery key whose key file is pending after Settings remounts', async () => {

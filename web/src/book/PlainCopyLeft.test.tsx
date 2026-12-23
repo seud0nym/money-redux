@@ -7,7 +7,7 @@ import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { createI18n } from '../i18n'
 import { BookGate } from './BookGate'
-import { setRekeyDone } from './useBook'
+import { applyBookStatus } from './useBook'
 
 const REGISTER = 'REGISTER'
 
@@ -15,14 +15,16 @@ const get = vi.fn()
 vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...args) } }))
 vi.mock('../importer/useImport', () => ({ useImportEvents: () => false }))
 
-afterEach(() => act(() => setRekeyDone(null)))
+const COPY_LEFT = /An unencrypted copy of this book is still beside it/
 
-it('says on the unlock screen that a plain copy was left, for a book that did not open again', async () => {
-  get.mockResolvedValue({ data: { state: 'LOCKED', encrypted: true, secretsAllowed: true } })
+it('says on the unlock screen that a plain copy is beside the book, until it is deleted', async () => {
+  const locked = { state: 'LOCKED' as const, encrypted: true }
+  get.mockResolvedValue({ data: { ...locked, plainCopyLeft: true, secretsAllowed: true } })
+  const client = createQueryClient()
   render(
     <MantineProvider>
       <I18nextProvider i18n={createI18n('en')}>
-        <QueryClientProvider client={createQueryClient()}>
+        <QueryClientProvider client={client}>
           <MemoryRouter>
             <BookGate>
               <p>{REGISTER}</p>
@@ -33,10 +35,10 @@ it('says on the unlock screen that a plain copy was left, for a book that did no
     </MantineProvider>,
   )
   expect(await screen.findByRole('button', { name: 'Unlock' })).toBeInTheDocument()
-  expect(screen.queryByText(/an unencrypted copy of it could not be deleted/)).toBeNull()
+  expect(screen.getByText(COPY_LEFT)).toBeInTheDocument()
 
-  act(() => setRekeyDone('failedCopyLeft'))
+  act(() => applyBookStatus(client, { ...locked, plainCopyLeft: false }))
 
-  expect(screen.getByText(/an unencrypted copy of it could not be deleted/)).toBeInTheDocument()
+  expect(screen.queryByText(COPY_LEFT)).toBeNull()
   expect(screen.getByRole('button', { name: 'Unlock' })).toBeInTheDocument()
 })

@@ -569,6 +569,10 @@ class BookRekeyApiTest {
     return inside;
   }
 
+  private boolean plainCopyLeft() throws Exception {
+    return get("/api/book/state").json().required("plainCopyLeft").asBoolean();
+  }
+
   private int cleanupFailures() {
     return logged().split("book\\.cleanup_failed", -1).length - 1;
   }
@@ -582,8 +586,10 @@ class BookRekeyApiTest {
     assertState(unlock(PASSWORD), "UNLOCKED", true);
     Path inside = blockTheCopyDuringTheNextRekey(file);
     Path copy = Rekey.copyPathFor(file);
+    assertFalse(plainCopyLeft());
 
     assertError(decrypt(PASSWORD, "true"), 500, "BOOK_REKEY_PLAIN_COPY_LEFT");
+    assertTrue(plainCopyLeft());
 
     assertTrue(Files.exists(copy));
     assertState(get("/api/book/state"), "UNLOCKED", true);
@@ -603,13 +609,39 @@ class BookRekeyApiTest {
     assertState(post("/api/book/lock", null), "LOCKED", true);
     assertEquals(failures + 3, cleanupFailures(), "tried again at lock");
     assertTrue(Files.exists(copy));
+    assertTrue(plainCopyLeft(), "still said while locked");
 
     assertState(unlock(PASSWORD), "UNLOCKED", true);
     Files.delete(inside);
     assertState(post("/api/book/lock", null), "LOCKED", true);
     assertFalse(Files.exists(copy), "deleted at lock");
+    assertFalse(plainCopyLeft(), "said no more once it is gone");
     assertEquals(failures + 3, cleanupFailures());
     assertFalse(logged().contains("CANARY_COPY_LEFT_7e02"));
+    assertNothingLogged();
+  }
+
+  @Test
+  void lockingABookThatIsAlreadyLockedRetriesTheCopyAndTellsEveryWindowOnceItIsGone()
+      throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("copy-locked.sqlite");
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    Path inside = blockTheCopyDuringTheNextRekey(file);
+    assertError(decrypt(PASSWORD, "true"), 500, "BOOK_REKEY_PLAIN_COPY_LEFT");
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    List<BookStatus> seen = new CopyOnWriteArrayList<>();
+    holder.onChange(seen::add);
+
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertEquals(List.of(), seen, "nothing changed");
+    Files.delete(inside);
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+
+    assertFalse(Files.exists(Rekey.copyPathFor(file)));
+    assertEquals(1, seen.size());
+    assertStatus(BookState.LOCKED, true, seen.get(0));
     assertNothingLogged();
   }
 
@@ -693,6 +725,7 @@ class BookRekeyApiTest {
 
     restart();
     assertTrue(Files.exists(Rekey.copyPathFor(file)), "the start could not delete it either");
+    assertTrue(plainCopyLeft(), "a start says so");
     Files.delete(inside);
     stopServer();
     assertFalse(Files.exists(Rekey.copyPathFor(file)), "deleted at close, though still locked");

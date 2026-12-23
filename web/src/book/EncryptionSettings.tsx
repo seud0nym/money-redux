@@ -22,6 +22,7 @@ import {
   useChangePassword,
   useFinishEncrypt,
   useFinishRotate,
+  useKnownBookState,
   useRekeyDone,
   useMachineKeyBusy,
   useStageKeyChange,
@@ -187,16 +188,6 @@ const PENDING = {
   rotatedPending: 'rotated',
 } as const
 
-/** The changes that were not made: the book is as it was. */
-const FAILED = {
-  failed: 'BOOK_REKEY_FAILED',
-  failedCopyLeft: 'BOOK_REKEY_PLAIN_COPY_LEFT',
-} as const
-
-function isFailed(done: RekeyDone): done is keyof typeof FAILED {
-  return done in FAILED
-}
-
 function isPending(done: RekeyDone): done is keyof typeof PENDING {
   return done in PENDING
 }
@@ -213,15 +204,15 @@ export function RekeyDoneNotice() {
   const change = isPending(done) ? PENDING[done] : done
   return (
     <Alert
-      color={isFailed(change) ? 'red' : pending || change === 'decrypted' ? 'yellow' : 'green'}
-      role={isFailed(change) || pending ? 'alert' : 'status'}
+      color={change === 'failed' ? 'red' : pending || change === 'decrypted' ? 'yellow' : 'green'}
+      role={change === 'failed' || pending ? 'alert' : 'status'}
       withCloseButton
       closeButtonLabel={t('book.security.hide')}
       onClose={() => setRekeyDone(null)}
     >
       <Stack gap="xs">
         <Text size="sm">
-          {isFailed(change) ? t(`errors.${FAILED[change]}`) : t(`book.security.done.${change}`)}
+          {change === 'failed' ? t('errors.BOOK_REKEY_FAILED') : t(`book.security.done.${change}`)}
         </Text>
         {pending && <Text size="sm">{t('errors.BOOK_REKEY_KEY_FILE_PENDING')}</Text>}
         {change === 'encrypted' && (
@@ -236,14 +227,14 @@ export function RekeyDoneNotice() {
 }
 
 /**
- * On the unlock screen: a readable copy was left, and the book may not have opened again, so
- * Settings, which reports it too, may be out of reach.
+ * An unencrypted copy of the encrypted book is beside it: in Settings, and on the unlock screen,
+ * since the book may not open. From the book's state, so it goes once the server has deleted it.
  */
 export function PlainCopyLeftNotice() {
   const { t } = useTranslation()
-  if (useRekeyDone() !== 'failedCopyLeft') return null
+  if (!useKnownBookState()?.plainCopyLeft) return null
   return (
-    <Alert color="red" role="alert" mb="md">
+    <Alert color="red" role="alert">
       {t('errors.BOOK_REKEY_PLAIN_COPY_LEFT')}
     </Alert>
   )

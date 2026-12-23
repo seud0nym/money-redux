@@ -271,7 +271,7 @@ class BookApiTest {
             + ",\"passwordChanges\":0,\"newBook\":"
             // The books made here have no book row.
             + state.equals("UNLOCKED")
-            + "}";
+            + ",\"plainCopyLeft\":false}";
     return messages.stream()
         .map(m -> m.replaceAll("\\s", "").replaceAll("\"stateNumber\":\\d+", "\"stateNumber\":N"))
         .anyMatch(exact::equals);
