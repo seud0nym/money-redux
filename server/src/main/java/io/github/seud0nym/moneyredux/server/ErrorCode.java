@@ -22,6 +22,11 @@ public enum ErrorCode {
    * origin.
    */
   ORIGIN_NOT_ALLOWED,
+  /**
+   * A write from a web app built from another version than this server's, such as a tab open since
+   * before an upgrade. Nothing was written; reload the page. HTTP 409.
+   */
+  WEB_APP_OUTDATED,
   /** Standalone: the launch code is unknown, already used or expired. */
   LAUNCH_CODE_INVALID,
   /** Standalone: the server is shutting down and cannot take another window; launch again. */

@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
 import { isUnauthorized, markBookLocked, markUnauthorized } from '../api/session'
+import { BUILD_HEADER, webBuild } from '../api/webBuild'
 import {
   applyBookStatus,
   forgetUnreachableBook,
@@ -154,7 +155,7 @@ export function useStartImport({
       try {
         const response = await fetch('/api/import', {
           method: 'POST',
-          headers: { [REQUEST_HEADER]: 'web' },
+          headers: { [REQUEST_HEADER]: 'web', [BUILD_HEADER]: webBuild() },
           body: form,
         })
         // As the typed client does: the book was locked, so the gate asks for its state again.

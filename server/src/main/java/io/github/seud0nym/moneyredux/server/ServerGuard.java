@@ -40,7 +40,9 @@ public final class ServerGuard {
   private static final String XFF = "X-Forwarded-For";
   private static final String XFH = "X-Forwarded-Host";
   private static final String XFP = "X-Forwarded-Proto";
-  private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
+
+  /** The methods that change nothing. */
+  static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
 
   /**
    * The request attribute holding the client's address as these rules determined it (the forwarded

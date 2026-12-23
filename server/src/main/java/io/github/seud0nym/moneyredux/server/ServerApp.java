@@ -272,6 +272,7 @@ public final class ServerApp {
             // Server mode has no login yet: only the household network is served.
             new ServerGuard(config.access()).install(cfg);
           }
+          new WebBuildGuard(BuildInfo.current().commit()).install(cfg);
           cfg.routes.get(HealthHandler.PATH, HealthHandler::get);
           cfg.routes.get(AboutHandler.PATH, AboutHandler::get);
           if (books != null) {

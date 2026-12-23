@@ -127,7 +127,7 @@ class ServerGuardOriginTest {
 
   /** POST /api/payees with a valid body: 201 when it gets through the guard. */
   private RawRequest.Response postPayee(int port, String host, String... headers) throws Exception {
-    return RawRequest.post(port, "/api/payees", host, JSON, payeeBody(), headers);
+    return RawRequest.post(port, "/api/payees", host, JSON, payeeBody(), withBuild(headers));
   }
 
   private static byte[] multipartUpload() {
@@ -160,7 +160,12 @@ class ServerGuardOriginTest {
         host,
         "multipart/form-data; boundary=" + BOUNDARY,
         multipartUpload(),
-        concat(new String[] {"X-MoneyRedux-Request", "1"}, headers));
+        concat(new String[] {"X-MoneyRedux-Request", "1"}, withBuild(headers)));
+  }
+
+  /** As the web app sends it, so that a write from a browser is not refused as an old one's. */
+  private static String[] withBuild(String... headers) {
+    return concat(headers, WebBuildGuard.HEADER, BuildInfo.current().commit());
   }
 
   private static String self(int port) {
@@ -222,8 +227,7 @@ class ServerGuardOriginTest {
                 self(port),
                 JSON,
                 emptyJson(),
-                "Origin",
-                "http://" + self(port))
+                withBuild("Origin", "http://" + self(port)))
             .status());
   }
 
@@ -404,8 +408,7 @@ class ServerGuardOriginTest {
             self(port),
             null,
             null,
-            "Origin",
-            "http://" + self(port)));
+            withBuild("Origin", "http://" + self(port))));
   }
 
   @Test

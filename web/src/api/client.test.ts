@@ -1,6 +1,9 @@
 import { vi } from 'vitest'
-import { sessionMiddleware } from './client'
+import { webCommit } from '../about/webCommit'
+import { api, sessionMiddleware } from './client'
 import { isUnauthorized, onBookLocked, resetUnauthorized } from './session'
+
+vi.mock('../about/webCommit', () => ({ webCommit: vi.fn(() => '') }))
 
 const respond = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -36,5 +39,33 @@ describe('api client session middleware', () => {
     await check(respond(423, { code: 'BOOK_LOCKED', params: {} }))
     expect(heard).toHaveBeenCalledTimes(1)
     stop()
+  })
+})
+
+describe('api client build', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  /** The build a save sends. */
+  async function sent() {
+    const fetch = vi.fn(async (request: Request) => {
+      expect(request.method).toBe('PUT')
+      return respond(200, {})
+    })
+    await api.PUT('/api/settings', { baseUrl: 'http://canary.local', body: {} as never, fetch })
+    return fetch.mock.calls[0][0].headers.get('X-MoneyRedux-Build')
+  }
+
+  it('sends the commit the bundle was built from', async () => {
+    vi.mocked(webCommit).mockReturnValueOnce('0123abcd')
+    expect(await sent()).toBe('0123abcd')
+  })
+
+  it('says so when a bundle has no commit, as the server does', async () => {
+    vi.stubEnv('PROD', true)
+    expect(await sent()).toBe('unknown')
+  })
+
+  it('says so when it is not a bundle', async () => {
+    expect(await sent()).toBe('dev')
   })
 })

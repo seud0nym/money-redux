@@ -333,6 +333,24 @@ Every error response is `{"code": "NOT_FOUND", "params": {}}`: a code from `Erro
 English sentence or exception text. Throw `ApiException` from a handler to return one. An unexpected exception is
 logged by class name only and returned as `INTERNAL_ERROR` (500).
 
+## Web app version
+
+A tab left open while the server is upgraded keeps running the old web app, and a `PUT` replaces every editable field,
+so a save from it would clear each field added since. The web app therefore sends the commit it was built from in
+`X-MoneyRedux-Build` with every request, and `WebBuildGuard` checks it on every request that can change data (any
+method but `GET`, `HEAD` and `OPTIONS`) before any route runs. A refusal is `WEB_APP_OUTDATED` (409), and nothing is
+written.
+
+- **Another commit than the server's** is refused. Reloading the page fixes it. If it does not, the server is serving a
+  web UI from an earlier build (an IDE that compiled only the server): build it with Maven.
+- **No build id, from a script** (no `Origin` and no `Sec-Fetch-Site`) is accepted. A script that uses a `PUT` must send
+  every field that the route has now: a nullable field left out is cleared.
+- **No build id, from a browser** (either header is present) is refused: it is a web app from before it sent one.
+- **`dev`**, sent by the web app on Vite's dev server, whose code is always current, is accepted.
+- *Lock now* (`POST /api/book/lock`) is never refused for this: it sends no data, and must work from any window.
+- A build without a git checkout has the commit `unknown`, in the server and the web app alike, so two such builds are
+  not told apart, and nor are two builds of one commit with different uncommitted changes.
+
 ## Investments
 
 `GET /api/investments` lists every investment account with its holdings, computed on each request from the
