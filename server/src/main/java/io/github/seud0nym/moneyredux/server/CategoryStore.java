@@ -23,7 +23,7 @@ import org.jooq.impl.DSL;
  * Edits, moves and merges categories. Run inside one database transaction. The version is the row's
  * {@code updated_at_ms}.
  */
-final class CategoryStore {
+public final class CategoryStore {
 
   private static final Set<String> FIELDS = Set.of("name", "hidden");
 
@@ -173,7 +173,7 @@ final class CategoryStore {
     long intoId = into.get(CATEGORY.ID);
     checkMerge(from, into);
 
-    moveReferences(id, intoId);
+    moveReferences(dsl, id, intoId);
     // It may share a name with one of its own subcategories, which is about to take its place.
     // The API strips names, so none it saved starts with a tab.
     dsl.update(CATEGORY).set(CATEGORY.NAME, "\t" + uid).where(CATEGORY.ID.eq(id)).execute();
@@ -227,7 +227,10 @@ final class CategoryStore {
     }
   }
 
-  private void moveReferences(long id, long into) {
+  /**
+   * Moves everything that names the category {@code id}, its subcategories aside, to {@code into}.
+   */
+  public static void moveReferences(DSLContext dsl, long id, long into) {
     // An editor holding an affected transaction is refused: its lines changed (txn.revision).
     TxnStore.touchAll(
         dsl,

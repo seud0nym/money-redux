@@ -1263,6 +1263,11 @@ How it is done (`server/.../imports/Reimport`, issue #27):
     which everything that uses it stays on, and with a classification value under the same parent in the same
     classification (issue #404). An account with another name cannot be recognised, so the names of the
     accounts made only in the app are shown to the user, with the confirmation and with the result.
+  - A category or classification value Money renames or moves onto the name and place of one made in the app is
+    that one too (issue #425). Money's row stays, everything that used the app's moves to it, and the app's is
+    removed, counted and confirmed, used or not. Subcategories and sub-values move under Money's; one with the name
+    of one already there is merged into it in the same way. A system role the app's category holds goes to Money's;
+    where both have one, the re-import stops (`APP_ROW_CONFLICT`).
   - The user confirms the number of rows, not only that some may go. The re-import runs to its end, finds the number,
     and unless it was confirmed is undone (`APP_ENTRIES_NOT_CONFIRMED`, with the count per table). So the user is told
     exactly what goes, and an entry made after they were told is not removed unseen.

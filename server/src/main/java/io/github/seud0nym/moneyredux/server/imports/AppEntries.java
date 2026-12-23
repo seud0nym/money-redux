@@ -10,9 +10,13 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY_PRICE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SPLIT_CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
 
+import io.github.seud0nym.moneyredux.server.CategoryStore;
+import io.github.seud0nym.moneyredux.server.TxnStore;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -234,6 +238,93 @@ final class AppEntries {
               .where(TXN.ID.in(ids.subList(i, Math.min(ids.size(), i + BATCH))))
               .execute());
     }
+  }
+
+  /**
+   * Merges a category made in the app into Money's, which has just taken its name and place:
+   * everything that used it, subcategories included, is on Money's from here. A subcategory with
+   * the name of one of Money's is merged into that one in the same way.
+   *
+   * @return false, with the merge left unfinished, when both of a pair have a system role
+   */
+  boolean mergeCategory(long from, long into) {
+    Record app = db.select().from(CATEGORY).where(CATEGORY.ID.eq(from)).fetchSingle();
+    Record moneys = db.select().from(CATEGORY).where(CATEGORY.ID.eq(into)).fetchSingle();
+    String role = app.get(CATEGORY.ROLE);
+    if (role != null && moneys.get(CATEGORY.ROLE) != null) {
+      return false;
+    }
+    CategoryStore.moveReferences(db, from, into);
+    for (Record child : db.select().from(CATEGORY).where(CATEGORY.PARENT_ID.eq(from)).fetch()) {
+      Long same =
+          db.select(CATEGORY.ID)
+              .from(CATEGORY)
+              .where(CATEGORY.PARENT_ID.eq(into))
+              .and(CATEGORY.NAME.eq(child.get(CATEGORY.NAME)))
+              .fetchOne(CATEGORY.ID);
+      if (same == null) {
+        db.update(CATEGORY)
+            .set(CATEGORY.PARENT_ID, into)
+            .set(CATEGORY.DEPTH, moneys.get(CATEGORY.DEPTH) + 1)
+            .where(CATEGORY.ID.eq(child.get(CATEGORY.ID)))
+            .execute();
+      } else if (!mergeCategory(child.get(CATEGORY.ID), same)) {
+        return false;
+      }
+    }
+    count(CATEGORY, db.deleteFrom(CATEGORY).where(CATEGORY.ID.eq(from)).execute());
+    // After the delete: a role belongs to one category at a time.
+    if (role != null) {
+      db.update(CATEGORY).set(CATEGORY.ROLE, role).where(CATEGORY.ID.eq(into)).execute();
+    }
+    return true;
+  }
+
+  /** As {@link #mergeCategory}, for a classification value: both in the same classification. */
+  void mergeValue(long from, long into) {
+    // An editor holding an affected transaction is refused: it changed (txn.revision).
+    TxnStore.touchAll(
+        db,
+        DSL.select(TXN_CLASSIFICATION.TXN_ID)
+            .from(TXN_CLASSIFICATION)
+            .where(TXN_CLASSIFICATION.VALUE_ID.eq(from))
+            .union(
+                DSL.select(TXN_SPLIT.TXN_ID)
+                    .from(SPLIT_CLASSIFICATION)
+                    .join(TXN_SPLIT)
+                    .on(TXN_SPLIT.ID.eq(SPLIT_CLASSIFICATION.SPLIT_ID))
+                    .where(SPLIT_CLASSIFICATION.VALUE_ID.eq(from))));
+    db.update(TXN_CLASSIFICATION)
+        .set(TXN_CLASSIFICATION.VALUE_ID, into)
+        .where(TXN_CLASSIFICATION.VALUE_ID.eq(from))
+        .execute();
+    db.update(SPLIT_CLASSIFICATION)
+        .set(SPLIT_CLASSIFICATION.VALUE_ID, into)
+        .where(SPLIT_CLASSIFICATION.VALUE_ID.eq(from))
+        .execute();
+    for (Record child :
+        db.select()
+            .from(CLASSIFICATION_VALUE)
+            .where(CLASSIFICATION_VALUE.PARENT_ID.eq(from))
+            .fetch()) {
+      Long same =
+          db.select(CLASSIFICATION_VALUE.ID)
+              .from(CLASSIFICATION_VALUE)
+              .where(CLASSIFICATION_VALUE.PARENT_ID.eq(into))
+              .and(CLASSIFICATION_VALUE.NAME.eq(child.get(CLASSIFICATION_VALUE.NAME)))
+              .fetchOne(CLASSIFICATION_VALUE.ID);
+      if (same == null) {
+        db.update(CLASSIFICATION_VALUE)
+            .set(CLASSIFICATION_VALUE.PARENT_ID, into)
+            .where(CLASSIFICATION_VALUE.ID.eq(child.get(CLASSIFICATION_VALUE.ID)))
+            .execute();
+      } else {
+        mergeValue(child.get(CLASSIFICATION_VALUE.ID), same);
+      }
+    }
+    count(
+        CLASSIFICATION_VALUE,
+        db.deleteFrom(CLASSIFICATION_VALUE).where(CLASSIFICATION_VALUE.ID.eq(from)).execute());
   }
 
   /**

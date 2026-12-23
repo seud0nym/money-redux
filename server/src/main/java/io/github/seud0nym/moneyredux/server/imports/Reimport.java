@@ -441,6 +441,11 @@ final class Reimport {
       return key == null ? "?" + id : key;
     }
 
+    /** The id of the row of {@code t} with this key, or null when the book has none. */
+    Long idIfHeld(Table<?> t, String key) {
+      return idOfKey.getOrDefault(space(t), Map.of()).get(key);
+    }
+
     /** The id of the row of {@code t} with this key. */
     Long idOf(Table<?> t, String key) {
       if (key == null) {
@@ -758,6 +763,9 @@ final class Reimport {
     Set<String> linesChanged = txnsWithChangedLines(plans.get(spec(TXN_SPLIT)));
     linesChanged.removeAll(plans.get(spec(TXN)).inserts);
     checkCategoryKinds(spec(CATEGORY), plans.get(spec(CATEGORY)));
+    // Before the writes, which the names would clash with; merged once Money's rows are written.
+    Map<Long, Long> categoriesInTheWay = setAsideCategories(plans.get(spec(CATEGORY)));
+    Map<Long, Long> valuesInTheWay = setAsideValues(plans.get(spec(CLASSIFICATION_VALUE)));
     for (Spec s : SPECS) {
       clear(s, plans.get(s));
     }
@@ -778,6 +786,18 @@ final class Reimport {
     }
     fillCardPayments(plans.get(spec(ACCOUNT)));
     fillScheduleLinks(plans.get(spec(TXN)));
+    categoriesInTheWay.forEach(
+        (from, into) -> {
+          if (!app.mergeCategory(from, into)) {
+            stopForAppRow(
+                spec(CATEGORY),
+                db.select(CATEGORY.MNY_ID)
+                    .from(CATEGORY)
+                    .where(CATEGORY.ID.eq(into))
+                    .fetchOne(CATEGORY.MNY_ID));
+          }
+        });
+    valuesInTheWay.forEach(app::mergeValue);
     // Once Money's rows are back to Money's payees and categories, and before the rows gone from
     // Money, which the app's may still use.
     app.removeUnused();
@@ -909,6 +929,84 @@ final class Reimport {
           .and(CLASSIFICATION_VALUE.NAME.eq(f.rec().get(CLASSIFICATION_VALUE.NAME)))
           .execute();
     }
+  }
+
+  /**
+   * The app's categories that have the name and place one of Money's is about to take, by being
+   * renamed or moved (a new one of Money's takes the app's over, in {@link #adoptSameNames}). Each
+   * gives up its name here.
+   *
+   * @return the app's category id to Money's
+   */
+  private Map<Long, Long> setAsideCategories(Plan p) {
+    Map<Long, Long> out = new LinkedHashMap<>();
+    for (Map.Entry<String, Row> e : p.updates.entrySet()) {
+      Record f = fresh.owned(spec(CATEGORY)).get(e.getKey()).rec();
+      Long parent = f.get(CATEGORY.PARENT_ID);
+      Condition place = CATEGORY.PARENT_ID.isNull().and(CATEGORY.KIND.eq(f.get(CATEGORY.KIND)));
+      if (parent != null) {
+        Long id = real.idIfHeld(CATEGORY, fresh.keyOf(CATEGORY, parent));
+        if (id == null) {
+          continue; // The parent is new too, so nothing of the app's is under it.
+        }
+        place = CATEGORY.PARENT_ID.eq(id);
+      }
+      Record app =
+          db.select(CATEGORY.ID, CATEGORY.UID)
+              .from(CATEGORY)
+              .where(CATEGORY.MNY_ID.isNull())
+              .and(place)
+              .and(CATEGORY.NAME.eq(f.get(CATEGORY.NAME)))
+              .fetchOne();
+      if (app != null) {
+        db.update(CATEGORY)
+            .set(CATEGORY.NAME, PLACEHOLDER + app.get(CATEGORY.UID))
+            .where(CATEGORY.ID.eq(app.get(CATEGORY.ID)))
+            .execute();
+        out.put(app.get(CATEGORY.ID), e.getValue().rec().get(CATEGORY.ID));
+      }
+    }
+    return out;
+  }
+
+  /** As {@link #setAsideCategories}: the same classification and parent. */
+  private Map<Long, Long> setAsideValues(Plan p) {
+    Map<Long, Long> out = new LinkedHashMap<>();
+    for (Map.Entry<String, Row> e : p.updates.entrySet()) {
+      Record f = fresh.owned(spec(CLASSIFICATION_VALUE)).get(e.getKey()).rec();
+      Long classification =
+          real.idIfHeld(
+              CLASSIFICATION,
+              fresh.keyOf(CLASSIFICATION, f.get(CLASSIFICATION_VALUE.CLASSIFICATION_ID)));
+      if (classification == null) {
+        continue; // The classification is new, so nothing of the app's is in it.
+      }
+      Long parent = f.get(CLASSIFICATION_VALUE.PARENT_ID);
+      Condition place = CLASSIFICATION_VALUE.PARENT_ID.isNull();
+      if (parent != null) {
+        Long id = real.idIfHeld(CLASSIFICATION_VALUE, fresh.keyOf(CLASSIFICATION_VALUE, parent));
+        if (id == null) {
+          continue; // The parent is new too, so nothing of the app's is under it.
+        }
+        place = CLASSIFICATION_VALUE.PARENT_ID.eq(id);
+      }
+      Record app =
+          db.select(CLASSIFICATION_VALUE.ID, CLASSIFICATION_VALUE.UID)
+              .from(CLASSIFICATION_VALUE)
+              .where(CLASSIFICATION_VALUE.MNY_ID.isNull())
+              .and(CLASSIFICATION_VALUE.CLASSIFICATION_ID.eq(classification))
+              .and(place)
+              .and(CLASSIFICATION_VALUE.NAME.eq(f.get(CLASSIFICATION_VALUE.NAME)))
+              .fetchOne();
+      if (app != null) {
+        db.update(CLASSIFICATION_VALUE)
+            .set(CLASSIFICATION_VALUE.NAME, PLACEHOLDER + app.get(CLASSIFICATION_VALUE.UID))
+            .where(CLASSIFICATION_VALUE.ID.eq(app.get(CLASSIFICATION_VALUE.ID)))
+            .execute();
+        out.put(app.get(CLASSIFICATION_VALUE.ID), e.getValue().rec().get(CLASSIFICATION_VALUE.ID));
+      }
+    }
+    return out;
   }
 
   /** The names of the accounts made only in the app. */
