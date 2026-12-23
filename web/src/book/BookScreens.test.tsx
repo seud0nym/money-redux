@@ -13,6 +13,7 @@ import { UnlockPage } from './UnlockPage'
 import {
   applyBookStatus,
   BOOK_STATE_KEY,
+  MACHINE_KEY_KEY,
   RECOVERY_KEY_FILE,
   Secret,
   setRekeyDone,
@@ -376,6 +377,29 @@ describe('SecuritySettings: changing the encryption (D18.6)', () => {
     expect(await screen.findByText(/The book is as it was/)).toBeInTheDocument()
   })
 
+  it('reports a new recovery key whose key file is pending after Settings remounts', async () => {
+    post.mockResolvedValueOnce({ data: { recoveryKey: KEY, machineKeyDropped: true } })
+    let answer: (value: unknown) => void = () => {}
+    post.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    function GatedSettings() {
+      return useKnownBookState()?.state === 'UNLOCKED' ? <SecuritySettings /> : null
+    }
+    const client = renderWith(<GatedSettings />, allowedClient('UNLOCKED', true))
+    client.setQueryData(MACHINE_KEY_KEY, true)
+    await userEvent.click(screen.getByRole('button', { name: 'Replace recovery key' }))
+    await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Get a new recovery key' }))
+    await userEvent.type(await screen.findByLabelText(/last group of four/), 'z9y8')
+    await userEvent.click(screen.getByRole('button', { name: 'Replace the key' }))
+    act(() => applyBookStatus(client, { state: 'REKEYING', encrypted: true }))
+    await act(async () => answer(refused('BOOK_REKEY_KEY_FILE_PENDING')))
+    act(() => applyBookStatus(client, { state: 'UNLOCKED', encrypted: true }))
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent('The recovery key is replaced.')
+    expect(notice).toHaveTextContent(/its key file is not finished yet/)
+    expect(client.getQueryData(MACHINE_KEY_KEY)).toBe(false)
+  })
+
   it('changes the password with the current one, or with the recovery key', async () => {
     post.mockResolvedValue({ data: { state: 'UNLOCKED', encrypted: true } })
     const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
@@ -622,24 +646,30 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     expect(screen.getByRole('button', { name: 'Revoke the machine key' })).toBeEnabled()
   })
 
-  it('lets a machine key be made once the new recovery key is confirmed, while the form stays', async () => {
-    get.mockResolvedValue({ data: { present: false } })
-    post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
-    post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
-    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
-    await userEvent.click(screen.getByRole('button', { name: 'Replace recovery key' }))
-    await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
-    await userEvent.click(screen.getByRole('button', { name: 'Get a new recovery key' }))
-    expect(await screen.findByTestId('recovery-key')).toHaveTextContent(KEY)
-    await userEvent.click(await screen.findByRole('button', { name: 'Make a machine key' }))
-    expect(screen.getByTestId('machine-key-wait')).toBeInTheDocument()
-    // No re-keying screen in this test: the form stays mounted after the confirmation.
-    await userEvent.type(screen.getByLabelText(/last group of four/), 'Z9Y8')
-    await userEvent.click(screen.getByRole('button', { name: 'Replace the key' }))
-    await waitFor(() => expect(screen.queryByTestId('machine-key-wait')).toBeNull())
-    await userEvent.type(screen.getByLabelText('Book password'), PASSWORD)
-    expect(screen.getByRole('button', { name: 'Make a machine key' })).toBeEnabled()
-  })
+  it.each([
+    ['confirmed', { data: { state: 'UNLOCKED', encrypted: true } }],
+    ['in use with its key file pending', refused('BOOK_REKEY_KEY_FILE_PENDING')],
+  ])(
+    'lets a machine key be made once the new recovery key is %s, while the form stays',
+    async (_, answer) => {
+      get.mockResolvedValue({ data: { present: false } })
+      post.mockResolvedValueOnce({ data: { recoveryKey: KEY } })
+      post.mockResolvedValueOnce(answer)
+      renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+      await userEvent.click(screen.getByRole('button', { name: 'Replace recovery key' }))
+      await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
+      await userEvent.click(screen.getByRole('button', { name: 'Get a new recovery key' }))
+      expect(await screen.findByTestId('recovery-key')).toHaveTextContent(KEY)
+      await userEvent.click(await screen.findByRole('button', { name: 'Make a machine key' }))
+      expect(screen.getByTestId('machine-key-wait')).toBeInTheDocument()
+      // No re-keying screen in this test: the form stays mounted after the confirmation.
+      await userEvent.type(screen.getByLabelText(/last group of four/), 'Z9Y8')
+      await userEvent.click(screen.getByRole('button', { name: 'Replace the key' }))
+      await waitFor(() => expect(screen.queryByTestId('machine-key-wait')).toBeNull())
+      await userEvent.type(screen.getByLabelText('Book password'), PASSWORD)
+      expect(screen.getByRole('button', { name: 'Make a machine key' })).toBeEnabled()
+    },
+  )
 
   it.each([
     [true, 'warns before the recovery key is replaced that the machine key will stop working'],
