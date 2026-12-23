@@ -1957,14 +1957,16 @@ the routes), with Settings → Security in the web:
   after the key file's step is logged (`SYNC_FAILED`); the change stands, and the book is durable by then, so a start
   can finish whatever a power cut undoes.
 - **Rotation makes a new key file**, whose wraps are bound to the new data key. The password's wrap is made from the
-  password typed again. The machine key's (D18.5) can be made only with the machine key, which the server does not
-  keep: step 1 reads `book-key-file` again, and if the key in it opens the old machine wrap, the new key file gets one
-  for the same machine key, and the server goes on unlocking by itself (issue #311). A leaked recovery key does not
+  password typed again. The machine key's (D18.5) can be made only with the machine key, which the server does not keep:
+  step 1 checks and reads `book-key-file` again, and if the key in it opens the old machine wrap, the new key file gets
+  one for the same machine key, and the server goes on unlocking by itself (issue #311). A leaked recovery key does not
   give away the machine key, so keeping it does not weaken the rotation. With no such file (standalone, say), or one
-  that cannot be read or holds another key, the machine wrap goes: step 1 answers `machineKeyDropped: true`, and the
-  screen says before step 2 that the server will start locked until a new machine key is made. Changing the password
-  with the current password keeps the machine wrap. Changing it with the recovery key makes the key file afresh, with
-  the password's wrap only, since the old one may be missing or another book's; the screens say so first.
+  that is refused (as at start: `config.invalid`), cannot be read or holds another key, the machine wrap goes: step 1
+  answers `machineKeyDropped: true`, and the screen says before step 2 that the server will no longer unlock the book by
+  itself until a new machine key is made. It then starts locked, except that a file that is still refused at the next
+  start stops the start (D18.5) until it is put right or `book-key-file` is removed. Changing the password with the
+  current password keeps the machine wrap. Changing it with the recovery key makes the key file afresh, with the
+  password's wrap only, since the old one may be missing or another book's; the screens always say so first.
 - **Crash recovery** is `Rekey.recover`, the first thing `BookStarter` does, with the four cases above
   (`book.rekey_recovered` with what it did). A key file set aside goes to `<book>.keys.unused`, or
   `.keys.unused.<n>` if that name is taken. `RekeyTest` simulates a crash after each step of each change, and

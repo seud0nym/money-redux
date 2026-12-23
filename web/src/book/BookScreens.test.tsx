@@ -685,7 +685,7 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     // The replacement itself has not been sent: this is the step it is confirmed in.
     expect(post).toHaveBeenCalledTimes(1)
     if (machineKeyDropped) {
-      expect(screen.getByTestId('machine-key-stops')).toHaveTextContent(/starts locked/)
+      expect(screen.getByTestId('machine-key-stops')).toHaveTextContent(/someone has to unlock it/)
     } else {
       expect(screen.queryByTestId('machine-key-stops')).toBeNull()
     }
@@ -696,17 +696,10 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     expect(post).toHaveBeenLastCalledWith('/api/book/rotate', { body: { lastGroup: 'Z9Y8' } })
   })
 
-  it('does not warn of a machine key the book does not have', async () => {
-    get.mockResolvedValue({ data: { present: false } })
-    renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
-    expect(await screen.findByTestId('machine-key-state')).toHaveTextContent('no machine key')
-    await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Use the recovery key instead' }))
-    expect(screen.queryByTestId('machine-key-stops')).toBeNull()
-  })
-
   it.each([
     ['has a machine key', { data: { present: true } }],
+    // Another window may have made one since this answer.
+    ['no machine key', { data: { present: false } }],
     ['could not find out', refused('INTERNAL_ERROR')],
   ])('warns that the recovery key removes the machine key: %s', async (state, answer) => {
     get.mockResolvedValue(answer)

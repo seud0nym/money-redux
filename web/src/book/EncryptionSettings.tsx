@@ -23,7 +23,6 @@ import {
   useFinishEncrypt,
   useFinishRotate,
   useRekeyDone,
-  useMachineKey,
   useMachineKeyBusy,
   useStageKeyChange,
   useRemoveEncryption,
@@ -358,7 +357,6 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
   const { t } = useTranslation()
   const change = useChangePassword()
   const machineKeyBusy = useMachineKeyBusy()
-  const machineKey = useMachineKey()
   const [withKey, setWithKey] = useState(false)
   const [current, setCurrent] = useState('')
   const [password, setPassword] = useState('')
@@ -419,8 +417,8 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
         >
           {withKey ? t('book.security.useCurrentPassword') : t('book.security.useRecoveryKey')}
         </Button>
-        {/* Also while it is not known whether the book has one: the change does not wait for it. */}
-        {withKey && machineKey.data !== false ? (
+        {/* Whether the book has one is not asked: another window may have made it since. */}
+        {withKey ? (
           <MachineKeyStops
             title={t('book.machineKey.title')}
             text={t('book.security.changeMachineKey')}

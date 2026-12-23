@@ -24,6 +24,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -410,7 +411,14 @@ class ServerModeSecretsTest {
     Path dir = Files.createDirectories(keys.resolve(CANARY_KEY_DIR));
     Path file = dir.resolve("book.key");
     Files.writeString(file, content);
+    setPermissions(file, "rw-------");
     return file;
+  }
+
+  private static void setPermissions(Path file, String permissions) throws Exception {
+    if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+      Files.setPosixFilePermissions(file, PosixFilePermissions.fromString(permissions));
+    }
   }
 
   @Test
@@ -594,6 +602,23 @@ class ServerModeSecretsTest {
     Files.delete(bookKeyFile);
     assertTrue(replaceRecoveryKey());
     assertPasswordOpensAndNothingLogged(PASSWORD, key, second);
+  }
+
+  @Test
+  void replacingTheRecoveryKeyRefusesAMachineKeyFileThatOthersCanNowWriteTo() throws Exception {
+    assumeTrue(tmp.getFileSystem().supportedFileAttributeViews().contains("posix"));
+    encryptedBookUnlocked("rotate-shared-file.sqlite");
+    String key = makeMachineKey();
+    bookKeyFile = writeKeyFile(key);
+    restart();
+    assertEquals("UNLOCKED", bookState());
+
+    // The checks made at start are made again: the file still holds the key, but is not private.
+    setPermissions(bookKeyFile, "rw-rw-rw-");
+    assertTrue(replaceRecoveryKey());
+    assertFalse(machineKeyPresent());
+    assertTrue(logged().contains("BOOK_KEY_FILE_NOT_PRIVATE"), logged());
+    assertPasswordOpensAndNothingLogged(PASSWORD, key);
   }
 
   @Test

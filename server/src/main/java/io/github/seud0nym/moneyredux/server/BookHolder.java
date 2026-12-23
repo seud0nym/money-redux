@@ -44,6 +44,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.jooq.impl.DSL;
 
 /**
@@ -159,8 +160,8 @@ public final class BookHolder implements AutoCloseable {
    */
   record Rotation(char[] recoveryKey, boolean machineKeyDropped) {}
 
-  /** Server mode: {@code book-key-file}, or null. Set once, before the holder is served. */
-  private volatile Path machineKeyFile;
+  /** See {@link #machineKeyFrom}. Set once, before the holder is served. */
+  private volatile Supplier<byte[]> machineKeySource = () -> null;
 
   /** Guarded by attempts: the import that is making the book; setup waits until it ends. */
   private ImportedBook importing;
@@ -221,14 +222,14 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
-   * Server mode: the file that holds the machine key ({@code book-key-file}, already checked by
-   * {@link MachineKeyFile#check}), read again when the recovery key is replaced so that the machine
-   * key keeps working ({@link #beginRotate}).
+   * How to read the server's machine key ({@code book-key-file}) again when the recovery key is
+   * replaced, so that the machine key keeps working ({@link #beginRotate}).
    *
-   * @param keyFile null for none
+   * @param source gives 32 bytes, zeroed here after use, or null if there is none to be had, with
+   *     the reason already logged
    */
-  void machineKeyIn(Path keyFile) {
-    machineKeyFile = keyFile;
+  void machineKeyFrom(Supplier<byte[]> source) {
+    machineKeySource = source;
   }
 
   /** Has {@link #close} release the book's lock, once the book is closed. */
@@ -1089,19 +1090,13 @@ public final class BookHolder implements AutoCloseable {
 
   /**
    * {@code to} with a wrap of {@code newKey} for the machine key that opens {@code from}'s machine
-   * wrap, read from the server's machine key file; null if there is no such file, it cannot be read
-   * or it holds another key, which must not start to open the book. The last two are logged as
-   * {@code book.unlock_failed} with the reason, as at start.
+   * wrap, read from the server's machine key file; null if there is no key to be had from it, or it
+   * holds another key, which must not start to open the book (logged as {@code book.unlock_failed},
+   * as at start).
    */
   private KeyFile rewrapMachineKey(KeyFile from, KeyFile to, byte[] newKey) {
-    Path keyFile = machineKeyFile;
-    if (keyFile == null) {
-      return null;
-    }
-    byte[] machineKey;
-    try {
-      machineKey = MachineKey.read(keyFile, log);
-    } catch (BookKeyException e) {
+    byte[] machineKey = machineKeySource.get();
+    if (machineKey == null) {
       return null;
     }
     try {
