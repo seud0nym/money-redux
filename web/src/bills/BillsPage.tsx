@@ -1,7 +1,7 @@
 import { Alert, Badge, Button, Group, Loader, Stack, Table, Text, Title } from '@mantine/core'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { errorText } from '../api/errors'
 import { dateFormatter } from '../lib/date'
 import { useMinorUnits } from '../api/useCurrencies'
@@ -179,6 +179,38 @@ function BillsSection({ units, locale }: { units: MinorUnits; locale?: string })
   )
 }
 
+/**
+ * The forecast, brought into view when the address asks for it (`/bills#forecast`). That waits for
+ * the bills above it, which would otherwise push it back down, and leaves room below so it can
+ * reach the top before its own contents have loaded.
+ */
+function ForecastSection() {
+  const wanted = useLocation().hash === '#forecast'
+  // Home's bills panel has usually filled the cache, so wait for the refresh too.
+  const settled = !useBills().isFetching
+  const ref = useRef<HTMLDivElement>(null)
+  // Once only: a later refresh, as after entering a bill, must not move the page.
+  const done = useRef(false)
+
+  useEffect(() => {
+    if (!wanted || !settled || done.current) return
+    done.current = true
+    ref.current?.scrollIntoView()
+  }, [wanted, settled])
+
+  return (
+    <div
+      ref={ref}
+      style={{
+        scrollMarginTop: 'var(--app-shell-header-offset, 0px)',
+        minHeight: wanted ? '100vh' : undefined,
+      }}
+    >
+      <AccountsForecast />
+    </div>
+  )
+}
+
 export function BillsPage() {
   const { t } = useTranslation()
   const locale = useFormatLocale()
@@ -189,7 +221,7 @@ export function BillsPage() {
     <Stack>
       <Title order={1}>{t('bills.title')}</Title>
       <BillsSection units={units.data} locale={locale} />
-      <AccountsForecast />
+      <ForecastSection />
     </Stack>
   )
 }

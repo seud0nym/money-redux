@@ -94,15 +94,14 @@ vi.mock('./ForecastChart', async (orig) => ({
   ),
 }))
 
-function renderPage() {
-  const client = createQueryClient()
+function renderPage(path = '/bills', client = createQueryClient()) {
   seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
     <MantineProvider env="test">
       <I18nextProvider i18n={createI18n('en-US')}>
         <QueryClientProvider client={client}>
-          <MemoryRouter>
+          <MemoryRouter initialEntries={[path]}>
             <BillsPage />
           </MemoryRouter>
         </QueryClientProvider>
@@ -185,5 +184,60 @@ describe('bills list', () => {
     )
     renderPage()
     expect(await screen.findByText('No scheduled bills.')).toBeInTheDocument()
+  })
+})
+
+describe('arriving for the forecast', () => {
+  const scrolled: Element[] = []
+  beforeEach(() => {
+    scrolled.length = 0
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this)
+    })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('brings the forecast into view once the bills above it are listed', async () => {
+    let answer = () => {}
+    const held = new Promise((resolve) => {
+      answer = () => resolve({ data: { bills }, error: undefined })
+    })
+    const serve = get.getMockImplementation()!
+    get.mockImplementation((path: string) => (path === '/api/bills' ? held : serve(path)))
+    renderPage('/bills#forecast')
+    const forecast = await screen.findByRole('region', { name: 'Forecast' })
+    expect(scrolled).toHaveLength(0)
+    answer()
+    await screen.findAllByTestId('bill')
+    expect(scrolled).toHaveLength(1)
+    expect(scrolled[0]).toContainElement(forecast)
+  })
+
+  it('waits for cached bills to be refreshed, and scrolls only once', async () => {
+    let answer = () => {}
+    const held = new Promise((resolve) => {
+      answer = () => resolve({ data: { bills }, error: undefined })
+    })
+    const serve = get.getMockImplementation()!
+    get.mockImplementation((path: string) => (path === '/api/bills' ? held : serve(path)))
+    const client = createQueryClient()
+    client.setQueryData(['bills', null], [bills[0]])
+    renderPage('/bills#forecast', client)
+    await screen.findByRole('region', { name: 'Forecast' })
+    expect(screen.getAllByTestId('bill')).toHaveLength(1)
+    expect(scrolled).toHaveLength(0)
+    answer()
+    await waitFor(() => expect(screen.getAllByTestId('bill')).toHaveLength(4))
+    expect(scrolled).toHaveLength(1)
+    await client.invalidateQueries({ queryKey: ['bills'] })
+    expect(scrolled).toHaveLength(1)
+  })
+
+  it('stays at the top when opened from the menu', async () => {
+    renderPage()
+    await screen.findAllByTestId('bill')
+    expect(scrolled).toHaveLength(0)
   })
 })

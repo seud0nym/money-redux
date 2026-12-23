@@ -204,7 +204,10 @@ describe('forecast panel', () => {
   it('links to the full forecast and has no picker of its own', async () => {
     const { container } = renderPanel()
     await screen.findByTestId('chart')
-    expect(screen.getByRole('link', { name: 'Full forecast' })).toHaveAttribute('href', '/bills')
+    expect(screen.getByRole('link', { name: 'Full forecast' })).toHaveAttribute(
+      'href',
+      '/bills#forecast',
+    )
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
     expect(container.querySelector('input')).toBeNull()
