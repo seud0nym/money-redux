@@ -47,6 +47,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.jooq.DSLContext;
 import org.jooq.impl.DSL;
 
@@ -164,6 +165,15 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
+  /**
+   * The first step of a rotation: the new recovery key in its grouped form, which the caller
+   * zeroes, and whether the book's machine key stops working once it is finished.
+   */
+  record Rotation(char[] recoveryKey, boolean machineKeyDropped) {}
+
+  /** See {@link #machineKeyFrom}. Set once, before the holder is served. */
+  private volatile Supplier<byte[]> machineKeySource = () -> null;
+
   /** Guarded by attempts: the import that is making the book; setup waits until it ends. */
   private ImportedBook importing;
 
@@ -220,6 +230,17 @@ public final class BookHolder implements AutoCloseable {
       newBookImports = importsFor.apply(null);
       hear(newBookImports);
     }
+  }
+
+  /**
+   * How to read the server's machine key ({@code book-key-file}) again when the recovery key is
+   * replaced, so that the machine key keeps working ({@link #beginRotate}).
+   *
+   * @param source gives 32 bytes, zeroed here after use, or null if there is none to be had, with
+   *     the reason already logged
+   */
+  void machineKeyFrom(Supplier<byte[]> source) {
+    machineKeySource = source;
   }
 
   /** Has {@link #close} release the book's lock, once the book is closed. */
@@ -1092,14 +1113,15 @@ public final class BookHolder implements AutoCloseable {
   /**
    * Replace the recovery key, step 1: the password typed again unwraps the current data key; a new
    * data key is made and wrapped with the same password, and held with the current one until {@link
-   * #finishRotate}. Returns the new recovery key, which the caller zeroes. Throttled like an
-   * unlock.
+   * #finishRotate}. A machine key's wrap (D18.5) is made again too, if the server's machine key
+   * file holds the key that opens the current one; if not, the answer says that the machine key
+   * will stop working, so the user knows before step 2. Throttled like an unlock.
    *
    * @throws ApiException 401 {@code UNLOCK_FAILED}, 409 {@code BOOK_NOT_ENCRYPTED}, {@code
    *     NO_BOOK}, {@code BOOK_KEY_FILE_MISSING} or {@code BOOK_KEY_FILE_INVALID}, 423 {@code
    *     BOOK_LOCKED}, 429 {@code UNLOCK_THROTTLED}
    */
-  char[] beginRotate(byte[] password, String client, boolean exempt) {
+  Rotation beginRotate(byte[] password, String client, boolean exempt) {
     attempts.lock();
     try {
       requireOpen();
@@ -1108,13 +1130,20 @@ public final class BookHolder implements AutoCloseable {
       }
       dropRekeyPending();
       throttle(client, exempt);
-      byte[] oldKey = unwrapChecked(password, client, exempt).dataKey();
+      Unwrapped found = unwrapChecked(password, client, exempt);
+      byte[] oldKey = found.dataKey();
       byte[] newKey = null;
       try {
         newKey = BookUnlock.newDataKey();
-        // A new key file: its wraps are bound to the new key. Only the password's wrap is made
-        // again; a machine key, which the server does not hold, is made again after (D18.5).
-        return pendRekey(true, oldKey, newKey, KeyFile.create(newKey, password));
+        // A new key file: its wraps are bound to the new key, so each is made again.
+        KeyFile keys = KeyFile.create(newKey, password);
+        boolean dropped = false;
+        if (found.keys().holders().contains(KeyFile.MACHINE)) {
+          KeyFile withMachine = rewrapMachineKey(found.keys(), keys, newKey);
+          dropped = withMachine == null;
+          keys = dropped ? keys : withMachine;
+        }
+        return new Rotation(pendRekey(true, oldKey, newKey, keys), dropped);
       } catch (RuntimeException e) {
         Arrays.fill(oldKey, (byte) 0);
         if (newKey != null) {
@@ -1124,6 +1153,32 @@ public final class BookHolder implements AutoCloseable {
       }
     } finally {
       attempts.unlock();
+    }
+  }
+
+  /**
+   * {@code to} with a wrap of {@code newKey} for the machine key that opens {@code from}'s machine
+   * wrap, read from the server's machine key file; null if there is no key to be had from it, or it
+   * holds another key, which must not start to open the book (logged as {@code book.unlock_failed},
+   * as at start).
+   */
+  private KeyFile rewrapMachineKey(KeyFile from, KeyFile to, byte[] newKey) {
+    byte[] machineKey = machineKeySource.get();
+    if (machineKey == null) {
+      return null;
+    }
+    try {
+      Arrays.fill(from.unwrap(KeyFile.MACHINE, machineKey), (byte) 0);
+      return to.withMachineWrap(machineKey, newKey);
+    } catch (BookKeyException e) {
+      // The file holds another machine key: the caller tells the user this one will stop working.
+      log.event(Code.BOOK_UNLOCK_FAILED)
+          .with(Field.BOOK_KEY_REASON, e.reason())
+          .with(Field.EXCEPTION, e)
+          .emit();
+      return null;
+    } finally {
+      Arrays.fill(machineKey, (byte) 0);
     }
   }
 

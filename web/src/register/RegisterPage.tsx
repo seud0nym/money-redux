@@ -24,6 +24,7 @@ import type { EntryContext } from './draft'
 import { EditEntry, EntryForm } from './EntryForm'
 import { matchesText } from './filter'
 import { RegisterGrid } from './RegisterGrid'
+import classes from './RegisterPage.module.css'
 import { isStale, useDeleteTxn, useRefresh } from './useEntry'
 import type { Deletion } from './useEntry'
 import { useRegister } from './useRegister'
@@ -204,7 +205,7 @@ function AccountRegister({ uid }: { uid: string }) {
   const empty = pages !== undefined && rows.length === 0 && !more && !register.isFetching
 
   return (
-    <Stack>
+    <Stack className={classes.page}>
       <Group justify="space-between">
         <Title order={1}>{account.data?.name ?? t('register.title')}</Title>
         {account.data && (

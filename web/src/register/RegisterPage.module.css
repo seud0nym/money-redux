@@ -1,0 +1,4 @@
+/* All the height the shell has for a page, so that the grid can take what the rest leaves. */
+.page {
+  flex: 1 0 auto;
+}

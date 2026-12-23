@@ -70,6 +70,7 @@ public final class BookStarter {
     BookLock lock = parent != null && Files.isDirectory(parent) ? lock(file, log) : null;
     try {
       BookHolder holder = start(config, log, locale, throttle, file, lock != null);
+      holder.machineKeyFrom(() -> MachineKeyFile.checkAndRead(config, log));
       if (lock != null) {
         holder.holdUntilClosed(lock);
       }
