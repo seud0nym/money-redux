@@ -19,11 +19,12 @@ class VersionExitTest {
   @Test
   void unreadableBuildMetadataLogsOnlyTheExceptionClassAndExitsOne() throws Exception {
     Path java = Path.of(System.getProperty("java.home"), "bin", "java");
-    Path output = tmp.resolve("output");
+    Path stdout = tmp.resolve("stdout");
+    Path stderr = tmp.resolve("stderr");
     ProcessBuilder pb =
         new ProcessBuilder(java.toString(), Main.class.getName(), "--version")
-            .redirectErrorStream(true)
-            .redirectOutput(output.toFile());
+            .redirectOutput(stdout.toFile())
+            .redirectError(stderr.toFile());
     // In the environment, not on the command line, which is short on Windows.
     pb.environment()
         .put(
@@ -38,8 +39,9 @@ class VersionExitTest {
       child.destroyForcibly();
     }
 
-    String out = Files.readString(output, StandardCharsets.UTF_8);
+    String out = Files.readString(stderr, StandardCharsets.UTF_8);
     assertEquals(1, child.exitValue(), out);
+    assertEquals("", Files.readString(stdout, StandardCharsets.UTF_8));
     assertTrue(out.contains("event=version.failed"), out);
     assertTrue(out.contains("IllegalArgumentException"), out);
     assertFalse(out.contains("Malformed"), out);
