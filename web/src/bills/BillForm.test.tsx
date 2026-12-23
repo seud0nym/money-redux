@@ -303,6 +303,34 @@ describe('bill editor', () => {
     expect(put.mock.calls[0][1].body.currencyCode).toBe('EUR')
   })
 
+  it('saves a reminder with no account without giving it one', async () => {
+    Object.assign(detail, { accountUid: null, accountName: null, lines: [] })
+    screenAt('/bills/s-1/edit')
+    const amount = await screen.findByLabelText('Amount')
+    expect(screen.getByLabelText('Pay from')).toHaveDisplayValue('No account: a reminder only')
+    await userEvent.clear(amount)
+    await userEvent.type(amount, '12.50')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    expect(put.mock.calls[0][1].body).toMatchObject({
+      accountUid: null,
+      currencyCode: null,
+      amountCents: -1250,
+    })
+  })
+
+  it("drops a reminder's amount when its account is in another currency", async () => {
+    Object.assign(detail, { accountUid: null, accountName: null, currency: 'EUR', lines: [] })
+    screenAt('/bills/s-1/edit')
+    const from = await screen.findByLabelText('Pay from')
+    await userEvent.selectOptions(from, 'a-1')
+    expect(screen.getByLabelText('Amount')).toHaveValue('')
+    // Typed again in the account's currency, then back to none: it is not the base currency's.
+    await userEvent.type(screen.getByLabelText('Amount'), '5')
+    await userEvent.selectOptions(from, '')
+    expect(screen.getByLabelText('Amount')).toHaveValue('')
+  })
+
   it('sends the same uid when a new bill is saved again', async () => {
     post.mockResolvedValueOnce({ data: undefined, error: { code: 'UNKNOWN', params: {} } })
     post.mockResolvedValue({ data: detail, error: undefined })

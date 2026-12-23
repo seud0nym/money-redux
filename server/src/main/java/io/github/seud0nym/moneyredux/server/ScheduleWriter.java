@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.DELETED_ROW;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
@@ -679,7 +680,7 @@ final class ScheduleWriter {
         hasEntries(r.getId()),
         loaded.accountUid(),
         loaded.accountName(),
-        loaded.currency(),
+        loaded.currency() != null ? loaded.currency() : baseCurrency(),
         loaded.payeeUid(),
         loaded.payeeName(),
         r.getMemo(),
@@ -699,6 +700,11 @@ final class ScheduleWriter {
         r.getAutoEnter() == 1L,
         List.copyOf(lines),
         exceptions);
+  }
+
+  /** What the amounts of a reminder with no account are in: nothing else says. */
+  private String baseCurrency() {
+    return dsl.select(BOOK.BASE_CURRENCY_CODE).from(BOOK).fetchSingle(BOOK.BASE_CURRENCY_CODE);
   }
 
   private boolean hasEntries(long scheduleId) {

@@ -559,7 +559,24 @@ class SchedulesApiTest extends ScheduleApiTestBase {
 
     assertTrue(isNull(d, "accountUid"));
     assertTrue(isNull(d, "accountName"));
-    assertTrue(isNull(d, "currency"));
+    // Its amounts are in the book's base currency.
+    assertEquals("AUD", d.get("currency").asText());
+  }
+
+  @Test
+  void updateOfAReminderWithNoAccountKeepsItWithoutOne() throws Exception {
+    JsonNode d = create(input(null, -700, "once", "2025-01-25"));
+    String uid = d.get("uid").asText();
+
+    JsonNode u =
+        put(
+            SCHEDULES + "/" + uid + "?version=" + d.get("version").asLong(),
+            input(null, -900, "once", "2025-01-25"),
+            200);
+
+    assertTrue(isNull(u, "accountUid"));
+    assertEquals(-900, u.get("amountCents").asLong());
+    assertEquals("AUD", u.get("currency").asText());
   }
 
   @Test
