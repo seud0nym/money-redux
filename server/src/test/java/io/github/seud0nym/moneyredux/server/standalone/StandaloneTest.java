@@ -289,6 +289,61 @@ class StandaloneTest {
     assertTrue(state.body().contains("\"state\":\"LOCKED\""), state.body());
   }
 
+  private String landingOf(String launchUrl) throws Exception {
+    return get(launchUrl, null).headers().firstValue("location").orElseThrow();
+  }
+
+  private String launchAgain() throws Exception {
+    Probe p = new Probe();
+    Standalone.launch(config(), log(), p.opener, TIMING, p.exits::add, null);
+    return p.urls.get(0);
+  }
+
+  @Test
+  void onlyALaunchThatFindsAnUnlockedEncryptedBookWithNoWindowSaysSo() throws Exception {
+    makeEncryptedBook();
+    Probe first = new Probe();
+    // A grace long enough that the server outlasts the launches below.
+    Standalone.Timing patient =
+        new Standalone.Timing(Duration.ofSeconds(30), TIMING.firstConnect());
+    Standalone.Launch started =
+        Standalone.launch(config(), log(), first.opener, patient, first.exits::add, null);
+    Standalone.Started s = assertInstanceOf(Standalone.Started.class, started);
+    try {
+      String base = "http://127.0.0.1:" + s.port();
+      assertEquals("/", landingOf(first.urls.get(0)));
+      String cookie = openLaunchUrl(launchAgain());
+      WebSocket window = connect(s.port(), cookie);
+      assertEquals("/", landingOf(launchAgain()), "locked, window open");
+      HttpResponse<String> unlocked =
+          postJson(base + "/api/book/unlock", cookie, "{\"password\":\"" + CANARY_PASSWORD + "\"}");
+      assertEquals(200, unlocked.statusCode(), unlocked.body());
+      assertEquals("/", landingOf(launchAgain()), "unlocked, window open");
+
+      window.sendClose(WebSocket.NORMAL_CLOSURE, "").get(5, TimeUnit.SECONDS);
+      // The server hears of the close a moment after it is sent.
+      await(
+          "the window to be gone",
+          () -> {
+            try {
+              return landingOf(launchAgain()).equals(Guard.STILL_UNLOCKED_TARGET);
+            } catch (Exception e) {
+              throw new AssertionError(e);
+            }
+          });
+    } finally {
+      s.shutdown();
+    }
+  }
+
+  @Test
+  void aPlainBookWithNoWindowIsNotSaidToBeStillUnlocked() throws Exception {
+    makePlainBook();
+    Probe first = new Probe();
+    launchStarted(first);
+    assertEquals("/", landingOf(launchAgain()));
+  }
+
   @Test
   void aLaunchRegistersTheImportRoutesAndMakesItsTempFolderUnderTheDataFolder() throws Exception {
     makePlainBook();

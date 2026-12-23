@@ -1721,6 +1721,10 @@ How it is used:
 - **A second launch** finds the running instance through the lock file, as today, and opens a window, which shows
   whatever state the server is in: unlocked (no password asked again: the launch code already proves it is the
   same OS user) or locked (the unlock screen). The lock file holds no key material.
+- **A reopened window says why it asked for no password** (issue #451). The server stays up, with the book unlocked,
+  for the grace period after the last window closes, so closing and launching again finds it open. A launch that finds
+  an encrypted book unlocked and no window connected lands the window on a marked address, and the window says once
+  that the book was still unlocked, with *Lock now*.
 - *Built (#272)* in `server/.../server`: `BookHolder` holds the book's state and the open book, and gates every
   book route behind a read lock (a lock or an unlock takes the write lock, so a book is never closed under a
   request); `BookHandler` serves the state, unlock, lock, setup and recovery-key routes; `BookStarter` starts
