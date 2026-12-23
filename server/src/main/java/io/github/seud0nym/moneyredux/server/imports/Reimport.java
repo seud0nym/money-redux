@@ -810,6 +810,12 @@ final class Reimport {
     // Once Money's rows are back to Money's payees and categories, and before the rows gone from
     // Money, which the app's may still use.
     app.removeUnused();
+    // First what nothing uses now that Money's rows are written, such as a hidden category that was
+    // the default of a payee gone from Money: it must not be in the way of moving the rest up.
+    for (int i = SPECS.size() - 1; i >= 0; i--) {
+      Spec s = SPECS.get(i);
+      deleteUnused(s, plans.get(s).gone);
+    }
     groupings
         .empty()
         .forEach(

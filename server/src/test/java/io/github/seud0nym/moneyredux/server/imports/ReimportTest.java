@@ -1801,6 +1801,33 @@ class ReimportTest {
             .mnyId());
   }
 
+  /** Used only by a payee that goes too, so it goes, and its name is not in the way. */
+  @Test
+  void aHiddenCategoryNothingUsesAnyMoreGoesInsteadOfMovingUp() {
+    run(underHeadings(false));
+    long spare = id(CATEGORY, 305);
+    bk.dsl()
+        .update(PAYEE)
+        .set(PAYEE.DEFAULT_CATEGORY_ID, spare)
+        .where(PAYEE.MNY_ID.eq(203L))
+        .execute();
+    run(underHeadings(false).exec("delete from category where id = 305"));
+    assertEquals(1L, categoryOf(spare).getIsHidden());
+    long own = appCategory(null, "CANARY_SPARE_CAT");
+    long txn = appTxn(appAccount("CANARY_APP_ACCOUNT", "cash"), null, own, -200);
+
+    run(
+        underHeadings(true)
+            .exec("delete from category where id = 305")
+            .set("txn", 1006, "payee_id", 201L)
+            .exec("delete from payee where id = 203"));
+
+    assertEquals(0, count(CATEGORY, spare));
+    assertEquals(0, bk.dsl().fetchCount(PAYEE, PAYEE.MNY_ID.eq(203L)));
+    assertEquals(own, lineCategory(txn));
+    assertEquals(0, bk.dsl().fetchCount(CATEGORY, CATEGORY.MNY_ID.in(390L, 391L)));
+  }
+
   @Test
   void twoCategoriesWithASystemRoleAreNotMergedAtTheTopLevel() {
     run(underHeadings(false));
