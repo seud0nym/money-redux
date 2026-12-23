@@ -42,14 +42,16 @@ public final class RekeyException extends RuntimeException implements FailureWra
      */
     BOOK_EXISTS,
     /**
-     * The book was replaced, but its key file was not: {@code <book>.keys.new} is left for the next
-     * start to finish (or, removing encryption, the old key file to set aside). The new data key
-     * opens the book meanwhile.
+     * The book was replaced, but its key file was not, because that step failed or because the
+     * folder's fsync after the book's rename did, so that a power cut may still bring the old book
+     * back: {@code <book>.keys.new} is left for the next start to finish (or, removing encryption,
+     * the old key file to set aside). The new data key opens the book meanwhile.
      */
     KEY_FILE_PENDING,
     /**
-     * Every step was done, but a folder's fsync after a rename failed, so the change may not
-     * survive a power cut.
+     * Every step was done, but a folder's fsync failed: the one after the key file's rename or
+     * deletion, or one after which there was no key file to change. A power cut may undo what it
+     * was to make durable; a start then still leaves a book that opens.
      */
     SYNC_FAILED
   }

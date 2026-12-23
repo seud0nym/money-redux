@@ -584,6 +584,36 @@ class BookRekeyApiTest {
   }
 
   @Test
+  void aRotationWhoseKeyFileIsPendingSaysSoAndServesTheBookWithTheNewKey() throws Exception {
+    Path file = tmp.resolve(CANARY_DIR).resolve("pending-rotate.sqlite");
+    byte[] oldKey = encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    String recovery = shown(beginRotate());
+    // Nothing can be renamed over a folder that holds something, on any system.
+    Path keys = KeyFile.pathFor(file);
+    Files.delete(keys);
+    Files.createDirectory(keys);
+    Path inside = Files.writeString(keys.resolve("CANARY_PENDING_52d1"), "");
+
+    assertError(
+        finish("/api/book/rotate", lastGroup(recovery)), 500, "BOOK_REKEY_KEY_FILE_PENDING");
+
+    assertServesData();
+    assertFalse(Book.keyOpens(file, oldKey), "the key is replaced");
+    assertTrue(Files.exists(Rekey.newKeyFilePathFor(file)));
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertState(unlockWithRecoveryKey(recovery), "UNLOCKED", true);
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    Files.delete(inside);
+    Files.delete(keys);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    assertFalse(Files.exists(Rekey.newKeyFilePathFor(file)));
+    assertFalse(logged().contains("CANARY_PENDING_52d1"));
+    assertNothingLogged();
+  }
+
+  @Test
   void unlockWithThePasswordFinishesAPendingKeyFileFirst() throws Exception {
     Path file = tmp.resolve(CANARY_DIR).resolve("pending-unlock.sqlite");
     encryptedBook(file);

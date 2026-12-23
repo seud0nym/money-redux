@@ -59,6 +59,8 @@ public enum Code implements LogCode {
   SERVER_START_FAILED("server.start_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
   /** The first screen's queries could not be prepared at start; the server carries on. */
   SERVER_WARM_UP_FAILED("server.warm_up_failed", Level.WARN, EnumSet.of(EXCEPTION)),
+  /** {@code --version} could not read the build metadata (issue #470). */
+  VERSION_FAILED("version.failed", Level.ERROR, EnumSet.of(EXCEPTION)),
   CONFIG_INVALID("config.invalid", Level.ERROR, EnumSet.of(CONFIG_REASON), EnumSet.of(CONFIG_KEY)),
   WEB_UI_MISSING("web_ui.missing", Level.WARN, EnumSet.noneOf(Field.class)),
   SERVER_IDLE("server.idle", Level.INFO, EnumSet.noneOf(Field.class)),

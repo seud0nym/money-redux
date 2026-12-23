@@ -31,7 +31,15 @@ public final class Main {
     Log.silenceLibraryLogging();
 
     if (args.length == 1 && args[0].equals("--version")) {
-      BuildInfo build = BuildInfo.current();
+      BuildInfo build;
+      try {
+        build = BuildInfo.current();
+      } catch (RuntimeException e) {
+        Log early = Log.consoleOnly(System.err); // lint-allow-console
+        early.event(Code.VERSION_FAILED).with(Field.EXCEPTION, e).emit();
+        System.exit(1); // lint-allow-console
+        return;
+      }
       System.out.println( // lint-allow-console
           "money-redux "
               + build.version()
