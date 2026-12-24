@@ -94,7 +94,24 @@ class SettingsApiTest {
     return send(req(), status);
   }
 
+  /** Sends the body with the current version added, if it has a locale and names no version. */
   private JsonNode put(String body, int status) throws Exception {
+    return putAsIs(
+        body.contains("\"locale\":\"") && !body.contains("\"version\"")
+            ? withVersion(body, version())
+            : body,
+        status);
+  }
+
+  private long version() throws Exception {
+    return get(200).get("version").asLong();
+  }
+
+  private static String withVersion(String body, Object version) {
+    return body.substring(0, body.length() - 1) + ",\"version\":" + version + "}";
+  }
+
+  private JsonNode putAsIs(String body, int status) throws Exception {
     return send(
         req()
             .header("Content-Type", "application/json")
@@ -221,6 +238,61 @@ class SettingsApiTest {
     }
     assertEquals("en", get(200).get("locale").asText());
     assertEquals("en-AU", put(VALID, 200).get("locale").asText());
+  }
+
+  // ---- a save made from stale settings (issue #222) ----
+
+  @Test
+  void aSaveFromStaleSettingsIsRefusedAndWritesNothing() throws Exception {
+    long read = version();
+    put(withVersion(VALID, read), 200);
+    String before = row();
+
+    JsonNode e = putAsIs(withVersion(body("de-DE", 1, 1, 1), read), 409);
+
+    assertEquals("STALE", e.get("code").asText());
+    assertEquals(before, row());
+    assertEquals("en-AU", get(200).get("locale").asText());
+  }
+
+  @Test
+  void theVersionMovesOnWithEverySaveEvenOfTheSameValues() throws Exception {
+    long first = version();
+    long second = put(VALID, 200).get("version").asLong();
+    long third = put(VALID, 200).get("version").asLong();
+    assertTrue(first < second && second < third);
+    assertEquals(third, version());
+  }
+
+  @Test
+  void theFourSettingsNeedTheVersion() throws Exception {
+    String before = row();
+    for (String body : List.of(VALID, withVersion(VALID, "null"), withVersion(VALID, "\"1\""))) {
+      JsonNode e = putAsIs(body, 400);
+      assertEquals("version", e.get("params").get("field").asText());
+    }
+    assertEquals(before, row());
+  }
+
+  @Test
+  void aStaleSaveKeepsTheForecastChoiceSentWithIt() throws Exception {
+    String a = account("CANARY_A");
+    String b = account("CANARY_B");
+    put(choice(a), 200);
+    long read = version();
+    put(VALID, 200);
+
+    putAsIs(withVersion(withChoice(VALID, array(b)), read), 409);
+
+    assertEquals(List.of(a), storedUids());
+  }
+
+  @Test
+  void theForecastChoiceNeedsNoVersionAndLeavesItAsItIs() throws Exception {
+    String a = account("CANARY_A");
+    long read = version();
+    assertEquals(read, put(choice(a), 200).get("version").asLong());
+    put(withVersion(VALID, read), 200);
   }
 
   // ---- the accounts the forecast starts with (issue #351) ----

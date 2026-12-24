@@ -466,6 +466,7 @@
     "failed": "The settings could not be loaded.",
     "retry": "Try again",
     "saved": "Settings saved.",
+    "stale": "The settings were changed elsewhere, so nothing was saved. They have been loaded again: check them and save once more.",
     "save": "Save",
     "locale": "Locale",
     "localeHint": "A language tag such as en-AU. It sets the defaults for dates, numbers and money.",
