@@ -12,7 +12,7 @@
 # whole folder, so it must never be the data folder, MoneyRedux. Keep it one folder deep: for a deeper one, jpackage
 # writes an installer that WiX rejects (no RemoveFolder entry for the parent).
 --win-per-user-install
---install-dir "Money Redux App"
+--install-dir "MoneyReduxApp"
 --win-menu
 --win-menu-group "Money Redux"
 --win-shortcut
