@@ -8,6 +8,7 @@ import { onBookLocked } from '../api/session'
 import { Frame } from '../app/Frame'
 import { useImportEvents } from '../importer/useImport'
 import { ClaimRecoveryKeyPage } from './ClaimRecoveryKeyPage'
+import { DamagedBookPage } from './DamagedBookPage'
 import { PlainCopyLeftNotice } from './EncryptionSettings'
 import { NewBookPage } from './NewBookPage'
 import { NewPasswordPage } from './NewPasswordPage'
@@ -25,7 +26,8 @@ type Recovery = {
 
 /**
  * Shows the screen the book's state calls for (docs/schema-design.md D18.4, D18.9): setup when there
- * is no book, the unlock screen while it is locked, and the app only once it is unlocked. When this
+ * is no book, the unlock screen while it is locked, a restore while it is too damaged to open (D13),
+ * and the app only once it is unlocked. When this
  * window's import made the book, its recovery key is confirmed first (D18.10); the token that claims
  * it is held in this component's state only. It holds the app's WebSocket in every state, so the
  * standalone server counts this window, and the state follows changes made in any window (Lock now,
@@ -130,6 +132,12 @@ export function BookGate({
             <PlainCopyLeftNotice />
             <UnlockPage onRecovery={recoveryStarted} />
           </Stack>
+        </Frame>
+      )
+    case 'DAMAGED':
+      return (
+        <Frame>
+          <DamagedBookPage />
         </Frame>
       )
     case 'REKEYING':

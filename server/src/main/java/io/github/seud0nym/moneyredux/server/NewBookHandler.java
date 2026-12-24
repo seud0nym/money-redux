@@ -79,7 +79,7 @@ final class NewBookHandler {
               + " then has the currencies, account groups, budget groups and starter categories, and"
               + " a first Money import into it is no longer possible. Errors: 400 BAD_REQUEST"
               + " (field), 409 BOOK_EXISTS, BOOK_BUSY (an import is running) or NO_BOOK, 415"
-              + " UNSUPPORTED_MEDIA_TYPE, 423 BOOK_LOCKED.",
+              + " UNSUPPORTED_MEDIA_TYPE, 423 BOOK_LOCKED or BOOK_DAMAGED.",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(

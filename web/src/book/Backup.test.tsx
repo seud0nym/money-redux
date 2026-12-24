@@ -8,6 +8,7 @@ import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { createI18n } from '../i18n'
 import { BackupSettings, RestorePendingNotice } from './BackupSettings'
+import { DamagedBookPage } from './DamagedBookPage'
 import { SetupPage } from './SetupPage'
 import { UnlockPage } from './UnlockPage'
 import { applyBookStatus, BOOK_STATE_KEY, setRekeyDone, useKnownBookState } from './useBook'
@@ -28,7 +29,7 @@ vi.mock('../api/client', () => ({
   },
 }))
 
-type State = 'NO_BOOK' | 'LOCKED' | 'UNLOCKED'
+type State = 'NO_BOOK' | 'LOCKED' | 'UNLOCKED' | 'DAMAGED'
 
 /** `signedIn` is what only server mode says. */
 function clientFor(state: State, encrypted: boolean, secretsAllowed = true, signedIn = false) {
@@ -310,6 +311,46 @@ describe('restoring over a locked book', () => {
 
   it('is not offered in a window that may not send secrets', () => {
     renderWith(<UnlockPage />, clientFor('LOCKED', true, false))
+    expect(screen.queryByRole('button', { name: 'Restore from a backup' })).toBeNull()
+  })
+})
+
+describe('restoring over a damaged book', () => {
+  it('says the book cannot be opened, with its code, and offers a restore', () => {
+    renderWith(<DamagedBookPage />, clientFor('DAMAGED', false))
+    expect(screen.getByRole('heading', { name: 'Your book cannot be opened' })).toBeInTheDocument()
+    expect(screen.getByText(/BOOK_DAMAGED/)).toBeInTheDocument()
+    expect(button('Restore from a backup')).toBeInTheDocument()
+  })
+
+  it('needs the confirmation, confirms a damaged book, and opens the restored one', async () => {
+    post.mockResolvedValueOnce(refused('BACKUP_PASSWORD_WRONG'))
+    post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true, replacements: 1 } })
+    const client = renderWith(<DamagedBookPage />, clientFor('DAMAGED', false, true, true))
+    await userEvent.click(button('Restore from a backup'))
+    expect(screen.queryByLabelText('Password of the book you have open')).toBeNull()
+    await fillRestore()
+    await userEvent.type(screen.getByLabelText('Password of the book in the backup'), PASSWORD)
+    expect(button('Restore')).toBeDisabled()
+    await userEvent.click(screen.getByLabelText(/the damaged file will be set aside/))
+    await userEvent.click(button('Restore'))
+    // The form stays, so it says what happened.
+    expect(await screen.findByText("That is not the backup's password.")).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Backup password'), BACKUP_PASSWORD)
+    await userEvent.click(button('Restore'))
+    await waitFor(() =>
+      expect(client.getQueryData(BOOK_STATE_KEY)).toMatchObject({ state: 'UNLOCKED' }),
+    )
+    expect(sentForm(1)).toEqual({
+      backupPassword: BACKUP_PASSWORD,
+      password: PASSWORD,
+      confirmReplace: 'damaged',
+      file: expect.any(File) as File,
+    })
+  })
+
+  it('is not offered in a window that may not send secrets', () => {
+    renderWith(<DamagedBookPage />, clientFor('DAMAGED', false, false))
     expect(screen.queryByRole('button', { name: 'Restore from a backup' })).toBeNull()
   })
 })

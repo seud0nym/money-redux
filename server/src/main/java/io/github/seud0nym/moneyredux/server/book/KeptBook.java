@@ -38,11 +38,11 @@ final class KeptBook {
   enum Kind {
     /**
      * The open book: kept until another restore over an open book has kept its own, or for good
-     * once one over a locked book has been made ({@link #keepEarlierForGood}).
+     * once one over a book that was not open has been made ({@link #keepEarlierForGood}).
      */
     OPEN(".replaced-"),
-    /** A book that could not be opened, whose contents nobody has seen: never deleted. */
-    LOCKED(".set-aside-");
+    /** A locked or damaged book, whose contents nobody has seen: never deleted. */
+    UNOPENED(".set-aside-");
 
     private final String infix;
 
@@ -75,7 +75,7 @@ final class KeptBook {
    */
   static Path keep(Path bookFile, Kind kind, boolean hasKeyFile, Rekey.FolderSync sync, Log log)
       throws IOException {
-    if (kind == Kind.LOCKED) {
+    if (kind == Kind.UNOPENED) {
       keepEarlierForGood(bookFile, sync);
     }
     Path kept = freeName(bookFile, kind);
@@ -135,16 +135,16 @@ final class KeptBook {
   }
 
   /**
-   * A locked book is replaced without its password. If the book put there could then have another
-   * restored over it, and with that delete the book an earlier restore kept, that one would be lost
-   * to someone who never had its password. So it is kept for good too, under the same time, by
-   * which {@link #finishForGood} finds what an interruption left at the old name.
+   * A book that is not open is replaced without its password. If the book put there could then have
+   * another restored over it, and with that delete the book an earlier restore kept, that one would
+   * be lost to someone who never had its password. So it is kept for good too, under the same time,
+   * by which {@link #finishForGood} finds what an interruption left at the old name.
    */
   private static void keepEarlierForGood(Path bookFile, Rekey.FolderSync sync) throws IOException {
     finishForGood(bookFile);
     for (Path earlier : all(bookFile, Kind.OPEN)) {
       // The book first: from then on nothing deletes it, or what is left at its old name.
-      Files.move(earlier, sameTime(bookFile, earlier, Kind.OPEN, Kind.LOCKED));
+      Files.move(earlier, sameTime(bookFile, earlier, Kind.OPEN, Kind.UNOPENED));
       sync.sync(bookFile);
       finishForGood(bookFile);
     }
@@ -155,8 +155,8 @@ final class KeptBook {
    * before ({@link #keepEarlierForGood}).
    */
   static void finishForGood(Path bookFile) throws IOException {
-    for (Path forGood : all(bookFile, Kind.LOCKED)) {
-      Path earlier = sameTime(bookFile, forGood, Kind.LOCKED, Kind.OPEN);
+    for (Path forGood : all(bookFile, Kind.UNOPENED)) {
+      Path earlier = sameTime(bookFile, forGood, Kind.UNOPENED, Kind.OPEN);
       if (Files.exists(earlier, LinkOption.NOFOLLOW_LINKS)) {
         // Another book, whose files they are.
         continue;

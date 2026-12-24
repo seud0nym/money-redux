@@ -1299,7 +1299,8 @@ password the user chooses.
   name, which refuses one that is there, and its own name is then dropped (a file system without hard links gets the
   claim that a new book gets: `Book.publishByClaim`).
 - **Every window learns that it is another book.** The book's state carries `replacements`, which counts the restores
-  over an open or locked book since the server started. A window that sees it change drops its data and makes its screens afresh,
+  over a book, open or not, since the server started. A window that sees it change drops its data and makes its screens
+  afresh,
   even if it missed the states in between, so no form of the old book is saved into the new one.
 - **When.** With no book (the setup screen), over an open book, or over a locked one (the unlock screen), once the user
   confirms that it is replaced. A key file found without its book, or beside a plain one, is set aside as
@@ -1328,9 +1329,23 @@ password the user chooses.
   destroy the one an earlier restore kept: a restore over a locked book first gives any `.replaced-` book a
   `.set-aside-` name with the same time, so that it is no longer deleted either. If the app stops halfway, the next
   start gives that book its key file.
-- **A plain book too damaged to open** still stops the start, so there is no screen to restore from: move the book file
-  away, with its `-wal` and `-journal` if they are there, and start the app again. They hold part of that book, and a
-  restore fails while the `-wal` is there.
+- **A plain book too damaged to open, or a file that is no book** (issue #527): the server starts all the same, in state
+  `DAMAGED`, and its only screen offers a restore. The file is set aside as a locked book is, with a key file beside it
+  (an encrypted book cut short looks like no book at all; the start's recovery leaves the key file beside one too
+  short to tell) and its logs. `confirmReplace` is `damaged`; every other route that needs the book answers
+  `BOOK_DAMAGED`. What makes a book damaged (`Book.damaged`):
+  - SQLite says so (`SQLITE_CORRUPT`, `SQLITE_NOTADB`) of a plain book, or the file has no migration history, or it is
+    neither plain SQLite nor the size of an encrypted book.
+  - Any other failure still stops the start, and no replacement is offered: a book in use, one that may not be read,
+    a migration that fails. Nor is one offered for a book reached through a symbolic link, which a restore never
+    replaces, nor when a newer SQLite than the app's changed the file (its header or its write-ahead log says),
+    since SQLite reports a schema it is too old to read as damage: that book may only need a newer app.
+  - Before the book is opened for writing, what opening it reads is read through a read-only connection, and every
+    table if it is to be migrated. So damage is found before anything is written. Damage elsewhere does not stop the
+    book from opening, since the rest of it can still be used. Damage that this reading misses (in an index, say) and
+    a migration then meets leads to the same screen, but migrations before it may have been kept.
+  - A plain book whose first bytes are damaged, and whose size is a whole number of pages, looks like an encrypted one.
+    It starts `LOCKED`, and the unlock screen offers the restore.
 
 ### D15. Re-importing a Money file (confirmed 2026-12-05; entries made in the app, 2026-12-22; tidying, 2026-12-23)
 
@@ -1883,8 +1898,9 @@ How it is used:
   book route behind a read lock (a lock or an unlock takes the write lock, so a book is never closed under a
   request); `BookHandler` serves the state, unlock, lock, setup and recovery-key routes; `BookStarter` starts
   `NO_BOOK` (no directory entry at the path; a link to nothing is not vacant), `LOCKED` (the file's first 16 bytes
-  are not SQLite's plain header and its size is a whole number of 512-byte pages; any other size is `NOT_A_BOOK`) or
-  `UNLOCKED` (a plain book, opened as before). The secret routes read their JSON with a streaming parser into
+  are not SQLite's plain header and its size is a whole number of 512-byte pages; any other size is `NOT_A_BOOK`),
+  `DAMAGED` (a plain book too damaged to open, or no book: D13) or `UNLOCKED` (a plain book, opened as before). The
+  secret routes read their JSON with a streaming parser into
   `char[]` (`SecretBody`, reading at most 8 KiB from the request), so the password and a typed recovery key are not
   a `String` there and are zeroed after use. The exception is a password not already in NFC: `PasswordKey.utf8Nfc`
   normalises it through a `String`, which cannot be zeroed (D18.2). *Lock now* waits for running requests (up to
@@ -2157,6 +2173,7 @@ the routes), with Settings → Security in the web:
   | Code | HTTP | When |
   |---|---|---|
   | `BOOK_LOCKED` | 423 | Any book route while locked or re-keying |
+  | `BOOK_DAMAGED` | 423 | Any route that needs the book, but a restore, while it is too damaged to open (D13) |
   | `UNLOCK_FAILED` | 401 | Wrong password or wrong recovery key. One code for both, and for a wrap that fails its check |
   | `UNLOCK_THROTTLED` | 429 | `retryAfterSeconds` |
   | `SECRET_NEEDS_TLS` | 403 | Server mode, a route that carries a secret, over plain HTTP from a client that is not loopback (D18.5) |
@@ -2206,7 +2223,8 @@ the routes), with Settings → Security in the web:
 - **A plain book shows a lasting notice** on the main screen: *This book is not encrypted. Anyone who can read your
   files, your backups or your disk can read it.* With the action *Encrypt*. It cannot be dismissed for good, only
   for the session.
-- `GET /api/book/state` returns `NO_BOOK`, `LOCKED`, `UNLOCKED` or `REKEYING`, and `encrypted` (true or false), so
+- `GET /api/book/state` returns `NO_BOOK`, `LOCKED`, `DAMAGED`, `UNLOCKED` or `REKEYING`, and `encrypted` (true or
+  false), so
   the web knows which screen to show.
 - *Built (#272):* `POST /api/book/setup/key` takes the password and returns the recovery key, keeping the data key
   and wraps in memory only; `POST /api/book/setup/encrypted` takes the last group typed back (`RECOVERY_NOT_CONFIRMED`

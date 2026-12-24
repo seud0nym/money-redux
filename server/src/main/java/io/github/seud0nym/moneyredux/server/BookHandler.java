@@ -232,7 +232,7 @@ final class BookHandler {
       methods = HttpMethod.GET,
       operationId = "getBookState",
       summary =
-          "Whether there is a book, whether it is locked and encrypted, and whether this client may"
+          "Whether there is a book, whether it is locked, damaged or encrypted, and whether this client may"
               + " send a password or key",
       tags = {"Book"},
       responses = {
@@ -266,7 +266,8 @@ final class BookHandler {
           "Exactly one of password and recoveryKey. Already unlocked: answers the state."
               + " Errors: 400 INVALID_REQUEST or RECOVERY_KEY_INVALID, 401 UNLOCK_FAILED, 403"
               + " SECRET_NEEDS_TLS, 409 NO_BOOK, BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID,"
-              + " 423 BOOK_LOCKED (re-keying), 429 UNLOCK_THROTTLED (retryAfterSeconds).",
+              + " 423 BOOK_LOCKED (re-keying) or BOOK_DAMAGED, 429 UNLOCK_THROTTLED"
+              + " (retryAfterSeconds).",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -334,7 +335,8 @@ final class BookHandler {
           "Only a window that may unlock again may lock: in server mode, a client that may not"
               + " send a password (SECRET_NEEDS_TLS) is refused, so it cannot leave a book it could"
               + " not open. Errors: 403 SECRET_NEEDS_TLS, 409 NO_BOOK, BOOK_NOT_ENCRYPTED or"
-              + " BOOK_BUSY (an import is running, or requests did not finish within 30 seconds).",
+              + " BOOK_BUSY (an import is running, or requests did not finish within 30 seconds),"
+              + " 423 BOOK_DAMAGED.",
       tags = {"Book"},
       responses = {
         @OpenApiResponse(
@@ -345,6 +347,9 @@ final class BookHandler {
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
             status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void lock(Context ctx) {
@@ -484,7 +489,7 @@ final class BookHandler {
       description =
           "Also the key as 64 hex digits, for programs that open the book without the app."
               + " Errors: 400 INVALID_REQUEST, 401 UNLOCK_FAILED, 403 SECRET_NEEDS_TLS, 409"
-              + " BOOK_NOT_ENCRYPTED, 423 BOOK_LOCKED, 429 UNLOCK_THROTTLED.",
+              + " BOOK_NOT_ENCRYPTED, 423 BOOK_LOCKED or BOOK_DAMAGED, 429 UNLOCK_THROTTLED.",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -581,7 +586,7 @@ final class BookHandler {
               + " confirmed the book's state has recoveryKeyPending true. Already confirmed: answers"
               + " the state. Errors: 400 INVALID_REQUEST or RECOVERY_NOT_CONFIRMED, 403"
               + " SECRET_NEEDS_TLS, 409 NO_BOOK, BOOK_NOT_ENCRYPTED or SETUP_NOT_STARTED (show the"
-              + " key first), 423 BOOK_LOCKED.",
+              + " key first), 423 BOOK_LOCKED or BOOK_DAMAGED.",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -621,7 +626,7 @@ final class BookHandler {
           "Only for an open book that is not encrypted. The key is shown once here; step 2"
               + " encrypts the book once its last group is typed back. Errors: 400"
               + " INVALID_REQUEST, 403 SECRET_NEEDS_TLS, 409 BOOK_ENCRYPTED or NO_BOOK, 423"
-              + " BOOK_LOCKED.",
+              + " BOOK_LOCKED or BOOK_DAMAGED.",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -668,7 +673,8 @@ final class BookHandler {
           "The book is copied into an encrypted file, checked and swapped in; meanwhile its state"
               + " is REKEYING. Errors: 400 INVALID_REQUEST or RECOVERY_NOT_CONFIRMED, 403"
               + " SECRET_NEEDS_TLS, 409 SETUP_NOT_STARTED, BOOK_ENCRYPTED, NO_BOOK or BOOK_BUSY"
-              + " (an import is running), 423 BOOK_LOCKED, 500 BOOK_REKEY_FAILED (the book is"
+              + " (an import is running),"
+              + " 423 BOOK_LOCKED or BOOK_DAMAGED, 500 BOOK_REKEY_FAILED (the book is"
               + " unchanged) or BOOK_REKEY_KEY_FILE_PENDING (the book is encrypted and open; its"
               + " key file is finished at the next start).",
       tags = {"Book"},
@@ -714,7 +720,7 @@ final class BookHandler {
               + " step 2 will stop from unlocking it, because the server's machine key file does not"
               + " hold it. Errors: 400 INVALID_REQUEST, 401 UNLOCK_FAILED,"
               + " 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED, NO_BOOK, BOOK_KEY_FILE_MISSING or"
-              + " BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED, 429 UNLOCK_THROTTLED.",
+              + " BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED or BOOK_DAMAGED, 429 UNLOCK_THROTTLED.",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -776,7 +782,8 @@ final class BookHandler {
           "The book is copied under the new key, checked and swapped in; meanwhile its state is"
               + " REKEYING. The old recovery key no longer opens it. Errors: 400 INVALID_REQUEST or"
               + " RECOVERY_NOT_CONFIRMED, 403 SECRET_NEEDS_TLS, 409 SETUP_NOT_STARTED,"
-              + " BOOK_NOT_ENCRYPTED, NO_BOOK or BOOK_BUSY, 423 BOOK_LOCKED, 500 BOOK_REKEY_FAILED"
+              + " BOOK_NOT_ENCRYPTED, NO_BOOK or BOOK_BUSY,"
+              + " 423 BOOK_LOCKED or BOOK_DAMAGED, 500 BOOK_REKEY_FAILED"
               + " (the book is unchanged), BOOK_REKEY_PLAIN_COPY_LEFT (the same, but an unencrypted"
               + " copy left beside the book by an earlier attempt to remove its encryption cannot be"
               + " deleted) or BOOK_REKEY_KEY_FILE_PENDING (the key is replaced and the"
@@ -824,7 +831,8 @@ final class BookHandler {
               + " copied into a plain file, checked and swapped in, and the key file is deleted"
               + " last; meanwhile its state is REKEYING. Errors: 400 INVALID_REQUEST, 401"
               + " UNLOCK_FAILED, 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED, NO_BOOK,"
-              + " BOOK_KEY_FILE_MISSING, BOOK_KEY_FILE_INVALID or BOOK_BUSY, 423 BOOK_LOCKED, 429"
+              + " BOOK_KEY_FILE_MISSING, BOOK_KEY_FILE_INVALID or BOOK_BUSY,"
+              + " 423 BOOK_LOCKED or BOOK_DAMAGED, 429"
               + " UNLOCK_THROTTLED, 500 BOOK_REKEY_FAILED (the book is unchanged),"
               + " BOOK_REKEY_PLAIN_COPY_LEFT (the same, but the unencrypted copy could not be"
               + " deleted: it stays beside the book until a later try or the next start) or"
@@ -888,7 +896,7 @@ final class BookHandler {
               + " the book is not touched. Errors: 400 INVALID_REQUEST or RECOVERY_KEY_INVALID, 401"
               + " UNLOCK_FAILED, 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED, NO_BOOK,"
               + " BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID (use the recovery key), 423"
-              + " BOOK_LOCKED, 429 UNLOCK_THROTTLED.",
+              + " BOOK_LOCKED or BOOK_DAMAGED, 429 UNLOCK_THROTTLED.",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -959,7 +967,7 @@ final class BookHandler {
       description =
           "Errors: 401 UNLOCK_FAILED (server mode, a client that is not loopback, for a key file"
               + " that is missing or invalid), 409 BOOK_NOT_ENCRYPTED, NO_BOOK,"
-              + " BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED.",
+              + " BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED or BOOK_DAMAGED.",
       tags = {"Book"},
       responses = {
         @OpenApiResponse(
@@ -991,7 +999,7 @@ final class BookHandler {
               + " server starts. It is never kept by the server and cannot be shown again. Errors:"
               + " 400 INVALID_REQUEST, 401 UNLOCK_FAILED, 403 SECRET_NEEDS_TLS, 409"
               + " BOOK_NOT_ENCRYPTED, NO_BOOK, BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID, 423"
-              + " BOOK_LOCKED, 429 UNLOCK_THROTTLED.",
+              + " BOOK_LOCKED or BOOK_DAMAGED, 429 UNLOCK_THROTTLED.",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -1048,7 +1056,8 @@ final class BookHandler {
           "Its wrap is removed from the key file, so it no longer unlocks the book; the server then"
               + " starts locked. Without a machine key, nothing changes. Errors: 400"
               + " INVALID_REQUEST, 401 UNLOCK_FAILED, 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED,"
-              + " NO_BOOK, BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED, 429"
+              + " NO_BOOK, BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID,"
+              + " 423 BOOK_LOCKED or BOOK_DAMAGED, 429"
               + " UNLOCK_THROTTLED.",
       tags = {"Book"},
       requestBody =
@@ -1109,7 +1118,8 @@ final class BookHandler {
               + " or invalid), 403 SECRET_NEEDS_TLS, 409 NO_BOOK,"
               + " BOOK_BUSY (an import is running), BOOK_KEY_FILE_MISSING, BOOK_KEY_FILE_INVALID,"
               + " BACKUP_PASSWORD_UNCHECKED (the book was opened with its recovery key) or"
-              + " BACKUP_TOO_LARGE (a restore would not accept it), 423 BOOK_LOCKED, 429"
+              + " BACKUP_TOO_LARGE (a restore would not accept it),"
+              + " 423 BOOK_LOCKED or BOOK_DAMAGED, 429"
               + " UNLOCK_THROTTLED, 500"
               + " BACKUP_FAILED.",
       tags = {"Book"},
@@ -1196,10 +1206,11 @@ final class BookHandler {
           "Multipart: part file (the backup); part backupPassword; for a backup of an encrypted"
               + " book, one of parts password (the book's, as it was when the backup was made) and"
               + " recoveryKey; when a book is open, part confirmReplace (true), or when it is"
-              + " locked, confirmReplace (locked): it is replaced; and, in server mode, over an open"
+              + " locked, confirmReplace (locked), or damaged, confirmReplace (damaged): it is"
+              + " replaced; and, in server mode, over an open"
               + " encrypted book, part currentPassword"
               + " (that book's). An open book is kept beside the new one until the next restore over"
-              + " an open book, and a locked one for good."
+              + " an open book, and a locked or damaged one for good."
               + " While there is no book, the backup's becomes it. Header X-MoneyRedux-Request is"
               + " required. The open book is only touched once the whole backup has been checked."
               + " Errors: 400 INVALID_REQUEST, BACKUP_INVALID, BACKUP_TOO_NEW,"
@@ -1309,6 +1320,7 @@ final class BookHandler {
     return switch (confirmReplace) {
       case "true" -> BookState.UNLOCKED;
       case "locked" -> BookState.LOCKED;
+      case "damaged" -> BookState.DAMAGED;
       case null, default -> null;
     };
   }

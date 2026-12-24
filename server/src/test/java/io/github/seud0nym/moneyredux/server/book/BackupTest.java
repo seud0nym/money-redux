@@ -678,7 +678,7 @@ class BackupTest {
             Rekey.putInPlace(
                 to,
                 staged.keys(),
-                KeptBook.Kind.LOCKED,
+                KeptBook.Kind.UNOPENED,
                 log,
                 step -> {
                   if (step == crashAfter) {
@@ -687,7 +687,7 @@ class BackupTest {
                 }));
     Rekey.recover(to, log);
 
-    List<Path> aside = KeptBook.all(to, KeptBook.Kind.LOCKED);
+    List<Path> aside = KeptBook.all(to, KeptBook.Kind.UNOPENED);
     boolean replaced = crashAfter == Step.BOOK_REPLACED || crashAfter == Step.KEY_FILE_REPLACED;
     assertEquals(replaced ? 1 : 0, aside.size());
     Path was = replaced ? aside.get(0) : to;
@@ -750,7 +750,7 @@ class BackupTest {
         () ->
             KeptBook.keep(
                 to,
-                KeptBook.Kind.LOCKED,
+                KeptBook.Kind.UNOPENED,
                 true,
                 book -> {
                   throw new RekeyCrash.Crash();
@@ -765,7 +765,7 @@ class BackupTest {
 
     Rekey.recover(to, log);
 
-    assertEquals(List.of(forGood.toAbsolutePath()), absolute(to, KeptBook.Kind.LOCKED));
+    assertEquals(List.of(forGood.toAbsolutePath()), absolute(to, KeptBook.Kind.UNOPENED));
     assertFalse(Files.exists(KeyFile.pathFor(earlier)));
     assertFalse(Files.exists(wal(earlier)));
     assertArrayEquals(keys, Files.readAllBytes(KeyFile.pathFor(forGood)));
@@ -817,12 +817,12 @@ class BackupTest {
     Backup.Staged staged = stage(container, PASSWORD, null, to);
 
     RekeyException e =
-        assertThrows(RekeyException.class, () -> Rekey.replaceLocked(to, staged.keys(), log));
+        assertThrows(RekeyException.class, () -> Rekey.replaceUnopened(to, staged.keys(), log));
 
     assertEquals(RekeyException.Reason.SWAP_FAILED, e.reason());
     assertArrayEquals(book, Files.readAllBytes(to));
     assertTrue(Files.isSymbolicLink(KeyFile.pathFor(to)));
-    assertEquals(List.of(), KeptBook.all(to, KeptBook.Kind.LOCKED));
+    assertEquals(List.of(), KeptBook.all(to, KeptBook.Kind.UNOPENED));
     assertNothingSecret(out.toString(UTF_8));
   }
 
@@ -892,6 +892,45 @@ class BackupTest {
   }
 
   /** Issue #316: a power cut may still undo the restored book's rename or link. */
+  @ParameterizedTest(name = "with a key file {0}")
+  @ValueSource(booleans = {false, true})
+  void aPlainBackupOverADamagedBookWaitsForAKeyFileOnlyIfThereIsOne(boolean hasKeyFile)
+      throws Exception {
+    Path from = folder("from").resolve("book.db");
+    byte[] container = backupOf(from, makeBook(from, CANARY_BACKED_UP, null));
+    Path to = folder("to").resolve("book.db");
+    Files.writeString(to, "CANARY_DAMAGED_81c3");
+    if (hasKeyFile) {
+      Files.writeString(KeyFile.pathFor(to), "CANARY_KEYS_81c3");
+    }
+    Backup.Staged staged = stage(container, null, null, to);
+    AtomicInteger syncs = new AtomicInteger();
+
+    RekeyException e =
+        assertThrows(
+            RekeyException.class,
+            () ->
+                Rekey.putInPlace(
+                    to,
+                    staged.keys(),
+                    KeptBook.Kind.UNOPENED,
+                    log,
+                    book -> {
+                      // The first is of the name the damaged book is kept under.
+                      if (syncs.incrementAndGet() == 2) {
+                        throw new IOException();
+                      }
+                    },
+                    step -> {}));
+
+    assertEquals(
+        hasKeyFile ? RekeyException.Reason.KEY_FILE_PENDING : RekeyException.Reason.SYNC_FAILED,
+        e.reason());
+    assertTrue(e.bookReplaced());
+    assertEquals(hasKeyFile, Files.exists(KeyFile.pathFor(to)));
+    assertEquals(CANARY_BACKED_UP, bookName(to, null));
+  }
+
   @ParameterizedTest(name = "over {0}, encrypted backup {1}, a power cut undoes it {2}")
   @CsvSource({
     "NONE,false,false",

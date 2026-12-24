@@ -54,7 +54,7 @@ export function useBackUp() {
 }
 
 /** What is at the book's place when a backup is restored. */
-export type RestoreOver = 'nothing' | 'open' | 'locked'
+export type RestoreOver = 'nothing' | 'open' | 'locked' | 'damaged'
 
 export interface RestoreRequest {
   file: File
@@ -82,7 +82,7 @@ export function useRestore() {
     if (secret && 'recoveryKey' in secret) form.append('recoveryKey', secret.recoveryKey.take())
     if (currentPassword) form.append('currentPassword', currentPassword.take())
     // Only the book in this state: another may have been put there since.
-    if (over !== 'nothing') form.append('confirmReplace', over === 'locked' ? 'locked' : 'true')
+    if (over !== 'nothing') form.append('confirmReplace', over === 'open' ? 'true' : over)
     // The file goes last: the server reads the other parts first.
     form.append('file', file)
     const { data, error } = await api.POST('/api/book/restore', {

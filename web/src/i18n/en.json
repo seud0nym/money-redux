@@ -417,6 +417,7 @@
       "movedToOn": "Due date"
     },
     "BOOK_LOCKED": "The book is locked. Unlock it to continue.",
+    "BOOK_DAMAGED": "The book file is damaged, or it is not a book made with this app.",
     "UNLOCK_FAILED": "That is not the book's password or recovery key.",
     "UNLOCK_THROTTLED": "Too many wrong attempts. Wait {{seconds}} seconds, then try again.",
     "SECRET_NEEDS_TLS": "This connection is not encrypted, so the server does not take a password, a key or a Money file over it, nor the choice to have no password. Open the app over HTTPS, through the household's reverse proxy, or in the app on the server itself.",
@@ -900,6 +901,12 @@
       "message": "Your book was still unlocked from a moment ago, so no password was needed.",
       "dismiss": "Dismiss"
     },
+    "damaged": {
+      "title": "Your book cannot be opened",
+      "code": "Error code: {{code}}. The server's log has more.",
+      "untouched": "The file is still where it was, and the app has deleted nothing in it.",
+      "restoreIntro": "If you have a backup, you can restore it in place of this file. The file is then set aside, not deleted. If the app is set to open the wrong file, close the app or stop the server, and correct the setting instead."
+    },
     "unlock": {
       "title": "Unlock your book",
       "intro": "Your book is encrypted. Enter its password to open it.",
@@ -1056,6 +1063,9 @@
       "setAsideTitle": "This takes the place of your locked book",
       "setAside": "The locked book is not changed or deleted. It is set aside in the same folder, with its key file, in a file with \"set-aside\" and the date in its name, and the app does not open it again by itself.",
       "setAsideUnderstood": "I understand that the locked book will be set aside",
+      "damagedTitle": "This takes the place of the damaged file",
+      "damaged": "The damaged file is not changed or deleted. It is set aside in the same folder, with its key file if there is one, in a file with \"set-aside\" and the date in its name, and the app does not open it again by itself.",
+      "damagedUnderstood": "I understand that the damaged file will be set aside",
       "ownPassword": "Password of the book you have open",
       "ownPasswordWrong": "That is not the password of the book you have open. If you are sure that it is, the book's key file may be missing or damaged. In Security above, change the password with the recovery key, then make the backup.",
       "restore": "Restore",

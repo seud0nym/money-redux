@@ -7,7 +7,7 @@ package io.github.seud0nym.moneyredux.server;
  * @param encrypted whether the book file is encrypted; false while there is no book
  * @param recoveryKeyPending an open book that an import made, whose recovery key the user has not
  *     yet confirmed they saved (D18.10); false in every other state
- * @param replacements how many times a restore has replaced an open or locked book since the server
+ * @param replacements how many times a restore has replaced a book, open or not, since the server
  *     started: a window that sees it change drops what it shows of the book before, even if it
  *     missed every state in between (D13)
  * @param stateNumber increased by one on every change of {@code state}, and greater after a restart
