@@ -773,6 +773,7 @@
       "omitted_other": "{{account}}: {{count}} transfers from schedules in another currency or with no account are left out.",
       "total": "Total",
       "choiceNotRead": "Your choice of accounts could not be loaded, so this is the forecast of the default set.",
+      "choiceNotRefreshed": "Your choice of accounts could not be loaded again, so this is the one loaded last.",
       "choiceNotSaved": "Your choice of accounts could not be saved, so it applies only until you leave this page.",
       "paymentMissing": "{{account}} is set to pay its statement balance, but no bill pays it, so this forecast leaves its debt unpaid.",
       "omittedAccounts": "Accounts left out of the total",

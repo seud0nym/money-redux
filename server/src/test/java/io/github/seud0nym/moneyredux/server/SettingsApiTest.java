@@ -495,18 +495,23 @@ class SettingsApiTest {
   }
 
   @Test
-  void aClosedAccountIsLeftOutOfTheAnswerButStaysChosen() throws Exception {
-    String open = account("CANARY_OPEN");
+  void aClosedAccountStaysInTheChoice() throws Exception {
     String closing = account("CANARY_CLOSING");
+    String open = account("CANARY_OPEN");
     put(choice(open, closing), 200);
 
     execute("update account set closed_on = '2024-12-31' where uid = ?", closing);
-    assertEquals(List.of(open), forecast(get(200)));
-    assertEquals(List.of(open), forecast(put(VALID, 200)));
-    assertEquals(sorted(open, closing), storedUids());
-
-    execute("update account set closed_on = null where uid = ?", closing);
     assertEquals(List.of(closing, open), forecast(get(200)));
+    assertEquals(List.of(closing, open), forecast(put(VALID, 200)));
+  }
+
+  /** An empty answer means the default set, which is not what this user picked. */
+  @Test
+  void aChoiceWhoseAccountsHaveAllClosedIsNotTheDefaultSet() throws Exception {
+    String only = account("CANARY_ONLY");
+    put(choice(only), 200);
+    execute("update account set closed_on = '2024-12-31' where uid = ?", only);
+    assertEquals(List.of(only), forecast(get(200)));
   }
 
   @Test
@@ -521,14 +526,6 @@ class SettingsApiTest {
 
     execute("update account set closed_on = null where uid = ?", closing);
     assertEquals(List.of(kept, next), forecast(get(200)));
-  }
-
-  @Test
-  void aClosedAccountSentInTheChoiceIsStoredButNotAnswered() throws Exception {
-    String closed = account("CANARY_CLOSED", 0, "2024-02-29");
-
-    assertEquals(List.of(), forecast(put(choice(closed), 200)));
-    assertEquals(List.of(closed), storedUids());
   }
 
   @Test

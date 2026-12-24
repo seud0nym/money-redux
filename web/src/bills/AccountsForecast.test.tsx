@@ -344,6 +344,48 @@ describe('keeping the choice on the server', () => {
     expect(forecastCalls()[0][1].params.query.account).toEqual([])
   })
 
+  it('says when the choice could not be read again, and uses the one read last', async () => {
+    const client = createQueryClient()
+    kept = ['a-1']
+    const { unmount } = renderForecast(true, client)
+    await screen.findByTestId('chart')
+    unmount()
+    serve({ '/api/settings': refuse })
+    renderForecast(true, client)
+    expect(
+      await screen.findByText(/^Your choice of accounts could not be loaded again/),
+    ).toBeVisible()
+    expect(pills()).toEqual(['Canary Cheque'])
+  })
+
+  it('says to pick an account when every saved one has closed, not the default set', async () => {
+    kept = ['a-3']
+    renderForecast()
+    await screen.findByText('Pick at least one account to see its forecast.')
+    expect(forecastCalls()).toHaveLength(0)
+  })
+
+  it('ignores a save that finishes after the book it was made in was closed', async () => {
+    let release = () => {}
+    const slow = answer({ ...settings(), forecastAccountUids: ['a-1', 'a-4'] })
+    put.mockImplementation(() => new Promise((resolve) => (release = () => resolve(slow()))))
+    const client = createQueryClient()
+    const { unmount } = renderForecast(true, client)
+    await screen.findByTestId('chart')
+    await toggleSaver()
+    unmount()
+    // As closing the book does (useBook), before another book is opened.
+    client.removeQueries()
+    client.getMutationCache().clear()
+    seedCurrencies(client)
+    kept = ['a-2']
+    renderForecast(true, client)
+    await waitFor(() => expect(pills()).toEqual(['Canary Saver']))
+    release()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(pills()).toEqual(['Canary Saver'])
+  })
+
   it('says when the choice could not be saved, and still forecasts it', async () => {
     put.mockImplementation(refuse)
     renderForecast()

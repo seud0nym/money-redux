@@ -9,8 +9,9 @@ import java.util.List;
  * @param fyStartMonth financial-year start month, 1 to 12
  * @param fyStartDay financial-year start day, a real day of that month in a non-leap year
  * @param firstDayOfWeek 1 = Monday to 7 = Sunday (ISO)
- * @param forecastAccountUids the open accounts picked for the forecast, in display order; empty for
- *     the default set, every open account included in forecasts
+ * @param forecastAccountUids the accounts picked for the forecast, in display order; empty for the
+ *     default set, every open account included in forecasts. One that has closed since is still
+ *     listed: leave it out of the forecast
  */
 public record UserSettings(
     String locale,

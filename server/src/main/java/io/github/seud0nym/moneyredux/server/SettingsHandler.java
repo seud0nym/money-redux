@@ -233,7 +233,10 @@ final class SettingsHandler {
         forecastAccounts(dsl, subject));
   }
 
-  /** The open accounts the user picked, in display order; a closed one is only left out here. */
+  /**
+   * The accounts the user picked, in display order. Closed ones are among them, so that a choice
+   * whose accounts have all closed is not taken for the default set.
+   */
   private static List<String> forecastAccounts(DSLContext dsl, String subject) {
     return dsl.select(ACCOUNT.UID)
         .from(USER_FORECAST_ACCOUNT)
@@ -242,7 +245,6 @@ final class SettingsHandler {
         .join(ACCOUNT)
         .on(ACCOUNT.ID.eq(USER_FORECAST_ACCOUNT.ACCOUNT_ID))
         .where(APP_USER.SUBJECT.eq(subject))
-        .and(ACCOUNT.CLOSED_ON.isNull())
         .orderBy(ACCOUNT.SORT_ORDER, ACCOUNT.NAME, ACCOUNT.ID)
         .fetch(ACCOUNT.UID);
   }

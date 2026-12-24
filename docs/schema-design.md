@@ -410,7 +410,8 @@ Made with its user, from the locale's defaults (D17); existing settings are neve
 #### `user_forecast_account`
 
 The accounts a user picked for the forecast (V11). A user with no row has the default set: every open account with
-`include_in_forecast`. A closed account keeps its row but is left out of the choice until it is reopened. The next pick
+`include_in_forecast`. A closed account keeps its row; the API still lists it, and the forecast leaves it out until it is
+reopened, so a choice whose accounts have all closed is not taken for the default set. The next pick
 replaces the whole choice as the user saw it, so it drops the rows of closed accounts too.
 
 | Column | Type | Null | Notes |

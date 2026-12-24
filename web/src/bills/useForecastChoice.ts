@@ -7,11 +7,14 @@ const KEY = ['forecast-choice']
 
 /** The accounts the forecast is for, kept in the user's settings on the server. */
 export interface ForecastChoice {
-  /** The accounts picked, or null for the default set (every open account in forecasts). */
+  /**
+   * The accounts picked, or null for the default set (every open account in forecasts). One that
+   * has closed since is still listed.
+   */
   uids: string[] | null
   /** True until the kept choice is read: no forecast is asked for before that. */
   pending: boolean
-  /** The kept choice could not be read, so the default set is used. */
+  /** The kept choice could not be read, so `uids` is the one read last, or the default set. */
   readFailed: boolean
   /** The last pick could not be kept; it applies until the page is left. */
   saveFailed: boolean
@@ -43,7 +46,11 @@ export function useForecastChoice(): ForecastChoice {
       if (error || !data) throw apiError(error)
       return data.forecastAccountUids ?? []
     },
-    onSuccess: async (uids) => {
+    // The read this pick was made over. Closing the book drops it, and a later one is another.
+    onMutate: () => client.getQueryCache().find({ queryKey: KEY }),
+    onSuccess: async (uids, _picked, read) => {
+      // The book was closed since: what is held now, if anything, is read from another opening.
+      if (!read || client.getQueryCache().find({ queryKey: KEY }) !== read) return
       // An older read still under way must not land after, and undo, this save.
       await client.cancelQueries({ queryKey: KEY })
       client.setQueryData(KEY, uids)
@@ -52,7 +59,7 @@ export function useForecastChoice(): ForecastChoice {
   return {
     uids: picked ?? (kept.data?.length ? kept.data : null),
     pending: picked === null && kept.isPending,
-    readFailed: picked === null && kept.isError && !kept.data,
+    readFailed: picked === null && kept.isError,
     saveFailed: save.isError,
     pick: (uids) => {
       setPicked(uids)

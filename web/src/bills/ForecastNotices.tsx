@@ -10,7 +10,15 @@ export function ForecastStatus({ view }: { view: ForecastView }) {
   const { choice, accounts, open, chosen, forecast, units } = view
   return (
     <>
-      {choice.readFailed && <Alert color="yellow">{t('bills.forecast.choiceNotRead')}</Alert>}
+      {choice.readFailed && (
+        <Alert color="yellow">
+          {t(
+            choice.uids === null
+              ? 'bills.forecast.choiceNotRead'
+              : 'bills.forecast.choiceNotRefreshed',
+          )}
+        </Alert>
+      )}
       {choice.saveFailed && <Alert color="yellow">{t('bills.forecast.choiceNotSaved')}</Alert>}
       {accounts.isError && <Alert color="red">{t('accounts.failed')}</Alert>}
       {accounts.data && open.length === 0 && <Text c="dimmed">{t('accounts.empty')}</Text>}
