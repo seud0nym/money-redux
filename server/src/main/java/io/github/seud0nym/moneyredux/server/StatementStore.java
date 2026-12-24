@@ -50,7 +50,7 @@ import org.jooq.impl.DSL;
  * write names the version its editor read, and a different one is refused ({@link ErrorCode#STALE})
  * before anything is written.
  */
-final class StatementStore {
+public final class StatementStore {
 
   static final String OPEN = "open";
   static final String DONE = "done";
@@ -512,6 +512,38 @@ final class StatementStore {
         CLEARED,
         null);
     dsl.deleteFrom(STATEMENT).where(STATEMENT.ID.eq(s.getId())).execute();
+  }
+
+  // ---- transactions changed elsewhere ----------------------------------------------------------
+
+  /** The difference of each finished statement of the accounts given, by the statement's id. */
+  public static Map<Long, Long> finishedDifferences(DSLContext dsl, Condition accounts) {
+    Condition which =
+        STATEMENT
+            .STATUS
+            .eq(DONE)
+            .and(STATEMENT.ACCOUNT_ID.in(DSL.select(ACCOUNT.ID).from(ACCOUNT).where(accounts)));
+    Map<Long, List<Ticked>> ticked =
+        new StatementStore(dsl)
+            .ticked(TXN.STATEMENT_ID.in(DSL.select(STATEMENT.ID).from(STATEMENT).where(which)));
+    Map<Long, Long> out = new HashMap<>();
+    for (StatementRecord s : dsl.selectFrom(STATEMENT).where(which).fetch()) {
+      out.put(s.getId(), difference(s, sum(ticked.getOrDefault(s.getId(), List.of()))));
+    }
+    return out;
+  }
+
+  /**
+   * Makes a finished statement unfinished again, as if postponed, because one of its transactions
+   * has changed: the others are {@code cleared} and still ticked for it.
+   */
+  public static void makeUnfinished(DSLContext dsl, long id) {
+    dsl.update(STATEMENT)
+        .set(STATEMENT.STATUS, OPEN)
+        .setNull(STATEMENT.FINISHED_AT_MS)
+        .where(STATEMENT.ID.eq(id))
+        .execute();
+    new StatementStore(dsl).setState(TXN.STATEMENT_ID.eq(id), CLEARED, id);
   }
 
   // ---- the statement's own transactions --------------------------------------------------------

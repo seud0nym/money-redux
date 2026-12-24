@@ -76,6 +76,9 @@ function Removal({
             ))}
           </Table.Tbody>
         </Table>
+        {removal.unfinishedStatements ? (
+          <Text>{t('import.removal.unfinished', { count: removal.unfinishedStatements })}</Text>
+        ) : null}
         <AppAccounts names={removal.appAccounts} />
         <Text>{t('import.unchanged')}</Text>
         {onConfirm && (

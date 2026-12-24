@@ -17,10 +17,15 @@ public enum SyncAction {
   HIDDEN,
   /**
    * Made in the app and not in Money: removed. Every entry in an account from Money, with the other
-   * side of its transfers, the app's prices of Money's securities, and the app's payees and
-   * categories that nothing uses any more.
+   * side of its transfers, every statement of such an account, the app's prices of Money's
+   * securities, and the app's payees and categories that nothing uses any more.
    */
   APP_REMOVED,
+  /**
+   * A finished statement of an account made in the app that no longer balances, as the re-import
+   * removed the side of a transfer that was on it: unfinished again.
+   */
+  MADE_UNFINISHED,
   /**
    * Of the rows updated or deleted, those edited in the app since the previous import: the app's
    * edit was replaced by Money's values.

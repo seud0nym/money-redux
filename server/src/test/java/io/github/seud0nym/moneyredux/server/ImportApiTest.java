@@ -595,6 +595,7 @@ class ImportApiTest {
     assertEquals("APP_ENTRIES_NOT_CONFIRMED", failed.get("reason").asText());
     assertEquals(1, failed.get("removal").get("total").asLong());
     assertEquals(1, failed.get("removal").get("rows").get("txn").asLong());
+    assertEquals(0, failed.get("removal").get("unfinishedStatements").asLong());
     assertEquals("CANARY_ACCT_IN_APP", failed.get("removal").get("appAccounts").get(0).asText());
     assertEquals(-100, json("GET", "/api/accounts/" + uid, null, 200).get("balanceCents").asLong());
 
