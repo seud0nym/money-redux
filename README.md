@@ -27,7 +27,7 @@ backups.
 - **A Home page** with favourite accounts, coming bills, the forecast, spending and investments.
 - **An encrypted book,** opened with a password or a recovery key, and encrypted backups you make and restore in the
   app.
-- **On one PC, or on a home server** that everyone in the household signs in to from a browser.
+- **On one PC, or on a home server** (an early preview, see below) that the household signs in to from a browser.
 
 ## Still to come (v1)
 
@@ -133,6 +133,10 @@ The installer is written to `server/target/installer`.
 
 ## Running in a container
 
+**Server mode is an early preview.** The sign-in is new: you cannot change your own password yet, everyone who signs in
+can add and remove other people, and reaching the server from another device needs HTTPS (below). For books you depend
+on, use the app on your PC for now, or keep good backups.
+
 A container image for server mode is published to the GitHub Container Registry on every push to `main`
 (`ghcr.io/seud0nym/money-redux:main`) and on every release (`:1.2.3`, `:1.2` and `:latest`). It runs as a
 non-root user, listens on port 8080 and keeps all its files in the `/data` volume. Back up that volume to back up
@@ -206,6 +210,16 @@ docker exec money-redux cat /data/sign-in-code.txt
 Type it with a name and a password. Add the rest of the household in *Settings → People*. If you upgrade from a
 version without a sign-in, your books are kept, and the first start asks for this first account too. More, including
 forgotten passwords and monitoring: [Sign-in](server/README.md#sign-in).
+
+**Moving a book from your PC to a server.** The server must run the same version as the PC, or a newer one.
+
+1. In the app on the PC, choose *Settings → Backup* and make a backup. Then close the app.
+2. Start the server with an empty data volume, open it in a browser and make the first account.
+3. On the *Set up your book* screen, choose *Restore from a backup*. Give the file, the backup password, and the book's
+   own password if it has one. The book keeps that password and its recovery key.
+
+From then on, use one of the two: the PC's book stays where it was, and the copies do not follow each other. To move
+back, do the same the other way round; on the PC, restore under *Settings → Backup*, over the book that is there.
 
 **What is exposed.** Everyone who signs in can read and change all your books; there are no roles. The sign-in is one
 layer, not a reason to put the app on the internet. It listens on
