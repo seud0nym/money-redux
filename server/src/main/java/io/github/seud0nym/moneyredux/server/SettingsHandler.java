@@ -1,6 +1,8 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.APP_USER;
+import static io.github.seud0nym.moneyredux.server.db.Tables.USER_FORECAST_ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.USER_SETTING;
 
 import io.github.seud0nym.moneyredux.server.book.Users;
@@ -14,6 +16,7 @@ import java.time.Month;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.IllformedLocaleException;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -21,17 +24,24 @@ import org.jooq.DSLContext;
 import org.jooq.Record4;
 
 /**
- * {@code GET} and {@code PUT /api/settings}: the current user's locale, financial-year start and
- * first day of the week. The current user is the one signed in or, in standalone, which has no
- * sign-in, {@link Users#LOCAL} ({@link SignIn#subject}). A refused value is a {@code BAD_REQUEST}
- * naming the field, never the value.
+ * {@code GET} and {@code PUT /api/settings}: the current user's locale, financial-year start, first
+ * day of the week and the accounts picked for the forecast. The current user is the one signed in
+ * or, in standalone, which has no sign-in, {@link Users#LOCAL} ({@link SignIn#subject}). A refused
+ * value is a {@code BAD_REQUEST} naming the field, never the value.
  */
 final class SettingsHandler {
 
   static final String PATH = "/api/settings";
 
-  private static final Set<String> FIELDS =
+  private static final Set<String> FORMAT_FIELDS =
       Set.of("locale", "fyStartMonth", "fyStartDay", "firstDayOfWeek");
+
+  private static final String FORECAST_ACCOUNTS = "forecastAccountUids";
+
+  private static final Set<String> FIELDS =
+      Set.of("locale", "fyStartMonth", "fyStartDay", "firstDayOfWeek", FORECAST_ACCOUNTS);
+
+  private static final int MAX_FORECAST_ACCOUNTS = 1_000;
 
   /** The languages and regions the JDK knows: ISO 639 and 3166 codes, and numeric regions. */
   private static final Set<String> LANGUAGES = known(true);
@@ -59,7 +69,9 @@ final class SettingsHandler {
       path = PATH,
       methods = HttpMethod.GET,
       operationId = "getSettings",
-      summary = "The current user's locale, financial-year start and first day of the week",
+      summary =
+          "The current user's locale, financial-year start, first day of the week and forecast"
+              + " accounts",
       tags = {"Settings"},
       responses = {
         @OpenApiResponse(
@@ -78,12 +90,14 @@ final class SettingsHandler {
       path = PATH,
       methods = HttpMethod.PUT,
       operationId = "updateSettings",
-      summary = "Change the current user's settings; every field is sent",
+      summary =
+          "Change the current user's settings: the locale and dates, sent together, the forecast"
+              + " accounts, or both; a part left out is kept",
       tags = {"Settings"},
       requestBody =
           @OpenApiRequestBody(
               required = true,
-              content = {@OpenApiContent(from = UserSettings.class)}),
+              content = {@OpenApiContent(from = UserSettingsInput.class)}),
       responses = {
         @OpenApiResponse(
             status = "200",
@@ -102,6 +116,28 @@ final class SettingsHandler {
     DSLContext dsl = ServerApp.dsl(ctx);
     String subject = SignIn.subject(ctx, dsl);
     RequestBody body = RequestBody.read(ctx, FIELDS);
+    List<String> forecastUids = body.optionalStrings(FORECAST_ACCOUNTS, MAX_FORECAST_ACCOUNTS);
+    // The formatting fields go together; without a forecast choice they are what the body is for.
+    boolean formats = forecastUids == null || FORMAT_FIELDS.stream().anyMatch(body::given);
+    Formats in = formats ? formats(body) : null;
+    ctx.json(
+        dsl.transactionResult(
+            tx -> {
+              DSLContext db = tx.dsl();
+              if (in != null) {
+                save(db, subject, in);
+              }
+              if (forecastUids != null) {
+                saveForecastAccounts(db, subject, forecastUids);
+              }
+              return read(db, subject);
+            }));
+  }
+
+  /** The settings dates and amounts are shown with, checked. */
+  private record Formats(String locale, int fyStartMonth, int fyStartDay, int firstDayOfWeek) {}
+
+  private static Formats formats(RequestBody body) {
     String locale = locale(body.requiredString("locale"));
     int month = (int) inRange(body.requiredLong("fyStartMonth"), 1, 12, "fyStartMonth");
     // 2001 is not a leap year, so 29 February is refused.
@@ -110,14 +146,17 @@ final class SettingsHandler {
             inRange(
                 body.requiredLong("fyStartDay"), 1, Month.of(month).length(false), "fyStartDay");
     int firstDay = (int) inRange(body.requiredLong("firstDayOfWeek"), 1, 7, "firstDayOfWeek");
+    return new Formats(locale, month, day, firstDay);
+  }
 
+  private static void save(DSLContext dsl, String subject, Formats in) {
     // updated_at_ms and user_id are left alone: the table's trigger sets the first.
     int changed =
         dsl.update(USER_SETTING)
-            .set(USER_SETTING.LOCALE, locale)
-            .set(USER_SETTING.FY_START_MONTH, (long) month)
-            .set(USER_SETTING.FY_START_DAY, (long) day)
-            .set(USER_SETTING.FIRST_DAY_OF_WEEK, (long) firstDay)
+            .set(USER_SETTING.LOCALE, in.locale())
+            .set(USER_SETTING.FY_START_MONTH, (long) in.fyStartMonth())
+            .set(USER_SETTING.FY_START_DAY, (long) in.fyStartDay())
+            .set(USER_SETTING.FIRST_DAY_OF_WEEK, (long) in.firstDayOfWeek())
             .where(
                 USER_SETTING.USER_ID.eq(
                     dsl.select(APP_USER.ID).from(APP_USER).where(APP_USER.SUBJECT.eq(subject))))
@@ -125,7 +164,32 @@ final class SettingsHandler {
     if (changed == 0) {
       throw notFound();
     }
-    ctx.json(read(dsl, subject));
+  }
+
+  /**
+   * Makes these the user's forecast accounts, leaving the rows that stay as they are. A uid that
+   * names no account is dropped: the account may have gone since the page listed it.
+   */
+  private static void saveForecastAccounts(DSLContext dsl, String subject, List<String> uids) {
+    // A write comes first, so that the transaction waits for its turn instead of failing.
+    dsl.deleteFrom(USER_FORECAST_ACCOUNT)
+        .where(
+            USER_FORECAST_ACCOUNT.USER_ID.eq(
+                dsl.select(APP_USER.ID).from(APP_USER).where(APP_USER.SUBJECT.eq(subject))))
+        .and(
+            USER_FORECAST_ACCOUNT.ACCOUNT_ID.notIn(
+                dsl.select(ACCOUNT.ID).from(ACCOUNT).where(ACCOUNT.UID.in(uids))))
+        .execute();
+    dsl.insertInto(
+            USER_FORECAST_ACCOUNT, USER_FORECAST_ACCOUNT.USER_ID, USER_FORECAST_ACCOUNT.ACCOUNT_ID)
+        .select(
+            dsl.select(APP_USER.ID, ACCOUNT.ID)
+                .from(APP_USER)
+                .crossJoin(ACCOUNT)
+                .where(APP_USER.SUBJECT.eq(subject))
+                .and(ACCOUNT.UID.in(uids)))
+        .onConflictDoNothing()
+        .execute();
   }
 
   private static long inRange(long value, int min, int max, String field) {
@@ -162,7 +226,25 @@ final class SettingsHandler {
       throw notFound();
     }
     return new UserSettings(
-        r.value1(), r.value2().intValue(), r.value3().intValue(), r.value4().intValue());
+        r.value1(),
+        r.value2().intValue(),
+        r.value3().intValue(),
+        r.value4().intValue(),
+        forecastAccounts(dsl, subject));
+  }
+
+  /** The open accounts the user picked, in display order; a closed one is only left out here. */
+  private static List<String> forecastAccounts(DSLContext dsl, String subject) {
+    return dsl.select(ACCOUNT.UID)
+        .from(USER_FORECAST_ACCOUNT)
+        .join(APP_USER)
+        .on(APP_USER.ID.eq(USER_FORECAST_ACCOUNT.USER_ID))
+        .join(ACCOUNT)
+        .on(ACCOUNT.ID.eq(USER_FORECAST_ACCOUNT.ACCOUNT_ID))
+        .where(APP_USER.SUBJECT.eq(subject))
+        .and(ACCOUNT.CLOSED_ON.isNull())
+        .orderBy(ACCOUNT.SORT_ORDER, ACCOUNT.NAME, ACCOUNT.ID)
+        .fetch(ACCOUNT.UID);
   }
 
   /**

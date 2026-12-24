@@ -5,18 +5,20 @@ import type { ForecastSet } from './forecast'
 import type { ForecastView } from './useForecastView'
 
 /** Why there is no forecast yet, or what went wrong getting it. */
-export function ForecastStatus({ view, notKept }: { view: ForecastView; notKept: boolean }) {
+export function ForecastStatus({ view }: { view: ForecastView }) {
   const { t } = useTranslation()
-  const { accounts, open, chosen, forecast, units } = view
+  const { choice, accounts, open, chosen, forecast, units } = view
   return (
     <>
-      {notKept && <Alert color="yellow">{t('bills.forecast.notRemembered')}</Alert>}
+      {choice.readFailed && <Alert color="yellow">{t('bills.forecast.choiceNotRead')}</Alert>}
+      {choice.saveFailed && <Alert color="yellow">{t('bills.forecast.choiceNotSaved')}</Alert>}
       {accounts.isError && <Alert color="red">{t('accounts.failed')}</Alert>}
       {accounts.data && open.length === 0 && <Text c="dimmed">{t('accounts.empty')}</Text>}
       {chosen !== null && chosen.length === 0 && open.length > 0 && (
         <Text c="dimmed">{t('bills.forecast.nonePicked')}</Text>
       )}
       {(accounts.isPending ||
+        choice.pending ||
         (forecast.isPending && forecast.fetchStatus !== 'idle') ||
         (forecast.isPlaceholderData && forecast.isFetching) ||
         units.isPending) && <Loader aria-label={t('bills.loading')} />}

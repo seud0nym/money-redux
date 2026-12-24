@@ -5,6 +5,7 @@ import type { components } from '../api/schema'
 import { FORMAT_SETTINGS_KEY } from './FormatSettings'
 
 export type UserSettings = components['schemas']['UserSettings']
+export type UserSettingsInput = components['schemas']['UserSettingsInput']
 
 const KEY = ['settings']
 
@@ -25,11 +26,11 @@ export function useSettings() {
   })
 }
 
-/** Saves all four settings; the server's answer replaces the cached ones. */
+/** Saves the four settings of the form, leaving the forecast choice as it is; the server's answer replaces the cached ones. */
 export function useSaveSettings() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async (body: UserSettings) => {
+    mutationFn: async (body: UserSettingsInput) => {
       const { data, error } = await api.PUT('/api/settings', { body })
       if (error || !data) throw apiError(error)
       return data

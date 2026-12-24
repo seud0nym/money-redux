@@ -6,13 +6,14 @@ import { formatMoney } from '../lib/money'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { addDays } from './forecast'
 import { useForecast } from './useBills'
+import type { ForecastChoice } from './useForecastChoice'
 
 /**
  * What every view of the forecast needs: the accounts, the choice less any that have closed, the
- * forecast for the next `days`, and how to name and format what is in it. `stored` is the accounts
- * picked, or null for the default set.
+ * forecast for the next `days`, and how to name and format what is in it.
  */
-export function useForecastView(stored: string[] | null, days: number) {
+export function useForecastView(choice: ForecastChoice, days: number) {
+  const stored = choice.uids
   const locale = useFormatLocale()
   const units = useMinorUnits()
   const accounts = useAccounts()
@@ -31,7 +32,11 @@ export function useForecastView(stored: string[] | null, days: number) {
     () => (stored === null || !accounts.data ? stored : stored.filter((u) => openUids.has(u))),
     [stored, accounts.data, openUids],
   )
-  const forecast = useForecast(chosen, addDays(today(), days), accounts.isSuccess)
+  const forecast = useForecast(
+    chosen,
+    addDays(today(), days),
+    accounts.isSuccess && !choice.pending,
+  )
   // Amounts are shown only once the book's minor units are known: a guessed scale misstates money.
   // No accounts picked shows no forecast, whatever the last one held.
   const f = units.data && !(chosen !== null && chosen.length === 0) ? forecast.data : undefined
@@ -40,7 +45,7 @@ export function useForecastView(stored: string[] | null, days: number) {
   const money = (cents: number, currency = f?.currency ?? '') =>
     formatMoney(cents, currency, digits(currency), locale)
 
-  return { locale, units, accounts, open, names, chosen, forecast, f, digits, money }
+  return { choice, locale, units, accounts, open, names, chosen, forecast, f, digits, money }
 }
 
 export type ForecastView = ReturnType<typeof useForecastView>

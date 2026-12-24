@@ -128,6 +128,16 @@ How V10 (`V10__investment_cash_forecast.sql`, issue #455) applies the default of
   does not take the rows for ones edited in the app (D15). Sync (D7) would not see this change by its time either, and
   need not: each copy of a book gets it by running the migration.
 
+How V11 (`V11__user_forecast_account.sql`, issue #351) implements `user_forecast_account` (section 3.1):
+
+- A link table, for D16's reasons against a list or JSON in a column of `user_setting`: the accounts are real
+  references, so one that is deleted leaves the choice by itself.
+- No row means the default set, so an emptied choice is the default set, not a forecast of nothing.
+- The two ids are the key and the sync key: `deleted_row.row_key` `["<user uid>","<account uid>"]`, and a trigger refuses
+  to update them. A row deleted by `CASCADE` with its user or account leaves no tombstone.
+- The row is not a use of the account: a re-import deletes an account gone from Money that only a choice names (D15).
+- Index `user_forecast_account (account_id)`, for the cascade.
+
 Enums used in several tables:
 
 | Enum | Values |
@@ -145,6 +155,8 @@ Enums used in several tables:
 erDiagram
   book ||--|| currency : "base currency"
   app_user ||--|| user_setting : has
+  app_user ||--o{ user_forecast_account : "forecasts"
+  account ||--o{ user_forecast_account : "picked in"
   currency ||--o{ exchange_rate : "from / to"
   account_group ||--o{ account : groups
   account_group ||--o{ account_kind_default : "default for"
@@ -394,6 +406,19 @@ Made with its user, from the locale's defaults (D17); existing settings are neve
 | `fy_start_month`, `fy_start_day` | INTEGER | no | financial-year start, e.g. 7 and 1; the day must exist in that month of a non-leap year |
 | `first_day_of_week` | INTEGER | no | 1 = Monday … 7 = Sunday (ISO) |
 | `updated_at_ms` | INTEGER | no | |
+
+#### `user_forecast_account`
+
+The accounts a user picked for the forecast (V11). A user with no row has the default set: every open account with
+`include_in_forecast`. A closed account keeps its row but is left out of the choice until it is reopened.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `user_id` | INTEGER FK `app_user` CASCADE | no | |
+| `account_id` | INTEGER FK `account` CASCADE | no | |
+| `updated_at_ms` | INTEGER | no | |
+
+PK `(user_id, account_id)`, `WITHOUT ROWID`. Index `(account_id)`.
 
 #### `currency`
 
@@ -1339,7 +1364,8 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   `amount_method` and `estimate_count` are Money's, like the rest of the schedule.
 - "Hidden instead of deleted" applies to payees, categories, securities and classification values (the tables with
   `is_hidden`). A row of any other table gone from Money that rows made in the app still use stops the re-import
-  (`DELETED_ROW_IN_USE`, with its Money id), and nothing changes.
+  (`DELETED_ROW_IN_USE`, with its Money id), and nothing changes. A user's forecast choice (`user_forecast_account`) is
+  not such a use: the account goes, and leaves the choice.
 - Money's INCOME and EXPENSE headings, in a book imported while they were kept as categories (issue #452): the two rows
   go, and every category under them moves to the top level (`imports/BookGroupings`).
   - A category made in the app moves up too, with its subcategories, before Money's rows are matched. Where its name is
@@ -1476,7 +1502,7 @@ if either is missing, in one transaction, and never changes existing rows. The s
 name `local`) every time it opens a book, standalone or server, with the machine's default locale. In v0.1, which had
 no login in either mode, the household shared that user. In server mode each user is now ensured with their subject at
 their first sign-in, or at their first request once the book is unlocked (issue #437). Their settings then start as a
-copy of the `local` user's, so a household keeps what it had chosen; `local` itself stays for standalone, and nobody is
+copy of the `local` user's (its forecast accounts included), so a household keeps what it had chosen; `local` itself stays for standalone, and nobody is
 it on a server. `BookSetup.create` makes no user.
 
 Settings defaults for a new user come from the locale, reduced to language, script and region (`en` when it names

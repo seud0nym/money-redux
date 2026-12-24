@@ -14,8 +14,8 @@ import { useTranslation } from 'react-i18next'
 import { dateFormatter } from '../lib/date'
 import { lowPoints } from './forecast'
 import { ForecastChart } from './ForecastChart'
-import { readForecastChoice, saveForecastChoice } from './forecastChoice'
 import { ForecastNotices, ForecastStatus } from './ForecastNotices'
+import { useForecastChoice } from './useForecastChoice'
 import { useForecastView } from './useForecastView'
 
 const HORIZONS = [30, 90, 365]
@@ -23,25 +23,19 @@ const HORIZONS = [30, 90, 365]
 /**
  * The forecast of several accounts and their total: pick the accounts, see the total's line and
  * each account's, switch lines on and off from the legend, and read the low points as text. The
- * picker starts from every open account included in forecasts and remembers what the user picks.
+ * picker starts from every open account included in forecasts; what the user picks is kept in their
+ * settings on the server.
  * It stands alone, so any page can place it.
  */
 export function AccountsForecast() {
   const { t } = useTranslation()
-  const [initial] = useState(readForecastChoice)
-  const [stored, setStored] = useState<string[] | null>(initial.choice)
+  const choice = useForecastChoice()
   const [days, setDays] = useState(90)
   const [showByAccount, setShowByAccount] = useState(false)
-  const view = useForecastView(stored, days)
+  const view = useForecastView(choice, days)
   const { locale, open, names, chosen, f, digits, money } = view
   // Until the forecast answers, the picker shows the choice; the default's accounts come with it.
   const value = chosen ?? (f?.accounts ?? []).map((a) => a.accountUid ?? '')
-  const [notKept, setNotKept] = useState(initial.failed)
-
-  const pick = (uids: string[]) => {
-    setStored(uids)
-    setNotKept(!saveForecastChoice(uids))
-  }
 
   const date = dateFormatter(locale)
   const baseCurrency = f?.currency ?? ''
@@ -57,7 +51,8 @@ export function AccountsForecast() {
           label={t('bills.forecast.accounts')}
           data={open.map((a) => ({ value: a.uid ?? '', label: a.name ?? '' }))}
           value={value}
-          onChange={pick}
+          onChange={choice.pick}
+          disabled={choice.pending}
           searchable
         />
         <Select
@@ -71,7 +66,7 @@ export function AccountsForecast() {
           onChange={(v) => v && setDays(Number(v))}
         />
       </Group>
-      <ForecastStatus view={view} notKept={notKept} />
+      <ForecastStatus view={view} />
       {f && (
         <>
           <Text data-testid="forecast-summary">

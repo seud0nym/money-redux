@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server.book;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.APP_USER;
+import static io.github.seud0nym.moneyredux.server.db.Tables.USER_FORECAST_ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.USER_SETTING;
 
 import java.time.temporal.WeekFields;
@@ -8,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import org.jooq.DSLContext;
 import org.jooq.exception.DataAccessException;
+import org.jooq.impl.DSL;
 
 /**
  * The people who use a book and their settings (docs/schema-design.md, section 3.1 and decision
@@ -64,7 +66,8 @@ public final class Users {
           settingsLocale.toLanguageTag(),
           fy[0],
           fy[1],
-          WeekFields.of(settingsLocale).getFirstDayOfWeek().getValue());
+          WeekFields.of(settingsLocale).getFirstDayOfWeek().getValue(),
+          null);
     } catch (DataAccessException e) {
       // The message can echo SQL with bound values (the subject and name), so only the reason is
       // kept.
@@ -74,9 +77,9 @@ public final class Users {
 
   /**
    * Makes sure someone who signed in to server mode has a user and settings: at first a copy of the
-   * {@link #LOCAL} user's settings, so that nobody's dates or language change when a household
-   * starts to sign in, or the defaults if the book has no such user. Existing rows are never
-   * changed, the {@link #LOCAL} user's included.
+   * {@link #LOCAL} user's settings, forecast accounts included, so that nobody's dates or language
+   * change when a household starts to sign in, or the defaults if the book has no such user.
+   * Existing rows are never changed, the {@link #LOCAL} user's included.
    *
    * @param subject the account's name in lower case
    * @param displayName the account's name
@@ -110,7 +113,8 @@ public final class Users {
           household.value1(),
           household.value2(),
           household.value3(),
-          household.value4());
+          household.value4(),
+          LOCAL);
     } catch (DataAccessException e) {
       throw new BookException(BookException.Reason.USER_SETUP_FAILED, e);
     }
@@ -129,7 +133,10 @@ public final class Users {
         .fetchOne(APP_USER.ID);
   }
 
-  /** Makes the rows that are missing, in one transaction; returns the user's id. */
+  /**
+   * Makes the rows that are missing, in one transaction; returns the user's id. New settings start
+   * with the forecast accounts of the user {@code forecastFrom}, or with none, the default set.
+   */
   private static long make(
       DSLContext dsl,
       String subject,
@@ -137,7 +144,8 @@ public final class Users {
       String locale,
       long fyStartMonth,
       long fyStartDay,
-      long firstDayOfWeek) {
+      long firstDayOfWeek,
+      String forecastFrom) {
     return dsl.transactionResult(
         cfg -> {
           DSLContext tx = cfg.dsl();
@@ -149,15 +157,29 @@ public final class Users {
               .doNothing()
               .execute();
           long id = tx.fetchValue(APP_USER.ID, APP_USER.SUBJECT.eq(subject));
-          tx.insertInto(USER_SETTING)
-              .set(USER_SETTING.USER_ID, id)
-              .set(USER_SETTING.LOCALE, locale)
-              .set(USER_SETTING.FY_START_MONTH, fyStartMonth)
-              .set(USER_SETTING.FY_START_DAY, fyStartDay)
-              .set(USER_SETTING.FIRST_DAY_OF_WEEK, firstDayOfWeek)
-              .onConflict(USER_SETTING.USER_ID)
-              .doNothing()
-              .execute();
+          int made =
+              tx.insertInto(USER_SETTING)
+                  .set(USER_SETTING.USER_ID, id)
+                  .set(USER_SETTING.LOCALE, locale)
+                  .set(USER_SETTING.FY_START_MONTH, fyStartMonth)
+                  .set(USER_SETTING.FY_START_DAY, fyStartDay)
+                  .set(USER_SETTING.FIRST_DAY_OF_WEEK, firstDayOfWeek)
+                  .onConflict(USER_SETTING.USER_ID)
+                  .doNothing()
+                  .execute();
+          if (made == 1 && forecastFrom != null) {
+            tx.insertInto(
+                    USER_FORECAST_ACCOUNT,
+                    USER_FORECAST_ACCOUNT.USER_ID,
+                    USER_FORECAST_ACCOUNT.ACCOUNT_ID)
+                .select(
+                    tx.select(DSL.val(id), USER_FORECAST_ACCOUNT.ACCOUNT_ID)
+                        .from(USER_FORECAST_ACCOUNT)
+                        .join(APP_USER)
+                        .on(APP_USER.ID.eq(USER_FORECAST_ACCOUNT.USER_ID))
+                        .where(APP_USER.SUBJECT.eq(forecastFrom)))
+                .execute();
+          }
           return id;
         });
   }

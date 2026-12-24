@@ -29,6 +29,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.SPLIT_CLASSIFICATIO
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.USER_FORECAST_ACCOUNT;
 
 import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
@@ -1578,9 +1579,10 @@ final class Reimport {
   }
 
   /**
-   * Whether any row of any table refers to this one. A transaction's schedule link does not count:
-   * a schedule gone from Money goes, and the link with it (the schema's {@code ON DELETE SET NULL}
-   * keeps the occurrence date).
+   * Whether any row of any table refers to this one. Two do not count: a transaction's schedule
+   * link, as a schedule gone from Money goes, and the link with it (the schema's {@code ON DELETE
+   * SET NULL} keeps the occurrence date); and a user's forecast choice, which is only a view of the
+   * accounts there are and loses one that goes ({@code ON DELETE CASCADE}).
    */
   private boolean referenced(Table<?> table, Record rec) {
     return referenced(db, table, rec, Set.of());
@@ -1594,6 +1596,7 @@ final class Reimport {
       for (ForeignKey<?, ?> fk : other.getReferences()) {
         if (!fk.getKey().getTable().equals(table)
             || own.contains(fk.getTable())
+            || fk.getTable().equals(USER_FORECAST_ACCOUNT)
             || (fk.getTable().equals(TXN) && fk.getFields().contains(TXN.SCHEDULE_ID))) {
           continue;
         }

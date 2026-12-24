@@ -72,6 +72,11 @@ final class RequestBody {
     return map.containsKey(field);
   }
 
+  /** Whether the property is present and not null. */
+  boolean given(String field) {
+    return map.get(field) != null;
+  }
+
   /** A string, or null when absent or null. */
   String optionalString(String field) {
     Object v = map.get(field);
@@ -146,6 +151,25 @@ final class RequestBody {
         throw badRequest(element);
       }
       out.add(of(m, allowed, element, element + "."));
+    }
+    return out;
+  }
+
+  /** An array of strings, at most {@code max} long, or null when absent or null. */
+  List<String> optionalStrings(String field, int max) {
+    Object v = map.get(field);
+    if (v == null) {
+      return null;
+    }
+    if (!(v instanceof List<?> list) || list.size() > max) {
+      throw badRequest(at(field));
+    }
+    List<String> out = new ArrayList<>(list.size());
+    for (int i = 0; i < list.size(); i++) {
+      if (!(list.get(i) instanceof String s)) {
+        throw badRequest(at(field) + "[" + i + "]");
+      }
+      out.add(s);
     }
     return out;
   }

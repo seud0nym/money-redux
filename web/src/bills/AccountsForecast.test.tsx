@@ -9,7 +9,6 @@ import { createI18n } from '../i18n'
 import { seedCurrencies, TEST_MINOR_UNITS } from '../test/currencies'
 import { AccountsForecast } from './AccountsForecast'
 import { forecastOption } from './ForecastChart'
-import { readForecastChoice, saveForecastChoice } from './forecastChoice'
 
 // Synthetic data only.
 const accounts = {
@@ -63,7 +62,31 @@ const forecastSet = {
 }
 
 const get = vi.fn()
-vi.mock('../api/client', () => ({ api: { GET: (...a: unknown[]) => get(...a) } }))
+const put = vi.fn()
+vi.mock('../api/client', () => ({
+  api: { GET: (...a: unknown[]) => get(...a), PUT: (...a: unknown[]) => put(...a) },
+}))
+
+// The settings as the server keeps them: a save is what the next read answers.
+let kept: string[] = []
+const settings = () => ({
+  locale: 'en-US',
+  fyStartMonth: 1,
+  fyStartDay: 1,
+  firstDayOfWeek: 7,
+  forecastAccountUids: kept,
+})
+/** Answers each path with its synthetic data, unless `over` has another answer for it. */
+const serve = (over: Record<string, () => Promise<unknown>> = {}) =>
+  get.mockImplementation((path: string) => {
+    if (over[path]) return over[path]()
+    const data =
+      path === '/api/accounts' ? accounts : path === '/api/settings' ? settings() : forecastSet
+    return Promise.resolve({ data, error: undefined })
+  })
+const never = () => new Promise(() => {})
+const answer = (data: unknown) => () => Promise.resolve({ data, error: undefined })
+const refuse = () => Promise.resolve({ data: undefined, error: { code: 'INTERNAL', params: {} } })
 // jsdom has no layout: the chart is checked through its options below.
 vi.mock('./ForecastChart', async (orig) => ({
   ...(await orig<typeof import('./ForecastChart')>()),
@@ -72,8 +95,7 @@ vi.mock('./ForecastChart', async (orig) => ({
   ),
 }))
 
-function renderForecast(withCurrencies = true) {
-  const client = createQueryClient()
+function renderForecast(withCurrencies = true, client = createQueryClient()) {
   if (withCurrencies) seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
   return render(
@@ -87,30 +109,35 @@ function renderForecast(withCurrencies = true) {
   )
 }
 
+const accountsInput = () =>
+  within(screen.getByRole('region', { name: 'Forecast' }))
+    .getAllByLabelText('Accounts')
+    .find((el) => el.tagName === 'INPUT')!
+const toggleSaver = async () => {
+  await userEvent.click(accountsInput())
+  await userEvent.click(await screen.findByRole('option', { name: 'Canary Saver' }))
+}
+const pills = () =>
+  Array.from(
+    screen.getByRole('region', { name: 'Forecast' }).querySelectorAll('.mantine-Pill-root'),
+  ).map((el) => el.textContent)
+
 const forecastCalls = () => get.mock.calls.filter(([p]) => p === '/api/forecast')
 
 beforeEach(() => {
-  localStorage.clear()
+  kept = []
   get.mockReset()
-  get.mockImplementation((path: string) =>
-    Promise.resolve(
-      path === '/api/accounts'
-        ? { data: accounts, error: undefined }
-        : { data: forecastSet, error: undefined },
-    ),
-  )
+  serve()
+  put.mockReset()
+  put.mockImplementation((_: string, { body }: { body: { forecastAccountUids: string[] } }) => {
+    kept = body.forecastAccountUids
+    return Promise.resolve({ data: settings(), error: undefined })
+  })
 })
 
 describe('currency metadata', () => {
   it('shows no amounts until the currencies are known', async () => {
-    get.mockImplementation((path: string) =>
-      path === '/api/currencies'
-        ? new Promise(() => {})
-        : Promise.resolve({
-            data: path === '/api/accounts' ? accounts : forecastSet,
-            error: undefined,
-          }),
-    )
+    serve({ '/api/currencies': never })
     renderForecast(false)
     await waitFor(() => expect(forecastCalls().length).toBeGreaterThan(0))
     expect(screen.queryByTestId('forecast-summary')).not.toBeInTheDocument()
@@ -119,32 +146,18 @@ describe('currency metadata', () => {
 })
 
 describe('changing the choice', () => {
-  const open = async () => {
-    const section = screen.getByRole('region', { name: 'Forecast' })
-    await userEvent.click(
-      within(section)
-        .getAllByLabelText('Accounts')
-        .find((el) => el.tagName === 'INPUT')!,
-    )
-  }
-
   it('shows a loader over the previous forecast while the next one loads', async () => {
-    saveForecastChoice(['a-1'])
+    kept = ['a-1']
     renderForecast()
     await screen.findByTestId('chart')
-    get.mockImplementation((path: string) =>
-      path === '/api/forecast'
-        ? new Promise(() => {})
-        : Promise.resolve({ data: accounts, error: undefined }),
-    )
-    await open()
-    await userEvent.click(await screen.findByRole('option', { name: 'Canary Saver' }))
+    serve({ '/api/forecast': never })
+    await toggleSaver()
     expect(await screen.findByLabelText('Loading')).toBeInTheDocument()
     expect(screen.getByTestId('chart')).toBeInTheDocument()
   })
 
   it('shows no forecast once every account is cleared', async () => {
-    saveForecastChoice(['a-1'])
+    kept = ['a-1']
     renderForecast()
     await screen.findByTestId('chart')
     const section = screen.getByRole('region', { name: 'Forecast' })
@@ -162,22 +175,13 @@ describe('account picker', () => {
     renderForecast()
     await screen.findByTestId('chart')
     expect(forecastCalls()[0][1].params.query.account).toEqual([])
-    const section = screen.getByRole('region', { name: 'Forecast' })
-    const picked = Array.from(section.querySelectorAll('.mantine-Pill-root')).map(
-      (el) => el.textContent,
-    )
-    expect(picked).toEqual(['Canary Cheque', 'Canary Saver', 'Canary Euro'])
+    expect(pills()).toEqual(['Canary Cheque', 'Canary Saver', 'Canary Euro'])
   })
 
-  it('offers open accounts only, forecasts the choice and remembers it', async () => {
+  it('offers open accounts only, forecasts the choice and saves it, nothing else', async () => {
     renderForecast()
     await screen.findByTestId('chart')
-    const section = screen.getByRole('region', { name: 'Forecast' })
-    await userEvent.click(
-      within(section)
-        .getAllByLabelText('Accounts')
-        .find((el) => el.tagName === 'INPUT')!,
-    )
+    await userEvent.click(accountsInput())
     expect(screen.queryByRole('option', { name: 'Canary Old' })).not.toBeInTheDocument()
     await userEvent.click(await screen.findByRole('option', { name: 'Canary Saver' }))
     await waitFor(() =>
@@ -188,41 +192,27 @@ describe('account picker', () => {
         }),
       ).toBe(true),
     )
-    expect(readForecastChoice().choice).toEqual(['a-1', 'a-4'])
+    expect(put.mock.calls).toEqual([
+      ['/api/settings', { body: { forecastAccountUids: ['a-1', 'a-4'] } }],
+    ])
   })
 
   it('offers an open account the default set leaves out, and forecasts it once picked', async () => {
     const without = { ...forecastSet, accounts: [forecastSet.accounts[0]] }
-    get.mockImplementation((path: string) =>
-      Promise.resolve({ data: path === '/api/accounts' ? accounts : without, error: undefined }),
-    )
+    serve({ '/api/forecast': answer(without) })
     renderForecast()
     await screen.findByTestId('chart')
-    const section = screen.getByRole('region', { name: 'Forecast' })
-    await userEvent.click(
-      within(section)
-        .getAllByLabelText('Accounts')
-        .find((el) => el.tagName === 'INPUT')!,
-    )
-    await userEvent.click(await screen.findByRole('option', { name: 'Canary Saver' }))
+    await toggleSaver()
     await waitFor(() =>
       expect(forecastCalls().at(-1)![1].params.query.account).toEqual(['a-1', 'a-2']),
     )
   })
 
-  it('uses the remembered choice, dropping accounts that have closed', async () => {
-    saveForecastChoice(['a-2', 'a-3'])
+  it('uses the saved choice, dropping accounts that have closed or gone', async () => {
+    kept = ['a-2', 'a-3', 'a-gone']
     renderForecast()
     await screen.findByTestId('chart')
     expect(forecastCalls()[0][1].params.query.account).toEqual(['a-2'])
-  })
-
-  it('ignores a remembered value that is not a list of account uids', () => {
-    expect(readForecastChoice()).toEqual({ choice: null, failed: false })
-    localStorage.setItem('money-redux.forecast.accounts', '{"a":1}')
-    expect(readForecastChoice()).toEqual({ choice: null, failed: true })
-    localStorage.setItem('money-redux.forecast.accounts', 'not json')
-    expect(readForecastChoice()).toEqual({ choice: null, failed: true })
   })
 })
 
@@ -234,15 +224,12 @@ describe('omitted accounts and low points', () => {
 
   it('says which card is set to pay its statement balance but has no bill that pays it', async () => {
     const [first, ...rest] = forecastSet.accounts
-    get.mockImplementation((path: string) =>
-      Promise.resolve({
-        data:
-          path === '/api/accounts'
-            ? accounts
-            : { ...forecastSet, accounts: [{ ...first, paymentMissing: true }, ...rest] },
-        error: undefined,
+    serve({
+      '/api/forecast': answer({
+        ...forecastSet,
+        accounts: [{ ...first, paymentMissing: true }, ...rest],
       }),
-    )
+    })
     renderForecast()
     expect(
       await screen.findByText(/^Canary Cheque is set to pay its statement balance/),
@@ -277,53 +264,96 @@ describe('omitted accounts and low points', () => {
   })
 })
 
-describe('remembering the choice', () => {
-  it('reads and saves without throwing when the browser blocks storage', () => {
-    const blocked = {
-      getItem: () => {
-        throw new Error('blocked')
-      },
-      setItem: () => {
-        throw new Error('blocked')
-      },
-    }
-    expect(readForecastChoice(blocked)).toEqual({ choice: null, failed: true })
-    expect(saveForecastChoice(['a-1'], blocked)).toBe(false)
-    expect(saveForecastChoice(['a-1'], localStorage)).toBe(true)
-  })
-
-  it('survives a browser that throws on touching localStorage at all', () => {
-    const spy = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
-      throw new Error('blocked')
-    })
-    expect(readForecastChoice()).toEqual({ choice: null, failed: true })
-    expect(saveForecastChoice(['a-1'])).toBe(false)
-    spy.mockRestore()
-  })
-
-  it('tells the user when a remembered choice could not be read', async () => {
-    localStorage.setItem('money-redux.forecast.accounts', 'not json')
+describe('keeping the choice on the server', () => {
+  it('waits for the saved choice before asking for a forecast or offering the picker', async () => {
+    serve({ '/api/settings': never })
     renderForecast()
-    expect(await screen.findByText(/would not keep or return your choice/)).toBeInTheDocument()
+    await waitFor(() => expect(get.mock.calls.some(([p]) => p === '/api/accounts')).toBe(true))
+    expect(screen.getByLabelText('Loading')).toBeInTheDocument()
+    expect(accountsInput()).toBeDisabled()
+    expect(forecastCalls()).toHaveLength(0)
+  })
+
+  it('starts from the choice saved elsewhere since the last visit', async () => {
+    const client = createQueryClient()
+    kept = ['a-1']
+    const { unmount } = renderForecast(true, client)
+    await screen.findByTestId('chart')
+    unmount()
+    kept = ['a-2']
+    renderForecast(true, client)
+    await waitFor(() => expect(pills()).toEqual(['Canary Saver']))
+  })
+
+  it('starts the next visit from the choice just saved, before it is read again', async () => {
+    const client = createQueryClient()
+    const { unmount } = renderForecast(true, client)
+    await screen.findByTestId('chart')
+    await toggleSaver()
+    await waitFor(() => expect(kept).toEqual(['a-1', 'a-4']))
+    unmount()
+    serve({ '/api/settings': never })
+    renderForecast(true, client)
+    await waitFor(() => expect(pills()).toEqual(['Canary Cheque', 'Canary Euro']))
+  })
+
+  it('saves clearing every account as the default set, for the next visit', async () => {
+    const client = createQueryClient()
+    kept = ['a-1']
+    const { unmount } = renderForecast(true, client)
+    await screen.findByTestId('chart')
+    const section = screen.getByRole('region', { name: 'Forecast' })
+    await userEvent.click(section.querySelector('.mantine-Pill-remove')!)
+    await screen.findByText('Pick at least one account to see its forecast.')
+    await waitFor(() => expect(kept).toEqual([]))
+    unmount()
+    renderForecast(true, client)
+    await waitFor(() => expect(forecastCalls().at(-1)![1].params.query.account).toEqual([]))
+  })
+
+  it('saves quick picks one after the other, so the last one is kept', async () => {
+    const release: (() => void)[] = []
+    put.mockImplementation(
+      (_: string, { body }: { body: { forecastAccountUids: string[] } }) =>
+        new Promise((resolve) =>
+          release.push(() => {
+            kept = body.forecastAccountUids
+            resolve({ data: settings(), error: undefined })
+          }),
+        ),
+    )
+    renderForecast()
+    await screen.findByTestId('chart')
+    await toggleSaver()
+    await userEvent.click(await screen.findByRole('option', { name: 'Canary Euro' }))
+    // The picker shows both picks although the first is still being saved.
+    expect(pills()).toEqual(['Canary Cheque'])
+    expect(put).toHaveBeenCalledTimes(1)
+    release[0]()
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
+    release[1]()
+    await waitFor(() => expect(kept).toEqual(['a-1']))
+    expect(pills()).toEqual(['Canary Cheque'])
+  })
+
+  it('says when the saved choice could not be read, and uses the default set', async () => {
+    serve({ '/api/settings': refuse })
+    renderForecast()
+    expect(await screen.findByText(/^Your choice of accounts could not be loaded/)).toBeVisible()
     await screen.findByTestId('chart')
     expect(forecastCalls()[0][1].params.query.account).toEqual([])
   })
 
-  it('tells the user when the choice could not be kept', async () => {
+  it('says when the choice could not be saved, and still forecasts it', async () => {
+    put.mockImplementation(refuse)
     renderForecast()
     await screen.findByTestId('chart')
-    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('full')
-    })
-    const section = screen.getByRole('region', { name: 'Forecast' })
-    await userEvent.click(
-      within(section)
-        .getAllByLabelText('Accounts')
-        .find((el) => el.tagName === 'INPUT')!,
+    await toggleSaver()
+    expect(await screen.findByText(/^Your choice of accounts could not be saved/)).toBeVisible()
+    expect(pills()).toEqual(['Canary Cheque', 'Canary Euro'])
+    await waitFor(() =>
+      expect(forecastCalls().at(-1)![1].params.query.account).toEqual(['a-1', 'a-4']),
     )
-    await userEvent.click(await screen.findByRole('option', { name: 'Canary Saver' }))
-    expect(await screen.findByText(/would not keep or return your choice/)).toBeInTheDocument()
-    spy.mockRestore()
   })
 })
 
