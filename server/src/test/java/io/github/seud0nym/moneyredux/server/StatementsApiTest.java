@@ -44,6 +44,7 @@ class StatementsApiTest extends ScheduleApiTestBase {
   private String sav;
   private String card;
   private String cat;
+  private String payee;
   private final List<String> messages = new CopyOnWriteArrayList<>();
   private final List<WebSocket> sockets = new ArrayList<>();
 
@@ -59,6 +60,7 @@ class StatementsApiTest extends ScheduleApiTestBase {
     sav = account("CANARY_SAVINGS", "bank");
     card = account("CANARY_CARD", "credit_card");
     cat = category("CANARY_BILLS", null, 0);
+    payee = payee("CANARY_PAYEE");
   }
 
   @AfterEach
@@ -70,24 +72,40 @@ class StatementsApiTest extends ScheduleApiTestBase {
 
   // ---- seeding ---------------------------------------------------------------------------------
 
-  /** A transaction with its one split line. */
+  /** A transaction with its one split line, and a canary in every text of both. */
   private String seed(String accountUid, String date, long cents, String state)
       throws SQLException {
     String uid = Uid.next();
     exec(
-        "insert into txn(uid, account_id, posted_on, kind, amount_cents, cleared_state, is_void)"
-            + " values (?, ?, ?, 'standard', ?, ?, 0)",
+        "insert into txn(uid, account_id, posted_on, kind, amount_cents, cleared_state, is_void,"
+            + " payee_id, memo, number)"
+            + " values (?, ?, ?, 'standard', ?, ?, 0, ?, 'CANARY_MEMO', 'CANARY_NUMBER')",
         uid,
         id("account", accountUid),
         date,
         cents,
-        state);
+        state,
+        id("payee", payee));
     exec(
-        "insert into txn_split(uid, txn_id, line_no, amount_cents) values (?, ?, 0, ?)",
+        "insert into txn_split(uid, txn_id, line_no, amount_cents, memo)"
+            + " values (?, ?, 0, ?, 'CANARY_LINE')",
         Uid.next(),
         id("txn", uid),
         cents);
     return uid;
+  }
+
+  /** Makes the first lines of two transactions the two sides of a transfer. */
+  private void link(String a, String b) throws SQLException {
+    String line =
+        "(select id from txn_split where line_no = 0"
+            + " and txn_id = (select id from txn where uid = ?))";
+    String link = "update txn_split set transfer_split_id = " + line + " where id = " + line;
+    conn.setAutoCommit(false);
+    exec(link, a, b);
+    exec(link, b, a);
+    conn.commit();
+    conn.setAutoCommit(true);
   }
 
   private String cleared(long cents) throws SQLException {
@@ -747,13 +765,7 @@ class StatementsApiTest extends ScheduleApiTestBase {
   void aTransferIsReconciledOneSideAtATime() throws Exception {
     String out = seed(chq, "2024-12-10", -900, "uncleared");
     String in = seed(sav, "2024-12-10", 900, "uncleared");
-    conn.setAutoCommit(false);
-    String line = "(select id from txn_split where txn_id = (select id from txn where uid = ?))";
-    String link = "update txn_split set transfer_split_id = " + line + " where id = " + line;
-    exec(link, in, out);
-    exec(link, out, in);
-    conn.commit();
-    conn.setAutoCommit(true);
+    link(out, in);
     long other = revision(in);
 
     JsonNode d = start(0, -900);
@@ -1017,6 +1029,30 @@ class StatementsApiTest extends ScheduleApiTestBase {
     assertEquals(0, count("statement_cleared_before"));
     start(chq, withFeeAndInterest(0));
     assertEquals(7, count("txn"));
+  }
+
+  @Test
+  void aDiscardIsRefusedWholeWhenItsFeeIsNowOneLineOfAnotherSplit() throws Exception {
+    String wasOpen = uncleared(3);
+    ObjectNode in = input(END, 0, 0);
+    in.set("fee", entry(-300, END, null));
+    JsonNode d = start(chq, in);
+    ticks(d, List.of(wasOpen), List.of(), 200);
+    String other = seed(sav, END, 500, "uncleared");
+    exec("update txn_split set amount_cents = 300 where txn_id = ?", id("txn", other));
+    exec(
+        "insert into txn_split(uid, txn_id, line_no, amount_cents, memo)"
+            + " values (?, ?, 1, 200, 'CANARY_LINE')",
+        Uid.next(),
+        id("txn", other));
+    link(entryUid(d, "fee"), other);
+    d = detail(d);
+
+    JsonNode refused = send("DELETE", path(uid(d), "", version(d)), null, 409);
+
+    assertError(refused, "TRANSFER_IN_SPLIT", null);
+    assertEquals(d, detail(d));
+    assertEquals("cleared", state(wasOpen));
   }
 
   @Test
