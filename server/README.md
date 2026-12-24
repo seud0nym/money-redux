@@ -636,6 +636,9 @@ nothing. `GET /api/bills`, entering and skipping bills, and the forecast read th
   a schedule keeps them only as imported: it may switch from them to `fixed` or `average`, never to them
   (`SCHEDULE_METHOD_NOT_ALLOWED`), and `loan` needs its principal line. A `PUT` keeps the lines it names by `uid`;
   a kept line keeps its loan part while its category and transfer account are unchanged.
+- A bill that pays a credit card may pay another amount than its own (schema design D20): the statement balance, on a
+  card with that rule, or what is left of the minimum on the card's latest finished statement, for the first payment
+  after it. The bills list, the forecast and entering the bill give the same amount; the schedule's detail keeps its own.
 - The next due date: on create, `nextDueOn` or the rule's first date on or after `startOn`. On a `PUT`, `nextDueOn`
   when given; otherwise the stored date while the rule (frequency, interval, days, start) is unchanged, and the new
   rule's first date on or after the stored one when it changes (`Recurrence.firstOnOrAfter`). Exceptions on or after

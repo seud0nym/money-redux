@@ -568,7 +568,7 @@ Download settings (OFX URL, FID) are added with that feature.
 | `minimum_payment_cents` | INTEGER | yes | credit card, `>= 0` |
 | `payment_due_day` | INTEGER | yes | 1–31 or -1 (last day) |
 | `statement_day` | INTEGER | yes | credit card (V9): the day its statement closes, 1–31 (a shorter month closes on its last day) or -1 (last day) |
-| `payment_rule` | TEXT enum | yes | credit card (V9, D20): what a bill that pays the card pays. Null: the amount on the bill; `statement_balance`; `minimum` (reserved, refused by the API until it is built) |
+| `payment_rule` | TEXT enum | yes | credit card (V9, D20): what a bill that pays the card pays. Null: the amount on the bill; `statement_balance`; `minimum` (reserved, refused by the API until it is built). Unless it is `statement_balance`, the first payment after a finished statement pays the statement's minimum (D20) |
 | `annual_rate_e6` | INTEGER | yes | informational rate for bank or card accounts; may be negative. Loans use `loan_rate` |
 | `loyalty_program_id` | FK `loyalty_program` SET NULL | yes | the program this card earns into |
 | `notes` | TEXT | yes | |
@@ -936,7 +936,7 @@ Scheduled bills, deposits and transfers (Money's frequency rules).
 | `account_id` | FK `account` CASCADE | yes | null: a reminder with no pay-from account (Money allows it) |
 | `payee_id` | FK `payee` SET NULL | yes | |
 | `memo`, `number` | TEXT | yes | |
-| `amount_cents` | INTEGER | no | next payment, signed for `account_id`. Not used for a card line whose card has a payment rule: that is worked out (D20) |
+| `amount_cents` | INTEGER | no | next payment, signed for `account_id`. Not used for a card line that D20 works out: one that pays a statement balance, or a statement's minimum |
 | `amount_method` | TEXT enum | no | `fixed`, `average` (of the last `estimate_count` payments), `card_spending` (Money's planner spending), `loan` (worked out from `loan`) |
 | `estimate_count` | INTEGER | yes | for `average` |
 | `frequency` | TEXT enum | no | |
@@ -1123,7 +1123,7 @@ because it would split the balance across two tables.
 | Recurrence | `frequency` + `interval_count` + `month_day`/`month_day_2`, as staging. Covers every Money frequency staging accepts | RFC 5545 RRULE text: more general, but harder to validate and to query |
 | Next due | Stored `next_due_on`, advanced when an occurrence is entered or skipped | Always derived from `start_on` and `occurrences_done`: cannot represent Money's moved dates (money-notes: segment rule) |
 | One-off changes | `schedule_exception` | Editing the series (loses the rule) |
-| Estimated amounts | `amount_method` + `estimate_count`; `amount_cents` holds the current figure (a card with a payment rule overrides it, D20) | Recompute only: the forecast needs a stored figure |
+| Estimated amounts | `amount_method` + `estimate_count`; `amount_cents` holds the current figure (a card's payment rule or statement minimum overrides it, D20) | Recompute only: the forecast needs a stored figure |
 | Loan payment split | `schedule_split.loan_part`; principal and interest recomputed for each occurrence from `loan` and `loan_rate` with `interest_rule` | Store every future split: wrong as soon as a payment or rate changes |
 | Link to entered rows | `txn.schedule_id` + `schedule_occurrence_on` | — |
 
@@ -2495,6 +2495,25 @@ How a payment is worked out, in Java and exactly, by `Occurrences`:
 - **Entering the bill** uses booked transactions alone, like a loan payment (`Occurrences`): a charge that is only
   projected has not happened.
 
+**A finished statement's minimum (issue #538).** On an open card with no rule, or the `minimum` rule once it is allowed,
+the statement says what the next payment will be. When the card's latest finished statement (D22) has a
+`minimum_payment_cents`, `ScheduleStore` gives that amount to one occurrence:
+
+- **Which payment.** The first one due after the statement date, over every bill that pays the card (as above); two due on
+  the same day go by schedule id. A moved occurrence uses the date it was moved to. A skipped one is not a payment. One
+  with a changed amount keeps it, and is still the first. Once the first has been entered, there is no other: the rest
+  pay the amount on the bill, until #353 works them out.
+- **For how long.** Up to 31 days after the statement date. A payment due later is for the next statement, whose minimum
+  is not known, so it pays the amount on the bill. Without this limit, someone who pays by hand and skips the bill would
+  see the old statement's minimum, or nothing, on every coming bill until the next statement is finished.
+- **How much.** The minimum, less the payments booked on the card after the statement date and in those 31 days; never
+  less than zero. A payment is a transfer or an uncategorised amount into the card. A credit with a category is a refund:
+  it lowers the debt, but a card still asks for its minimum. Only booked payments count, so the bills list, the forecast
+  and entering the bill always agree.
+- **When.** The bill's own date. `statement.payment_due_on` is what the statement says and moves nothing.
+
+A latest statement without a minimum changes nothing, and an earlier one's is not used in its place.
+
 The import sets the rule on a card Money pays in full (issue #261, section 6.1); Money's setting is on the card too.
 
 The bills list shows the same amounts as the forecast. A card with the rule and no active bill that pays it is flagged on
@@ -2601,7 +2620,7 @@ account can be) and not accounts kept by valuation (`is_value_only`).
 **Paying a card.** After finishing a card's statement: pay now, or later, which does nothing. The amount is the closing balance for a card paid
 in full, else the minimum payment if one was entered, else what the user types, less payments made since the statement
 date. The bill used is the one D20 finds; without one, a transfer to the card is opened, already filled in. For a card not paid in full, the forecast uses the statement's minimum for the
-next payment.
+next payment (D20).
 
 **Re-importing from Money.** Money wins, as D15 says.
 

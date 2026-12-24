@@ -35,6 +35,10 @@ import java.util.TreeMap;
  * by another bill); never less than zero. In a projection the card's movements are the booked ones
  * and every projected one, taken in due-date order as for loans; entering a payment uses the booked
  * ones alone.
+ *
+ * <p>The first payment of any other card after a finished statement pays what is left of the
+ * statement's minimum. The caller works that amount out from booked payments alone ({@link
+ * Minimum}), so it is the same in a projection and when entered.
  */
 public final class Occurrences {
 
@@ -85,6 +89,16 @@ public final class Occurrences {
    */
   public record CardPayment(long accountId, int statementDay, int line, boolean fromCard) {}
 
+  /**
+   * What one occurrence pays a card because of the minimum on the card's statement, in place of the
+   * line's stored amount. An occurrence whose amount the user changed keeps that amount.
+   *
+   * @param occurrenceOn the rule date of the occurrence
+   * @param line the index of the transfer line that pays the card
+   * @param amountCents the line's amount, signed for the schedule's account
+   */
+  public record Minimum(LocalDate occurrenceOn, int line, long amountCents) {}
+
   /** The booked transactions the amounts are worked out from; void ones are not counted. */
   public interface BookedBalance {
     /** The sum of an account's transactions dated before a day. */
@@ -111,6 +125,7 @@ public final class Occurrences {
    * @param enteredDates rule dates already linked to transactions
    * @param accountId the schedule's own account, or null
    * @param cardPayments the cards it pays the statement balance of; empty for most schedules
+   * @param minimums the occurrences that pay a card's statement minimum; empty for most schedules
    */
   public record Plan(
       Recurrence rule,
@@ -124,7 +139,8 @@ public final class Occurrences {
       Loan loan,
       Set<LocalDate> enteredDates,
       Long accountId,
-      List<CardPayment> cardPayments) {
+      List<CardPayment> cardPayments,
+      List<Minimum> minimums) {
 
     public Plan {
       lines =
@@ -132,6 +148,7 @@ public final class Occurrences {
       changes = Map.copyOf(changes);
       enteredDates = Set.copyOf(enteredDates);
       cardPayments = List.copyOf(cardPayments);
+      minimums = List.copyOf(minimums);
     }
 
     /** The same plan with other exceptions. */
@@ -148,7 +165,28 @@ public final class Occurrences {
           loan,
           enteredDates,
           accountId,
-          cardPayments);
+          cardPayments,
+          minimums);
+    }
+
+    /** The same plan with one more occurrence that pays a statement's minimum. */
+    public Plan withMinimum(Minimum more) {
+      List<Minimum> all = new ArrayList<>(minimums);
+      all.add(more);
+      return new Plan(
+          rule,
+          nextDueOn,
+          endOn,
+          maxOccurrences,
+          occurrencesDone,
+          amountCents,
+          lines,
+          changes,
+          loan,
+          enteredDates,
+          accountId,
+          cardPayments,
+          all);
     }
   }
 
@@ -476,6 +514,18 @@ public final class Occurrences {
         }
       }
     }
+    if (!changed) {
+      for (Minimum m : p.minimums()) {
+        if (m.occurrenceOn().equals(on)) {
+          amount =
+              BigInteger.valueOf(amount)
+                  .subtract(BigInteger.valueOf(amounts[m.line()]))
+                  .add(BigInteger.valueOf(m.amountCents()))
+                  .longValueExact();
+          amounts[m.line()] = m.amountCents();
+        }
+      }
+    }
     return new Work(index, on, dueOn(p, on), amount, amounts, changed);
   }
 
@@ -688,6 +738,24 @@ public final class Occurrences {
       }
     }
     return false;
+  }
+
+  /**
+   * The plan's first occurrence, by due date, that pays a card and is due after {@code after} and
+   * on or before {@code until}; null when there is none. One whose amount the user changed to take
+   * money out of the card does not pay it.
+   *
+   * @param line the index of the transfer line that pays the card
+   * @param fromCard the schedule is the card's own
+   */
+  public static Occurrence firstPayment(
+      Plan p, int line, boolean fromCard, LocalDate after, LocalDate until) {
+    return upTo(p, 0, until).stream()
+        .filter(w -> w.due.isAfter(after))
+        .filter(w -> !w.amountChanged || Long.signum(w.amounts[line]) != (fromCard ? -1 : 1))
+        .min(Comparator.comparing((Work w) -> w.due).thenComparing(w -> w.on))
+        .map(Work::done)
+        .orElse(null);
   }
 
   /** The occurrence's amount is worked out from the statement of a card it pays. */
