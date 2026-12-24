@@ -430,7 +430,7 @@ class BookStarterTest {
   }
 
   @Test
-  @SuppressWarnings("try") // The reader is closed inside its try, before the check.
+  @SuppressWarnings("try") // javac warns of the close() inside the try.
   void aBookFoundDamagedOnceOpenKeepsNoConnectionEvenIfItsLogIsInUse() throws Exception {
     Path file = canaryBook();
     // An index, which the look before opening leaves unread, but finding the user reads.
