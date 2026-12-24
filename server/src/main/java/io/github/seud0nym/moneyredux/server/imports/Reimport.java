@@ -26,6 +26,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY_PRICE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SPLIT_CLASSIFICATION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.STATEMENT_CLEARED_BEFORE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
@@ -1579,10 +1580,11 @@ final class Reimport {
   }
 
   /**
-   * Whether any row of any table refers to this one. Two do not count: a transaction's schedule
+   * Whether any row of any table refers to this one. Three do not count: a transaction's schedule
    * link, as a schedule gone from Money goes, and the link with it (the schema's {@code ON DELETE
-   * SET NULL} keeps the occurrence date); and a user's forecast choice, which is only a view of the
-   * accounts there are and loses one that goes ({@code ON DELETE CASCADE}).
+   * SET NULL} keeps the occurrence date); a user's forecast choice, which is only a view of the
+   * accounts there are and loses one that goes ({@code ON DELETE CASCADE}); and a statement's note
+   * that a transaction was cleared before it, which goes with the transaction in the same way.
    */
   private boolean referenced(Table<?> table, Record rec) {
     return referenced(db, table, rec, Set.of());
@@ -1597,6 +1599,7 @@ final class Reimport {
         if (!fk.getKey().getTable().equals(table)
             || own.contains(fk.getTable())
             || fk.getTable().equals(USER_FORECAST_ACCOUNT)
+            || fk.getTable().equals(STATEMENT_CLEARED_BEFORE)
             || (fk.getTable().equals(TXN) && fk.getFields().contains(TXN.SCHEDULE_ID))) {
           continue;
         }

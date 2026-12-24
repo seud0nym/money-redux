@@ -43,7 +43,7 @@ class ViewIndexCoverageTest extends SchemaV1Support {
     probe("v_split_classification", "select * from v_split_classification", "sc", "tc");
     probe("v_chk_split_totals", "select * from v_chk_split_totals", "t");
     probe("v_chk_transfers", "select * from v_chk_transfers", "s");
-    probe("v_chk_statement_links", "select * from v_chk_statement_links", "t", "st");
+    probe("v_chk_statement_links", "select * from v_chk_statement_links", "t", "st", "cb");
     probe("v_chk_categories", "select * from v_chk_categories", "c");
     probe("v_chk_investment_txns", "select * from v_chk_investment_txns", "t", "i");
     probe("v_chk_investment_cash", "select * from v_chk_investment_cash", "s");

@@ -223,7 +223,7 @@ class SchemaV1LedgerTest extends SchemaV1Support {
     assertThrows(SQLException.class, () -> stmt(a, "2024-01-31", "done")); // same date
     stmt(b, "2024-01-31", "done"); // other account
     stmt(a, "2024-02-29", "open");
-    assertThrows(SQLException.class, () -> stmt(a, "2024-03-31", "open")); // second open
+    // A second open statement is allowed since V12 (D22): SchemaV12Test covers it.
     stmt(a, "2024-03-31", "done");
     assertThrows(SQLException.class, () -> stmt(b, "2024-02-30", "done"));
     assertThrows(SQLException.class, () -> stmt(b, "2024-03-31", "closed"));
