@@ -13,17 +13,45 @@ Money was discontinued years ago, but plenty of people still keep their books in
 without losing any history: import your `.mny` file, then carry on recording, reconciling and forecasting, on your
 PC or from your phone.
 
-**Status: early development.** Nothing here is ready for everyday use yet.
+**Status: early development.** It can already hold and run your books, but it is young: keep your Money file, and make
+backups.
 
-## What it will do (v1)
+## What works now
 
-- Import everything from a Microsoft Money file: accounts, transactions, splits, transfers, categories, payees,
-  investments, loans, scheduled bills and budgets.
-- Fast keyboard-driven transaction entry, and reconciliation against statements.
-- Scheduled bills and a cash-flow forecast.
-- A proper investments page: holdings, gains and market value.
-- A simple monthly budget, adjustable reports, multiple currencies.
-- Run it on one PC, or on a home server and use it from any device in a browser.
+- **Import from Microsoft Money:** accounts, transactions, splits, transfers, categories, payees, investments, loans,
+  scheduled bills and budgets. Import a newer copy of the file later, and the book follows it.
+- **Accounts and transactions:** a register with keyboard entry; add, edit and close accounts; tidy payees and
+  categories.
+- **Bills and deposits,** and a cash-flow forecast over several accounts.
+- **Investments:** holdings, gains and market value, with prices you type in.
+- **A Home page** with favourite accounts, coming bills, the forecast, spending and investments.
+- **An encrypted book,** opened with a password or a recovery key, and encrypted backups you make and restore in the
+  app.
+- **On one PC, or on a home server** that everyone in the household signs in to from a browser.
+
+## Still to come (v1)
+
+- Reconciliation against statements.
+- A screen for a simple monthly budget. Budgets are imported from Money, but not shown yet.
+- Adjustable reports.
+- Several currencies. For now the import treats every account as being in the book's base currency, so a Money file with
+  accounts in other currencies does not come over correctly. The totals of accounts you add in another currency are
+  not converted.
+
+The [milestones](https://github.com/seud0nym/money-redux/milestones) show what is planned next.
+
+## Importing your Money file
+
+1. In Money, make a copy of your file (a backup is a different format: copy the `.mny` file itself), and close Money.
+2. Start Money Redux. When it asks you to set up your book, choose *Import from Microsoft Money*. Do this before you
+   set up an empty book: a Money file cannot be imported into a book that already has its own categories.
+3. Choose the file, type its password if it has one, and choose how to protect the new book. The page also explains an
+   optional step, done in Money first, that lets the import recover your account numbers.
+4. Save the recovery key you are shown. It is the only other way into the book if you forget the password.
+
+The Money file is only read, never changed. You can go on using Money and import the file again under *Import*: the
+Money file then wins, so changes made here to what came from Money are undone. The app asks before it removes entries
+you made here.
 
 ## How it is built
 
@@ -36,7 +64,7 @@ diagnosed, including with AI coding assistants, without exposing anyone's financ
 
 ## Building
 
-You need JDK 25 and Maven 3.9 or later.
+You need JDK 25, Maven 3.9 or later, and Node (the version in [`web/.nvmrc`](web/.nvmrc)) for the web UI.
 
 ```
 mvn -B verify
@@ -77,7 +105,7 @@ Double-clicking the jar does the same on a desktop where `.jar` files open with 
 server on a free loopback port and opens the app in its own window; closing the window stops the server. For a
 household server, add `--mode=server` (settings: [`server/README.md`](server/README.md)).
 
-The Money importer can already be run on its own: see [`importer/mny/README.md`](importer/mny/README.md).
+The Money importer can also be run on its own, without the app: see [`importer/mny/README.md`](importer/mny/README.md).
 
 ## Installing on Windows
 
@@ -106,7 +134,7 @@ The installer is written to `server/target/installer`.
 ## Running in a container
 
 A container image for server mode is published to the GitHub Container Registry on every push to `main`
-(`ghcr.io/seud0nym/money-redux:main`) and on every `v*` tag (`:1.2.3`, `:1.2` and `:latest`). It runs as a
+(`ghcr.io/seud0nym/money-redux:main`) and on every release (`:1.2.3`, `:1.2` and `:latest`). It runs as a
 non-root user, listens on port 8080 and keeps all its files in the `/data` volume. Back up that volume to back up
 your books.
 
