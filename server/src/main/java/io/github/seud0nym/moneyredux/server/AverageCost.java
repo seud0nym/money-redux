@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server;
 import java.math.BigInteger;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -51,11 +52,6 @@ final class AverageCost {
       }
       return Holdings.LONG_REMOVES.contains(activity) ? REMOVE : ADD;
     }
-
-    /** The same for both sides of a transfer, so that they are taken one after the other. */
-    private long pair() {
-      return transferTxnId == null ? txnId : Math.min(txnId, transferTxnId);
-    }
   }
 
   /**
@@ -84,8 +80,6 @@ final class AverageCost {
   private static final Comparator<Dated> ORDER =
       Comparator.comparing(Dated::postedOn)
           .thenComparingInt(Dated::step)
-          .thenComparingLong(Dated::pair)
-          .thenComparing(a -> !Holdings.LONG_REMOVES.contains(a.activity()))
           .thenComparingLong(Dated::txnId);
 
   private final Holdings.Units inTodaysUnits;
@@ -105,7 +99,22 @@ final class AverageCost {
    */
   static Map<Long, Result> of(List<Dated> activities, List<Holdings.Split> splits) {
     AverageCost work = new AverageCost(splits);
-    activities.stream().sorted(ORDER).forEach(work::apply);
+    List<Dated> ordered = activities.stream().sorted(ORDER).toList();
+    int next = 0;
+    while (next < ordered.size()) {
+      Dated a = ordered.get(next);
+      int from = next++;
+      if (a.step() != LINKED_TRANSFER) {
+        work.apply(a);
+        continue;
+      }
+      while (next < ordered.size()
+          && ordered.get(next).step() == LINKED_TRANSFER
+          && ordered.get(next).postedOn().equals(a.postedOn())) {
+        next++;
+      }
+      work.applyTransfers(ordered.subList(from, next));
+    }
     Map<Long, Result> out = new HashMap<>();
     work.pools.forEach(
         (account, p) ->
@@ -139,6 +148,51 @@ final class AverageCost {
     // Anything else is income, an expense or a short sale: it does not change what was paid.
   }
 
+  /**
+   * One day's linked transfers, each out followed by its in. Units can move on from an account the
+   * day they reach it, whichever was entered first, so an out waits while its account holds too few
+   * and another can go before it. When none can, the first entered goes.
+   */
+  private void applyTransfers(List<Dated> day) {
+    Map<Long, Dated> outs = new LinkedHashMap<>();
+    Map<Long, Dated> insByOut = new HashMap<>();
+    for (Dated a : day) {
+      if (a.activity().equals("transfer_out")) {
+        outs.put(a.txnId(), a);
+      }
+    }
+    for (Dated a : day) {
+      if (a.activity().equals("transfer_in")) {
+        if (outs.containsKey(a.transferTxnId())) {
+          insByOut.put(a.transferTxnId(), a);
+        } else {
+          // Its other side is on an earlier day, or not in the book.
+          apply(a);
+        }
+      }
+    }
+    while (!outs.isEmpty()) {
+      Dated out =
+          outs.values().stream()
+              .filter(this::holdsEnough)
+              .findFirst()
+              .orElseGet(() -> outs.values().iterator().next());
+      outs.remove(out.txnId());
+      apply(out);
+      Dated in = insByOut.get(out.txnId());
+      if (in != null) {
+        apply(in);
+      }
+    }
+  }
+
+  private boolean holdsEnough(Dated out) {
+    Pool pool = pools.get(out.accountId());
+    BigInteger held = pool == null ? BigInteger.ZERO : pool.units;
+    return out.quantityE8() == null
+        || inTodaysUnits.scaled(out.quantityE8(), out.postedOn()).compareTo(held) <= 0;
+  }
+
   private BigInteger cents(long cents) {
     return BigInteger.valueOf(cents).multiply(denominator);
   }
@@ -157,13 +211,18 @@ final class AverageCost {
 
   /** Adds an activity's units, at this cost; null if it is unknown. */
   private void add(Pool pool, Dated a, BigInteger cost) {
-    boolean known = pool.cost != null && cost != null && a.quantityE8() != null;
-    pool.cost = known ? pool.cost.add(cost) : null;
-    if (a.quantityE8() != null) {
-      pool.units = pool.units.add(inTodaysUnits.scaled(a.quantityE8(), a.postedOn()));
+    if (a.quantityE8() == null) {
+      pool.cost = null;
+      return;
     }
-    if (pool.cost == null && pool.units.signum() == 0) {
-      // More had gone than was recorded, and this makes up for it: nothing is held.
+    pool.cost = pool.cost == null || cost == null ? null : pool.cost.add(cost);
+    changeUnits(pool, inTodaysUnits.scaled(a.quantityE8(), a.postedOn()));
+  }
+
+  /** Changes the units held. When that leaves none, what they cost is known again: nothing. */
+  private static void changeUnits(Pool pool, BigInteger change) {
+    pool.units = pool.units.add(change);
+    if (pool.cost == null && change.signum() != 0 && pool.units.signum() == 0) {
       pool.cost = BigInteger.ZERO;
     }
   }
@@ -193,10 +252,7 @@ final class AverageCost {
       multiplyDenominator(pool.units.divide(common));
       pool.cost = pool.cost.subtract(share);
     }
-    pool.units = pool.units.subtract(quantity);
-    if (pool.cost == null && pool.units.signum() == 0) {
-      pool.cost = BigInteger.ZERO;
-    }
+    changeUnits(pool, quantity.negate());
     return share;
   }
 

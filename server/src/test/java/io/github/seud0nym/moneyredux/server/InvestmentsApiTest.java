@@ -2617,6 +2617,55 @@ class InvestmentsApiTest {
   }
 
   @Test
+  void aFirstActivityWithoutAQuantityLeavesTheCostOfLaterBuysUnknown() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", null, 500, 0); // nothing held yet, and 500 paid for it
+    inv(a, "2024-02-01", s, "buy", 10 * U, 1_000, 0);
+    inv(a, "2024-03-01", s, "sell", 4 * U, 600, 0);
+
+    JsonNode h = holding(a, s);
+
+    assertCents(6 * U, h, "quantityE8");
+    assertNullField(h, "costBasisCents");
+    assertNullField(h, "realisedGainCents");
+  }
+
+  @Test
+  void transfersOnOneDayCarryTheCostOnWhicheverWasEnteredFirst() throws Exception {
+    String a = account("CANARY_SHARES a", "investment");
+    String b = account("CANARY_SHARES b", "investment");
+    String c = account("CANARY_SHARES c", "investment");
+    String s = security("CANARY_FUND");
+    // From b to c is entered before the transfer from a to b that brings b the units.
+    String outB = inv(b, "2024-02-01", s, "transfer_out", 4 * U);
+    String inC = inv(c, "2024-02-01", s, "transfer_in", 4 * U);
+    linkTransfer(outB, inC);
+    String outA = inv(a, "2024-02-01", s, "transfer_out", 5 * U);
+    String inB = inv(b, "2024-02-01", s, "transfer_in", 5 * U);
+    linkTransfer(outA, inB);
+    inv(a, "2024-01-01", s, "buy", 10 * U, 10_000, 0);
+
+    assertAverage(5_000, 0, holding(a, s)); // 10,000 x 5/10
+    assertAverage(1_000, 0, holding(b, s)); // 5,000 x 1/5
+    assertAverage(4_000, 0, holding(c, s)); // 5,000 x 4/5
+  }
+
+  @Test
+  void transfersOnOneDayThatNoAccountHoldsEnoughForHaveAnUnknownCost() throws Exception {
+    String a = account("CANARY_SHARES a", "investment");
+    String b = account("CANARY_SHARES b", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", U, 100, 0);
+    String outA = inv(a, "2024-02-01", s, "transfer_out", 5 * U);
+    String inB = inv(b, "2024-02-01", s, "transfer_in", 5 * U);
+    linkTransfer(outA, inB);
+
+    assertNullField(holding(a, s), "costBasisCents");
+    assertNullField(holding(b, s), "costBasisCents");
+  }
+
+  @Test
   void aSaleWhileTheCostIsUnknownLeavesTheGainUnknownAfterTheCostRecovers() throws Exception {
     String a = account("CANARY_SHARES", "investment");
     String s = security("CANARY_FUND");

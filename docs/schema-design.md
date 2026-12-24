@@ -2611,6 +2611,7 @@ One pool of units and cost for each account and security, its activities taken i
 - **Short sales** and income and expense activities do not touch the pool. A short sale's own gain is not counted, as
   with lots, and the cost is unknown while one is open.
 - **On one day**, for which Money records no times: adds, returns of capital, transfers between accounts, then removals.
+  A transfer out of an account that does not hold enough yet waits for the day's other transfers.
 - **Splits** put every quantity in today's units first.
 - **Unknown, not guessed:** an add or a removal without a quantity, or a removal of more than was held, makes the cost
   unknown until nothing is held. A sale or a return of capital made meanwhile leaves the gain unknown for good.
