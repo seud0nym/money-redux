@@ -279,7 +279,8 @@ public final class SignIn {
 
   /**
    * Changes the password of the user signed in, once they have typed the current one, and ends
-   * their other sessions; the one that made the change goes on.
+   * their other sessions. The one that made the change goes on, under a new cookie, so a copy of
+   * the old one is of no more use.
    *
    * @throws ApiException as {@link #signIn} for the current password, and 500 {@code
    *     INTERNAL_ERROR}
@@ -294,6 +295,10 @@ public final class SignIn {
     }
     log.event(Code.SIGN_IN_PASSWORD_CHANGED).emit();
     sessions.endOthersOf(current);
+    String token = sessions.renew(current);
+    if (token != null) {
+      setCookie(ctx, token, "");
+    }
   }
 
   // ---- inside; callers hold the lock ------------------------------------------------------------

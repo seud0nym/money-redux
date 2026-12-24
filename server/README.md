@@ -173,7 +173,7 @@ Decision: `docs/architecture.md`, Sign-in. Server mode only: each person signs i
 - **Other people.** *Settings → People* lists the accounts, and adds and removes them, after you type your own
   password. Everyone who signs in can use everything; there are no roles. Removing an account signs that person out
   everywhere. Their own settings stay in the book for if the name is added again.
-- **Your own password.** *Settings → People → Change password*, on your own line, takes the password you have now and the
+- **Your own password.** *Settings → People → Change your password*, on your own line, takes the password you have now and the
   new one twice. Your sessions elsewhere end; the browser that made the change stays signed in.
 - **A password needs TLS or loopback** (Secrets over TLS, below). From another machine over plain HTTP nobody can sign
   in: put a proxy that adds TLS in front, or accept the risk with `allow-plain-secrets=true`. In a container even the

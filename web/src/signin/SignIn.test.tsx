@@ -311,7 +311,7 @@ describe('people in Settings', () => {
   it('changes your own password, after the current one and the new one twice', async () => {
     server.post.mockResolvedValueOnce(refuse('SIGN_IN_FAILED'))
     renderApp('/settings')
-    await userEvent.click(await screen.findByRole('button', { name: 'Change password' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Change your password' }))
     const dialog = within(await screen.findByRole('dialog'))
     const submit = dialog.getByRole('button', { name: 'Change' })
     await userEvent.type(dialog.getByLabelText('Current password'), 'wrong')
@@ -337,7 +337,7 @@ describe('people in Settings', () => {
     server.secretsAllowed = false
     renderApp('/settings')
     expect(await screen.findByText(`${NAME} (you)`)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Change password' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change your password' })).not.toBeInTheDocument()
   })
 
   it('is not shown in standalone', async () => {

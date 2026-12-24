@@ -67,11 +67,15 @@ final class Sessions {
 
   /** Starts a session; returns its token, which is not kept. */
   synchronized String start(UserAccounts.User user) {
-    byte[] bytes = new byte[TOKEN_BYTES];
-    RANDOM.nextBytes(bytes);
-    String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    String token = newToken();
     byToken.put(key(token), new Session(user, clock.millis()));
     return token;
+  }
+
+  private static String newToken() {
+    byte[] bytes = new byte[TOKEN_BYTES];
+    RANDOM.nextBytes(bytes);
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
   }
 
   /**
@@ -116,6 +120,21 @@ final class Sessions {
 
   void endAllOf(UserAccounts.User user) {
     endAll(s -> s.user.subject().equals(user.subject()));
+  }
+
+  /**
+   * Gives the session a new token in place of its old one, which no longer finds it: whoever else
+   * holds a copy of the cookie is left out. The session and what it holds open go on.
+   *
+   * @return the new token, or null when the session has ended
+   */
+  synchronized String renew(Session session) {
+    if (session.ended || !byToken.values().remove(session)) {
+      return null;
+    }
+    String token = newToken();
+    byToken.put(key(token), session);
+    return token;
   }
 
   /** Ends every session of the session's user but this one. */

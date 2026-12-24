@@ -289,12 +289,15 @@ final class SignInHandler {
     try (SecretBody body = SecretBody.read(ctx, Set.of(NAME, PASSWORD, OWN_PASSWORD))) {
       char[] name = newName(body);
       byte[] password = bytes(body, PASSWORD);
-      byte[] own = bytes(body, OWN_PASSWORD);
+      byte[] own = null;
       try {
+        own = bytes(body, OWN_PASSWORD);
         signIn.addUser(ctx, own, name, password);
       } finally {
         Arrays.fill(password, (byte) 0);
-        Arrays.fill(own, (byte) 0);
+        if (own != null) {
+          Arrays.fill(own, (byte) 0);
+        }
       }
     }
     users(ctx);
@@ -358,7 +361,8 @@ final class SignInHandler {
       operationId = "changePassword",
       summary = "Server mode: change your own password, after the current one is typed",
       description =
-          "Ends your other sessions; this one goes on. Errors: 400 INVALID_REQUEST, 401"
+          "Ends your other sessions; this one goes on, with a new cookie. Errors: 400"
+              + " INVALID_REQUEST, 401"
               + " SIGN_IN_FAILED (the current password), 403 SECRET_NEEDS_TLS, 429"
               + " UNLOCK_THROTTLED (retryAfterSeconds).",
       tags = {"Sign-in"},
@@ -387,12 +391,15 @@ final class SignInHandler {
     BookHandler.requireSafeForSecrets(ctx);
     try (SecretBody body = SecretBody.read(ctx, Set.of(PASSWORD, OWN_PASSWORD))) {
       byte[] password = bytes(body, PASSWORD);
-      byte[] own = bytes(body, OWN_PASSWORD);
+      byte[] own = null;
       try {
+        own = bytes(body, OWN_PASSWORD);
         signIn.changePassword(ctx, own, password);
       } finally {
         Arrays.fill(password, (byte) 0);
-        Arrays.fill(own, (byte) 0);
+        if (own != null) {
+          Arrays.fill(own, (byte) 0);
+        }
       }
     }
     answer(ctx, true);

@@ -1170,7 +1170,7 @@
       "removeTitle": "Remove {{name}}?",
       "removeSelf": "You will be signed out and can no longer sign in. Nothing in the book is removed.",
       "removeOther": "They will be signed out and can no longer sign in. Nothing in the book is removed.",
-      "changePassword": "Change password",
+      "changePassword": "Change your password",
       "changeTitle": "Change your password",
       "changeIntro": "You stay signed in here. You are signed out everywhere else.",
       "change": "Change",

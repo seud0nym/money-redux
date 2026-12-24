@@ -670,9 +670,12 @@ class ServerSignInTest {
     Resp changed = post("/api/users/password", passwordChange(NEW_PW, PW), alice);
     assertEquals(200, changed.status(), changed.body());
     assertTrue(changed.json().get("signedIn").asBoolean());
+    String renewed = session(changed);
     assertClosedForSessionEnd(elsewhere);
     assertEquals(401, status(aliceAgain));
-    assertEquals(200, status(alice));
+    // A copy of the cookie from before the change is of no more use.
+    assertEquals(401, status(alice));
+    assertEquals(200, status(renewed));
     assertEquals(200, status(bob));
     assertFalse(here.closed.isDone(), "the session that made the change stays");
     assertFalse(bobs.closed.isDone(), "another user's socket stays open");
@@ -680,7 +683,10 @@ class ServerSignInTest {
     assertError(post("/api/sign-in", creds(ALICE, PW), null), 401, "SIGN_IN_FAILED");
     signIn(ALICE, NEW_PW);
     signIn(BOB, BOB_PW);
-    assertEquals(List.of(ALICE + ":true", BOB + ":false"), users(get("/api/users", alice)));
+    assertEquals(List.of(ALICE + ":true", BOB + ":false"), users(get("/api/users", renewed)));
+
+    assertEquals(200, post("/api/sign-out", null, renewed).status());
+    assertClosedForSessionEnd(here);
 
     stopServer();
     startServer();
