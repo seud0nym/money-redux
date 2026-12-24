@@ -11,11 +11,13 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY_PRICE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SPLIT_CLASSIFICATION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.STATEMENT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
 
 import io.github.seud0nym.moneyredux.server.CategoryStore;
+import io.github.seud0nym.moneyredux.server.StatementStore;
 import io.github.seud0nym.moneyredux.server.TxnStore;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -37,7 +39,8 @@ import org.jooq.impl.DSL;
  * the Money file puts the accounts that come from it back to what it says, so an entry made in the
  * app in one of them goes. Kept, it would leave the account at another balance than Money's, and
  * the same entry made in both would be there twice. So does a price the app holds for a security
- * from Money, which would give an investment account another value than Money's.
+ * from Money, which would give an investment account another value than Money's, and a statement
+ * reconciled in the app, as what is cleared and reconciled in Money's accounts is Money's (D22).
  *
  * <p>Each row removed is counted by table, for the user to confirm and for the re-import's counts.
  */
@@ -51,6 +54,7 @@ final class AppEntries {
 
   private final DSLContext db;
   private final Map<Table<?>, Long> removed = new LinkedHashMap<>();
+  private long unfinishedStatements;
 
   AppEntries(DSLContext db) {
     this.db = db;
@@ -59,6 +63,11 @@ final class AppEntries {
   /** How many rows were removed, by table. */
   Map<Table<?>, Long> removed() {
     return removed;
+  }
+
+  /** How many finished statements of accounts made in the app were made unfinished again. */
+  long unfinishedStatements() {
+    return unfinishedStatements;
   }
 
   AppRemoval removal(List<String> appAccounts) {
@@ -70,7 +79,7 @@ final class AppEntries {
         total += e.getValue();
       }
     }
-    return new AppRemoval(total, rows, appAccounts);
+    return new AppRemoval(total, rows, unfinishedStatements, appAccounts);
   }
 
   private void count(Table<?> t, long n) {
@@ -78,16 +87,33 @@ final class AppEntries {
   }
 
   /**
-   * Removes the transactions, valuations and schedules made in the app in an account from Money,
-   * whatever its currency. A transfer goes with both its sides: one between such an account and one
-   * made in the app takes its line out of the transaction in the other account too, and so does one
-   * the app made from an imported line, which Money's own line then replaces.
+   * Removes the statements of an account from Money, finished or not, and the transactions,
+   * valuations and schedules made in the app in one, whatever its currency. A transfer goes with
+   * both its sides: one between such an account and one made in the app takes its line out of the
+   * transaction in the other account too, and so does one the app made from an imported line, which
+   * Money's own line then replaces. A finished statement in the other account that no longer
+   * balances without it is unfinished again.
    */
   void removeFromMoneysAccounts() {
+    // What was ticked for one is on none from here (the schema's ON DELETE SET NULL). Money's
+    // cleared state comes back with Money's other values.
+    count(
+        STATEMENT,
+        db.deleteFrom(STATEMENT).where(STATEMENT.ACCOUNT_ID.in(moneysAccounts())).execute());
+    Map<Long, Long> before = finishedDifferences();
     Set<Long> doomed =
         new LinkedHashSet<>(db.select(TXN.ID).from(TXN).where(inMoney()).fetchSet(TXN.ID));
     removeOtherSides(doomed);
     deleteTxns(doomed);
+    finishedDifferences()
+        .forEach(
+            (statement, difference) -> {
+              // One that did not balance before either, and has lost nothing, is left alone.
+              if (difference != 0 && !difference.equals(before.get(statement))) {
+                StatementStore.makeUnfinished(db, statement);
+                unfinishedStatements++;
+              }
+            });
 
     // A schedule is in every account it names (as for an account's currency, D21).
     Condition fromMoney =
@@ -129,6 +155,10 @@ final class AppEntries {
                 .execute());
       }
     }
+  }
+
+  private Map<Long, Long> finishedDifferences() {
+    return StatementStore.finishedDifferences(db, ACCOUNT.MNY_ID.isNull());
   }
 
   private static org.jooq.Select<org.jooq.Record1<Long>> moneysAccounts() {

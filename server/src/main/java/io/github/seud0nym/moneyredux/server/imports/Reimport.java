@@ -26,6 +26,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY_PRICE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SPLIT_CLASSIFICATION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.STATEMENT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.STATEMENT_CLEARED_BEFORE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
@@ -1103,6 +1104,10 @@ final class Reimport {
     verify();
     Writer.checkViews(db, log);
 
+    // Money has no statements, so no spec has them: only what the app's lost is counted.
+    EnumMap<SyncAction, Long> statements = new EnumMap<>(SyncAction.class);
+    statements.put(SyncAction.MADE_UNFINISHED, app.unfinishedStatements());
+    counts.put(STATEMENT, statements);
     app.removed().forEach((t, n) -> counts.get(t).put(SyncAction.APP_REMOVED, n));
     List<String> appAccounts = appAccounts();
     AppRemoval removal = app.removal(appAccounts);
@@ -1114,6 +1119,7 @@ final class Reimport {
     for (Spec s : SPECS) {
       synced.put(s.name(), counts.get(s.table));
     }
+    synced.put(STATEMENT.getName(), statements);
     ImportResult result = new ImportResult(runId, moneyCounts(), synced, adopt, appAccounts);
     db.update(IMPORT_RUN)
         .set(IMPORT_RUN.STATUS, "done")

@@ -487,7 +487,7 @@
       "copied": "Copied",
       "optional": "You can skip this: the import works without it, but account numbers are left empty."
     },
-    "reimportNotice": "Importing this book’s Money file again puts what came from Money back to what the file says. Any merges, renames, moves and added aliases made here to Money’s payees and categories are undone, so while you still import from Money, make those changes there.",
+    "reimportNotice": "Importing this book’s Money file again puts what came from Money back to what the file says. Any merges, renames, moves and added aliases made here to Money’s payees and categories are undone, so while you still import from Money, make those changes there. Reconciling done here in Money’s accounts is undone too: their statements are removed, and what is cleared or reconciled is again what Money says.",
     "file": "Money file",
     "password": "Password (if the file has one)",
     "bookPasswordKept": "This book keeps its own password. The Money file’s password is used only to read the file, so if you have changed it in Money, the book’s password stays as it was.",
@@ -530,7 +530,9 @@
     "appAccounts": "These accounts were made here and are not in the Money file, so they are left alone. If Money has one of them under another name, it is in this book twice.",
     "removal": {
       "title": "Entries made here would be removed",
-      "intro": "A re-import puts the accounts that come from Money back to what the Money file says. This would remove what you added to them here, prices entered here for Money’s securities, and payees, categories and classification values made here that nothing uses any more:",
+      "intro": "A re-import puts the accounts that come from Money back to what the Money file says. This would remove what you added to them here, their statements reconciled here, prices entered here for Money’s securities, and payees, categories and classification values made here that nothing uses any more:",
+      "unfinished_one": "{{count, number}} finished statement of an account made here would no longer balance without these entries, so it would be unfinished again. It is not removed.",
+      "unfinished_other": "{{count, number}} finished statements of accounts made here would no longer balance without these entries, so they would be unfinished again. They are not removed.",
       "confirm_one": "Remove this {{count, number}} entry made here",
       "confirm_other": "Remove these {{count, number}} entries made here",
       "again": "To go ahead, tick the box, enter the Money file’s password again if it has one, and choose Import."
@@ -618,6 +620,7 @@
       "DELETED": "{{count, number}} deleted",
       "HIDDEN": "{{count, number}} hidden",
       "APP_REMOVED": "{{count, number}} made here removed",
+      "MADE_UNFINISHED": "{{count, number}} unfinished again",
       "REPLACED_APP_EDITS": "{{count, number}} edits made here replaced"
     },
     "table": {
@@ -644,7 +647,8 @@
       "budget_group": "Budget groups",
       "budget_line": "Budget lines",
       "budget_line_month": "Budget line months",
-      "savings_goal": "Savings goals"
+      "savings_goal": "Savings goals",
+      "statement": "Statements"
     },
     "reason": {
       "EXTRACT_FAILED": "The Money file could not be read. Check that it is a Money file and that the password is right.",

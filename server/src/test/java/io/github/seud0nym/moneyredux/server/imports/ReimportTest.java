@@ -43,18 +43,21 @@ import io.github.seud0nym.moneyredux.server.Tidying;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.db.tables.records.CategoryRecord;
+import io.github.seud0nym.moneyredux.server.db.tables.records.StatementRecord;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.jooq.Record;
 import org.jooq.Table;
 import org.jooq.TableField;
@@ -98,6 +101,9 @@ class ReimportTest {
           BUDGET_LINE_MONTH,
           SAVINGS_GOAL,
           BOOK);
+
+  /** What reconciling in the app writes, which a Money import does not. */
+  private static final List<Table<?>> APP_TABLES = List.of(STATEMENT, STATEMENT_CLEARED_BEFORE);
 
   @TempDir Path tmp;
 
@@ -235,10 +241,10 @@ class ReimportTest {
 
   // ---- helpers ----
 
-  /** Every row of every imported table, in key order: to tell that nothing changed. */
+  /** Every row of every imported table and every statement, in key order: did anything change? */
   private Map<String, List<Map<String, Object>>> snapshot() {
     Map<String, List<Map<String, Object>>> all = new LinkedHashMap<>();
-    for (Table<?> t : TABLES) {
+    for (Table<?> t : Stream.concat(TABLES.stream(), APP_TABLES.stream()).toList()) {
       all.put(
           t.getName(),
           bk.dsl().selectFrom(t).orderBy(t.getPrimaryKey().getFields()).fetch().intoMaps());
@@ -2183,32 +2189,246 @@ class ReimportTest {
     assertEquals(0, bk.dsl().fetchCount(PAYEE, PAYEE.MNY_ID.eq(203L)));
   }
 
-  @Test
-  void aGoneTransactionOnlyNotedAsClearedBeforeAStatementGoesWithItsNote() {
-    run(money());
-    long txn = id(TXN, 1006);
-    long statement =
-        bk.dsl()
-            .insertInto(STATEMENT)
-            .set(STATEMENT.UID, Uid.next())
-            .set(
-                STATEMENT.ACCOUNT_ID,
-                bk.dsl().select(TXN.ACCOUNT_ID).from(TXN).where(TXN.ID.eq(txn)))
-            .set(STATEMENT.STATEMENT_ON, "2024-01-31")
-            .set(STATEMENT.OPENING_BALANCE_CENTS, 0L)
-            .set(STATEMENT.CLOSING_BALANCE_CENTS, 0L)
-            .set(STATEMENT.STATUS, "open")
-            .returning(STATEMENT.ID)
-            .fetchSingle()
-            .getId();
+  // ---- reconciling done in the app (issue #533) ----
+
+  /** A statement of the account with this id, for transactions of {@code closing} in all. */
+  private long statement(long accountId, String on, long closing, String status) {
+    return bk.dsl()
+        .insertInto(STATEMENT)
+        .set(STATEMENT.UID, Uid.next())
+        .set(STATEMENT.ACCOUNT_ID, accountId)
+        .set(STATEMENT.STATEMENT_ON, on)
+        .set(STATEMENT.OPENING_BALANCE_CENTS, 0L)
+        .set(STATEMENT.CLOSING_BALANCE_CENTS, closing)
+        .set(STATEMENT.STATUS, status)
+        .set(STATEMENT.FINISHED_AT_MS, "done".equals(status) ? 1L : null)
+        .returning(STATEMENT.ID)
+        .fetchSingle()
+        .getId();
+  }
+
+  /** Ticks a transaction for a statement, as the app does: reconciled once that is finished. */
+  private void tick(long txnId, long statementId) {
+    String status = statementOf(statementId).getStatus();
+    bk.dsl()
+        .update(TXN)
+        .set(TXN.STATEMENT_ID, statementId)
+        .set(TXN.CLEARED_STATE, "done".equals(status) ? "reconciled" : "cleared")
+        .where(TXN.ID.eq(txnId))
+        .execute();
+  }
+
+  private void noteClearedBefore(long txnId, long statementId) {
     bk.dsl()
         .insertInto(STATEMENT_CLEARED_BEFORE)
-        .set(STATEMENT_CLEARED_BEFORE.STATEMENT_ID, statement)
-        .set(STATEMENT_CLEARED_BEFORE.TXN_ID, txn)
+        .set(STATEMENT_CLEARED_BEFORE.STATEMENT_ID, statementId)
+        .set(STATEMENT_CLEARED_BEFORE.TXN_ID, txnId)
         .execute();
+  }
+
+  private StatementRecord statementOf(long id) {
+    return bk.dsl().fetchSingle(STATEMENT, STATEMENT.ID.eq(id));
+  }
+
+  /** A transaction's cleared state, and the id of the statement it is ticked for or null. */
+  private List<Object> clearedOf(long txnId) {
+    var t = bk.dsl().fetchSingle(TXN, TXN.ID.eq(txnId));
+    return Arrays.asList(t.getClearedState(), t.getStatementId());
+  }
+
+  private void assertNothingToSync(ImportResult r) {
+    for (SyncAction a : SyncAction.values()) {
+      assertEquals(0L, r.synced(a), a + " over every table");
+    }
+  }
+
+  @Test
+  void statementsOfMoneysAccountsGoOnceConfirmedAndMoneysClearedStatesComeBack() {
+    StagingSupplier file =
+        () ->
+            money()
+                .set("txn", 1001, "cleared_state", "reconciled")
+                .set("txn", 1002, "cleared_state", "cleared");
+    run(file.get());
+    long bank = id(ACCOUNT, 101);
+    long finished = statement(bank, "2024-02-29", -3900, "done");
+    tick(id(TXN, 1001), finished); // Reconciled in both: only its statement goes.
+    tick(id(TXN, 1002), finished); // Cleared in Money.
+    noteClearedBefore(id(TXN, 1002), finished);
+    long fee = appTxn(bank, null, null, -400);
+    tick(fee, finished);
+    bk.dsl()
+        .update(STATEMENT)
+        .set(STATEMENT.FEE_TXN_ID, fee)
+        .where(STATEMENT.ID.eq(finished))
+        .execute();
+    tick(id(TXN, 1003), statement(bank, "2024-03-31", 0, "open")); // Uncleared in Money.
+    tick(id(TXN, 1004), statement(id(ACCOUNT, 104), "2024-03-31", 0, "open"));
+
+    AppRemoval asked = refusedRemoval(file.get()); // It checks that the book is unchanged.
+
+    assertEquals(Map.of("statement", 3L, "txn", 1L), asked.rows());
+    assertEquals(4L, asked.total());
+    assertEquals(0L, asked.unfinishedStatements());
+
+    ImportResult r = runConfirming(4, file.get());
+
+    assertEquals(0, bk.dsl().fetchCount(STATEMENT));
+    assertEquals(0, bk.dsl().fetchCount(STATEMENT_CLEARED_BEFORE));
+    assertEquals(0, count(TXN, fee));
+    assertEquals(Arrays.asList("reconciled", null), clearedOf(id(TXN, 1001)));
+    assertEquals(Arrays.asList("cleared", null), clearedOf(id(TXN, 1002)));
+    assertEquals(Arrays.asList("uncleared", null), clearedOf(id(TXN, 1003)));
+    assertEquals(Arrays.asList("uncleared", null), clearedOf(id(TXN, 1004)));
+    assertEquals(3L, r.synced("statement", SyncAction.APP_REMOVED));
+    assertEquals(0L, r.synced(SyncAction.MADE_UNFINISHED));
+    assertEquals(3L, countsJson(r.importRunId(), "$.tables.statement.app_removed"));
+
+    Map<String, List<Map<String, Object>>> after = snapshot();
+    assertNothingToSync(run(file.get()));
+    assertEquals(after, snapshot(), "a second re-import changes nothing");
+  }
+
+  @Test
+  void aFinishedStatementOfAnAppAccountThatLosesATransferIsUnfinishedAgain() {
+    run(money());
+    long own = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long side = appTransferFrom1006(own, 1);
+    long kept = appTxn(own, null, null, 40);
+    long february = statement(own, "2024-02-29", 140, "done");
+    tick(side, february);
+    tick(kept, february);
+    long later = appTxn(own, null, null, 70);
+    long march = statement(own, "2024-03-31", 70, "done");
+    tick(later, march);
+
+    assertEquals(1L, refusedRemoval(money()).unfinishedStatements());
+    ImportResult r = runConfirming(1, money());
+
+    assertEquals(0, count(TXN, side));
+    assertEquals("open", statementOf(february).getStatus());
+    assertNull(statementOf(february).getFinishedAtMs());
+    assertEquals(140L, statementOf(february).getClosingBalanceCents(), "its details stay");
+    assertEquals(List.of("cleared", february), clearedOf(kept), "still ticked");
+    assertEquals("done", statementOf(march).getStatus(), "the later one still balances");
+    assertEquals(List.of("reconciled", march), clearedOf(later));
+    assertEquals(0L, r.synced("statement", SyncAction.APP_REMOVED));
+    assertEquals(1L, r.synced("statement", SyncAction.MADE_UNFINISHED));
+    assertEquals(1L, countsJson(r.importRunId(), "$.tables.statement.made_unfinished"));
+
+    Map<String, List<Map<String, Object>>> after = snapshot();
+    assertNothingToSync(run(money()));
+    assertEquals(after, snapshot(), "a second re-import changes nothing");
+  }
+
+  @Test
+  void aFinishedStatementOfAnAppAccountWhoseTransactionLosesATransferLineIsUnfinishedAgain() {
+    run(money());
+    long own = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long side = appTransferFrom1006(own, 2);
+    long statement = statement(own, "2024-02-29", 100, "done");
+    tick(side, statement);
+
+    ImportResult r = runConfirming(1, money());
+
+    assertEquals(1L, r.synced("txn_split", SyncAction.APP_REMOVED));
+    assertEquals("open", statementOf(statement).getStatus());
+    assertEquals(List.of("cleared", statement), clearedOf(side));
+    assertEquals(1L, r.synced("statement", SyncAction.MADE_UNFINISHED));
+  }
+
+  @Test
+  void statementsOfAnAppAccountThatLoseATransferAndStillBalanceStayFinished() {
+    run(money());
+    long own = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long voided = appTransferFrom1006(own, 1);
+    bk.dsl().update(TXN).set(TXN.IS_VOID, 1L).where(TXN.ID.eq(voided)).execute();
+    long kept = appTxn(own, null, null, 40);
+    long finished = statement(own, "2024-02-29", 40, "done");
+    tick(voided, finished);
+    tick(kept, finished);
+
+    ImportResult r = runConfirming(1, money());
+
+    assertEquals(0, count(TXN, voided));
+    assertEquals("done", statementOf(finished).getStatus());
+    assertEquals(1L, statementOf(finished).getFinishedAtMs());
+    assertEquals(List.of("reconciled", finished), clearedOf(kept));
+    assertEquals(0L, r.synced(SyncAction.MADE_UNFINISHED));
+  }
+
+  @Test
+  void anUnfinishedStatementOfAnAppAccountStaysWithItsOtherTicks() {
+    run(money());
+    long own = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long side = appTransferFrom1006(own, 1);
+    long kept = appTxn(own, null, null, 40);
+    long open = statement(own, "2024-02-29", 140, "open");
+    tick(side, open);
+    tick(kept, open);
+    noteClearedBefore(kept, open);
+
+    ImportResult r = runConfirming(1, money());
+
+    assertEquals("open", statementOf(open).getStatus());
+    assertEquals(List.of("cleared", open), clearedOf(kept));
+    assertEquals(1, bk.dsl().fetchCount(STATEMENT_CLEARED_BEFORE));
+    assertEquals(0L, r.synced(SyncAction.MADE_UNFINISHED), "it was not finished");
+  }
+
+  @Test
+  void anAccountMadeInTheAppThatBecomesMoneysLosesItsStatements() {
+    run(money());
+    long account = appAccount("canary_new_account", "credit_card");
+    long txn = appTxn(account, null, null, -50);
+    long finished = statement(account, "2024-03-31", -50, "done");
+    tick(txn, finished);
+    statement(account, "2024-04-30", 0, "open");
+    bk.dsl()
+        .update(STATEMENT)
+        .set(STATEMENT.MINIMUM_PAYMENT_CENTS, 10L)
+        .where(STATEMENT.ACCOUNT_ID.eq(account))
+        .execute();
+    StagingSupplier file =
+        () ->
+            money()
+                .account(106, "CANARY_NEW_ACCOUNT", "bank", "2024-02-01", 0)
+                .txn(1013, 106, "2024-03-05", -50)
+                .split(1013, 0, 301L, -50, null);
+
+    assertEquals(Map.of("statement", 2L, "txn", 1L), refusedRemoval(file.get()).rows());
+    ImportResult r = runConfirming(3, file.get());
+
+    assertEquals(account, id(ACCOUNT, 106));
+    assertEquals(0, bk.dsl().fetchCount(STATEMENT));
+    assertEquals(Arrays.asList("uncleared", null), clearedOf(id(TXN, 1013)));
+    assertEquals(2L, r.synced("statement", SyncAction.APP_REMOVED));
+    assertEquals(0L, r.synced(SyncAction.MADE_UNFINISHED));
+    assertNothingToSync(run(file.get()));
+  }
+
+  @Test
+  void anAccountGoneFromMoneyGoesWithItsStatements() {
+    run(money());
+    statement(id(ACCOUNT, 105), "2024-03-31", 0, "done");
+
+    ImportResult r = runConfirming(1, money().exec("delete from account where id = 105"));
+
+    assertEquals(1L, r.synced("statement", SyncAction.APP_REMOVED));
+    assertEquals(1L, r.synced("account", SyncAction.DELETED));
+    assertEquals(0, bk.dsl().fetchCount(STATEMENT));
+  }
+
+  @Test
+  void aTransactionGoneFromMoneyGoesThoughAStatementHadIt() {
+    run(money());
+    long statement = statement(id(ACCOUNT, 101), "2024-02-29", -100, "done");
+    tick(id(TXN, 1006), statement);
+    noteClearedBefore(id(TXN, 1006), statement);
 
     ImportResult r =
-        run(
+        runConfirming(
+            1,
             money()
                 .exec("delete from txn_split where txn_id = 1006")
                 .exec("delete from txn where id = 1006"));

@@ -1361,9 +1361,9 @@ memo, would be in the book twice, as nothing can tell the two are one.
 | In both, different in Money | Updated to Money's values |
 | In both, edited in the app since the last import | Replaced by Money's values; counted and reported (`replaced_app_edits`) |
 | In the app, gone from Money | Deleted, or hidden when app-created rows still refer to it (a payee or category); counted |
-| Made in the app, in an account from Money: a transaction, valuation or schedule | Deleted, once the user confirms how many (`app_removed`; below) |
+| Made in the app, in an account from Money: a transaction, valuation, schedule or statement | Deleted, once the user confirms how many (`app_removed`; below) |
 | Made in the app: a payee, category or classification value that nothing uses | Deleted, confirmed and counted with those |
-| Made in the app: an account, and what is in it; a payee, category or classification value in use | Left alone, except a transfer's side whose other side goes |
+| Made in the app: an account, and what is in it; a payee, category or classification value in use | Left alone, except a transfer's side whose other side goes, and a finished statement that no longer balances without it (`made_unfinished`; below) |
 | Made in the app, or downloaded by it: a price of a security from Money | Deleted, confirmed and counted with those (below) |
 
 - Rows are matched only by table and `mny_id`. A re-import of a different Money file (another file's ids) is refused:
@@ -1371,10 +1371,15 @@ memo, would be in the book twice, as nothing can tell the two are one.
 - "Edited in the app since the last import" = `updated_at_ms` later than the previous `import_run`'s finish time.
 - Each re-import is one `import_run` with counts per table and action in `counts_json`; it runs in one transaction,
   so a failure changes nothing.
-- Reconciling done in the app (D22; built in issue #533): a re-import returns every transaction from Money to Money's own
+- Reconciling done in the app (D22, issue #533): a re-import returns every transaction from Money to Money's own
   cleared state, on no statement, and removes the statements made in the app for Money's accounts, finished or not. They
-  are counted in the confirmation shown before anything is removed. So reconciling in the app lasts only once the user
-  stops re-importing. Accounts made in the app keep their statements.
+  are counted in the confirmation shown before anything is removed (`app_removed` under `statement`). So reconciling in
+  the app lasts only once the user stops re-importing.
+  - Accounts made in the app keep their statements, except one that becomes Money's (the same name, below).
+  - Where a transfer's side that goes was on a finished statement of an account made in the app, and the statement no
+    longer balances without it, the statement is unfinished again, as D22 says for a changed transaction: its other
+    transactions are `cleared` and still ticked. These are counted apart (`made_unfinished` under `statement`), and told
+    to the user with the confirmation, but are not in the number confirmed, as nothing of theirs is removed.
 
 How it is done (`server/.../imports/Reimport`, issue #27):
 
@@ -1506,7 +1511,7 @@ How it is done (`server/.../imports/Reimport`, issue #27):
 - Money keeps the salt at 0x72 when it edits and saves a file, and when it restores a backup (verified on a real
   file, `importer/mny/docs/money-notes.md`); a new file gets a different one.
 - `counts_json`: `{"replaced_app_edits": n, "identity_adopted": 0 or 1, "tables": {"<table>": {"inserted", "updated", "deleted", "hidden",
-  "replaced_app_edits"}}, "money": {<the first import's counts for this file>}}`.
+  "app_removed", "made_unfinished", "replaced_app_edits"}}, "money": {<the first import's counts for this file>}}`.
 - Afterwards every imported row is compared with the copy again and the `v_chk_*` views are run; any difference
   stops the re-import (`REIMPORT_MISMATCH`, `CHECK_FAILED`).
 

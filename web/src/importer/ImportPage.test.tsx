@@ -165,6 +165,9 @@ describe('ImportPage', () => {
     info(idle)
     renderPage()
     expect(await screen.findByText(/merges, renames, moves and added aliases/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Reconciling done here in Money’s accounts is undone too/),
+    ).toBeInTheDocument()
   })
 
   it('shows the blocked notice instead of the form when this window may not send secrets', async () => {
@@ -194,7 +197,10 @@ describe('ImportPage', () => {
         checksPassed: true,
         counts: { ACCOUNT: 3, PAYEE: 0 },
         replacedAppEdits: 2,
-        synced: { txn: { INSERTED: 4, UPDATED: 0 } },
+        synced: {
+          txn: { INSERTED: 4, UPDATED: 0 },
+          statement: { APP_REMOVED: 2, MADE_UNFINISHED: 1 },
+        },
       },
     })
     renderPage()
@@ -202,6 +208,9 @@ describe('ImportPage', () => {
     expect(screen.getByText('Accounts')).toBeInTheDocument()
     expect(screen.queryByText('Payees')).not.toBeInTheDocument()
     expect(screen.getByText(/2 changes made here were replaced/)).toBeInTheDocument()
+    expect(
+      screen.getByRole('row', { name: 'Statements 2 made here removed, 1 unfinished again' }),
+    ).toBeInTheDocument()
   })
 
   describe('when a re-import would remove entries made here', () => {
@@ -237,6 +246,23 @@ describe('ImportPage', () => {
       expect(screen.getByText('Canary Jar')).toBeInTheDocument()
       expect(screen.getByText('Your book was not changed.')).toBeInTheDocument()
       expect(screen.queryByText('The import did not finish')).not.toBeInTheDocument()
+    })
+
+    it('says how many statements of accounts made here would be unfinished again', async () => {
+      info({
+        ...refused,
+        removal: {
+          ...refused.removal,
+          rows: { txn: 1, statement: 2 },
+          unfinishedStatements: 1,
+        },
+      })
+      renderPage()
+      const table = await screen.findByRole('table', {
+        name: 'Entries made here would be removed',
+      })
+      expect(within(table).getByRole('row', { name: 'Statements 2' })).toBeInTheDocument()
+      expect(screen.getByText(/^1 finished statement of an account made here/)).toBeInTheDocument()
     })
 
     it('says so without the box in a window that may not send secrets', async () => {

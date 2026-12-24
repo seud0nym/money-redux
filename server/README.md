@@ -598,8 +598,10 @@ database transaction. Every write to a started statement sends `?version=`. Each
   (the fee, interest or adjustment has been split, made a transfer or ticked for another statement: change it in the
   register). Deleting a statement deletes what it entered as the register would, so it can be refused with
   `TRANSFER_IN_SPLIT`.
-- Changing a transaction of a finished statement does not make it unfinished yet (#532), and a Money re-import does not
-  handle statements yet (#533).
+- Changing a transaction of a finished statement does not make it unfinished yet (#532).
+- A re-import of the Money file (schema design D15) removes the statements of accounts from Money and gives their
+  transactions Money's cleared state again. A finished statement of an account made in the app that loses a transfer, and
+  no longer balances, becomes unfinished.
 
 ### Editing and merging payees and categories
 
@@ -751,11 +753,12 @@ confirms the staging file is from the book's own Money file): the identity is th
 transaction, and the result's `identityAdopted` and `counts_json`'s `identity_adopted` say so. A book that has an
 identity never takes another. A change in Money that would change a row made in the app
 stops the re-import (`APP_ROW_CONFLICT`). What was made in the app in an account from Money (transactions, valuations,
-schedules) is removed (`AppEntries`; `APP_REMOVED` in the counts), as are the prices the app holds for Money's
+schedules, statements) is removed (`AppEntries`; `APP_REMOVED` in the counts), as are the prices the app holds for Money's
 securities, and payees, categories and classification values made in the app that nothing uses. The caller must confirm how many rows (`Confirmed.removals`): otherwise the re-import is undone and
 refused (`APP_ENTRIES_NOT_CONFIRMED`), and `ImportException.removal()` (`removal` in the API's import status) has the
-number, the count per table and the names of the accounts made only in the app. `POST /api/import` takes the number as
-`confirmRemovals`. The copy is held in memory only (SQLite temporary storage too), never in a file.
+number, the count per table, how many finished statements of accounts made in the app would be unfinished again
+(`MADE_UNFINISHED` in the counts) and the names of the accounts made only in the app. `POST /api/import` takes the
+number as `confirmRemovals`. The copy is held in memory only (SQLite temporary storage too), never in a file.
 
 - The importer runs in-process (`MnyExtractor`) and writes no private report. Its raw archive and staging are encrypted
   with a random key made for each run, whatever the book's state, held only in memory and zeroed when the run ends
