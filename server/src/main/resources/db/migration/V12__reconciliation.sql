@@ -50,8 +50,9 @@ BEGIN
 END;
 
 -- The transactions that were already cleared, on no statement, when a statement ticked them. The row stays when the
--- transaction is unticked and when the statement is finished, so discarding or undoing the statement can put it back to cleared; every other one it
--- ticked goes back to uncleared. Two statements can each have a row for the same transaction.
+-- transaction is unticked and when the statement is finished, so discarding or undoing the statement can put it back to
+-- cleared; every other one it ticked goes back to uncleared. Two statements can each have a row for the same
+-- transaction.
 --
 -- The two ids are the row's sync key (deleted_row.row_key ["<statement uid>","<txn uid>"]), so they cannot be updated: a
 -- change is a delete and an insert. A row deleted by CASCADE with its statement or transaction leaves no tombstone of its
