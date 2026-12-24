@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import io.github.seud0nym.moneyredux.server.standalone.OpenWindows;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntSupplier;
@@ -62,6 +63,20 @@ class WindowTrackerTest {
     assertFalse(t.expectWindow());
     sleep(300);
     assertEquals(1, idle.get());
+  }
+
+  @Test
+  void anAnnouncedWindowIsExpectedUntilItConnectsOrItsAllowanceEnds() throws Exception {
+    WindowTracker t = standalone(LONG, Duration.ofMillis(300));
+    assertEquals(new OpenWindows(0, false), t.openWindows(), "none announced");
+    t.expectWindow();
+    assertEquals(new OpenWindows(0, true), t.openWindows());
+    t.opened();
+    assertEquals(new OpenWindows(1, false), t.openWindows(), "it connected");
+    t.expectWindow();
+    assertEquals(new OpenWindows(1, true), t.openWindows(), "another one");
+    sleep(400);
+    assertEquals(new OpenWindows(1, false), t.openWindows(), "it never came");
   }
 
   @Test

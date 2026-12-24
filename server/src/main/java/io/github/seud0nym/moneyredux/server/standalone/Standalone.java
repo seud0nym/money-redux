@@ -34,10 +34,11 @@ import java.util.regex.Pattern;
 /**
  * Standalone lifecycle (docs/architecture.md, Standalone window and lifetime). A launch either
  * starts the server (takes the lock file, binds loopback on the configured port, publishes the lock
- * file, opens a window) or, when another instance holds the lock, asks that instance for a launch
- * code and opens a window on it. A started server shuts itself down when no window has been
- * connected for the grace period: it stops the HTTP server, closes the registered resources (a book
- * checkpoints its WAL on close), releases the lock file, then calls {@code exit}.
+ * file, opens a window) or, when another instance holds the lock, brings that instance's open
+ * window forward, or asks it for a launch code and opens a window on it. A started server shuts
+ * itself down when no window has been connected for the grace period: it stops the HTTP server,
+ * closes the registered resources (a book checkpoints its WAL on close), releases the lock file,
+ * then calls {@code exit}.
  */
 public final class Standalone {
 
@@ -61,6 +62,30 @@ public final class Standalone {
     default boolean isPrepared() {
       return true;
     }
+
+    /** Whether {@link #bringForward} can work on this system. */
+    default boolean canBringForward() {
+      return false;
+    }
+
+    /**
+     * Brings the app's open window forward, restored if it was minimised. It may take a second.
+     *
+     * @return false if no window came forward
+     */
+    default boolean bringForward() {
+      return false;
+    }
+
+    /** Whether {@link #labelWindows} has anything to do on this system. */
+    default boolean labelsWindows() {
+      return false;
+    }
+
+    /**
+     * Puts the open windows under the app's own taskbar icon; again on one already there: no-op.
+     */
+    default void labelWindows() throws IOException {}
   }
 
   /**
@@ -83,7 +108,10 @@ public final class Standalone {
     int port();
   }
 
-  /** A second launch: a window was opened on the instance already running on {@code port}. */
+  /**
+   * A second launch: a window of the instance already running on {@code port} was brought forward
+   * or opened.
+   */
   public record Reused(int port) implements Launch {}
 
   /** This launch started the server. */
@@ -94,6 +122,7 @@ public final class Standalone {
     private final IntConsumer exit;
     private final Deque<AutoCloseable> resources = new ArrayDeque<>();
     private volatile WindowTracker windows;
+    private volatile WindowLabeller labeller;
     private volatile Javalin app;
     private boolean stopped;
     private boolean ok = true;
@@ -128,6 +157,9 @@ public final class Standalone {
       stopped = true;
       if (windows != null) {
         windows.close();
+      }
+      if (labeller != null) {
+        labeller.close();
       }
       if (app != null) {
         try {
@@ -164,9 +196,17 @@ public final class Standalone {
   /** How long a second launch waits for a running instance to answer, or to go away. */
   static final Duration REUSE_WAIT = Duration.ofSeconds(15);
 
+  /**
+   * How long a second launch waits for a window that is still opening, so that a second click while
+   * the app starts opens no second window.
+   */
+  static final Duration OPENING_WAIT = Duration.ofSeconds(10);
+
   private static final Duration RETRY_PAUSE = Duration.ofMillis(200);
   private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(5);
   private static final Pattern CODE = Pattern.compile("\"code\"\\s*:\\s*\"([A-Za-z0-9_-]+)\"");
+  private static final Pattern CONNECTED = Pattern.compile("\"connected\"\\s*:\\s*(\\d{1,9})\\b");
+  private static final Pattern EXPECTED = Pattern.compile("\"expected\"\\s*:\\s*true\\b");
 
   private Standalone() {}
 
@@ -201,6 +241,7 @@ public final class Standalone {
       Consumer<JavalinConfig> extra,
       Consumer<Started> opened) {
     long deadline = System.nanoTime() + REUSE_WAIT.toNanos();
+    long openingDeadline = System.nanoTime() + OPENING_WAIT.toNanos();
     while (true) {
       Optional<InstanceLock> lock;
       try {
@@ -214,8 +255,20 @@ public final class Standalone {
       // Another instance holds the lock. It may still be starting, or shutting down: wait for it
       // to answer or to let go.
       Optional<InstanceLock.Instance> running = InstanceLock.read(config.dataDir());
-      if (running.isPresent()) {
-        // A second launch always opens a window: with no browser, ask for no launch code.
+      boolean opening = false;
+      if (running.isPresent() && !config.newWindow() && opener.canBringForward()) {
+        OpenWindows windows = requestOpenWindows(config.host(), running.get());
+        if (windows.connected() > 0 && bringForward(log, opener)) {
+          log.event(Code.INSTANCE_REUSED).emit();
+          return new Reused(running.get().port());
+        }
+        opening =
+            windows.connected() == 0
+                && windows.expected()
+                && System.nanoTime() - openingDeadline < 0;
+      }
+      if (running.isPresent() && !opening) {
+        // This launch opens a window: with no browser, ask for no launch code.
         if (!opener.canOpen()) {
           throw fail(log, StandaloneException.Reason.NO_BROWSER, null);
         }
@@ -323,6 +376,8 @@ public final class Standalone {
     WindowTracker windows =
         WindowTracker.withIdleShutdown(timing.grace(), timing.firstConnect(), started::idle);
     started.windows = windows;
+    WindowLabeller labeller = new WindowLabeller(log, opener);
+    started.labeller = labeller;
     // Once the idle shutdown has begun, a second launch must not be told this instance will take
     // its window: 503 makes it retry, and it starts a fresh server once the lock is let go.
     Guard guard =
@@ -331,9 +386,11 @@ public final class Standalone {
               if (!windows.expectWindow()) {
                 throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
               }
+              labeller.expectWindow();
             },
             // A launch in the shutdown grace finds the book as the last window left it (D18.4).
-            () -> windows.open() == 0 && books.isUnlockedEncrypted());
+            () -> windows.open() == 0 && books.isUnlockedEncrypted(),
+            windows::openWindows);
     try {
       Javalin app =
           ServerApp.create(config, log, windows, guard, books, Clock.systemDefaultZone(), extra);
@@ -344,6 +401,11 @@ public final class Standalone {
       throw fail(log, StandaloneException.Reason.START_FAILED, e);
     }
     int port = started.port();
+    // Before the lock file is published: a second launch that reads it at once must find that this
+    // one is about to open a window, or it would open another.
+    if (config.openWindow()) {
+      windows.expectWindow();
+    }
     try {
       lock.publish(new InstanceLock.Instance(port, ProcessHandle.current().pid(), guard.token()));
     } catch (IOException | RuntimeException e) {
@@ -402,26 +464,57 @@ public final class Standalone {
     return true;
   }
 
+  /** Brings the open window forward; a failure is logged, and the launch then opens a window. */
+  private static boolean bringForward(Log log, WindowOpener opener) {
+    try {
+      if (opener.bringForward()) {
+        log.event(Code.WINDOW_BROUGHT_FORWARD).emit();
+        return true;
+      }
+      log.event(Code.WINDOW_NOT_BROUGHT_FORWARD).emit();
+    } catch (RuntimeException | LinkageError e) {
+      log.event(Code.WINDOW_NOT_BROUGHT_FORWARD).with(Field.EXCEPTION, e).emit();
+    }
+    return false;
+  }
+
   /** Asks the running instance for a launch code; empty if it does not answer with one. */
   private static Optional<String> requestLaunchCode(String host, InstanceLock.Instance instance) {
+    return request(host, instance, "POST", Guard.LAUNCH_CODES_PATH)
+        .map(CODE::matcher)
+        .filter(Matcher::find)
+        .map(m -> m.group(1));
+  }
+
+  /** The running instance's windows; none if it does not say, as an older build does not. */
+  private static OpenWindows requestOpenWindows(String host, InstanceLock.Instance instance) {
+    Optional<String> body = request(host, instance, "GET", Guard.WINDOWS_PATH);
+    if (body.isEmpty()) {
+      return OpenWindows.NONE;
+    }
+    Matcher connected = CONNECTED.matcher(body.get());
+    return new OpenWindows(
+        connected.find() ? Integer.parseInt(connected.group(1)) : 0,
+        EXPECTED.matcher(body.get()).find());
+  }
+
+  /** The body of the running instance's 200 answer; empty for any other, or none. */
+  private static Optional<String> request(
+      String host, InstanceLock.Instance instance, String method, String path) {
     HttpClient http =
         HttpClient.newBuilder()
             .proxy(HttpClient.Builder.NO_PROXY)
             .connectTimeout(REQUEST_TIMEOUT)
             .build();
     HttpRequest request =
-        HttpRequest.newBuilder(URI.create(baseUrl(host, instance.port()) + Guard.LAUNCH_CODES_PATH))
+        HttpRequest.newBuilder(URI.create(baseUrl(host, instance.port()) + path))
             .timeout(REQUEST_TIMEOUT)
             .header("Cookie", Guard.cookieName(instance.port()) + "=" + instance.token())
-            .POST(HttpRequest.BodyPublishers.noBody())
+            .method(method, HttpRequest.BodyPublishers.noBody())
             .build();
     try {
       HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-      if (response.statusCode() != 200) {
-        return Optional.empty();
-      }
-      Matcher m = CODE.matcher(response.body());
-      return m.find() ? Optional.of(m.group(1)) : Optional.empty();
+      return response.statusCode() == 200 ? Optional.of(response.body()) : Optional.empty();
     } catch (IOException e) {
       return Optional.empty();
     } catch (InterruptedException e) {

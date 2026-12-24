@@ -315,6 +315,19 @@ class GuardTest {
     assertEquals(0, codesIssued.get());
   }
 
+  // ---- windows endpoint ----
+
+  @Test
+  void theWindowsOpenNeedTheCookieAndIssueNothing() throws Exception {
+    start(Mode.STANDALONE);
+    String host = "127.0.0.1:" + port;
+    assertEquals(401, raw("GET", Guard.WINDOWS_PATH, host, null).status());
+    RawHttp.Response r = raw("GET", Guard.WINDOWS_PATH, host, goodCookie());
+    assertEquals(200, r.status());
+    assertEquals("{\"connected\":0,\"expected\":false}", r.compactBody());
+    assertEquals(0, codesIssued.get());
+  }
+
   // ---- WebSocket ----
 
   /**

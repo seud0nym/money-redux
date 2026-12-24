@@ -124,6 +124,11 @@ from this repository's releases page.
 **Memory.** Allow the machine at least 512 MiB of memory for the installed app. It starts Java with `-Xms128m`, the
 heap needed to unlock an encrypted book, and lets it grow with the memory available.
 
+**Taskbar.** Pin the app from its Start menu entry, or while its window is open. The window shows under the pinned icon,
+and clicking the icon, or a shortcut, brings the open window forward. To open a second window on purpose, make a
+shortcut that starts `Money Redux.exe` with `--new-window=true`. An icon pinned with v0.2.0 or earlier keeps showing the
+window beside it: unpin it and pin the app again.
+
 Uninstalling the app keeps your books: they are in the data folder, `%LOCALAPPDATA%\MoneyRedux`
 ([Data folder](server/README.md#data-folder)). **Crash files** go to the `crash` folder there, and no memory dump is
 written. **Never paste or attach anything from `crash/` to an issue.**
@@ -135,7 +140,10 @@ To build the installer yourself, on Windows with JDK 25 and the [WiX Toolset](ht
 powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
 ```
 
-The installer is written to `server/target/installer`.
+The installer is written to `server/target/installer`. Every CI run also keeps one, as the artifact `installer` on the
+run's page (sign in to GitHub to download it), for trying a change before it is released. It installs over a release,
+and a later release installs over it. Back up your book first, and run only builds you trust: it opens the same book,
+and can change it so that an older version no longer opens it.
 
 ## Running in a container
 

@@ -34,6 +34,7 @@ Order: flags (`--key=value`), then `MONEYREDUX_*` environment variables, then `m
 | Properties file | `--config` | `MONEYREDUX_CONFIG` | | `money-redux.properties` in the working folder, if present |
 | Shutdown grace | `--shutdown-grace` | `MONEYREDUX_SHUTDOWN_GRACE` | `shutdown-grace` | `15` seconds (10 to 30); standalone only |
 | Open window | `--open-window` | `MONEYREDUX_OPEN_WINDOW` | `open-window` | `true`; `false` starts the server without a window; standalone only |
+| New window | `--new-window` | `MONEYREDUX_NEW_WINDOW` | `new-window` | `false`; `true` makes a launch that finds a window open open another one, instead of bringing it forward; standalone only |
 | Allowed networks | `--allowed-networks` | `MONEYREDUX_ALLOWED_NETWORKS` | `allowed-networks` | `127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10`; server only |
 | Trusted proxies | `--trusted-proxies` | `MONEYREDUX_TRUSTED_PROXIES` | `trusted-proxies` | none; server only |
 | Allowed host names | `--allowed-hosts` | `MONEYREDUX_ALLOWED_HOSTS` | `allowed-hosts` | none; server only |
@@ -287,12 +288,34 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
   life), binds the configured loopback host on a random free port, writes `port`, `pid` and the per-launch `token`
   into the lock file (owner-only), and opens a window on `/launch?code=<one-time code>`. The browser gets the
   `file:` URL of an owner-only page that redirects there, so the code never appears on a command line.
-- **Second launch.** When the lock is held, the launch reads the lock file, asks the running server for a launch code
+- **Second launch.** When the lock is held, the launch reads the lock file. On Windows it first tries to bring the open
+  window forward (One window, below). Otherwise it asks the running server for a launch code
   (`POST /api/launch-codes` with the token cookie), opens a window on it and exits. A lock file whose process died
   holds no OS lock and is taken over. A server already shutting down answers 503 `SHUTTING_DOWN`, so the launch
   waits and then starts a fresh one. A second launch waits at most 15 s for the running server to answer or let go
   of the lock, then stops with `standalone.failed` (`INSTANCE_UNREACHABLE`); launching again after that is safe. A
   window opened this way gets the same allowance to connect as the first window. On a clean shutdown the file is emptied, not deleted.
+- **One window (Windows, issue #541).** A second launch asks the running server which windows it has
+  (`GET /api/windows`, token cookie needed). If one is connected, the launch finds it through the Windows API, restores
+  it if it is minimised, brings it forward and exits, opening nothing (`window.brought_forward`). It looks only at
+  windows of the Edge process that runs on the app's own profile (Chromium keeps a hidden window named after the
+  profile folder) and titled `Money Redux`; with several, the topmost one comes forward. If none can be brought forward
+  within about two seconds, or the Windows calls fail, it logs `window.not_brought_forward` and opens a new window. A
+  launch that finds a window announced but not yet connected waits for it, at most 10 s, so an impatient second click
+  opens no second window. With no window connected, as in the shutdown grace, it opens one at once. The launch, not the
+  server, brings the window forward, because Windows lets a program the user has just started take the foreground. On
+  Linux and macOS a second launch opens another window, as before.
+- **A second window on purpose.** `--new-window=true` (or the variable or property) opens another window on the running
+  server. There is nothing in the app for it.
+- **Taskbar identity (installed app on Windows).** Edge gives an app window an AppUserModelID of its own, and so its own
+  taskbar icon. The installer sets the id `MoneyRedux.MoneyRedux` on the Start menu and desktop shortcuts
+  (`build-installer.ps1`, through the MSI's `MsiShortcutProperty` table, as `jpackage` has no option for it), and the
+  running server sets the same id on its windows. The window also tells Windows what
+  a pin made from it should start: the launcher, with that window's data folder, log folder and book file where they are
+  not the defaults, so the pin opens the same book. Edge sets
+  its own id again when a new profile's icon is ready, so the server looks every 200 ms for 60 s after each window it
+  announces. A failure is logged (`window.label_failed`) and leaves the window under an icon of its own. The plain jar
+  has no launcher or shortcut, so its window keeps Edge's id. Never change the id: a pinned shortcut keeps the old one.
 - **Token.** `GET /launch?code=` spends a one-time code (60 s), sets the cookie `mr_token_<port>` (HttpOnly,
   SameSite=Strict, Path=/) and redirects to `/`. Every `/api/` request and the WebSocket need the cookie, else
   401 `UNAUTHORIZED`; the static UI does not. The token never appears in a URL.
@@ -344,8 +367,8 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
 
 - **No window (development).** With `--open-window=false` (or `MONEYREDUX_OPEN_WINDOW=false`) a launch that starts the
   server opens no browser and makes no launch code, so no launch URL exists to print or log. Open a window with a
-  second launch (without the flag, or with it: a launch that finds a server running always opens one). The first-window
-  allowance (60 s) still applies: with no window connected the server stops after it.
+  second launch (without the flag, or with it: a launch that finds a server running and no window always opens one).
+  The first-window allowance (60 s) still applies: with no window connected the server stops after it.
 
 ### Manual check on Windows and macOS
 
@@ -353,7 +376,9 @@ CI cannot start a real browser. Before a release, with the runnable jar (`java -
 
 1. Launch. One window opens (Edge on Windows, Chrome on macOS), titled `Money Redux`, and `money-redux.lock` in the
    default data folder (Data folder, above) holds a port.
-2. Launch again. A second window opens on the same server: one server process, two windows.
+2. Launch again. On Windows the open window comes forward, also when it was minimised or behind another window, and no
+   other opens. Then launch with `--new-window=true` (on macOS, just launch again): a second window opens on the same
+   server: one server process, two windows.
 3. Close both windows. After the grace period (15 s by default) the server process exits and `money-redux.lock` is empty.
 4. On Windows, check the owner-only ACL on the lock file, the `browser/` folder and a launch page (`icacls <path>`
    lists one entry, the owner; under UAC the owner can be the Administrators group, which is accepted).
@@ -372,13 +397,19 @@ CI cannot start a real browser. Before a release, with the runnable jar (`java -
    `(Get-Content "<data folder>\browser\edge\Default\Preferences" -Raw | ConvertFrom-Json) | % { $_.credentials_enable_service; $_.profile.password_manager_enabled }`.
    Both `False` means off. Do not write the password, file name or path down.
 
+7. On Windows 11 with the installed app (issue #541): pin it to the taskbar from the Start menu, and start it from the
+   pinned icon. The window shows under that icon, with no second one, and still does a minute later. Click the icon
+   with the window minimised, and the Start menu entry with it behind another window: the window comes forward each
+   time. Close it and click the icon again within 15 s: a window opens. CI checks the same on a Windows Server runner
+   (`.github/scripts/smoke-window.ps1`), except for the pinned icon itself.
+
 Record only pass or fail and the OS in the table below. Do not paste `icacls` output or paths there, in an issue or in
 chat: they show account names.
 
-| Date | OS and browser | Launch, then launch again | Close both | Lock file empty | ACL | No extensions or sync | No save-password prompt | Password manager off |
-|---|---|---|---|---|---|---|---|---|
-| not yet run | Windows 11, Edge | | | | | | | |
-| not yet run | macOS, Chrome | | | | | | | |
+| Date | OS and browser | Launch, then launch again | Close both | Lock file empty | ACL | No extensions or sync | No save-password prompt | Password manager off | One icon, comes forward |
+|---|---|---|---|---|---|---|---|---|---|
+| not yet run | Windows 11, Edge | | | | | | | | |
+| not yet run | macOS, Chrome | | | | | | | | n/a |
 
 The ACL checks also run in CI on `windows-latest` (`LaunchPageTest`, `InstanceLockTest`, `OwnerOnlyTest`); the owner
 there is whatever the runner's account owns files as.
