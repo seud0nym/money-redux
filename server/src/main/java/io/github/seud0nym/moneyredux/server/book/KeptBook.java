@@ -76,15 +76,15 @@ final class KeptBook {
   static Path keep(Path bookFile, Kind kind, boolean hasKeyFile, Rekey.FolderSync sync, Log log)
       throws IOException {
     if (kind == Kind.LOCKED) {
-      keepEarlierForGood(bookFile);
+      keepEarlierForGood(bookFile, sync);
     }
     Path kept = freeName(bookFile, kind);
     Path temp = tempPathFor(bookFile);
     boolean linked = linkOrCopy(bookFile, kept, temp);
     try {
       Path keys = KeyFile.pathFor(bookFile);
-      if (hasKeyFile && Files.isRegularFile(keys, LinkOption.NOFOLLOW_LINKS)) {
-        linkOrCopy(keys, KeyFile.pathFor(kept), temp);
+      if (hasKeyFile) {
+        keepKeyFile(keys, KeyFile.pathFor(kept), temp);
       }
       sync.sync(bookFile);
       boolean moved = false;
@@ -119,24 +119,67 @@ final class KeptBook {
   }
 
   /**
+   * A key file that is a symbolic link opens the book as any other does, and the restore replaces
+   * the link: what it leads to is kept. If that is not there, the book is not to be replaced.
+   * Anything else that is no file is not a key file, so there is none to keep.
+   */
+  private static void keepKeyFile(Path keys, Path to, Path temp) throws IOException {
+    if (Files.isSymbolicLink(keys)) {
+      if (!Files.isRegularFile(keys)) {
+        throw new IOException();
+      }
+      copy(keys, to, temp);
+    } else if (Files.isRegularFile(keys, LinkOption.NOFOLLOW_LINKS)) {
+      linkOrCopy(keys, to, temp);
+    }
+  }
+
+  /**
    * A locked book is replaced without its password. If the book put there could then have another
    * restored over it, and with that delete the book an earlier restore kept, that one would be lost
-   * to someone who never had its password. So it is kept for good too.
+   * to someone who never had its password. So it is kept for good too, under the same time, by
+   * which {@link #finishForGood} finds what an interruption left at the old name.
    */
-  private static void keepEarlierForGood(Path bookFile) throws IOException {
+  private static void keepEarlierForGood(Path bookFile, Rekey.FolderSync sync) throws IOException {
+    finishForGood(bookFile);
     for (Path earlier : all(bookFile, Kind.OPEN)) {
-      Path forGood = freeName(bookFile, Kind.LOCKED);
       // The book first: from then on nothing deletes it, or what is left at its old name.
-      Files.move(earlier, forGood);
-      for (String suffix : LOGS) {
-        if (Files.exists(sidecar(earlier, suffix), LinkOption.NOFOLLOW_LINKS)) {
-          Files.move(sidecar(earlier, suffix), sidecar(forGood, suffix));
-        }
-      }
-      if (Files.exists(KeyFile.pathFor(earlier), LinkOption.NOFOLLOW_LINKS)) {
-        Files.move(KeyFile.pathFor(earlier), KeyFile.pathFor(forGood));
-      }
+      Files.move(earlier, sameTime(bookFile, earlier, Kind.OPEN, Kind.LOCKED));
+      sync.sync(bookFile);
+      finishForGood(bookFile);
     }
+  }
+
+  /**
+   * Gives the books kept for good the logs and the key file that are still at the name they had
+   * before ({@link #keepEarlierForGood}).
+   */
+  static void finishForGood(Path bookFile) throws IOException {
+    for (Path forGood : all(bookFile, Kind.LOCKED)) {
+      Path earlier = sameTime(bookFile, forGood, Kind.LOCKED, Kind.OPEN);
+      if (Files.exists(earlier, LinkOption.NOFOLLOW_LINKS)) {
+        // Another book, whose files they are.
+        continue;
+      }
+      for (String suffix : LOGS) {
+        moveIfThere(sidecar(earlier, suffix), sidecar(forGood, suffix));
+      }
+      moveIfThere(KeyFile.pathFor(earlier), KeyFile.pathFor(forGood));
+    }
+  }
+
+  /** Never over another file: that fails. */
+  private static void moveIfThere(Path from, Path to) throws IOException {
+    if (Files.exists(from, LinkOption.NOFOLLOW_LINKS)) {
+      Files.move(from, to);
+    }
+  }
+
+  /** The name a kept book has as another kind. */
+  private static Path sameTime(Path bookFile, Path kept, Kind was, Kind kind) {
+    String book = bookFile.getFileName().toString();
+    String time = kept.getFileName().toString().substring(book.length() + was.infix.length());
+    return bookFile.resolveSibling(book + kind.infix + time);
   }
 
   /**
@@ -163,6 +206,18 @@ final class KeptBook {
     KeyFile.syncFolder(bookFile);
     Files.deleteIfExists(KeyFile.pathFor(kept));
     Files.deleteIfExists(kept);
+  }
+
+  /**
+   * {@link #finishForGood} after a crash. A failure is logged, and tried again by the next call:
+   * the live book has no part in it, so it can be opened all the same.
+   */
+  static void finishForGoodLogged(Path bookFile, Log log) {
+    try {
+      finishForGood(bookFile);
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+    }
   }
 
   /**
@@ -237,14 +292,22 @@ final class KeptBook {
 
   private static Path freeName(Path bookFile, Kind kind) {
     Instant at = Instant.now();
-    while (true) {
-      Path kept = bookFile.resolveSibling(bookFile.getFileName() + kind.infix + STAMP.format(at));
-      if (Files.notExists(kept, LinkOption.NOFOLLOW_LINKS)
-          && Files.notExists(KeyFile.pathFor(kept), LinkOption.NOFOLLOW_LINKS)) {
-        return kept;
-      }
+    while (!isFree(bookFile, STAMP.format(at))) {
       at = at.plusMillis(1);
     }
+    return bookFile.resolveSibling(bookFile.getFileName() + kind.infix + STAMP.format(at));
+  }
+
+  /** For every kind: a book kept as one can become another. */
+  private static boolean isFree(Path bookFile, String time) {
+    for (Kind kind : Kind.values()) {
+      Path kept = bookFile.resolveSibling(bookFile.getFileName() + kind.infix + time);
+      if (!Files.notExists(kept, LinkOption.NOFOLLOW_LINKS)
+          || !Files.notExists(KeyFile.pathFor(kept), LinkOption.NOFOLLOW_LINKS)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

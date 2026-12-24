@@ -55,6 +55,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -726,6 +727,131 @@ class BackupTest {
     assertEquals(CANARY_LIVE, bookName(to, null));
     assertEquals(List.of(), KeptBook.all(to, KeptBook.Kind.OPEN));
     assertFalse(Files.exists(Rekey.copyPathFor(to)));
+  }
+
+  /** What was moved before the app stopped, while an earlier replaced book was kept for good. */
+  enum Moved {
+    BOOK,
+    BOOK_AND_LOG
+  }
+
+  @ParameterizedTest(name = "stopped after {0}")
+  @EnumSource(Moved.class)
+  void anEarlierBookKeptForGoodGetsItsKeyFileAfterACrash(Moved moved) throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    Path to = folder("to").resolve("book.db");
+    makeBook(to, CANARY_BACKED_UP, PASSWORD);
+    Path earlier = to.resolveSibling("book.db.replaced-20261224T010203004Z");
+    byte[] earlierKey = makeBook(earlier, CANARY_LIVE, LIVE_PASSWORD);
+    byte[] keys = Files.readAllBytes(KeyFile.pathFor(earlier));
+    Files.write(wal(earlier), WAL);
+    assertThrows(
+        RekeyCrash.Crash.class,
+        () ->
+            KeptBook.keep(
+                to,
+                KeptBook.Kind.LOCKED,
+                true,
+                book -> {
+                  throw new RekeyCrash.Crash();
+                },
+                log));
+    Path forGood = to.resolveSibling("book.db.set-aside-20261224T010203004Z");
+    assertFalse(Files.exists(earlier));
+    assertTrue(Files.exists(KeyFile.pathFor(earlier)), "the crash came before its key file");
+    if (moved == Moved.BOOK_AND_LOG) {
+      Files.move(wal(earlier), wal(forGood));
+    }
+
+    Rekey.recover(to, log);
+
+    assertEquals(List.of(forGood.toAbsolutePath()), absolute(to, KeptBook.Kind.LOCKED));
+    assertFalse(Files.exists(KeyFile.pathFor(earlier)));
+    assertFalse(Files.exists(wal(earlier)));
+    assertArrayEquals(keys, Files.readAllBytes(KeyFile.pathFor(forGood)));
+    assertArrayEquals(WAL, Files.readAllBytes(wal(forGood)));
+    Files.delete(wal(forGood));
+    BookUnlock.withPassword(forGood, LIVE_PASSWORD, log).close();
+    assertEquals(CANARY_LIVE, bookName(forGood, earlierKey));
+    assertNothingSecret(out.toString(UTF_8));
+  }
+
+  private static List<Path> absolute(Path book, KeptBook.Kind kind) throws IOException {
+    return KeptBook.all(book, kind).stream().map(Path::toAbsolutePath).toList();
+  }
+
+  /** The restore replaces the link, so what it leads to is kept with the book. */
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(KeptBook.Kind.class)
+  void aKeyFileThatIsASymbolicLinkIsKept(KeptBook.Kind kind) throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    byte[] container = backup(true);
+    Path to = folder("to").resolve("book.db");
+    byte[] liveKey = makeBook(to, CANARY_LIVE, LIVE_PASSWORD);
+    Path elsewhere = folder("elsewhere").resolve("the.keys");
+    linkKeyFile(to, elsewhere);
+    byte[] keys = Files.readAllBytes(elsewhere);
+
+    Path kept =
+        Rekey.putInPlace(to, stage(container, PASSWORD, null, to).keys(), kind, log, step -> {});
+
+    assertArrayEquals(keys, Files.readAllBytes(KeyFile.pathFor(kept)));
+    assertFalse(Files.isSymbolicLink(KeyFile.pathFor(kept)));
+    assertArrayEquals(keys, Files.readAllBytes(elsewhere), "the link's target is not touched");
+    BookUnlock.withPassword(kept, LIVE_PASSWORD, log).close();
+    assertEquals(CANARY_LIVE, bookName(kept, liveKey));
+    BookUnlock.withPassword(to, PASSWORD, log).close();
+    assertNothingSecret(out.toString(UTF_8));
+  }
+
+  @Test
+  void aBookWhoseLinkedKeyFileIsNotThereIsNotReplaced() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    byte[] container = backup(true);
+    Path to = folder("to").resolve("book.db");
+    makeBook(to, CANARY_LIVE, LIVE_PASSWORD);
+    Path elsewhere = folder("elsewhere").resolve("the.keys");
+    linkKeyFile(to, elsewhere);
+    Files.delete(elsewhere);
+    byte[] book = Files.readAllBytes(to);
+    Backup.Staged staged = stage(container, PASSWORD, null, to);
+
+    RekeyException e =
+        assertThrows(RekeyException.class, () -> Rekey.replaceLocked(to, staged.keys(), log));
+
+    assertEquals(RekeyException.Reason.SWAP_FAILED, e.reason());
+    assertArrayEquals(book, Files.readAllBytes(to));
+    assertTrue(Files.isSymbolicLink(KeyFile.pathFor(to)));
+    assertEquals(List.of(), KeptBook.all(to, KeptBook.Kind.LOCKED));
+    assertNothingSecret(out.toString(UTF_8));
+  }
+
+  /** Neither file is lost, the live book is not held up, and the log names no file. */
+  @Test
+  void aKeyFileThatCannotFollowItsBookIsReportedAndLeft() throws Exception {
+    Path to = folder("to").resolve("book.db");
+    makeBook(to, CANARY_LIVE, null);
+    Path forGood = to.resolveSibling("book.db.set-aside-20261224T010203004Z");
+    Path left = KeyFile.pathFor(to.resolveSibling("book.db.replaced-20261224T010203004Z"));
+    Files.write(forGood, WAL);
+    Files.writeString(KeyFile.pathFor(forGood), "synthetic, in the way");
+    Files.writeString(left, "synthetic, left behind");
+
+    assertEquals(Recovery.NOTHING, Rekey.recover(to, log));
+
+    assertEquals("synthetic, in the way", Files.readString(KeyFile.pathFor(forGood)));
+    assertEquals("synthetic, left behind", Files.readString(left));
+    assertTrue(out.toString(UTF_8).contains("book.cleanup_failed"));
+    assertNothingSecret(out.toString(UTF_8));
+  }
+
+  private static void linkKeyFile(Path book, Path elsewhere) throws IOException {
+    Files.move(KeyFile.pathFor(book), elsewhere);
+    try {
+      Files.createSymbolicLink(KeyFile.pathFor(book), elsewhere.toAbsolutePath());
+    } catch (IOException | UnsupportedOperationException e) {
+      assumeTrue(false, "no symbolic links here");
+    }
   }
 
   /** Only the names this app gives are its own to delete. */

@@ -392,8 +392,7 @@ public final class Rekey {
     try {
       if (keep != KeptBook.Kind.LOCKED) {
         // A locked book was perhaps not closed, and only its key could put its log in it: the log
-        // is
-        // kept with it below.
+        // is kept with it below.
         requireNoWal(bookFile);
       }
       force(copy);
@@ -520,6 +519,7 @@ public final class Rekey {
     Path keysNew = newKeyFilePathFor(bookFile);
     Recovery done;
     boolean unlinked = false;
+    KeptBook.finishForGoodLogged(bookFile, log);
     try {
       unlinked = KeptBook.undoUnfinished(bookFile);
       unlinked |= unlinkCopy(bookFile, copy, sync);

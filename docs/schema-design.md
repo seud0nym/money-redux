@@ -1245,7 +1245,8 @@ password the user chooses.
 - **What the password does not stop.** In server mode anyone who is signed in can lock the book and then restore over
   the locked one. They replace what the server shows, but can neither read the book nor destroy it. Nor can they
   destroy the one an earlier restore kept: a restore over a locked book first gives any `.replaced-` book a
-  `.set-aside-` name, so that it is no longer deleted either.
+  `.set-aside-` name with the same time, so that it is no longer deleted either. If the app stops halfway, the next
+  start gives that book its key file.
 - **A plain book too damaged to open** still stops the start, so there is no screen to restore from: move the book file
   away and start the app again.
 
