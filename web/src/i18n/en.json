@@ -666,6 +666,7 @@
       "APP_ROW_CONFLICT": "A change in Money conflicts with a change made here.",
       "REIMPORT_MISMATCH": "After the re-import, the book did not match Money.",
       "WRITE_FAILED": "The book could not be written.",
+      "OUT_OF_MEMORY": "The app ran out of memory, so nothing was imported. Close other programs or give the app more memory, then import again.",
       "OTHER": "The import stopped (code {{code}})."
     }
   },

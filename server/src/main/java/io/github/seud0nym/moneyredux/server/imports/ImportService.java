@@ -260,9 +260,11 @@ public final class ImportService implements AutoCloseable {
       log.event(Code.IMPORT_EXTRACT_FAILED).with(Field.EXTRACT_KIND, e.kind()).emit();
       outcome =
           ImportStatus.failed(
-              e.kind() == ExtractFailed.Kind.VERIFY_FAILED
-                  ? "EXTRACT_VERIFY_FAILED"
-                  : "EXTRACT_FAILED",
+              switch (e.kind()) {
+                case FAILED -> "EXTRACT_FAILED";
+                case VERIFY_FAILED -> "EXTRACT_VERIFY_FAILED";
+                case OUT_OF_MEMORY -> ImportException.Reason.OUT_OF_MEMORY.name();
+              },
               null);
     } catch (ImportException e) {
       // Already logged by MnyImport, with its reason.
@@ -271,6 +273,9 @@ public final class ImportService implements AutoCloseable {
       log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
     } catch (Error e) {
       // Reported as failed below, but never swallowed.
+      if (MnyImport.outOfMemory(e)) {
+        outcome = ImportStatus.failed(ImportException.Reason.OUT_OF_MEMORY.name(), null);
+      }
       log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
       throw e;
     } finally {

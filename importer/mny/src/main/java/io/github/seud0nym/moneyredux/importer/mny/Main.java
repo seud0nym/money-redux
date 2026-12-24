@@ -42,15 +42,17 @@ import java.util.Set;
  * from an argument. Arguments are never echoed: they contain paths, and paths contain personal
  * names.
  *
- * <p>Exit codes: 0 pass, 1 verification failed (nothing published), 2 usage, 3 failure.
+ * <p>Exit codes: 0 pass, 1 verification failed (nothing published), 2 usage, 3 failure, 4 out of
+ * memory.
  */
 public final class Main {
 
   public static final String PASSWORD_ENV = "MONEY_PASSWORD";
   static final int EXIT_PASS = 0;
-  static final int EXIT_VERIFY_FAILED = 1;
+  public static final int EXIT_VERIFY_FAILED = 1;
   static final int EXIT_USAGE = 2;
   static final int EXIT_FAILURE = 3;
+  public static final int EXIT_OUT_OF_MEMORY = 4;
 
   private static final String NO_REPORT = "--no-report";
 
@@ -206,8 +208,9 @@ public final class Main {
         exit = s.result() == Result.PASS ? EXIT_PASS : EXIT_VERIFY_FAILED;
       }
     } catch (Throwable t) {
-      StepFailure.wrap(Step.UNKNOWN, t).log(log);
-      exit = EXIT_FAILURE;
+      StepFailure failure = StepFailure.wrap(Step.UNKNOWN, t);
+      failure.log(log);
+      exit = failure.original() instanceof OutOfMemoryError ? EXIT_OUT_OF_MEMORY : EXIT_FAILURE;
     }
     log.event(Code.RUN_DONE)
         .with(Field.RESULT, exit == EXIT_PASS ? Result.PASS : Result.FAIL)

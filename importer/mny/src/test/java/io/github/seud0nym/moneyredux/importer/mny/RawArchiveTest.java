@@ -281,6 +281,23 @@ class RawArchiveTest {
   }
 
   @Test
+  void runningOutOfMemoryHasItsOwnExitCode() throws Exception {
+    Faults full =
+        new Faults() {
+          @Override
+          public void at(Point point, int tableNo, long row) {
+            if (point == Point.WRITE_ROW && row == 10) {
+              throw new OutOfMemoryError("x");
+            }
+          }
+        };
+    Path out = newDir("out_memory");
+    TestRun.Result r = raw(out, newDir("logs_memory"), full);
+    assertEquals(Main.EXIT_OUT_OF_MEMORY, r.exit(), r.console());
+    assertFalse(Files.exists(out.resolve("raw.sqlite.tmp")));
+  }
+
+  @Test
   void reservedTableNameIsRefused() throws Exception {
     Path dir = newDir("reserved");
     Path file = dir.resolve("reserved.mny");

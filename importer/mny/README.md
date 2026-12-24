@@ -35,7 +35,7 @@ java -jar importer/mny/target/importer-mny.jar raw --money ~/money-private/file.
 unset MONEY_PASSWORD
 ```
 
-Exit codes: 0 pass, 1 verification failed (nothing published), 2 usage, 3 failure.
+Exit codes: 0 pass, 1 verification failed (nothing published), 2 usage, 3 failure, 4 out of memory.
 
 ### Archive format
 

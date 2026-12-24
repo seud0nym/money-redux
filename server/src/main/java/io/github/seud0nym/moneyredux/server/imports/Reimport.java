@@ -41,7 +41,16 @@ import io.github.seud0nym.moneyredux.server.db.tables.records.CategoryRecord;
 import io.github.seud0nym.moneyredux.server.imports.ImportException.Reason;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -52,8 +61,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import org.jooq.Condition;
+import org.jooq.Cursor;
 import org.jooq.DSLContext;
 import org.jooq.ForeignKey;
 import org.jooq.Record;
@@ -125,7 +137,7 @@ final class Reimport {
     TableField<?, Long> parentField;
 
     /** A child row's place in its parent; null when a parent has at most one. */
-    BiFunction<Side, Record, String> place;
+    BiFunction<Rows, Record, String> place;
 
     /** Whether a child row's place is its position among its parent's rows. */
     boolean ordinal;
@@ -133,8 +145,8 @@ final class Reimport {
     /** Column to the table it refers to. Compared by the referred row's key, not its id. */
     final Map<TableField<?, ?>, Table<?>> refs = new LinkedHashMap<>();
 
-    /** References to the same table, written once every row is: transfer links. */
-    final Set<TableField<?, ?>> late = new LinkedHashSet<>();
+    /** A reference to the same table, written once every row is: a transfer link. */
+    TableField<?, ?> late;
 
     /** Columns Money does not hold: set on insert, then the app's. */
     final Set<TableField<?, ?>> appOwned = new HashSet<>();
@@ -148,8 +160,15 @@ final class Reimport {
     /** For a child table that also holds rows from elsewhere: the rows the import owns. */
     Predicate<Record> ownedOnly;
 
-    /** Money's columns, in table order, without the late ones. */
+    /** Money's columns, in table order, without the late one. */
     List<TableField<?, ?>> compared;
+
+    /**
+     * For a table with a row or more for each transaction, price or lot: the columns kept of a row
+     * of the book that differs, which are those that find it and what refers to it. Such a table's
+     * rows are never all held whole (issue #502). Null for the others, whose rows are.
+     */
+    org.jooq.Field<?>[] kept;
 
     @SuppressWarnings("unchecked")
     Spec(Table<?> table) {
@@ -158,7 +177,7 @@ final class Reimport {
     }
 
     Spec child(
-        TableField<?, Long> parentField, Table<?> parent, BiFunction<Side, Record, String> place) {
+        TableField<?, Long> parentField, Table<?> parent, BiFunction<Rows, Record, String> place) {
       this.parent = parent;
       this.parentField = parentField;
       this.place = place;
@@ -173,7 +192,7 @@ final class Reimport {
 
     Spec late(TableField<?, ?> field) {
       refs.put(field, table);
-      late.add(field);
+      late = field;
       return this;
     }
 
@@ -184,6 +203,23 @@ final class Reimport {
 
     Spec unique(TableField<?, ?>... fields) {
       unique.addAll(List.of(fields));
+      return this;
+    }
+
+    /** See {@link #kept}. */
+    Spec large() {
+      Set<org.jooq.Field<?>> fields = new LinkedHashSet<>(table.getPrimaryKey().getFields());
+      if (table.field("mny_id") != null) {
+        fields.add(table.field("mny_id"));
+      }
+      for (Table<?> other : DefaultSchema.DEFAULT_SCHEMA.getTables()) {
+        for (ForeignKey<?, ?> fk : other.getReferences()) {
+          if (fk.getKey().getTable().equals(table)) {
+            fields.addAll(fk.getKeyFields());
+          }
+        }
+      }
+      kept = fields.toArray(org.jooq.Field<?>[]::new);
       return this;
     }
 
@@ -199,7 +235,7 @@ final class Reimport {
       List<TableField<?, ?>> cols = new ArrayList<>();
       for (org.jooq.Field<?> f : table.fields()) {
         TableField<?, ?> tf = (TableField<?, ?>) f;
-        if (!skip.contains(f.getName()) && !appOwned.contains(tf) && !late.contains(tf)) {
+        if (!skip.contains(f.getName()) && !appOwned.contains(tf) && !tf.equals(late)) {
           cols.add(tf);
         }
       }
@@ -289,12 +325,14 @@ final class Reimport {
                       SECURITY_PRICE.SECURITY_ID,
                       SECURITY,
                       (s, r) -> String.valueOf(r.get(SECURITY_PRICE.AS_OF)))
+                  .large()
                   .done(),
               r -> AppEntries.MONEYS_PRICES.contains(r.get(SECURITY_PRICE.SOURCE))),
           new Spec(TXN)
               .ref(TXN.ACCOUNT_ID, ACCOUNT)
               .ref(TXN.PAYEE_ID, PAYEE)
               .appOwned(TXN.EXTERNAL_ID, TXN.SCHEDULE_ID, TXN.SCHEDULE_OCCURRENCE_ON)
+              .large()
               .done(),
           new Spec(INVESTMENT_TXN)
               .child(INVESTMENT_TXN.TXN_ID, TXN, null)
@@ -303,6 +341,7 @@ final class Reimport {
               .late(INVESTMENT_TXN.TRANSFER_TXN_ID)
               // Money's lot type is not known, so not imported (INVESTMENT_LOT_TYPE_DROPPED).
               .appOwned(INVESTMENT_TXN.LOT_METHOD)
+              .large()
               .done(),
           new Spec(TXN_SPLIT)
               .child(TXN_SPLIT.TXN_ID, TXN, (s, r) -> String.valueOf(r.get(TXN_SPLIT.LINE_NO)))
@@ -312,6 +351,7 @@ final class Reimport {
               .appOwned(TXN_SPLIT.IS_TAX_RELATED, TXN_SPLIT.EXPENSE_TYPE)
               // One cash leg per investment activity: a leg Money moves to another line moves free.
               .unique(TXN_SPLIT.INVESTMENT_TXN_ID)
+              .large()
               .done(),
           new Spec(TXN_CLASSIFICATION)
               .child(
@@ -320,6 +360,7 @@ final class Reimport {
                   (s, r) -> s.keyOf(CLASSIFICATION, r.get(TXN_CLASSIFICATION.CLASSIFICATION_ID)))
               .ref(TXN_CLASSIFICATION.CLASSIFICATION_ID, CLASSIFICATION)
               .ref(TXN_CLASSIFICATION.VALUE_ID, CLASSIFICATION_VALUE)
+              .large()
               .done(),
           new Spec(SPLIT_CLASSIFICATION)
               .child(
@@ -328,6 +369,7 @@ final class Reimport {
                   (s, r) -> s.keyOf(CLASSIFICATION, r.get(SPLIT_CLASSIFICATION.CLASSIFICATION_ID)))
               .ref(SPLIT_CLASSIFICATION.CLASSIFICATION_ID, CLASSIFICATION)
               .ref(SPLIT_CLASSIFICATION.VALUE_ID, CLASSIFICATION_VALUE)
+              .large()
               .done(),
           new Spec(LOAN)
               .child(LOAN.ACCOUNT_ID, ACCOUNT, null)
@@ -343,11 +385,13 @@ final class Reimport {
               .ref(INVESTMENT_LOT.ACCOUNT_ID, ACCOUNT)
               .ref(INVESTMENT_LOT.SECURITY_ID, SECURITY)
               .ref(INVESTMENT_LOT.OPEN_TXN_ID, INVESTMENT_TXN)
+              .large()
               .done(),
           ordinal(
               new Spec(LOT_DISPOSAL)
                   .child(LOT_DISPOSAL.LOT_ID, INVESTMENT_LOT, null)
                   .ref(LOT_DISPOSAL.CLOSE_TXN_ID, INVESTMENT_TXN)
+                  .large()
                   .done()),
           new Spec(SCHEDULE).ref(SCHEDULE.ACCOUNT_ID, ACCOUNT).ref(SCHEDULE.PAYEE_ID, PAYEE).done(),
           new Spec(SCHEDULE_SPLIT)
@@ -398,28 +442,154 @@ final class Reimport {
     return t;
   }
 
-  /** One row the import owns: its key and Money's values, references as keys. */
-  private record Row(
-      Record rec,
-      String key,
-      String parentKey,
-      List<Object> values,
-      List<Object> late,
-      long updatedAt) {}
+  /**
+   * One row the import owns. Every row of the fresh book has one of these while the re-import runs,
+   * so it holds no values of a {@link Spec#large} table's row: only a digest of them, to compare.
+   */
+  private static final class Row {
+    final String key;
+    final String parentKey;
 
-  /** The rows of one book, keyed. */
-  private static final class Side {
+    /** The key of the row the late column refers to. */
+    final String late;
+
+    /** 128 bits of the SHA-256 of Money's values, references as keys. */
+    private final long digest1;
+
+    private final long digest2;
+
+    final long updatedAt;
+
+    /**
+     * The row's columns. Of a large table: null for a fresh row and for one to update by its id,
+     * else only {@link Spec#kept}.
+     */
+    Record rec;
+
+    /** For a fresh row, whether the book had one with its key when it was read. */
+    boolean held;
+
+    /**
+     * In a table with ids, the id of the row in the book. For a fresh row, that of the book's row
+     * with its key, or 0 while the book has none.
+     */
+    long bookId;
+
+    Row(Record rec, String key, String parentKey, String late, long[] digest, long updatedAt) {
+      this.rec = rec;
+      this.key = key;
+      this.parentKey = parentKey;
+      this.late = late;
+      this.digest1 = digest[0];
+      this.digest2 = digest[1];
+      this.updatedAt = updatedAt;
+    }
+
+    boolean sameLate(Row other) {
+      return Objects.equals(late, other.late);
+    }
+
+    boolean same(Row other) {
+      return digest1 == other.digest1 && digest2 == other.digest2 && sameLate(other);
+    }
+
+    /** Lets go of the values of a large table's row, but for those needed to write to it. */
+    Row slim(Spec s) {
+      if (s.kept != null) {
+        rec = rec.into(s.kept);
+      }
+      return this;
+    }
+  }
+
+  /** The digest of a row's values: two rows have the same one when all their values are equal. */
+  private static final class Digest {
+    private final MessageDigest sha;
+    private final ByteArrayOutputStream bytes = new ByteArrayOutputStream(256);
+    private final DataOutputStream out = new DataOutputStream(bytes);
+
+    Digest() {
+      try {
+        sha = MessageDigest.getInstance("SHA-256");
+      } catch (NoSuchAlgorithmException e) {
+        throw new IllegalStateException("no SHA-256", e); // Every Java has it.
+      }
+    }
+
+    long[] of(List<Object> values) {
+      bytes.reset();
+      try {
+        for (Object v : values) {
+          // Each value's type and length go in too, so no two lists of values read the same.
+          switch (v) {
+            case null -> out.writeByte(0);
+            case Long n -> {
+              out.writeByte(1);
+              out.writeLong(n);
+            }
+            case String t -> {
+              byte[] b = t.getBytes(StandardCharsets.UTF_8);
+              out.writeByte(2);
+              out.writeInt(b.length);
+              out.write(b);
+            }
+            default -> throw new IllegalStateException("column type");
+          }
+        }
+      } catch (IOException e) {
+        throw new UncheckedIOException(e); // Never: it writes to memory.
+      }
+      ByteBuffer digest = ByteBuffer.wrap(sha.digest(bytes.toByteArray()));
+      return new long[] {digest.getLong(), digest.getLong()};
+    }
+  }
+
+  /** The key of each id of one table, for ids added in ascending order. */
+  private static final class KeysById {
+    private long[] ids = new long[64];
+    private String[] keys = new String[64];
+    private int size;
+
+    void add(long id, String key) {
+      if (size > 0 && id <= ids[size - 1]) {
+        throw new IllegalStateException("ids out of order");
+      }
+      if (size == ids.length) {
+        ids = Arrays.copyOf(ids, size * 2);
+        keys = Arrays.copyOf(keys, size * 2);
+      }
+      ids[size] = id;
+      keys[size++] = key;
+    }
+
+    String get(long id) {
+      int i = Arrays.binarySearch(ids, 0, size, id);
+      return i < 0 ? null : keys[i];
+    }
+  }
+
+  /**
+   * Takes one row as it is read: its key (null when the import does not own it) and its parent's.
+   */
+  private interface RowReader {
+    void row(String key, String parentKey, Record r);
+  }
+
+  /**
+   * Reads the rows of one book, keyed, one at a time: the tables in the order of {@link #SPECS}, as
+   * a row's key can hold its parent's. It holds the keys of the tables read, but no rows.
+   */
+  private static class Rows {
     private final DSLContext db;
 
     /** The fresh book in memory, where every row is the import's. */
     private final boolean fresh;
 
     private final Set<Long> mnyRuns;
-    private final Map<Table<?>, Map<Long, String>> keyOfId = new HashMap<>();
-    private final Map<Table<?>, Map<String, Long>> idOfKey = new HashMap<>();
-    private final Map<Table<?>, LinkedHashMap<String, Row>> owned = new HashMap<>();
+    private final Map<Table<?>, KeysById> keyOfId = new HashMap<>();
+    private final Digest digest = new Digest();
 
-    Side(DSLContext db, boolean fresh) {
+    Rows(DSLContext db, boolean fresh) {
       this.db = db;
       this.fresh = fresh;
       this.mnyRuns =
@@ -428,13 +598,6 @@ final class Reimport {
                   .from(IMPORT_RUN)
                   .where(IMPORT_RUN.SOURCE.eq("mny"))
                   .fetch(IMPORT_RUN.ID));
-      for (Spec s : SPECS) {
-        load(s);
-      }
-    }
-
-    LinkedHashMap<String, Row> owned(Spec s) {
-      return owned.get(s.table);
     }
 
     /** The key of a row of {@code t} by its id: the import's key, else {@code a} and the id. */
@@ -442,85 +605,93 @@ final class Reimport {
       if (id == null) {
         return null;
       }
-      String key = keyOfId.getOrDefault(space(t), Map.of()).get(((Number) id).longValue());
+      KeysById keys = keyOfId.get(space(t));
+      String key = keys == null ? null : keys.get(((Number) id).longValue());
       return key == null ? "?" + id : key;
     }
 
-    /** The id of the row of {@code t} with this key, or null when the book has none. */
-    Long idIfHeld(Table<?> t, String key) {
-      return idOfKey.getOrDefault(space(t), Map.of()).get(key);
-    }
-
-    /** The id of the row of {@code t} with this key. */
-    Long idOf(Table<?> t, String key) {
-      if (key == null) {
-        return null;
-      }
-      Long id = idOfKey.getOrDefault(space(t), Map.of()).get(key);
-      if (id == null) {
-        // Money refers to a row the book does not have: a bug here, stopped by the caller.
-        throw new IllegalStateException("unresolved reference");
-      }
-      return id;
-    }
-
-    void register(Table<?> t, String key, long id) {
-      keyOfId.computeIfAbsent(space(t), k -> new HashMap<>()).put(id, key);
-      idOfKey.computeIfAbsent(space(t), k -> new HashMap<>()).put(key, id);
+    /** The one copy of a key to hold, where another book's rows hold an equal one. */
+    String shared(Spec s, String key) {
+      return key;
     }
 
     private static boolean ownedKey(String key) {
       return key != null && !key.startsWith("a") && !key.startsWith("?");
     }
 
-    private void load(Spec s) {
-      List<? extends Record> rows =
-          db.selectFrom(s.table).orderBy(s.table.getPrimaryKey().getFields()).fetch();
-      List<String> keys = new ArrayList<>(rows.size());
-      List<String> parents = new ArrayList<>(rows.size());
-      Map<String, Integer> ordinals = new HashMap<>();
-      for (Record r : rows) {
-        String parentKey = null;
-        String key = null;
-        if (!s.isChild()) {
-          key = entityKey(s, r);
-        } else {
-          parentKey = keyOf(s.parent, r.get(s.parentField));
-          if (ownedKey(parentKey) && (s.ownedOnly == null || s.ownedOnly.test(r))) {
-            if (s.ordinal) {
-              key = parentKey + "#" + ordinals.merge(parentKey, 1, Integer::sum);
-            } else if (s.place == null) {
-              key = parentKey;
-            } else {
-              key = parentKey + "#" + s.place.apply(this, r);
+    /** Reads the rows of a table that the import owns. */
+    void read(Spec s, Consumer<Row> owned) {
+      if (s.id != null && s.refs.containsValue(s.table)) {
+        // A row can refer to one after it, so the keys of all come first.
+        readKeys(s, (key, parentKey, r) -> {});
+      }
+      List<Object> values = new ArrayList<>();
+      readKeys(
+          s,
+          (key, parentKey, r) -> {
+            if (key == null) {
+              return;
             }
+            values.clear();
+            for (TableField<?, ?> f : s.compared) {
+              Table<?> ref = s.refs.get(f);
+              Object v = r.get(f);
+              values.add(ref == null ? v : keyOf(ref, v));
+            }
+            Row row =
+                new Row(
+                    r,
+                    key,
+                    parentKey,
+                    s.late == null ? null : keyOf(s.table, r.get(s.late)),
+                    digest.of(values),
+                    ((Number) r.get(s.table.field("updated_at_ms"))).longValue());
+            if (!fresh && s.id != null) {
+              row.bookId = r.get(s.id);
+            }
+            owned.accept(row);
+          });
+    }
+
+    /** Reads every row of a table, in the order of its key columns. */
+    void readKeys(Spec s, RowReader reader) {
+      KeysById known = s.id == null ? null : keyOfId.get(s.table);
+      KeysById adding = s.id == null || known != null ? null : new KeysById();
+      if (adding != null) {
+        keyOfId.put(s.table, adding);
+      }
+      Map<String, Integer> ordinals = new HashMap<>();
+      try (Cursor<? extends Record> rows =
+          db.selectFrom(s.table).orderBy(s.table.getPrimaryKey().getFields()).fetchLazy()) {
+        for (Record r : rows) {
+          String parentKey = s.isChild() ? keyOf(s.parent, r.get(s.parentField)) : null;
+          String key;
+          if (known != null) {
+            String k = known.get(r.get(s.id));
+            key = ownedKey(k) ? k : null;
+          } else {
+            key = shared(s, key(s, r, parentKey, ordinals));
           }
+          if (adding != null) {
+            long id = r.get(s.id);
+            adding.add(id, key == null ? "a" + id : key);
+          }
+          reader.row(key, parentKey, r);
         }
-        if (s.id != null) {
-          long id = r.get(s.id);
-          register(s.table, key == null ? "a" + id : key, id);
-        }
-        keys.add(key);
-        parents.add(parentKey);
       }
-      LinkedHashMap<String, Row> own = new LinkedHashMap<>();
-      for (int i = 0; i < rows.size(); i++) {
-        String key = keys.get(i);
-        if (key == null) {
-          continue;
-        }
-        Record r = rows.get(i);
-        own.put(
-            key,
-            new Row(
-                r,
-                key,
-                parents.get(i),
-                canonical(s, r, s.compared),
-                canonical(s, r, s.late),
-                ((Number) r.get(s.table.field("updated_at_ms"))).longValue()));
+    }
+
+    private String key(Spec s, Record r, String parentKey, Map<String, Integer> ordinals) {
+      if (!s.isChild()) {
+        return entityKey(s, r);
       }
-      owned.put(s.table, own);
+      if (!ownedKey(parentKey) || (s.ownedOnly != null && !s.ownedOnly.test(r))) {
+        return null;
+      }
+      if (s.ordinal) {
+        return parentKey + "#" + ordinals.merge(parentKey, 1, Integer::sum);
+      }
+      return s.place == null ? parentKey : parentKey + "#" + s.place.apply(this, r);
     }
 
     private String entityKey(Spec s, Record r) {
@@ -539,15 +710,65 @@ final class Reimport {
       }
       return null;
     }
+  }
 
-    private List<Object> canonical(Spec s, Record r, java.util.Collection<TableField<?, ?>> cols) {
-      List<Object> out = new ArrayList<>(cols.size());
-      for (TableField<?, ?> f : cols) {
-        Table<?> ref = s.refs.get(f);
-        Object v = r.get(f);
-        out.add(ref == null ? v : keyOf(ref, v));
+  /** The fresh book's rows, all held, by key. */
+  private static final class FreshRows extends Rows {
+    private final Map<Table<?>, LinkedHashMap<String, Row>> owned = new HashMap<>();
+
+    FreshRows(DSLContext db) {
+      super(db, true);
+      for (Spec s : SPECS) {
+        LinkedHashMap<String, Row> rows = new LinkedHashMap<>();
+        read(
+            s,
+            r -> {
+              if (s.kept != null) {
+                r.rec = null;
+              }
+              rows.put(r.key, r);
+            });
+        owned.put(s.table, rows);
       }
-      return out;
+    }
+
+    LinkedHashMap<String, Row> owned(Spec s) {
+      return owned.get(s.table);
+    }
+
+    /** The id the book's row of {@code t} with this key has, or null when the book has none. */
+    Long bookIdIfHeld(Table<?> t, String key) {
+      Row r = owned.get(space(t)).get(key);
+      return r == null || r.bookId == 0 ? null : r.bookId;
+    }
+
+    /** The id the book's row of {@code t} with this key has. */
+    Long bookId(Table<?> t, String key) {
+      if (key == null) {
+        return null;
+      }
+      Long id = bookIdIfHeld(t, key);
+      if (id == null) {
+        // Money refers to a row the book does not have: a bug here, stopped by the caller.
+        throw new IllegalStateException("unresolved reference");
+      }
+      return id;
+    }
+  }
+
+  /** The book's rows, whose keys are the fresh rows' own wherever Money has the row. */
+  private static final class BookRows extends Rows {
+    private final FreshRows fresh;
+
+    BookRows(DSLContext db, FreshRows fresh) {
+      super(db, false);
+      this.fresh = fresh;
+    }
+
+    @Override
+    String shared(Spec s, String key) {
+      Row same = key == null ? null : fresh.owned(s).get(key);
+      return same == null ? key : same.key;
     }
   }
 
@@ -573,36 +794,66 @@ final class Reimport {
         IMPORT_RUN, IMPORT_RUN.SOURCE.eq("mny").and(IMPORT_RUN.STATUS.eq("done")));
   }
 
+  /** What the re-import needs of staging once the fresh book is made. */
+  private record Source(
+      String extractorVersion,
+      String identity,
+      long savedAtMs,
+      long extractedAtMs,
+      Set<Long> groupings,
+      List<Long> paidInFullWithNoDay) {
+
+    static Source of(Staged s) {
+      return new Source(
+          s.extractorVersion(),
+          s.sourceIdentity(),
+          s.sourceSavedAtMs(),
+          s.extractedAtMs(),
+          s.groupings().ids(),
+          s.accounts().stream()
+              .filter(Staged.Account::paidInFullWithNoDay)
+              .map(Staged.Account::id)
+              .toList());
+    }
+  }
+
+  /** What importing staging into the fresh book gave. */
+  private record Imported(Source source, ImportResult money) {}
+
   /**
-   * Re-imports {@code staged} into {@code book}.
+   * Re-imports a staging file into {@code book}.
    *
-   * @param confirmed what the user confirms. {@code ownFile}: {@code staged} comes from the book's
-   *     own Money file. Only a book with no recorded identity (imported before it existed) uses it:
-   *     the staging file's identity is then recorded, in the re-import's transaction. A book that
-   *     has an identity ignores it. {@code older}: a snapshot saved earlier than the last import's
-   *     is to be imported all the same (design D15b).
+   * @param staging reads the staging file. It is read here, so that nothing holds its rows once the
+   *     fresh book has them (issue #502).
+   * @param confirmed what the user confirms. {@code ownFile}: the staging file comes from the
+   *     book's own Money file. Only a book with no recorded identity (imported before it existed)
+   *     uses it: the staging file's identity is then recorded, in the re-import's transaction. A
+   *     book that has an identity ignores it. {@code older}: a snapshot saved earlier than the last
+   *     import's is to be imported all the same (design D15b).
    * @throws ImportException with a reason; the book is unchanged
    */
-  static ImportResult run(Book book, Staged staged, MnyImport.Confirmed confirmed, Log log) {
-    // Cheap refusals first, before the fresh import.
-    checkIdentity(book.dsl(), staged, confirmed.ownFile());
-    staged.checkSourceTimes();
-    checkOrder(book.dsl(), staged, confirmed.older());
-    ImportResult money;
-    Side fresh;
-    long startMonth;
-    // The fresh book is read whole and closed before the book's transaction, so nothing can fail
-    // after that commits.
+  static ImportResult run(
+      Book book, Supplier<Staged> staging, MnyImport.Confirmed confirmed, Log log) {
     try (Book scratch = Book.inMemory(log)) {
-      copyReferenceRows(book.dsl(), scratch.dsl());
-      money = scratch.dsl().transactionResult(cfg -> new Writer(cfg.dsl(), staged, log).run());
-      fresh = new Side(scratch.dsl(), true);
-      startMonth = scratch.dsl().select(BOOK.BUDGET_START_MONTH).from(BOOK).fetchOne(0, Long.class);
+      Imported imported = importFresh(book, scratch, staging, confirmed, log);
+      FreshRows fresh = new FreshRows(scratch.dsl());
+      return book.dsl()
+          .transactionResult(
+              cfg -> new Reimport(cfg.dsl(), scratch, fresh, imported, confirmed, log).sync());
     }
-    return book.dsl()
-        .transactionResult(
-            cfg ->
-                new Reimport(cfg.dsl(), fresh, startMonth, staged, money, confirmed, log).sync());
+  }
+
+  private static Imported importFresh(
+      Book book, Book scratch, Supplier<Staged> staging, MnyImport.Confirmed confirmed, Log log) {
+    Staged staged = staging.get();
+    // Cheap refusals first, before the fresh import.
+    checkIdentity(book.dsl(), staged.sourceIdentity(), confirmed.ownFile());
+    staged.checkSourceTimes();
+    checkOrder(book.dsl(), staged.sourceSavedAtMs(), confirmed.older());
+    copyReferenceRows(book.dsl(), scratch.dsl());
+    ImportResult money =
+        scratch.dsl().transactionResult(cfg -> new Writer(cfg.dsl(), staged, log).run());
+    return new Imported(Source.of(staged), money);
   }
 
   /**
@@ -611,12 +862,13 @@ final class Reimport {
    * @return whether the staging file's identity is to be adopted: the book has none and the user
    *     confirmed the file is the book's own
    */
-  private static boolean checkIdentity(DSLContext db, Staged staged, boolean ownFileConfirmed) {
+  private static boolean checkIdentity(
+      DSLContext db, String sourceIdentity, boolean ownFileConfirmed) {
     Record r = db.select(BOOK.BASE_CURRENCY_CODE, BOOK.MNY_IDENTITY).from(BOOK).fetchOne();
     if (r == null) {
       throw new ImportException(Reason.NO_BOOK);
     }
-    if (staged.sourceIdentity() == null) {
+    if (sourceIdentity == null) {
       throw new ImportException(Reason.SOURCE_IDENTITY_MISSING);
     }
     String identity = r.get(BOOK.MNY_IDENTITY);
@@ -626,7 +878,7 @@ final class Reimport {
       }
       throw new ImportException(Reason.BOOK_IDENTITY_MISSING);
     }
-    if (!identity.equals(staged.sourceIdentity())) {
+    if (!identity.equals(sourceIdentity)) {
       throw new ImportException(Reason.DIFFERENT_FILE);
     }
     return false;
@@ -637,7 +889,7 @@ final class Reimport {
    * user confirms it. An equal time is the same snapshot again. A last run that recorded no saved
    * time (one before V5) is not compared.
    */
-  private static void checkOrder(DSLContext db, Staged staged, boolean olderConfirmed) {
+  private static void checkOrder(DSLContext db, long savedAtMs, boolean olderConfirmed) {
     Long last =
         db.select(IMPORT_RUN.SOURCE_SAVED_AT_MS)
             .from(IMPORT_RUN)
@@ -645,7 +897,7 @@ final class Reimport {
             .orderBy(IMPORT_RUN.ID.desc())
             .limit(1)
             .fetchOne(IMPORT_RUN.SOURCE_SAVED_AT_MS);
-    if (last != null && staged.sourceSavedAtMs() < last && !olderConfirmed) {
+    if (last != null && savedAtMs < last && !olderConfirmed) {
       throw new ImportException(Reason.SOURCE_OLDER);
     }
   }
@@ -665,12 +917,16 @@ final class Reimport {
   // ----------------------------------------------------------------------------------------------
 
   private final DSLContext db;
-  private final Side fresh;
+
+  /** The fresh book: what Money holds now. Closed once the book is written. */
+  private final Book scratch;
+
+  private final FreshRows fresh;
 
   /** The budget's start month, a book setting the budget import sets from Money. */
   private final long startMonth;
 
-  private final Staged staged;
+  private final Source source;
   private final ImportResult money;
 
   /** What the user confirmed (see {@link #run}). */
@@ -683,7 +939,6 @@ final class Reimport {
   /** Rows gone from Money and already hidden, whose names nothing needs: left as they are. */
   private final Map<Table<?>, Set<String>> leftHidden = new HashMap<>();
 
-  private Side real;
   private long runId;
   private long lastFinish;
 
@@ -692,17 +947,18 @@ final class Reimport {
 
   private Reimport(
       DSLContext db,
-      Side fresh,
-      long startMonth,
-      Staged staged,
-      ImportResult money,
+      Book scratch,
+      FreshRows fresh,
+      Imported imported,
       MnyImport.Confirmed confirmed,
       Log log) {
     this.db = db;
+    this.scratch = scratch;
     this.fresh = fresh;
-    this.startMonth = startMonth;
-    this.staged = staged;
-    this.money = money;
+    this.startMonth =
+        scratch.dsl().select(BOOK.BUDGET_START_MONTH).from(BOOK).fetchOne(0, Long.class);
+    this.source = imported.source();
+    this.money = imported.money();
     this.confirmed = confirmed;
     this.log = log;
     for (Spec s : SPECS) {
@@ -721,8 +977,8 @@ final class Reimport {
   }
 
   private ImportResult sync() {
-    boolean adopt = checkIdentity(db, staged, confirmed.ownFile());
-    checkOrder(db, staged, confirmed.older());
+    boolean adopt = checkIdentity(db, source.identity(), confirmed.ownFile());
+    checkOrder(db, source.savedAtMs(), confirmed.older());
     if (!applies(db)) {
       throw new ImportException(Reason.NO_BOOK);
     }
@@ -731,7 +987,7 @@ final class Reimport {
       // import would have; any failure below rolls it back with the rest.
       int adopted =
           db.update(BOOK)
-              .set(BOOK.MNY_IDENTITY, staged.sourceIdentity())
+              .set(BOOK.MNY_IDENTITY, source.identity())
               .where(BOOK.MNY_IDENTITY.isNull())
               .execute();
       if (adopted != 1) {
@@ -749,23 +1005,19 @@ final class Reimport {
             .set(IMPORT_RUN.UID, Uid.next())
             .set(IMPORT_RUN.SOURCE, "mny")
             .set(IMPORT_RUN.SOURCE_VERSION, sourceVersion())
-            .set(IMPORT_RUN.SOURCE_SAVED_AT_MS, staged.sourceSavedAtMs())
-            .set(IMPORT_RUN.SOURCE_EXTRACTED_AT_MS, staged.extractedAtMs())
+            .set(IMPORT_RUN.SOURCE_SAVED_AT_MS, source.savedAtMs())
+            .set(IMPORT_RUN.SOURCE_EXTRACTED_AT_MS, source.extractedAtMs())
             .set(IMPORT_RUN.STARTED_AT_MS, startedAt)
             .set(IMPORT_RUN.STATUS, "running")
             .returning(IMPORT_RUN.ID)
             .fetchOne(IMPORT_RUN.ID);
-    BookGroupings groupings = new BookGroupings(db, staged.groupings().ids());
+    BookGroupings groupings = new BookGroupings(db, source.groupings());
     groupings.moveUp();
     adoptSameNames();
     AppEntries app = new AppEntries(db);
     app.removeFromMoneysAccounts();
-    real = new Side(db, false);
-
-    Map<Spec, Plan> plans = new LinkedHashMap<>();
-    for (Spec s : SPECS) {
-      plans.put(s, plan(s));
-    }
+    Map<Spec, Plan> plans = plans();
+    Map<Long, String> expenseTypes = expenseTypes();
     // Before the writes, which take rows out of the plans.
     Set<String> linesChanged = txnsWithChangedLines(plans.get(spec(TXN_SPLIT)));
     linesChanged.removeAll(plans.get(spec(TXN)).inserts);
@@ -789,7 +1041,7 @@ final class Reimport {
     // Once the unused ones are gone, and before Money's are written under or above them.
     TooDeepCategories tooDeep = setAsideTooDeep(plans.get(spec(CATEGORY)));
     for (Spec s : SPECS) {
-      write(s, plans.get(s));
+      write(s, plans.get(s), expenseTypes);
     }
     for (Spec s : SPECS) {
       writeLate(s, plans.get(s));
@@ -845,6 +1097,9 @@ final class Reimport {
         .where(BOOK.BUDGET_START_MONTH.ne(startMonth))
         .execute();
 
+    // Nothing more is read from the fresh book. Closed here and not after the commit, so that a
+    // failure to close it cannot fail a re-import that is done.
+    scratch.close();
     verify();
     Writer.checkViews(db, log);
 
@@ -877,24 +1132,24 @@ final class Reimport {
    */
   private void adoptSameNames() {
     for (Row f : fresh.owned(spec(ACCOUNT)).values()) {
-      Long mny = f.rec().get(ACCOUNT.MNY_ID);
+      Long mny = f.rec.get(ACCOUNT.MNY_ID);
       if (!db.fetchExists(ACCOUNT, ACCOUNT.MNY_ID.eq(mny))) {
         db.update(ACCOUNT)
             .set(ACCOUNT.MNY_ID, mny)
-            .where(ACCOUNT.MNY_ID.isNull().and(ACCOUNT.NAME.eq(f.rec().get(ACCOUNT.NAME))))
+            .where(ACCOUNT.MNY_ID.isNull().and(ACCOUNT.NAME.eq(f.rec.get(ACCOUNT.NAME))))
             .execute();
       }
     }
     // Parents before children, so a parent has its Money id by the time a child looks for it.
     Map<Long, Long> mnyOfFresh = new HashMap<>();
     for (Row f : fresh.owned(spec(CATEGORY)).values()) {
-      Long mny = f.rec().get(CATEGORY.MNY_ID);
-      mnyOfFresh.put(f.rec().get(CATEGORY.ID), mny);
+      Long mny = f.rec.get(CATEGORY.MNY_ID);
+      mnyOfFresh.put(f.rec.get(CATEGORY.ID), mny);
       if (db.fetchExists(CATEGORY, CATEGORY.MNY_ID.eq(mny))) {
         continue;
       }
       Condition place = CATEGORY.PARENT_ID.isNull();
-      Long parent = f.rec().get(CATEGORY.PARENT_ID);
+      Long parent = f.rec.get(CATEGORY.PARENT_ID);
       if (parent != null) {
         Long id =
             db.select(CATEGORY.ID)
@@ -910,8 +1165,8 @@ final class Reimport {
           .set(CATEGORY.MNY_ID, mny)
           .where(CATEGORY.MNY_ID.isNull())
           .and(place)
-          .and(CATEGORY.KIND.eq(f.rec().get(CATEGORY.KIND)))
-          .and(CATEGORY.NAME.eq(f.rec().get(CATEGORY.NAME)))
+          .and(CATEGORY.KIND.eq(f.rec.get(CATEGORY.KIND)))
+          .and(CATEGORY.NAME.eq(f.rec.get(CATEGORY.NAME)))
           .execute();
     }
     adoptSameValues();
@@ -921,12 +1176,12 @@ final class Reimport {
   private void adoptSameValues() {
     Map<Long, Long> classificationMny = new HashMap<>();
     for (Row f : fresh.owned(spec(CLASSIFICATION)).values()) {
-      classificationMny.put(f.rec().get(CLASSIFICATION.ID), f.rec().get(CLASSIFICATION.MNY_ID));
+      classificationMny.put(f.rec.get(CLASSIFICATION.ID), f.rec.get(CLASSIFICATION.MNY_ID));
     }
     Map<Long, Long> mnyOfFresh = new HashMap<>();
     for (Row f : fresh.owned(spec(CLASSIFICATION_VALUE)).values()) {
-      Long mny = f.rec().get(CLASSIFICATION_VALUE.MNY_ID);
-      mnyOfFresh.put(f.rec().get(CLASSIFICATION_VALUE.ID), mny);
+      Long mny = f.rec.get(CLASSIFICATION_VALUE.MNY_ID);
+      mnyOfFresh.put(f.rec.get(CLASSIFICATION_VALUE.ID), mny);
       if (db.fetchExists(CLASSIFICATION_VALUE, CLASSIFICATION_VALUE.MNY_ID.eq(mny))) {
         continue;
       }
@@ -935,13 +1190,13 @@ final class Reimport {
               .from(CLASSIFICATION)
               .where(
                   CLASSIFICATION.MNY_ID.eq(
-                      classificationMny.get(f.rec().get(CLASSIFICATION_VALUE.CLASSIFICATION_ID))))
+                      classificationMny.get(f.rec.get(CLASSIFICATION_VALUE.CLASSIFICATION_ID))))
               .fetchOne(CLASSIFICATION.ID);
       if (classification == null) {
         continue; // The classification is new, so nothing of the app's is in it.
       }
       Condition place = CLASSIFICATION_VALUE.PARENT_ID.isNull();
-      Long parent = f.rec().get(CLASSIFICATION_VALUE.PARENT_ID);
+      Long parent = f.rec.get(CLASSIFICATION_VALUE.PARENT_ID);
       if (parent != null) {
         Long id =
             db.select(CLASSIFICATION_VALUE.ID)
@@ -958,7 +1213,7 @@ final class Reimport {
           .where(CLASSIFICATION_VALUE.MNY_ID.isNull())
           .and(CLASSIFICATION_VALUE.CLASSIFICATION_ID.eq(classification))
           .and(place)
-          .and(CLASSIFICATION_VALUE.NAME.eq(f.rec().get(CLASSIFICATION_VALUE.NAME)))
+          .and(CLASSIFICATION_VALUE.NAME.eq(f.rec.get(CLASSIFICATION_VALUE.NAME)))
           .execute();
     }
   }
@@ -973,11 +1228,11 @@ final class Reimport {
   private Map<Long, Long> setAsideCategories(Plan p) {
     Map<Long, Long> out = new LinkedHashMap<>();
     for (Map.Entry<String, Row> e : p.updates.entrySet()) {
-      Record f = fresh.owned(spec(CATEGORY)).get(e.getKey()).rec();
+      Record f = fresh.owned(spec(CATEGORY)).get(e.getKey()).rec;
       Long parent = f.get(CATEGORY.PARENT_ID);
       Condition place = CATEGORY.PARENT_ID.isNull().and(CATEGORY.KIND.eq(f.get(CATEGORY.KIND)));
       if (parent != null) {
-        Long id = real.idIfHeld(CATEGORY, fresh.keyOf(CATEGORY, parent));
+        Long id = fresh.bookIdIfHeld(CATEGORY, fresh.keyOf(CATEGORY, parent));
         if (id == null) {
           continue; // The parent is new too, so nothing of the app's is under it.
         }
@@ -995,7 +1250,7 @@ final class Reimport {
             .set(CATEGORY.NAME, PLACEHOLDER + app.get(CATEGORY.UID))
             .where(CATEGORY.ID.eq(app.get(CATEGORY.ID)))
             .execute();
-        out.put(app.get(CATEGORY.ID), e.getValue().rec().get(CATEGORY.ID));
+        out.put(app.get(CATEGORY.ID), e.getValue().rec.get(CATEGORY.ID));
       }
     }
     return out;
@@ -1005,9 +1260,9 @@ final class Reimport {
   private Map<Long, Long> setAsideValues(Plan p) {
     Map<Long, Long> out = new LinkedHashMap<>();
     for (Map.Entry<String, Row> e : p.updates.entrySet()) {
-      Record f = fresh.owned(spec(CLASSIFICATION_VALUE)).get(e.getKey()).rec();
+      Record f = fresh.owned(spec(CLASSIFICATION_VALUE)).get(e.getKey()).rec;
       Long classification =
-          real.idIfHeld(
+          fresh.bookIdIfHeld(
               CLASSIFICATION,
               fresh.keyOf(CLASSIFICATION, f.get(CLASSIFICATION_VALUE.CLASSIFICATION_ID)));
       if (classification == null) {
@@ -1016,7 +1271,8 @@ final class Reimport {
       Long parent = f.get(CLASSIFICATION_VALUE.PARENT_ID);
       Condition place = CLASSIFICATION_VALUE.PARENT_ID.isNull();
       if (parent != null) {
-        Long id = real.idIfHeld(CLASSIFICATION_VALUE, fresh.keyOf(CLASSIFICATION_VALUE, parent));
+        Long id =
+            fresh.bookIdIfHeld(CLASSIFICATION_VALUE, fresh.keyOf(CLASSIFICATION_VALUE, parent));
         if (id == null) {
           continue; // The parent is new too, so nothing of the app's is under it.
         }
@@ -1035,7 +1291,7 @@ final class Reimport {
             .set(CLASSIFICATION_VALUE.NAME, PLACEHOLDER + app.get(CLASSIFICATION_VALUE.UID))
             .where(CLASSIFICATION_VALUE.ID.eq(app.get(CLASSIFICATION_VALUE.ID)))
             .execute();
-        out.put(app.get(CLASSIFICATION_VALUE.ID), e.getValue().rec().get(CLASSIFICATION_VALUE.ID));
+        out.put(app.get(CLASSIFICATION_VALUE.ID), e.getValue().rec.get(CLASSIFICATION_VALUE.ID));
       }
     }
     return out;
@@ -1049,7 +1305,7 @@ final class Reimport {
   private void takeAliases(Plan p) {
     Spec s = spec(PAYEE_ALIAS);
     for (String key : p.inserts) {
-      Record f = fresh.owned(s).get(key).rec();
+      Record f = fresh.owned(s).get(key).rec;
       int taken =
           db.deleteFrom(PAYEE_ALIAS)
               .where(PAYEE_ALIAS.MATCH_TYPE.eq(f.get(PAYEE_ALIAS.MATCH_TYPE)))
@@ -1071,12 +1327,12 @@ final class Reimport {
   private TooDeepCategories setAsideTooDeep(Plan p) {
     Map<Long, String> goneNames = new HashMap<>();
     for (Row r : p.gone) {
-      goneNames.put(r.rec().get(CATEGORY.ID), r.rec().get(CATEGORY.NAME));
+      goneNames.put(r.rec.get(CATEGORY.ID), r.rec.get(CATEGORY.NAME));
     }
     TooDeepCategories tooDeep = new TooDeepCategories(db, moneyCategoryDepths(), goneNames);
     for (Row r : p.gone) {
-      if (tooDeep.setAside(r.rec().get(CATEGORY.ID))) {
-        leftHidden.get(CATEGORY).remove(r.key());
+      if (tooDeep.setAside(r.rec.get(CATEGORY.ID))) {
+        leftHidden.get(CATEGORY).remove(r.key);
       }
     }
     return tooDeep;
@@ -1085,11 +1341,9 @@ final class Reimport {
   /** The depth Money gives each of its categories in the book, by the book's id. */
   private Map<Long, Long> moneyCategoryDepths() {
     Map<Long, Long> out = new HashMap<>();
-    Map<String, Row> moneys = fresh.owned(spec(CATEGORY));
-    for (Row r : real.owned(spec(CATEGORY)).values()) {
-      Row f = moneys.get(r.key());
-      if (f != null) {
-        out.put(r.rec().get(CATEGORY.ID), f.rec().get(CATEGORY.DEPTH));
+    for (Row f : fresh.owned(spec(CATEGORY)).values()) {
+      if (f.bookId != 0) {
+        out.put(f.bookId, f.rec.get(CATEGORY.DEPTH));
       }
     }
     return out;
@@ -1118,14 +1372,13 @@ final class Reimport {
    * subcategory made in the app would be changed by that, so the re-import stops instead.
    */
   private void checkCategoryKinds(Spec s, Plan p) {
-    int kind = s.compared.indexOf(CATEGORY.KIND);
     for (Map.Entry<String, Row> e : p.updates.entrySet()) {
       Row f = fresh.owned(s).get(e.getKey());
       Row r = e.getValue();
-      if (Objects.equals(f.values().get(kind), r.values().get(kind))) {
+      if (Objects.equals(f.rec.get(CATEGORY.KIND), r.rec.get(CATEGORY.KIND))) {
         continue;
       }
-      long id = r.rec().get(CATEGORY.ID);
+      long id = r.rec.get(CATEGORY.ID);
       boolean appBelow =
           db.fetchExists(
               CATEGORY,
@@ -1142,7 +1395,7 @@ final class Reimport {
                                       .from(DSL.table("category"))
                                       .where(DSL.field("parent_id", Long.class).eq(id))))));
       if (appBelow) {
-        stopForAppRow(s, r.rec().get(CATEGORY.MNY_ID));
+        stopForAppRow(s, r.rec.get(CATEGORY.MNY_ID));
       }
     }
   }
@@ -1160,34 +1413,54 @@ final class Reimport {
   }
 
   private String sourceVersion() {
-    String extractor = staged.extractorVersion() == null ? "unknown" : staged.extractorVersion();
+    String extractor = source.extractorVersion() == null ? "unknown" : source.extractorVersion();
     return "staging " + MnyImport.STAGING_VERSION + "; extractor " + extractor + "; re-import";
   }
 
-  private Plan plan(Spec s) {
+  /** What each table needs, from one reading of the book. */
+  private Map<Spec, Plan> plans() {
+    BookRows book = new BookRows(db, fresh);
+    Map<Spec, Plan> plans = new LinkedHashMap<>();
+    for (Spec s : SPECS) {
+      plans.put(s, plan(book, s));
+    }
+    return plans;
+  }
+
+  private Plan plan(BookRows book, Spec s) {
     Plan p = new Plan();
-    LinkedHashMap<String, Row> book = real.owned(s);
-    for (Row f : fresh.owned(s).values()) {
-      Row r = book.get(f.key());
-      if (r == null) {
-        p.inserts.add(f.key());
-        if (f.late().stream().anyMatch(Objects::nonNull)) {
+    LinkedHashMap<String, Row> money = fresh.owned(s);
+    Map<String, Row> differ = new HashMap<>();
+    book.read(
+        s,
+        r -> {
+          Row f = money.get(r.key);
+          if (f == null) {
+            p.gone.add(r.slim(s));
+            return;
+          }
+          f.held = true;
+          f.bookId = r.bookId;
+          if (!f.same(r)) {
+            differ.put(f.key, r.slim(s));
+            if (s.kept != null && s.id != null) {
+              r.rec = null; // Its id is enough to update it, and every row can have changed.
+            }
+          }
+        });
+    // In the fresh book's order.
+    for (Row f : money.values()) {
+      Row r = differ.get(f.key);
+      if (!f.held) {
+        p.inserts.add(f.key);
+        if (f.late != null) {
           p.late.add(f);
         }
-        continue;
-      }
-      boolean lateDiffers = !f.late().equals(r.late());
-      if (!f.values().equals(r.values()) || lateDiffers) {
-        p.updates.put(f.key(), r);
-      }
-      if (lateDiffers) {
-        p.late.add(f);
-      }
-    }
-    Set<String> keys = fresh.owned(s).keySet();
-    for (Row r : book.values()) {
-      if (!keys.contains(r.key())) {
-        p.gone.add(r);
+      } else if (r != null) {
+        p.updates.put(f.key, r);
+        if (!f.sameLate(r)) {
+          p.late.add(f);
+        }
       }
     }
     return p;
@@ -1200,55 +1473,53 @@ final class Reimport {
    * app may otherwise still hold another that is yet to leave, below the third level.
    */
   private void clear(Spec s, Plan p) {
-    if (s.unique.isEmpty() && s.late.isEmpty()) {
+    if (s.unique.isEmpty() && s.late == null) {
       for (Row r : p.gone) {
         if (alreadyHidden(s, r)) {
-          leftHidden.get(s.table).add(r.key());
+          leftHidden.get(s.table).add(r.key);
         }
       }
       return;
     }
     Set<String> lateChanges = new HashSet<>();
     for (Row f : p.late) {
-      lateChanges.add(f.key());
+      lateChanges.add(f.key);
     }
     List<Row> rows = new ArrayList<>(p.gone);
     rows.addAll(p.updates.values());
     for (Row r : rows) {
-      boolean gone = !p.updates.containsKey(r.key());
+      boolean gone = !p.updates.containsKey(r.key);
       if (gone && alreadyHidden(s, r) && !nameNeeded(s, r)) {
-        leftHidden.get(s.table).add(r.key());
+        leftHidden.get(s.table).add(r.key);
         continue;
       }
       Map<org.jooq.Field<?>, Object> m = new LinkedHashMap<>();
       for (TableField<?, ?> f : s.unique) {
-        m.put(f, f.getType() == String.class ? PLACEHOLDER + r.rec().get("uid") : null);
+        m.put(f, f.getType() == String.class ? PLACEHOLDER + r.rec.get("uid") : null);
       }
       if (!gone && s.table.equals(CATEGORY)) {
         m.put(CATEGORY.PARENT_ID, null);
         m.put(CATEGORY.DEPTH, 0L);
       }
-      if (gone || lateChanges.contains(r.key())) {
-        for (TableField<?, ?> f : s.late) {
-          m.put(f, null);
-        }
+      if (s.late != null && (gone || lateChanges.contains(r.key))) {
+        m.put(s.late, null);
       }
       if (!m.isEmpty()) {
-        db.update(s.table).set(m).where(pk(s.table, r.rec())).execute();
+        db.update(s.table).set(m).where(at(s, r)).execute();
       }
     }
   }
 
   private static boolean alreadyHidden(Spec s, Row r) {
-    return s.hidden != null && ((Number) r.rec().get(s.hidden)).longValue() == 1L;
+    return s.hidden != null && ((Number) r.rec.get(s.hidden)).longValue() == 1L;
   }
 
   /** Whether a fresh row has one of this row's unique values, so it must give it up first. */
   private boolean nameNeeded(Spec s, Row r) {
     for (TableField<?, ?> u : s.unique) {
-      Object v = r.rec().get(u);
+      Object v = r.rec.get(u);
       for (Row f : fresh.owned(s).values()) {
-        Object w = f.rec().get(u);
+        Object w = f.rec.get(u);
         if (v instanceof String a && w instanceof String b
             ? a.equalsIgnoreCase(b)
             : v != null && v.equals(w)) {
@@ -1260,48 +1531,63 @@ final class Reimport {
   }
 
   /** Inserts and updates, in the fresh book's order (a parent before its children). */
-  private void write(Spec s, Plan p) {
+  private void write(Spec s, Plan p, Map<Long, String> expenseTypes) {
     writeRows(s, p);
     if (s.table.equals(CATEGORY)) {
-      restoreExpenseTypes(s);
+      restoreExpenseTypes(expenseTypes);
     }
+  }
+
+  /** The expense type of each category of the book that has one, by its id. */
+  private Map<Long, String> expenseTypes() {
+    return db.select(CATEGORY.ID, CATEGORY.EXPENSE_TYPE)
+        .from(CATEGORY)
+        .where(CATEGORY.EXPENSE_TYPE.isNotNull())
+        .fetchMap(CATEGORY.ID, CATEGORY.EXPENSE_TYPE);
   }
 
   /**
    * A category whose kind changes clears its subcategories' expense types (the schema's cascade),
    * an app setting. A subcategory Money then moves under an expense category gets its own back.
    */
-  private void restoreExpenseTypes(Spec s) {
-    for (Row r : real.owned(s).values()) {
-      String type = r.rec().get(CATEGORY.EXPENSE_TYPE);
-      Row f = fresh.owned(s).get(r.key());
-      if (type != null && f != null && "expense".equals(f.rec().get(CATEGORY.KIND))) {
+  private void restoreExpenseTypes(Map<Long, String> expenseTypes) {
+    for (Row f : fresh.owned(spec(CATEGORY)).values()) {
+      String type = expenseTypes.get(f.bookId);
+      if (type != null && "expense".equals(f.rec.get(CATEGORY.KIND))) {
         db.update(CATEGORY)
             .set(CATEGORY.EXPENSE_TYPE, type)
-            .where(CATEGORY.ID.eq(r.rec().get(CATEGORY.ID)).and(CATEGORY.EXPENSE_TYPE.isNull()))
+            .where(CATEGORY.ID.eq(f.bookId).and(CATEGORY.EXPENSE_TYPE.isNull()))
             .execute();
       }
     }
   }
 
   private void writeRows(Spec s, Plan p) {
-    for (Row f : fresh.owned(s).values()) {
-      if (p.inserts.contains(f.key())) {
-        insert(s, f);
-        add(s, SyncAction.INSERTED);
-      } else if (p.updates.containsKey(f.key())) {
-        Row r = p.updates.get(f.key());
-        Map<org.jooq.Field<?>, Object> m = values(s, f);
-        if (s.table.equals(TXN)) {
-          m.put(TXN.IMPORT_RUN_ID, runId);
-        }
-        keepAppOwnedValid(s, f, m);
-        db.update(s.table).set(m).where(pk(s.table, r.rec())).execute();
-        add(s, SyncAction.UPDATED);
-        if (r.updatedAt() > lastFinish) {
-          add(s, SyncAction.REPLACED_APP_EDITS);
-        }
-      }
+    if (p.inserts.isEmpty() && p.updates.isEmpty()) {
+      return;
+    }
+    fresh.readKeys(
+        s,
+        (key, parentKey, money) -> {
+          if (p.inserts.contains(key)) {
+            insert(s, fresh.owned(s).get(key), money);
+            add(s, SyncAction.INSERTED);
+          } else if (p.updates.containsKey(key)) {
+            update(s, p.updates.get(key), money);
+          }
+        });
+  }
+
+  private void update(Spec s, Row r, Record money) {
+    Map<org.jooq.Field<?>, Object> m = values(s, money);
+    if (s.table.equals(TXN)) {
+      m.put(TXN.IMPORT_RUN_ID, runId);
+    }
+    keepAppOwnedValid(s, money, m);
+    db.update(s.table).set(m).where(at(s, r)).execute();
+    add(s, SyncAction.UPDATED);
+    if (r.updatedAt > lastFinish) {
+      add(s, SyncAction.REPLACED_APP_EDITS);
     }
   }
 
@@ -1310,9 +1596,9 @@ final class Reimport {
    * category's kind): cleared when Money's value no longer allows them. They are already clear
    * otherwise, so setting them is harmless.
    */
-  private static void keepAppOwnedValid(Spec s, Row f, Map<org.jooq.Field<?>, Object> m) {
+  private static void keepAppOwnedValid(Spec s, Record money, Map<org.jooq.Field<?>, Object> m) {
     if (s.table.equals(ACCOUNT)) {
-      String kind = f.rec().get(ACCOUNT.KIND);
+      String kind = money.get(ACCOUNT.KIND);
       if (!"credit_card".equals(kind)) {
         m.put(ACCOUNT.MINIMUM_PAYMENT_CENTS, null);
         m.put(ACCOUNT.PAYMENT_DUE_DAY, null);
@@ -1325,23 +1611,23 @@ final class Reimport {
       if (!"asset".equals(kind) && !"investment".equals(kind)) {
         m.put(ACCOUNT.IS_VALUE_ONLY, 0L);
       }
-    } else if (s.table.equals(CATEGORY) && !"expense".equals(f.rec().get(CATEGORY.KIND))) {
+    } else if (s.table.equals(CATEGORY) && !"expense".equals(money.get(CATEGORY.KIND))) {
       m.put(CATEGORY.EXPENSE_TYPE, null);
     }
   }
 
-  private void insert(Spec s, Row f) {
-    Map<org.jooq.Field<?>, Object> m = values(s, f);
+  private void insert(Spec s, Row f, Record money) {
+    Map<org.jooq.Field<?>, Object> m = values(s, money);
     for (TableField<?, ?> a : s.appOwned) {
       if (!SCHEDULE_LINK.contains(a)) {
-        m.put(a, f.rec().get(a));
+        m.put(a, money.get(a));
       }
     }
     if (s.table.field("uid") != null) {
       m.put(s.table.field("uid"), Uid.next());
     }
     if (s.table.field("mny_id") != null) {
-      m.put(s.table.field("mny_id"), f.rec().get(s.table.field("mny_id")));
+      m.put(s.table.field("mny_id"), money.get(s.table.field("mny_id")));
     }
     if (s.table.equals(TXN)) {
       m.put(TXN.IMPORT_RUN_ID, runId);
@@ -1357,20 +1643,19 @@ final class Reimport {
       }
     }
     if (s.id != null) {
-      long id = db.insertInto(s.table).set(m).returningResult(s.id).fetchOne(0, Long.class);
-      real.register(s.table, f.key(), id);
+      f.bookId = db.insertInto(s.table).set(m).returningResult(s.id).fetchOne(0, Long.class);
     } else {
       db.insertInto(s.table).set(m).execute();
     }
   }
 
   /** Money's values of a fresh row, references resolved to the book's ids. */
-  private Map<org.jooq.Field<?>, Object> values(Spec s, Row f) {
+  private Map<org.jooq.Field<?>, Object> values(Spec s, Record money) {
     Map<org.jooq.Field<?>, Object> m = new LinkedHashMap<>();
-    for (int i = 0; i < s.compared.size(); i++) {
-      TableField<?, ?> col = s.compared.get(i);
+    for (TableField<?, ?> col : s.compared) {
       Table<?> ref = s.refs.get(col);
-      m.put(col, ref == null ? f.rec().get(col) : real.idOf(ref, (String) f.values().get(i)));
+      Object v = money.get(col);
+      m.put(col, ref == null ? v : fresh.bookId(ref, fresh.keyOf(ref, v)));
     }
     return m;
   }
@@ -1383,19 +1668,19 @@ final class Reimport {
   private void fillCardPayments(Plan p) {
     Spec s = spec(ACCOUNT);
     for (Row f : fresh.owned(s).values()) {
-      String rule = f.rec().get(ACCOUNT.PAYMENT_RULE);
+      String rule = f.rec.get(ACCOUNT.PAYMENT_RULE);
       if (rule == null) {
         continue;
       }
       int filled =
           db.update(ACCOUNT)
-              .set(ACCOUNT.STATEMENT_DAY, f.rec().get(ACCOUNT.STATEMENT_DAY))
+              .set(ACCOUNT.STATEMENT_DAY, f.rec.get(ACCOUNT.STATEMENT_DAY))
               .set(ACCOUNT.PAYMENT_RULE, rule)
-              .where(ACCOUNT.ID.eq(real.idOf(ACCOUNT, f.key())))
+              .where(ACCOUNT.ID.eq(f.bookId))
               .and(ACCOUNT.STATEMENT_DAY.isNull())
               .and(ACCOUNT.PAYMENT_RULE.isNull())
               .execute();
-      if (filled == 1 && !p.inserts.contains(f.key()) && !p.updates.containsKey(f.key())) {
+      if (filled == 1 && !p.inserts.contains(f.key) && !p.updates.containsKey(f.key)) {
         add(s, SyncAction.UPDATED);
       }
     }
@@ -1408,13 +1693,12 @@ final class Reimport {
   private Map<ImportCount, Long> moneyCounts() {
     Map<ImportCount, Long> m = new EnumMap<>(money.counts());
     long unset =
-        staged.accounts().stream()
-            .filter(Staged.Account::paidInFullWithNoDay)
+        source.paidInFullWithNoDay().stream()
             .filter(
-                a ->
+                mny ->
                     db.fetchExists(
                         ACCOUNT,
-                        ACCOUNT.MNY_ID.eq(a.id()),
+                        ACCOUNT.MNY_ID.eq(mny),
                         ACCOUNT.STATEMENT_DAY.isNull(),
                         ACCOUNT.PAYMENT_RULE.isNull()))
             .count();
@@ -1430,18 +1714,23 @@ final class Reimport {
    */
   private void fillScheduleLinks(Plan p) {
     Spec s = spec(TXN);
-    for (Row f : fresh.owned(s).values()) {
-      Object schedule = f.rec().get(TXN.SCHEDULE_ID);
-      if (schedule == null) {
-        continue;
-      }
+    for (Record paid :
+        scratch
+            .dsl()
+            .select(TXN.ID, TXN.SCHEDULE_ID, TXN.SCHEDULE_OCCURRENCE_ON)
+            .from(TXN)
+            .where(TXN.SCHEDULE_ID.isNotNull())
+            .orderBy(TXN.ID)
+            .fetch()) {
+      String key = fresh.keyOf(TXN, paid.get(TXN.ID));
+      String schedule = fresh.keyOf(SCHEDULE, paid.get(TXN.SCHEDULE_ID));
       int filled =
           db.update(TXN)
-              .set(TXN.SCHEDULE_OCCURRENCE_ON, f.rec().get(TXN.SCHEDULE_OCCURRENCE_ON))
-              .set(TXN.SCHEDULE_ID, real.idOf(SCHEDULE, fresh.keyOf(SCHEDULE, schedule)))
-              .where(TXN.ID.eq(real.idOf(TXN, f.key())).and(TXN.SCHEDULE_ID.isNull()))
+              .set(TXN.SCHEDULE_OCCURRENCE_ON, paid.get(TXN.SCHEDULE_OCCURRENCE_ON))
+              .set(TXN.SCHEDULE_ID, fresh.bookId(SCHEDULE, schedule))
+              .where(TXN.ID.eq(fresh.bookId(TXN, key)).and(TXN.SCHEDULE_ID.isNull()))
               .execute();
-      if (filled == 1 && !p.inserts.contains(f.key()) && !p.updates.containsKey(f.key())) {
+      if (filled == 1 && !p.inserts.contains(key) && !p.updates.containsKey(key)) {
         add(s, SyncAction.UPDATED);
       }
     }
@@ -1453,11 +1742,11 @@ final class Reimport {
    */
   private Set<String> txnsWithChangedLines(Plan p) {
     Set<String> keys = new LinkedHashSet<>();
-    p.updates.values().forEach(r -> keys.add(r.parentKey()));
-    p.gone.forEach(r -> keys.add(r.parentKey()));
-    p.late.forEach(f -> keys.add(f.parentKey()));
+    p.updates.values().forEach(r -> keys.add(r.parentKey));
+    p.gone.forEach(r -> keys.add(r.parentKey));
+    p.late.forEach(f -> keys.add(f.parentKey));
     LinkedHashMap<String, Row> lines = fresh.owned(spec(TXN_SPLIT));
-    p.inserts.forEach(k -> keys.add(lines.get(k).parentKey()));
+    p.inserts.forEach(k -> keys.add(lines.get(k).parentKey));
     return keys;
   }
 
@@ -1470,7 +1759,10 @@ final class Reimport {
   private void moveRevisions(Set<String> txnKeys) {
     List<Long> ids = new ArrayList<>();
     for (String key : txnKeys) {
-      ids.add(real.idOf(TXN, key));
+      Long id = fresh.bookIdIfHeld(TXN, key);
+      if (id != null) { // Else it is gone from Money, and from the book.
+        ids.add(id);
+      }
     }
     // In batches, well under SQLite's limit on bound values.
     for (int i = 0; i < ids.size(); i += 500) {
@@ -1485,14 +1777,9 @@ final class Reimport {
   private void writeLate(Spec s, Plan p) {
     for (Row f : p.late) {
       Map<org.jooq.Field<?>, Object> m = new LinkedHashMap<>();
-      int i = 0;
-      for (TableField<?, ?> col : s.late) {
-        m.put(col, real.idOf(s.table, (String) f.late().get(i++)));
-      }
+      m.put(s.late, fresh.bookId(s.table, f.late));
       Condition where =
-          s.id != null
-              ? s.id.eq(real.idOf(s.table, f.key()))
-              : s.parentField.eq(real.idOf(s.parent, f.key()));
+          s.id != null ? s.id.eq(f.bookId) : s.parentField.eq(fresh.bookId(s.parent, f.key));
       db.update(s.table).set(m).where(where).execute();
     }
   }
@@ -1508,7 +1795,7 @@ final class Reimport {
       return;
     }
     if (s.hidden == null) {
-      Object mny = s.table.field("mny_id") == null ? null : pending.get(0).rec().get("mny_id");
+      Object mny = s.table.field("mny_id") == null ? null : pending.get(0).rec.get("mny_id");
       var event =
           log.event(Code.IMPORT_CHECK_FAILED)
               .with(Field.CHECK, Ident.of(s.name(), 1))
@@ -1521,20 +1808,20 @@ final class Reimport {
           Reason.DELETED_ROW_IN_USE, null, mny == null ? null : ((Number) mny).longValue());
     }
     for (Row r : pending) {
-      keptHidden.get(s.table).add(r.key());
-      if (leftHidden.get(s.table).contains(r.key())) {
+      keptHidden.get(s.table).add(r.key);
+      if (leftHidden.get(s.table).contains(r.key)) {
         continue; // Hidden by an earlier re-import, and nothing about it changes.
       }
       Map<org.jooq.Field<?>, Object> m = new LinkedHashMap<>();
       for (TableField<?, ?> f : s.unique) {
-        m.put(f, r.rec().get(f));
+        m.put(f, r.rec.get(f));
       }
       m.put(s.hidden, 1L);
       try {
-        db.update(s.table).set(m).where(pk(s.table, r.rec())).execute();
+        db.update(s.table).set(m).where(at(s, r)).execute();
       } catch (DataAccessException e) {
         // Its name was taken meanwhile by a row Money added: hiding it would make a duplicate.
-        long mny = ((Number) r.rec().get("mny_id")).longValue();
+        long mny = ((Number) r.rec.get("mny_id")).longValue();
         log.event(Code.IMPORT_CHECK_FAILED)
             .with(Field.CHECK, Ident.of(s.name(), 1))
             .with(Field.COUNT, 1)
@@ -1555,23 +1842,22 @@ final class Reimport {
       progress = false;
       for (var it = pending.iterator(); it.hasNext(); ) {
         Row r = it.next();
-        if (referenced(s.table, r.rec())) {
+        if (referenced(s.table, r.rec)) {
           continue;
         }
-        db.deleteFrom(s.table).where(pk(s.table, r.rec())).execute();
+        db.deleteFrom(s.table).where(at(s, r)).execute();
         add(s, SyncAction.DELETED);
         // An app edit lost with the row: for a child row, only while its parent stays (a line the
         // app added to, or changed in, a row Money still has). A parent that goes counts its own,
         // and once for any edit of its children: editing only a line stamps the line, not the
         // parent (issue #147), and the children go first.
-        boolean counts = !s.isChild() || fresh.owned.get(s.parent).containsKey(r.parentKey());
+        boolean counts = !s.isChild() || fresh.owned.get(s.parent).containsKey(r.parentKey);
         boolean edited =
-            r.updatedAt() > lastFinish
-                || editedBelow.getOrDefault(s.table, Set.of()).contains(r.key());
+            r.updatedAt > lastFinish || editedBelow.getOrDefault(s.table, Set.of()).contains(r.key);
         if (edited && counts) {
           add(s, SyncAction.REPLACED_APP_EDITS);
         } else if (edited) {
-          editedBelow.computeIfAbsent(s.parent, k -> new HashSet<>()).add(r.parentKey());
+          editedBelow.computeIfAbsent(s.parent, k -> new HashSet<>()).add(r.parentKey);
         }
         it.remove();
         progress = true;
@@ -1623,23 +1909,24 @@ final class Reimport {
 
   /** The book's imported rows, read again, must be the fresh book's. */
   private void verify() {
-    Side after = new Side(db, false);
+    BookRows after = new BookRows(db, fresh);
     boolean ok = true;
     for (Spec s : SPECS) {
       LinkedHashMap<String, Row> want = fresh.owned(s);
-      LinkedHashMap<String, Row> have = after.owned(s);
-      long wrong = 0;
-      for (Row f : want.values()) {
-        Row r = have.get(f.key());
-        if (r == null || !f.values().equals(r.values()) || !f.late().equals(r.late())) {
-          wrong++;
-        }
-      }
-      for (String key : have.keySet()) {
-        if (!want.containsKey(key) && !keptHidden.get(s.table).contains(key)) {
-          wrong++;
-        }
-      }
+      Set<String> hidden = keptHidden.get(s.table);
+      long[] same = {0};
+      long[] extra = {0};
+      after.read(
+          s,
+          r -> {
+            Row f = want.get(r.key);
+            if (f == null) {
+              extra[0] += hidden.contains(r.key) ? 0 : 1;
+            } else if (f.same(r)) {
+              same[0]++;
+            }
+          });
+      long wrong = want.size() - same[0] + extra[0];
       if (wrong > 0) {
         ok = false;
         log.event(Code.IMPORT_CHECK_FAILED)
@@ -1661,7 +1948,12 @@ final class Reimport {
     }
   }
 
-  static Condition pk(Table<?> table, Record rec) {
+  /** Finds a row of the book. */
+  private static Condition at(Spec s, Row r) {
+    return s.id != null ? s.id.eq(r.bookId) : pk(s.table, r.rec);
+  }
+
+  private static Condition pk(Table<?> table, Record rec) {
     Condition c = DSL.noCondition();
     for (TableField<?, ?> f : table.getPrimaryKey().getFields()) {
       c = c.and(eq(f, rec.get(f)));

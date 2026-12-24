@@ -151,7 +151,9 @@ public final class ImportException extends RuntimeException implements FailureWr
     /** After the import, a budget line's monthly figure differs from staging's. */
     BUDGET_MONTHLY_MISMATCH,
     /** A write to the book failed. */
-    WRITE_FAILED
+    WRITE_FAILED,
+    /** The import needed more memory than the app has. */
+    OUT_OF_MEMORY
   }
 
   private final Reason reason;

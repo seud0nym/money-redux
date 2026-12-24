@@ -89,8 +89,11 @@ public final class MnyExtractor implements Extractor {
     } catch (IOException | RuntimeException e) {
       throw new ExtractFailed(ExtractFailed.Kind.FAILED);
     }
-    if (exit == 1) {
+    if (exit == Main.EXIT_VERIFY_FAILED) {
       throw new ExtractFailed(ExtractFailed.Kind.VERIFY_FAILED);
+    }
+    if (exit == Main.EXIT_OUT_OF_MEMORY) {
+      throw new ExtractFailed(ExtractFailed.Kind.OUT_OF_MEMORY);
     }
     Path staging = out.resolve("staging.sqlite");
     if (exit != 0 || !Files.isRegularFile(staging)) {

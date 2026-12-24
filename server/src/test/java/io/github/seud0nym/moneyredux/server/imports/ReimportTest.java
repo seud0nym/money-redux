@@ -38,14 +38,17 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.Tidying;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.db.tables.records.CategoryRecord;
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -56,6 +59,7 @@ import java.util.regex.Pattern;
 import org.jooq.Record;
 import org.jooq.Table;
 import org.jooq.TableField;
+import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -3202,6 +3206,54 @@ class ReimportTest {
     assertNotEquals(
         "CANARY_CHANGED",
         bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1001L)).fetchOne().getMemo());
+  }
+
+  /** A log that runs the import out of memory at the first line with this event. */
+  private static Log outOfMemoryAt(String event) {
+    return Log.consoleOnly(
+        new PrintStream(OutputStream.nullOutputStream(), true, StandardCharsets.UTF_8) {
+          @Override
+          public void println(String line) {
+            if (line.contains("event=" + event + " ")) {
+              throw new OutOfMemoryError("CANARY_MESSAGE");
+            }
+          }
+        });
+  }
+
+  private void assertOutOfMemory(StagingFixture fx) {
+    Map<String, List<Map<String, Object>>> before = snapshot();
+    Path staging = fx.path();
+    ImportException e =
+        assertThrows(
+            ImportException.class,
+            () -> MnyImport.run(bk.book, staging, outOfMemoryAt("import.check_failed")));
+    assertEquals(ImportException.Reason.OUT_OF_MEMORY, e.reason());
+    assertEquals(before, snapshot(), "the book is unchanged");
+  }
+
+  @Test
+  void runningOutOfMemoryIsReportedAsThatAndChangesNothing() {
+    // Each stops at a check, whose log line is where the memory runs out. A first import:
+    StagingFixture unbalanced = money().exec("update txn_split set amount_cents = -1");
+    assertOutOfMemory(unbalanced);
+
+    // A re-import, once it has written to the book: Money drops an account the app still uses.
+    run(moneyWithUnusedSecurity());
+    useInAppAccount(105);
+    assertOutOfMemory(moneyWithUnusedSecurity().exec("delete from account where id = 105"));
+  }
+
+  @Test
+  void onlyRunningOutOfMemoryCountsAsThat() {
+    assertTrue(MnyImport.outOfMemory(new OutOfMemoryError()));
+    assertTrue(MnyImport.outOfMemory(new IllegalStateException(new OutOfMemoryError())));
+    // SQLite's own memory: SQLITE_NOMEM.
+    assertTrue(MnyImport.outOfMemory(new DataAccessException("x", new SQLException("x", null, 7))));
+    assertFalse(
+        MnyImport.outOfMemory(new DataAccessException("x", new SQLException("x", null, 19))));
+    assertFalse(MnyImport.outOfMemory(new IllegalStateException()));
+    assertFalse(MnyImport.outOfMemory(null));
   }
 
   @Test
