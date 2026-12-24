@@ -512,9 +512,16 @@ HTTP by the integration tests (`TransactionsApiTest`).
   activities and their cash legs are refused (`INVESTMENT_TXN`, 409) until the investment work.
 - Each line of a transaction read gives its category's `categoryPath` (names from the top level down; empty for none),
   so an editor can show the lines without reading the categories.
-- `GET /api/payees/{uid}/last?account={uid}` gives the payee's latest transaction in that account (latest date, then
-  latest entered; standard, not void, no investment cash), or `{"transaction": null}`, for entry to copy its category
-  and amount.
+- `GET /api/payees/{uid}/last?account={uid}` gives what entry fills in when a payee is picked for a new transaction.
+  `source` says where it comes from; `transaction` (copy its lines and amount) or `category` (`uid` and `path`; fill
+  only that) is set, never both. The first of these that exists:
+  - `this_account`: the payee's latest transaction in that account (latest date, then latest entered; standard, not
+    void, no investment cash).
+  - `other_account`: its latest usable one in another account. One with a transfer is not usable, as its accounts say
+    nothing about this one. An account in the same currency gives the `transaction`; one in another currency gives only
+    the `category`, from a transaction with a single, categorised line, because its amounts do not apply.
+  - `default_category`: the payee's default category.
+  - `none`: nothing to fill; both are null.
 
 - `POST /api/classifications/{uid}/values` with `{"name": ..., "parentUid": ...}` creates a value from entry; the
   parent is optional and must be a value of that classification. A name already used under the same parent, ignoring

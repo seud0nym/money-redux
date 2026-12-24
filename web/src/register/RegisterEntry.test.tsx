@@ -125,6 +125,16 @@ function detail(overrides: Record<string, unknown> = {}) {
   }
 }
 
+/** The answer of GET /api/payees/{uid}/last: where the fill came from, and what to copy. */
+function fillAnswer(
+  source: 'this_account' | 'other_account' | 'default_category' | 'none' = 'none',
+  fill: { transaction?: unknown; category?: { uid: string; path: string[] } } = {},
+) {
+  return { source, transaction: fill.transaction ?? null, category: fill.category ?? null }
+}
+
+const GROCERIES = { uid: 'c-groceries', path: ['Canary Food', 'Canary Groceries'] }
+
 function query(c: Call): Record<string, unknown> {
   return ((c.init.params as { query?: Record<string, unknown> })?.query ?? {}) as Record<
     string,
@@ -163,7 +173,7 @@ function defaults(c: Call): Answer {
         },
       }
     case 'GET /api/payees/{uid}/last':
-      return { data: { transaction: null } }
+      return { data: fillAnswer() }
     case 'GET /api/transactions/{uid}':
       return { data: detail() }
     case 'POST /api/payees':
@@ -367,12 +377,12 @@ describe('new entry', () => {
     handler = (c) =>
       c.path === '/api/payees/{uid}/last'
         ? {
-            data: {
+            data: fillAnswer('this_account', {
               transaction: detail({
                 amountCents: -4200,
                 splits: [{ ...detail().splits[0], amountCents: -4200 }],
               }),
-            },
+            }),
           }
         : undefined
     renderPage()
@@ -404,7 +414,9 @@ describe('new entry', () => {
   it('does not overwrite an amount already typed', async () => {
     const user = userEvent.setup()
     handler = (c) =>
-      c.path === '/api/payees/{uid}/last' ? { data: { transaction: detail() } } : undefined
+      c.path === '/api/payees/{uid}/last'
+        ? { data: fillAnswer('this_account', { transaction: detail() }) }
+        : undefined
     renderPage()
     const form = await entryForm()
     await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-1.00')
@@ -420,6 +432,156 @@ describe('new entry', () => {
       ),
     )
     expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-1.00')
+    expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue('')
+  })
+
+  it('fills category and amount from a transaction in another account', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.path === '/api/payees/{uid}/last'
+        ? {
+            data: fillAnswer('other_account', {
+              transaction: detail({
+                accountUid: SAVINGS,
+                amountCents: -4205,
+                splits: [{ ...detail().splits[0], amountCents: -4205 }],
+              }),
+            }),
+          }
+        : undefined
+    renderPage()
+    const form = await entryForm()
+    await pick(
+      user,
+      within(form).getByLabelText('Payee', { selector: 'input' }),
+      'shop',
+      'Canary Shop',
+    )
+
+    await waitFor(() =>
+      expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-42.05'),
+    )
+    expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue(
+      'Canary Power',
+    )
+  })
+
+  it('a category-only answer fills the category, and the typed amount is saved with it', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.path === '/api/payees/{uid}/last'
+        ? { data: fillAnswer('default_category', { category: GROCERIES }) }
+        : undefined
+    renderPage()
+    const form = await entryForm()
+    await pick(
+      user,
+      within(form).getByLabelText('Payee', { selector: 'input' }),
+      'shop',
+      'Canary Shop',
+    )
+
+    await waitFor(() =>
+      expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue(
+        'Canary Food : Canary Groceries',
+      ),
+    )
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-12.34')
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    const body = bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0])
+    expect(body.payeeUid).toBe('p-shop')
+    expect(body.amountCents).toBe(-1234)
+    expect(body.splits).toHaveLength(1)
+    expect(body.splits[0]).toMatchObject({
+      uid: null,
+      amountCents: -1234,
+      categoryUid: 'c-groceries',
+      transferAccountUid: null,
+    })
+  })
+
+  it('a none answer leaves category and amount empty', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    await pick(
+      user,
+      within(form).getByLabelText('Payee', { selector: 'input' }),
+      'shop',
+      'Canary Shop',
+    )
+    await waitFor(() => expect(sent('GET', '/api/payees/{uid}/last')).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('')
+    expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue('')
+  })
+
+  it('a category-only fill does not overwrite a category picked while it was on its way', async () => {
+    const user = userEvent.setup()
+    let answer: (a: Answer) => void = () => {}
+    handler = (c) =>
+      c.path === '/api/payees/{uid}/last'
+        ? new Promise<Answer>((resolve) => {
+            answer = resolve
+          })
+        : undefined
+    renderPage()
+    const form = await entryForm()
+    await pick(
+      user,
+      within(form).getByLabelText('Payee', { selector: 'input' }),
+      'shop',
+      'Canary Shop',
+    )
+    await waitFor(() => expect(sent('GET', '/api/payees/{uid}/last')).toHaveLength(1))
+    const category = within(form).getByLabelText('Category', { selector: 'input' })
+    await pick(user, category, 'power', 'Canary Power')
+    answer({ data: fillAnswer('default_category', { category: GROCERIES }) })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(category).toHaveValue('Canary Power')
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('')
+  })
+
+  it('a category-only fill does not overwrite an amount already typed', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.path === '/api/payees/{uid}/last'
+        ? { data: fillAnswer('default_category', { category: GROCERIES }) }
+        : undefined
+    renderPage()
+    const form = await entryForm()
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-1.00')
+    await pick(
+      user,
+      within(form).getByLabelText('Payee', { selector: 'input' }),
+      'shop',
+      'Canary Shop',
+    )
+    await new Promise((r) => setTimeout(r, 50))
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-1.00')
+  })
+
+  it('a category-only fill that arrives after the payee was changed is dropped', async () => {
+    const user = userEvent.setup()
+    let answer: (a: Answer) => void = () => {}
+    handler = (c) =>
+      c.path === '/api/payees/{uid}/last'
+        ? new Promise<Answer>((resolve) => {
+            answer = resolve
+          })
+        : undefined
+    renderPage()
+    const form = await entryForm()
+    const payee = within(form).getByLabelText('Payee', { selector: 'input' })
+    await pick(user, payee, 'shop', 'Canary Shop')
+    await waitFor(() => expect(sent('GET', '/api/payees/{uid}/last')).toHaveLength(1))
+    await user.clear(payee)
+    await user.type(payee, 'Canary Other')
+    answer({ data: fillAnswer('default_category', { category: GROCERIES }) })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('')
     expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue('')
   })
 
@@ -548,7 +710,7 @@ describe('review fixes', () => {
     await waitFor(() => expect(sent('GET', '/api/payees/{uid}/last')).toHaveLength(1))
     await user.clear(payee)
     await user.type(payee, 'Canary Other')
-    answer({ data: { transaction: detail() } })
+    answer({ data: fillAnswer('this_account', { transaction: detail() }) })
     await new Promise((r) => setTimeout(r, 50))
     expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('')
     expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue('')
