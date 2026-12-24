@@ -4,6 +4,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.channels.FileChannel;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -487,6 +488,42 @@ public final class Rekey {
     }
     log.event(Code.BOOK_REKEY_RECOVERED).with(Field.REKEY_RECOVERY, done).emit();
     return done;
+  }
+
+  /**
+   * Tries again to delete a copy that a failed re-key could not ({@link #recover}, which logs a
+   * failure by its type only). With no copy there, nothing is touched.
+   *
+   * @return whether there is no copy now
+   */
+  public static boolean removeLeftCopy(Path bookFile, Log log) {
+    Path copy = copyPathFor(bookFile);
+    if (Files.notExists(copy, LinkOption.NOFOLLOW_LINKS)) {
+      return true;
+    }
+    recover(bookFile, log);
+    return Files.notExists(copy, LinkOption.NOFOLLOW_LINKS);
+  }
+
+  /**
+   * Whether a copy is left at {@code <book>.rekey} that may hold a book's contents unencrypted. One
+   * that cannot be read is taken to, and so is one that begins with zeros: SQLite can write other
+   * pages before the first, so a copy that was not finished may hold plain ones after a hole.
+   */
+  public static boolean plainCopyLeft(Path bookFile) {
+    Path copy = copyPathFor(bookFile);
+    if (Files.notExists(copy, LinkOption.NOFOLLOW_LINKS)) {
+      return false;
+    }
+    try {
+      byte[] head;
+      try (InputStream in = Files.newInputStream(copy, LinkOption.NOFOLLOW_LINKS)) {
+        head = in.readNBytes(16);
+      }
+      return head.length > 0 && (Arrays.equals(head, new byte[head.length]) || !encrypted(copy));
+    } catch (IOException | RuntimeException e) {
+      return true;
+    }
   }
 
   // ---- inside ----------------------------------------------------------------------------------

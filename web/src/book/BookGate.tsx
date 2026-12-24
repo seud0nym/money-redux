@@ -1,4 +1,4 @@
-import { Alert, Button, Center, Group, Loader, Text } from '@mantine/core'
+import { Alert, Button, Center, Group, Loader, Stack, Text } from '@mantine/core'
 import { useQueryClient } from '@tanstack/react-query'
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,6 +8,7 @@ import { onBookLocked } from '../api/session'
 import { Frame } from '../app/Frame'
 import { useImportEvents } from '../importer/useImport'
 import { ClaimRecoveryKeyPage } from './ClaimRecoveryKeyPage'
+import { PlainCopyLeftNotice } from './EncryptionSettings'
 import { NewBookPage } from './NewBookPage'
 import { NewPasswordPage } from './NewPasswordPage'
 import { SetupPage } from './SetupPage'
@@ -125,7 +126,10 @@ export function BookGate({
     case 'LOCKED':
       return (
         <Frame>
-          <UnlockPage onRecovery={recoveryStarted} />
+          <Stack gap="md">
+            <PlainCopyLeftNotice />
+            <UnlockPage onRecovery={recoveryStarted} />
+          </Stack>
         </Frame>
       )
     case 'REKEYING':

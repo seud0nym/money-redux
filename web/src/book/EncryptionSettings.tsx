@@ -22,6 +22,7 @@ import {
   useChangePassword,
   useFinishEncrypt,
   useFinishRotate,
+  useKnownBookState,
   useRekeyDone,
   useMachineKeyBusy,
   useStageKeyChange,
@@ -170,7 +171,11 @@ function ResidueWarning() {
 }
 
 /** The persistent notice reports these, including when the form has unmounted. */
-const REPORTED_BY_NOTICE = ['BOOK_REKEY_FAILED', 'BOOK_REKEY_KEY_FILE_PENDING']
+const REPORTED_BY_NOTICE = [
+  'BOOK_REKEY_FAILED',
+  'BOOK_REKEY_PLAIN_COPY_LEFT',
+  'BOOK_REKEY_KEY_FILE_PENDING',
+]
 
 function rekeyFormError(error: unknown) {
   return error instanceof ApiError && REPORTED_BY_NOTICE.includes(error.code) ? null : error
@@ -217,6 +222,20 @@ export function RekeyDoneNotice() {
           </>
         )}
       </Stack>
+    </Alert>
+  )
+}
+
+/**
+ * An unencrypted copy of the encrypted book is beside it: in Settings, and on the unlock screen,
+ * since the book may not open. From the book's state, so it goes once the server has deleted it.
+ */
+export function PlainCopyLeftNotice() {
+  const { t } = useTranslation()
+  if (!useKnownBookState()?.plainCopyLeft) return null
+  return (
+    <Alert color="red" role="alert">
+      {t('errors.BOOK_REKEY_PLAIN_COPY_LEFT')}
     </Alert>
   )
 }

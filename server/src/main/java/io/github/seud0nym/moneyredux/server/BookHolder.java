@@ -122,6 +122,12 @@ public final class BookHolder implements AutoCloseable {
    */
   private volatile boolean newBook;
 
+  /**
+   * A copy at {@code <book>.rekey} may hold a book's contents unencrypted ({@link BookStatus}).
+   * Read at start and by {@link #notePlainCopy}, under attempts: a copy being made is not one left.
+   */
+  private volatile boolean plainCopy;
+
   /** How many times a restore has replaced the open book ({@link BookStatus}). */
   private volatile int replacements;
 
@@ -223,6 +229,7 @@ public final class BookHolder implements AutoCloseable {
     this.throttle = throttle;
     this.state = state;
     this.encrypted = encrypted;
+    this.plainCopy = encrypted && Rekey.plainCopyLeft(file);
     if (book != null) {
       attach(book, importsFor == null ? null : importsFor.apply(book), isNew(book));
       hear(imports);
@@ -317,7 +324,8 @@ public final class BookHolder implements AutoCloseable {
           replacements,
           stateNumber,
           passwordChanges,
-          state == BookState.UNLOCKED && newBook);
+          state == BookState.UNLOCKED && newBook,
+          encrypted && plainCopy);
     } finally {
       rw.readLock().unlock();
     }
@@ -547,6 +555,7 @@ public final class BookHolder implements AutoCloseable {
       if (!encrypted) {
         throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
       }
+      retryLeftCopy();
       if (now != BookState.UNLOCKED) {
         return status();
       }
@@ -1187,7 +1196,9 @@ public final class BookHolder implements AutoCloseable {
    * book under it, as {@link #finishEncrypt} does.
    *
    * @throws ApiException as {@link #finishEncrypt}, with {@code BOOK_NOT_ENCRYPTED} for {@code
-   *     BOOK_ENCRYPTED}
+   *     BOOK_ENCRYPTED}, and 500 {@code BOOK_REKEY_PLAIN_COPY_LEFT} (nothing was tried, and the
+   *     change stays pending: a plain copy an earlier removal of encryption left could not be
+   *     deleted)
    */
   BookStatus finishRotate(char[] lastGroup) {
     return finishRekey(true, lastGroup);
@@ -1201,7 +1212,8 @@ public final class BookHolder implements AutoCloseable {
    * @throws ApiException 401 {@code UNLOCK_FAILED}, 409 {@code BOOK_NOT_ENCRYPTED}, {@code
    *     NO_BOOK}, {@code BOOK_KEY_FILE_MISSING}, {@code BOOK_KEY_FILE_INVALID} or {@code
    *     BOOK_BUSY}, 423 {@code BOOK_LOCKED}, 429 {@code UNLOCK_THROTTLED}, 500 {@code
-   *     BOOK_REKEY_FAILED}, {@code BOOK_REKEY_KEY_FILE_PENDING} or {@code INTERNAL_ERROR}
+   *     BOOK_REKEY_FAILED}, {@code BOOK_REKEY_PLAIN_COPY_LEFT} (the same, but the plain copy could
+   *     not be deleted), {@code BOOK_REKEY_KEY_FILE_PENDING} or {@code INTERNAL_ERROR}
    */
   BookStatus removeEncryption(byte[] password, String client, boolean exempt) {
     attempts.lock();
@@ -1214,6 +1226,7 @@ public final class BookHolder implements AutoCloseable {
       throttle(client, exempt);
       byte[] oldKey = unwrapChecked(password, client, exempt).dataKey();
       try {
+        requireNoPlainCopyLeft();
         return rekey(oldKey, null, null, Code.BOOK_DECRYPTED);
       } finally {
         Arrays.fill(oldKey, (byte) 0);
@@ -1577,6 +1590,8 @@ public final class BookHolder implements AutoCloseable {
         if (staged != null && staged.dataKey() != null) {
           Arrays.fill(staged.dataKey(), (byte) 0);
         }
+        // Its own copy uses the same name: one left before is gone, or another may be left.
+        notePlainCopy();
       }
     } finally {
       attempts.unlock();
@@ -1703,6 +1718,8 @@ public final class BookHolder implements AutoCloseable {
       if (!sameGroup(lastGroup, p.lastGroup())) {
         throw new ApiException(400, ErrorCode.RECOVERY_NOT_CONFIRMED, Map.of());
       }
+      // Before anything is tried: the confirmed key stays pending, to be used again.
+      requireNoPlainCopyLeft();
       BookStatus done;
       try {
         done =
@@ -1759,9 +1776,31 @@ public final class BookHolder implements AutoCloseable {
       failed = e;
     }
     boolean replaced = failed == null || failed.bookReplaced();
+    // Opening the book again, or locking it, tells every window.
+    plainCopy = Rekey.plainCopyLeft(file);
     if (!replaced) {
-      reopen(oldKey, wasEncrypted);
-      throw new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
+      boolean copyLeft = wasEncrypted && plainCopy;
+      try {
+        reopen(oldKey, wasEncrypted);
+      } catch (RuntimeException e) {
+        // The book is locked; what must still be told is the readable copy.
+        if (!copyLeft) {
+          throw e;
+        }
+        ApiException told = plainCopyLeft();
+        if (!(e instanceof ApiException)) {
+          // Not logged yet, as an ApiException's cause is: the app would log it, had it got there.
+          log.event(Code.REQUEST_FAILED)
+              .with(Field.STATUS, told.status())
+              .with(Field.ERROR_CODE, told.code())
+              .with(Field.EXCEPTION, e)
+              .emit();
+        }
+        throw told;
+      }
+      throw copyLeft
+          ? plainCopyLeft()
+          : new ApiException(500, ErrorCode.BOOK_REKEY_FAILED, Map.of());
     }
     // The new recovery key was confirmed before the re-key, or there is none any more.
     recoveryConfirmed();
@@ -1851,6 +1890,58 @@ public final class BookHolder implements AutoCloseable {
     }
     Rekey.recover(file, log);
     return !Rekey.keyFilePending(file);
+  }
+
+  /**
+   * Under attempts, so that no re-key or restore is using it: tries again to delete the copy that
+   * one could not, which may be a plain copy of an encrypted book. Before the next change of key
+   * and at lock; a close and a start do it too.
+   *
+   * @return false if there is still a copy; {@link Rekey#recover} has logged why, by type only
+   */
+  private boolean retryLeftCopy() {
+    if (!mayHoldCopy()) {
+      return true;
+    }
+    boolean gone = Rekey.removeLeftCopy(file, log);
+    notePlainCopy();
+    return gone;
+  }
+
+  /** With no book yet, whatever is there is not touched: the book's lock may not be held. */
+  private boolean mayHoldCopy() {
+    return file != null && state != BookState.NO_BOOK;
+  }
+
+  /**
+   * Under attempts, with no re-key or restore running: looks whether a plain copy is left, and
+   * tells every window if that has changed.
+   */
+  private void notePlainCopy() {
+    boolean left = file != null && Rekey.plainCopyLeft(file);
+    if (left != plainCopy) {
+      plainCopy = left;
+      if (encrypted) {
+        notifyListeners(status());
+      }
+    }
+  }
+
+  /**
+   * Under attempts, before a change of key: a leftover copy is deleted if it now can be. The new
+   * copy needs its name, so a plain one that still cannot be deleted refuses the change, with the
+   * book still open.
+   *
+   * @throws ApiException 500 {@code BOOK_REKEY_PLAIN_COPY_LEFT}
+   */
+  private void requireNoPlainCopyLeft() {
+    if (!retryLeftCopy() && encrypted && plainCopy) {
+      throw plainCopyLeft();
+    }
+  }
+
+  private static ApiException plainCopyLeft() {
+    return new ApiException(500, ErrorCode.BOOK_REKEY_PLAIN_COPY_LEFT, Map.of());
   }
 
   /**
@@ -1963,6 +2054,9 @@ public final class BookHolder implements AutoCloseable {
     try {
       dropPending();
       dropRekeyPending();
+      if (mayHoldCopy()) {
+        Rekey.removeLeftCopy(file, log);
+      }
       making = newBookImports;
     } finally {
       attempts.unlock();

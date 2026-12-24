@@ -279,6 +279,7 @@ export function useImportEvents(): boolean {
           stateNumber?: number
           passwordChanges?: number
           newBook?: boolean
+          plainCopyLeft?: boolean
         }
         try {
           message = JSON.parse(String(event.data))
@@ -297,6 +298,7 @@ export function useImportEvents(): boolean {
             stateNumber: message.stateNumber,
             passwordChanges: message.passwordChanges,
             newBook: message.newBook,
+            plainCopyLeft: message.plainCopyLeft,
           })
           told = true
           heard()

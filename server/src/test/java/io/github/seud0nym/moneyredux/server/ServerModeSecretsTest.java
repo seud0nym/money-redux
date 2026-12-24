@@ -522,7 +522,7 @@ class ServerModeSecretsTest {
   private void assertPasswordOpensAndNothingLogged(String password, String... machineKeys)
       throws Exception {
     if (!"LOCKED".equals(bookState())) {
-      assertEquals(200, post("/api/book/lock", "{}").status());
+      assertEquals(200, post("/api/book/lock", null).status());
     }
     assertEquals(200, post("/api/book/unlock", pw(password)).status());
     for (String key : machineKeys) {

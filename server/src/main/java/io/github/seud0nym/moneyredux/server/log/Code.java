@@ -142,7 +142,10 @@ public enum Code implements LogCode {
   /** A backup was not restored, for the reason given; the live book, if any, was not touched. */
   BOOK_RESTORE_FAILED(
       "book.restore_failed", Level.WARN, EnumSet.of(BACKUP_REASON), EnumSet.of(EXCEPTION)),
-  /** At start, what a re-key interrupted by a crash left was cleaned up or finished (D18.6). */
+  /**
+   * What a re-key left, interrupted by a crash or unable to clean up or finish, was cleaned up or
+   * finished: at start, or later when it was tried again (D18.6).
+   */
   BOOK_REKEY_RECOVERED("book.rekey_recovered", Level.WARN, EnumSet.of(REKEY_RECOVERY)),
   /**
    * A key file that does not belong to the book, found at start or when another was to take its
@@ -153,8 +156,8 @@ public enum Code implements LogCode {
   BOOK_KEY_FILE_LEFTOVER_DELETED(
       "book.key_file_leftover_deleted", Level.WARN, EnumSet.noneOf(Field.class)),
   /**
-   * A temporary file from creating a book, or a key file's leftover temporary copy, could not be
-   * deleted.
+   * A temporary file from creating a book, a re-key's copy, or a key file's leftover temporary copy
+   * could not be deleted.
    */
   BOOK_CLEANUP_FAILED(
       "book.cleanup_failed", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),

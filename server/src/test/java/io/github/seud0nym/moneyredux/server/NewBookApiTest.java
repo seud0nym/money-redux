@@ -522,14 +522,14 @@ class NewBookApiTest {
     assertFalse(String.join("", first).contains(NAME));
   }
 
-  /** Whether a book message ending in {@code newBook} arrived. */
+  /** Whether a book message with that {@code newBook} arrived. */
   private static boolean told(List<String> messages, boolean newBook) {
     return messages.stream()
         .map(m -> m.replaceAll("\\s", ""))
         .anyMatch(
             m ->
                 m.startsWith("{\"type\":\"book\",\"state\":\"UNLOCKED\"")
-                    && m.endsWith(",\"newBook\":" + newBook + "}"));
+                    && m.contains(",\"newBook\":" + newBook + ","));
   }
 
   private String logged() {

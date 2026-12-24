@@ -3,7 +3,12 @@ import { useEffect, useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import { ConfirmRecoveryKey } from './ConfirmRecoveryKey'
-import { EncryptBook, EncryptedBookActions, RekeyDoneNotice } from './EncryptionSettings'
+import {
+  EncryptBook,
+  EncryptedBookActions,
+  PlainCopyLeftNotice,
+  RekeyDoneNotice,
+} from './EncryptionSettings'
 import { MachineKeySettings } from './MachineKeySettings'
 import { RecoveryKeyView } from './RecoveryKeyView'
 import { SecretsBlockedNotice } from './SecretsBlockedNotice'
@@ -57,6 +62,7 @@ export function SecuritySettings() {
     <Stack gap="md" maw={560} id="security">
       <Title order={2}>{t('book.security.title')}</Title>
       <RekeyDoneNotice />
+      <PlainCopyLeftNotice />
       {!data.encrypted ? (
         <>
           <Text>{t('book.notice.plain')}</Text>
