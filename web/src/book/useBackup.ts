@@ -81,7 +81,8 @@ export function useRestore() {
     if (secret && 'password' in secret) form.append('password', secret.password.take())
     if (secret && 'recoveryKey' in secret) form.append('recoveryKey', secret.recoveryKey.take())
     if (currentPassword) form.append('currentPassword', currentPassword.take())
-    if (over !== 'nothing') form.append('confirmReplace', 'true')
+    // Only the book in this state: another may have been put there since.
+    if (over !== 'nothing') form.append('confirmReplace', over === 'locked' ? 'locked' : 'true')
     // The file goes last: the server reads the other parts first.
     form.append('file', file)
     const { data, error } = await api.POST('/api/book/restore', {

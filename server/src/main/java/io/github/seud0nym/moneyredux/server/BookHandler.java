@@ -1195,8 +1195,9 @@ final class BookHandler {
       description =
           "Multipart: part file (the backup); part backupPassword; for a backup of an encrypted"
               + " book, one of parts password (the book's, as it was when the backup was made) and"
-              + " recoveryKey; when a book is open or locked, part confirmReplace (true): it is"
-              + " replaced; and, in server mode, over an open encrypted book, part currentPassword"
+              + " recoveryKey; when a book is open, part confirmReplace (true), or when it is"
+              + " locked, confirmReplace (locked): it is replaced; and, in server mode, over an open"
+              + " encrypted book, part currentPassword"
               + " (that book's). An open book is kept beside the new one until the next restore over"
               + " an open book, and a locked one for good."
               + " While there is no book, the backup's becomes it. Header X-MoneyRedux-Request is"
@@ -1206,7 +1207,8 @@ final class BookHandler {
               + " RECOVERY_KEY_INVALID or BOOK_PASSWORD_NEEDED (currentPassword), 401"
               + " BACKUP_PASSWORD_WRONG, UNLOCK_FAILED (the password or recovery key of the book in"
               + " the backup) or BOOK_PASSWORD_WRONG (currentPassword), 403 SECRET_NEEDS_TLS, 409"
-              + " BOOK_EXISTS (confirmReplace is needed, or a book was made there meanwhile),"
+              + " BOOK_EXISTS (confirmReplace is needed, or is not for the state the book is in, or a"
+              + " book was made there meanwhile),"
               + " BOOK_BUSY, BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID (the open book's, to a"
               + " loopback client), 423 BOOK_LOCKED (re-keying), 429 UNLOCK_THROTTLED, 500 RESTORE_FAILED (the book is unchanged) or"
               + " RESTORE_KEY_FILE_PENDING (the backup is restored and open; its key file is"
@@ -1286,7 +1288,7 @@ final class BookHandler {
                   outer,
                   inner,
                   typedKey,
-                  "true".equals(ctx.formParam(CONFIRM_REPLACE)),
+                  confirmed(ctx.formParam(CONFIRM_REPLACE)),
                   retyped(ctx, own)));
     } finally {
       Arrays.fill(outer, (byte) 0);
@@ -1300,6 +1302,15 @@ final class BookHandler {
         Arrays.fill(own, (byte) 0);
       }
     }
+  }
+
+  /** The state of the book that may be replaced; null, which is none, for anything else. */
+  private static BookState confirmed(String confirmReplace) {
+    return switch (confirmReplace) {
+      case "true" -> BookState.UNLOCKED;
+      case "locked" -> BookState.LOCKED;
+      case null, default -> null;
+    };
   }
 
   /**

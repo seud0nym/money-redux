@@ -295,7 +295,7 @@ describe('restoring over a locked book', () => {
     expect(sentForm(1)).toEqual({
       backupPassword: BACKUP_PASSWORD,
       password: PASSWORD,
-      confirmReplace: 'true',
+      confirmReplace: 'locked',
       file: expect.any(File) as File,
     })
   })

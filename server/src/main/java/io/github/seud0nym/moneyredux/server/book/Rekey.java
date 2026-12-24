@@ -306,7 +306,9 @@ public final class Rekey {
       removeCopy(copyPathFor(bookFile), log);
       throw fail(log, notSwapped(replaces, e));
     }
-    boolean hadKeyFile = replaces && hasKeyFile(bookFile);
+    // Only an encrypted book is ever locked, so its key file is known without reading a book that
+    // may be too damaged by now to tell.
+    boolean hadKeyFile = replaced == KeptBook.Kind.LOCKED || (replaces && hasKeyFile(bookFile));
     return swap(bookFile, newKeys, replaces, replaced, hadKeyFile, log, sync, after);
   }
 

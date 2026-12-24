@@ -1231,13 +1231,15 @@ password the user chooses.
 | Question | Decision |
 |---|---|
 | A restore over a locked book, or one so damaged that it stays locked | Offered by the unlock screen. The locked book is **set aside and never deleted**: `<book>.set-aside-<UTC time>`, with its key file and its write-ahead log. Its password is not asked for, since that may be what was lost; nothing of the book is lost, whoever restores |
-| The open book that a restore replaces | **One is kept**: `<book>.replaced-<UTC time>`, with its key file, until the next restore over an open book is done, which keeps its own and then deletes the earlier one |
+| The open book that a restore replaces | **One is kept**: `<book>.replaced-<UTC time>`, with its key file, until the next restore over an open book is done, which keeps its own and then deletes the earlier one (if that fails, it is logged, and the restore after tries again) |
 | Server mode: a backup, or a restore over the open book | **Asks for that book's password**, if it is encrypted, throttled like an unlock. A sign-in (#437) says who someone is, not that they may have the book: a backup carries the key file's wraps, which can be guessed at offline. Standalone does not ask: whoever has the window has the files |
 
 - **How a book is kept.** Before the swap's rename (D18.6 step 5.2) the book and its key file get their second names as
   hard links, so the book's own name is never vacant and no space is needed. On a file system without hard links they
   are copied, and a crash before the rename then leaves that copy, which cannot be told from a replaced book. If the
   book cannot be kept, it is not replaced. The names are the app's own: a file the user has renamed is never deleted.
+- **What the user confirms** is that the book is replaced in the state it is in, open or locked, which decides how it
+  is kept. If it is in another by the time the restore is made, the restore is refused (`BOOK_EXISTS`).
 - **To open a kept book**, stop the app and give it that file as the book (`server/README.md`). The names are chosen so
   that the key file is beside it under the name the app looks for.
 - **A kept book is as it was.** One that was not encrypted stays readable, even once the book in use is encrypted: the
@@ -1248,7 +1250,8 @@ password the user chooses.
   `.set-aside-` name with the same time, so that it is no longer deleted either. If the app stops halfway, the next
   start gives that book its key file.
 - **A plain book too damaged to open** still stops the start, so there is no screen to restore from: move the book file
-  away and start the app again.
+  away, with its `-wal` and `-journal` if they are there, and start the app again. They hold part of that book, and a
+  restore fails while the `-wal` is there.
 
 ### D15. Re-importing a Money file (confirmed 2026-12-05; entries made in the app, 2026-12-22; tidying, 2026-12-23)
 

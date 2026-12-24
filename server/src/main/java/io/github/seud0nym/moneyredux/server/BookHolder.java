@@ -1607,12 +1607,15 @@ public final class BookHolder implements AutoCloseable {
    * <p>A locked book is replaced without its password, which may be what was lost: nothing of it
    * is, since it is kept for good.
    *
-   * @param in the backup, read to its end; closed here before the book is replaced
+   * @param in the backup, read to its end; closed here before the book is replaced, or when the
+   *     restore is refused
    * @param backupPassword as {@code PasswordKey.utf8Nfc}, as is {@code bookPassword}; the caller
    *     zeroes both, and the recovery key
    * @param bookPassword the password the book had when it was backed up, or null
    * @param recoveryKey its typed recovery key, or null
-   * @param confirmReplace the user has confirmed that the open or locked book is replaced
+   * @param confirmed the state of the book the user has confirmed is replaced, {@code UNLOCKED} or
+   *     {@code LOCKED}, which decides how long it is kept; null when none is. If the book is in
+   *     another by now, it is not the one, or not the terms, that was confirmed
    * @param typed the open book's password typed again; not looked at with no book or a locked one
    * @throws ApiException 400 {@code BACKUP_INVALID}, {@code BACKUP_TOO_NEW}, {@code
    *     BACKUP_BOOK_SECRET_NEEDED}, {@code BACKUP_KEY_FILE_INVALID} (use the recovery key), {@code
@@ -1629,32 +1632,20 @@ public final class BookHolder implements AutoCloseable {
       byte[] backupPassword,
       byte[] bookPassword,
       char[] recoveryKey,
-      boolean confirmReplace,
+      BookState confirmed,
       Retyped typed) {
     attempts.lock();
     try {
       BookState was = state;
-      if (file == null) {
-        throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
-      }
-      if (was != BookState.NO_BOOK) {
-        if (was != BookState.LOCKED) {
-          requireOpen();
+      try {
+        requireRestorable(was, confirmed, typed);
+      } catch (RuntimeException e) {
+        try {
+          in.close();
+        } catch (IOException closing) {
+          log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, closing).emit();
         }
-        if (!confirmReplace) {
-          throw conflict(ErrorCode.BOOK_EXISTS);
-        }
-        if (was == BookState.UNLOCKED) {
-          requireNoImport();
-          requireRetypedToReplace(typed);
-        }
-        // The book is kept with its own key file and logs, so they must be in place.
-        if (!Rekey.settleKept(file, log) || !finishPendingKeyFile()) {
-          throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
-        }
-      } else {
-        requireNoBook();
-        prepareLockedFolder();
+        throw e;
       }
       Backup.Staged staged = null;
       try {
@@ -1678,6 +1669,32 @@ public final class BookHolder implements AutoCloseable {
       }
     } finally {
       attempts.unlock();
+    }
+  }
+
+  /** Under attempts: what {@link #restore} checks before it reads the backup. */
+  private void requireRestorable(BookState was, BookState confirmed, Retyped typed) {
+    if (file == null) {
+      throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
+    }
+    if (was == BookState.NO_BOOK) {
+      requireNoBook();
+      prepareLockedFolder();
+      return;
+    }
+    if (was != BookState.LOCKED) {
+      requireOpen();
+    }
+    if (was != confirmed) {
+      throw conflict(ErrorCode.BOOK_EXISTS);
+    }
+    if (was == BookState.UNLOCKED) {
+      requireNoImport();
+      requireRetypedToReplace(typed);
+    }
+    // The book is kept with its own key file and logs, so they must be in place.
+    if (!Rekey.settleKept(file, log) || !finishPendingKeyFile()) {
+      throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
     }
   }
 
