@@ -478,14 +478,14 @@ HTTP by the integration tests (`TransactionsApiTest`).
   included, moves on the version of the transaction and of the other side of each of its transfers, so an edit to
   either side makes an editor of the other side stale; an update that changes nothing keeps the version.
 - An amount names the currency it was entered in, so that one begun before its account's currency changed is not saved
-  in the new one (decision D21): `currencyCode` on a transaction, a valuation and a schedule that has an account, and
-  `transferCurrencyCode` with a split's `transferAmountCents`. When it is not the account's currency now, the request is
+  in the new one (decision D21): `currencyCode` on a transaction, a valuation, a statement and a schedule that has an
+  account, and `transferCurrencyCode` with a split's `transferAmountCents`. When it is not the account's currency now, the request is
   refused with `ACCOUNT_CURRENCY_CHANGED` (409; `field`, and `currency`, the one it is in now) and nothing is written.
 - Accounts are written with `POST /api/accounts` and `PUT /api/accounts/{uid}?version=` (the `version` on the account
   detail is its `updated_at_ms`, which the `account_updated` trigger moves on every change; a different one is
   `STALE`, 409). A `PUT` replaces every editable field; `kind` and `currencyCode` are sent and cannot change
-  (`ACCOUNT_KIND_FIXED`; `ACCOUNT_CURRENCY_LOCKED` on an account from Money, or once a transaction or a schedule refers
-  to the account, which `currencyLocked` on the detail says; decision D21). Closing is setting `closedOn`,
+  (`ACCOUNT_KIND_FIXED`; `ACCOUNT_CURRENCY_LOCKED` on an account from Money, or once a transaction, a statement
+  or a schedule refers to the account, which `currencyLocked` on the detail says; decision D21). Closing is setting `closedOn`,
   reopening is clearing it. Every rule of the `account` table is refused with a code and `field` (and `kind`):
   `ACCOUNT_FIELD_NOT_ALLOWED` (card fields on a non-card, a rate on a loan or investment, a related account on a
   non-investment), `ACCOUNT_CLOSED_BEFORE_OPENED`, `ACCOUNT_RELATED_SELF`, `UNKNOWN_REFERENCE`, `CONFLICT` (name).
@@ -519,6 +519,39 @@ HTTP by the integration tests (`TransactionsApiTest`).
 - `POST /api/classifications/{uid}/values` with `{"name": ..., "parentUid": ...}` creates a value from entry; the
   parent is optional and must be a value of that classification. A name already used under the same parent, ignoring
   case, is `CONFLICT`.
+
+### Reconciling against a statement
+
+The rules are schema design D22; `StatementsHandler` has the routes and `StatementStore` the rules. Each request is one
+database transaction. Every write to a started statement sends `?version=`. Each change is announced as
+`{"entity":"statement",...}`; it can also have changed the account's register.
+
+| Request | Does |
+|---|---|
+| `GET /api/accounts/{uid}/statements` | The account's statements, unfinished ones too, latest date first; `reconciledBalanceCents` is the opening balance to offer for the next |
+| `POST /api/accounts/{uid}/statements` | Starts one: enters its fees and interest, and ticks what is already `cleared` up to its date |
+| `GET /api/statements/{uid}` | Details, figures, and the transactions to tick with their running balance |
+| `PUT /api/statements/{uid}` | Replaces the details; `fee` or `interest` left out is deleted |
+| `DELETE /api/statements/{uid}` | Discards an unfinished one, or undoes the account's latest finished one |
+| `POST .../ticks` | `{"tick": [...], "untick": [...]}`, transaction uids; answers with the figures and those transactions only |
+| `POST .../adjustment` | `{"categoryUid": ...}`: makes the one adjustment the whole difference, or deletes it when none is needed |
+| `POST .../finish` | Makes the ticked transactions `reconciled`; refused unless the difference is zero |
+
+- Every amount has the ledger's sign, as in the register: what is owed on a card, and a fee, are negative. The web turns
+  them into what a statement prints.
+- Starting is refused for an investment or value-only account (`ACCOUNT_NOT_RECONCILABLE`), while the account has an
+  unfinished statement (`STATEMENT_UNFINISHED`, so a repeated start enters nothing twice), and for a date it has a
+  statement for (`CONFLICT` on `statementOn`).
+- The statement's version is a digest, as a schedule's is, of its row, the transactions ticked for it and those it
+  entered. So a change made to one of them in the register makes an open statement screen `STALE`; adding a transaction
+  does not.
+- Other refusals (409): `STATEMENT_FINISHED`, `STATEMENT_NOT_BALANCED`, `STATEMENT_NOT_LATEST`,
+  `STATEMENT_TXN_NOT_LISTED` (ticking one that is void, reconciled or another statement's) and `STATEMENT_ENTRY_LOCKED`
+  (the fee, interest or adjustment has been split, made a transfer or ticked for another statement: change it in the
+  register). Deleting a statement deletes what it entered as the register would, so it can be refused with
+  `TRANSFER_IN_SPLIT`.
+- Changing a transaction of a finished statement does not make it unfinished yet (#532), and a Money re-import does not
+  handle statements yet (#533).
 
 ### Editing and merging payees and categories
 

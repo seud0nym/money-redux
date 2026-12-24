@@ -325,6 +325,15 @@ public final class ServerApp {
             cfg.routes.get(SettingsHandler.PATH, open(books, SettingsHandler::get));
             cfg.routes.put(SettingsHandler.PATH, open(books, SettingsHandler::put));
             cfg.routes.get(RegisterHandler.PATH, open(books, RegisterHandler::get));
+            cfg.routes.get(StatementsHandler.LIST_PATH, open(books, StatementsHandler::list));
+            cfg.routes.post(StatementsHandler.LIST_PATH, open(books, StatementsHandler::start));
+            cfg.routes.get(StatementsHandler.ITEM_PATH, open(books, StatementsHandler::get));
+            cfg.routes.put(StatementsHandler.ITEM_PATH, open(books, StatementsHandler::update));
+            cfg.routes.delete(StatementsHandler.ITEM_PATH, open(books, StatementsHandler::delete));
+            cfg.routes.post(StatementsHandler.TICKS_PATH, open(books, StatementsHandler::ticks));
+            cfg.routes.post(
+                StatementsHandler.ADJUSTMENT_PATH, open(books, StatementsHandler::adjust));
+            cfg.routes.post(StatementsHandler.FINISH_PATH, open(books, StatementsHandler::finish));
             cfg.routes.get(BillsHandler.LIST_PATH, open(books, BillsHandler::list));
             cfg.routes.post(BillsHandler.ENTER_PATH, open(books, BillsHandler::enter));
             cfg.routes.post(BillsHandler.SKIP_PATH, open(books, BillsHandler::skip));
