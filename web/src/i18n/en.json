@@ -279,6 +279,19 @@
       "accountsFailed": "The accounts could not be loaded, so transactions cannot be entered yet.",
       "deleteTitle": "Delete transaction",
       "deleteConfirm": "Delete this transaction? The other side of a transfer is deleted with it.",
+      "reconciled": {
+        "title": "Change a reconciled transaction",
+        "statement": "This changes a transaction reconciled on the statement of {{date}} for {{account}}.",
+        "statements": "This changes transactions reconciled on these statements:",
+        "statementItem": "{{date}}, {{account}}",
+        "otherAccount": "another account",
+        "unfinished_one": "That statement will be unfinished again. What is left on it stays ticked, and you can finish it again once its difference is zero.",
+        "unfinished_other": "Those statements will be unfinished again. What is left on them stays ticked, and you can finish each again once its difference is zero.",
+        "withoutStatement_one": "It changes a reconciled transaction that is on no statement in this app, such as one reconciled in Microsoft Money. The opening balance of the account's next statement will show the difference.",
+        "withoutStatement_other": "It changes {{count}} reconciled transactions that are on no statement in this app, such as those reconciled in Microsoft Money. The opening balance of each account's next statement will show the difference.",
+        "change": "Change anyway",
+        "delete": "Delete anyway"
+      },
       "hint": "Enter saves, Esc cancels. In the register, Enter edits the selected row and Delete deletes it."
     },
     "category": {
@@ -317,6 +330,7 @@
     "TRANSFER_IN_SPLIT": "The other side of this transfer is one line of a split: edit it from that transaction.",
     "INVESTMENT_TXN": "Investment activity cannot be changed here.",
     "STALE": "This transaction was changed elsewhere after it was opened. Reload it to see the change.",
+    "TXN_RECONCILED": "This would change a reconciled transaction, so nothing was saved.",
     "ACCOUNT_KIND_FIXED": "An account's kind cannot be changed.",
     "ACCOUNT_CURRENCY_LOCKED": "The currency cannot be changed on an account from Microsoft Money, or once a transaction, a statement or a bill uses the account.",
     "ACCOUNT_CURRENCY_CHANGED": "The account's currency has changed, so nothing was saved. Clear the amount and enter it again.",

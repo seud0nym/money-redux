@@ -7,6 +7,8 @@ import io.javalin.openapi.OpenApiContent;
 import io.javalin.openapi.OpenApiParam;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 /**
  * The write side of the register: {@code POST /api/accounts/{uid}/transactions} and {@code GET},
@@ -15,13 +17,20 @@ import io.javalin.openapi.OpenApiResponse;
  * included, are in {@link TxnStore}. {@code PUT} and {@code DELETE} take the version the editor
  * read ({@link TxnDetail#version()}) in the {@code version} query parameter, and refuse a stale
  * one. {@code POST} may carry the new transaction's uid, made by the client, so that a retry after
- * a lost response writes nothing new and gets the same answer ({@link TxnInput#uid()}).
+ * a lost response writes nothing new and gets the same answer ({@link TxnInput#uid()}). A {@code
+ * PUT} or {@code DELETE} that would change a reconciled transaction is refused with {@link
+ * ErrorCode#TXN_RECONCILED} until {@code confirmReconciled} confirms it.
  */
 final class TransactionsHandler {
 
   static final String CREATE_PATH = "/api/accounts/{uid}/transactions";
   static final String ITEM_PATH = "/api/transactions/{uid}";
   static final String VERSION = "version";
+  static final String CONFIRM_RECONCILED = "confirmReconciled";
+
+  static final String CONFIRM_DESCRIPTION =
+      "How many reconciled transactions the user confirmed changing: the count that TXN_RECONCILED"
+          + " gave. Another number is refused again";
 
   private TransactionsHandler() {}
 
@@ -93,7 +102,11 @@ final class TransactionsHandler {
             name = VERSION,
             type = Long.class,
             required = true,
-            description = "The version read; a stale one is refused with STALE")
+            description = "The version read; a stale one is refused with STALE"),
+        @OpenApiParam(
+            name = CONFIRM_RECONCILED,
+            type = Long.class,
+            description = CONFIRM_DESCRIPTION)
       },
       requestBody =
           @OpenApiRequestBody(
@@ -120,10 +133,20 @@ final class TransactionsHandler {
     // The body's media type and shape are checked first, as on POST.
     TxnInput in = TxnInputParser.parse(ctx, false);
     long version = version(ctx);
+    Long confirmed = confirmReconciled(ctx);
     String uid = ctx.pathParam("uid");
-    ctx.json(
+    Set<String> unfinished = new LinkedHashSet<>();
+    TxnDetail out =
         ServerApp.dsl(ctx)
-            .transactionResult(tx -> new TxnStore(tx.dsl()).update(uid, version, in)));
+            .transactionResult(
+                tx -> {
+                  TxnStore store = new TxnStore(tx.dsl());
+                  TxnDetail t = store.update(uid, version, in, confirmed);
+                  unfinished.addAll(store.madeUnfinished());
+                  return t;
+                });
+    madeUnfinished(ctx, unfinished);
+    ctx.json(out);
   }
 
   @OpenApi(
@@ -138,7 +161,11 @@ final class TransactionsHandler {
             name = VERSION,
             type = Long.class,
             required = true,
-            description = "The version read; a stale one is refused with STALE")
+            description = "The version read; a stale one is refused with STALE"),
+        @OpenApiParam(
+            name = CONFIRM_RECONCILED,
+            type = Long.class,
+            description = CONFIRM_DESCRIPTION)
       },
       responses = {
         @OpenApiResponse(status = "204"),
@@ -154,21 +181,50 @@ final class TransactionsHandler {
       })
   static void delete(Context ctx) {
     long version = version(ctx);
+    Long confirmed = confirmReconciled(ctx);
     String uid = ctx.pathParam("uid");
-    ServerApp.dsl(ctx).transaction(tx -> new TxnStore(tx.dsl()).delete(uid, version));
+    Set<String> unfinished = new LinkedHashSet<>();
+    ServerApp.dsl(ctx)
+        .transaction(
+            tx -> {
+              TxnStore store = new TxnStore(tx.dsl());
+              store.delete(uid, version, confirmed);
+              unfinished.addAll(store.madeUnfinished());
+            });
+    madeUnfinished(ctx, unfinished);
     ctx.status(204);
+  }
+
+  /** Tells the windows of the statements a committed write made unfinished. */
+  static void madeUnfinished(Context ctx, Set<String> statementUids) {
+    for (String uid : statementUids) {
+      ServerApp.changed(ctx, ChangeMessage.STATEMENT, uid, ChangeMessage.UPDATED);
+    }
   }
 
   /** The required {@code version} query parameter: a whole number. */
   static long version(Context ctx) {
-    String v = ctx.queryParam(VERSION);
-    if (v != null) {
-      try {
-        return Long.parseLong(v);
-      } catch (NumberFormatException e) {
-        // falls through to the error below
-      }
+    Long v = wholeNumber(ctx, VERSION);
+    if (v == null) {
+      throw RequestBody.badRequest(VERSION);
     }
-    throw RequestBody.badRequest(VERSION);
+    return v;
+  }
+
+  /** The optional {@code confirmReconciled} query parameter, or null. */
+  static Long confirmReconciled(Context ctx) {
+    return wholeNumber(ctx, CONFIRM_RECONCILED);
+  }
+
+  private static Long wholeNumber(Context ctx, String name) {
+    String v = ctx.queryParam(name);
+    if (v == null) {
+      return null;
+    }
+    try {
+      return Long.valueOf(v);
+    } catch (NumberFormatException e) {
+      throw RequestBody.badRequest(name);
+    }
   }
 }

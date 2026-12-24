@@ -8,6 +8,7 @@ import io.javalin.openapi.OpenApiParam;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -189,7 +190,11 @@ final class StatementsHandler {
             name = TransactionsHandler.VERSION,
             type = Long.class,
             required = true,
-            description = VERSION_DESCRIPTION)
+            description = VERSION_DESCRIPTION),
+        @OpenApiParam(
+            name = TransactionsHandler.CONFIRM_RECONCILED,
+            type = Long.class,
+            description = TransactionsHandler.CONFIRM_DESCRIPTION)
       },
       responses = {
         @OpenApiResponse(status = "204"),
@@ -205,9 +210,14 @@ final class StatementsHandler {
       })
   static void delete(Context ctx) {
     long version = TransactionsHandler.version(ctx);
+    Long confirmed = TransactionsHandler.confirmReconciled(ctx);
     String uid = ctx.pathParam("uid");
-    ServerApp.dsl(ctx).transaction(tx -> new StatementStore(tx.dsl()).delete(uid, version));
+    Set<String> unfinished = new LinkedHashSet<>();
+    ServerApp.dsl(ctx)
+        .transaction(
+            tx -> unfinished.addAll(new StatementStore(tx.dsl()).delete(uid, version, confirmed)));
     ServerApp.changed(ctx, ChangeMessage.STATEMENT, uid, ChangeMessage.DELETED);
+    TransactionsHandler.madeUnfinished(ctx, unfinished);
     ctx.status(204);
   }
 

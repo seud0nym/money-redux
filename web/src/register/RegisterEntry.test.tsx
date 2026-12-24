@@ -1139,6 +1139,195 @@ describe('editing and deleting rows', () => {
   })
 })
 
+describe('changing a reconciled transaction', () => {
+  const TITLE = 'Change a reconciled transaction'
+
+  /** The server's question, until the count is confirmed. */
+  function asks(params: Record<string, string>): Handler {
+    return (c) => {
+      if (c.method === 'GET' && c.path === '/api/transactions/{uid}')
+        return { data: detail({ clearedState: 'reconciled' }) }
+      if (c.method !== 'PUT' && c.method !== 'DELETE') return undefined
+      return String(query(c).confirmReconciled) === params.count
+        ? undefined
+        : { error: { code: 'TXN_RECONCILED', params }, status: 409 }
+    }
+  }
+
+  const ONE = {
+    count: '1',
+    statementOn: '2024-03-31',
+    accountUid: ACCOUNT,
+    withoutStatement: '0',
+  }
+
+  async function changeAmount(user: ReturnType<typeof userEvent.setup>) {
+    const grid = await screen.findByRole('grid', { name: 'Register' })
+    await within(grid).findByText('Canary Shop')
+    grid.focus()
+    await user.keyboard('{Enter}')
+    const form = await entryForm('Edit transaction')
+    const amount = within(form).getByLabelText('Amount', { selector: 'input' })
+    await waitFor(() => expect(amount).toHaveValue('-12.34'))
+    await user.clear(amount)
+    await user.type(amount, '-20.00{Enter}')
+    return form
+  }
+
+  it('a save the server asks about names the statement, then is sent again confirmed', async () => {
+    const user = userEvent.setup()
+    handler = asks(ONE)
+    renderPage()
+    await changeAmount(user)
+
+    const dialog = await screen.findByRole('dialog', { name: TITLE })
+    expect(
+      within(dialog).getByText(
+        'This changes a transaction reconciled on the statement of 3/31/24 for Canary Cheque.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText(/^That statement will be unfinished again/)).toBeInTheDocument()
+    expect(within(dialog).queryByText(/on no statement/)).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: 'Change anyway' }))
+
+    await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(2))
+    const [first, second] = sent('PUT', '/api/transactions/{uid}')
+    expect(query(first).confirmReconciled).toBeUndefined()
+    expect(query(second)).toEqual({ version: 222, confirmReconciled: 1 })
+    expect(second.init.body).toEqual(first.init.body)
+    expect(bodyOf(second).clearedState).toBe('reconciled')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await entryForm()).toBeInTheDocument()
+  })
+
+  it('Cancel changes nothing and keeps what was typed', async () => {
+    const user = userEvent.setup()
+    handler = asks(ONE)
+    renderPage()
+    const form = await changeAmount(user)
+
+    const dialog = await screen.findByRole('dialog', { name: TITLE })
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(1)
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-20.00')
+  })
+
+  it('both sides of a transfer list each statement', async () => {
+    const user = userEvent.setup()
+    handler = asks({
+      count: '2',
+      statementOn: '2024-03-31,2024-04-15',
+      accountUid: `${ACCOUNT},${SAVINGS}`,
+      withoutStatement: '0',
+    })
+    renderPage()
+    await changeAmount(user)
+
+    const dialog = await screen.findByRole('dialog', { name: TITLE })
+    expect(
+      within(dialog)
+        .getAllByRole('listitem')
+        .map((i) => i.textContent),
+    ).toEqual(['3/31/24, Canary Cheque', '4/15/24, Canary Savings'])
+    await user.click(within(dialog).getByRole('button', { name: 'Change anyway' }))
+    await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(2))
+    expect(query(sent('PUT', '/api/transactions/{uid}')[1]).confirmReconciled).toBe(2)
+  })
+
+  it('one reconciled in Money, on no statement, asks too', async () => {
+    const user = userEvent.setup()
+    handler = asks({ count: '1', withoutStatement: '1' })
+    renderPage()
+    await changeAmount(user)
+
+    const dialog = await screen.findByRole('dialog', { name: TITLE })
+    expect(within(dialog).getByText(/on no statement in this app/)).toBeInTheDocument()
+    expect(within(dialog).queryByText(/unfinished/)).toBeNull()
+  })
+
+  it('a confirmed save refused for another reason says why in the form', async () => {
+    const user = userEvent.setup()
+    const ask = asks(ONE)
+    handler = (c) =>
+      c.method === 'PUT' && query(c).confirmReconciled
+        ? { error: { code: 'TRANSFER_IN_SPLIT', params: {} }, status: 409 }
+        : ask(c)
+    renderPage()
+    const form = await changeAmount(user)
+    const dialog = await screen.findByRole('dialog', { name: TITLE })
+    await user.click(within(dialog).getByRole('button', { name: 'Change anyway' }))
+
+    expect(
+      await within(form).findByText(/^The other side of this transfer is one line of a split/),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('a question that cannot be read is an error, and nothing in it is shown', async () => {
+    const user = userEvent.setup()
+    handler = asks({ ...ONE, statementOn: 'CANARY_DATE' })
+    renderPage()
+    const form = await changeAmount(user)
+
+    expect(
+      await within(form).findByText(
+        'This would change a reconciled transaction, so nothing was saved.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/CANARY_DATE/)).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('deleting asks a second time, away from the Delete button, then deletes', async () => {
+    const user = userEvent.setup()
+    handler = asks(ONE)
+    renderPage()
+    const grid = await screen.findByRole('grid', { name: 'Register' })
+    await within(grid).findByText('Canary Shop')
+    grid.focus()
+    await user.keyboard('{Delete}')
+    const dialog = await screen.findByRole('dialog', { name: 'Delete transaction' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+
+    const confirm = await within(dialog).findByRole('button', { name: 'Delete anyway' })
+    expect(within(dialog).getByText(/statement of 3\/31\/24 for Canary Cheque/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    await user.click(confirm)
+
+    await waitFor(() => expect(sent('DELETE', '/api/transactions/{uid}')).toHaveLength(2))
+    expect(query(sent('DELETE', '/api/transactions/{uid}')[1])).toEqual({
+      version: 111,
+      confirmReconciled: 1,
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('a deletion cancelled at the question starts again from the first', async () => {
+    const user = userEvent.setup()
+    handler = asks(ONE)
+    renderPage()
+    const grid = await screen.findByRole('grid', { name: 'Register' })
+    await within(grid).findByText('Canary Shop')
+    grid.focus()
+    await user.keyboard('{Delete}')
+    let dialog = await screen.findByRole('dialog', { name: 'Delete transaction' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await within(dialog).findByRole('button', { name: 'Delete anyway' })
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    grid.focus()
+    await user.keyboard('{Delete}')
+    dialog = await screen.findByRole('dialog', { name: 'Delete transaction' })
+
+    expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeInTheDocument()
+    expect(within(dialog).queryByText(/unfinished/)).toBeNull()
+    expect(sent('DELETE', '/api/transactions/{uid}')).toHaveLength(1)
+  })
+})
+
 describe('concurrency: the version of a transaction', () => {
   const STALE_TEXT =
     'This transaction was changed elsewhere after it was opened. Reload it to see the change.'

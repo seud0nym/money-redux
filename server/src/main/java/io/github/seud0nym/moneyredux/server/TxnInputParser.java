@@ -11,8 +11,8 @@ final class TxnInputParser {
 
   static final int MAX_SPLITS = 1000;
 
-  static final String CLEARED_DEFAULT = "uncleared";
-  static final Set<String> CLEARED_STATES = Set.of("uncleared", "cleared", "reconciled");
+  static final Set<String> CLEARED_STATES =
+      Set.of(TxnStore.UNCLEARED, TxnStore.CLEARED, TxnStore.RECONCILED);
 
   private static final Set<String> TXN_FIELDS =
       Set.of(
@@ -40,9 +40,10 @@ final class TxnInputParser {
   private TxnInputParser() {}
 
   /**
-   * The request's body as a {@link TxnInput}, with {@code clearedState} and {@code voided}
-   * defaulted. Checks shape only; references and sums are checked against the book when writing. A
-   * {@code uid} is allowed only when {@code create}, and must be a lowercase UUIDv7.
+   * The request's body as a {@link TxnInput}, with {@code voided} defaulted. Checks shape only;
+   * references and sums are checked against the book when writing. A {@code uid} is allowed only
+   * when {@code create}, and must be a lowercase UUIDv7. A new transaction cannot be {@code
+   * reconciled}: only finishing a statement makes one so.
    */
   static TxnInput parse(Context ctx, boolean create) {
     RequestBody body = RequestBody.read(ctx, TXN_FIELDS);
@@ -52,9 +53,9 @@ final class TxnInputParser {
     }
     String postedOn = body.requiredDate("postedOn");
     String clearedState = body.optionalString("clearedState");
-    if (clearedState == null) {
-      clearedState = CLEARED_DEFAULT;
-    } else if (!CLEARED_STATES.contains(clearedState)) {
+    if (clearedState != null
+        && (!CLEARED_STATES.contains(clearedState)
+            || (create && TxnStore.RECONCILED.equals(clearedState)))) {
       throw badRequest("clearedState");
     }
     String payeeUid = body.optionalString("payeeUid");

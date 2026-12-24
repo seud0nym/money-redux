@@ -518,6 +518,14 @@ HTTP by the integration tests (`TransactionsApiTest`).
   one window cannot save old values over a change saved from another. An update that changes anything, its lines
   included, moves on the version of the transaction and of the other side of each of its transfers, so an edit to
   either side makes an editor of the other side stale; an update that changes nothing keeps the version.
+- A `reconciled` transaction is changed only once the user confirms it (decision D22). A `PUT` or `DELETE` that would
+  change its amount, void or un-void it, delete it, or send another `clearedState` for it is refused with
+  `TXN_RECONCILED` (409), whether it is the one named or the other side of one of its transfers. The parameters say what
+  to ask: `count` transactions, on the finished statements dated `statementOn` in the accounts `accountUid` (lists
+  separated by commas, in one order), and `withoutStatement` of them on none, as those that Money reconciled are. Send
+  the request again with `confirmReconciled=<count>`: the change and those statements becoming unfinished are one write,
+  and each statement is announced. Another number is refused again. Other fields change with no question, and the
+  transaction stays reconciled. No `POST` or `PUT` makes one `reconciled`; only finishing a statement does.
 - An amount names the currency it was entered in, so that one begun before its account's currency changed is not saved
   in the new one (decision D21): `currencyCode` on a transaction, a valuation, a statement and a schedule that has an
   account, and `transferCurrencyCode` with a split's `transferAmountCents`. When it is not the account's currency now, the request is
@@ -576,7 +584,7 @@ database transaction. Every write to a started statement sends `?version=`. Each
 
 | Request | Does |
 |---|---|
-| `GET /api/accounts/{uid}/statements` | The account's statements, unfinished ones too, latest date first; `reconciledBalanceCents` is the opening balance to offer for the next |
+| `GET /api/accounts/{uid}/statements` | The account's statements, unfinished ones too, latest date first; `reconciledBalanceCents` is the opening balance to offer for the next; `unfinishedUid` is the unfinished one to open, the earliest when there are several |
 | `POST /api/accounts/{uid}/statements` | Starts one: enters its fees and interest, and ticks what is already `cleared` up to its date |
 | `GET /api/statements/{uid}` | Details, figures, and the transactions to tick with their running balance |
 | `PUT /api/statements/{uid}` | Replaces the details; `fee` or `interest` left out is deleted |
@@ -598,7 +606,9 @@ database transaction. Every write to a started statement sends `?version=`. Each
   (the fee, interest or adjustment has been split, made a transfer or ticked for another statement: change it in the
   register). Deleting a statement deletes what it entered as the register would, so it can be refused with
   `TRANSFER_IN_SPLIT`.
-- Changing a transaction of a finished statement does not make it unfinished yet (#532).
+- Changing a transaction of a finished statement makes it unfinished, once confirmed (`TXN_RECONCILED`, under
+  Transactions). `DELETE` takes `confirmReconciled` too: a fee, interest or adjustment that has been made a transfer goes
+  with its other side, which can be reconciled in another account. It never asks about the statement's own transactions.
 - A re-import of the Money file (schema design D15) removes the statements of accounts from Money and gives their
   transactions Money's cleared state again. A finished statement of an account made in the app that loses a transfer, and
   no longer balances, becomes unfinished.

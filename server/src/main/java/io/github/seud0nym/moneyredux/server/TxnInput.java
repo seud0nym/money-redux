@@ -21,7 +21,9 @@ import java.util.List;
  *     ErrorCode#ACCOUNT_CURRENCY_CHANGED} when the account's currency is now another
  * @param newPayeeName a payee to create in the same write, named by a new transaction that picks
  *     none; refused with {@code payeeUid}, and no payee is left behind if the write is refused
- * @param clearedState {@code uncleared} (the default), {@code cleared} or {@code reconciled}
+ * @param clearedState {@code uncleared} (the default) or {@code cleared}. {@code reconciled} is
+ *     accepted only on {@code PUT}, for a transaction that is reconciled already: only finishing a
+ *     statement makes one so. Such a transaction stays reconciled when this is that or left out
  * @param voided a void transaction is kept and shown but counts nowhere; default false
  * @param splits one or more lines, in display order
  */

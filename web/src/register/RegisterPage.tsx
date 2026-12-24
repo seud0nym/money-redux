@@ -23,6 +23,8 @@ import { emptyDraft } from './draft'
 import type { EntryContext } from './draft'
 import { EditEntry, EntryForm } from './EntryForm'
 import { matchesText } from './filter'
+import { ReconciledQuestion, reconciledChange } from './reconciled'
+import type { ReconciledChange } from './reconciled'
 import { RegisterGrid } from './RegisterGrid'
 import classes from './RegisterPage.module.css'
 import { isStale, useDeleteTxn, useRefresh } from './useEntry'
@@ -65,6 +67,8 @@ function AccountRegister({ uid }: { uid: string }) {
   }, [editing])
   // The transaction to delete, and whether the editor asked (else the grid did).
   const [deleting, setDeleting] = useState<Deletion & { fromEditor: boolean }>()
+  // What the delete does to reconciled transactions, once the server has asked.
+  const [reconciled, setReconciled] = useState<ReconciledChange>()
   // Counts the editor's reloads after a stale delete, so it reads the transaction afresh.
   const [reloads, setReloads] = useState(0)
   // A new entry starts on the date of the last one saved, for runs of entries from one statement.
@@ -110,8 +114,13 @@ function AccountRegister({ uid }: { uid: string }) {
   function confirmDelete() {
     if (!deleting) return
     remove.mutate(
-      { uid: deleting.uid, version: deleting.version },
       {
+        uid: deleting.uid,
+        version: deleting.version,
+        confirmReconciled: reconciled?.count,
+      },
+      {
+        onError: (err) => setReconciled(reconciledChange(err)),
         onSuccess: () => {
           if (editingUid.current === deleting.uid) endEdit()
           setDeleting(undefined)
@@ -125,6 +134,7 @@ function AccountRegister({ uid }: { uid: string }) {
   function askDelete(uid: string | undefined, version: number, fromEditor: boolean) {
     if (!uid) return
     remove.reset()
+    setReconciled(undefined)
     setDeleting({ uid, version, fromEditor })
   }
 
@@ -342,10 +352,20 @@ function AccountRegister({ uid }: { uid: string }) {
         title={t('register.entry.deleteTitle')}
       >
         <Stack>
-          <Text size="sm">{t('register.entry.deleteConfirm')}</Text>
-          {remove.isError && <Alert color="red">{errorText(t, remove.error)}</Alert>}
+          {reconciled ? (
+            <ReconciledQuestion change={reconciled} accounts={accountList} />
+          ) : (
+            <Text size="sm">{t('register.entry.deleteConfirm')}</Text>
+          )}
+          {remove.isError && !reconciled && <Alert color="red">{errorText(t, remove.error)}</Alert>}
           <Group justify="end">
-            <Button variant="default" onClick={() => setDeleting(undefined)}>
+            {/* The question takes focus from Delete, so that a second Enter does not answer it. */}
+            <Button
+              key={reconciled ? 'asked' : 'first'}
+              variant="default"
+              autoFocus={reconciled !== undefined}
+              onClick={() => setDeleting(undefined)}
+            >
               {t('register.entry.cancel')}
             </Button>
             {isStale(remove.error) ? (
@@ -354,7 +374,7 @@ function AccountRegister({ uid }: { uid: string }) {
               </Button>
             ) : (
               <Button color="red" loading={remove.isPending} onClick={confirmDelete} data-autofocus>
-                {t('register.entry.delete')}
+                {reconciled ? t('register.entry.reconciled.delete') : t('register.entry.delete')}
               </Button>
             )}
           </Group>

@@ -116,6 +116,8 @@ export interface Save {
   uid?: string
   /** The version of the transaction replaced, as read: the server refuses a stale one (`STALE`). */
   version?: number
+  /** How many reconciled transactions the user confirmed changing, when the server asked. */
+  confirmReconciled?: number
   /** A name typed that matches no payee goes in `input.newPayeeName`: the server creates the payee in the same write. */
   input: TxnInput
 }
@@ -169,12 +171,12 @@ export function isUidInUse(err: unknown): boolean {
 export function useSaveTxn(accountUid: string) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async ({ uid, version, input }: Save): Promise<TxnDetail> => {
+    mutationFn: async ({ uid, version, confirmReconciled, input }: Save): Promise<TxnDetail> => {
       const body = input
       if (uid && version === undefined) throw new ApiError('UNKNOWN')
       const { data, error } = uid
         ? await api.PUT('/api/transactions/{uid}', {
-            params: { path: { uid }, query: { version: version as number } },
+            params: { path: { uid }, query: { version: version as number, confirmReconciled } },
             body,
           })
         : await api.POST('/api/accounts/{uid}/transactions', {
@@ -203,15 +205,17 @@ export function useSaveTxn(accountUid: string) {
 export interface Deletion {
   uid: string
   version: number
+  /** As for a save. */
+  confirmReconciled?: number
 }
 
 /** Deletes a transaction (and the other side of each of its transfers). */
 export function useDeleteTxn() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async ({ uid, version }: Deletion) => {
+    mutationFn: async ({ uid, version, confirmReconciled }: Deletion) => {
       const { error, response } = await api.DELETE('/api/transactions/{uid}', {
-        params: { path: { uid }, query: { version } },
+        params: { path: { uid }, query: { version, confirmReconciled } },
       })
       if (error || !response.ok) throw apiError(error)
     },
