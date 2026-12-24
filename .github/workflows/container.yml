@@ -1,7 +1,8 @@
 name: Container image
 
 # Builds the server image and publishes it to GHCR: `main` as `main`; a version tag (v1.2.3) as `1.2.3`, `1.2` and
-# `latest`. The jar is built and tested here, then wrapped; the image is smoke-tested before it is pushed.
+# `latest`; a release candidate (v1.2.3-rc.1) as `1.2.3-rc.1` only. The jar is built and tested here, then wrapped; the
+# image is smoke-tested before it is pushed.
 on:
   push:
     branches: [main]
@@ -27,6 +28,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Check the tag against the project's version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: bash .github/scripts/check-tag.sh "$GITHUB_REF_NAME"
 
       - name: Set up JDK 25
         uses: actions/setup-java@v6
@@ -89,7 +94,7 @@ jobs:
             type=ref,event=branch
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
 
       - name: Build the image (loaded locally, not pushed)
         uses: docker/build-push-action@v7

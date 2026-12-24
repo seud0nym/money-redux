@@ -3,8 +3,9 @@
 The app server: Java 25, Javalin, jOOQ, Flyway, SQLite. Serves the JSON API, its OpenAPI description, the WebSocket
 used for change notifications and standalone shutdown, and the built web UI.
 
-Built so far (foundation F2): configuration, `GET /api/health`, the OpenAPI description at `/api/openapi.json`,
-the shared error body and the web UI file serving, the book file (F4, below) and the standalone lifecycle (F3, below).
+It holds everything the app does today: the encrypted book file, its backups, the Money import, accounts and
+transactions, bills and the forecast, investments, and the sign-in of server mode. The OpenAPI description, at
+`/api/openapi.json`, lists every route. The sections below cover running it and the parts with rules of their own.
 
 `GET /api/about` reports the packaged version, full and short commit ids, commit and build times, the build's dirty
 flag, operating mode, current book schema version (null when no book is open), SQLite version and Java runtime

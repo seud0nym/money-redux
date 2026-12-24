@@ -1,7 +1,7 @@
 name: Release
 
 # On a version tag (v1.2.3), build the single runnable jar and the Windows installer, and attach both to a GitHub
-# release.
+# release. A release candidate's tag (v1.2.3-rc.1) makes a pre-release, which is never the latest release.
 on:
   push:
     tags: ['v*']
@@ -21,6 +21,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Check the tag against the project's version
+        run: bash .github/scripts/check-tag.sh "$GITHUB_REF_NAME"
 
       - name: Set up JDK 25
         uses: actions/setup-java@v6
@@ -112,7 +115,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          prerelease=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
           # --verify-tag: never create a tag; --target: the commit that was built and tested.
           gh release create "$GITHUB_REF_NAME" "money-redux-${GITHUB_REF_NAME}.jar" "money-redux-${GITHUB_REF_NAME}.msi" \
             --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes \
-            --verify-tag --target "$GITHUB_SHA"
+            --verify-tag --target "$GITHUB_SHA" "${prerelease[@]}"

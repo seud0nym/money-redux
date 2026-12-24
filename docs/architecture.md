@@ -7,7 +7,7 @@ One Java application and one web UI run in two modes, with the same code, UI and
 | Standalone | One PC (Windows, Linux or macOS) | `127.0.0.1` only | SQLite file in the user's folder |
 | Server | Container or LXC on a home server | The household LAN only, with a sign-in (local accounts now, OIDC later: Sign-in, below) | SQLite file on the server's local disk |
 
-Moving from standalone to server is a copy of the data file.
+Moving from standalone to server is a backup restored on the server (`README.md`).
 
 ## Decisions
 

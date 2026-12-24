@@ -54,7 +54,7 @@ non-negotiable.
 | `pom.xml` | Maven parent: Java version, dependency and plugin versions, module list |
 | `common/` | Shared Java module: the privacy-safe typed logging API (`Log`, `Ident`, `Exceptions`, `LogCode`, `LogField`); every module logs through it |
 | `importer/mny/` | Microsoft Money importer (Java, Jackcess): raw archive and target-neutral staging database. `README.md`, `docs/money-notes.md` (verified Money facts), `docs/staging-schema.md` (output contract), `schema/` (staging SQL and tests) |
-| `server/` | Java, Javalin, jOOQ, Flyway: the app server and JSON API (not started) |
+| `server/` | Java, Javalin, jOOQ, Flyway: the app server and JSON API. `README.md` |
 | `web/` | React, TypeScript, Vite, Mantine: the UI, built by the server's Maven build and served by it. `README.md` |
 | `packaging/windows/` | The Windows installer: `jpackage` options and the build script |
 | `docs/` | `architecture.md` (decisions), `privacy-and-logging.md` (logging rules) |
@@ -98,7 +98,11 @@ Importer: `java -jar importer/mny/target/importer-mny.jar extract --money <file.
 
 ## Status
 
-Repo set up; the Money importer is moved in from the earlier `money-bridge` work and verified against a real
-26-year Money file and synthetic samples. The app schema design is confirmed
-(`docs/schema-design.md`). Next: the foundation (server and web skeletons, Flyway and jOOQ, CI for the web build),
-then migrations from the design.
+The app works end to end, standalone (jar and Windows installer) and as a server (container image): Money import and
+re-import, an encrypted book with backups, accounts, the register, bills and the forecast, investments, the Home page
+and the server-mode sign-in. Not built yet: reconciliation, budget screens, reports, and the import of currencies and
+exchange rates. The GitHub milestones hold what comes next; `README.md` tells users what works now.
+
+To release: set the version in every `pom.xml` and in `web/package.json` and its lock file, then tag a candidate
+(`v1.2.3-rc.1`), check its installer by hand, and tag `v1.2.3`. `.github/scripts/check-tag.sh` refuses a tag that does
+not match the version.
