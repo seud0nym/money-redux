@@ -55,6 +55,8 @@ function plain(a: ApiAccount): InvestmentAccount {
 export function useInvestments() {
   return useQuery({
     queryKey: ['investments'],
+    // As at today, like the account list: read again on return to the window.
+    refetchOnWindowFocus: 'always',
     queryFn: async ({ signal }) => {
       const { data, error } = await api.GET('/api/investments', { signal })
       if (error || !data) throw apiError(error)

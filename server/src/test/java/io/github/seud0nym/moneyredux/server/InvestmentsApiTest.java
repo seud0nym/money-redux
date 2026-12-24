@@ -1971,6 +1971,23 @@ class InvestmentsApiTest {
   }
 
   @Test
+  void lotsAndDisposalsDatedAfterTodayChangeNeitherCostNorGain() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    long held = buyLot(a, "2024-01-01", s, 10 * U, 10_000, null);
+    dispose(held, inv(a, "2024-06-01", s, "sell", 2 * U, 3_000, 0), "2024-06-01", 2 * U);
+    dispose(held, inv(a, "2999-01-01", s, "sell", 4 * U, 9_000, 0), "2999-01-01", 4 * U);
+    buyLot(a, "2999-01-01", s, 5 * U, 7_000, null);
+    price(s, "2024-07-01", cents(1_000));
+
+    JsonNode holding = accountOf(a).get("holdings").get(0);
+
+    assertEquals(8 * U, holding.get("quantityE8").asLong());
+    assertCents(8_000, holding, "costBasisCents"); // 10,000 less the 2,000 sold
+    assertCents(1_000, holding, "realisedGainCents"); // 3,000 - 2,000
+  }
+
+  @Test
   void availableValueOfAValueOnlyAccountIsItsAvailableAndIsNullWhenTheValueIs() throws Exception {
     String v = valueOnly("CANARY_PROP", "investment");
     cash(v, "2024-01-01", 100_000);
