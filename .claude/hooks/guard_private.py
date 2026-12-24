@@ -39,9 +39,10 @@ BACKUP = re.compile(r"[^/\\]\.age$", re.IGNORECASE)
 NEW_BOOK = re.compile(r"\.money-redux-new-book-[^/\\]*\.tmp(-wal|-shm|-journal)?$", re.IGNORECASE)
 # Endings a wildcard is tried against.
 SUFFIXES = (
-    ".mny", ".mbf", ".sqlite", ".sqlite3", ".db", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".sqlite.keys",
+    ".mny", ".mbf", ".sqlite", ".sqlite3", ".db", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".keys", ".sqlite.keys",
     ".sqlite.keys.tmp", ".sqlite.rekey", ".sqlite.kept.tmp", ".sqlite.replaced-1", ".sqlite.set-aside-1", ".age",
 )
+TEMP_NAMES = tuple(".money-redux-new-book-x.tmp" + end for end in ("", "-wal", "-shm", "-journal"))
 WILDCARDS = "*?["
 # Stand-ins for wildcard characters that are quoted or escaped, which the shell does not expand.
 QUOTED = str.maketrans(WILDCARDS, "\x01\x02\x03")
@@ -69,6 +70,15 @@ def sensitive(path: str) -> bool:
     return book and not SAFE_DIR.search(p)
 
 
+def braces(path: str) -> list:
+    """The paths that {a,b} alternatives stand for."""
+    found = re.search(r"\{([^{}]*,[^{}]*)\}", path)
+    if not found:
+        return [path]
+    head, tail = path[: found.start()], path[found.end():]
+    return [p for part in found.group(1).split(",") for p in braces(head + part + tail)]
+
+
 def wildcard_sensitive(path: str) -> bool:
     """Whether a wildcard in the last part of the path could match a sensitive file."""
     name = re.split(r"[/\\]", path)[-1].lower()
@@ -76,12 +86,11 @@ def wildcard_sensitive(path: str) -> bool:
         return False
     if any(word in name for word in ("sqlite", "mny", "mbf", "money-redux-new-book")):
         return True
-    if "." not in name[1:]:
-        return False
-    first = re.split(r"[.*?\[]", name)[0]
-    last = name.rsplit(".", 1)[0]
-    stems = {first or "book", last if not any(c in last for c in WILDCARDS) else "book"}
-    return any(fnmatch.fnmatchcase(stem + suffix, name) for stem in stems for suffix in SUFFIXES)
+    if name.startswith(".") and any(fnmatch.fnmatchcase(temp, name) for temp in TEMP_NAMES):
+        return True
+    # From each dot on, could the pattern be a book's ending, whatever its name?
+    return any(
+        fnmatch.fnmatchcase(suffix, name[i:]) for i in range(1, len(name)) if name[i] == "." for suffix in SUFFIXES)
 
 
 def mark_quoted(command: str) -> str:
@@ -126,7 +135,7 @@ def block(reason: str) -> None:
 def check_bash(command: str) -> None:
     tokens = split_command(command)
     words = [re.split(r"[/\\]", t)[-1] for t in tokens]
-    paths = [t for t in tokens if sensitive(t.translate(UNQUOTED)) or wildcard_sensitive(t)]
+    paths = [p for t in tokens for p in braces(t) if sensitive(p.translate(UNQUOTED)) or wildcard_sensitive(p)]
     if paths and any(w in READERS for w in words):
         block("this command would show the contents of a sensitive file.")
 
@@ -146,7 +155,7 @@ def main() -> None:
         if isinstance(value, str) and sensitive(value):
             block(f"{tool} on a sensitive path.")
     # Grep reads the contents of the files its glob picks.
-    if tool == "Grep" and wildcard_sensitive(str(data.get("glob", ""))):
+    if tool == "Grep" and any(sensitive(g) or wildcard_sensitive(g) for g in braces(str(data.get("glob", "")))):
         block("Grep with a glob that matches sensitive files.")
     sys.exit(0)
 

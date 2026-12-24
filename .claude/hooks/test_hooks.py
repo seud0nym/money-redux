@@ -65,7 +65,8 @@ for command in ["cat /home/u/b.sqlite; echo", "(strings /home/u/b.sqlite.keys)",
 
 # A shell wildcard that would match a book or its key file.
 for pattern in ["b.sqlite*", "*.sqlite*", "b.sq*", "b.*", "*.d?", "b.sqlite.key*", "b.sqlite.keys*", "*sqlite*",
-                "Family.mn?", ".money-redux-new-book-*", "*.ag[e]", "b.v2.*"]:
+                "Family.mn?", "*Family.*", "Fam?ly.sq*", "Fam*ly.d?", "*ily.k*", "b.{db,bak}", ".money*", ".*",
+                ".money-redux-new-book-*", "*.ag[e]", "b.v2.*"]:
     CASES.append(("Bash", {"command": f"cat /home/u/MoneyRedux/{pattern}"}, 2))
 CASES += [
     ("Bash", {"command": "cat scratch/synthetic/b.sqlite*"}, 0),
@@ -77,6 +78,9 @@ CASES += [
     ("Bash", {"command": "grep -rn 'a|b; c' server/src | head"}, 0),
     ("Grep", {"pattern": "x", "path": "/home/u/MoneyRedux", "glob": "*.sqlite*"}, 2),
     ("Grep", {"pattern": "x", "path": "web/src", "glob": "*.{ts,tsx}"}, 0),
+    ("Grep", {"pattern": "x", "path": "/home/u/MoneyRedux", "glob": "*.{db,txt}"}, 2),
+    ("Grep", {"pattern": "x", "path": "/home/u/MoneyRedux", "glob": "*.{age,x}"}, 2),
+    ("Bash", {"command": "cat web/tsconfig.*.json web/src/*.{ts,tsx}"}, 0),
     ("Grep", {"pattern": "money-redux-new-book-", "path": "server/src"}, 0),
     ("Bash", {"command": "grep -rn '\\.money-redux-new-book-' server/src"}, 0),
     ("Bash", {"command": "grep -rn '\\.age' server/src"}, 0),
