@@ -168,6 +168,11 @@ public enum ErrorCode {
    * (docs/schema-design.md D18.4). HTTP 423.
    */
   BOOK_LOCKED,
+  /**
+   * A route that needs the book, while the file at its place is damaged or no book at all: only a
+   * restore, which sets that file aside, helps (D13). HTTP 423.
+   */
+  BOOK_DAMAGED,
   /** Unlock, or show the recovery key: the password or the recovery key is wrong. HTTP 401. */
   UNLOCK_FAILED,
   /** Sign-in: the name or the password is wrong; which one is not said. HTTP 401. */

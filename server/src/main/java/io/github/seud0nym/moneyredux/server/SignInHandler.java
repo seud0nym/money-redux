@@ -384,7 +384,7 @@ final class SignInHandler {
       if (e.code() != ErrorCode.BOOK_LOCKED) {
         throw e;
       }
-      // Locked meanwhile.
+      // Locked meanwhile. Never BOOK_DAMAGED: a book is only found to be that before it is open.
     }
   }
 }

@@ -1,11 +1,13 @@
 package io.github.seud0nym.moneyredux.server.book;
 
 import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
+import io.github.seud0nym.moneyredux.common.log.FailureWrapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
@@ -368,6 +370,60 @@ public final class Book implements AutoCloseable {
     }
   }
 
+  /** SQLite's result codes for a file that is damaged, or not a database at all. */
+  private static final Set<Integer> DAMAGE_CODES = Set.of(11, 26);
+
+  /**
+   * Whether a plain book that failed to open is damaged, or is no book at all, so that a restore
+   * may be offered in its place. Not for any other failure: a book in use, one that may not be
+   * read, or one that was made by a newer version of the app is the user's to keep. Only the
+   * failure's reason and SQLite's result code are looked at, never a message, and the file is only
+   * read.
+   */
+  public static boolean damaged(Path file, BookException failure) {
+    if (failure.reason() == BookException.Reason.NOT_A_BOOK) {
+      return true;
+    }
+    Throwable t = failure;
+    for (int depth = 0; t != null && depth < 16; depth++) {
+      if (t instanceof SQLException s && DAMAGE_CODES.contains(s.getErrorCode())) {
+        return !writtenByNewerSqlite(file);
+      }
+      t = t instanceof FailureWrapper w ? w.original() : t.getCause();
+    }
+    return false;
+  }
+
+  /** Where a SQLite file's header holds the version of the library that last changed the file. */
+  private static final int WRITER_VERSION_OFFSET = 96;
+
+  /** SQLite's version number for 4.0.0: a header that claims more is damaged, not newer. */
+  private static final int NO_SQLITE_YET = 4_000_000;
+
+  /**
+   * Whether a newer SQLite than this app's last changed the file. SQLite reports a schema it cannot
+   * read as damage, so a later version of the app that uses newer SQL in its schema would otherwise
+   * have its books taken for damaged ones.
+   */
+  private static boolean writtenByNewerSqlite(Path file) {
+    try (var in = Files.newInputStream(file)) {
+      byte[] header = in.readNBytes(WRITER_VERSION_OFFSET + Integer.BYTES);
+      if (header.length < WRITER_VERSION_OFFSET + Integer.BYTES) {
+        return false;
+      }
+      int writer = ByteBuffer.wrap(header).getInt(WRITER_VERSION_OFFSET);
+      String[] ours = sqliteVersion().split("\\.");
+      int own =
+          Integer.parseInt(ours[0]) * 1_000_000
+              + Integer.parseInt(ours[1]) * 1_000
+              + Integer.parseInt(ours[2]);
+      return writer > own && writer < NO_SQLITE_YET;
+    } catch (IOException | SQLException | RuntimeException e) {
+      // It cannot be told, so the book is not offered for replacement.
+      return true;
+    }
+  }
+
   /**
    * Opens an existing book and brings it up to the current schema. Never creates a file.
    *
@@ -401,7 +457,7 @@ public final class Book implements AutoCloseable {
       throw fail(log, new BookException(BookException.Reason.NOT_FOUND, null));
     }
     // Look before touching: the real connection switches the file to WAL, which writes to it.
-    if (!hasMigrationHistory(file, dataKey, log)) {
+    if (!looksLikeABook(file, dataKey, log)) {
       throw fail(log, new BookException(BookException.Reason.NOT_A_BOOK, null));
     }
     Book book = connect(file, false, dataKey, cacheSizeKib, log);
@@ -802,19 +858,44 @@ public final class Book implements AutoCloseable {
     return book;
   }
 
+  private static final String HISTORY = "flyway_schema_history";
+
+  /** What opening a book that is up to date reads, whatever is asked of it later. */
+  private static final Set<String> READ_AT_OPEN =
+      Set.of(HISTORY, "app_user", "user_setting", "book");
+
+  /**
+   * Whether the file has a migration history. Read-only, and so is all of this look: the rows of
+   * the tables that opening the book reads are read too, and those of every table if it is to be
+   * migrated, so that a damaged book fails here, before anything is written to it. Damage elsewhere
+   * is not looked for, since the rest of the book can still be used.
+   */
   // Raw SQL is deliberate and limited to this check: the jOOQ generator excludes
-  // flyway_schema_history.
-  private static boolean hasMigrationHistory(Path file, byte[] dataKey, Log log) {
+  // flyway_schema_history, and a book to be migrated has the tables of an earlier schema.
+  private static boolean looksLikeABook(Path file, byte[] dataKey, Log log) {
     DataSource readOnly = null;
     try {
       readOnly = ConnectionFactory.readOnlyForFile(file, dataKey);
-      Object count =
-          DSL.using(readOnly, SQLDialect.SQLITE)
-              .fetchValue(
-                  "select count(*) from sqlite_master where type = 'table'"
-                      + " and name = 'flyway_schema_history'");
-      return count instanceof Number n && n.intValue() > 0;
-    } catch (RuntimeException e) {
+      try (Connection c = readOnly.getConnection()) {
+        DSLContext db = DSL.using(c, SQLDialect.SQLITE);
+        List<String> tables =
+            db.fetch("select name from sqlite_master where type = 'table'")
+                .getValues(0, String.class);
+        if (!tables.contains(HISTORY)) {
+          return false;
+        }
+        Object version =
+            db.fetchValue("select max(cast(version as integer)) from " + HISTORY + " not indexed");
+        boolean current = version instanceof Number n && n.intValue() >= latestSchemaVersion();
+        for (String table : tables) {
+          if (!current || READ_AT_OPEN.contains(table)) {
+            // Not through an index, which would leave the rows themselves unread.
+            db.fetchValue(DSL.sql("select count(*) from {0} not indexed", DSL.name(table)));
+          }
+        }
+        return true;
+      }
+    } catch (SQLException | RuntimeException e) {
       throw fail(log, new BookException(BookException.Reason.OPEN_FAILED, e));
     } finally {
       if (readOnly != null) {

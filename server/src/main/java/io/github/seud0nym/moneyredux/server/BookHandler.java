@@ -232,7 +232,7 @@ final class BookHandler {
       methods = HttpMethod.GET,
       operationId = "getBookState",
       summary =
-          "Whether there is a book, whether it is locked and encrypted, and whether this client may"
+          "Whether there is a book, whether it is locked, damaged or encrypted, and whether this client may"
               + " send a password or key",
       tags = {"Book"},
       responses = {
@@ -266,7 +266,8 @@ final class BookHandler {
           "Exactly one of password and recoveryKey. Already unlocked: answers the state."
               + " Errors: 400 INVALID_REQUEST or RECOVERY_KEY_INVALID, 401 UNLOCK_FAILED, 403"
               + " SECRET_NEEDS_TLS, 409 NO_BOOK, BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID,"
-              + " 423 BOOK_LOCKED (re-keying), 429 UNLOCK_THROTTLED (retryAfterSeconds).",
+              + " 423 BOOK_LOCKED (re-keying) or BOOK_DAMAGED, 429 UNLOCK_THROTTLED"
+              + " (retryAfterSeconds).",
       tags = {"Book"},
       requestBody =
           @OpenApiRequestBody(
@@ -1196,10 +1197,11 @@ final class BookHandler {
           "Multipart: part file (the backup); part backupPassword; for a backup of an encrypted"
               + " book, one of parts password (the book's, as it was when the backup was made) and"
               + " recoveryKey; when a book is open, part confirmReplace (true), or when it is"
-              + " locked, confirmReplace (locked): it is replaced; and, in server mode, over an open"
+              + " locked, confirmReplace (locked), or damaged, confirmReplace (damaged): it is"
+              + " replaced; and, in server mode, over an open"
               + " encrypted book, part currentPassword"
               + " (that book's). An open book is kept beside the new one until the next restore over"
-              + " an open book, and a locked one for good."
+              + " an open book, and a locked or damaged one for good."
               + " While there is no book, the backup's becomes it. Header X-MoneyRedux-Request is"
               + " required. The open book is only touched once the whole backup has been checked."
               + " Errors: 400 INVALID_REQUEST, BACKUP_INVALID, BACKUP_TOO_NEW,"
@@ -1309,6 +1311,7 @@ final class BookHandler {
     return switch (confirmReplace) {
       case "true" -> BookState.UNLOCKED;
       case "locked" -> BookState.LOCKED;
+      case "damaged" -> BookState.DAMAGED;
       case null, default -> null;
     };
   }

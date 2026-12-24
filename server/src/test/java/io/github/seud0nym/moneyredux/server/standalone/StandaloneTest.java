@@ -365,16 +365,31 @@ class StandaloneTest {
 
   @Test
   void aBookThatCannotBeOpenedStopsTheLaunchWithoutLeavingTheLockHeld() throws Exception {
-    Files.writeString(config().bookFile(), "not a book");
+    Files.createDirectory(config().bookFile());
     StandaloneException e =
         org.junit.jupiter.api.Assertions.assertThrows(
             StandaloneException.class,
             () -> Standalone.launch(config(), log(), new Probe().opener, TIMING, c -> {}, null));
     assertEquals(StandaloneException.Reason.START_FAILED, e.reason());
     String logged = buffer.toString(StandardCharsets.UTF_8);
-    assertTrue(logged.contains("OPEN_FAILED"));
+    assertTrue(logged.contains("NOT_FOUND"));
     assertFalse(logged.contains(CANARY_DIR), "no path in the log");
     assertTrue(lockFileAbsentOrEmpty());
+  }
+
+  @Test
+  void aLaunchOverADamagedBookStartsWithItsWindowAndStateDamaged() throws Exception {
+    Files.writeString(config().bookFile(), "not a book");
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    assertEquals(1, p.urls.size());
+    String cookie = openLaunchUrl(p.urls.get(0));
+    HttpResponse<String> state = get("http://127.0.0.1:" + s.port() + "/api/book/state", cookie);
+    assertTrue(state.body().contains("\"state\":\"DAMAGED\""), state.body());
+    assertTrue(state.body().contains("\"encrypted\":false"), state.body());
+    assertEquals(423, get("http://127.0.0.1:" + s.port() + "/api/accounts", cookie).statusCode());
+    assertEquals("not a book", Files.readString(config().bookFile()));
+    assertFalse(buffer.toString(StandardCharsets.UTF_8).contains(CANARY_DIR), "no path in the log");
   }
 
   // ---- no app-mode browser (issue #60) ----

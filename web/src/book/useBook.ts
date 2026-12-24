@@ -77,7 +77,7 @@ function dropBookData(client: QueryClient) {
 }
 
 /**
- * When the book is closed (locked, re-keying, or none), drops every cached query of book data, so a
+ * When the book is closed (locked, damaged, re-keying, or none), drops every cached query of book data, so a
  * locked window keeps none of it. While there was no book there is none to drop: what is cached then
  * is the setup screen's import, which stays. As it closes, it also drops the mutations, which keep what they
  * sent and what came back (an entry saved, a payee named). A mutation still running is then in no

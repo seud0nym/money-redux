@@ -678,7 +678,7 @@ class BackupTest {
             Rekey.putInPlace(
                 to,
                 staged.keys(),
-                KeptBook.Kind.LOCKED,
+                KeptBook.Kind.UNOPENED,
                 log,
                 step -> {
                   if (step == crashAfter) {
@@ -687,7 +687,7 @@ class BackupTest {
                 }));
     Rekey.recover(to, log);
 
-    List<Path> aside = KeptBook.all(to, KeptBook.Kind.LOCKED);
+    List<Path> aside = KeptBook.all(to, KeptBook.Kind.UNOPENED);
     boolean replaced = crashAfter == Step.BOOK_REPLACED || crashAfter == Step.KEY_FILE_REPLACED;
     assertEquals(replaced ? 1 : 0, aside.size());
     Path was = replaced ? aside.get(0) : to;
@@ -750,7 +750,7 @@ class BackupTest {
         () ->
             KeptBook.keep(
                 to,
-                KeptBook.Kind.LOCKED,
+                KeptBook.Kind.UNOPENED,
                 true,
                 book -> {
                   throw new RekeyCrash.Crash();
@@ -765,7 +765,7 @@ class BackupTest {
 
     Rekey.recover(to, log);
 
-    assertEquals(List.of(forGood.toAbsolutePath()), absolute(to, KeptBook.Kind.LOCKED));
+    assertEquals(List.of(forGood.toAbsolutePath()), absolute(to, KeptBook.Kind.UNOPENED));
     assertFalse(Files.exists(KeyFile.pathFor(earlier)));
     assertFalse(Files.exists(wal(earlier)));
     assertArrayEquals(keys, Files.readAllBytes(KeyFile.pathFor(forGood)));
@@ -817,12 +817,12 @@ class BackupTest {
     Backup.Staged staged = stage(container, PASSWORD, null, to);
 
     RekeyException e =
-        assertThrows(RekeyException.class, () -> Rekey.replaceLocked(to, staged.keys(), log));
+        assertThrows(RekeyException.class, () -> Rekey.replaceUnopened(to, staged.keys(), log));
 
     assertEquals(RekeyException.Reason.SWAP_FAILED, e.reason());
     assertArrayEquals(book, Files.readAllBytes(to));
     assertTrue(Files.isSymbolicLink(KeyFile.pathFor(to)));
-    assertEquals(List.of(), KeptBook.all(to, KeptBook.Kind.LOCKED));
+    assertEquals(List.of(), KeptBook.all(to, KeptBook.Kind.UNOPENED));
     assertNothingSecret(out.toString(UTF_8));
   }
 
