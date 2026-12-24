@@ -196,6 +196,25 @@ final class UserAccounts {
     return account.user();
   }
 
+  /**
+   * Gives an account a new password, with a new salt and today's cost, once the file has it.
+   *
+   * @throws ApiException 404 {@code NOT_FOUND}
+   * @throws FileException the file could not be written; the old password still works
+   */
+  void setPassword(User user, byte[] password) {
+    Account account = accounts.get(user.subject());
+    if (account == null) {
+      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+    }
+    byte[] salt = random(PasswordKey.SALT_BYTES);
+    Map<String, Account> changed = new LinkedHashMap<>(accounts);
+    changed.put(
+        user.subject(),
+        new Account(account.user(), params, salt, PasswordKey.derive(password, salt, params)));
+    save(changed);
+  }
+
   private static String clean(CharSequence name) {
     return Normalizer.normalize(name, Normalizer.Form.NFC).strip();
   }

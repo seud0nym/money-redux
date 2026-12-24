@@ -1147,7 +1147,7 @@
     "out": "Sign out",
     "loading": "Checking who is signed in",
     "retry": "Try again",
-    "forgot": "Forgot your password? Someone else who can sign in can remove your account and add it again with the same name: your settings are kept. If nobody can sign in, see Sign-in in the server's README.",
+    "forgot": "Forgot your password? Changing it in Settings needs the one you have now. Someone else who can sign in can remove your account and add it again with the same name: your settings are kept. If nobody can sign in, see Sign-in in the server's README.",
     "newPassword": "New password",
     "again": "The same password again",
     "first": {
@@ -1170,6 +1170,12 @@
       "removeTitle": "Remove {{name}}?",
       "removeSelf": "You will be signed out and can no longer sign in. Nothing in the book is removed.",
       "removeOther": "They will be signed out and can no longer sign in. Nothing in the book is removed.",
+      "changePassword": "Change password",
+      "changeTitle": "Change your password",
+      "changeIntro": "You stay signed in here. You are signed out everywhere else.",
+      "change": "Change",
+      "changed": "Your password has been changed.",
+      "currentPassword": "Current password",
       "cancel": "Cancel"
     }
   }

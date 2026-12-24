@@ -173,10 +173,13 @@ Decision: `docs/architecture.md`, Sign-in. Server mode only: each person signs i
 - **Other people.** *Settings → People* lists the accounts, and adds and removes them, after you type your own
   password. Everyone who signs in can use everything; there are no roles. Removing an account signs that person out
   everywhere. Their own settings stay in the book for if the name is added again.
+- **Your own password.** *Settings → People → Change password*, on your own line, takes the password you have now and the
+  new one twice. Your sessions elsewhere end; the browser that made the change stays signed in.
 - **A password needs TLS or loopback** (Secrets over TLS, below). From another machine over plain HTTP nobody can sign
   in: put a proxy that adds TLS in front, or accept the risk with `allow-plain-secrets=true`. In a container even the
   host's own browser is another machine, because its requests arrive from the container network's gateway.
-- **Forgotten passwords.** Someone else who can sign in removes the account and adds it again. If nobody can, stop the
+- **Forgotten passwords.** A password cannot be changed without the current one, even where you are still signed in.
+  Someone else who can sign in removes the account and adds it again. If nobody can, stop the
   server, delete `sign-in.json` from the data folder and start it: it writes a new code for a first account. The books
   are not touched, and an encrypted book still needs its own password.
 - **`sign-in.json`** holds the names and Argon2id hashes of the passwords, readable by the server's user only. It is not in the book or in

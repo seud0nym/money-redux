@@ -32,7 +32,8 @@ import org.jooq.DSLContext;
  *
  * <p>The first account needs a one-time code that only the server's operator can read: while there
  * is no account, each start writes a new one to {@link #CODE_FILE}, an owner-only file in the data
- * folder, and making the account deletes it. Whoever has an account can add and remove others.
+ * folder, and making the account deletes it. Whoever has an account can add and remove others, and
+ * change their own password.
  *
  * <p>Wrong passwords and codes are throttled as failed unlocks are ({@link UnlockThrottle}), apart
  * from them, and counted by client and name: signing in to one's own account must not clear the
@@ -274,6 +275,25 @@ public final class SignIn {
     }
     log.event(Code.SIGN_IN_USER_REMOVED).emit();
     sessions.endAllOf(removed);
+  }
+
+  /**
+   * Changes the password of the user signed in, once they have typed the current one, and ends
+   * their other sessions; the one that made the change goes on.
+   *
+   * @throws ApiException as {@link #signIn} for the current password, and 500 {@code
+   *     INTERNAL_ERROR}
+   */
+  synchronized void changePassword(Context ctx, byte[] ownPassword, byte[] password) {
+    confirm(ctx, ownPassword);
+    Sessions.Session current = session(ctx.attributeMap());
+    try {
+      accounts.setPassword(current.user(), password);
+    } catch (FileException e) {
+      throw internal(e);
+    }
+    log.event(Code.SIGN_IN_PASSWORD_CHANGED).emit();
+    sessions.endOthersOf(current);
   }
 
   // ---- inside; callers hold the lock ------------------------------------------------------------

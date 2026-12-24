@@ -16,11 +16,11 @@ import { markUnauthorized } from '../api/session'
 import { SecretsBlockedNotice } from '../book/SecretsBlockedNotice'
 import { Secret, useKnownBookState, useSecretsBlocked } from '../book/useBook'
 import { NewPasswordFields, useNewPassword } from './NewPasswordFields'
-import { useChangeUsers, type UserItem, useUsers } from './useSignIn'
+import { useChangePassword, useChangeUsers, type UserItem, useUsers } from './useSignIn'
 
 /**
- * Settings → People, in server mode: who can sign in, adding someone and removing someone, each after
- * the person signed in has typed their own password again.
+ * Settings → People, in server mode: who can sign in, adding someone, removing someone and changing
+ * one's own password, each after the person signed in has typed their current password.
  */
 export function PeopleSettings() {
   return useKnownBookState()?.signedIn ? <People /> : null
@@ -31,6 +31,8 @@ function People() {
   const { data: users, error } = useUsers()
   const blocked = useSecretsBlocked()
   const [removing, setRemoving] = useState<UserItem | null>(null)
+  const [changing, setChanging] = useState(false)
+  const [changed, setChanged] = useState(false)
   return (
     <Stack gap="md" maw={560}>
       <Title order={2}>{t('signIn.people.title')}</Title>
@@ -43,20 +45,46 @@ function People() {
       {users?.map((user) => (
         <Group key={user.name} justify="space-between" maw={420}>
           <Text>{user.self ? t('signIn.people.self', { name: user.name }) : user.name}</Text>
-          {!blocked && users.length > 1 && (
-            <Button
-              variant="subtle"
-              size="compact-sm"
-              aria-label={t('signIn.people.removeLabel', { name: user.name })}
-              onClick={() => setRemoving(user)}
-            >
-              {t('signIn.people.remove')}
-            </Button>
+          {!blocked && (
+            <Group gap="xs">
+              {user.self && (
+                <Button
+                  variant="subtle"
+                  size="compact-sm"
+                  onClick={() => {
+                    setChanged(false)
+                    setChanging(true)
+                  }}
+                >
+                  {t('signIn.people.changePassword')}
+                </Button>
+              )}
+              {users.length > 1 && (
+                <Button
+                  variant="subtle"
+                  size="compact-sm"
+                  aria-label={t('signIn.people.removeLabel', { name: user.name })}
+                  onClick={() => setRemoving(user)}
+                >
+                  {t('signIn.people.remove')}
+                </Button>
+              )}
+            </Group>
           )}
         </Group>
       ))}
+      {changed && <Alert color="green">{t('signIn.people.changed')}</Alert>}
       {blocked ? <SecretsBlockedNotice /> : <AddPerson />}
       {removing && <RemovePerson user={removing} onClose={() => setRemoving(null)} />}
+      {changing && (
+        <ChangePassword
+          onClose={() => setChanging(false)}
+          onChanged={() => {
+            setChanging(false)
+            setChanged(true)
+          }}
+        />
+      )}
     </Stack>
   )
 }
@@ -155,6 +183,58 @@ function RemovePerson({ user, onClose }: { user: UserItem; onClose: () => void }
             </Button>
             <Button type="submit" color="red" loading={remove.isPending} disabled={!own}>
               {t('signIn.people.remove')}
+            </Button>
+          </Group>
+        </Stack>
+      </form>
+    </Modal>
+  )
+}
+
+function ChangePassword({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
+  const { t } = useTranslation()
+  const change = useChangePassword()
+  const [own, setOwn] = useState('')
+  const password = useNewPassword()
+
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault()
+    if (!own || !password.value) return
+    change.mutate(
+      { password: new Secret(password.value), ownPassword: new Secret(own) },
+      // What was typed for the new one stays after a refusal: it is the current one that is wrong.
+      { onSuccess: onChanged, onSettled: () => setOwn('') },
+    )
+  }
+
+  return (
+    <Modal
+      opened
+      onClose={onClose}
+      title={t('signIn.people.changeTitle')}
+      closeButtonProps={{ 'aria-label': t('signIn.people.cancel') }}
+    >
+      <form onSubmit={submit} noValidate>
+        <Stack gap="md">
+          <Text>{t('signIn.people.changeIntro')}</Text>
+          {change.error && (
+            <Alert color="red" role="alert">
+              {errorText(t, change.error)}
+            </Alert>
+          )}
+          <PasswordInput
+            label={t('signIn.people.currentPassword')}
+            value={own}
+            onChange={(e) => setOwn(e.currentTarget.value)}
+            autoComplete="current-password"
+          />
+          <NewPasswordFields fields={password} />
+          <Group justify="flex-end">
+            <Button variant="default" onClick={onClose}>
+              {t('signIn.people.cancel')}
+            </Button>
+            <Button type="submit" loading={change.isPending} disabled={!own || !password.value}>
+              {t('signIn.people.change')}
             </Button>
           </Group>
         </Stack>

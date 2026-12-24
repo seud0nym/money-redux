@@ -19,8 +19,9 @@ import java.util.function.Predicate;
 /**
  * The sessions of the people signed in to a server (docs/architecture.md, Sign-in), in memory only:
  * a restart signs everyone out. A session ends when its user signs out or loses their account, when
- * no request has used it for {@link #IDLE}, or {@link #MAX_AGE} after the sign-in. What it holds
- * open (its windows' sockets) is closed as it ends.
+ * they change their password in another session, when no request has used it for {@link #IDLE}, or
+ * {@link #MAX_AGE} after the sign-in. What it holds open (its windows' sockets) is closed as it
+ * ends.
  *
  * <p>Sessions are found by the SHA-256 of their token, so the server does not keep the tokens, and
  * how long a lookup takes says nothing about them. Thread-safe; what closes a socket runs outside
@@ -115,6 +116,11 @@ final class Sessions {
 
   void endAllOf(UserAccounts.User user) {
     endAll(s -> s.user.subject().equals(user.subject()));
+  }
+
+  /** Ends every session of the session's user but this one. */
+  void endOthersOf(Session keep) {
+    endAll(s -> s != keep && s.user.subject().equals(keep.user.subject()));
   }
 
   /** Ends the sessions whose time is up. */

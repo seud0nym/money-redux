@@ -25,6 +25,7 @@ public enum Code implements LogCode {
   SIGN_IN_THROTTLED("sign_in.throttled", Level.WARN, EnumSet.of(SECONDS)),
   SIGN_IN_USER_ADDED("sign_in.user_added", Level.INFO, EnumSet.noneOf(Field.class)),
   SIGN_IN_USER_REMOVED("sign_in.user_removed", Level.INFO, EnumSet.noneOf(Field.class)),
+  SIGN_IN_PASSWORD_CHANGED("sign_in.password_changed", Level.INFO, EnumSet.noneOf(Field.class)),
   /**
    * The accounts file or the first account's code file could not be read, written or deleted. At
    * start the server then stops: a damaged accounts file is never taken for no accounts.

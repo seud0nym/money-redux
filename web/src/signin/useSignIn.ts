@@ -99,3 +99,17 @@ export function useChangeUsers() {
     },
   })
 }
+
+/** Changes one's own password: the server ends this user's other sessions, not this one. */
+export function useChangePassword() {
+  return useMutation({
+    ...ALWAYS,
+    ...SECRET_MUTATION,
+    mutationFn: async (input: { password: Secret; ownPassword: Secret }) => {
+      const { error } = await api.POST('/api/users/password', {
+        body: { password: input.password.take(), ownPassword: input.ownPassword.take() },
+      })
+      if (error) throw apiError(error)
+    },
+  })
+}

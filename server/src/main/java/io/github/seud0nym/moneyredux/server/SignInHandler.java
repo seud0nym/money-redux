@@ -19,10 +19,10 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * The routes of server mode's sign-in ({@link SignIn}): signing in and out, the first account, and
- * the accounts. Not registered in standalone. Those that carry a password follow the secrets rule
- * (403 {@code SECRET_NEEDS_TLS}) and read their body with {@link SecretBody}. Names travel in
- * bodies, never in a URL, which a proxy may log.
+ * The routes of server mode's sign-in ({@link SignIn}): signing in and out, the first account, the
+ * accounts, and one's own password. Not registered in standalone. Those that carry a password
+ * follow the secrets rule (403 {@code SECRET_NEEDS_TLS}) and read their body with {@link
+ * SecretBody}. Names travel in bodies, never in a URL, which a proxy may log.
  */
 final class SignInHandler {
 
@@ -31,6 +31,7 @@ final class SignInHandler {
   static final String OUT_PATH = "/api/sign-out";
   static final String USERS_PATH = "/api/users";
   static final String REMOVE_USER_PATH = "/api/users/remove";
+  static final String PASSWORD_PATH = "/api/users/password";
 
   private static final String CODE = "code";
   private static final String NAME = "name";
@@ -61,6 +62,7 @@ final class SignInHandler {
     cfg.routes.get(USERS_PATH, h::users);
     cfg.routes.post(USERS_PATH, h::addUser);
     cfg.routes.post(REMOVE_USER_PATH, h::removeUser);
+    cfg.routes.post(PASSWORD_PATH, h::changePassword);
   }
 
   /**
@@ -84,6 +86,11 @@ final class SignInHandler {
 
   /** Request of {@code POST /api/users/remove}: whose account, and the caller's own password. */
   public record RemoveUser(String name, String ownPassword) {}
+
+  /**
+   * Request of {@code POST /api/users/password}: the caller's new password, and the current one.
+   */
+  public record NewOwnPassword(String password, String ownPassword) {}
 
   /**
    * @param self this is the account signed in
@@ -343,6 +350,52 @@ final class SignInHandler {
       }
     }
     users(ctx);
+  }
+
+  @OpenApi(
+      path = PASSWORD_PATH,
+      methods = HttpMethod.POST,
+      operationId = "changePassword",
+      summary = "Server mode: change your own password, after the current one is typed",
+      description =
+          "Ends your other sessions; this one goes on. Errors: 400 INVALID_REQUEST, 401"
+              + " SIGN_IN_FAILED (the current password), 403 SECRET_NEEDS_TLS, 429"
+              + " UNLOCK_THROTTLED (retryAfterSeconds).",
+      tags = {"Sign-in"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = NewOwnPassword.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = SignInState.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void changePassword(Context ctx) {
+    BookHandler.requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(PASSWORD, OWN_PASSWORD))) {
+      byte[] password = bytes(body, PASSWORD);
+      byte[] own = bytes(body, OWN_PASSWORD);
+      try {
+        signIn.changePassword(ctx, own, password);
+      } finally {
+        Arrays.fill(password, (byte) 0);
+        Arrays.fill(own, (byte) 0);
+      }
+    }
+    answer(ctx, true);
   }
 
   private void answer(Context ctx, boolean signedIn) {
