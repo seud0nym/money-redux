@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.github.seud0nym.moneyredux.server.book.Uid;
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
@@ -489,5 +492,44 @@ class CardMinimumPaymentTest extends ScheduleApiTestBase {
     post("/api/bills/" + pay + "/enter", body("2025-01-04", "2025-01-09"), 201);
 
     assertEquals(List.of(-(MINIMUM - STORED), -STORED), amounts(pay, "2025-01-18"));
+  }
+
+  @Test
+  void anEnteredPaymentIsStillTheFirstAfterItsTransferLineIsReplaced() throws Exception {
+    String bank = bank();
+    String card = card();
+    String pay = weekly(bank, card, "2025-01-15");
+    String txnUid = enter(pay, "2025-01-15");
+
+    // A line sent without a uid is a new one, so the card's side is made again, from no bill.
+    long version = get("/api/transactions/" + txnUid, 200).get("version").asLong();
+    String edited =
+        """
+        {"postedOn":"2025-01-15","amountCents":-2500,"currencyCode":"AUD",
+         "splits":[{"amountCents":-2500,"transferAccountUid":"%s"}]}
+        """
+            .formatted(card);
+    HttpResponse<String> r =
+        http.send(
+            HttpRequest.newBuilder(
+                    URI.create(
+                        "http://127.0.0.1:"
+                            + app.port()
+                            + "/api/transactions/"
+                            + txnUid
+                            + "?version="
+                            + version))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(edited))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, r.statusCode());
+    assertEquals(
+        0,
+        queryLong(
+            "select count(*) from txn where account_id = ? and schedule_id is not null",
+            id("account", card)));
+
+    assertEquals(List.of(-STORED), amounts(pay, null));
   }
 }

@@ -14,6 +14,8 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
 
 import io.github.seud0nym.moneyredux.server.db.tables.Account;
 import io.github.seud0nym.moneyredux.server.db.tables.Category;
+import io.github.seud0nym.moneyredux.server.db.tables.Txn;
+import io.github.seud0nym.moneyredux.server.db.tables.TxnSplit;
 import io.github.seud0nym.moneyredux.server.schedule.Frequency;
 import io.github.seud0nym.moneyredux.server.schedule.Occurrences;
 import io.github.seud0nym.moneyredux.server.schedule.Recurrence;
@@ -391,18 +393,29 @@ public final class ScheduleStore {
 
   /**
    * What has been paid to a card after a day: transfers and uncategorised amounts that do not take
-   * money out of it. A credit with a category is a refund, which does not pay a minimum.
+   * money out of it. A credit with a category is a refund, which does not pay a minimum. The bill a
+   * payment was entered from is read from either side of the transfer: editing the paying side can
+   * replace the card's transaction with one that names no bill.
    */
   private static List<BookedPayment> paymentsSince(DSLContext dsl, long card, LocalDate after) {
+    TxnSplit otherSplit = TXN_SPLIT.as("other_split");
+    Txn other = TXN.as("other");
     Field<Long> amount = DSL.coalesce(TXN_SPLIT.AMOUNT_CENTS, TXN.AMOUNT_CENTS);
-    Field<String> dueOn = DSL.coalesce(SCHEDULE_EXCEPTION.MOVED_TO_ON, TXN.SCHEDULE_OCCURRENCE_ON);
-    return dsl.select(TXN.POSTED_ON, amount, TXN.SCHEDULE_ID, dueOn, TXN_SPLIT.TRANSFER_SPLIT_ID)
+    Field<Long> bill = DSL.coalesce(TXN.SCHEDULE_ID, other.SCHEDULE_ID);
+    Field<String> occurrenceOn =
+        DSL.coalesce(TXN.SCHEDULE_OCCURRENCE_ON, other.SCHEDULE_OCCURRENCE_ON);
+    Field<String> dueOn = DSL.coalesce(SCHEDULE_EXCEPTION.MOVED_TO_ON, occurrenceOn);
+    return dsl.select(TXN.POSTED_ON, amount, bill, dueOn, TXN_SPLIT.TRANSFER_SPLIT_ID)
         .from(TXN)
         .leftJoin(TXN_SPLIT)
         .on(TXN_SPLIT.TXN_ID.eq(TXN.ID))
+        .leftJoin(otherSplit)
+        .on(otherSplit.ID.eq(TXN_SPLIT.TRANSFER_SPLIT_ID))
+        .leftJoin(other)
+        .on(other.ID.eq(otherSplit.TXN_ID))
         .leftJoin(SCHEDULE_EXCEPTION)
-        .on(SCHEDULE_EXCEPTION.SCHEDULE_ID.eq(TXN.SCHEDULE_ID))
-        .and(SCHEDULE_EXCEPTION.OCCURRENCE_ON.eq(TXN.SCHEDULE_OCCURRENCE_ON))
+        .on(SCHEDULE_EXCEPTION.SCHEDULE_ID.eq(bill))
+        .and(SCHEDULE_EXCEPTION.OCCURRENCE_ON.eq(occurrenceOn))
         .where(TXN.ACCOUNT_ID.eq(card))
         .and(TXN.IS_VOID.eq(0L))
         .and(TXN.POSTED_ON.gt(after.toString()))
