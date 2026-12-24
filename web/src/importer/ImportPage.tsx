@@ -285,6 +285,7 @@ export function ImportPage({
                 />
               </Stack>
             )}
+            {!newBook && !chooseProtection && <Text>{t('import.reimportNotice')}</Text>}
             <FileInput
               label={t('import.file')}
               accept=".mny,.mbf"

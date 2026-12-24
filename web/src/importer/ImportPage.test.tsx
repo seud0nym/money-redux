@@ -161,6 +161,12 @@ describe('ImportPage', () => {
     expect(screen.getByLabelText(/older snapshot/i)).not.toBeChecked()
   })
 
+  it('says before a re-import that tidied payees and categories go back to Money’s', async () => {
+    info(idle)
+    renderPage()
+    expect(await screen.findByText(/merges, renames, moves and added aliases/)).toBeInTheDocument()
+  })
+
   it('shows the blocked notice instead of the form when this window may not send secrets', async () => {
     info({ ...idle, state: 'FAILED', reason: 'DIFFERENT_FILE' })
     const client = createQueryClient()
@@ -354,6 +360,7 @@ describe('ImportPage', () => {
       const currency = await screen.findByRole('combobox', { name: 'Base currency' })
       expect(currency).toHaveValue('AUD')
       expect(screen.getByLabelText('Book name')).toHaveValue('My finances')
+      expect(screen.queryByText(/merges, renames, moves/)).not.toBeInTheDocument()
     })
 
     it('sends baseCurrency and bookName with the file', async () => {

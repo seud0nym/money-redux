@@ -777,6 +777,7 @@ final class Reimport {
     // Before a security gone from Money is deleted, which would take its prices uncounted.
     Set<String> moneysPrices = fresh.owned(spec(SECURITY_PRICE)).keySet();
     app.removePrices((mny, asOf) -> moneysPrices.contains("m" + mny + "#" + asOf));
+    takeAliases(plans.get(spec(PAYEE_ALIAS)));
     // Rows gone from Money that nothing uses go first, so they are not in the way of the writes
     // (a category moved deeper still holding a child Money deleted).
     for (int i = SPECS.size() - 1; i >= 0; i--) {
@@ -1036,6 +1037,29 @@ final class Reimport {
       }
     }
     return out;
+  }
+
+  /**
+   * Takes each name variation about to be inserted from the payee made in the app that has it: a
+   * merge in the app moves a payee's aliases to the other, and an alias belongs to one payee only.
+   * Money's replaces it, as an edit made in the app.
+   */
+  private void takeAliases(Plan p) {
+    Spec s = spec(PAYEE_ALIAS);
+    for (String key : p.inserts) {
+      Record f = fresh.owned(s).get(key).rec();
+      int taken =
+          db.deleteFrom(PAYEE_ALIAS)
+              .where(PAYEE_ALIAS.MATCH_TYPE.eq(f.get(PAYEE_ALIAS.MATCH_TYPE)))
+              .and(PAYEE_ALIAS.PATTERN.eq(f.get(PAYEE_ALIAS.PATTERN)))
+              .and(
+                  PAYEE_ALIAS.PAYEE_ID.in(
+                      DSL.select(PAYEE.ID).from(PAYEE).where(PAYEE.MNY_ID.isNull())))
+              .execute();
+      if (taken > 0) {
+        add(s, SyncAction.REPLACED_APP_EDITS);
+      }
+    }
   }
 
   /**
