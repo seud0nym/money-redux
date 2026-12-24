@@ -20,6 +20,8 @@ export type RowActionProps = {
   disabled?: boolean
   /** Why it is disabled, where that is worth saying. */
   reason?: string
+  /** Set for an action that shows or hides something: whether it is shown. */
+  expanded?: boolean
 } & ({ to: string; onClick?: undefined } | { to?: undefined; onClick: () => void })
 
 /**
@@ -34,6 +36,7 @@ export function RowAction({
   color = ICON_BUTTON.color,
   disabled = false,
   reason,
+  expanded,
   to,
   onClick,
 }: RowActionProps) {
@@ -69,6 +72,7 @@ export function RowAction({
     color,
     className: `${classes.action} ${color === ICON_BUTTON.color ? classes.plain : ''}`,
     'aria-label': label,
+    'aria-expanded': expanded,
     'aria-describedby': reason ? reasonId : undefined,
     onPointerDown: (e: PointerEvent) => {
       held.current = false

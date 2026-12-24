@@ -20,8 +20,10 @@ import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { parseAmount } from '../lib/amount'
 import { UNKNOWN_AMOUNT as UNKNOWN } from '../app/Amount'
+import { CollapseAllButton, CollapseButton } from '../app/CollapseButton'
 import classes from '../app/listTable.module.css'
 import { RowAction } from '../app/RowAction'
+import { useCollapsed } from '../app/useCollapsed'
 import type { MinorUnits } from '../lib/currency'
 import { formatDate, today } from '../lib/date'
 import { newUid } from '../lib/uid'
@@ -342,10 +344,14 @@ function AccountGroup({
   account: a,
   units,
   locale,
+  collapsed,
+  onToggle,
 }: {
   account: InvestmentAccount
   units: MinorUnits
   locale?: string
+  collapsed: boolean
+  onToggle: () => void
 }) {
   const { t } = useTranslation()
   const total = (cents: number | null | undefined) => (
@@ -353,24 +359,56 @@ function AccountGroup({
       {money(cents, a.currency, units, locale)}
     </Table.Th>
   )
+  const totals = (
+    <>
+      {total(a.marketValueCents)}
+      {total(a.costBasisCents)}
+      {total(a.unrealisedGainCents)}
+      {total(a.realisedGainCents)}
+    </>
+  )
+  const heading = (
+    <Group gap="xs" wrap="nowrap">
+      <CollapseButton name={a.name} collapsed={collapsed} onToggle={onToggle} />
+      <Title order={2} size="h4" className={classes.name}>
+        {a.name}
+        {a.closed && (
+          <Text span c="dimmed" ml="xs">
+            {t('accounts.closedTag')}
+          </Text>
+        )}
+      </Title>
+    </Group>
+  )
+  const value = (
+    <Text fw="normal" data-testid="account-value">
+      {t('investments.accountValue', {
+        value: money(a.valueCents, a.currency, units, locale),
+      })}
+    </Text>
+  )
+  if (collapsed)
+    return (
+      <Table.Tbody aria-label={a.name}>
+        <Table.Tr data-testid="account-total">
+          <Table.Th scope="row">
+            {heading}
+            {value}
+          </Table.Th>
+          <Table.Th />
+          <Table.Th />
+          {a.valueOnly ? <Table.Th colSpan={4} /> : totals}
+          <Table.Th />
+        </Table.Tr>
+      </Table.Tbody>
+    )
   return (
     <Table.Tbody aria-label={a.name}>
       <Table.Tr>
         <Table.Th colSpan={COLUMNS} scope="rowgroup" className={classes.groupHeading}>
           <Group justify="space-between" className={classes.across}>
-            <Title order={2} size="h4">
-              {a.name}
-              {a.closed && (
-                <Text span c="dimmed" ml="xs">
-                  {t('accounts.closedTag')}
-                </Text>
-              )}
-            </Title>
-            <Text fw="normal" data-testid="account-value">
-              {t('investments.accountValue', {
-                value: money(a.valueCents, a.currency, units, locale),
-              })}
-            </Text>
+            {heading}
+            {value}
           </Group>
         </Table.Th>
       </Table.Tr>
@@ -396,10 +434,7 @@ function AccountGroup({
             <Table.Th scope="row">{t('accounts.total')}</Table.Th>
             <Table.Th />
             <Table.Th />
-            {total(a.marketValueCents)}
-            {total(a.costBasisCents)}
-            {total(a.unrealisedGainCents)}
-            {total(a.realisedGainCents)}
+            {totals}
             <Table.Th />
           </Table.Tr>
           <CashRows account={a} units={units} locale={locale} />
@@ -414,10 +449,12 @@ function AccountsTable({
   accounts,
   units,
   locale,
+  collapse,
 }: {
   accounts: InvestmentAccount[]
   units: MinorUnits
   locale?: string
+  collapse: ReturnType<typeof useCollapsed>
 }) {
   const { t } = useTranslation()
   const heading = (label: string) => (
@@ -442,7 +479,14 @@ function AccountsTable({
         </Table.Thead>
       )}
       {accounts.map((a) => (
-        <AccountGroup key={a.uid} account={a} units={units} locale={locale} />
+        <AccountGroup
+          key={a.uid}
+          account={a}
+          units={units}
+          locale={locale}
+          collapsed={collapse.isCollapsed(a.uid)}
+          onToggle={() => collapse.toggle(a.uid)}
+        />
       ))}
     </Table>
   )
@@ -524,6 +568,7 @@ export function InvestmentsPage() {
   const units = useMinorUnits()
   const [showClosed, setShowClosed] = useState(false)
   const locale = useFormatLocale()
+  const collapse = useCollapsed('money-redux.investments.collapsed')
 
   if (isPending || units.isPending) return <Loader aria-label={t('investments.loading')} />
   if (isError || units.isError) return <Alert color="red">{t('investments.failed')}</Alert>
@@ -533,15 +578,27 @@ export function InvestmentsPage() {
     <Stack>
       <Group justify="space-between">
         <Title order={1}>{t('investments.title')}</Title>
-        <Switch
-          label={t('accounts.showClosed')}
-          checked={showClosed}
-          onChange={(e) => setShowClosed(e.currentTarget.checked)}
-        />
+        <Group>
+          {shown.length > 0 && (
+            <CollapseAllButton
+              collapsed={shown.every((a) => collapse.isCollapsed(a.uid))}
+              onCollapse={() => collapse.collapseAll(data.map((a) => a.uid))}
+              onExpand={collapse.expandAll}
+            />
+          )}
+          <Switch
+            label={t('accounts.showClosed')}
+            checked={showClosed}
+            onChange={(e) => setShowClosed(e.currentTarget.checked)}
+          />
+        </Group>
       </Group>
+      {collapse.notKept && <Alert color="yellow">{t('collapse.notRemembered')}</Alert>}
       {shown.length === 0 && <Text c="dimmed">{t('investments.empty')}</Text>}
       {shown.length > 0 && <GrandTotals accounts={shown} units={units.data} locale={locale} />}
-      {shown.length > 0 && <AccountsTable accounts={shown} units={units.data} locale={locale} />}
+      {shown.length > 0 && (
+        <AccountsTable accounts={shown} units={units.data} locale={locale} collapse={collapse} />
+      )}
       <SecuritiesSection />
     </Stack>
   )
