@@ -1236,14 +1236,16 @@ password the user chooses.
 
 - **How a book is kept.** Before the swap's rename (D18.6 step 5.2) the book and its key file get their second names as
   hard links, so the book's own name is never vacant and no space is needed. On a file system without hard links they
-  are copied. If the book cannot be kept, it is not replaced. The names are the app's own: a file the user has renamed
-  is never deleted.
+  are copied, and a crash before the rename then leaves that copy, which cannot be told from a replaced book. If the
+  book cannot be kept, it is not replaced. The names are the app's own: a file the user has renamed is never deleted.
 - **To open a kept book**, stop the app and give it that file as the book (`server/README.md`). The names are chosen so
   that the key file is beside it under the name the app looks for.
 - **A kept book is as it was.** One that was not encrypted stays readable, even once the book in use is encrypted: the
   screens for restoring and for encrypting say so.
 - **What the password does not stop.** In server mode anyone who is signed in can lock the book and then restore over
-  the locked one. They replace what the server shows, but can neither read the book nor destroy it.
+  the locked one. They replace what the server shows, but can neither read the book nor destroy it. Nor can they
+  destroy the one an earlier restore kept: a restore over a locked book first gives any `.replaced-` book a
+  `.set-aside-` name, so that it is no longer deleted either.
 - **A plain book too damaged to open** still stops the start, so there is no screen to restore from: move the book file
   away and start the app again.
 

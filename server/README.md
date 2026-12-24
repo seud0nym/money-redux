@@ -255,7 +255,7 @@ with a backup password. It holds the whole book and, for an encrypted book, its 
   open book deletes it once it has kept its own.
 - **Over a locked book**, whose password and recovery key are lost or which is damaged: *Restore from a backup* on the
   unlock screen. The locked book is set aside as `<book>.set-aside-<UTC time>`, with its key file and its `-wal`, and
-  never deleted by the app.
+  never deleted by the app. Nor, from then on, is a book that an earlier restore kept: it gets such a name too.
 - **Over a damaged book that stops the server from starting:** move the book file, its `.keys` and its `-wal` out of the
   data folder, start the server, and restore as on a new machine.
 - **To go back to a kept book:** stop the server, move the book in use and its `.keys` away, and rename the kept book,

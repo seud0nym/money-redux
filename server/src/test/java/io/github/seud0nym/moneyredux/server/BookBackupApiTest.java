@@ -1056,10 +1056,19 @@ class BookBackupApiTest {
 
     // Neither a restore over an open book nor one over another locked book deletes it.
     assertRestored(restoreOverOpen(backup), true);
+    assertEquals(1, kept(file, ".replaced-").size());
     assertState(post("/api/book/lock", null), "LOCKED", true);
     assertRestored(restoreOverLocked(backup), true);
-    assertEquals(2, kept(file, ".set-aside-").size());
     assertTrue(kept(file, ".set-aside-").containsAll(aside));
+
+    // The locked one was replaced without its password, so what was kept before it is safe too:
+    // otherwise this restore, with the password of the book just put there, would delete it.
+    assertRestored(restoreOverOpen(backup), true);
+    List<Path> forGood = kept(file, ".set-aside-");
+    assertEquals(3, forGood.size());
+    for (Path p : forGood) {
+      assertTrue(Files.exists(KeyFile.pathFor(p)), "each with its key file");
+    }
     assertEquals(1, kept(file, ".replaced-").size());
     assertNothingLogged();
   }

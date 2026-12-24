@@ -36,7 +36,10 @@ final class KeptBook {
 
   /** What the replaced book was, which decides how long it is kept. */
   enum Kind {
-    /** The open book: kept until another restore over an open book has kept its own. */
+    /**
+     * The open book: kept until another restore over an open book has kept its own, or for good
+     * once one over a locked book has been made ({@link #keepEarlierForGood}).
+     */
     OPEN(".replaced-"),
     /** A book that could not be opened, whose contents nobody has seen: never deleted. */
     LOCKED(".set-aside-");
@@ -72,6 +75,9 @@ final class KeptBook {
    */
   static Path keep(Path bookFile, Kind kind, boolean hasKeyFile, Rekey.FolderSync sync, Log log)
       throws IOException {
+    if (kind == Kind.LOCKED) {
+      keepEarlierForGood(bookFile);
+    }
     Path kept = freeName(bookFile, kind);
     Path temp = tempPathFor(bookFile);
     boolean linked = linkOrCopy(bookFile, kept, temp);
@@ -113,6 +119,27 @@ final class KeptBook {
   }
 
   /**
+   * A locked book is replaced without its password. If the book put there could then have another
+   * restored over it, and with that delete the book an earlier restore kept, that one would be lost
+   * to someone who never had its password. So it is kept for good too.
+   */
+  private static void keepEarlierForGood(Path bookFile) throws IOException {
+    for (Path earlier : all(bookFile, Kind.OPEN)) {
+      Path forGood = freeName(bookFile, Kind.LOCKED);
+      // The book first: from then on nothing deletes it, or what is left at its old name.
+      Files.move(earlier, forGood);
+      for (String suffix : LOGS) {
+        if (Files.exists(sidecar(earlier, suffix), LinkOption.NOFOLLOW_LINKS)) {
+          Files.move(sidecar(earlier, suffix), sidecar(forGood, suffix));
+        }
+      }
+      if (Files.exists(KeyFile.pathFor(earlier), LinkOption.NOFOLLOW_LINKS)) {
+        Files.move(KeyFile.pathFor(earlier), KeyFile.pathFor(forGood));
+      }
+    }
+  }
+
+  /**
    * Undoes {@link #keep}, for a book that was not replaced after all; a failure is logged. What is
    * left is undone by {@link #undoUnfinished}.
    */
@@ -140,7 +167,8 @@ final class KeptBook {
 
   /**
    * After a crash before the book's rename: a kept book that is the live one under a second name is
-   * given up, and the logs that went with it are given back.
+   * given up, and the logs that went with it are given back. A copy, made where there are no hard
+   * links, cannot be told from a book that was replaced, so it stays, as one.
    *
    * @return whether there was one
    */
