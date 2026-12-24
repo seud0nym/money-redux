@@ -2,7 +2,7 @@ import { ApiError } from '../api/errors'
 import { formatAmountInput, parseAmount } from '../lib/amount'
 import type { MinorUnits } from '../lib/currency'
 import { newUid } from '../lib/uid'
-import type { CategoryKind, Save, TxnDetail, TxnInput } from './useEntry'
+import type { CategoryKind, PayeeLast, Save, TxnDetail, TxnInput } from './useEntry'
 
 /** What a line posts to: nothing yet (uncategorised), a category, or another account (a transfer). */
 export type Target =
@@ -182,6 +182,11 @@ export function needsOtherAmount(line: LineDraft, ctx: EntryContext): string | u
   return otherCurrency(line, ctx.currency)
 }
 
+/** A category as a line's target, labelled with its path. */
+function categoryTarget(uid: string, path: string[] | undefined, ctx: EntryContext): Target {
+  return { kind: 'category', uid, label: (path ?? []).join(ctx.pathSeparator) }
+}
+
 /** The lines of a transaction as typed text, without their uids when `copy` (a new transaction). */
 function linesOf(t: TxnDetail, ctx: EntryContext, copy: boolean): LineDraft[] {
   const digits = ctx.minorUnits(ctx.currency)
@@ -194,11 +199,7 @@ function linesOf(t: TxnDetail, ctx: EntryContext, copy: boolean): LineDraft[] {
         label: ctx.transferLabel(s.transferAccountUid),
       }
     } else if (s.categoryUid) {
-      target = {
-        kind: 'category',
-        uid: s.categoryUid,
-        label: (s.categoryPath ?? []).join(ctx.pathSeparator),
-      }
+      target = categoryTarget(s.categoryUid, s.categoryPath, ctx)
     }
     const line: LineDraft = {
       key: nextKey(),
@@ -245,19 +246,30 @@ export function draftFromTxn(t: TxnDetail, ctx: EntryContext): Draft {
   }
 }
 
-/** Whether a new draft has no category, transfer or amount yet, so a payee's last ones may fill it. */
+/** Whether a new draft has no category, transfer or amount yet, so picking a payee may fill them. */
 export function canFill(d: Draft): boolean {
   return !d.uid && !d.amount.trim() && d.lines.length === 1 && isBlankLine(d.lines[0])
 }
 
-/** The draft with the category (or split, or transfer) and amount of the payee's last transaction. */
-export function fillFrom(d: Draft, last: TxnDetail, ctx: EntryContext): Draft {
-  const digits = ctx.minorUnits(ctx.currency)
-  return {
-    ...d,
-    amount: formatAmountInput(last.amountCents, digits, ctx.locale),
-    lines: linesOf(last, ctx, true),
+/**
+ * The draft with what the server gives for its payee: the category (or split, or transfer) and
+ * amount of the payee's last transaction, or only a category. The same draft when there is nothing.
+ */
+export function fillFrom(d: Draft, last: PayeeLast, ctx: EntryContext): Draft {
+  const { transaction, category } = last
+  if (transaction) {
+    const digits = ctx.minorUnits(ctx.currency)
+    return {
+      ...d,
+      amount: formatAmountInput(transaction.amountCents, digits, ctx.locale),
+      lines: linesOf(transaction, ctx, true),
+    }
   }
+  if (category?.uid) {
+    const target = categoryTarget(category.uid, category.path, ctx)
+    return { ...d, lines: [pickTarget(d.lines[0], target, ctx)] }
+  }
+  return d
 }
 
 function amount(text: string, currency: string, ctx: EntryContext, field: string): number {
