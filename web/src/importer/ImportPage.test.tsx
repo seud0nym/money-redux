@@ -165,7 +165,9 @@ describe('ImportPage', () => {
     info(idle)
     renderPage()
     expect(await screen.findByText(/merges, renames, moves and added aliases/)).toBeInTheDocument()
-    expect(screen.getByText(/Reconciling done here in Money’s accounts is undone too/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Reconciling done here in Money’s accounts is undone too/),
+    ).toBeInTheDocument()
   })
 
   it('shows the blocked notice instead of the form when this window may not send secrets', async () => {
