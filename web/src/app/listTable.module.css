@@ -1,0 +1,41 @@
+/*
+ * A list kept as one table, with a <tbody> per group, so that the columns line up between groups.
+ * The column of names takes the width that the others leave, and wraps within it.
+ */
+.nameHeading {
+  width: 100%;
+}
+
+/*
+ * A long name wraps at its spaces anywhere. Where there is room, a name without them breaks too; on a
+ * narrow screen that would squeeze the column to a few letters. The floor stops the same there.
+ */
+.name {
+  overflow-wrap: break-word;
+
+  @media (min-width: 62em) {
+    min-width: 5rem;
+    overflow-wrap: anywhere;
+  }
+}
+
+.amount {
+  white-space: nowrap;
+}
+
+/* Kept on one line only where there is room: a narrow screen must not grow wider for it. */
+.wide {
+  @media (min-width: 62em) {
+    white-space: nowrap;
+  }
+}
+
+.groupHeading {
+  padding-top: var(--mantine-spacing-xl);
+}
+
+/* A row across the whole table stays within the screen, even where the columns do not. */
+.across {
+  max-width: calc(100vw - 2 * var(--mantine-spacing-md));
+  overflow-wrap: anywhere;
+}

@@ -20,6 +20,7 @@ import type { components } from '../api/schema'
 import { useMinorUnits } from '../api/useCurrencies'
 import { Amount } from '../app/Amount'
 import { TOOLTIP_EVENTS } from '../app/iconButton'
+import classes from '../app/listTable.module.css'
 import { RowAction } from '../app/RowAction'
 import type { MinorUnits } from '../lib/currency'
 import { formatScaled } from '../lib/scaled'
@@ -73,7 +74,7 @@ function totals(accounts: Account[], all: Account[]) {
 /** A column heading that says what its figure means, on hover, focus or touch. */
 function ExplainedHeading({ label, hint }: { label: string; hint: string }) {
   return (
-    <Table.Th ta="right">
+    <Table.Th ta="right" className={classes.wide}>
       <Tooltip label={hint} multiline w={260} events={{ ...TOOLTIP_EVENTS, touch: true }}>
         <UnstyledButton fz="inherit" fw="inherit">
           {label}
@@ -83,7 +84,8 @@ function ExplainedHeading({ label, hint }: { label: string; hint: string }) {
   )
 }
 
-function AccountSection({
+/** One group of accounts, as a row group of the page's table. */
+function AccountGroup({
   section,
   all,
   units,
@@ -99,68 +101,68 @@ function AccountSection({
   )
   const { t } = useTranslation()
   return (
-    <Stack gap="xs" component="section" aria-label={section.title}>
-      <Title order={2} size="h4">
-        {section.title}
-      </Title>
-      <Table>
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>{t('accounts.name')}</Table.Th>
-            <ExplainedHeading label={t('accounts.balance')} hint={t('accounts.balanceHint')} />
-            <ExplainedHeading label={t('accounts.available')} hint={t('accounts.availableHint')} />
-            <Table.Th />
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {section.accounts.map((a) => (
-            <Table.Tr key={a.uid}>
-              <Table.Td>
-                <FavouriteStar uid={a.uid ?? ''} name={a.name ?? ''} favourite={a.favourite} />
-                <Anchor component={Link} to={`/accounts/${a.uid}`}>
-                  {a.name}
-                </Anchor>
-                {a.closed && (
-                  <Text span c="dimmed" ml="xs">
-                    {t('accounts.closedTag')}
-                  </Text>
-                )}
-              </Table.Td>
-              <Table.Td ta="right">{money(shownCents(a), a.currency ?? '')}</Table.Td>
-              <Table.Td ta="right">{money(shownAvailableCents(a), a.currency ?? '')}</Table.Td>
-              <Table.Td ta="right">
-                <RowAction
-                  icon={IconPencil}
-                  label={t('accounts.editNamed', { name: a.name })}
-                  title={t('accounts.edit')}
-                  to={`/accounts/${a.uid}/edit`}
-                />
-              </Table.Td>
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-        <Table.Tfoot>
-          {totals(section.accounts, all).map(([currency, sum]) => (
-            <Table.Tr key={currency} data-testid="group-total">
-              <Table.Th>
-                {t('accounts.total')}
-                {sum.unknown > 0 && (
-                  <Text size="xs" c="dimmed">
-                    {t('accounts.unknownValues', {
-                      count: sum.unknown,
-                      number: formatScaled(sum.unknown, 0, locale),
-                    })}
-                  </Text>
-                )}
-              </Table.Th>
-              <Table.Th ta="right">{money(sum.balance, currency)}</Table.Th>
-              <Table.Th ta="right">{money(sum.available, currency)}</Table.Th>
-              <Table.Th />
-            </Table.Tr>
-          ))}
-        </Table.Tfoot>
-      </Table>
-    </Stack>
+    <Table.Tbody aria-label={section.title}>
+      <Table.Tr>
+        <Table.Th colSpan={4} scope="rowgroup" className={classes.groupHeading}>
+          <Title order={2} size="h4" className={classes.across}>
+            {section.title}
+          </Title>
+        </Table.Th>
+      </Table.Tr>
+      {section.accounts.map((a) => (
+        <Table.Tr key={a.uid}>
+          <Table.Td>
+            <div className={classes.name}>
+              <FavouriteStar uid={a.uid ?? ''} name={a.name ?? ''} favourite={a.favourite} />
+              <Anchor component={Link} to={`/accounts/${a.uid}`}>
+                {a.name}
+              </Anchor>
+              {a.closed && (
+                <Text span c="dimmed" ml="xs">
+                  {t('accounts.closedTag')}
+                </Text>
+              )}
+            </div>
+          </Table.Td>
+          <Table.Td ta="right" className={classes.amount}>
+            {money(shownCents(a), a.currency ?? '')}
+          </Table.Td>
+          <Table.Td ta="right" className={classes.amount}>
+            {money(shownAvailableCents(a), a.currency ?? '')}
+          </Table.Td>
+          <Table.Td ta="right">
+            <RowAction
+              icon={IconPencil}
+              label={t('accounts.editNamed', { name: a.name })}
+              title={t('accounts.edit')}
+              to={`/accounts/${a.uid}/edit`}
+            />
+          </Table.Td>
+        </Table.Tr>
+      ))}
+      {totals(section.accounts, all).map(([currency, sum]) => (
+        <Table.Tr key={currency} data-testid="group-total">
+          <Table.Th scope="row">
+            {t('accounts.total')}
+            {sum.unknown > 0 && (
+              <Text size="xs" c="dimmed">
+                {t('accounts.unknownValues', {
+                  count: sum.unknown,
+                  number: formatScaled(sum.unknown, 0, locale),
+                })}
+              </Text>
+            )}
+          </Table.Th>
+          <Table.Th ta="right" className={classes.amount}>
+            {money(sum.balance, currency)}
+          </Table.Th>
+          <Table.Th ta="right" className={classes.amount}>
+            {money(sum.available, currency)}
+          </Table.Th>
+          <Table.Th />
+        </Table.Tr>
+      ))}
+    </Table.Tbody>
   )
 }
 
@@ -210,9 +212,24 @@ export function AccountsPage() {
         </Group>
       </Group>
       {shown.length === 0 && <Text c="dimmed">{t('accounts.empty')}</Text>}
-      {shown.map((s) => (
-        <AccountSection key={s.key} section={s} all={all} units={units.data} locale={locale} />
-      ))}
+      {shown.length > 0 && (
+        <Table>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th className={classes.nameHeading}>{t('accounts.name')}</Table.Th>
+              <ExplainedHeading label={t('accounts.balance')} hint={t('accounts.balanceHint')} />
+              <ExplainedHeading
+                label={t('accounts.available')}
+                hint={t('accounts.availableHint')}
+              />
+              <Table.Th />
+            </Table.Tr>
+          </Table.Thead>
+          {shown.map((s) => (
+            <AccountGroup key={s.key} section={s} all={all} units={units.data} locale={locale} />
+          ))}
+        </Table>
+      )}
     </Stack>
   )
 }

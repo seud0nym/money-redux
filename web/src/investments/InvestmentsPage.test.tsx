@@ -102,7 +102,7 @@ describe('investments page', () => {
 
   it('shows each holding with its quantity, price, value, cost and gains, and the account totals', async () => {
     renderPage()
-    const section = await screen.findByRole('region', { name: 'Canary Brokerage' })
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
     expect(within(section).getByText('Canary Fund')).toBeInTheDocument()
     expect(within(section).getByText('12.5')).toBeInTheDocument()
     expect(within(section).getByText('8.00')).toBeInTheDocument()
@@ -120,9 +120,9 @@ describe('investments page', () => {
     expect(within(totals).getByTestId('grand-value')).toHaveTextContent('$2,105.00')
     // Market value excludes cash and the value-only account.
     expect(within(totals).getByTestId('grand-market')).toHaveTextContent('$100.00')
-    expect(screen.queryByRole('region', { name: 'Canary Old' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('rowgroup', { name: 'Canary Old' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('switch', { name: 'Show closed accounts' }))
-    expect(screen.getByRole('region', { name: 'Canary Old' })).toBeInTheDocument()
+    expect(screen.getByRole('rowgroup', { name: 'Canary Old' })).toBeInTheDocument()
   })
 
   it('shows a dash for a figure the server could not work out, and an unknown total', async () => {
@@ -138,7 +138,7 @@ describe('investments page', () => {
       error: undefined,
     })
     renderPage()
-    const section = await screen.findByRole('region', { name: 'Canary Brokerage' })
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
     expect(within(section).getByTestId('account-total')).toHaveTextContent('—')
     expect(screen.getByTestId('grand-unrealised')).toHaveTextContent('—')
     expect(screen.getByTestId('grand-unrealised')).toHaveTextContent('USD')
@@ -147,7 +147,7 @@ describe('investments page', () => {
   it('enters a price as exact scaled units for the holding’s security', async () => {
     post.mockResolvedValue({ data: { securityUid: 's-1' }, error: undefined })
     renderPage()
-    await screen.findByRole('region', { name: 'Canary Brokerage' })
+    await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
     await userEvent.click(screen.getByRole('button', { name: /^Enter price for / }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.clear(within(dialog).getByLabelText('Date'))
@@ -168,7 +168,7 @@ describe('investments page', () => {
       error: { code: 'SECURITY_CURRENCY_CHANGED', params: { field: 'currencyCode' } },
     })
     renderPage()
-    await screen.findByRole('region', { name: 'Canary Brokerage' })
+    await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
     await userEvent.click(screen.getByRole('button', { name: /^Enter price for / }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByLabelText('Price (USD)'), '8')
@@ -181,7 +181,7 @@ describe('investments page', () => {
   it('keeps the currency the form opened with when the page reads another one', async () => {
     post.mockResolvedValue({ data: { securityUid: 's-1' }, error: undefined })
     const client = renderPage()
-    await screen.findByRole('region', { name: 'Canary Brokerage' })
+    await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
     await userEvent.click(screen.getByRole('button', { name: /^Enter price for / }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByLabelText('Price (USD)'), '8')
@@ -202,7 +202,7 @@ describe('investments page', () => {
 
   it('refuses a price that is not a number, without calling the server', async () => {
     renderPage()
-    await screen.findByRole('region', { name: 'Canary Brokerage' })
+    await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
     await userEvent.click(screen.getByRole('button', { name: /^Enter price for / }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByLabelText('Price (USD)'), 'abc')
@@ -214,7 +214,7 @@ describe('investments page', () => {
   it('records a valuation for a value-only account, in minor units', async () => {
     post.mockResolvedValue({ data: { txnUid: 't-1' }, error: undefined })
     renderPage()
-    const section = await screen.findByRole('region', { name: 'Canary Pension' })
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Pension' })
     expect(within(section).getByText(/Last valued on/)).toBeInTheDocument()
     expect(within(section).queryByRole('table')).not.toBeInTheDocument()
     await userEvent.clear(within(section).getByLabelText('Date'))
@@ -240,7 +240,7 @@ describe('investments page', () => {
       error: { code: 'ACCOUNT_CURRENCY_CHANGED', params: { field: 'currencyCode' } },
     })
     const client = renderPage()
-    const section = await screen.findByRole('region', { name: 'Canary Pension' })
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Pension' })
     await userEvent.type(within(section).getByLabelText('Value (USD)'), '10')
     get.mockResolvedValue({
       data: {
@@ -250,7 +250,7 @@ describe('investments page', () => {
     })
     await act(() => client.invalidateQueries({ queryKey: ['investments'] }))
     await waitFor(() =>
-      expect(screen.queryByRole('region', { name: 'Canary Brokerage' })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('rowgroup', { name: 'Canary Brokerage' })).not.toBeInTheDocument(),
     )
     await userEvent.click(within(section).getByRole('button', { name: 'Record valuation' }))
     expect(await within(section).findByRole('alert')).toHaveTextContent('currency has changed')
@@ -264,7 +264,7 @@ describe('investments page', () => {
     post.mockResolvedValueOnce({ data: undefined, error: { code: 'INTERNAL_ERROR', params: {} } })
     post.mockResolvedValue({ data: { txnUid: 't-1' }, error: undefined })
     renderPage()
-    const section = await screen.findByRole('region', { name: 'Canary Pension' })
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Pension' })
     const button = within(section).getByRole('button', { name: 'Record valuation' })
     const value = within(section).getByLabelText('Value (USD)')
     await userEvent.type(value, '10')
@@ -296,7 +296,7 @@ describe('investments page', () => {
       error: undefined,
     })
     renderPage()
-    const section = await screen.findByRole('region', { name: 'Canary Brokerage' })
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
     const lines = within(section).getAllByTestId('account-cash')
     expect(lines).toHaveLength(2)
     expect(lines[0]).toHaveTextContent('Canary Cash$70.00')
@@ -336,7 +336,7 @@ describe('investments page', () => {
       error: undefined,
     })
     renderPage()
-    const section = await screen.findByRole('region', { name: 'Canary Brokerage' })
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
     expect(within(section).getByTestId('account-cash')).toHaveTextContent('€12.34')
     expect(within(section).getByTestId('account-sum')).toHaveTextContent('—')
     expect(within(section).getByTestId('account-value')).toHaveTextContent('—')
@@ -354,7 +354,7 @@ describe('investments page', () => {
       error: undefined,
     })
     renderPage()
-    const section = await screen.findByRole('region', { name: 'Canary Brokerage' })
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
     expect(within(section).getByTestId('account-cash')).toHaveTextContent('$5.00')
     expect(within(section).getByTestId('account-sum')).toHaveTextContent('$5.00')
   })
@@ -365,7 +365,7 @@ describe('investments page', () => {
       error: undefined,
     })
     renderPage()
-    const section = await screen.findByRole('region', { name: 'Canary Brokerage' })
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
     expect(within(section).queryByTestId('account-cash')).not.toBeInTheDocument()
     expect(within(section).queryByTestId('account-sum')).not.toBeInTheDocument()
   })
@@ -380,7 +380,7 @@ describe('investments page', () => {
     })
     post.mockResolvedValue({ data: { txnUid: 't-1' }, error: undefined })
     renderPage()
-    const section = await screen.findByRole('region', { name: 'Canary Afghani' })
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Afghani' })
     expect(within(section).getByTestId('account-value')).toHaveTextContent(/2,000\.00/)
     await userEvent.type(within(section).getByLabelText('Value (AFN)'), '12.50')
     await userEvent.click(within(section).getByRole('button', { name: 'Record valuation' }))
@@ -403,7 +403,7 @@ describe('investments page', () => {
       error: { code: 'NOT_VALUE_ONLY', params: {} },
     })
     renderPage()
-    const section = await screen.findByRole('region', { name: 'Canary Pension' })
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Pension' })
     await userEvent.type(within(section).getByLabelText('Value (USD)'), '10')
     await userEvent.click(within(section).getByRole('button', { name: 'Record valuation' }))
     expect(await within(section).findByRole('alert')).toHaveTextContent(

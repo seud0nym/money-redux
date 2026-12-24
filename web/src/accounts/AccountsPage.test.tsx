@@ -91,13 +91,13 @@ describe('account list', () => {
 
   it('shows groups with each account, its balances and a total per currency', async () => {
     renderPage()
-    const group = await screen.findByRole('region', { name: 'Everyday' })
+    const group = await screen.findByRole('rowgroup', { name: 'Everyday' })
     expect(within(group).getByRole('link', { name: 'Canary Cheque' })).toBeInTheDocument()
     expect(within(group).getByText('$1,234.56')).toBeInTheDocument()
     expect(within(group).getByText('$1,111.11')).toBeInTheDocument()
     expect(within(group).queryByText('$1,000.00')).not.toBeInTheDocument()
-    expect(within(group).getByRole('columnheader', { name: 'Balance' })).toBeInTheDocument()
-    expect(within(group).getByRole('columnheader', { name: 'Available' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Balance' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Available' })).toBeInTheDocument()
     expect(screen.queryByText('Cleared')).not.toBeInTheDocument()
     const totals = within(group).getAllByTestId('group-total')
     expect(totals).toHaveLength(2)
@@ -116,8 +116,8 @@ describe('account list', () => {
     ['Available', /future|after today|later/i],
   ])('explains the %s heading in a tooltip on keyboard focus', async (name, explanation) => {
     renderPage()
-    const group = await screen.findByRole('region', { name: 'Everyday' })
-    const heading = within(group).getByRole('columnheader', { name })
+    await screen.findByRole('rowgroup', { name: 'Everyday' })
+    const heading = screen.getByRole('columnheader', { name })
     const target = heading.matches('[tabindex]')
       ? heading
       : heading.querySelector<HTMLElement>('[tabindex], button')
@@ -129,8 +129,8 @@ describe('account list', () => {
 
   it('shows ungrouped accounts under a heading for their kind and hides empty groups', async () => {
     renderPage()
-    expect(await screen.findByRole('region', { name: 'Credit cards' })).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Empty group' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('rowgroup', { name: 'Credit cards' })).toBeInTheDocument()
+    expect(screen.queryByRole('rowgroup', { name: 'Empty group' })).not.toBeInTheDocument()
   })
 
   it('hides closed accounts until the toggle is on', async () => {
@@ -233,7 +233,7 @@ describe('investment accounts', () => {
 
   const cellsOf = (name: string) =>
     [...screen.getByRole('link', { name }).closest('tr')!.cells].map((c) => c.textContent)
-  const region = (name: string) => screen.getByRole('region', { name })
+  const region = (name: string) => screen.getByRole('rowgroup', { name })
   const totalsOf = (name: string) => within(region(name)).getAllByTestId('group-total')
   // The Balance and Available figures of a group's first total row.
   const figuresOf = (name: string) =>
@@ -404,8 +404,9 @@ describe('investment accounts', () => {
   it('has no heading for a group whose only account is hidden cash', async () => {
     show([invest('i-1', 'Canary Shares', 500000), cashOf(['i-1'])])
     await loaded('Canary Shares')
-    expect(screen.queryByRole('region', { name: 'Everyday' })).not.toBeInTheDocument()
-    expect(screen.getAllByRole('region')).toHaveLength(1)
+    expect(screen.queryByRole('rowgroup', { name: 'Everyday' })).not.toBeInTheDocument()
+    // The one group, and no other, under the column headings.
+    expect(screen.getAllByRole('rowgroup', { name: /./ })).toHaveLength(1)
   })
 })
 
