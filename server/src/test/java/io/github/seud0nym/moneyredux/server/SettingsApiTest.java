@@ -510,6 +510,20 @@ class SettingsApiTest {
   }
 
   @Test
+  void theNextPickReplacesTheChoiceAsSeenSoAClosedAccountDoesNotComeBack() throws Exception {
+    String closing = account("CANARY_CLOSING");
+    String kept = account("CANARY_KEPT");
+    String next = account("CANARY_NEXT");
+    put(choice(closing, kept), 200);
+    execute("update account set closed_on = '2024-12-31' where uid = ?", closing);
+
+    put(choice(kept, next), 200);
+
+    execute("update account set closed_on = null where uid = ?", closing);
+    assertEquals(List.of(kept, next), forecast(get(200)));
+  }
+
+  @Test
   void aClosedAccountSentInTheChoiceIsStoredButNotAnswered() throws Exception {
     String closed = account("CANARY_CLOSED", 0, "2024-02-29");
 

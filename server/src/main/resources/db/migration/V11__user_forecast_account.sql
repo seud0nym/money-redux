@@ -2,7 +2,8 @@
 -- choice was kept in the browser, so it did not follow the user to another device.
 --
 -- One row per account picked. A user with no row has the default set: every open account included in forecasts. A
--- closed account keeps its row, so it is back in the choice if it is reopened; the server leaves it out until then.
+-- closed account keeps its row, so it is back in the choice if it is reopened; the server leaves it out until then. The
+-- next pick replaces the whole choice as the user saw it, so it drops the rows of closed accounts too.
 -- The row says nothing about the account itself, so it never keeps one from being deleted (CASCADE), and a Money
 -- re-import does not count it as a use of the account (Reimport.referenced).
 --
