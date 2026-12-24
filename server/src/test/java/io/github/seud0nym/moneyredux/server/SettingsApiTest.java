@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
@@ -21,7 +22,12 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -215,6 +221,374 @@ class SettingsApiTest {
     }
     assertEquals("en", get(200).get("locale").asText());
     assertEquals("en-AU", put(VALID, 200).get("locale").asText());
+  }
+
+  // ---- the accounts the forecast starts with (issue #351) ----
+
+  private void execute(String sql, Object... params) throws SQLException {
+    try (PreparedStatement ps = conn.prepareStatement(sql)) {
+      for (int i = 0; i < params.length; i++) {
+        ps.setObject(i + 1, params[i]);
+      }
+      ps.executeUpdate();
+    }
+  }
+
+  private List<String> query(String sql, Object... params) throws SQLException {
+    try (PreparedStatement ps = conn.prepareStatement(sql)) {
+      for (int i = 0; i < params.length; i++) {
+        ps.setObject(i + 1, params[i]);
+      }
+      try (ResultSet rs = ps.executeQuery()) {
+        List<String> out = new ArrayList<>();
+        while (rs.next()) {
+          out.add(rs.getString(1));
+        }
+        return out;
+      }
+    }
+  }
+
+  /** A bank account, open unless {@code closedOn} is given; returns its uid. */
+  private String account(String name, int sortOrder, String closedOn) throws SQLException {
+    execute(
+        "insert or ignore into currency(code, minor_units, is_historic, is_enabled)"
+            + " values ('AUD', 2, 0, 1)");
+    String uid = Uid.next();
+    execute(
+        "insert into account(uid, name, kind, currency_code, opened_on, closed_on,"
+            + " include_in_forecast, sort_order) values (?, ?, 'bank', 'AUD', '2020-01-01', ?, 1,"
+            + " ?)",
+        uid,
+        name,
+        closedOn,
+        sortOrder);
+    return uid;
+  }
+
+  private String account(String name) throws SQLException {
+    return account(name, 0, null);
+  }
+
+  /** The stored choice of the user with this subject: account uid and row time. */
+  private List<String> stored(String subject) throws SQLException {
+    return query(
+        "select a.uid || '|' || f.updated_at_ms from user_forecast_account f"
+            + " join app_user u on u.id = f.user_id join account a on a.id = f.account_id"
+            + " where u.subject = ? order by a.uid",
+        subject);
+  }
+
+  private List<String> storedUids() throws SQLException {
+    return stored(SignedInServer.SUBJECT).stream().map(r -> r.split("\\|")[0]).toList();
+  }
+
+  private void chooseBySql(String subject, String accountUid) throws SQLException {
+    execute(
+        "insert into user_forecast_account(user_id, account_id)"
+            + " select u.id, a.id from app_user u, account a where u.subject = ? and a.uid = ?",
+        subject,
+        accountUid);
+  }
+
+  private long choiceTombstones() throws SQLException {
+    return Long.parseLong(
+        query("select count(*) from deleted_row where table_name = 'user_forecast_account'")
+            .get(0));
+  }
+
+  private static List<String> sorted(String... uids) {
+    return List.of(uids).stream().sorted().toList();
+  }
+
+  private static List<String> forecast(JsonNode settings) {
+    JsonNode a = settings.get("forecastAccountUids");
+    assertTrue(a != null && a.isArray(), "forecastAccountUids is always an array");
+    List<String> out = new ArrayList<>();
+    a.forEach(n -> out.add(n.asText()));
+    return out;
+  }
+
+  /** An array of JSON strings. */
+  private static String array(String... uids) {
+    return List.of(uids).stream()
+        .map(u -> "\"" + u + "\"")
+        .collect(Collectors.joining(",", "[", "]"));
+  }
+
+  private static String choice(String... uids) {
+    return "{\"forecastAccountUids\":" + array(uids) + "}";
+  }
+
+  private static String withChoice(String settings, String value) {
+    return settings.substring(0, settings.length() - 1) + ",\"forecastAccountUids\":" + value + "}";
+  }
+
+  private void refusedKeepingTheChoice(String body, String field) throws Exception {
+    List<String> before = stored(SignedInServer.SUBJECT);
+    long tombstones = choiceTombstones();
+    refused(body, field);
+    assertEquals(before, stored(SignedInServer.SUBJECT), "a refused change writes no choice");
+    assertEquals(tombstones, choiceTombstones());
+  }
+
+  @Test
+  void withNoChoiceTheForecastAccountsAreAnEmptyArray() throws Exception {
+    account("CANARY_ACCOUNT");
+    assertEquals(List.of(), forecast(get(200)));
+  }
+
+  @Test
+  void theChoiceIsStoredAndAnsweredInAccountDisplayOrder() throws Exception {
+    String last = account("CANARY_A", 2, null);
+    String second = account("CANARY_c", 1, null);
+    String first = account("canary_B", 1, null);
+    account("CANARY_NOT_CHOSEN");
+
+    JsonNode s = put(choice(last, second, first), 200);
+
+    assertEquals(List.of(first, second, last), forecast(s));
+    assertEquals(s, get(200));
+    assertEquals(sorted(first, second, last), storedUids());
+  }
+
+  @Test
+  void theChoiceAloneLeavesTheOtherSettingsAlone() throws Exception {
+    put(VALID, 200);
+    String before = row();
+    String a = account("CANARY_A");
+
+    JsonNode s = put(choice(a), 200);
+
+    assertEquals("en-AU", s.get("locale").asText());
+    assertEquals(7, s.get("fyStartMonth").asInt());
+    assertEquals(1, s.get("fyStartDay").asInt());
+    assertEquals(1, s.get("firstDayOfWeek").asInt());
+    assertEquals(List.of(a), forecast(s));
+    assertEquals(before, row());
+  }
+
+  @Test
+  void theFourSettingsAloneLeaveTheChoiceAlone() throws Exception {
+    String a = account("CANARY_A");
+    put(choice(a), 200);
+    List<String> before = stored(SignedInServer.SUBJECT);
+
+    JsonNode s = put(VALID, 200);
+
+    assertEquals("en-AU", s.get("locale").asText());
+    assertEquals(List.of(a), forecast(s));
+    assertEquals(before, stored(SignedInServer.SUBJECT));
+  }
+
+  @Test
+  void theFourSettingsAndTheChoiceChangeTogether() throws Exception {
+    String a = account("CANARY_A");
+    JsonNode s = put(withChoice(VALID, array(a)), 200);
+    assertEquals("en-AU", s.get("locale").asText());
+    assertEquals(7, s.get("fyStartMonth").asInt());
+    assertEquals(List.of(a), forecast(s));
+    assertEquals(s, get(200));
+  }
+
+  @Test
+  void aNullPartCountsAsNotSent() throws Exception {
+    String a = account("CANARY_A");
+    put(choice(a), 200);
+
+    JsonNode four = put(withChoice(VALID, "null"), 200);
+    assertEquals("en-AU", four.get("locale").asText());
+    assertEquals(List.of(a), forecast(four));
+
+    String b = account("CANARY_B");
+    JsonNode only =
+        put(
+            "{\"locale\":null,\"fyStartMonth\":null,\"fyStartDay\":null,"
+                + "\"firstDayOfWeek\":null,\"forecastAccountUids\":"
+                + array(b)
+                + "}",
+            200);
+    assertEquals("en-AU", only.get("locale").asText());
+    assertEquals(List.of(b), forecast(only));
+  }
+
+  @Test
+  void theFourSettingsGoTogetherAndOneOfTheTwoPartsIsNeeded() throws Exception {
+    String a = account("CANARY_A");
+    put(choice(a), 200);
+
+    refusedKeepingTheChoice("{}", "locale");
+    refusedKeepingTheChoice("{\"forecastAccountUids\":null}", "locale");
+    refusedKeepingTheChoice("{\"locale\":\"en-AU\"}", "fyStartMonth");
+    refusedKeepingTheChoice("{\"locale\":\"en-AU\",\"forecastAccountUids\":[]}", "fyStartMonth");
+    refusedKeepingTheChoice("{\"fyStartDay\":1,\"forecastAccountUids\":[]}", "locale");
+  }
+
+  @Test
+  void aNewChoiceReplacesTheStoredOne() throws Exception {
+    String a = account("CANARY_A");
+    String b = account("CANARY_B");
+    String c = account("CANARY_C");
+    put(choice(a, b), 200);
+
+    assertEquals(List.of(b, c), forecast(put(choice(b, c), 200)));
+    assertEquals(sorted(b, c), storedUids());
+    assertEquals(1, choiceTombstones());
+  }
+
+  @Test
+  void savingTheSameChoiceAgainWritesNothing() throws Exception {
+    String a = account("CANARY_A");
+    String b = account("CANARY_B");
+    put(choice(a, b), 200);
+    List<String> before = stored(SignedInServer.SUBJECT);
+    Thread.sleep(5);
+
+    put(choice(b, a), 200);
+
+    assertEquals(before, stored(SignedInServer.SUBJECT), "the rows keep their times");
+    assertEquals(0, choiceTombstones());
+  }
+
+  @Test
+  void anAccountKeptInANewChoiceKeepsItsRow() throws Exception {
+    String a = account("CANARY_A");
+    String b = account("CANARY_B");
+    put(choice(a), 200);
+    List<String> before = stored(SignedInServer.SUBJECT);
+    Thread.sleep(5);
+
+    put(choice(a, b), 200);
+
+    assertTrue(stored(SignedInServer.SUBJECT).containsAll(before), "the row keeps its time");
+    assertEquals(sorted(a, b), storedUids());
+    assertEquals(0, choiceTombstones());
+  }
+
+  @Test
+  void anEmptyArrayGoesBackToTheDefaultSet() throws Exception {
+    String a = account("CANARY_A");
+    put(choice(a), 200);
+
+    assertEquals(List.of(), forecast(put(choice(), 200)));
+    assertEquals(List.of(), storedUids());
+    assertEquals(1, choiceTombstones());
+  }
+
+  @Test
+  void uidsThatNameNoAccountAreDroppedAndDuplicatesCollapse() throws Exception {
+    String a = account("CANARY_A");
+
+    JsonNode s = put(choice(a, Uid.next(), "CANARY_NOT_A_UID", "", a), 200);
+
+    assertEquals(List.of(a), forecast(s));
+    assertEquals(List.of(a), storedUids());
+  }
+
+  @Test
+  void aChoiceNamingNoAccountAtAllClearsTheStoredOne() throws Exception {
+    String a = account("CANARY_A");
+    put(choice(a), 200);
+
+    assertEquals(List.of(), forecast(put(choice(Uid.next()), 200)));
+    assertEquals(List.of(), storedUids());
+  }
+
+  @Test
+  void aClosedAccountStaysInTheChoice() throws Exception {
+    String closing = account("CANARY_CLOSING");
+    String open = account("CANARY_OPEN");
+    put(choice(open, closing), 200);
+
+    execute("update account set closed_on = '2024-12-31' where uid = ?", closing);
+    assertEquals(List.of(closing, open), forecast(get(200)));
+    assertEquals(List.of(closing, open), forecast(put(VALID, 200)));
+  }
+
+  /** An empty answer means the default set, which is not what this user picked. */
+  @Test
+  void aChoiceWhoseAccountsHaveAllClosedIsNotTheDefaultSet() throws Exception {
+    String only = account("CANARY_ONLY");
+    put(choice(only), 200);
+    execute("update account set closed_on = '2024-12-31' where uid = ?", only);
+    assertEquals(List.of(only), forecast(get(200)));
+  }
+
+  @Test
+  void theNextPickReplacesTheChoiceAsSeenSoAClosedAccountDoesNotComeBack() throws Exception {
+    String closing = account("CANARY_CLOSING");
+    String kept = account("CANARY_KEPT");
+    String next = account("CANARY_NEXT");
+    put(choice(closing, kept), 200);
+    execute("update account set closed_on = '2024-12-31' where uid = ?", closing);
+
+    put(choice(kept, next), 200);
+
+    execute("update account set closed_on = null where uid = ?", closing);
+    assertEquals(List.of(kept, next), forecast(get(200)));
+  }
+
+  @Test
+  void theChoiceIsEachUsersOwn() throws Exception {
+    String mine = account("CANARY_MINE");
+    String theirs = account("CANARY_THEIRS");
+    chooseBySql(Users.LOCAL, theirs);
+    List<String> before = stored(Users.LOCAL);
+    assertEquals(List.of(), forecast(get(200)), "another user's choice is not answered");
+
+    assertEquals(List.of(mine), forecast(put(choice(mine), 200)));
+    assertEquals(before, stored(Users.LOCAL));
+    put(choice(), 200);
+    assertEquals(before, stored(Users.LOCAL));
+  }
+
+  @Test
+  void aChoiceThatIsNotAnArrayIsRefused() throws Exception {
+    String a = account("CANARY_A");
+    put(choice(a), 200);
+
+    for (String value : List.of("\"CANARY\"", "1", "true", "{}")) {
+      refusedKeepingTheChoice("{\"forecastAccountUids\":" + value + "}", "forecastAccountUids");
+    }
+    refusedKeepingTheChoice(withChoice(VALID, "\"CANARY\""), "forecastAccountUids");
+  }
+
+  @Test
+  void anElementThatIsNotAStringIsRefusedByItsIndex() throws Exception {
+    String a = account("CANARY_A");
+    String b = account("CANARY_B");
+    put(choice(a), 200);
+
+    for (String element : List.of("1", "null", "true", "{}", "[\"CANARY\"]")) {
+      refusedKeepingTheChoice(
+          "{\"forecastAccountUids\":[\"" + b + "\"," + element + "]}", "forecastAccountUids[1]");
+    }
+    refusedKeepingTheChoice(withChoice(VALID, "[7]"), "forecastAccountUids[0]");
+  }
+
+  @Test
+  void moreThanAThousandElementsAreRefused() throws Exception {
+    String a = account("CANARY_A");
+    String b = account("CANARY_B");
+    put(choice(b), 200);
+
+    refusedKeepingTheChoice(
+        choice(Collections.nCopies(1001, a).toArray(String[]::new)), "forecastAccountUids");
+    assertEquals(
+        List.of(a),
+        forecast(put(choice(Collections.nCopies(1000, a).toArray(String[]::new)), 200)));
+  }
+
+  @Test
+  void invalidSettingsLeaveTheChoiceInTheSameBodyUnwritten() throws Exception {
+    String a = account("CANARY_A");
+    String b = account("CANARY_B");
+    put(choice(a), 200);
+
+    refusedKeepingTheChoice(withChoice(body("CANARY", 7, 1, 1), array(b)), "locale");
+    refusedKeepingTheChoice(withChoice(body("en-AU", 13, 1, 1), array(b)), "fyStartMonth");
+    refusedKeepingTheChoice(withChoice(body("en-AU", 2, 29, 1), array(b)), "fyStartDay");
+    refusedKeepingTheChoice(withChoice(body("en-AU", 7, 1, 8), "[]"), "firstDayOfWeek");
   }
 
   @Test

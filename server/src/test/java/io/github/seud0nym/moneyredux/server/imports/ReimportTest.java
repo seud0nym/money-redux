@@ -27,6 +27,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.SPLIT_CLASSIFICATIO
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.USER_FORECAST_ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.V_ACCOUNT_BALANCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -37,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.seud0nym.moneyredux.server.Tidying;
 import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.db.tables.records.CategoryRecord;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -2140,6 +2142,33 @@ class ReimportTest {
         ImportException.Reason.DELETED_ROW_IN_USE,
         money().exec("delete from account where id = 105"));
     assertTrue(bk.logged().contains("mny_id=105"));
+  }
+
+  @Test
+  void aGoneAccountUsedOnlyByAForecastChoiceGoesWithItsChoice() {
+    run(money());
+    long user = Users.ensure(bk.dsl(), "CANARY_SUBJECT", "CANARY_DISPLAY", "en-AU");
+    for (long mnyId : new long[] {101, 104, 105}) {
+      bk.dsl()
+          .insertInto(USER_FORECAST_ACCOUNT)
+          .set(USER_FORECAST_ACCOUNT.USER_ID, user)
+          .set(USER_FORECAST_ACCOUNT.ACCOUNT_ID, id(ACCOUNT, mnyId))
+          .execute();
+    }
+    List<Long> kept = List.of(id(ACCOUNT, 101), id(ACCOUNT, 104));
+
+    ImportResult r = run(money().exec("delete from account where id = 105"));
+
+    assertEquals(1L, r.synced("account", SyncAction.DELETED));
+    assertEquals(0, bk.dsl().fetchCount(ACCOUNT, ACCOUNT.MNY_ID.eq(105L)));
+    assertEquals(
+        kept.stream().sorted().toList(),
+        bk.dsl()
+            .select(USER_FORECAST_ACCOUNT.ACCOUNT_ID)
+            .from(USER_FORECAST_ACCOUNT)
+            .where(USER_FORECAST_ACCOUNT.USER_ID.eq(user))
+            .orderBy(USER_FORECAST_ACCOUNT.ACCOUNT_ID)
+            .fetch(USER_FORECAST_ACCOUNT.ACCOUNT_ID));
   }
 
   @Test

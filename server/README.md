@@ -618,7 +618,7 @@ brings it up to date (it never creates a file, and refuses one that is not a boo
   settings is only read, so opening a ready book takes no write lock. Settings defaults come from the
   locale: first day of week from CLDR, financial year 1 July for AU, 1 April for NZ, 6 April for GB, else 1 January.
   `BookStarter` calls it for `Users.LOCAL` with the machine's locale every time it opens the book.
-  `Users.ensureSignedIn` does the same for someone signed in to a server, starting from the `local` user's settings. A database error is `BookException` reason `USER_SETUP_FAILED`, and nothing is kept.
+  `Users.ensureSignedIn` does the same for someone signed in to a server, starting from the `local` user's settings and forecast accounts. A database error is `BookException` reason `USER_SETUP_FAILED`, and nothing is kept.
 - The JDBC driver is `sqlite-jdbc-crypt` (`io.github.willena:sqlite-jdbc`), a fork of xerial's with the same API that
   also writes the SQLCipher 4 format (`docs/schema-design.md` D18.1). `Book.create(file, dataKey, log)` and
   `Book.open(file, dataKey, log)` take an optional 32-byte data key: with one, the book is encrypted (raw key,

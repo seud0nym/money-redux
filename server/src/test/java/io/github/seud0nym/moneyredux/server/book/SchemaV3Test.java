@@ -48,7 +48,7 @@ class SchemaV3Test extends SchemaV3Support {
   // ---- conventions ----
 
   @Test
-  void migrationCreatesExactlyTheV1V2V3AndV7TablesAndEveryOneIsStrict() throws Exception {
+  void migrationCreatesExactlyTheV1V2V3V7AndV11TablesAndEveryOneIsStrict() throws Exception {
     List<List<Object>> tables =
         rows(
             "select name, strict from pragma_table_list where schema = 'main' and type = 'table'"
@@ -62,6 +62,7 @@ class SchemaV3Test extends SchemaV3Support {
     expected.addAll(SchemaV2Test.V2_TABLES);
     expected.addAll(V3_TABLES);
     expected.addAll(SchemaV7Test.V7_TABLES);
+    expected.addAll(SchemaV11Test.V11_TABLES);
     assertEquals(expected, names);
   }
 

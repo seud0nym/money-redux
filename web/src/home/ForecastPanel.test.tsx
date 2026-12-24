@@ -5,7 +5,6 @@ import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
-import { saveForecastChoice } from '../bills/forecastChoice'
 import { createI18n } from '../i18n'
 import { pseudo } from '../i18n/pseudo'
 import { dateFormatter } from '../lib/date'
@@ -13,8 +12,6 @@ import { seedCurrencies } from '../test/currencies'
 import { ForecastPanel } from './ForecastPanel'
 
 // Synthetic data only.
-const KEY = 'money-redux.forecast.accounts'
-
 const get = vi.fn()
 vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...args) } }))
 
@@ -101,12 +98,14 @@ const forecast = (over: object = {}) => ({
 function serve({
   body = forecast() as object,
   accountList = accounts as object,
+  picked = [] as string[],
   failing = [] as string[],
 } = {}) {
   get.mockImplementation(async (path: string) => {
     if (failing.includes(path)) return { data: undefined, error: {} }
     if (path === '/api/accounts') return { data: accountList, error: undefined }
     if (path === '/api/forecast') return { data: body, error: undefined }
+    if (path === '/api/settings') return { data: { forecastAccountUids: picked }, error: undefined }
     return { data: undefined, error: {} }
   })
 }
@@ -222,21 +221,16 @@ describe('accounts picked on the Bills page', () => {
   })
 
   it('asks for the picked accounts, dropping closed and unknown ones', async () => {
-    saveForecastChoice(['a-2', 'a-3', 'a-gone', 'a-4'])
+    serve({ picked: ['a-2', 'a-3', 'a-gone', 'a-4'] })
     renderPanel()
     await screen.findByTestId('chart')
     for (const [, options] of forecastCalls()) {
       expect(options).toMatchObject({ params: { query: { account: ['a-2', 'a-4'] } } })
     }
-    // The panel only reads the choice.
-    expect(localStorage.getItem(KEY)).toBe(JSON.stringify(['a-2', 'a-3', 'a-gone', 'a-4']))
   })
 
-  it.each([
-    ['nothing was picked', []],
-    ['every picked account has closed', ['a-3']],
-  ])('says to pick an account, and asks for no forecast, when %s', async (_, choice) => {
-    saveForecastChoice(choice)
+  it('says to pick an account, and asks for no forecast, when every picked one has just closed', async () => {
+    serve({ picked: ['a-3'] })
     renderPanel()
     expect(
       await screen.findByText('Pick at least one account to see its forecast.'),
@@ -247,9 +241,11 @@ describe('accounts picked on the Bills page', () => {
   })
 
   it('says when the picked accounts could not be read, and uses the default set', async () => {
-    localStorage.setItem(KEY, 'CANARY not json')
+    serve({ failing: ['/api/settings'] })
     renderPanel()
-    expect(await screen.findByText(/would not keep or return your choice/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/^Your choice of accounts could not be loaded/),
+    ).toBeInTheDocument()
     await screen.findByTestId('chart')
     expect(query().account).toEqual([])
   })
@@ -304,9 +300,9 @@ describe('notices', () => {
 describe('loading and failure', () => {
   it('shows a loader while the forecast loads', async () => {
     get.mockImplementation((path: string) =>
-      path === '/api/accounts'
-        ? Promise.resolve({ data: accounts, error: undefined })
-        : new Promise(() => {}),
+      path === '/api/forecast'
+        ? new Promise(() => {})
+        : Promise.resolve({ data: path === '/api/accounts' ? accounts : {}, error: undefined }),
     )
     renderPanel()
     await waitFor(() => expect(forecastCalls()).toHaveLength(1))

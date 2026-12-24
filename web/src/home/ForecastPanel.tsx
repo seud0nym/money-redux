@@ -1,9 +1,9 @@
 import { Anchor, Loader, Text } from '@mantine/core'
-import { Suspense, lazy, useState } from 'react'
+import { Suspense, lazy } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { ForecastNotices, ForecastStatus } from '../bills/ForecastNotices'
-import { readForecastChoice } from '../bills/forecastChoice'
+import { useForecastChoice } from '../bills/useForecastChoice'
 import { useForecastView } from '../bills/useForecastView'
 import { dateFormatter } from '../lib/date'
 
@@ -17,14 +17,13 @@ const DAYS = 90
 /** The next 90 days for the accounts last picked on the Bills page, which has the picker. */
 export function ForecastPanel() {
   const { t } = useTranslation()
-  const [read] = useState(readForecastChoice)
-  const view = useForecastView(read.choice, DAYS)
+  const view = useForecastView(useForecastChoice(), DAYS)
   const { f, names, digits, money, locale } = view
   const date = dateFormatter(locale)
 
   return (
     <>
-      <ForecastStatus view={view} notKept={read.failed} />
+      <ForecastStatus view={view} />
       {f && (
         <>
           <Text c="dimmed">

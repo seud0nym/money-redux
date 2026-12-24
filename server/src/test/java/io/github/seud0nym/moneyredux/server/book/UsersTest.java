@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server.book;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.APP_USER;
+import static io.github.seud0nym.moneyredux.server.db.Tables.USER_FORECAST_ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.USER_SETTING;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -14,6 +15,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -207,6 +209,106 @@ class UsersTest {
     assertNull(e.getMessage());
     assertNothingKept();
     assertFalse(logBuffer.toString(StandardCharsets.UTF_8).contains("CANARY_FAIL"));
+  }
+
+  /** An account by plain SQL, closed when {@code closedOn} is given; returns its id. */
+  private long account(String name, String closedOn) {
+    book.dsl()
+        .execute(
+            "insert or ignore into currency(code, minor_units, is_historic, is_enabled)"
+                + " values ('AUD', 2, 0, 1)");
+    String uid = Uid.next();
+    book.dsl()
+        .execute(
+            "insert into account(uid, name, kind, currency_code, opened_on, closed_on,"
+                + " include_in_forecast) values (?, ?, 'bank', 'AUD', '2020-01-01', ?, 1)",
+            uid,
+            name,
+            closedOn);
+    return ((Number) book.dsl().fetchValue("select id from account where uid = ?", uid))
+        .longValue();
+  }
+
+  private void choose(long userId, long accountId) {
+    book.dsl()
+        .insertInto(USER_FORECAST_ACCOUNT)
+        .set(USER_FORECAST_ACCOUNT.USER_ID, userId)
+        .set(USER_FORECAST_ACCOUNT.ACCOUNT_ID, accountId)
+        .execute();
+  }
+
+  private List<Long> chosen(String subject) {
+    return book.dsl()
+        .select(USER_FORECAST_ACCOUNT.ACCOUNT_ID)
+        .from(USER_FORECAST_ACCOUNT)
+        .join(APP_USER)
+        .on(APP_USER.ID.eq(USER_FORECAST_ACCOUNT.USER_ID))
+        .where(APP_USER.SUBJECT.eq(subject))
+        .orderBy(USER_FORECAST_ACCOUNT.ACCOUNT_ID)
+        .fetch(USER_FORECAST_ACCOUNT.ACCOUNT_ID);
+  }
+
+  @Test
+  void aNewSignedInUserStartsWithACopyOfTheLocalUsersForecastAccounts() {
+    long local = Users.ensure(book.dsl(), Users.LOCAL, Users.LOCAL, "en-AU");
+    long open = account("CANARY_OPEN", null);
+    long closed = account("CANARY_CLOSED", "2024-12-31");
+    account("CANARY_NOT_CHOSEN", null);
+    choose(local, open);
+    choose(local, closed);
+
+    Users.ensureSignedIn(book.dsl(), "CANARY_SUBJECT", "CANARY_DISPLAY");
+
+    assertEquals(List.of(open, closed), chosen("CANARY_SUBJECT"));
+    assertEquals(List.of(open, closed), chosen(Users.LOCAL), "the local user's choice is kept");
+  }
+
+  @Test
+  void aNewSignedInUserHasTheDefaultSetWhenTheLocalUserHasNoChoice() {
+    Users.ensure(book.dsl(), Users.LOCAL, Users.LOCAL, "en-AU");
+    long other = Users.ensure(book.dsl(), "CANARY_OTHER", "CANARY_OTHER", "en-AU");
+    choose(other, account("CANARY_OTHERS", null));
+
+    Users.ensureSignedIn(book.dsl(), "CANARY_SUBJECT", "CANARY_DISPLAY");
+
+    assertEquals(List.of(), chosen("CANARY_SUBJECT"));
+  }
+
+  @Test
+  void aSignedInUserThatHasItsSettingsKeepsItsOwnForecastAccounts() {
+    long local = Users.ensure(book.dsl(), Users.LOCAL, Users.LOCAL, "en-AU");
+    long user = Users.ensure(book.dsl(), "CANARY_SUBJECT", "CANARY_DISPLAY", "en-AU");
+    long none = Users.ensure(book.dsl(), "CANARY_NONE", "CANARY_NONE", "en-AU");
+    long theirs = account("CANARY_LOCALS", null);
+    long mine = account("CANARY_MINE", null);
+    choose(local, theirs);
+    choose(user, mine);
+
+    Users.ensureSignedIn(book.dsl(), "CANARY_SUBJECT", "CANARY_DISPLAY");
+    Users.ensureSignedIn(book.dsl(), "CANARY_NONE", "CANARY_NONE");
+
+    assertEquals(List.of(mine), chosen("CANARY_SUBJECT"));
+    assertEquals(List.of(), chosen("CANARY_NONE"), "the default set stays");
+    assertTrue(user != none);
+  }
+
+  @Test
+  void aFailingForecastCopyRollsTheNewUserBack() {
+    long local = Users.ensure(book.dsl(), Users.LOCAL, Users.LOCAL, "en-AU");
+    choose(local, account("CANARY_ACCOUNT", null));
+    book.dsl()
+        .execute(
+            "create trigger t_fail before insert on user_forecast_account begin"
+                + " select raise(abort, 'CANARY_FAIL'); end");
+
+    BookException e =
+        assertThrows(
+            BookException.class,
+            () -> Users.ensureSignedIn(book.dsl(), "CANARY_SUBJECT", "CANARY_DISPLAY"));
+
+    assertEquals(Reason.USER_SETUP_FAILED, e.reason());
+    assertEquals(1, book.dsl().fetchCount(APP_USER));
+    assertEquals(1, book.dsl().fetchCount(USER_SETTING));
   }
 
   @Test
