@@ -73,6 +73,12 @@ vi.mock('../api/client', () => ({
 /** Sub-pixel rounding. */
 const SLACK = 0.5
 
+/**
+ * How wide this data made the page on a 375 px screen when each account had its own table, measured in
+ * Chromium with the widest fonts it is run with. The holdings never fitted a phone.
+ */
+const PHONE_WIDTH_BEFORE = 897
+
 /** The list's table: the one with column headings and the accounts' names. */
 const list = () =>
   [...document.querySelectorAll('table')].find((t) => t.querySelector('tbody[aria-label]'))!
@@ -115,9 +121,8 @@ describe('investment accounts layout', () => {
     // The row of the account kept by valuation spans the table.
     const form = list().querySelector('form')!.closest('td')!
     expect(form.colSpan).toBe(8)
-    if (width > 1000)
-      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
-        document.documentElement.clientWidth,
-      )
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+      width > 1000 ? document.documentElement.clientWidth : PHONE_WIDTH_BEFORE,
+    )
   })
 })

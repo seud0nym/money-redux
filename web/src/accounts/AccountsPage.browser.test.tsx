@@ -30,6 +30,21 @@ function account(uid: string, name: string, groupUid: string, cents: number, clo
   }
 }
 
+/** Accounts of the usual kind: short words and everyday amounts. */
+const ORDINARY = [
+  account('b-1', 'Canary cash', 'g-1', 1_234),
+  account('b-2', 'Canary everyday savings', 'g-2', -123_456),
+]
+
+const EXTREME = [
+  account('a-1', 'C', 'g-1', 1),
+  account('a-2', LONG, 'g-2', -987_654_321_012),
+  account('a-3', UNBROKEN, 'g-2', 12_345),
+  account('a-4', 'Canary shut', 'g-1', -999_999_999_999, true),
+]
+
+let accounts = EXTREME
+
 vi.mock('../api/client', () => ({
   api: {
     GET: vi.fn(async () => ({
@@ -38,12 +53,7 @@ vi.mock('../api/client', () => ({
           { uid: 'g-1', name: 'Canary short', sort: 1 },
           { uid: 'g-2', name: 'Canary long', sort: 2 },
         ],
-        accounts: [
-          account('a-1', 'C', 'g-1', 1),
-          account('a-2', LONG, 'g-2', -987_654_321_012),
-          account('a-3', UNBROKEN, 'g-2', 12_345),
-          account('a-4', 'Canary shut', 'g-1', -999_999_999_999, true),
-        ],
+        accounts,
       },
       error: undefined,
     })),
@@ -70,22 +80,27 @@ const overflowing = () =>
 
 afterEach(cleanup)
 
+function renderPage() {
+  const client = createQueryClient()
+  seedCurrencies(client)
+  return render(
+    <MantineProvider>
+      <I18nextProvider i18n={createI18n('en-US')}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <AccountsPage />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </I18nextProvider>
+    </MantineProvider>,
+  )
+}
+
 describe('accounts list layout', () => {
   it.each([1200, 375])('lines up the columns between groups at %i px', async (width) => {
     await page.viewport(width, 800)
-    const client = createQueryClient()
-    seedCurrencies(client)
-    const screen = render(
-      <MantineProvider>
-        <I18nextProvider i18n={createI18n('en-US')}>
-          <QueryClientProvider client={client}>
-            <MemoryRouter>
-              <AccountsPage />
-            </MemoryRouter>
-          </QueryClientProvider>
-        </I18nextProvider>
-      </MantineProvider>,
-    )
+    accounts = EXTREME
+    const screen = renderPage()
     await screen.findByRole('link', { name: LONG })
     const check = () => {
       const edges = rightEdges()
@@ -106,5 +121,15 @@ describe('accounts list layout', () => {
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
         document.documentElement.clientWidth,
       )
+  })
+
+  it('is no wider than a phone screen', async () => {
+    await page.viewport(375, 800)
+    accounts = ORDINARY
+    const screen = renderPage()
+    await screen.findByRole('link', { name: 'Canary cash' })
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+      document.documentElement.clientWidth,
+    )
   })
 })
