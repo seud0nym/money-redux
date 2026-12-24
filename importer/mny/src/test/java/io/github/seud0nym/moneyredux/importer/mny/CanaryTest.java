@@ -264,7 +264,7 @@ class CanaryTest {
         s.add(
             new Scenario(
                 "fault " + p + " " + t.getClass().getSimpleName(),
-                Main.EXIT_FAILURE,
+                t instanceof OutOfMemoryError ? Main.EXIT_OUT_OF_MEMORY : Main.EXIT_FAILURE,
                 "event=run.failed step="
                     + stepFor(p)
                     + " reason=EXCEPTION exception="
