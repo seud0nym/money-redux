@@ -188,6 +188,8 @@ final class InvestmentsHandler {
                       disposals.getOrDefault(r.get(INVESTMENT_LOT.ID), List.of())));
             });
 
+    Map<Key, AverageCost.Result> averages = averages(dsl, today, keys, activities, lots, splits);
+
     Map<Long, List<Key>> keysByAccount = new HashMap<>();
     for (Key key : keys) {
       Holdings.add(keysByAccount, key.accountId(), key);
@@ -247,6 +249,7 @@ final class InvestmentsHandler {
             Holdings.figures(
                 activities.getOrDefault(key, List.of()),
                 lots.getOrDefault(key, List.of()),
+                averages.get(key),
                 splits.getOrDefault(key.securityId(), List.of()),
                 price == null ? null : price.priceE10(),
                 price == null ? null : price.asOf(),
@@ -264,6 +267,7 @@ final class InvestmentsHandler {
                 price == null ? null : price.asOf(),
                 f.marketValueCents(),
                 cost,
+                f.costMethod(),
                 security.currency().equals(currency)
                     ? Holdings.difference(f.marketValueCents(), cost)
                     : null,
@@ -286,6 +290,45 @@ final class InvestmentsHandler {
               account(r, currency, items, balances, valuedOn, linkedCash), holdings));
     }
     return accounts;
+  }
+
+  /**
+   * The average-cost figures of each holding that its lots do not account for. The activities are
+   * read one by one only for the securities of those.
+   */
+  private static Map<Key, AverageCost.Result> averages(
+      DSLContext dsl,
+      String today,
+      Set<Key> keys,
+      Map<Key, List<Holdings.Activity>> activities,
+      Map<Key, List<Holdings.Lot>> lots,
+      Map<Long, List<Holdings.Split>> splits) {
+    Map<Long, List<Key>> bySecurity = new HashMap<>();
+    for (Key key : keys) {
+      if (!Holdings.lotsAccountFor(
+          activities.getOrDefault(key, List.of()),
+          lots.getOrDefault(key, List.of()),
+          splits.getOrDefault(key.securityId(), List.of()))) {
+        Holdings.add(bySecurity, key.securityId(), key);
+      }
+    }
+    if (bySecurity.isEmpty()) {
+      return Map.of();
+    }
+    Map<Long, List<AverageCost.Dated>> dated =
+        InvestmentValues.datedActivities(dsl, today, bySecurity.keySet());
+    Map<Key, AverageCost.Result> out = new HashMap<>();
+    bySecurity.forEach(
+        (securityId, held) -> {
+          Map<Long, AverageCost.Result> byAccount =
+              AverageCost.of(
+                  dated.getOrDefault(securityId, List.of()),
+                  splits.getOrDefault(securityId, List.of()));
+          for (Key key : held) {
+            out.put(key, byAccount.getOrDefault(key.accountId(), AverageCost.Result.NONE));
+          }
+        });
+    return out;
   }
 
   private static InvestmentAccount account(

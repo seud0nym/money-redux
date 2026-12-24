@@ -415,11 +415,16 @@ investment activities, tax lots, stock splits and latest prices (`InvestmentsHan
 - **Quantity**: adds minus removes, shorts netted in, in today's units: a quantity dated before a split's
   `effective_on` is multiplied by `new_units / old_units`. Splits and prices dated after today are ignored. Void
   activities count nowhere, and nor do lot disposals closed by one.
-- **Cost basis**: the remaining part of each lot's cost (`cost_cents`, else the opening activity's total). Null when
-  the lots' remaining quantity is not exactly the holding's quantity, a cost is missing, or the holding is short.
-- **Realised gain**: for each disposal closed by a sale, the sale's total pro rata to the quantity, less the lot's
-  cost pro rata. Null when a sale's quantity or a sold lot's cost is missing. Disposals by transfer or removal give
-  none.
+- **Cost method** (`costMethod`): `LOTS` when the holding has lots and what remains of them is exactly its quantity
+  (or the units held long, when a short sale is open too), else `AVERAGE`. Both the cost basis and the realised gain
+  come from it.
+- **Cost basis** from lots: the remaining part of each lot's cost (`cost_cents`, else the opening activity's total).
+  Null when a cost is missing or a short sale is open.
+- **Realised gain** from lots: for each disposal closed by a sale, the sale's total pro rata to the quantity, less the
+  lot's cost pro rata. Null when a sale's quantity or a sold lot's cost is missing. Disposals by transfer or removal
+  give none.
+- **Average cost** (`AverageCost`): both figures from the holding's activities, taken one by one in date order. The
+  rules are decision D23 in `docs/schema-design.md`. Null, not a guess, where the activities do not say what was paid.
 - **Market value**: the exact quantity (before its rounding to 10^-8) x latest price, in the security's currency. A
   price dated before a split is put in today's units (divided by `new_units / old_units`), and the price returned is
   that adjusted one. An account's value adds its own cash and the balances of its linked cash accounts, as Money
@@ -430,7 +435,8 @@ investment activities, tax lots, stock splits and latest prices (`InvestmentsHan
 
 Every product of scaled values is exact (`BigInteger`). Rounding is half-up, once for each figure the API returns
 for a holding, and once for each part that adds up to one: the cost basis is the sum of each lot's rounded cost
-share, and the realised gain the sum, over disposals, of rounded proceeds less rounded cost. Account totals add the
+share, and the realised gain the sum, over disposals, of rounded proceeds less rounded cost. By average cost there are
+no parts: each of the two is rounded once, however many sales there were. Account totals add the
 holdings' figures, so they need no rounding. A figure that does not fit in 64 bits is null rather than an error.
 
 `GET /api/portfolio` combines the open accounts that are not value-only into one portfolio, for the Home page

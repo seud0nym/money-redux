@@ -1,4 +1,4 @@
-"""Tests for importer/mny/scripts/investment-facts.sql, the counts-only script of issue 67, run on the full staging
+"""Tests for importer/mny/scripts/investment-facts.sql, the counts-only script of issues 67 and 95, run on the full staging
 schema so that a schema change that breaks the script fails here.
 Run from the repo root:  python3 -I importer/mny/schema/tests/test_schema_investment_facts.py
 
@@ -96,7 +96,7 @@ def test_output_is_counts_only(db):
     finally:
         db.rollback()
     sections = {"1 amount sign", "2 security", "3a transfer", "3b pairs", "4 lot type", "4b lot src_type",
-                "5 negatives"}
+                "5 negatives", "6 holdings and lots"}
     assert sections == {v for n, v in cells if n == "chk"}, "every section ran"
     names = {n for n, _ in cells}
     assert all(n.startswith("n_") or n in ("chk", "src_act", "src_lot_type", "src_type", "v2_rule") for n in names), \
@@ -161,8 +161,34 @@ def test_lot_types_and_negatives(db):
                    "n_unknown_act": 1}, neg
 
 
+def test_holdings_and_lots(db):
+    assert run_script(db)["6 holdings and lots"] == [
+        {"n_ever_held": 2, "n_held": 2, "n_held_lots_match": 0, "n_held_no_lots": 1, "n_held_lots_differ": 1,
+         "n_sold_no_lots": 0}]
+    # Three more securities in one account: lots that match beside a sold one, a full sale with no lot, and an empty
+    # lot (Money's for a short sale), which is no lot. A void buy counts nowhere.
+    db.execute("INSERT INTO security (id,name,symbol,kind) VALUES (990506,'CANARY_SEC','CANARY_SYM','other'),"
+               " (990507,'CANARY_SEC','CANARY_SYM','other'), (990508,'CANARY_SEC','CANARY_SYM','other')")
+    for i, (sec, act, quantity, void) in enumerate([
+        (990506, 1, 5000000, 0), (990506, 2, 2000000, 0), (990506, 1, 7000000, 1),
+        (990507, 1, 5000000, 0), (990507, 2, 5000000, 0),
+        (990508, 21, 1000000, 0),
+    ]):
+        db.execute("INSERT INTO investment_txn (id,account_id,posted_on,src_security_id,src_act,amount_cents,"
+                   "quantity_e6,is_void) VALUES (?,?,?,?,?,0,?,?)", (660040 + i, ACCT_2, DATE, sec, act, quantity, void))
+    for i, (sec, quantity, closed) in enumerate([(990506, 3000000, None), (990506, 2000000, DATE), (990508, 0, None)]):
+        db.execute("INSERT INTO investment_lot (id,account_id,security_id,quantity_e6,opened_on,closed_on)"
+                   " VALUES (?,?,?,?,?,?)", (440010 + i, ACCT_2, sec, quantity, DATE, closed))
+    try:
+        res = run_script(db)["6 holdings and lots"]
+    finally:
+        db.rollback()
+    assert res == [{"n_ever_held": 5, "n_held": 4, "n_held_lots_match": 1, "n_held_no_lots": 2,
+                    "n_held_lots_differ": 1, "n_sold_no_lots": 1}], res
+
+
 TESTS = [test_output_is_counts_only, test_amount_signs, test_security, test_dangling_security, test_transfers,
-         test_lot_types_and_negatives]
+         test_lot_types_and_negatives, test_holdings_and_lots]
 
 if __name__ == "__main__":
     db = connect()

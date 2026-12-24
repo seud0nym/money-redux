@@ -22,6 +22,7 @@ function holding(over: Record<string, unknown> = {}) {
     priceOn: '2026-01-02',
     marketValueCents: 10000,
     costBasisCents: 9000,
+    costMethod: 'LOTS',
     unrealisedGainCents: 1000,
     realisedGainCents: 250,
     ...over,

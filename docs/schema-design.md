@@ -911,7 +911,8 @@ The effect table lives in code (an enum), not in the database. Holdings are deri
 
 #### `investment_lot`, `lot_disposal`
 
-Tax lots. A lot opens on an add activity; disposals close all or part of it.
+Tax lots. A lot opens on an add activity; disposals close all or part of it. A holding whose lots are missing or do not
+match its quantity is costed from its activities instead (D23).
 
 `investment_lot`: std; `account_id` FK `account` RESTRICT; `security_id` FK `security` RESTRICT; `open_txn_id` FK
 `investment_txn` RESTRICT (null for lots Money kept without an opening transaction); `opened_on` date;
@@ -2583,6 +2584,40 @@ What the schema needs for this:
 | C. A flag on `txn` that means something only with `statement_id` | Smallest | Lost when the transaction is unticked, so a discard would leave it `uncleared` |
 
 **Decided: A.**
+
+### D23. Cost of a holding without matching tax lots (issue #95)
+
+Money keeps no lots for some kinds of security (cash management trusts, savings bonds, "other"), and lots can fail to
+add up to the quantity held. Until now such a holding had no cost and no gain, and nor did its account.
+
+| Option | For | Against |
+|---|---|---|
+| **A. Average cost over the holding's activities** | Needs nothing that Money does not record; gives Money's own Cost Basis for every holding without lots on the synthetic sample | A sale's gain differs from a first-in-first-out one |
+| B. Make up lots, first in first out | One method for every holding | Lots that Money does not have, which the next import would have to tell from real ones |
+| C. Stay unknown | Never wrong | One such holding hides the cost and gain of the whole account |
+
+**Decided: A.** Nothing is stored: it is worked out on each request (`AverageCost`), and `costMethod` says `LOTS` or
+`AVERAGE`. A holding whose lots match keeps its figures from the lots.
+
+One pool of units and cost for each account and security, its activities taken in date order:
+
+- **Adds its total to the cost:** `buy`, the five reinvest activities, `add_shares`. A total of 0 is a cost of 0.
+- **Removes cost pro rata to the units:** `sell`, `remove_shares`, `transfer_out`. Only a sale realises a gain: its total
+  less the cost it removes.
+- **`transfer_in`** adds the cost that its `transfer_out` removed from the other account, because Money records a
+  transfer's total as 0. Without the other side its own total counts, and a total of 0 means that the cost is unknown.
+  So does a transfer between accounts of different currencies.
+- **`return_of_capital`** lowers the cost, to 0 at most. What is returned beyond that is a realised gain.
+- **Short sales** and income and expense activities do not touch the pool. A short sale's own gain is not counted, as
+  with lots, and the cost is unknown while one is open.
+- **On one day**, for which Money records no times: adds, returns of capital, transfers between accounts, then removals.
+- **Splits** put every quantity in today's units first.
+- **Unknown, not guessed:** an add or a removal without a quantity, or a removal of more than was held, makes the cost
+  unknown until nothing is held. A sale or a return of capital made meanwhile leaves the gain unknown for good.
+
+Money's own figures confirm the adds, and on holdings with lots that a return of capital lowers the cost and a transfer
+carries it over. How Money treats a sale of a security without lots is not verified
+(`importer/mny/docs/money-notes.md`).
 
 ## 5. MoneyRedux review
 

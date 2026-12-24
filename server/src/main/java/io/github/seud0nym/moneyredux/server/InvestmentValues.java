@@ -12,6 +12,7 @@ import io.github.seud0nym.moneyredux.server.db.tables.SecurityPrice;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -114,6 +115,7 @@ final class InvestmentValues {
               Holdings.figures(
                   list,
                   List.of(),
+                  null,
                   splits.getOrDefault(key.securityId(), List.of()),
                   price == null ? null : price.priceE10(),
                   price == null ? null : price.asOf(),
@@ -195,6 +197,49 @@ final class InvestmentValues {
         .and(INVESTMENT_TXN.TXN_ID.eq(TXN.ID))
         .and(INVESTMENT_TXN.SECURITY_ID.isNotNull())
         .groupBy(TXN.ACCOUNT_ID, INVESTMENT_TXN.SECURITY_ID, INVESTMENT_TXN.ACTIVITY, nextSplit);
+  }
+
+  /**
+   * Every activity of these securities, one by one, for {@link AverageCost}: void ones left out. By
+   * security id.
+   */
+  static Map<Long, List<AverageCost.Dated>> datedActivities(
+      DSLContext dsl, String today, Collection<Long> securityIds) {
+    Map<Long, List<AverageCost.Dated>> out = new HashMap<>();
+    dsl.select(
+            TXN.ID,
+            TXN.ACCOUNT_ID,
+            ACCOUNT.CURRENCY_CODE,
+            TXN.POSTED_ON,
+            INVESTMENT_TXN.SECURITY_ID,
+            INVESTMENT_TXN.ACTIVITY,
+            INVESTMENT_TXN.QUANTITY_E8,
+            INVESTMENT_TXN.TOTAL_CENTS,
+            INVESTMENT_TXN.TRANSFER_TXN_ID)
+        .from(INVESTMENT_TXN)
+        .join(TXN)
+        .on(TXN.ID.eq(INVESTMENT_TXN.TXN_ID))
+        .join(ACCOUNT)
+        .on(ACCOUNT.ID.eq(TXN.ACCOUNT_ID))
+        .where(INVESTMENT_TXN.SECURITY_ID.in(securityIds))
+        .and(ACCOUNT.KIND.eq("investment"))
+        .and(TXN.IS_VOID.eq(0L))
+        .and(TXN.POSTED_ON.le(today))
+        .forEach(
+            r ->
+                Holdings.add(
+                    out,
+                    r.get(INVESTMENT_TXN.SECURITY_ID),
+                    new AverageCost.Dated(
+                        r.get(TXN.ID),
+                        r.get(TXN.ACCOUNT_ID),
+                        r.get(ACCOUNT.CURRENCY_CODE),
+                        r.get(TXN.POSTED_ON),
+                        r.get(INVESTMENT_TXN.ACTIVITY),
+                        r.get(INVESTMENT_TXN.QUANTITY_E8),
+                        r.get(INVESTMENT_TXN.TOTAL_CENTS),
+                        r.get(INVESTMENT_TXN.TRANSFER_TXN_ID))));
+    return out;
   }
 
   static Map<Long, SecurityInfo> securities(DSLContext dsl) {

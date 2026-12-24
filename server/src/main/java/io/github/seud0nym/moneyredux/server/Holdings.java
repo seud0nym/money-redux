@@ -38,6 +38,21 @@ public final class Holdings {
   public static final Set<String> REMOVES =
       Set.of("sell", "remove_shares", "transfer_out", "short_sell", "transfer_in_short");
 
+  /** The {@link #ADDS} that are of units held long: they add to what the holding cost. */
+  static final Set<String> LONG_ADDS =
+      Set.of(
+          "buy",
+          "reinvest_dividend",
+          "reinvest_interest",
+          "add_shares",
+          "reinvest_cap_gain_untaxed",
+          "reinvest_cap_gain_tapered",
+          "reinvest_cap_gain_taxed",
+          "transfer_in");
+
+  /** The {@link #REMOVES} that are of units held long. */
+  static final Set<String> LONG_REMOVES = Set.of("sell", "remove_shares", "transfer_out");
+
   /** The kinds of linked cash account ({@link #linkedCash}) that start out of the forecast. */
   public static final Set<String> CASH_KINDS = Set.of("bank", "cash");
 
@@ -119,6 +134,7 @@ public final class Holdings {
    * @param exactQuantityE8 the quantity before its rounding
    * @param priceE10 the latest price in today's units (see {@link Units#price}), or null
    * @param costBasisCents the cost of the exact quantity, even if that rounds to 0
+   * @param costMethod what the cost basis and the realised gain come from
    */
   record Figures(
       long quantityE8,
@@ -126,7 +142,8 @@ public final class Holdings {
       Long priceE10,
       Long marketValueCents,
       Long costBasisCents,
-      Long realisedGainCents) {}
+      Long realisedGainCents,
+      CostMethod costMethod) {}
 
   /**
    * Puts a quantity or a price recorded on some date into today's units. A split applies to what is
@@ -259,8 +276,59 @@ public final class Holdings {
   }
 
   /**
+   * Whether a holding's lots give its cost and gains: it has some, and what remains of them is
+   * exactly the quantity held, or the units held long when it also has a short sale open. The
+   * figures of any other come from its average cost.
+   */
+  static boolean lotsAccountFor(List<Activity> activities, List<Lot> lots, List<Split> splits) {
+    if (lots.isEmpty()) {
+      return false;
+    }
+    Units units = new Units(splits);
+    BigInteger remaining = BigInteger.ZERO;
+    for (Lot lot : lots) {
+      BigInteger ofLot = remaining(lot, units);
+      if (ofLot.signum() > 0) {
+        remaining = remaining.add(ofLot);
+      }
+    }
+    return remaining.equals(net(activities, units, ADDS, REMOVES))
+        || remaining.equals(net(activities, units, LONG_ADDS, LONG_REMOVES));
+  }
+
+  /** What is left of a lot in today's units, see {@link Units#scaled}. */
+  private static BigInteger remaining(Lot lot, Units units) {
+    BigInteger remaining = units.scaled(lot.quantityE8(), lot.openedOn());
+    for (Disposal disposal : lot.disposals()) {
+      if (!disposal.closeVoid()) {
+        remaining = remaining.subtract(units.scaled(disposal.quantityE8(), disposal.closedOn()));
+      }
+    }
+    return remaining;
+  }
+
+  /** The adds less the removes in today's units, see {@link Units#scaled}. */
+  private static BigInteger net(
+      List<Activity> activities, Units units, Set<String> adds, Set<String> removes) {
+    BigInteger net = BigInteger.ZERO;
+    for (Activity a : activities) {
+      if (a.quantityE8() == null) {
+        continue;
+      }
+      if (adds.contains(a.activity())) {
+        net = net.add(units.scaled(a.quantityE8(), a.postedOn()));
+      } else if (removes.contains(a.activity())) {
+        net = net.subtract(units.scaled(a.quantityE8(), a.postedOn()));
+      }
+    }
+    return net;
+  }
+
+  /**
    * The figures of one holding.
    *
+   * @param average its figures by average cost, when the lots do not account for it (see {@link
+   *     #lotsAccountFor}); null to take the cost and gains from the lots
    * @param splits the security's splits in effect today
    * @param priceE10 the latest price, or null when the security has none
    * @param priceOn the date of that price, or null
@@ -269,6 +337,7 @@ public final class Holdings {
   static Figures figures(
       List<Activity> activities,
       List<Lot> lots,
+      AverageCost.Result average,
       List<Split> splits,
       Long priceE10,
       String priceOn,
@@ -276,17 +345,7 @@ public final class Holdings {
     Units units = new Units(splits);
     BigInteger d = units.denominator();
 
-    BigInteger net = BigInteger.ZERO;
-    for (Activity a : activities) {
-      if (a.quantityE8() == null) {
-        continue;
-      }
-      if (ADDS.contains(a.activity())) {
-        net = net.add(units.scaled(a.quantityE8(), a.postedOn()));
-      } else if (REMOVES.contains(a.activity())) {
-        net = net.subtract(units.scaled(a.quantityE8(), a.postedOn()));
-      }
-    }
+    BigInteger net = net(activities, units, ADDS, REMOVES);
     long quantity = divide(net, d);
 
     BigInteger remainingTotal = BigInteger.ZERO;
@@ -344,10 +403,12 @@ public final class Holdings {
       }
     }
 
-    // The lots must account for the quantity exactly, before any rounding.
+    // The lots, or the average's pool, must account for the quantity exactly, before any rounding.
     Long costBasis;
     if (net.signum() == 0) {
       costBasis = 0L;
+    } else if (average != null) {
+      costBasis = net.signum() > 0 && average.units().equals(net) ? average.costCents() : null;
     } else if (net.signum() < 0 || costUnknown || remainingTotal.compareTo(net) != 0) {
       costBasis = null;
     } else {
@@ -368,7 +429,10 @@ public final class Holdings {
         todayPrice,
         marketValue,
         costBasis,
-        realisedUnknown ? null : exactOrNull(realised));
+        average != null
+            ? average.realisedGainCents()
+            : realisedUnknown ? null : exactOrNull(realised),
+        average != null ? CostMethod.AVERAGE : CostMethod.LOTS);
   }
 
   private static Long exactOrNull(BigInteger value) {

@@ -1,4 +1,4 @@
--- investment-facts.sql: counts only, for issue 67.
+-- investment-facts.sql: counts only, for issues 67 and 95 (section 6).
 --
 -- Checks, on a staging database, the investment facts that the app schema (V2) relies on. Every query returns
 -- counts grouped by Money's raw codes (activity, lot type): no amounts, dates, names, memos or ids. Safe to paste back.
@@ -79,3 +79,30 @@ SELECT '5 negatives' AS chk,
        coalesce(sum(src_act NOT IN (1, 2, 3, 4, 6, 7, 8, 9, 10, 12, 13, 21, 22, 24, 25, 26, 27, 28, 29,
                                     32, 33, 34, 35)), 0) AS n_unknown_act
 FROM investment_txn;
+
+-- 6. Holdings (an account and a security) by whether Money's open lots account for the quantity. The app takes the cost
+--    from the lots of n_held_lots_match, and works out the average cost of the others (docs/schema-design.md, D23).
+--    n_held_no_lots: no lot at all. n_held_lots_differ: lots that add up to another quantity.
+--    n_sold_no_lots: nothing held now, sold in the past, and no lot to take the gain from.
+--    Stock splits are not staged yet, so a security that has split can be counted as differing.
+WITH moved AS (
+  SELECT account_id, src_security_id AS security_id,
+         sum(CASE WHEN src_act IN (1, 9, 10, 12, 22, 27, 28, 29, 32, 35) THEN coalesce(quantity_e6, 0)
+                  WHEN src_act IN (2, 13, 21, 33, 34) THEN -coalesce(quantity_e6, 0) ELSE 0 END) AS net,
+         sum(src_act = 2) AS sales
+  FROM investment_txn WHERE is_void = 0 AND src_security_id >= 0
+  GROUP BY account_id, src_security_id
+), lots AS (
+  SELECT account_id, security_id,
+         sum(CASE WHEN closed_on IS NULL AND src_close_htrn IS NULL THEN quantity_e6 ELSE 0 END) AS still_open
+  FROM investment_lot WHERE quantity_e6 > 0
+  GROUP BY account_id, security_id
+)
+SELECT '6 holdings and lots' AS chk,
+       count(*) AS n_ever_held,
+       coalesce(sum(net != 0), 0) AS n_held,
+       coalesce(sum(net != 0 AND still_open IS net), 0) AS n_held_lots_match,
+       coalesce(sum(net != 0 AND still_open IS NULL), 0) AS n_held_no_lots,
+       coalesce(sum(net != 0 AND still_open IS NOT NULL AND still_open != net), 0) AS n_held_lots_differ,
+       coalesce(sum(net = 0 AND sales > 0 AND still_open IS NULL), 0) AS n_sold_no_lots
+FROM moved LEFT JOIN lots USING (account_id, security_id);

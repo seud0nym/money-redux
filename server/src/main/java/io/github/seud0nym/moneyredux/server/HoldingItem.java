@@ -13,13 +13,14 @@ import io.javalin.openapi.OpenApiNullable;
  * @param priceOn the date of that price, or null
  * @param marketValueCents quantity x price in minor units of {@code currency}, or null without a
  *     price
- * @param costBasisCents cost of the units held, from the tax lots, in the account's currency; null
- *     when the lots do not account for the quantity, a lot's cost is unknown, or the holding is
- *     short
+ * @param costBasisCents cost of the units held, in the account's currency; null when it is unknown
+ *     or a short sale is open
+ * @param costMethod whether the cost basis and the realised gain come from the tax lots or, when
+ *     there are none or they do not account for the quantity, from the activities' average cost
  * @param unrealisedGainCents market value minus cost basis; null if either is null or the
  *     currencies differ
- * @param realisedGainCents gains on sales from the tax lots, in the account's currency; null if a
- *     sold lot's cost is unknown
+ * @param realisedGainCents gains on sales, in the account's currency; null if what was sold has an
+ *     unknown cost. By average cost, also capital returned beyond the cost
  */
 public record HoldingItem(
     String securityUid,
@@ -31,5 +32,6 @@ public record HoldingItem(
     @OpenApiNullable String priceOn,
     @OpenApiNullable Long marketValueCents,
     @OpenApiNullable Long costBasisCents,
+    CostMethod costMethod,
     @OpenApiNullable Long unrealisedGainCents,
     @OpenApiNullable Long realisedGainCents) {}

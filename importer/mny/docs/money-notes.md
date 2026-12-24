@@ -344,7 +344,21 @@ head row):
 - A security with no price-list (`SP`) entry is valued by Money at its latest transaction price (sample: a savings
   bond bought at 1.00). Staging stages that price with `source = 'transaction'` (`PRICE_FROM_TRANSACTION`).
 - Money keeps no lots for some securities (sample: a cash management trust, a savings bond and an "other" security),
-  so the lot check flags them even though the holding is right.
+  so the lot check flags them even though the holding is right. On the sample these are the security types (`sct`) 3,
+  4 and 10, and all six holdings of those types have none; the types that have lots are 1, 2, 5 and 7.
+- **Cost Basis** in Money's Portfolio Value report (synthetic sample, issue 95):
+  - For all six holdings without lots it is what was paid for them, commission included (`TRN.amt` of every Buy). None
+    of them has a sale, a transfer or a return of capital on the sample, so how Money lowers their cost is
+    **(unverified)**.
+  - A return of capital lowers the cost of the units held at the time: the split security's cost is (purchase - return
+    of capital) x 640 / 800, to the cent, after a later sale of a fifth. That one has lots.
+  - Units transferred between accounts keep their cost, although the transfer's own amount is 0: the six units moved
+    are shown at the original purchase's cost per unit. They have lots too.
+- Real-file count of holdings whose lots do not account for the quantity (issue 95): the lot check of the four runs of
+  2026-12-10 compared 9 pairs of account and security, and all 9 match. It covers only accounts that have a lot, so a
+  holding in an account without any is not counted. Section 6 of `importer/mny/scripts/investment-facts.sql` counts
+  them all; its result on the real file is **(not yet run)**. On the sample: 13 held, 6 whose lots match, 6 without
+  lots, and 1 whose lots differ (it has an open short sale).
 - `TRN.amt` on an investment row is signed from the holding's side (synthetic sample, 2026-12-08, every row): positive
   for Buy, Other Expense, Add Shares and Cover Short (cash goes into the holding); negative for Sell, Dividend,
   Interest, Other Income, Return of Capital, Short Sell and every reinvest and capital-gains code (cash comes out, or
