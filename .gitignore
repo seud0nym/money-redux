@@ -21,6 +21,8 @@
 *.kept.tmp-*
 *.replaced-*
 *.set-aside-*
+# The temporary name a new book is built under, and its sidecars.
+.money-redux-new-book-*
 # A full backup holds a whole book (D13).
 *.age
 data/
