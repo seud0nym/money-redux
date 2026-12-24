@@ -175,10 +175,10 @@ class PortfolioApiTest extends ScheduleApiTestBase {
     return lot(accountUid, securityUid, buy, "2024-01-02", quantityE8, costCents);
   }
 
-  /** A holding with no lot, so its cost is unknown. */
+  /** An unlinked transfer in with a total of 0 and no lot, so its cost is unknown. */
   private void holdUnknownCost(String accountUid, String securityUid, long quantityE8)
       throws SQLException {
-    inv(accountUid, "2024-01-02", securityUid, "add_shares", quantityE8);
+    inv(accountUid, "2024-01-02", securityUid, "transfer_in", quantityE8);
   }
 
   private void dispose(long lotId, String closeTxnUid, String closedOn, long quantityE8)
@@ -476,6 +476,25 @@ class PortfolioApiTest extends ScheduleApiTestBase {
     assertNullField(e, "gainE6");
     assertNumber(1_000_000, e, "shareE6"); // still counted
     assertNullField(e, "leftOut");
+  }
+
+  @Test
+  void aHoldingWithoutLotsButAKnownTotalContributesItsCostAverageAndGain() throws Exception {
+    String a = investment();
+    String b = investment();
+    String s = security("CANARY_FUND");
+    hold(a, s, 10 * U, 1_000);
+    String buy = inv(b, "2024-01-02", s, "buy", 5 * U); // no lot
+    exec("update investment_txn set total_cents = 800 where txn_id = ?", id("txn", buy));
+    priceCents(s, 150);
+
+    JsonNode e = securityOf(portfolio(), s);
+
+    assertNumber(15 * U, e, "quantityE8");
+    assertNumber(1_800, e, "costBasisCents"); // 1,000 + 800
+    assertNumber(12_000_000_000L, e, "averageCostE10"); // 18.00 / 15 = 1.20
+    assertNumber(2_250, e, "marketValueCents"); // 15 x 1.50
+    assertNumber(250_000, e, "gainE6"); // 450 / 1,800
   }
 
   @Test

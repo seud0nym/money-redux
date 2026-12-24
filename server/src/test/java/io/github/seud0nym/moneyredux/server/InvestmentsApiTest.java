@@ -726,7 +726,8 @@ class InvestmentsApiTest {
   }
 
   @Test
-  void costBasisIsNullWhenLotsDoNotMatchTheQuantityOrThereAreNoLots() throws Exception {
+  void costIsTheAverageOfTheActivitiesWhenLotsDoNotMatchTheQuantityOrThereAreNoLots()
+      throws Exception {
     String a = account("CANARY_SHARES", "investment");
     String mismatch = security("CANARY_FUND mismatch");
     String none = security("CANARY_FUND none");
@@ -736,9 +737,12 @@ class InvestmentsApiTest {
 
     JsonNode account = accountOf(a);
 
-    assertNullField(holdingOf(account, mismatch), "costBasisCents");
-    assertNullField(holdingOf(account, none), "costBasisCents");
-    assertNullField(holdingOf(account, none), "unrealisedGainCents");
+    // Average cost: the buys' totals, not the lot's 60,000.
+    assertCents(100_000, holdingOf(account, mismatch), "costBasisCents");
+    assertMethod("AVERAGE", holdingOf(account, mismatch));
+    assertCents(50_000, holdingOf(account, none), "costBasisCents");
+    assertMethod("AVERAGE", holdingOf(account, none));
+    assertNullField(holdingOf(account, none), "unrealisedGainCents"); // no price
   }
 
   @Test
@@ -961,7 +965,9 @@ class InvestmentsApiTest {
     JsonNode h = holding(a, s);
 
     assertCents(2, h, "quantityE8");
-    assertNullField(h, "costBasisCents");
+    // The lot does not match, so average cost: the buy's whole total, for exactly 1.5e-8 units.
+    assertCents(100, h, "costBasisCents");
+    assertMethod("AVERAGE", h);
   }
 
   @Test
@@ -1098,7 +1104,7 @@ class InvestmentsApiTest {
     String a = account("CANARY_SHARES", "investment");
     cash(a, "2024-01-01", 2_500);
     String s = security("CANARY_FUND");
-    inv(a, "2024-01-01", s, "buy", 10 * U); // no lots
+    inv(a, "2024-01-01", s, "transfer_in", 10 * U); // unlinked, total 0, no lots
     price(s, "2024-02-01", cents(100));
 
     JsonNode account = accountOf(a);
@@ -2220,6 +2226,580 @@ class InvestmentsApiTest {
     assertEquals(U, h.get("quantityE8").asLong());
     assertCents(1234, h, "marketValueCents");
     assertListValuesMatchInvestments();
+  }
+
+  // ---- average cost without matching lots (issue 95) -------------------------------------------
+
+  private static void assertMethod(String expected, JsonNode holding) {
+    assertEquals(expected, holding.path("costMethod").asText(), "costMethod");
+  }
+
+  /** Pairs the two sides of a transfer of shares: each row points at the other. */
+  private void linkTransfer(String outUid, String inUid) throws SQLException {
+    String sql = "update investment_txn set transfer_txn_id = ? where txn_id = ?";
+    exec(sql, id("txn", inUid), id("txn", outUid));
+    exec(sql, id("txn", outUid), id("txn", inUid));
+  }
+
+  /** Asserts an average-cost holding's cost and realised gain. */
+  private static void assertAverage(long cost, long realised, JsonNode holding) {
+    assertMethod("AVERAGE", holding);
+    assertCents(cost, holding, "costBasisCents");
+    assertCents(realised, holding, "realisedGainCents");
+  }
+
+  @Test
+  void buysWithoutLotsAddUpToTheCostAndTheAccountTotalsAreKnown() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2023-12-31", s, "buy", 10 * U, 10_000, 0);
+    inv(a, "2024-01-01", s, "buy", 5 * U, 8_000, 0);
+    price(s, "2024-02-01", cents(2_000));
+
+    JsonNode account = accountOf(a);
+    JsonNode h = holdingOf(account, s);
+
+    assertAverage(18_000, 0, h); // 10,000 + 8,000
+    assertCents(12_000, h, "unrealisedGainCents"); // 15 x 20.00 = 30,000, less 18,000
+    assertCents(18_000, account, "costBasisCents");
+    assertCents(12_000, account, "unrealisedGainCents");
+    assertCents(0, account, "realisedGainCents");
+  }
+
+  @Test
+  void everyCostAddingActivityAddsItsTotalToTheAverageCost() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", U, 100, 0);
+    inv(a, "2024-01-02", s, "reinvest_dividend", U, 200, 0);
+    inv(a, "2024-01-03", s, "reinvest_interest", U, 300, 0);
+    inv(a, "2024-01-04", s, "add_shares", U, 400, 0);
+    inv(a, "2024-01-05", s, "reinvest_cap_gain_untaxed", U, 500, 0);
+    inv(a, "2024-01-06", s, "reinvest_cap_gain_tapered", U, 600, 0);
+    inv(a, "2024-01-07", s, "reinvest_cap_gain_taxed", U, 700, 0);
+    inv(a, "2024-01-08", s, "add_shares", U, 0, 0); // a cost of 0, not an unknown one
+    inv(a, "2024-01-09", s, "dividend", null, 9_999, 0); // income does not touch the cost
+    inv(a, "2024-01-09", s, "interest", null, 9_999, 0);
+    inv(a, "2024-01-09", s, "other_expense", null, 9_999, 0);
+    inv(a, "2024-01-09", s, "cap_gain_taxed", null, 9_999, 0);
+
+    JsonNode h = holding(a, s);
+
+    assertCents(8 * U, h, "quantityE8");
+    assertAverage(2_800, 0, h); // 100 + 200 + ... + 700 + 0
+  }
+
+  @Test
+  void aPartialSaleWithoutLotsRemovesCostProRataAndRealisesTheRest() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 10 * U, 10_000, 0);
+    inv(a, "2024-02-01", s, "sell", 4 * U, 6_000, 0);
+    price(s, "2024-03-01", cents(1_200));
+
+    JsonNode h = holding(a, s);
+
+    assertCents(6 * U, h, "quantityE8");
+    assertAverage(6_000, 2_000, h); // removed 10,000 x 4/10 = 4,000; gain 6,000 - 4,000
+    assertCents(1_200, h, "unrealisedGainCents"); // 6 x 12.00 = 7,200, less 6,000
+  }
+
+  @Test
+  void buysAfterAPartialSaleJoinTheSameAverageCostPool() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 10 * U, 10_000, 0);
+    inv(a, "2024-02-01", s, "sell", 5 * U, 4_000, 0); // removes 5,000: gain -1,000
+    inv(a, "2024-03-01", s, "buy", 5 * U, 9_000, 0); // pool: 10 units, 14,000
+    inv(a, "2024-04-01", s, "sell", 2 * U, 3_000, 0); // removes 2,800: gain 200
+
+    JsonNode h = holding(a, s);
+
+    assertCents(8 * U, h, "quantityE8");
+    assertAverage(11_200, -800, h); // 14,000 - 2,800; -1,000 + 200
+  }
+
+  @Test
+  void aFullSaleWithoutLotsLeavesNoCostAndCountsTheRealisedGain() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 10 * U, 10_000, 0);
+    inv(a, "2024-02-01", s, "sell", 10 * U, 13_000, 0);
+
+    JsonNode account = accountOf(a);
+
+    assertAverage(0, 3_000, holdingOf(account, s));
+    assertCents(0, account, "costBasisCents");
+    assertCents(0, account, "unrealisedGainCents");
+    assertCents(3_000, account, "realisedGainCents");
+  }
+
+  @Test
+  void aBuyAfterAFullSaleStartsAFreshCostAndKeepsTheEarlierGain() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 10 * U, 10_000, 0);
+    inv(a, "2024-02-01", s, "sell", 10 * U, 13_000, 0);
+    inv(a, "2024-03-01", s, "buy", 4 * U, 6_000, 0);
+
+    assertAverage(6_000, 3_000, holding(a, s));
+  }
+
+  @Test
+  void removeSharesAndAnUnlinkedTransferOutRemoveCostProRataWithNoGain() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 10 * U, 10_000, 0);
+    inv(a, "2024-02-01", s, "remove_shares", 2 * U, 9_999, 0); // 10,000 x 8/10 = 8,000 left
+    inv(a, "2024-03-01", s, "transfer_out", 3 * U, 7_777, 0); // 8,000 x 5/8 = 5,000 left
+
+    JsonNode h = holding(a, s);
+
+    assertCents(5 * U, h, "quantityE8");
+    assertAverage(5_000, 0, h);
+  }
+
+  @Test
+  void aReturnOfCapitalBeforeASaleLowersTheCost() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 10 * U, 10_000, 0);
+    inv(a, "2024-02-01", s, "return_of_capital", null, 2_000, 0); // cost 8,000
+    inv(a, "2024-03-01", s, "sell", 5 * U, 6_000, 0); // removes 4,000
+
+    assertAverage(4_000, 2_000, holding(a, s));
+  }
+
+  @Test
+  void aReturnOfCapitalLargerThanTheCostRealisesTheExcess() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String held = security("CANARY_FUND held");
+    String sold = security("CANARY_FUND sold");
+    for (String s : List.of(held, sold)) {
+      inv(a, "2024-01-01", s, "buy", 10 * U, 1_000, 0);
+      inv(a, "2024-02-01", s, "return_of_capital", null, 1_500, 0); // cost 0, excess 500
+    }
+    inv(a, "2024-03-01", sold, "sell", 10 * U, 300, 0); // removes a cost of 0
+
+    JsonNode account = accountOf(a);
+
+    assertAverage(0, 500, holdingOf(account, held));
+    assertAverage(0, 800, holdingOf(account, sold)); // 500 + 300
+  }
+
+  @Test
+  void aReturnOfCapitalAfterEverythingIsSoldIsAllRealisedGain() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 10 * U, 1_000, 0);
+    inv(a, "2024-02-01", s, "sell", 10 * U, 1_200, 0); // gain 200
+    inv(a, "2024-03-01", s, "return_of_capital", null, 300, 0);
+
+    assertAverage(0, 500, holding(a, s)); // 200 + 300
+  }
+
+  @Test
+  void averageCostPutsUnitsOnEitherSideOfASplitInTodaysUnits() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String after = security("CANARY_FUND after");
+    String before = security("CANARY_FUND before");
+    splitOf(after, "2025-01-01", 2, 1);
+    splitOf(before, "2025-01-01", 2, 1);
+    inv(a, "2024-12-31", after, "buy", 10 * U, 10_000, 0); // 20 units today
+    inv(a, "2025-01-01", after, "sell", 5 * U, 4_000, 0); // on the split date: 5 units
+    inv(a, "2024-01-01", before, "buy", 10 * U, 10_000, 0); // 20 units today
+    inv(a, "2024-12-31", before, "sell", 4 * U, 5_000, 0); // 8 units today
+
+    JsonNode account = accountOf(a);
+
+    assertCents(15 * U, holdingOf(account, after), "quantityE8");
+    assertAverage(7_500, 1_500, holdingOf(account, after)); // removed 10,000 x 5/20 = 2,500
+    assertCents(12 * U, holdingOf(account, before), "quantityE8");
+    assertAverage(6_000, 1_000, holdingOf(account, before)); // removed 10,000 x 8/20 = 4,000
+  }
+
+  @Test
+  void averageCostCompoundsASplitAndAConsolidation() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    splitOf(s, "2024-03-01", 3, 1);
+    splitOf(s, "2024-09-01", 1, 2);
+    inv(a, "2024-01-01", s, "buy", 10 * U, 9_000, 0); // 10 x 3/2 = 15 units today
+    inv(a, "2024-04-01", s, "buy", 4 * U, 3_000, 0); // 2 units today
+    inv(a, "2024-05-01", s, "sell", 340_000_000L, 2_000, 0); // 3.4 units: 1.7 today
+    inv(a, "2024-10-01", s, "buy", U, 1_000, 0);
+
+    JsonNode h = holding(a, s);
+
+    assertCents(1_630_000_000L, h, "quantityE8"); // 15 + 2 - 1.7 + 1 = 16.3
+    // removed 12,000 x 1.7/17 = 1,200; 10,800 + 1,000; gain 2,000 - 1,200
+    assertAverage(11_800, 800, h);
+  }
+
+  @Test
+  void lotsThatDoNotMatchTheQuantityAreLeftOutOfCostAndGain() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String fewer = security("CANARY_FUND fewer");
+    String more = security("CANARY_FUND more");
+    String buy = inv(a, "2024-01-01", fewer, "buy", 10 * U, 10_000, 0);
+    long lot = lot(a, fewer, buy, "2024-01-01", 6 * U, 60_000L);
+    String sell = inv(a, "2024-02-01", fewer, "sell", 2 * U, 3_000, 0);
+    dispose(lot, sell, "2024-02-01", 2 * U); // lots keep 4 units, the holding 8
+    inv(a, "2024-01-01", more, "buy", 5 * U, 500, 0);
+    lot(a, more, null, "2024-01-01", 7 * U, 70_000L);
+
+    JsonNode account = accountOf(a);
+
+    // removed 10,000 x 2/10 = 2,000; gain 3,000 - 2,000
+    assertAverage(8_000, 1_000, holdingOf(account, fewer));
+    assertAverage(500, 0, holdingOf(account, more));
+  }
+
+  @Test
+  void matchingLotsAreUsedAsTheyAreAndReportedAsLots() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    buyLot(a, "2024-01-01", s, 10 * U, 1_000, null);
+    long dear = buyLot(a, "2024-01-02", s, 10 * U, 3_000, null);
+    String sell = inv(a, "2024-02-01", s, "sell", 10 * U, 5_000, 0);
+    dispose(dear, sell, "2024-02-01", 10 * U);
+
+    JsonNode h = holding(a, s);
+
+    // The lot sold is the dear one (an average would leave 2,000 and gain 3,000).
+    assertMethod("LOTS", h);
+    assertCents(1_000, h, "costBasisCents");
+    assertCents(2_000, h, "realisedGainCents"); // 5,000 - 3,000
+  }
+
+  @Test
+  void matchingLotsWithAnUnknownCostStayLotsWithNoCost() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "add_shares", 5 * U, 4_000, 0);
+    lot(a, s, null, "2024-01-01", 5 * U, null); // no cost and no opening txn
+
+    JsonNode h = holding(a, s);
+
+    assertMethod("LOTS", h);
+    assertNullField(h, "costBasisCents"); // not the 4,000 an average would give
+  }
+
+  @Test
+  void aSecurityWithOnlyADividendHasAnAverageCostOfZero() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "dividend", null, 4_200, 0);
+
+    assertAverage(0, 0, holding(a, s));
+  }
+
+  @Test
+  void aLinkedTransferCarriesTheExactCostToTheOtherAccountAndBack() throws Exception {
+    String a = account("CANARY_SHARES a", "investment");
+    String b = account("CANARY_SHARES b", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 10 * U, 10_000, 0);
+    inv(b, "2024-01-01", s, "buy", 6 * U, 9_000, 0);
+    // The totals on the transfer rows are not the cost and are not used.
+    String in = inv(b, "2024-02-01", s, "transfer_in", 4 * U, 7_777, 0);
+    String out = inv(a, "2024-02-01", s, "transfer_out", 4 * U, 9_999, 0);
+    linkTransfer(out, in); // moves 10,000 x 4/10 = 4,000: a 6,000, b 13,000
+    String backOut = inv(b, "2024-03-01", s, "transfer_out", 5 * U, 0, 0);
+    String backIn = inv(a, "2024-03-01", s, "transfer_in", 5 * U, 0, 0);
+    linkTransfer(backOut, backIn); // moves 13,000 x 5/10 = 6,500
+
+    JsonNode ha = holding(a, s);
+    JsonNode hb = holding(b, s);
+
+    assertCents(11 * U, ha, "quantityE8");
+    assertAverage(12_500, 0, ha); // 6,000 + 6,500
+    assertCents(5 * U, hb, "quantityE8");
+    assertAverage(6_500, 0, hb);
+  }
+
+  @Test
+  void anUnlinkedTransferInCostsItsTotalOrIsUnknownWhenThatIsZero() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String stated = security("CANARY_FUND stated");
+    String unstated = security("CANARY_FUND unstated");
+    inv(a, "2024-01-01", stated, "transfer_in", 5 * U, 5_000, 0);
+    inv(a, "2024-01-01", unstated, "buy", 5 * U, 1_000, 0);
+    inv(a, "2024-02-01", unstated, "transfer_in", 5 * U, 0, 0);
+
+    JsonNode account = accountOf(a);
+
+    assertAverage(5_000, 0, holdingOf(account, stated));
+    assertMethod("AVERAGE", holdingOf(account, unstated));
+    assertNullField(holdingOf(account, unstated), "costBasisCents");
+    assertNullField(account, "costBasisCents");
+    assertCents(0, account, "realisedGainCents");
+  }
+
+  @Test
+  void aLinkedTransferFromAnAccountOfAnotherCurrencyHasAnUnknownCost() throws Exception {
+    String aud = account("CANARY_SHARES aud", "investment");
+    String usd = account("CANARY_SHARES usd", "investment", "USD", false, 0, null, null);
+    String s = security("CANARY_FUND");
+    inv(aud, "2024-01-01", s, "buy", 10 * U, 10_000, 0);
+    String out = inv(aud, "2024-02-01", s, "transfer_out", 4 * U, 0, 0);
+    String in = inv(usd, "2024-02-01", s, "transfer_in", 4 * U, 0, 0);
+    linkTransfer(out, in);
+
+    assertAverage(6_000, 0, holding(aud, s));
+    assertMethod("AVERAGE", holding(usd, s));
+    assertNullField(holding(usd, s), "costBasisCents");
+  }
+
+  @Test
+  void aLinkedTransferFromAnUnknownCostStaysUnknown() throws Exception {
+    String a = account("CANARY_SHARES a", "investment");
+    String b = account("CANARY_SHARES b", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "transfer_in", 10 * U, 0, 0); // unlinked, total 0
+    String out = inv(a, "2024-02-01", s, "transfer_out", 4 * U, 0, 0);
+    String in = inv(b, "2024-02-01", s, "transfer_in", 4 * U, 0, 0);
+    linkTransfer(out, in);
+
+    assertNullField(holding(a, s), "costBasisCents");
+    assertNullField(holding(b, s), "costBasisCents");
+    assertMethod("AVERAGE", holding(b, s));
+  }
+
+  @Test
+  void sellingMoreThanIsHeldMakesCostAndRealisedGainUnknown() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 2 * U, 200, 0);
+    inv(a, "2024-02-01", s, "sell", 3 * U, 900, 0);
+
+    JsonNode account = accountOf(a);
+
+    assertMethod("AVERAGE", holdingOf(account, s));
+    assertNullField(holdingOf(account, s), "costBasisCents");
+    assertNullField(holdingOf(account, s), "realisedGainCents");
+    assertNullField(account, "realisedGainCents");
+  }
+
+  @Test
+  void theCostIsKnownAgainAfterAnOversoldPoolReturnsToZero() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 2 * U, 200, 0);
+    inv(a, "2024-02-01", s, "sell", 3 * U, 900, 0); // 1 unit more than held
+    inv(a, "2024-03-01", s, "buy", U, 100, 0); // back to 0 units
+    inv(a, "2024-04-01", s, "buy", 4 * U, 400, 0);
+
+    JsonNode h = holding(a, s);
+
+    assertCents(4 * U, h, "quantityE8");
+    assertCents(400, h, "costBasisCents");
+    assertNullField(h, "realisedGainCents");
+  }
+
+  @Test
+  void anActivityWithoutAQuantityMakesTheCostUnknown() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String added = security("CANARY_FUND added");
+    String removed = security("CANARY_FUND removed");
+    inv(a, "2024-01-01", added, "buy", 10 * U, 1_000, 0);
+    inv(a, "2024-02-01", added, "buy", null, 500, 0);
+    inv(a, "2024-01-01", removed, "buy", 10 * U, 1_000, 0);
+    inv(a, "2024-02-01", removed, "remove_shares", null, 0, 0);
+
+    JsonNode account = accountOf(a);
+
+    for (String s : List.of(added, removed)) {
+      assertMethod("AVERAGE", holdingOf(account, s));
+      assertNullField(holdingOf(account, s), "costBasisCents");
+      assertCents(0, holdingOf(account, s), "realisedGainCents"); // nothing was sold
+    }
+  }
+
+  @Test
+  void aFirstActivityWithoutAQuantityLeavesTheCostOfLaterBuysUnknown() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", null, 500, 0); // nothing held yet, and 500 paid for it
+    inv(a, "2024-02-01", s, "buy", 10 * U, 1_000, 0);
+    inv(a, "2024-03-01", s, "sell", 4 * U, 600, 0);
+
+    JsonNode h = holding(a, s);
+
+    assertCents(6 * U, h, "quantityE8");
+    assertNullField(h, "costBasisCents");
+    assertNullField(h, "realisedGainCents");
+  }
+
+  @Test
+  void transfersOnOneDayCarryTheCostOnWhicheverWasEnteredFirst() throws Exception {
+    String a = account("CANARY_SHARES a", "investment");
+    String b = account("CANARY_SHARES b", "investment");
+    String c = account("CANARY_SHARES c", "investment");
+    String s = security("CANARY_FUND");
+    // From b to c is entered before the transfer from a to b that brings b the units.
+    String outB = inv(b, "2024-02-01", s, "transfer_out", 4 * U);
+    String inC = inv(c, "2024-02-01", s, "transfer_in", 4 * U);
+    linkTransfer(outB, inC);
+    String outA = inv(a, "2024-02-01", s, "transfer_out", 5 * U);
+    String inB = inv(b, "2024-02-01", s, "transfer_in", 5 * U);
+    linkTransfer(outA, inB);
+    inv(a, "2024-01-01", s, "buy", 10 * U, 10_000, 0);
+
+    assertAverage(5_000, 0, holding(a, s)); // 10,000 x 5/10
+    assertAverage(1_000, 0, holding(b, s)); // 5,000 x 1/5
+    assertAverage(4_000, 0, holding(c, s)); // 5,000 x 4/5
+  }
+
+  @Test
+  void transfersOnOneDayThatNoAccountHoldsEnoughForHaveAnUnknownCost() throws Exception {
+    String a = account("CANARY_SHARES a", "investment");
+    String b = account("CANARY_SHARES b", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", U, 100, 0);
+    String outA = inv(a, "2024-02-01", s, "transfer_out", 5 * U);
+    String inB = inv(b, "2024-02-01", s, "transfer_in", 5 * U);
+    linkTransfer(outA, inB);
+
+    assertNullField(holding(a, s), "costBasisCents");
+    assertNullField(holding(b, s), "costBasisCents");
+  }
+
+  @Test
+  void aSaleWhileTheCostIsUnknownLeavesTheGainUnknownAfterTheCostRecovers() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 2 * U, 200, 0);
+    inv(a, "2024-02-01", s, "add_shares", null, 0, 0); // cost unknown
+    inv(a, "2024-03-01", s, "sell", 2 * U, 300, 0); // the pool is back to 0 units
+    inv(a, "2024-04-01", s, "buy", 3 * U, 900, 0);
+
+    JsonNode h = holding(a, s);
+
+    assertCents(900, h, "costBasisCents");
+    assertNullField(h, "realisedGainCents");
+  }
+
+  @Test
+  void anOpenShortWithoutLotsHasNoCostAndACoveredOneDoesNotTouchIt() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String open = security("CANARY_FUND open");
+    String only = security("CANARY_FUND only");
+    String covered = security("CANARY_FUND covered");
+    inv(a, "2024-01-01", open, "buy", 10 * U, 1_000, 0);
+    inv(a, "2024-02-01", open, "short_sell", 4 * U, 800, 0);
+    inv(a, "2024-02-01", only, "short_sell", 4 * U, 800, 0);
+    inv(a, "2024-01-01", covered, "buy", 10 * U, 1_000, 0);
+    inv(a, "2024-02-01", covered, "short_sell", 4 * U, 800, 0);
+    inv(a, "2024-03-01", covered, "cover_short", 4 * U, 600, 0);
+
+    JsonNode account = accountOf(a);
+
+    for (String s : List.of(open, only)) {
+      assertMethod("AVERAGE", holdingOf(account, s));
+      assertNullField(holdingOf(account, s), "costBasisCents");
+    }
+    assertAverage(1_000, 0, holdingOf(account, covered));
+  }
+
+  @Test
+  void anOpenShortBesideLotsThatMatchTheLongUnitsStaysLots() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    buyLot(a, "2024-01-01", s, 10 * U, 1_000, null);
+    inv(a, "2024-02-01", s, "short_sell", 4 * U, 800, 0);
+
+    JsonNode h = holding(a, s);
+
+    assertCents(6 * U, h, "quantityE8");
+    assertMethod("LOTS", h);
+    assertNullField(h, "costBasisCents");
+  }
+
+  @Test
+  void activitiesOfOneDayApplyInAFixedOrderWhateverTheRowOrder() throws Exception {
+    String a = account("CANARY_SHARES a", "investment");
+    String b = account("CANARY_SHARES b", "investment");
+    String s = security("CANARY_FUND");
+    // Each day's rows are inserted in the reverse of the order they apply in.
+    String out = inv(a, "2024-01-31", s, "transfer_out", 4 * U, 0, 0);
+    inv(a, "2024-01-31", s, "buy", 4 * U, 4_000, 0);
+    inv(b, "2024-01-31", s, "sell", 6 * U, 9_000, 0);
+    String in = inv(b, "2024-01-31", s, "transfer_in", 4 * U, 0, 0);
+    inv(b, "2024-01-31", s, "return_of_capital", null, 7_000, 0);
+    inv(b, "2024-01-31", s, "buy", 6 * U, 6_000, 0);
+    linkTransfer(out, in);
+
+    JsonNode hb = holding(b, s);
+
+    assertAverage(0, 0, holding(a, s));
+    assertCents(4 * U, hb, "quantityE8");
+    // buy 6,000; capital 7,000 leaves 0 and 1,000 gain; transfer adds 4,000 (10 units); the sale
+    // removes 4,000 x 6/10 = 2,400: cost 1,600, gain 1,000 + 9,000 - 2,400
+    assertAverage(1_600, 7_600, hb);
+  }
+
+  @Test
+  void voidAndFutureActivitiesDoNotTouchTheAverageCost() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 10 * U, 10_000, 0);
+    inv(a, "2024-02-01", s, "buy", 5 * U, 50_000, 1);
+    inv(a, "2024-02-01", s, "sell", 5 * U, 50_000, 1);
+    inv(a, "2024-02-01", s, "return_of_capital", null, 500, 1);
+    inv(a, "2999-01-01", s, "buy", 5 * U, 50_000, 0);
+    inv(a, "2999-01-01", s, "sell", 5 * U, 50_000, 0);
+    inv(a, "2999-01-01", s, "return_of_capital", null, 500, 0);
+
+    JsonNode h = holding(a, s);
+
+    assertCents(10 * U, h, "quantityE8");
+    assertAverage(10_000, 0, h);
+  }
+
+  @Test
+  void averageCostAndGainAreRoundedOnceNotPerSale() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String cost = security("CANARY_FUND cost");
+    String gain = security("CANARY_FUND gain");
+    String half = security("CANARY_FUND half");
+    inv(a, "2024-01-01", cost, "buy", 3 * U, 200, 0);
+    inv(a, "2024-02-01", cost, "sell", U, 100, 0);
+    inv(a, "2024-03-01", cost, "sell", U, 100, 0);
+    inv(a, "2024-01-01", gain, "buy", 3 * U, 1_000, 0);
+    inv(a, "2024-02-01", gain, "sell", U, 500, 0);
+    inv(a, "2024-03-01", gain, "sell", U, 500, 0);
+    inv(a, "2024-01-01", half, "buy", 2 * U, 101, 0);
+    inv(a, "2024-02-01", half, "sell", U, 50, 0);
+
+    JsonNode account = accountOf(a);
+
+    // cost 200 / 3 = 66.67 -> 67 (rounding each sale leaves 66); gain 200 - 133.33 = 66.67 -> 67
+    // (33 + 33 = 66 per sale)
+    assertAverage(67, 67, holdingOf(account, cost));
+    // cost 1,000 / 3 = 333.33; gain 1,000 - 666.67 = 333.33 -> 333 (167 + 167 = 334 per sale)
+    assertAverage(333, 333, holdingOf(account, gain));
+    // cost 50.5 -> 51; gain 50 - 50.5 = -0.5 -> -1, away from zero
+    assertAverage(51, -1, holdingOf(account, half));
+  }
+
+  @Test
+  void anAverageCostBeyondSixtyFourBitsIsNullAndTheRestIsStillListed() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String huge = security("CANARY_FUND huge");
+    String edge = security("CANARY_FUND edge");
+    String fine = security("CANARY_FUND fine");
+    inv(a, "2024-01-01", huge, "buy", U, 9_000_000_000_000_000_000L, 0);
+    inv(a, "2024-01-02", huge, "buy", U, 9_000_000_000_000_000_000L, 0);
+    inv(a, "2024-01-01", edge, "buy", U, Long.MAX_VALUE, 0);
+    inv(a, "2024-01-01", fine, "buy", U, 100, 0);
+
+    JsonNode account = accountOf(a);
+
+    assertNullField(holdingOf(account, huge), "costBasisCents");
+    assertCents(Long.MAX_VALUE, holdingOf(account, edge), "costBasisCents");
+    assertCents(100, holdingOf(account, fine), "costBasisCents");
+    assertNullField(account, "costBasisCents");
   }
 
   // ---- 11. privacy -----------------------------------------------------------------------------
