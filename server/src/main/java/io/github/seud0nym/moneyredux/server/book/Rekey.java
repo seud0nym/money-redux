@@ -43,6 +43,10 @@ public final class Rekey {
     /** {@code <book>.keys.new} is written (step 5.1); not when removing encryption. */
     NEW_KEY_FILE_WRITTEN,
     /**
+     * Only when a restore takes a book's place: that book has its second name ({@link KeptBook}).
+     */
+    BOOK_KEPT,
+    /**
      * Only when a restore takes an empty place: the book's name is a second link to {@code
      * <book>.rekey}, whose own name is still there.
      */
@@ -64,7 +68,8 @@ public final class Rekey {
     COPY_DELETED,
     /**
      * {@code <book>.rekey} was a second link to the book itself (a restore into an empty place, a
-     * crash before that name was dropped): only the name is removed. Nothing else was left.
+     * crash before that name was dropped), or the book had the name it is kept under once a restore
+     * has replaced it (a crash before it was): only that name is removed. Nothing else was left.
      */
     LINK_REMOVED,
     /**
@@ -206,46 +211,90 @@ public final class Rekey {
     }
     after.accept(Step.VERIFIED);
 
-    swap(bookFile, newKeys, true, oldKey != null, log, sync, after);
+    swap(bookFile, newKeys, true, null, oldKey != null, log, sync, after);
   }
 
   /**
    * Puts the book a restore left at {@code <book>.rekey} ({@link Backup#stage}) in the live book's
    * place, with its key file, by the re-key's own swap (D18.6 step 5), so {@link #recover} covers a
-   * crash at any step. The live book must be closed.
+   * crash at any step. The live book was open and must be closed. It is kept beside the new one
+   * ({@link KeptBook}) until the next restore over an open book: see {@link #deleteEarlierKept}.
    *
    * @param newKeys the restored book's key file; null for a plain book
-   * @throws RekeyException {@code SWAP_FAILED} (nothing is replaced), {@code KEY_FILE_PENDING} or
-   *     {@code SYNC_FAILED}; logged as {@code book.rekey_failed}
+   * @return where the live book is kept
+   * @throws RekeyException {@code SWAP_FAILED} (nothing is replaced; also when the live book cannot
+   *     be kept), {@code KEY_FILE_PENDING} or {@code SYNC_FAILED}; logged as {@code
+   *     book.rekey_failed}
    */
-  public static void replace(Path bookFile, KeyFile newKeys, Log log) {
-    putInPlace(bookFile, newKeys, true, log, step -> {});
+  public static Path replaceOpen(Path bookFile, KeyFile newKeys, Log log) {
+    return putInPlace(bookFile, newKeys, KeptBook.Kind.OPEN, log, step -> {});
   }
 
   /**
-   * As {@link #replace}, where there is no book: one that has appeared there meanwhile is never
-   * replaced. A key file left without its book is set aside, never replaced either.
+   * As {@link #replaceOpen}, for a book that is locked and may never open: it is kept for good,
+   * with what is in its write-ahead log.
    *
-   * @throws RekeyException as {@link #replace}, or {@code BOOK_EXISTS}
+   * @throws RekeyException as {@link #replaceOpen}
    */
-  public static void publish(Path bookFile, KeyFile newKeys, Log log) {
-    putInPlace(bookFile, newKeys, false, log, step -> {});
+  public static void replaceLocked(Path bookFile, KeyFile newKeys, Log log) {
+    putInPlace(bookFile, newKeys, KeptBook.Kind.LOCKED, log, step -> {});
   }
 
-  /** Both of the above, with {@code after} told of each step, as for {@link #run}. */
-  static void putInPlace(
-      Path bookFile, KeyFile newKeys, boolean replaces, Log log, Consumer<Step> after) {
-    putInPlace(bookFile, newKeys, replaces, log, KeyFile::syncFolder, after);
+  /**
+   * Once the restored book is open: only {@code kept}, which {@link #replaceOpen} answered, is left
+   * of the open books that restores have replaced. A failure is logged, not thrown.
+   */
+  public static void deleteEarlierKept(Path bookFile, Path kept, Log log) {
+    KeptBook.deleteEarlier(bookFile, kept, log);
+  }
+
+  /**
+   * Before the live book is opened, or replaced: gives it back what a restore that did not replace
+   * it had already moved, if undoing that failed. {@link #recover} does it too.
+   *
+   * @return false if it still cannot be given back, which is logged: opening the book would then
+   *     lose what was in its write-ahead log
+   */
+  public static boolean settleKept(Path bookFile, Log log) {
+    try {
+      KeptBook.undoUnfinished(bookFile);
+      return true;
+    } catch (IOException | RuntimeException e) {
+      log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+      return false;
+    }
+  }
+
+  /**
+   * As {@link #replaceOpen}, where there is no book: one that has appeared there meanwhile is never
+   * replaced. A key file left without its book is set aside, never replaced either.
+   *
+   * @throws RekeyException as {@link #replaceOpen}, or {@code BOOK_EXISTS}
+   */
+  public static void publish(Path bookFile, KeyFile newKeys, Log log) {
+    putInPlace(bookFile, newKeys, null, log, step -> {});
+  }
+
+  /**
+   * All of the above, with {@code after} told of each step, as for {@link #run}.
+   *
+   * @param replaced what the live book is; null when there must be none
+   * @return where the live book is kept; null when there was none
+   */
+  static Path putInPlace(
+      Path bookFile, KeyFile newKeys, KeptBook.Kind replaced, Log log, Consumer<Step> after) {
+    return putInPlace(bookFile, newKeys, replaced, log, KeyFile::syncFolder, after);
   }
 
   /** As above, with the swap's folder fsyncs made by {@code sync}. */
-  static void putInPlace(
+  static Path putInPlace(
       Path bookFile,
       KeyFile newKeys,
-      boolean replaces,
+      KeptBook.Kind replaced,
       Log log,
       FolderSync sync,
       Consumer<Step> after) {
+    boolean replaces = replaced != null;
     try {
       if (!replaces) {
         requireNoBook(bookFile);
@@ -257,7 +306,10 @@ public final class Rekey {
       removeCopy(copyPathFor(bookFile), log);
       throw fail(log, notSwapped(replaces, e));
     }
-    swap(bookFile, newKeys, replaces, replaces && hasKeyFile(bookFile), log, sync, after);
+    // Only an encrypted book is ever locked, so its key file is known without reading a book that
+    // may be too damaged by now to tell.
+    boolean hadKeyFile = replaced == KeptBook.Kind.LOCKED || (replaces && hasKeyFile(bookFile));
+    return swap(bookFile, newKeys, replaces, replaced, hadKeyFile, log, sync, after);
   }
 
   /** An early answer, before anything of that book's is touched: the link refuses it too. */
@@ -319,15 +371,19 @@ public final class Rekey {
    *
    * @param replaces false when there must be no book: the copy is then linked to the name, which
    *     refuses one that is there, and its own name dropped
+   * @param keep how the old book is kept, with its key file, before anything takes its name; null
+   *     for a re-key, whose old book holds nothing the new one does not
    * @param hadKeyFile whether the old book is encrypted, so that the key file is its own, to be
    *     replaced or deleted with it. Otherwise whatever is at that name is set aside: before the
    *     book's rename, since {@link #recover} could not tell it from an old book's key file, and
    *     again after it, for one that appeared meanwhile
+   * @return where the old book is kept, or null
    */
-  private static void swap(
+  private static Path swap(
       Path bookFile,
       KeyFile newKeys,
       boolean replaces,
+      KeptBook.Kind keep,
       boolean hadKeyFile,
       Log log,
       FolderSync sync,
@@ -336,7 +392,11 @@ public final class Rekey {
     Path keysNew = newKeyFilePathFor(bookFile);
     boolean keyWriteAttempted = false;
     try {
-      requireNoWal(bookFile);
+      if (keep != KeptBook.Kind.LOCKED) {
+        // A locked book was perhaps not closed, and only its key could put its log in it: the log
+        // is kept with it below.
+        requireNoWal(bookFile);
+      }
       force(copy);
       if (newKeys != null) {
         keyWriteAttempted = true;
@@ -349,9 +409,15 @@ public final class Rekey {
     if (newKeys != null) {
       after.accept(Step.NEW_KEY_FILE_WRITTEN);
     }
+    Path kept = null;
     try {
       if (!replaces) {
         requireNoBook(bookFile);
+      }
+      if (keep != null) {
+        kept = KeptBook.keep(bookFile, keep, hadKeyFile, sync, log);
+        requireNoWal(bookFile);
+        after.accept(Step.BOOK_KEPT);
       }
       if (!hadKeyFile && setAsideStray(bookFile, log, sync)) {
         // Durable before the book's rename is.
@@ -364,8 +430,14 @@ public final class Rekey {
         Book.link(copy, bookFile);
       }
     } catch (IOException | RuntimeException e) {
+      if (kept != null) {
+        KeptBook.releaseLogged(bookFile, kept, log);
+      }
       rollbackLogged(copy, keysNew, keyWriteAttempted, log);
       throw fail(log, notSwapped(replaces, e));
+    }
+    if (kept != null) {
+      log.event(Code.BOOK_KEPT).emit();
     }
     // From here the change has happened: the new key opens the book.
     boolean bookSynced = syncFolder(bookFile, log, sync);
@@ -407,6 +479,7 @@ public final class Rekey {
     if (!synced) {
       throw fail(log, new RekeyException(RekeyException.Reason.SYNC_FAILED));
     }
+    return kept;
   }
 
   /**
@@ -448,8 +521,10 @@ public final class Rekey {
     Path keysNew = newKeyFilePathFor(bookFile);
     Recovery done;
     boolean unlinked = false;
+    KeptBook.finishForGoodLogged(bookFile, log);
     try {
-      unlinked = unlinkCopy(bookFile, copy, sync);
+      unlinked = KeptBook.undoUnfinished(bookFile);
+      unlinked |= unlinkCopy(bookFile, copy, sync);
       if (Files.exists(copy, LinkOption.NOFOLLOW_LINKS)) {
         rollback(copy, keysNew);
         done = Recovery.COPY_DELETED;

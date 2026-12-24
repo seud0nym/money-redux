@@ -1247,12 +1247,38 @@ password the user chooses.
   name, which refuses one that is there, and its own name is then dropped (a file system without hard links gets the
   claim that a new book gets: `Book.publishByClaim`).
 - **Every window learns that it is another book.** The book's state carries `replacements`, which counts the restores
-  over an open book since the server started. A window that sees it change drops its data and makes its screens afresh,
+  over an open or locked book since the server started. A window that sees it change drops its data and makes its screens afresh,
   even if it missed the states in between, so no form of the old book is saved into the new one.
-- **When.** With no book (the setup screen), or over an open book once the user confirms that it is replaced. Not while
-  the book is locked: whoever cannot open a book cannot replace it from the app either. To restore over a book that no
-  longer opens, move the book file and its `.keys` away and start the app again. A key file found without its book, or
-  beside a plain one, is set aside as `.keys.unused`, never replaced.
+- **When.** With no book (the setup screen), over an open book, or over a locked one (the unlock screen), once the user
+  confirms that it is replaced. A key file found without its book, or beside a plain one, is set aside as
+  `.keys.unused`, never replaced.
+
+**Decided by the user (2026-12-24, issue #375), and built:**
+
+| Question | Decision |
+|---|---|
+| A restore over a locked book, or one so damaged that it stays locked | Offered by the unlock screen. The locked book is **set aside and never deleted**: `<book>.set-aside-<UTC time>`, with its key file and its write-ahead log. Its password is not asked for, since that may be what was lost; nothing of the book is lost, whoever restores |
+| The open book that a restore replaces | **One is kept**: `<book>.replaced-<UTC time>`, with its key file, until the next restore over an open book is done, which keeps its own and then deletes the earlier one (if that fails, it is logged, and the restore after tries again) |
+| Server mode: a backup, or a restore over the open book | **Asks for that book's password**, if it is encrypted, throttled like an unlock. A sign-in (#437) says who someone is, not that they may have the book: a backup carries the key file's wraps, which can be guessed at offline. Standalone does not ask: whoever has the window has the files |
+
+- **How a book is kept.** Before the swap's rename (D18.6 step 5.2) the book and its key file get their second names as
+  hard links, so the book's own name is never vacant and no space is needed. On a file system without hard links they
+  are copied, and a crash before the rename then leaves that copy, which cannot be told from a replaced book. If the
+  book cannot be kept, it is not replaced. The names are the app's own: a file the user has renamed is never deleted.
+- **What the user confirms** is that the book is replaced in the state it is in, open or locked, which decides how it
+  is kept. If it is in another by the time the restore is made, the restore is refused (`BOOK_EXISTS`).
+- **To open a kept book**, stop the app and give it that file as the book (`server/README.md`). The names are chosen so
+  that the key file is beside it under the name the app looks for.
+- **A kept book is as it was.** One that was not encrypted stays readable, even once the book in use is encrypted: the
+  screens for restoring and for encrypting say so.
+- **What the password does not stop.** In server mode anyone who is signed in can lock the book and then restore over
+  the locked one. They replace what the server shows, but can neither read the book nor destroy it. Nor can they
+  destroy the one an earlier restore kept: a restore over a locked book first gives any `.replaced-` book a
+  `.set-aside-` name with the same time, so that it is no longer deleted either. If the app stops halfway, the next
+  start gives that book its key file.
+- **A plain book too damaged to open** still stops the start, so there is no screen to restore from: move the book file
+  away, with its `-wal` and `-journal` if they are there, and start the app again. They hold part of that book, and a
+  restore fails while the `-wal` is there.
 
 ### D15. Re-importing a Money file (confirmed 2026-12-05; entries made in the app, 2026-12-22; tidying, 2026-12-23)
 
@@ -1908,7 +1934,9 @@ in-place change.
    difference: delete the copy, reopen the old book unchanged, and report `BOOK_REKEY_FAILED`.
 5. Swap, in this order, with an fsync of each file and of the folder after each rename:
    1. write the new wraps to `<book>.keys.new`;
-   2. rename `<book>.rekey` over the book (`ATOMIC_MOVE`, same folder);
+   2. rename `<book>.rekey` over the book (`ATOMIC_MOVE`, same folder). A restore over a book first gives that book and
+      its key file the names they are kept under (D13), and moves a locked book's `-wal` with it: left behind, SQLite
+      would replay it into the new book;
    3. rename `<book>.keys.new` over `<book>.keys`. When removing encryption, delete `<book>.keys` instead (there is no
       `.keys.new`).
 
@@ -1940,6 +1968,9 @@ rule of step 5 too: it fsyncs the folder before it changes a key file or removes
 leaves everything for the next start or unlock:
 - `<book>.rekey` is the book itself, by a second hard link: the crash came while a restore with no book (D13) took the
   book's name. Remove the second name, and go on with the cases below.
+- A kept book (D13) is the book itself, by a second hard link: the crash came before a restore's step 5.2. Give the book
+  back a `-wal` that was moved, remove the second names, and go on with the cases below. An unlock tries this again, and
+  is refused while it fails, since it would open the book without its log.
 - `<book>.rekey` is still there: the crash came before step 5.2. Delete it, its `-wal` and `-shm`, and any
   `<book>.keys.new`. The old book and key file are in use, unchanged.
 - No `<book>.rekey`, but `<book>.keys.new` is there and the book is encrypted: the crash came between 5.2 and 5.3.
@@ -2044,7 +2075,8 @@ the routes), with Settings → Security in the web:
 | Importer's `raw.sqlite` and `staging.sqlite` (open question 17) | The whole Money file in plain form, for the minutes an import runs; after deletion its bytes stay on an SSD, in a copy-on-write file system, or in a local snapshot (APFS Time Machine, btrfs, ZFS) | Deleting them is **not enough**. On every server import, whatever the book's state or the user's choice for a new book, the importer writes both with a random key made for that run and held only in memory, so the protection is decided before the first write, without depending on a book that may not exist yet. The server calls the importer in-process (`MnyExtractor` → the importer's `Main.run`), so the key is passed through that in-process API as a byte array, never through the process's environment, arguments or a file. The server uses it to read staging, and zeroes it when the run ends, so the bytes left on the disk are unreadable. The importer's command line, run by hand, keeps writing plain files unless given a key. *Built (#275):* the format is the book's (SQLCipher 4, raw key), so the importer uses sqlite-jdbc-crypt too. The key has no command line option. As in D18.1, the driver holds the key's text as a `String` while a connection is open. On xerial's driver, the fallback, a server import fails instead of writing plain files |
 | The importer's private report (`report.txt`, exact differences and names) | When the server runs the import, the report goes into the run folder | The server never reads it. The importer has an option to write no report, `--no-report`, and the server uses it (*built, #275*) |
 | Attachments (section 8, later) | Files outside the database | Not built. When attachments are built, each file is encrypted with the book's data key (AES-256-GCM, a random nonce per file) whenever the book is encrypted. That is recorded here so it is not forgotten |
-| The key file and full backups | A backup carries the encrypted book and its wraps together | Only the password's strength and Argon2id protect a backup against offline guessing; the export password (D13) adds a second layer. Stated in the backup screen's text (built, #277). A backup also carries the wrap of a machine key, if the book has one, never the machine key |
+| The key file and full backups | A backup carries the encrypted book and its wraps together | Only the password's strength and Argon2id protect a backup against offline guessing; the export password (D13) adds a second layer. Stated in the backup screen's text (built, #277). A backup also carries the wrap of a machine key, if the book has one, never the machine key. In server mode a backup needs the book's password (#375) |
+| Books kept by a restore (D13) | A whole book beside the one in use, as it was: encrypted with its own key file, or plain | Owner-only like the book, whose file it is. The restore's screen says that it is kept and that a plain one stays plain, and so does the screen that encrypts a book |
 | Exports the user downloads (D13), and later CSV or QIF output | Files the user takes out of the app | D13 exports are encrypted with their own password. A plain export the user asks for (CSV, later) is their choice; its screen says it is not encrypted |
 | JVM crash files (`hs_err_pid*`) and core dumps | `hs_err` files hold the arguments, environment, loaded paths and some memory; a core dump holds everything, the key included | Crash files go to an owner-only `crash/` folder in the data folder, never to the log folder: logs are made to be safe to read and share, and crash files are not. The docs say nothing in `crash/` is ever to be pasted or attached to an issue. The server's own arguments and environment hold no secret (D18.5). The Money password reaches the importer in-process, as a value in a map, never in the process's environment. The container keeps core dumps off (its entry point sets `ulimit -c 0`, since Docker often sets no limit, and Java is told not to ask for a dump), and the docs say the same for the jar. Build issue 10 (#278) set `-XX:ErrorFile` in the container, and the server makes the folder; the Windows installer sets it when it is built (#361) |
 | The importer's working copies of the Money file | The upload spool and `money.mny` in the run folder, plus the importer's own copy | A protected Money file stays protected in every copy: the copies are byte-for-byte, and Money's own encryption travels with them. An unprotected one is in plain form on the user's own disk in standalone mode already. In server mode the upload is a new copy on the server, in an owner-only run folder inside the owner-only data folder, deleted after the run and swept at start (today's behaviour). The bytes deleted from the disk are the residue. Encrypting the spool would need streaming encryption of the upload ahead of Jackcess, which reads a file; that is not worth it for a copy of a file the household already keeps in plain form. *Recommended; confirm in review* |

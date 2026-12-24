@@ -82,6 +82,7 @@ final class BookHandler {
 
   private static final String BACKUP_PASSWORD = "backupPassword";
   private static final String CONFIRM_REPLACE = "confirmReplace";
+  private static final String CURRENT_PASSWORD = "currentPassword";
   private static final String FILE = "file";
 
   private BookHandler() {}
@@ -181,8 +182,11 @@ final class BookHandler {
   public record ChangePassword(
       @OpenApiNullable String password, @OpenApiNullable String recoveryKey, String newPassword) {}
 
-  /** Request of {@code POST /api/book/backup}: the password the backup is to be opened with. */
-  public record BackupRequest(String backupPassword) {}
+  /**
+   * Request of {@code POST /api/book/backup}: the password the backup is to be opened with, and the
+   * book's own, which server mode asks for when the book is encrypted.
+   */
+  public record BackupRequest(String backupPassword, @OpenApiNullable String password) {}
 
   /** Response of {@code POST /api/book/setup/key}: in 14 groups of four joined by {@code -}. */
   public record NewRecoveryKey(String recoveryKey) {}
@@ -1098,12 +1102,15 @@ final class BookHandler {
       description =
           "An age file (age-encryption.org) with the backup password, holding a manifest, the"
               + " book's file as it is and, for an encrypted book, its key file: restoring it needs"
-              + " the backup password and the book's password or recovery key. Errors: 400"
-              + " INVALID_REQUEST, 401 UNLOCK_FAILED (server mode, a client that is not loopback, for"
-              + " a key file that is missing or invalid), 403 SECRET_NEEDS_TLS, 409 NO_BOOK,"
+              + " the backup password and the book's password or recovery key. In server mode the"
+              + " password of an encrypted book is needed too (password). Errors: 400"
+              + " INVALID_REQUEST or BOOK_PASSWORD_NEEDED, 401 UNLOCK_FAILED (the book's password;"
+              + " also, in server mode, a client that is not loopback, for a key file that is missing"
+              + " or invalid), 403 SECRET_NEEDS_TLS, 409 NO_BOOK,"
               + " BOOK_BUSY (an import is running), BOOK_KEY_FILE_MISSING, BOOK_KEY_FILE_INVALID,"
               + " BACKUP_PASSWORD_UNCHECKED (the book was opened with its recovery key) or"
-              + " BACKUP_TOO_LARGE (a restore would not accept it), 423 BOOK_LOCKED, 500"
+              + " BACKUP_TOO_LARGE (a restore would not accept it), 423 BOOK_LOCKED, 429"
+              + " UNLOCK_THROTTLED, 500"
               + " BACKUP_FAILED.",
       tags = {"Book"},
       requestBody =
@@ -1135,19 +1142,30 @@ final class BookHandler {
             status = "423",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
             status = "500",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void backup(Context ctx) {
     noStore(ctx);
     requireSafeForSecrets(ctx);
-    try (SecretBody body = SecretBody.read(ctx, Set.of(BACKUP_PASSWORD))) {
+    try (SecretBody body = SecretBody.read(ctx, Set.of(BACKUP_PASSWORD, PASSWORD))) {
+      char[] password = body.string(PASSWORD);
+      if ((password == null && body.has(PASSWORD)) || (password != null && password.length == 0)) {
+        throw SecretBody.invalid();
+      }
       byte[] bytes = PasswordKey.utf8Nfc(CharBuffer.wrap(body.requiredString(BACKUP_PASSWORD)));
+      byte[] own = password == null ? null : PasswordKey.utf8Nfc(CharBuffer.wrap(password));
       Path file;
       try {
-        file = holder(ctx).backup(bytes);
+        file = holder(ctx).backup(bytes, retyped(ctx, own));
       } finally {
         Arrays.fill(bytes, (byte) 0);
+        if (own != null) {
+          Arrays.fill(own, (byte) 0);
+        }
       }
       // Whole before the first byte is sent, and sent with its length: a download that is cut off
       // is seen as one by the browser.
@@ -1177,15 +1195,22 @@ final class BookHandler {
       description =
           "Multipart: part file (the backup); part backupPassword; for a backup of an encrypted"
               + " book, one of parts password (the book's, as it was when the backup was made) and"
-              + " recoveryKey; and, when a book is open, part confirmReplace (true): it is replaced."
+              + " recoveryKey; when a book is open, part confirmReplace (true), or when it is"
+              + " locked, confirmReplace (locked): it is replaced; and, in server mode, over an open"
+              + " encrypted book, part currentPassword"
+              + " (that book's). An open book is kept beside the new one until the next restore over"
+              + " an open book, and a locked one for good."
               + " While there is no book, the backup's becomes it. Header X-MoneyRedux-Request is"
               + " required. The open book is only touched once the whole backup has been checked."
               + " Errors: 400 INVALID_REQUEST, BACKUP_INVALID, BACKUP_TOO_NEW,"
-              + " BACKUP_BOOK_SECRET_NEEDED, BACKUP_KEY_FILE_INVALID (use the recovery key) or"
-              + " RECOVERY_KEY_INVALID, 401 BACKUP_PASSWORD_WRONG or UNLOCK_FAILED (the book's"
-              + " password or recovery key), 403 SECRET_NEEDS_TLS, 409 BOOK_EXISTS (confirmReplace"
-              + " is needed, or a book was made there meanwhile) or BOOK_BUSY, 423"
-              + " BOOK_LOCKED, 500 RESTORE_FAILED (the book is unchanged) or"
+              + " BACKUP_BOOK_SECRET_NEEDED, BACKUP_KEY_FILE_INVALID (use the recovery key),"
+              + " RECOVERY_KEY_INVALID or BOOK_PASSWORD_NEEDED (currentPassword), 401"
+              + " BACKUP_PASSWORD_WRONG, UNLOCK_FAILED (the password or recovery key of the book in"
+              + " the backup) or BOOK_PASSWORD_WRONG (currentPassword), 403 SECRET_NEEDS_TLS, 409"
+              + " BOOK_EXISTS (confirmReplace is needed, or is not for the state the book is in, or a"
+              + " book was made there meanwhile),"
+              + " BOOK_BUSY, BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID (the open book's, to a"
+              + " loopback client), 423 BOOK_LOCKED (re-keying), 429 UNLOCK_THROTTLED, 500 RESTORE_FAILED (the book is unchanged) or"
               + " RESTORE_KEY_FILE_PENDING (the backup is restored and open; its key file is"
               + " finished at the next unlock or start).",
       tags = {"Book"},
@@ -1199,7 +1224,8 @@ final class BookHandler {
                       @OpenApiContentProperty(name = "backupPassword", type = "string"),
                       @OpenApiContentProperty(name = "password", type = "string"),
                       @OpenApiContentProperty(name = "recoveryKey", type = "string"),
-                      @OpenApiContentProperty(name = "confirmReplace", type = "string")
+                      @OpenApiContentProperty(name = "confirmReplace", type = "string"),
+                      @OpenApiContentProperty(name = "currentPassword", type = "string")
                     })
               }),
       responses = {
@@ -1222,6 +1248,9 @@ final class BookHandler {
             status = "423",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
             status = "500",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
@@ -1237,17 +1266,20 @@ final class BookHandler {
     String backupPassword = ctx.formParam(BACKUP_PASSWORD);
     String password = ctx.formParam(PASSWORD);
     String recoveryKey = ctx.formParam(RECOVERY_KEY);
+    String currentPassword = ctx.formParam(CURRENT_PASSWORD);
     if (upload == null
         || backupPassword == null
         || backupPassword.isEmpty()
         || (password != null && (password.isEmpty() || recoveryKey != null))
-        || (recoveryKey != null && recoveryKey.isEmpty())) {
+        || (recoveryKey != null && recoveryKey.isEmpty())
+        || (currentPassword != null && currentPassword.isEmpty())) {
       throw SecretBody.invalid();
     }
     // The form's parts are Strings, which cannot be zeroed; the copies made of them here are.
     byte[] outer = PasswordKey.utf8Nfc(backupPassword);
     byte[] inner = password == null ? null : PasswordKey.utf8Nfc(password);
     char[] typedKey = recoveryKey == null ? null : recoveryKey.toCharArray();
+    byte[] own = currentPassword == null ? null : PasswordKey.utf8Nfc(currentPassword);
     try {
       ctx.json(
           holder(ctx)
@@ -1256,7 +1288,8 @@ final class BookHandler {
                   outer,
                   inner,
                   typedKey,
-                  "true".equals(ctx.formParam(CONFIRM_REPLACE))));
+                  confirmed(ctx.formParam(CONFIRM_REPLACE)),
+                  retyped(ctx, own)));
     } finally {
       Arrays.fill(outer, (byte) 0);
       if (inner != null) {
@@ -1265,7 +1298,29 @@ final class BookHandler {
       if (typedKey != null) {
         Arrays.fill(typedKey, '\0');
       }
+      if (own != null) {
+        Arrays.fill(own, (byte) 0);
+      }
     }
+  }
+
+  /** The state of the book that may be replaced; null, which is none, for anything else. */
+  private static BookState confirmed(String confirmReplace) {
+    return switch (confirmReplace) {
+      case "true" -> BookState.UNLOCKED;
+      case "locked" -> BookState.LOCKED;
+      case null, default -> null;
+    };
+  }
+
+  /**
+   * The open book's password as this request sent it, or null. Server mode needs it: there the book
+   * is open to everyone who is signed in, and a backup holds its key file, whose wraps can be
+   * guessed at offline (D13). In standalone, whoever has the window has the files too.
+   */
+  private static BookHolder.Retyped retyped(Context ctx, byte[] password) {
+    return new BookHolder.Retyped(
+        password, ctx.appData(ServerApp.MODE) != Mode.STANDALONE, clientKey(ctx), exempt(ctx));
   }
 
   // ---- shared ----------------------------------------------------------------------------------

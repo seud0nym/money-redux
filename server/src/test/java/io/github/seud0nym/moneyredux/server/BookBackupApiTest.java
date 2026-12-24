@@ -43,6 +43,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -82,6 +83,10 @@ class BookBackupApiTest {
   private BookHolder holder;
   private Javalin app;
   private WindowTracker tracker;
+
+  /** As the standalone window: the open book's password is neither asked for nor sent. */
+  private static final BookHolder.Retyped NOT_ASKED =
+      new BookHolder.Retyped(null, false, "127.0.0.1", true);
 
   private record Resp(int status, byte[] bytes, HttpHeaders headers) {
     String body() {
@@ -244,9 +249,20 @@ class BookBackupApiTest {
     return post("/api/book/backup", json);
   }
 
-  /** A successful backup's bytes, with BACKUP_PASSWORD. */
+  /**
+   * What server mode wants for an encrypted book; for a plain one the book's password is unused.
+   */
+  private static String backupJson(String bookPassword) {
+    return "{\"backupPassword\":" + q(BACKUP_PASSWORD) + ",\"password\":" + q(bookPassword) + "}";
+  }
+
+  /** A successful backup's bytes, with BACKUP_PASSWORD, of a book whose password is PASSWORD. */
   private byte[] backup() throws Exception {
-    Resp r = backupRequest("{\"backupPassword\":" + q(BACKUP_PASSWORD) + "}");
+    return backup(PASSWORD);
+  }
+
+  private byte[] backup(String bookPassword) throws Exception {
+    Resp r = backupRequest(backupJson(bookPassword));
     assertEquals(200, r.status(), r.body());
     return r.bytes();
   }
@@ -389,7 +405,7 @@ class BookBackupApiTest {
     assertState(unlock(PASSWORD), "UNLOCKED", true);
     List<String> temp = tempEntries();
 
-    Resp r = backupRequest("{\"backupPassword\":" + q(BACKUP_PASSWORD) + "}");
+    Resp r = backupRequest(backupJson(PASSWORD));
 
     assertEquals(200, r.status(), r.body());
     assertEquals("application/octet-stream", r.headers().firstValue("Content-Type").orElse(""));
@@ -431,7 +447,8 @@ class BookBackupApiTest {
 
     ApiException e =
         assertThrows(
-            ApiException.class, () -> holder.backup(PasswordKey.utf8Nfc(BACKUP_PASSWORD), 1024));
+            ApiException.class,
+            () -> holder.backup(PasswordKey.utf8Nfc(BACKUP_PASSWORD), NOT_ASKED, 1024));
 
     assertEquals(409, e.status());
     assertEquals(ErrorCode.BACKUP_TOO_LARGE, e.code());
@@ -462,10 +479,7 @@ class BookBackupApiTest {
     Files.delete(KeyFile.pathFor(file));
     List<String> temp = tempEntries();
 
-    assertError(
-        backupRequest("{\"backupPassword\":" + q(BACKUP_PASSWORD) + "}"),
-        409,
-        "BOOK_KEY_FILE_MISSING");
+    assertError(backupRequest(backupJson(PASSWORD)), 409, "BOOK_KEY_FILE_MISSING");
     assertNoTempLeft(temp);
     assertNothingLogged();
   }
@@ -596,7 +610,9 @@ class BookBackupApiTest {
             "password",
             PASSWORD,
             "confirmReplace",
-            "true"),
+            "true",
+            "currentPassword",
+            PASSWORD),
         true);
 
     String payees = servedPayees();
@@ -621,7 +637,15 @@ class BookBackupApiTest {
     addLaterPayee();
 
     assertRestored(
-        restore(backup, "backupPassword", BACKUP_PASSWORD, "confirmReplace", "true"), false);
+        restore(
+            backup,
+            "backupPassword",
+            BACKUP_PASSWORD,
+            "confirmReplace",
+            "true",
+            "currentPassword",
+            PASSWORD),
+        false);
 
     assertTrue(startsLikePlainSqlite(file));
     assertFalse(Files.exists(KeyFile.pathFor(file)), "no key file is left");
@@ -722,24 +746,25 @@ class BookBackupApiTest {
 
     String b = "backupPassword";
     String c = "confirmReplace";
+    String o = "currentPassword";
     assertError(
-        restore(backup, b, WRONG_BACKUP_PASSWORD, "password", PASSWORD, c, "true"),
+        restore(backup, b, WRONG_BACKUP_PASSWORD, "password", PASSWORD, c, "true", o, PASSWORD),
         401,
         "BACKUP_PASSWORD_WRONG");
     assertError(
-        restore(backup, b, BACKUP_PASSWORD, "password", WRONG_PASSWORD, c, "true"),
+        restore(backup, b, BACKUP_PASSWORD, "password", WRONG_PASSWORD, c, "true", o, PASSWORD),
         401,
         "UNLOCK_FAILED");
     assertError(
-        restore(backup, b, BACKUP_PASSWORD, "recoveryKey", otherRecovery, c, "true"),
+        restore(backup, b, BACKUP_PASSWORD, "recoveryKey", otherRecovery, c, "true", o, PASSWORD),
         401,
         "UNLOCK_FAILED");
     assertError(
-        restore(flipped, b, BACKUP_PASSWORD, "password", PASSWORD, c, "true"),
+        restore(flipped, b, BACKUP_PASSWORD, "password", PASSWORD, c, "true", o, PASSWORD),
         400,
         "BACKUP_INVALID");
     assertError(
-        restore(truncated, b, BACKUP_PASSWORD, "password", PASSWORD, c, "true"),
+        restore(truncated, b, BACKUP_PASSWORD, "password", PASSWORD, c, "true", o, PASSWORD),
         400,
         "BACKUP_INVALID");
 
@@ -828,7 +853,8 @@ class BookBackupApiTest {
                     PasswordKey.utf8Nfc(BACKUP_PASSWORD),
                     PasswordKey.utf8Nfc(PASSWORD),
                     null,
-                    false));
+                    null,
+                    NOT_ASKED));
 
     assertEquals(ErrorCode.BOOK_EXISTS, e.code());
     assertArrayEquals(other, Files.readAllBytes(file));
@@ -865,7 +891,8 @@ class BookBackupApiTest {
                     PasswordKey.utf8Nfc(BACKUP_PASSWORD),
                     PasswordKey.utf8Nfc(PASSWORD),
                     null,
-                    false));
+                    null,
+                    NOT_ASKED));
 
     assertEquals(ErrorCode.RESTORE_FAILED, e.code());
     assertFalse(Files.exists(file), "no book was made");
@@ -902,32 +929,352 @@ class BookBackupApiTest {
     assertNothingLogged();
   }
 
+  // ---- the book that is replaced (issue #375) ----
+
+  /** The books kept beside {@code file} under {@code infix}, without their key files and logs. */
+  private static List<Path> kept(Path file, String infix) throws IOException {
+    String prefix = file.getFileName() + infix;
+    try (Stream<Path> all = Files.list(file.getParent())) {
+      return all.filter(p -> p.getFileName().toString().startsWith(prefix))
+          .filter(p -> !p.getFileName().toString().matches(".*(\\.keys|-wal|-shm|-journal)"))
+          .sorted()
+          .toList();
+    }
+  }
+
+  private Resp restoreOverOpen(byte[] backup) throws Exception {
+    return restore(
+        backup,
+        "backupPassword",
+        BACKUP_PASSWORD,
+        "password",
+        PASSWORD,
+        "confirmReplace",
+        "true",
+        "currentPassword",
+        PASSWORD);
+  }
+
+  private Resp restoreOverLocked(byte[] backup) throws Exception {
+    return restore(
+        backup,
+        "backupPassword",
+        BACKUP_PASSWORD,
+        "password",
+        PASSWORD,
+        "confirmReplace",
+        "locked");
+  }
+
   @Test
-  void restoreWhileTheBookIsLockedIs423AndChangesNothing() throws Exception {
+  void oneReplacedBookIsKeptWithItsKeyFileUntilTheNextRestore() throws Exception {
+    Path file = bookPath();
+    byte[] key = encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    byte[] backup = backup();
+    addLaterPayee();
+    byte[] keys = Files.readAllBytes(KeyFile.pathFor(file));
+
+    assertRestored(restoreOverOpen(backup), true);
+
+    List<Path> first = kept(file, ".replaced-");
+    assertEquals(1, first.size());
+    assertArrayEquals(keys, Files.readAllBytes(KeyFile.pathFor(first.get(0))));
+    // A copy, so that opening it leaves what is kept as it was.
+    Path opened = Files.createDirectories(tmp.resolve("opened")).resolve("book.db");
+    Files.copy(first.get(0), opened);
+    Files.copy(KeyFile.pathFor(first.get(0)), KeyFile.pathFor(opened));
+    BookUnlock.withPassword(opened, PasswordKey.utf8Nfc(PASSWORD), log).close();
+    assertTrue(payeesOnDisk(opened, key).contains(LATER_PAYEE), "with all that was entered");
+
+    // A failed restore keeps the one that is there.
+    assertError(
+        restore(
+            backup,
+            "backupPassword",
+            WRONG_BACKUP_PASSWORD,
+            "confirmReplace",
+            "true",
+            "currentPassword",
+            PASSWORD),
+        401,
+        "BACKUP_PASSWORD_WRONG");
+    assertEquals(first, kept(file, ".replaced-"));
+
+    assertRestored(restoreOverOpen(backup), true);
+    List<Path> second = kept(file, ".replaced-");
+    assertEquals(1, second.size(), "only the last one is kept");
+    assertFalse(first.equals(second));
+    assertFalse(Files.exists(KeyFile.pathFor(first.get(0))), "its key file went with it");
+    assertEquals(List.of(), kept(file, ".set-aside-"));
+    assertNothingLogged();
+  }
+
+  @Test
+  void aPlainReplacedBookIsKeptWithoutAKeyFile() throws Exception {
+    Path file = plainBook(bookPath());
+    start(file);
+    byte[] backup = backup();
+    addLaterPayee();
+
+    assertRestored(
+        restore(backup, "backupPassword", BACKUP_PASSWORD, "confirmReplace", "true"), false);
+
+    Path was = kept(file, ".replaced-").get(0);
+    assertFalse(Files.exists(KeyFile.pathFor(was)));
+    assertTrue(payeesOnDisk(was, null).contains(LATER_PAYEE));
+  }
+
+  @Test
+  void aBackupRestoresOverALockedBookWhichIsSetAsideForGood() throws Exception {
+    Path file = bookPath();
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    byte[] backup = backup();
+    addLaterPayee();
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    byte[] book = Files.readAllBytes(file);
+    byte[] keys = Files.readAllBytes(KeyFile.pathFor(file));
+
+    assertError(
+        restore(backup, "backupPassword", BACKUP_PASSWORD, "password", PASSWORD),
+        409,
+        "BOOK_EXISTS");
+    assertError(
+        restore(backup, "backupPassword", WRONG_BACKUP_PASSWORD, "confirmReplace", "locked"),
+        401,
+        "BACKUP_PASSWORD_WRONG");
+    assertState(get("/api/book/state"), "LOCKED", true);
+    assertArrayEquals(book, Files.readAllBytes(file));
+    assertArrayEquals(keys, Files.readAllBytes(KeyFile.pathFor(file)));
+    assertEquals(List.of(), kept(file, ".set-aside-"));
+
+    // Its own password is not asked for: it may be what was lost.
+    assertRestored(restoreOverLocked(backup), true);
+
+    assertFalse(servedPayees().contains(LATER_PAYEE));
+    assertEquals(1, replacements(), "a window that missed the lock learns of it");
+    List<Path> aside = kept(file, ".set-aside-");
+    assertEquals(1, aside.size());
+    assertArrayEquals(book, Files.readAllBytes(aside.get(0)));
+    assertArrayEquals(keys, Files.readAllBytes(KeyFile.pathFor(aside.get(0))));
+
+    // Neither a restore over an open book nor one over another locked book deletes it.
+    assertRestored(restoreOverOpen(backup), true);
+    assertEquals(1, kept(file, ".replaced-").size());
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertRestored(restoreOverLocked(backup), true);
+    assertTrue(kept(file, ".set-aside-").containsAll(aside));
+
+    // The locked one was replaced without its password, so what was kept before it is safe too:
+    // otherwise this restore, with the password of the book just put there, would delete it.
+    assertRestored(restoreOverOpen(backup), true);
+    List<Path> forGood = kept(file, ".set-aside-");
+    assertEquals(3, forGood.size());
+    for (Path p : forGood) {
+      assertTrue(Files.exists(KeyFile.pathFor(p)), "each with its key file");
+    }
+    assertEquals(1, kept(file, ".replaced-").size());
+    assertNothingLogged();
+  }
+
+  /** Another window may have put a book there, or locked it, since the user confirmed. */
+  @Test
+  void aRestoreConfirmedForALockedBookIsNotMadeOverAnOpenOneNorTheOtherWayRound() throws Exception {
+    Path file = bookPath();
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    byte[] backup = backup();
+    addLaterPayee();
+
+    assertError(restoreOverLocked(backup), 409, "BOOK_EXISTS");
+    assertTrue(servedPayees().contains(LATER_PAYEE), "the open book is unchanged");
+    assertState(post("/api/book/lock", null), "LOCKED", true);
+    assertError(restoreOverOpen(backup), 409, "BOOK_EXISTS");
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+
+    assertTrue(servedPayees().contains(LATER_PAYEE));
+    assertEquals(List.of(), kept(file, ".replaced-"));
+    assertEquals(List.of(), kept(file, ".set-aside-"));
+    assertNothingLogged();
+  }
+
+  /** So another window's plain book, which has no password to ask for, is not replaced either. */
+  @Test
+  void aRestoreConfirmedForALockedBookIsNotMadeOverAPlainOne() throws Exception {
+    Path file = plainBook(bookPath());
+    start(file);
+    byte[] backup = backup();
+    assertError(
+        restore(backup, "backupPassword", BACKUP_PASSWORD, "confirmReplace", "locked"),
+        409,
+        "BOOK_EXISTS");
+    assertEquals(List.of(), kept(file, ".replaced-"));
+    assertNothingLogged();
+  }
+
+  @Test
+  void aRefusedRestoreClosesTheUpload() throws Exception {
+    start(plainBook(bookPath()));
+    AtomicBoolean closed = new AtomicBoolean();
+    InputStream in =
+        new ByteArrayInputStream(new byte[0]) {
+          @Override
+          public void close() {
+            closed.set(true);
+          }
+        };
+
+    ApiException e =
+        assertThrows(
+            ApiException.class,
+            () ->
+                holder.restore(
+                    in, PasswordKey.utf8Nfc(BACKUP_PASSWORD), null, null, null, NOT_ASKED));
+
+    assertEquals(ErrorCode.BOOK_EXISTS, e.code());
+    assertTrue(closed.get());
+    assertNothingLogged();
+  }
+
+  /** Its key file is known to be its own, whatever has become of the book since it was locked. */
+  @Test
+  void aBookDamagedWhileItIsLockedIsSetAsideWithItsKeyFile() throws Exception {
     Path file = bookPath();
     encryptedBook(file);
     start(file);
     assertState(unlock(PASSWORD), "UNLOCKED", true);
     byte[] backup = backup();
     assertState(post("/api/book/lock", null), "LOCKED", true);
-    byte[] book = Files.readAllBytes(file);
     byte[] keys = Files.readAllBytes(KeyFile.pathFor(file));
+    byte[] damaged = "synthetic, not a book".getBytes(UTF_8);
+    Files.write(file, damaged);
+
+    assertRestored(restoreOverLocked(backup), true);
+
+    Path aside = kept(file, ".set-aside-").get(0);
+    assertArrayEquals(damaged, Files.readAllBytes(aside));
+    assertArrayEquals(keys, Files.readAllBytes(KeyFile.pathFor(aside)));
+    assertNothingLogged();
+  }
+
+  /** A file that is no longer a book, but has the shape of an encrypted one, starts locked. */
+  @Test
+  void aBackupRestoresOverADamagedBookAndItsWriteAheadLogGoesWithIt() throws Exception {
+    Path source = freshPath();
+    encryptedBook(source);
+    start(source);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    byte[] backup = backup();
+
+    Path file = bookPath();
+    Files.createDirectories(file.getParent());
+    byte[] damaged = new byte[8192];
+    Arrays.fill(damaged, (byte) 0x5a);
+    byte[] wal = "CANARY_WAL_0f4c".getBytes(UTF_8);
+    Files.write(file, damaged);
+    Files.write(file.resolveSibling(BOOK_NAME + "-wal"), wal);
+    Files.write(file.resolveSibling(BOOK_NAME + "-shm"), wal);
+    start(file);
+    assertState(get("/api/book/state"), "LOCKED", true);
+
+    assertRestored(restoreOverLocked(backup), true);
+
+    assertTrue(servedPayees().contains(CANARY_PAYEE));
+    Path aside = kept(file, ".set-aside-").get(0);
+    assertArrayEquals(damaged, Files.readAllBytes(aside));
+    assertArrayEquals(wal, Files.readAllBytes(aside.resolveSibling(aside.getFileName() + "-wal")));
+    restart();
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    assertTrue(servedPayees().contains(CANARY_PAYEE));
+    assertNothingLogged();
+  }
+
+  // ---- the open book's password in server mode (issue #375) ----
+
+  @Test
+  void serverModeBacksUpAnEncryptedBookOnlyWithItsPassword() throws Exception {
+    Path file = bookPath();
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    String without = "{\"backupPassword\":" + q(BACKUP_PASSWORD) + "}";
+
+    assertError(backupRequest(without), 400, "BOOK_PASSWORD_NEEDED");
+    assertError(backupRequest(backupJson("")), 400, "INVALID_REQUEST");
+    assertError(backupRequest(backupJson(WRONG_PASSWORD)), 401, "UNLOCK_FAILED");
+    assertTrue(backup().length > 0);
+
+    // Guesses are held back as an unlock's are.
+    Resp last = null;
+    for (int i = 0; i < 20 && (last == null || last.status() != 429); i++) {
+      last = backupRequest(backupJson(WRONG_PASSWORD));
+    }
+    assertError(last, 429, "UNLOCK_THROTTLED");
+    assertNothingLogged();
+  }
+
+  @Test
+  void serverModeBacksUpAPlainBookWithoutAPassword() throws Exception {
+    start(plainBook(bookPath()));
+    Resp r = backupRequest("{\"backupPassword\":" + q(BACKUP_PASSWORD) + "}");
+    assertEquals(200, r.status(), r.body());
+  }
+
+  @Test
+  void serverModeRestoresOverAnOpenEncryptedBookOnlyWithThatBooksPassword() throws Exception {
+    Path file = bookPath();
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+    byte[] backup = backup();
+    addLaterPayee();
+    String b = "backupPassword";
+    String c = "confirmReplace";
+    String o = "currentPassword";
 
     assertError(
-        restore(
-            backup,
-            "backupPassword",
-            BACKUP_PASSWORD,
-            "password",
-            PASSWORD,
-            "confirmReplace",
-            "true"),
-        423,
-        "BOOK_LOCKED");
+        restore(backup, b, BACKUP_PASSWORD, "password", PASSWORD, c, "true"),
+        400,
+        "BOOK_PASSWORD_NEEDED");
+    assertError(
+        restore(backup, b, BACKUP_PASSWORD, "password", PASSWORD, c, "true", o, ""),
+        400,
+        "INVALID_REQUEST");
+    assertError(
+        restore(backup, b, BACKUP_PASSWORD, "password", PASSWORD, c, "true", o, WRONG_PASSWORD),
+        401,
+        "BOOK_PASSWORD_WRONG");
 
-    assertArrayEquals(book, Files.readAllBytes(file));
-    assertArrayEquals(keys, Files.readAllBytes(KeyFile.pathFor(file)));
+    assertTrue(servedPayees().contains(LATER_PAYEE), "the open book is unchanged");
+    assertEquals(List.of(), kept(file, ".replaced-"));
+    assertRestored(restoreOverOpen(backup), true);
     assertNothingLogged();
+  }
+
+  @Test
+  void theStandaloneWindowIsNotAskedForTheOpenBooksPassword() throws Exception {
+    Path file = bookPath();
+    encryptedBook(file);
+    start(file);
+    assertState(unlock(PASSWORD), "UNLOCKED", true);
+
+    Path made = holder.backup(PasswordKey.utf8Nfc(BACKUP_PASSWORD), NOT_ASKED);
+    byte[] backup = Files.readAllBytes(made);
+    holder.discardBackup(made);
+    holder.restore(
+        new ByteArrayInputStream(backup),
+        PasswordKey.utf8Nfc(BACKUP_PASSWORD),
+        PasswordKey.utf8Nfc(PASSWORD),
+        null,
+        BookState.UNLOCKED,
+        NOT_ASKED);
+
+    assertState(get("/api/book/state"), "UNLOCKED", true);
+    assertEquals(1, replacements());
   }
 
   @Test
@@ -941,15 +1288,20 @@ class BookBackupApiTest {
     String recovery = recoveryOf(key);
     assertState(
         post("/api/book/unlock", "{\"recoveryKey\":" + q(recovery) + "}"), "UNLOCKED", true);
-    String request = "{\"backupPassword\":" + q(BACKUP_PASSWORD) + "}";
-    assertError(backupRequest(request), 409, "BACKUP_PASSWORD_UNCHECKED");
+    ApiException unchecked =
+        assertThrows(
+            ApiException.class,
+            () -> holder.backup(PasswordKey.utf8Nfc(BACKUP_PASSWORD), NOT_ASKED));
+    assertEquals(ErrorCode.BACKUP_PASSWORD_UNCHECKED, unchecked.code());
+    // The password typed again, as server mode asks, shows that the key file is another book's.
+    assertError(backupRequest(backupJson(PASSWORD)), 409, "BOOK_KEY_FILE_INVALID");
 
     Resp changed =
         post(
             "/api/book/password",
             "{\"recoveryKey\":" + q(recovery) + ",\"newPassword\":" + q(NEW_PASSWORD) + "}");
     assertEquals(200, changed.status());
-    byte[] backup = backup();
+    byte[] backup = backup(NEW_PASSWORD);
     stopServer();
     start(freshPath());
     assertRestored(
@@ -958,7 +1310,7 @@ class BookBackupApiTest {
   }
 
   @Test
-  void onlyARestoreOverAnOpenBookCountsAsAReplacement() throws Exception {
+  void aRestoreWithNoBookIsNotCountedAsAReplacement() throws Exception {
     start(plainBook(bookPath()));
     byte[] backup = backup();
     assertEquals(0, replacements());
@@ -996,17 +1348,18 @@ class BookBackupApiTest {
     Path inTheWay = Files.createDirectory(KeyFile.pathFor(bookPath()));
     Files.createFile(inTheWay.resolve("entry"));
 
-    assertError(
-        restore(
-            backup,
-            "backupPassword",
-            BACKUP_PASSWORD,
-            "password",
-            PASSWORD,
-            "confirmReplace",
-            "true"),
-        500,
-        "RESTORE_KEY_FILE_PENDING");
+    ApiException e =
+        assertThrows(
+            ApiException.class,
+            () ->
+                holder.restore(
+                    new ByteArrayInputStream(backup),
+                    PasswordKey.utf8Nfc(BACKUP_PASSWORD),
+                    PasswordKey.utf8Nfc(PASSWORD),
+                    null,
+                    BookState.UNLOCKED,
+                    NOT_ASKED));
+    assertEquals(ErrorCode.RESTORE_KEY_FILE_PENDING, e.code());
 
     assertState(get("/api/book/state"), "UNLOCKED", true);
     assertEquals(1, replacements());

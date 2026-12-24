@@ -139,6 +139,13 @@ public enum Code implements LogCode {
       "book.backup_failed", Level.ERROR, EnumSet.of(BACKUP_REASON), EnumSet.of(EXCEPTION)),
   /** The book in a backup was checked and put in place (D13). */
   BOOK_RESTORED("book.restored", Level.INFO, EnumSet.noneOf(Field.class)),
+  /**
+   * The book a restore took the place of was kept beside the new one, with its key file (D13): the
+   * open one until the next such restore, a locked one for good.
+   */
+  BOOK_KEPT("book.kept", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** The open books that earlier restores replaced, and kept until this one, were deleted (D13). */
+  BOOK_KEPT_DELETED("book.kept_deleted", Level.INFO, EnumSet.of(COUNT)),
   /** A backup was not restored, for the reason given; the live book, if any, was not touched. */
   BOOK_RESTORE_FAILED(
       "book.restore_failed", Level.WARN, EnumSet.of(BACKUP_REASON), EnumSet.of(EXCEPTION)),

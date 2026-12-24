@@ -14,6 +14,11 @@
 *.keys.tmp
 *.keys.unsaved
 *.in-use
+# A whole book under another name: a restore's or re-key's copy, and one that a restore replaced (D13).
+*.rekey
+*.kept.tmp
+*.replaced-*
+*.set-aside-*
 # A full backup holds a whole book (D13).
 *.age
 data/

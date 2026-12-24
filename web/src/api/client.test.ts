@@ -33,7 +33,7 @@ describe('api client session middleware', () => {
     expect(isUnauthorized()).toBe(true)
   })
 
-  it.each(['UNLOCK_FAILED', 'BACKUP_PASSWORD_WRONG', 'SIGN_IN_FAILED'])(
+  it.each(['UNLOCK_FAILED', 'BACKUP_PASSWORD_WRONG', 'BOOK_PASSWORD_WRONG', 'SIGN_IN_FAILED'])(
     'does not end the session on a wrong password (%s)',
     async (code) => {
       const response = respond(401, { code, params: {} })

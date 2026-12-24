@@ -21,7 +21,12 @@ async function codeOf(response: Response): Promise<string | undefined> {
 }
 
 /** Answers to a password typed for the book, for a backup or to sign in: a 401, but not the end of the session. */
-const WRONG_PASSWORD = new Set(['UNLOCK_FAILED', 'BACKUP_PASSWORD_WRONG', 'SIGN_IN_FAILED'])
+const WRONG_PASSWORD = new Set([
+  'UNLOCK_FAILED',
+  'BACKUP_PASSWORD_WRONG',
+  'BOOK_PASSWORD_WRONG',
+  'SIGN_IN_FAILED',
+])
 
 /** By request: what to do when it is answered with a 401. */
 const refused = new WeakMap<Request, () => void>()

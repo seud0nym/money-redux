@@ -32,8 +32,8 @@ public final class RekeyException extends RuntimeException implements FailureWra
     ACCOUNT_KEY_UNSUPPORTED,
     /**
      * A step of the swap before the book's rename failed: the old book's write-ahead log was not
-     * empty, the new key file could not be written, or the rename itself failed. The old book is
-     * unchanged.
+     * empty, the new key file could not be written, the old book could not be kept beside the one a
+     * restore puts in its place, or the rename itself failed. The old book is unchanged.
      */
     SWAP_FAILED,
     /**

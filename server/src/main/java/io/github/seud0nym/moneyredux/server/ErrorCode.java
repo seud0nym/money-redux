@@ -251,6 +251,16 @@ public enum ErrorCode {
    * file, and so its password, belongs to it. HTTP 409.
    */
   BACKUP_PASSWORD_UNCHECKED,
+  /**
+   * Backup, and restore over the open book, in server mode: the open book is encrypted and its
+   * password was not sent. HTTP 400.
+   */
+  BOOK_PASSWORD_NEEDED,
+  /**
+   * Restore over the open book: what was sent as that book's password is not it. ({@code
+   * UNLOCK_FAILED} is about the book in the backup.) HTTP 401.
+   */
+  BOOK_PASSWORD_WRONG,
   /** Restore: the backup password does not open the backup. HTTP 401. */
   BACKUP_PASSWORD_WRONG,
   /** Restore: the file is not a backup of ours, or it is damaged. HTTP 400. */
