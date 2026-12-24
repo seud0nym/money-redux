@@ -60,12 +60,15 @@ for name in BOOK_FILES:
 # Shell punctuation right after a path does not hide it.
 for command in ["cat /home/u/b.sqlite; echo", "(strings /home/u/b.sqlite.keys)", "cat /home/u/b.sqlite&&ls",
                 "cat /home/u/b.sqlite|head", "cat</home/u/b.sqlite", "echo $(cat /home/u/b.sqlite)",
-                "echo `cat /home/u/b.sqlite`", "ls\ncat /home/u/b.sqlite;ls"]:
+                "echo `cat /home/u/b.sqlite`", 
+                'echo "$(cat /home/u/b.sqlite)"', 'echo "x $(echo $(cat /home/u/b.sqlite)) y"',
+                'echo "`cat /home/u/b.sqlite`"', "ls\ncat /home/u/b.sqlite;ls"]:
     CASES.append(("Bash", {"command": command}, 2))
 
 # A shell wildcard that would match a book or its key file.
 for pattern in ["b.sqlite*", "*.sqlite*", "b.sq*", "b.*", "*.d?", "b.sqlite.key*", "b.sqlite.keys*", "*sqlite*",
-                "Family.mn?", "*Family.*", "Fam?ly.sq*", "Fam*ly.d?", "*ily.k*", "b.{db,bak}", ".money*", ".*",
+                "Family.mn?", "*Family.*", "Fam?ly.sq*", "Fam*ly.d?", "*ily.k*", "b.{db,bak}", ".money*", ".*", "*.rekey*", "*.kept.tmp*", "*.rekey-w?l",
+                "b.keys.unuse*", "*.set-aside-*",
                 ".money-redux-new-book-*", "*.ag[e]", "b.v2.*"]:
     CASES.append(("Bash", {"command": f"cat /home/u/MoneyRedux/{pattern}"}, 2))
 CASES += [
@@ -81,6 +84,14 @@ CASES += [
     ("Grep", {"pattern": "x", "path": "/home/u/MoneyRedux", "glob": "*.{db,txt}"}, 2),
     ("Grep", {"pattern": "x", "path": "/home/u/MoneyRedux", "glob": "*.{age,x}"}, 2),
     ("Bash", {"command": "cat web/tsconfig.*.json web/src/*.{ts,tsx}"}, 0),
+    ("Bash", {"command": "grep -rnF 'b.{db,bak}' .claude/hooks"}, 0),
+    ("Bash", {"command": "grep -rn b.\\{db,bak\\} .claude/hooks"}, 0),
+    ("Bash", {"command": "echo '$(cat /home/u/b.sqlite)'"}, 0),
+    ("Bash", {"command": "cat \"/home/u/$(id -un).keys\""}, 2),
+    ("Bash", {"command": "cat \"/home/u/`id -un`.age\""}, 2),
+    ("Bash", {"command": "bash -c 'cat /home/u/b.{sqlite,x}' | cat"}, 2),
+    ("Bash", {"command": "echo \"`case a in a) :;; esac`\"; cat /home/u/b.* # \""}, 2),
+    ("Bash", {"command": "grep -rn \"$(date)\" server/src"}, 0),
     ("Grep", {"pattern": "money-redux-new-book-", "path": "server/src"}, 0),
     ("Bash", {"command": "grep -rn '\\.money-redux-new-book-' server/src"}, 0),
     ("Bash", {"command": "grep -rn '\\.age' server/src"}, 0),

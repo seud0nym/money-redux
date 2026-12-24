@@ -37,16 +37,20 @@ OTHER_BOOK = re.compile(
     r"[^/\\]\.((replaced|set-aside)-[^/\\]*|(kept\.tmp|rekey)(-wal|-shm|-journal)?)$", re.IGNORECASE)
 BACKUP = re.compile(r"[^/\\]\.age$", re.IGNORECASE)
 NEW_BOOK = re.compile(r"\.money-redux-new-book-[^/\\]*\.tmp(-wal|-shm|-journal)?$", re.IGNORECASE)
-# Endings a wildcard is tried against.
+# Endings a wildcard is tried against: every guarded one, with the sidecars a database has.
+SIDECARS = ("", "-wal", "-shm", "-journal")
 SUFFIXES = (
-    ".mny", ".mbf", ".sqlite", ".sqlite3", ".db", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".keys", ".sqlite.keys",
-    ".sqlite.keys.tmp", ".sqlite.rekey", ".sqlite.kept.tmp", ".sqlite.replaced-1", ".sqlite.set-aside-1", ".age",
+    ".mny", ".mbf", ".sqlite3", ".age", ".replaced-1", ".set-aside-1",
+    *(ending + end for ending in (".sqlite", ".db", ".rekey", ".kept.tmp") for end in SIDECARS),
+    *(".keys" + end for end in ("", ".tmp", ".new", ".unused", ".unsaved")),
 )
 TEMP_NAMES = tuple(".money-redux-new-book-x.tmp" + end for end in ("", "-wal", "-shm", "-journal"))
 WILDCARDS = "*?["
-# Stand-ins for wildcard characters that are quoted or escaped, which the shell does not expand.
-QUOTED = str.maketrans(WILDCARDS, "\x01\x02\x03")
-UNQUOTED = str.maketrans("\x01\x02\x03", WILDCARDS)
+# Stand-ins for wildcard and brace characters that are quoted or escaped, which the shell does not expand.
+EXPANDABLE = WILDCARDS + "{},"
+STAND_INS = "\x01\x02\x03\x04\x05\x06"
+QUOTED = str.maketrans(EXPANDABLE, STAND_INS)
+UNQUOTED = str.maketrans(STAND_INS, EXPANDABLE)
 PRIVATE_DIR = re.compile(r"(^|[/\\])(private|data)([/\\]|$)", re.IGNORECASE)
 SOURCE_DIR = re.compile(r"(^|[/\\])src[/\\]")
 SAFE_DIR = re.compile(r"(^|[/\\])(synthetic|samples|fixtures|target)([/\\])", re.IGNORECASE)
@@ -93,35 +97,58 @@ def wildcard_sensitive(path: str) -> bool:
         fnmatch.fnmatchcase(suffix, name[i:]) for i in range(1, len(name)) if name[i] == "." for suffix in SUFFIXES)
 
 
-def mark_quoted(command: str) -> str:
-    """Replace quoted and escaped wildcard characters with stand-ins."""
+def mark_quoted(command: str, substitutions: bool = True) -> str:
+    """Replace quoted and escaped wildcard and brace characters with stand-ins.
+
+    A command substitution inside double quotes still runs, so the quotes are closed around it.
+    """
     out, quote, escaped = [], "", False
-    for c in command:
-        if escaped or (quote and c != quote):
-            out.append(c.translate(QUOTED))
-        else:
-            out.append(c)
+    # The substitutions that interrupted a double-quoted string: what closes each, and its open parentheses.
+    inside = []
+    i = 0
+    while i < len(command):
+        c = command[i]
+        i += 1
         if escaped:
+            out.append(c.translate(QUOTED))
             escaped = False
         elif c == "\\" and quote != "'":
+            out.append(c)
             escaped = True
+        elif substitutions and quote == '"' and (c == "`" or command.startswith("$(", i - 1)):
+            opening = "`" if c == "`" else "$("
+            out.append('" ' + opening + " ")
+            inside.append(["`" if c == "`" else ")", 0])
+            quote = ""
+            i += len(opening) - 1
         elif quote:
+            out.append(c if c == quote else c.translate(QUOTED))
             quote = "" if c == quote else quote
-        elif c in "'\"":
-            quote = c
+        elif inside and c == inside[-1][0] and not inside[-1][1]:
+            out.append(" " + c + ' "')
+            inside.pop()
+            quote = '"'
+        else:
+            out.append(c)
+            if c in "'\"":
+                quote = c
+            elif inside and inside[-1][0] == ")" and c in "()":
+                inside[-1][1] += 1 if c == "(" else -1
     return "".join(out)
 
 
-def split_command(command: str) -> list:
+def split_command(command: str, substitutions: bool = True) -> list:
     """The command's words, with shell punctuation and backticks split off unless quoted."""
-    lexer = shlex.shlex(mark_quoted(command), posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(mark_quoted(command, substitutions), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
     try:
         tokens = list(lexer)
     except ValueError:
         tokens = re.split(r"[\s();<>|&]+", command)
-    return [t.strip("`") for t in tokens]
+    words = [t.strip("`") for t in tokens]
+    # A quoted word with spaces may be a script for another shell, which expands it.
+    return words + [w for t in words if " " in t for w in t.translate(UNQUOTED).split() if "{" in w]
 
 
 def block(reason: str) -> None:
@@ -133,7 +160,8 @@ def block(reason: str) -> None:
 
 
 def check_bash(command: str) -> None:
-    tokens = split_command(command)
+    # Also as written, so that "$(id -un).keys" keeps its whole name.
+    tokens = split_command(command) + split_command(command, substitutions=False)
     words = [re.split(r"[/\\]", t)[-1] for t in tokens]
     paths = [p for t in tokens for p in braces(t) if sensitive(p.translate(UNQUOTED)) or wildcard_sensitive(p)]
     if paths and any(w in READERS for w in words):
