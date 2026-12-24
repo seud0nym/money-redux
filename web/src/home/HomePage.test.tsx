@@ -30,11 +30,13 @@ const acct = (uid: string, name: string, balanceCents: number, over: object = {}
   groupUid: null,
   currency: 'USD',
   balanceCents,
+  availableCents: balanceCents,
   clearedBalanceCents: 0,
   closed: false,
   favourite: true,
   valueOnly: false,
   valueCents: null as number | null,
+  availableValueCents: null as number | null,
   linkedCashOf: [] as string[],
   ...over,
 })
@@ -42,7 +44,7 @@ const acct = (uid: string, name: string, balanceCents: number, over: object = {}
 const accounts = {
   groups: [],
   accounts: [
-    acct('a-1', 'Canary Cheque', 123456),
+    acct('a-1', 'Canary Cheque', 123456, { availableCents: 999999 }),
     acct('a-2', 'Canary Overdrawn', -5),
     acct('a-3', 'Canary Zero', 0),
     acct('a-4', 'Canary Yen', -7777, { currency: 'JPY' }),
@@ -203,11 +205,16 @@ describe('favourite accounts panel', () => {
     expect(fav.queryByText('Canary Plain')).not.toBeInTheDocument()
     expect(fav.queryByText('Canary Shut')).not.toBeInTheDocument()
     expect(fav.getByText('$1,234.56')).toBeInTheDocument()
+    expect(fav.queryByText('$9,999.99')).not.toBeInTheDocument()
   })
 
   it("shows a favourite investment account's value, and a dash when it is unknown", async () => {
     const investment = (uid: string, name: string, valueCents: number | null) =>
-      acct(uid, name, 31313, { kind: 'investment', valueCents })
+      acct(uid, name, 31313, {
+        kind: 'investment',
+        valueCents,
+        availableValueCents: valueCents === null ? null : 4444444,
+      })
     serve({
       accountList: {
         groups: [],
@@ -223,6 +230,7 @@ describe('favourite accounts panel', () => {
     expect(row('Canary Shares').cells[1].textContent).toBe('$98,765.43')
     expect(row('Canary Unknown').cells[1].textContent).toBe('\u2014')
     expect(within(panel(FAV)).queryByText('$313.13')).not.toBeInTheDocument()
+    expect(within(panel(FAV)).queryByText('$44,444.44')).not.toBeInTheDocument()
   })
 
   it('still lists a favourite account that is linked cash', async () => {

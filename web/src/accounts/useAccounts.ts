@@ -7,6 +7,8 @@ import type { AccountDetail, AccountInput } from './accountDraft'
 export function useAccounts() {
   return useQuery({
     queryKey: ['accounts'],
+    // The balances are as at today: a window come back to on another day reads them again.
+    refetchOnWindowFocus: 'always',
     queryFn: async () => {
       const { data, error } = await api.GET('/api/accounts')
       if (error || !data) throw new Error('accounts')

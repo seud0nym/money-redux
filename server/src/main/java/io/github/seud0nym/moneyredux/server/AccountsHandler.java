@@ -29,8 +29,10 @@ import org.jooq.Select;
  * PUT /api/accounts/{uid}}. A {@code PUT} sends the {@code version} read ({@link
  * AccountDetail#version()}) and a different one is refused with {@code STALE}; closing an account
  * is setting {@code closedOn}, reopening is clearing it. Rules: {@link AccountStore}. Balances come
- * from the {@code v_account_balance} view: sums of integer cents in SQL. An investment account's
- * value follows the rule of {@code GET /api/investments} ({@link InvestmentValues}).
+ * from the {@code v_account_balance} view: sums of integer cents in SQL. That is what is available;
+ * the balance as at today (the server's clock) leaves out what is dated after it ({@link
+ * FutureCash}). An investment account's value follows the rule of {@code GET /api/investments}
+ * ({@link InvestmentValues}).
  */
 final class AccountsHandler {
 
@@ -43,7 +45,9 @@ final class AccountsHandler {
       path = LIST_PATH,
       methods = HttpMethod.GET,
       operationId = "listAccounts",
-      summary = "Account groups and accounts with balances, and each investment account's value",
+      summary =
+          "Account groups and accounts with balances as at today and available, and each"
+              + " investment account's value",
       tags = {"Accounts"},
       responses = {
         @OpenApiResponse(
@@ -52,11 +56,16 @@ final class AccountsHandler {
       })
   static void list(Context ctx) {
     // One read transaction: in WAL mode it reads one snapshot, so values and balances agree.
-    ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> read(tx.dsl())));
+    LocalDate today = today(ctx);
+    ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> read(tx.dsl(), today)));
   }
 
-  /** The list. Call it in a transaction, so that its parts agree. */
-  static AccountList read(DSLContext dsl) {
+  private static LocalDate today(Context ctx) {
+    return LocalDate.now(ctx.appData(ServerApp.CLOCK));
+  }
+
+  /** The list as at {@code today}. Call it in a transaction, so that its parts agree. */
+  static AccountList read(DSLContext dsl, LocalDate today) {
     List<AccountGroupItem> groups =
         groupsQuery(dsl)
             .fetch(
@@ -69,19 +78,23 @@ final class AccountsHandler {
 
     // Every account's cash as an investment account may count it, in list order.
     Map<Long, LinkedCash> cash = new LinkedHashMap<>();
+    Map<Long, LinkedCash> availableCash = new HashMap<>();
+    Map<Long, Long> future = FutureCash.sums(dsl, today);
     Map<Long, String> kinds = new HashMap<>();
     Map<Long, Long> related = new HashMap<>();
     Map<Long, String> investing = new HashMap<>();
     for (Record r : rows) {
       long id = r.get(ACCOUNT.ID);
       String currency = r.get(ACCOUNT.CURRENCY_CODE);
+      long all = r.get(V_ACCOUNT_BALANCE.BALANCE_CENTS);
       cash.put(
           id,
           new LinkedCash(
               r.get(ACCOUNT.UID),
               r.get(ACCOUNT.NAME),
               currency,
-              r.get(V_ACCOUNT_BALANCE.BALANCE_CENTS)));
+              FutureCash.asAtToday(all, future, id)));
+      availableCash.put(id, new LinkedCash(r.get(ACCOUNT.UID), r.get(ACCOUNT.NAME), currency, all));
       kinds.put(id, r.get(ACCOUNT.KIND));
       if (r.get(ACCOUNT.RELATED_ACCOUNT_ID) != null) {
         related.put(id, r.get(ACCOUNT.RELATED_ACCOUNT_ID));
@@ -100,13 +113,32 @@ final class AccountsHandler {
     Map<Long, Long> marketValues =
         investing.isEmpty()
             ? Map.of()
-            : InvestmentValues.marketValues(dsl, LocalDate.now().toString(), investing);
+            : InvestmentValues.marketValues(dsl, today.toString(), investing);
 
     List<AccountSummary> accounts = new ArrayList<>();
     for (Record r : rows) {
       long id = r.get(ACCOUNT.ID);
       boolean valueOnly = r.get(ACCOUNT.IS_VALUE_ONLY) == 1;
-      long balance = r.get(V_ACCOUNT_BALANCE.BALANCE_CENTS);
+      long available = r.get(V_ACCOUNT_BALANCE.BALANCE_CENTS);
+      long balance = FutureCash.asAtToday(available, future, id);
+      Long value = null;
+      Long availableValue = null;
+      if (invests(r)) {
+        String currency = r.get(ACCOUNT.CURRENCY_CODE);
+        // No holdings ever: securities worth nothing, which is not unknown.
+        Long market = marketValues.containsKey(id) ? marketValues.get(id) : Long.valueOf(0);
+        Set<Long> cashIds = linked.getOrDefault(id, Set.of());
+        value =
+            InvestmentValues.value(
+                valueOnly, currency, balance, market, cashIds.stream().map(cash::get).toList());
+        availableValue =
+            InvestmentValues.value(
+                valueOnly,
+                currency,
+                available,
+                market,
+                cashIds.stream().map(availableCash::get).toList());
+      }
       accounts.add(
           new AccountSummary(
               r.get(ACCOUNT.UID),
@@ -115,20 +147,14 @@ final class AccountsHandler {
               r.get(ACCOUNT_GROUP.UID),
               r.get(ACCOUNT.CURRENCY_CODE),
               balance,
+              available,
               r.get(V_ACCOUNT_BALANCE.CLEARED_BALANCE_CENTS),
               r.get(ACCOUNT.CLOSED_ON) != null,
               r.get(ACCOUNT.CLOSED_ON),
               r.get(ACCOUNT.IS_FAVOURITE) == 1,
               valueOnly,
-              invests(r)
-                  ? InvestmentValues.value(
-                      valueOnly,
-                      r.get(ACCOUNT.CURRENCY_CODE),
-                      balance,
-                      // No holdings ever: securities worth nothing, which is not unknown.
-                      marketValues.containsKey(id) ? marketValues.get(id) : Long.valueOf(0),
-                      linked.getOrDefault(id, Set.of()).stream().map(cash::get).toList())
-                  : null,
+              value,
+              availableValue,
               linkedCashOf.getOrDefault(id, List.of())));
     }
     return new AccountList(groups, accounts);
@@ -184,7 +210,9 @@ final class AccountsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void get(Context ctx) {
-    ctx.json(detail(ServerApp.dsl(ctx), ctx.pathParam("uid")));
+    LocalDate today = today(ctx);
+    String uid = ctx.pathParam("uid");
+    ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> detail(tx.dsl(), uid, today)));
   }
 
   @OpenApi(
@@ -213,13 +241,14 @@ final class AccountsHandler {
       })
   static void create(Context ctx) {
     AccountStore.Parsed in = AccountStore.parse(ctx);
+    LocalDate today = today(ctx);
     Saved saved =
         ServerApp.dsl(ctx)
             .transactionResult(
                 tx -> {
                   AccountStore store = new AccountStore(tx.dsl());
                   String uid = store.create(in.input(), in.groupSet());
-                  return new Saved(detail(tx.dsl(), uid), store.leftOutOfForecast());
+                  return new Saved(detail(tx.dsl(), uid, today), store.leftOutOfForecast());
                 });
     AccountDetail out = saved.account();
     ServerApp.changed(ctx, ChangeMessage.ACCOUNT, out.uid(), ChangeMessage.CREATED);
@@ -267,13 +296,14 @@ final class AccountsHandler {
     AccountInput in = AccountStore.parse(ctx).input();
     long version = TransactionsHandler.version(ctx);
     String uid = ctx.pathParam("uid");
+    LocalDate today = today(ctx);
     Saved saved =
         ServerApp.dsl(ctx)
             .transactionResult(
                 tx -> {
                   AccountStore store = new AccountStore(tx.dsl());
                   store.update(uid, version, in);
-                  return new Saved(detail(tx.dsl(), uid), store.leftOutOfForecast());
+                  return new Saved(detail(tx.dsl(), uid, today), store.leftOutOfForecast());
                 });
     ServerApp.changed(ctx, ChangeMessage.ACCOUNT, uid, ChangeMessage.UPDATED);
     cashChanged(ctx, saved);
@@ -290,7 +320,7 @@ final class AccountsHandler {
   }
 
   /** One account's detail; 404 when there is none. */
-  static AccountDetail detail(DSLContext dsl, String uid) {
+  static AccountDetail detail(DSLContext dsl, String uid, LocalDate today) {
     var related = ACCOUNT.as("related");
     // The secret number column is never selected.
     Record r =
@@ -338,6 +368,8 @@ final class AccountsHandler {
     if (r == null) {
       throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
     }
+    long available = r.get(V_ACCOUNT_BALANCE.BALANCE_CENTS);
+    long id = r.get(ACCOUNT.ID);
     return new AccountDetail(
         r.get(ACCOUNT.UID),
         r.get(ACCOUNT.NAME),
@@ -345,7 +377,8 @@ final class AccountsHandler {
         r.get(ACCOUNT_GROUP.UID),
         r.get(ACCOUNT.CURRENCY_CODE),
         AccountStore.currencyLocked(dsl, r.get(ACCOUNT.ID)),
-        r.get(V_ACCOUNT_BALANCE.BALANCE_CENTS),
+        FutureCash.asAtToday(available, FutureCash.sum(dsl, today, id), id),
+        available,
         r.get(V_ACCOUNT_BALANCE.CLEARED_BALANCE_CENTS),
         r.get(V_ACCOUNT_BALANCE.RECONCILED_BALANCE_CENTS),
         r.get(ACCOUNT.CLOSED_ON) != null,
