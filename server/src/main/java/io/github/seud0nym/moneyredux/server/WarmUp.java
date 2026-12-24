@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
+import java.time.LocalDate;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
@@ -45,6 +46,7 @@ final class WarmUp {
     DSLContext dsl = DSL.using(SQLDialect.SQLITE);
     AccountsHandler.groupsQuery(dsl).getSQL();
     AccountsHandler.accountsQuery(dsl).getSQL();
+    FutureCash.query(dsl, LocalDate.EPOCH, DSL.noCondition()).getSQL();
     InvestmentValues.activitiesQuery(dsl, "").getSQL();
     InvestmentValues.securitiesQuery(dsl).getSQL();
     InvestmentValues.latestPricesQuery(dsl, "").getSQL();

@@ -17,7 +17,9 @@ const body = {
     { uid: 'g-2', name: 'Empty group', sortOrder: 2 },
   ],
   accounts: [
-    acct('a-1', 'Canary Cheque', 'bank', 'g-1', 'USD', 123456, 100000, false),
+    acct('a-1', 'Canary Cheque', 'bank', 'g-1', 'USD', 123456, 100000, false, {
+      availableCents: 111111,
+    }),
     acct('a-2', 'Canary Saver', 'bank', 'g-1', 'USD', 5, 5, false),
     acct('a-3', 'Canary Euro', 'bank', 'g-1', 'EUR', -250, -250, false),
     acct('a-4', 'Canary Old', 'bank', 'g-1', 'USD', 0, 0, true),
@@ -34,7 +36,13 @@ function acct(
   balanceCents: number,
   clearedBalanceCents: number,
   closed: boolean,
-  over: { valueOnly?: boolean; valueCents?: number | null; linkedCashOf?: string[] } = {},
+  over: {
+    availableCents?: number
+    valueOnly?: boolean
+    valueCents?: number | null
+    availableValueCents?: number | null
+    linkedCashOf?: string[]
+  } = {},
 ) {
   return {
     uid,
@@ -43,11 +51,13 @@ function acct(
     groupUid,
     currency,
     balanceCents,
+    availableCents: balanceCents,
     clearedBalanceCents,
     closed,
     favourite: false,
     valueOnly: false,
     valueCents: null as number | null,
+    availableValueCents: over.valueCents ?? (null as number | null),
     linkedCashOf: [] as string[],
     ...over,
   }
@@ -84,11 +94,37 @@ describe('account list', () => {
     const group = await screen.findByRole('region', { name: 'Everyday' })
     expect(within(group).getByRole('link', { name: 'Canary Cheque' })).toBeInTheDocument()
     expect(within(group).getByText('$1,234.56')).toBeInTheDocument()
-    expect(within(group).getByText('$1,000.00')).toBeInTheDocument()
+    expect(within(group).getByText('$1,111.11')).toBeInTheDocument()
+    expect(within(group).queryByText('$1,000.00')).not.toBeInTheDocument()
+    expect(within(group).getByRole('columnheader', { name: 'Balance' })).toBeInTheDocument()
+    expect(within(group).getByRole('columnheader', { name: 'Available' })).toBeInTheDocument()
+    expect(screen.queryByText('Cleared')).not.toBeInTheDocument()
     const totals = within(group).getAllByTestId('group-total')
     expect(totals).toHaveLength(2)
-    expect(totals[0]).toHaveTextContent('$1,234.61')
-    expect(totals[1]).toHaveTextContent('-€2.50')
+    expect([...totals[0].children].map((c) => c.textContent).slice(1, 3)).toEqual([
+      '$1,234.61',
+      '$1,111.16',
+    ])
+    expect([...totals[1].children].map((c) => c.textContent).slice(1, 3)).toEqual([
+      '-€2.50',
+      '-€2.50',
+    ])
+  })
+
+  it.each([
+    ['Balance', /today/i],
+    ['Available', /future|after today|later/i],
+  ])('explains the %s heading in a tooltip on keyboard focus', async (name, explanation) => {
+    renderPage()
+    const group = await screen.findByRole('region', { name: 'Everyday' })
+    const heading = within(group).getByRole('columnheader', { name })
+    const target = heading.matches('[tabindex]')
+      ? heading
+      : heading.querySelector<HTMLElement>('[tabindex], button')
+    expect(target).not.toBeNull()
+    for (let i = 0; i < 50 && document.activeElement !== target; i++) await userEvent.tab()
+    expect(target).toHaveFocus()
+    expect(await screen.findByRole('tooltip', { hidden: true })).toHaveTextContent(explanation)
   })
 
   it('shows ungrouped accounts under a heading for their kind and hides empty groups', async () => {
@@ -173,10 +209,11 @@ describe('investment accounts', () => {
     uid: string,
     name: string,
     valueCents: number | null,
-    { closed = false, valueOnly = false, currency = 'USD', balance = 100, cleared = 200 } = {},
+    { closed = false, valueOnly = false, currency = 'USD', available = valueCents } = {},
   ) {
-    return acct(uid, name, 'investment', 'g-2', currency, balance, cleared, closed, {
+    return acct(uid, name, 'investment', 'g-2', currency, 100, 200, closed, {
       valueCents,
+      availableValueCents: available,
       valueOnly,
     })
   }
@@ -184,6 +221,7 @@ describe('investment accounts', () => {
   const cashOf = (investments: string[], closed = false) =>
     acct('c-1', 'Canary Linked Cash', 'bank', 'g-1', 'USD', 777700, 666600, closed, {
       linkedCashOf: investments,
+      availableCents: 888800,
     })
   const plain = acct('b-1', 'Canary Plain', 'bank', 'g-1', 'USD', 1100, 1100, false)
 
@@ -197,16 +235,20 @@ describe('investment accounts', () => {
     [...screen.getByRole('link', { name }).closest('tr')!.cells].map((c) => c.textContent)
   const region = (name: string) => screen.getByRole('region', { name })
   const totalsOf = (name: string) => within(region(name)).getAllByTestId('group-total')
+  // The Balance and Available figures of a group's first total row.
+  const figuresOf = (name: string) =>
+    [...totalsOf(name)[0].children].map((c) => c.textContent).slice(1, 3)
   const loaded = (name: string) => screen.findByRole('link', { name })
   const toggleClosed = () =>
     userEvent.click(screen.getByRole('switch', { name: 'Show closed accounts' }))
 
-  it('shows the value in place of the balance, leaving the cleared column as it was', async () => {
-    show([invest('i-1', 'Canary Shares', 9876543)])
+  it('shows the value under Balance and the available value under Available', async () => {
+    show([invest('i-1', 'Canary Shares', 9876543, { available: 9876000 })])
     await loaded('Canary Shares')
     expect(cellsOf('Canary Shares')[1]).toBe('$98,765.43')
-    expect(cellsOf('Canary Shares')[2]).toBe('$2.00')
+    expect(cellsOf('Canary Shares')[2]).toBe('$98,760.00')
     expect(screen.queryByText('$1.00')).not.toBeInTheDocument()
+    expect(screen.queryByText('$2.00')).not.toBeInTheDocument()
   })
 
   it('shows zero and negative values as amounts, not as unknown', async () => {
@@ -216,31 +258,35 @@ describe('investment accounts', () => {
     expect(cellsOf('Canary Negative')[1]).toBe('-$5.01')
   })
 
-  it('shows a dash when the value is unknown', async () => {
+  it('shows a dash in both columns when the value is unknown', async () => {
     show([invest('i-1', 'Canary Shares', null)])
     await loaded('Canary Shares')
     expect(cellsOf('Canary Shares')[1]).toBe(DASH)
-    expect(cellsOf('Canary Shares')[2]).toBe('$2.00')
+    expect(cellsOf('Canary Shares')[2]).toBe(DASH)
   })
 
-  it("counts an investment account's value, not its balance, in the group total", async () => {
+  it("counts an investment account's values, not its balances, in the group totals", async () => {
     show([
-      invest('i-1', 'Canary Shares', 500000),
-      acct('b-2', 'Canary Other', 'bank', 'g-2', 'USD', 1001, 1000, false),
+      invest('i-1', 'Canary Shares', 500000, { available: 600000 }),
+      acct('b-2', 'Canary Other', 'bank', 'g-2', 'USD', 1001, 1000, false, {
+        availableCents: 2002,
+      }),
     ])
     await loaded('Canary Shares')
     const [total] = totalsOf('Investing')
     expect(total).toHaveTextContent('$5,010.01')
-    expect(total).toHaveTextContent('$12.00')
+    expect(figuresOf('Investing')).toEqual(['$5,010.01', '$6,020.02'])
     expect(total).not.toHaveTextContent('whose value is unknown')
   })
 
   it('totals the known values and says one account is left out', async () => {
-    show([invest('i-1', 'Canary Shares', 500000), invest('i-2', 'Canary Unknown', null)])
+    show([
+      invest('i-1', 'Canary Shares', 500000, { available: 600000 }),
+      invest('i-2', 'Canary Unknown', null),
+    ])
     await loaded('Canary Shares')
     const [total] = totalsOf('Investing')
-    expect(total).toHaveTextContent('$5,000.00')
-    expect(total).toHaveTextContent('$4.00')
+    expect(figuresOf('Investing')).toEqual(['$5,000.00', '$6,000.00'])
     expect(total).toHaveTextContent(ONE_UNKNOWN)
   })
 
@@ -264,9 +310,9 @@ describe('investment accounts', () => {
     const [usd, eur] = totalsOf('Investing')
     expect(usd).toHaveTextContent('$5,000.00')
     expect(usd).not.toHaveTextContent('whose value is unknown')
-    expect(eur).toHaveTextContent(DASH)
+    expect([...eur.children].map((c) => c.textContent).slice(1, 3)).toEqual([DASH, DASH])
     expect(eur).toHaveTextContent(ONE_UNKNOWN)
-    expect(eur).toHaveTextContent('€2.00')
+    expect(eur).not.toHaveTextContent('€2.00')
     expect(eur).not.toHaveTextContent('€0.00')
     expect(eur).not.toHaveTextContent('€1.00')
   })
@@ -329,8 +375,8 @@ describe('investment accounts', () => {
 
   it('counts cash that two investment accounts share once in the total', async () => {
     show([
-      invest('i-1', 'Canary Shares', 877700),
-      invest('i-2', 'Canary Funds', 777800),
+      invest('i-1', 'Canary Shares', 877700, { available: 988800 }),
+      invest('i-2', 'Canary Funds', 777800, { available: 888900 }),
       invest('i-3', 'Canary Unpriced', null),
       invest('i-4', 'Canary Value Only', 50, { valueOnly: true }),
       cashOf(['i-1', 'i-2', 'i-3', 'i-4']),
@@ -340,18 +386,19 @@ describe('investment accounts', () => {
     expect(cellsOf('Canary Funds')[1]).toBe('$7,778.00')
     // 1,000.00 and 1.00 of securities, 7,777.00 of cash, and 0.50.
     expect(totalsOf('Investing')[0]).toHaveTextContent(`Total${ONE_UNKNOWN}$8,778.50`)
+    expect(figuresOf('Investing')).toEqual(['$8,778.50', '$9,889.50'])
   })
 
   it('counts cash listed in the group of its closed investment account once', async () => {
     show([
-      invest('i-1', 'Canary Shut Shares', 777800, { closed: true }),
+      invest('i-1', 'Canary Shut Shares', 777800, { closed: true, available: 888900 }),
       { ...cashOf(['i-1']), groupUid: 'g-2' },
     ])
     await loaded('Canary Linked Cash')
-    expect(totalsOf('Investing')[0]).toHaveTextContent('Total$7,777.00')
+    expect(figuresOf('Investing')).toEqual(['$7,777.00', '$8,888.00'])
     await toggleClosed()
     expect(cellsOf('Canary Shut Shares')[1]).toBe('$7,778.00')
-    expect(totalsOf('Investing')[0]).toHaveTextContent('Total$7,778.00')
+    expect(figuresOf('Investing')).toEqual(['$7,778.00', '$8,889.00'])
   })
 
   it('has no heading for a group whose only account is hidden cash', async () => {

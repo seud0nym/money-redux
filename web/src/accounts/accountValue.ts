@@ -3,11 +3,16 @@ import type { components } from '../api/schema'
 type Account = components['schemas']['AccountSummary']
 
 /**
- * What the account lists show for an account: an investment account's whole value, null when it is
- * unknown, or any other account's balance.
+ * What the account lists show as an account's balance as at today: an investment account's whole
+ * value, null when it is unknown, or any other account's balance.
  */
 export function shownCents(a: Account): number | null {
   return a.kind === 'investment' ? (a.valueCents ?? null) : a.balanceCents
+}
+
+/** As {@link shownCents}, with every recorded transaction, those dated after today included. */
+export function shownAvailableCents(a: Account): number | null {
+  return a.kind === 'investment' ? (a.availableValueCents ?? null) : a.availableCents
 }
 
 /**
@@ -28,9 +33,14 @@ export function withoutCountedCash(accounts: Account[]): Account[] {
 
 /**
  * What adding up `listed` counts more than once, by currency: cash linked to several of the
- * investment accounts in it, or listed beside one that counts it too.
+ * investment accounts in it, or listed beside one that counts it too. `cents` says which of the
+ * cash account's balances the sum holds.
  */
-export function repeatedCash(listed: Account[], all: Account[]): Map<string, bigint> {
+export function repeatedCash(
+  listed: Account[],
+  all: Account[],
+  cents: (cash: Account) => number,
+): Map<string, bigint> {
   // An unknown value is not added up, so it counts no cash.
   const counting = new Set(
     listed.filter((a) => a.valueCents != null && !a.valueOnly).map((a) => a.uid),
@@ -42,7 +52,7 @@ export function repeatedCash(listed: Account[], all: Account[]): Map<string, big
       (listed.includes(cash) ? 1 : 0)
     if (times > 1) {
       const currency = cash.currency ?? ''
-      const extra = BigInt(cash.balanceCents) * BigInt(times - 1)
+      const extra = BigInt(cents(cash)) * BigInt(times - 1)
       out.set(currency, (out.get(currency) ?? 0n) + extra)
     }
   }

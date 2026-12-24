@@ -83,7 +83,8 @@ final class InvestmentsHandler {
       })
   static void list(Context ctx) {
     // One read transaction: in WAL mode it reads one snapshot, so the parts agree.
-    List<AccountHoldings> read = ServerApp.dsl(ctx).transactionResult(tx -> read(tx.dsl()));
+    LocalDate now = LocalDate.now(ctx.appData(ServerApp.CLOCK));
+    List<AccountHoldings> read = ServerApp.dsl(ctx).transactionResult(tx -> read(tx.dsl(), now));
     ctx.json(new InvestmentList(read.stream().map(AccountHoldings::account).toList()));
   }
 
@@ -91,19 +92,23 @@ final class InvestmentsHandler {
    * Every investment account in list order, closed ones included. Call it in a transaction, so that
    * its parts agree.
    */
-  static List<AccountHoldings> read(DSLContext dsl) {
-    // Prices and splits dated after today are not in effect yet.
-    String today = LocalDate.now().toString();
+  static List<AccountHoldings> read(DSLContext dsl, LocalDate now) {
+    // Transactions, prices and splits dated after today are not in effect yet.
+    String today = now.toString();
+    Map<Long, Long> future = FutureCash.sums(dsl, now);
     Map<Long, Long> balances =
         dsl.select(V_ACCOUNT_BALANCE.ACCOUNT_ID, V_ACCOUNT_BALANCE.BALANCE_CENTS)
             .from(V_ACCOUNT_BALANCE)
             .fetchMap(V_ACCOUNT_BALANCE.ACCOUNT_ID, V_ACCOUNT_BALANCE.BALANCE_CENTS);
+    // Cash as at today, as GET /api/accounts gives it.
+    balances.replaceAll((id, all) -> FutureCash.asAtToday(all, future, id));
 
     Map<Long, String> valuedOn =
         dsl.select(TXN.ACCOUNT_ID, DSL.max(TXN.POSTED_ON))
             .from(TXN)
             .where(TXN.KIND.eq("valuation"))
             .and(TXN.IS_VOID.eq(0L))
+            .and(TXN.POSTED_ON.le(today))
             .groupBy(TXN.ACCOUNT_ID)
             .fetchMap(r -> r.value1(), r -> r.value2());
 
@@ -132,6 +137,7 @@ final class InvestmentsHandler {
         .on(close.TXN_ID.eq(LOT_DISPOSAL.CLOSE_TXN_ID))
         .leftJoin(closeTxn)
         .on(closeTxn.ID.eq(close.TXN_ID))
+        .where(LOT_DISPOSAL.CLOSED_ON.le(today))
         .orderBy(LOT_DISPOSAL.ID)
         .forEach(
             r ->
@@ -164,6 +170,7 @@ final class InvestmentsHandler {
         .on(openTxn.ID.eq(open.TXN_ID))
         // A lot opened by a void activity counts nowhere, as the activity does not.
         .where(openTxn.IS_VOID.isNull().or(openTxn.IS_VOID.eq(0L)))
+        .and(INVESTMENT_LOT.OPENED_ON.le(today))
         .orderBy(INVESTMENT_LOT.ID)
         .forEach(
             r -> {

@@ -191,6 +191,7 @@ final class InvestmentValues {
         .where(ACCOUNT.KIND.eq("investment"))
         .and(TXN.ACCOUNT_ID.eq(ACCOUNT.ID))
         .and(TXN.IS_VOID.eq(0L))
+        .and(TXN.POSTED_ON.le(today))
         .and(INVESTMENT_TXN.TXN_ID.eq(TXN.ID))
         .and(INVESTMENT_TXN.SECURITY_ID.isNotNull())
         .groupBy(TXN.ACCOUNT_ID, INVESTMENT_TXN.SECURITY_ID, INVESTMENT_TXN.ACTIVITY, nextSplit);

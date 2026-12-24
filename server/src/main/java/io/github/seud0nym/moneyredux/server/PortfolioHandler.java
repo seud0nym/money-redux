@@ -10,6 +10,7 @@ import io.javalin.openapi.OpenApi;
 import io.javalin.openapi.OpenApiContent;
 import io.javalin.openapi.OpenApiResponse;
 import java.math.BigInteger;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -57,15 +58,16 @@ final class PortfolioHandler {
       })
   static void get(Context ctx) {
     // One read transaction: one snapshot for the base currency and the accounts.
-    ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> read(tx.dsl())));
+    LocalDate today = LocalDate.now(ctx.appData(ServerApp.CLOCK));
+    ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> read(tx.dsl(), today)));
   }
 
-  private static Portfolio read(DSLContext dsl) {
+  private static Portfolio read(DSLContext dsl, LocalDate today) {
     String base = dsl.select(BOOK.BASE_CURRENCY_CODE).from(BOOK).fetchOne(BOOK.BASE_CURRENCY_CODE);
     if (base == null) {
       throw new ApiException(409, ErrorCode.NO_BASE_CURRENCY, Map.of());
     }
-    return portfolio(base, InvestmentsHandler.read(dsl));
+    return portfolio(base, InvestmentsHandler.read(dsl, today));
   }
 
   private static Portfolio portfolio(String base, List<AccountHoldings> all) {

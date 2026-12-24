@@ -6,6 +6,8 @@ import io.javalin.openapi.OpenApiNullable;
  * Body of {@code GET /api/accounts/{uid}}. Only the last characters of the number are ever
  * returned; the full number is never read by this endpoint.
  *
+ * @param balanceCents the balance as at today (the server's date), void transactions excluded
+ * @param availableCents the balance with every recorded transaction, future ones included
  * @param currencyLocked the account came from Money, or a transaction or a schedule refers to it,
  *     so its currency cannot change ({@code ACCOUNT_CURRENCY_LOCKED})
  * @param institutionUid the institution, or null
@@ -33,6 +35,7 @@ public record AccountDetail(
     String currency,
     boolean currencyLocked,
     long balanceCents,
+    long availableCents,
     long clearedBalanceCents,
     long reconciledBalanceCents,
     boolean closed,

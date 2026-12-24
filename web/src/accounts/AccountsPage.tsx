@@ -9,6 +9,8 @@ import {
   Table,
   Text,
   Title,
+  Tooltip,
+  UnstyledButton,
 } from '@mantine/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -16,11 +18,12 @@ import { Link } from 'react-router-dom'
 import type { components } from '../api/schema'
 import { useMinorUnits } from '../api/useCurrencies'
 import { Amount } from '../app/Amount'
+import { TOOLTIP_EVENTS } from '../app/iconButton'
 import type { MinorUnits } from '../lib/currency'
 import { formatScaled } from '../lib/scaled'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { FavouriteStar } from './FavouriteStar'
-import { repeatedCash, shownCents, withoutCountedCash } from './accountValue'
+import { repeatedCash, shownAvailableCents, shownCents, withoutCountedCash } from './accountValue'
 import { useAccounts } from './useAccounts'
 
 type Account = components['schemas']['AccountSummary']
@@ -33,26 +36,49 @@ interface Section {
 
 /**
  * Per-currency totals as exact integers: a group can hold accounts in more than one currency. An
- * account of unknown value is counted in `unknown`, not in the balance, which is null when no
+ * account of unknown value is counted in `unknown`, not in either total, which is null when no
  * account has a known one. Cash that several values count is added up once. `all` is every account of
  * the book.
  */
 function totals(accounts: Account[], all: Account[]) {
-  const sums = new Map<string, { balance: bigint | null; cleared: bigint; unknown: number }>()
+  const sums = new Map<
+    string,
+    { balance: bigint | null; available: bigint | null; unknown: number }
+  >()
   for (const a of accounts) {
     const currency = a.currency ?? ''
-    const sum = sums.get(currency) ?? { balance: null, cleared: 0n, unknown: 0 }
-    const cents = shownCents(a)
-    if (cents === null) sum.unknown += 1
-    else sum.balance = (sum.balance ?? 0n) + BigInt(cents)
-    sum.cleared += BigInt(a.clearedBalanceCents)
+    const sum = sums.get(currency) ?? { balance: null, available: null, unknown: 0 }
+    const balance = shownCents(a)
+    const available = shownAvailableCents(a)
+    if (balance === null || available === null) sum.unknown += 1
+    else {
+      sum.balance = (sum.balance ?? 0n) + BigInt(balance)
+      sum.available = (sum.available ?? 0n) + BigInt(available)
+    }
     sums.set(currency, sum)
   }
-  for (const [currency, extra] of repeatedCash(accounts, all)) {
+  for (const [currency, extra] of repeatedCash(accounts, all, (c) => c.balanceCents)) {
     const sum = sums.get(currency)
     if (sum && sum.balance !== null) sum.balance -= extra
   }
+  for (const [currency, extra] of repeatedCash(accounts, all, (c) => c.availableCents)) {
+    const sum = sums.get(currency)
+    if (sum && sum.available !== null) sum.available -= extra
+  }
   return [...sums.entries()]
+}
+
+/** A column heading that says what its figure means, on hover, focus or touch. */
+function ExplainedHeading({ label, hint }: { label: string; hint: string }) {
+  return (
+    <Table.Th ta="right">
+      <Tooltip label={hint} multiline w={260} events={{ ...TOOLTIP_EVENTS, touch: true }}>
+        <UnstyledButton fz="inherit" fw="inherit">
+          {label}
+        </UnstyledButton>
+      </Tooltip>
+    </Table.Th>
+  )
 }
 
 function AccountSection({
@@ -79,8 +105,8 @@ function AccountSection({
         <Table.Thead>
           <Table.Tr>
             <Table.Th>{t('accounts.name')}</Table.Th>
-            <Table.Th ta="right">{t('accounts.balance')}</Table.Th>
-            <Table.Th ta="right">{t('accounts.cleared')}</Table.Th>
+            <ExplainedHeading label={t('accounts.balance')} hint={t('accounts.balanceHint')} />
+            <ExplainedHeading label={t('accounts.available')} hint={t('accounts.availableHint')} />
             <Table.Th />
           </Table.Tr>
         </Table.Thead>
@@ -99,7 +125,7 @@ function AccountSection({
                 )}
               </Table.Td>
               <Table.Td ta="right">{money(shownCents(a), a.currency ?? '')}</Table.Td>
-              <Table.Td ta="right">{money(a.clearedBalanceCents, a.currency ?? '')}</Table.Td>
+              <Table.Td ta="right">{money(shownAvailableCents(a), a.currency ?? '')}</Table.Td>
               <Table.Td ta="right">
                 <Anchor
                   component={Link}
@@ -127,7 +153,7 @@ function AccountSection({
                 )}
               </Table.Th>
               <Table.Th ta="right">{money(sum.balance, currency)}</Table.Th>
-              <Table.Th ta="right">{money(sum.cleared, currency)}</Table.Th>
+              <Table.Th ta="right">{money(sum.available, currency)}</Table.Th>
               <Table.Th />
             </Table.Tr>
           ))}

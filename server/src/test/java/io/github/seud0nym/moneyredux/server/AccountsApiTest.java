@@ -22,7 +22,11 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,6 +47,32 @@ class AccountsApiTest {
   private WindowTracker tracker;
   private Javalin app;
 
+  /** 23:59 on 2030-12-31 at UTC+10: the last minute of a year, on the server's own calendar. */
+  private final MovableClock clock = new MovableClock(Instant.parse("2030-12-31T13:59:00Z"));
+
+  private static final class MovableClock extends Clock {
+    private volatile Instant now;
+
+    MovableClock(Instant now) {
+      this.now = now;
+    }
+
+    @Override
+    public ZoneId getZone() {
+      return ZoneOffset.ofHours(10);
+    }
+
+    @Override
+    public Clock withZone(ZoneId zone) {
+      return Clock.fixed(now, zone);
+    }
+
+    @Override
+    public Instant instant() {
+      return now;
+    }
+  }
+
   @BeforeEach
   void start() throws Exception {
     Log log = Log.consoleOnly(new PrintStream(logBuffer, true, StandardCharsets.UTF_8));
@@ -58,7 +88,7 @@ class AccountsApiTest {
             true,
             Path.of("canary-data-dir").resolve("logs"),
             Duration.ofSeconds(15));
-    app = SignedInServer.create(c, log, tracker, null, book, null);
+    app = SignedInServer.create(c, log, tracker, null, book, clock, null);
     app.start(c.host(), c.port());
   }
 
@@ -116,12 +146,18 @@ class AccountsApiTest {
   }
 
   private void txn(String accountUid, long cents, String cleared, int isVoid) throws SQLException {
+    txnOn(accountUid, "2024-01-01", cents, cleared, isVoid);
+  }
+
+  private void txnOn(String accountUid, String date, long cents, String cleared, int isVoid)
+      throws SQLException {
     long accountId = id("account", accountUid);
     exec(
         "insert into txn(uid, account_id, posted_on, kind, amount_cents, cleared_state, is_void)"
-            + " values (?, ?, '2024-01-01', 'standard', ?, ?, ?)",
+            + " values (?, ?, ?, 'standard', ?, ?, ?)",
         Uid.next(),
         accountId,
+        date,
         cents,
         cleared,
         isVoid);
@@ -195,6 +231,52 @@ class AccountsApiTest {
 
     assertEquals(empty, accounts.get(3).get("uid").asText());
     assertEquals(0, accounts.get(3).get("balanceCents").asLong());
+  }
+
+  @Test
+  void balanceIsAsAtTodayAndAvailableAddsFutureTransactionsLeavingOutVoidOnes() throws Exception {
+    String cheque = account("CANARY_CHEQUE", "bank", null, null, 1);
+    String later = account("CANARY_LATER", "bank", null, null, 2);
+    String empty = account("CANARY_EMPTY", "bank", null, null, 3);
+    txnOn(cheque, "2030-12-30", 10_001, "cleared", 0);
+    txnOn(cheque, "2030-12-31", -2, "uncleared", 0); // today counts
+    txnOn(cheque, "2031-01-01", -30_000, "cleared", 0); // tomorrow
+    txnOn(cheque, "2999-12-31", 5, "uncleared", 0);
+    txnOn(cheque, "2030-12-31", 777_777, "cleared", 1); // void
+    txnOn(cheque, "2031-01-01", 888_888, "cleared", 1); // void
+    txnOn(later, "2031-02-28", -1, "uncleared", 0);
+
+    JsonNode accounts = get("/api/accounts", 200).get("accounts");
+
+    assertFigures(accounts.get(0), 9_999, -19_996);
+    assertEquals(-19_999, accounts.get(0).get("clearedBalanceCents").asLong());
+    assertFigures(accounts.get(1), 0, -1);
+    assertEquals(empty, accounts.get(2).get("uid").asText());
+    assertFigures(accounts.get(2), 0, 0);
+    for (JsonNode a : accounts) {
+      assertTrue(a.has("availableValueCents") && a.get("availableValueCents").isNull());
+    }
+    assertFigures(get("/api/accounts/" + cheque, 200), 9_999, -19_996);
+    assertFigures(get("/api/accounts/" + later, 200), 0, -1);
+  }
+
+  @Test
+  void aTransactionDatedTomorrowJoinsTheBalanceAfterMidnightWithoutARestart() throws Exception {
+    String cheque = account("CANARY_CHEQUE", "bank", null, null, 1);
+    txnOn(cheque, "2030-12-31", 100, "cleared", 0);
+    txnOn(cheque, "2031-01-01", 23, "cleared", 0);
+    assertFigures(get("/api/accounts", 200).get("accounts").get(0), 100, 123);
+
+    clock.now = Instant.parse("2030-12-31T14:00:00Z"); // midnight at UTC+10
+
+    assertFigures(get("/api/accounts", 200).get("accounts").get(0), 123, 123);
+    assertFigures(get("/api/accounts/" + cheque, 200), 123, 123);
+  }
+
+  private static void assertFigures(JsonNode account, long balance, long available) {
+    assertEquals(balance, account.path("balanceCents").asLong(), "balanceCents");
+    assertTrue(account.has("availableCents"), "availableCents is given");
+    assertEquals(available, account.get("availableCents").asLong(), "availableCents");
   }
 
   @Test

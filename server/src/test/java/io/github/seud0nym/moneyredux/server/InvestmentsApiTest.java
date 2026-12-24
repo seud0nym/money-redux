@@ -1936,6 +1936,56 @@ class InvestmentsApiTest {
     assertListValuesMatchInvestments();
   }
 
+  // ---- 11. as at today and available (issue 457) -----------------------------------------------
+
+  @Test
+  void valueIsAsAtTodayAndAvailableValueAddsOnlyFutureCash() throws Exception {
+    String bank = account("CANARY_CASH", "bank");
+    cash(bank, "2024-01-01", 7_000);
+    cash(bank, "2999-01-01", 100);
+    txn(bank, "2999-01-01", "standard", 9_999, 1); // void
+    String a = account("CANARY_SHARES", "investment", "AUD", false, 0, null, bank);
+    cash(a, "2024-01-01", 48_000);
+    cash(a, "2999-12-31", -500);
+    String held = security("CANARY_FUND held");
+    inv(a, "2024-01-01", held, "buy", 10 * U);
+    inv(a, "2999-01-01", held, "buy", 5 * U);
+    inv(a, "2999-01-01", security("CANARY_FUND unpriced, not yet held"), "buy", U);
+    price(held, "2024-02-01", cents(100));
+
+    JsonNode listed = listedAccount(a);
+
+    assertCents(56_000, listed, "valueCents"); // 1,000 + 48,000 + 7,000
+    assertCents(55_600, listed, "availableValueCents"); // and -500 + 100
+    assertCents(48_000, listed, "balanceCents");
+    assertCents(47_500, listed, "availableCents");
+    assertCents(7_000, listedAccount(bank), "balanceCents");
+    assertCents(7_100, listedAccount(bank), "availableCents");
+    assertNullField(listedAccount(bank), "availableValueCents");
+
+    JsonNode invested = accountOf(a);
+    assertCents(56_000, invested, "valueCents");
+    assertCents(48_000, invested, "cashCents");
+    assertCents(7_000, invested.get("linkedCash").get(0), "balanceCents");
+    assertCents(1_000, invested, "marketValueCents");
+  }
+
+  @Test
+  void availableValueOfAValueOnlyAccountIsItsAvailableAndIsNullWhenTheValueIs() throws Exception {
+    String v = valueOnly("CANARY_PROP", "investment");
+    cash(v, "2024-01-01", 100_000);
+    cash(v, "2999-01-01", 1);
+    String unpriced = account("CANARY_SHARES", "investment");
+    cash(unpriced, "2999-01-01", 25);
+    inv(unpriced, "2024-01-01", security("CANARY_FUND"), "buy", U);
+
+    assertCents(100_000, listedAccount(v), "valueCents");
+    assertCents(100_001, listedAccount(v), "availableValueCents");
+    assertNullField(listedAccount(unpriced), "valueCents");
+    assertTrue(listedAccount(unpriced).has("availableValueCents"));
+    assertNullField(listedAccount(unpriced), "availableValueCents");
+  }
+
   @Test
   void voidTransactionsAndVoidActivitiesDoNotChangeTheListValue() throws Exception {
     String bank = account("CANARY_CASH", "bank");
