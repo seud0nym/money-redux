@@ -155,6 +155,18 @@ final class RequestBody {
     return out;
   }
 
+  /** An object holding only {@code allowed} properties, or null when absent or null. */
+  RequestBody optionalObject(String field, Set<String> allowed) {
+    Object v = map.get(field);
+    if (v == null) {
+      return null;
+    }
+    if (!(v instanceof Map<?, ?> m)) {
+      throw badRequest(at(field));
+    }
+    return of(m, allowed, at(field), at(field) + ".");
+  }
+
   /** An array of strings, at most {@code max} long, or null when absent or null. */
   List<String> optionalStrings(String field, int max) {
     Object v = map.get(field);

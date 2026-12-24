@@ -254,7 +254,10 @@ class NewBookApiTest {
         send(
             "PUT",
             "/api/settings",
-            "{\"locale\":\"ja-JP\",\"fyStartMonth\":1,\"fyStartDay\":1,\"firstDayOfWeek\":1}"));
+            "{\"locale\":\"ja-JP\",\"fyStartMonth\":1,\"fyStartDay\":1,\"firstDayOfWeek\":1,"
+                + "\"version\":"
+                + ok(get("/api/settings")).required("version").asLong()
+                + "}"));
     assertEquals("JPY", ok(get(NEW)).required("defaultBaseCurrency").asText());
   }
 

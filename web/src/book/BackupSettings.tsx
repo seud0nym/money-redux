@@ -206,11 +206,30 @@ function OwnPassword({
   )
 }
 
+/** What the user is told of the book that is replaced, and confirms, by the state it is in. */
+const REPLACES = {
+  open: {
+    title: 'book.backup.replacesTitle',
+    text: 'book.backup.replaces',
+    understood: 'book.backup.replaceUnderstood',
+  },
+  locked: {
+    title: 'book.backup.setAsideTitle',
+    text: 'book.backup.setAside',
+    understood: 'book.backup.setAsideUnderstood',
+  },
+  damaged: {
+    title: 'book.backup.damagedTitle',
+    text: 'book.backup.damaged',
+    understood: 'book.backup.damagedUnderstood',
+  },
+} as const
+
 /**
  * Restore from a backup: the file, its password, and the password or recovery key of the book in it.
  *
- * @param over what the backup's book takes the place of: a book, open or locked, is kept, and the
- *     user must confirm it
+ * @param over what the backup's book takes the place of: a book, open or not, is kept, and the user
+ *     must confirm it
  */
 export function RestoreBackup({ over, onBack }: { over: RestoreOver; onBack: () => void }) {
   const { t } = useTranslation()
@@ -221,15 +240,14 @@ export function RestoreBackup({ over, onBack }: { over: RestoreOver; onBack: () 
   const [withKey, setWithKey] = useState(false)
   const [bookSecret, setBookSecret] = useState('')
   const [understood, setUnderstood] = useState(false)
-  // Not for a locked book: its password may be what was lost.
+  // Not for a locked or damaged book: the password may be what was lost.
   const asked = useBookPasswordAsked() && over === 'open'
   const [ownPassword, setOwnPassword] = useState('')
-  const replaces = over !== 'nothing'
 
   const ready =
     file &&
     backupPassword &&
-    (understood || !replaces) &&
+    (understood || over === 'nothing') &&
     (ownPassword || !asked) &&
     !machineKeyBusy
   const code = codeOf(restore.error)
@@ -327,15 +345,10 @@ export function RestoreBackup({ over, onBack }: { over: RestoreOver; onBack: () 
         >
           {withKey ? t('book.backup.usePassword') : t('book.backup.useRecoveryKey')}
         </Button>
-        {replaces && (
+        {over !== 'nothing' && (
           <>
-            <Alert
-              color="yellow"
-              title={
-                over === 'open' ? t('book.backup.replacesTitle') : t('book.backup.setAsideTitle')
-              }
-            >
-              {over === 'open' ? t('book.backup.replaces') : t('book.backup.setAside')}
+            <Alert color="yellow" title={t(REPLACES[over].title)}>
+              {t(REPLACES[over].text)}
             </Alert>
             {asked && (
               <OwnPassword
@@ -345,11 +358,7 @@ export function RestoreBackup({ over, onBack }: { over: RestoreOver; onBack: () 
               />
             )}
             <Checkbox
-              label={
-                over === 'open'
-                  ? t('book.backup.replaceUnderstood')
-                  : t('book.backup.setAsideUnderstood')
-              }
+              label={t(REPLACES[over].understood)}
               checked={understood}
               onChange={(e) => setUnderstood(e.currentTarget.checked)}
               disabled={restore.isPending}
@@ -359,7 +368,7 @@ export function RestoreBackup({ over, onBack }: { over: RestoreOver; onBack: () 
         <Group>
           <Button
             type="submit"
-            color={replaces ? 'red' : undefined}
+            color={over === 'nothing' ? undefined : 'red'}
             loading={restore.isPending}
             disabled={!ready}
           >

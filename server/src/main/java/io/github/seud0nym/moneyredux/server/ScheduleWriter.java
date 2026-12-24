@@ -358,6 +358,11 @@ final class ScheduleWriter {
             .fetch()) {
       digest(md, 'e', r);
     }
+    return version(md);
+  }
+
+  /** The first 53 bits of the digest. */
+  static long version(MessageDigest md) {
     byte[] h = md.digest();
     long v = 0;
     for (int i = 0; i < Long.BYTES; i++) {
@@ -368,8 +373,13 @@ final class ScheduleWriter {
 
   /** Feeds one row to the digest, each value with its length, so no two rows read the same. */
   static void digest(MessageDigest md, char table, Record r) {
+    digestValues(md, table, r.intoArray());
+  }
+
+  /** As {@link #digest}, for values that are not a whole row. */
+  static void digestValues(MessageDigest md, char table, Object... row) {
     StringBuilder b = new StringBuilder().append(table);
-    for (Object v : r.intoArray()) {
+    for (Object v : row) {
       if (v == null) {
         b.append("|n");
       } else {

@@ -554,7 +554,7 @@ Download settings (OFX URL, FID) are added with that feature.
 | `kind` | TEXT enum | no | `bank`, `credit_card`, `cash`, `asset`, `liability`, `loan`, `investment`. Fixed: behaviour depends on it |
 | `account_group_id` | FK `account_group` SET NULL | yes | null: shown under a heading for its kind (an i18n key). A new account, imported or made in the app, takes its kind's `account_kind_default` group, or null when the kind has none |
 | `institution_id` | FK `institution` SET NULL | yes | |
-| `currency_code` | FK `currency` RESTRICT | no | fixed on an account from Money, or once a transaction or a schedule refers to the account (D21) |
+| `currency_code` | FK `currency` RESTRICT | no | fixed on an account from Money, or once a transaction, a statement or a schedule refers to the account (D21) |
 | `opened_on` | TEXT date | no | |
 | `closed_on` | TEXT date | yes | `>= opened_on`; closed accounts keep history and drop out of pickers |
 | `related_account_id` | FK `account` SET NULL | yes | an investment account's linked cash account. `CHECK (related_account_id != id)` |
@@ -1299,7 +1299,8 @@ password the user chooses.
   name, which refuses one that is there, and its own name is then dropped (a file system without hard links gets the
   claim that a new book gets: `Book.publishByClaim`).
 - **Every window learns that it is another book.** The book's state carries `replacements`, which counts the restores
-  over an open or locked book since the server started. A window that sees it change drops its data and makes its screens afresh,
+  over a book, open or not, since the server started. A window that sees it change drops its data and makes its screens
+  afresh,
   even if it missed the states in between, so no form of the old book is saved into the new one.
 - **When.** With no book (the setup screen), over an open book, or over a locked one (the unlock screen), once the user
   confirms that it is replaced. A key file found without its book, or beside a plain one, is set aside as
@@ -1328,9 +1329,23 @@ password the user chooses.
   destroy the one an earlier restore kept: a restore over a locked book first gives any `.replaced-` book a
   `.set-aside-` name with the same time, so that it is no longer deleted either. If the app stops halfway, the next
   start gives that book its key file.
-- **A plain book too damaged to open** still stops the start, so there is no screen to restore from: move the book file
-  away, with its `-wal` and `-journal` if they are there, and start the app again. They hold part of that book, and a
-  restore fails while the `-wal` is there.
+- **A plain book too damaged to open, or a file that is no book** (issue #527): the server starts all the same, in state
+  `DAMAGED`, and its only screen offers a restore. The file is set aside as a locked book is, with a key file beside it
+  (an encrypted book cut short looks like no book at all; the start's recovery leaves the key file beside one too
+  short to tell) and its logs. `confirmReplace` is `damaged`; every other route that needs the book answers
+  `BOOK_DAMAGED`. What makes a book damaged (`Book.damaged`):
+  - SQLite says so (`SQLITE_CORRUPT`, `SQLITE_NOTADB`) of a plain book, or the file has no migration history, or it is
+    neither plain SQLite nor the size of an encrypted book.
+  - Any other failure still stops the start, and no replacement is offered: a book in use, one that may not be read,
+    a migration that fails. Nor is one offered for a book reached through a symbolic link, which a restore never
+    replaces, nor when a newer SQLite than the app's changed the file (its header or its write-ahead log says),
+    since SQLite reports a schema it is too old to read as damage: that book may only need a newer app.
+  - Before the book is opened for writing, what opening it reads is read through a read-only connection, and every
+    table if it is to be migrated. So damage is found before anything is written. Damage elsewhere does not stop the
+    book from opening, since the rest of it can still be used. Damage that this reading misses (in an index, say) and
+    a migration then meets leads to the same screen, but migrations before it may have been kept.
+  - A plain book whose first bytes are damaged, and whose size is a whole number of pages, looks like an encrypted one.
+    It starts `LOCKED`, and the unlock screen offers the restore.
 
 ### D15. Re-importing a Money file (confirmed 2026-12-05; entries made in the app, 2026-12-22; tidying, 2026-12-23)
 
@@ -1889,8 +1904,9 @@ How it is used:
   book route behind a read lock (a lock or an unlock takes the write lock, so a book is never closed under a
   request); `BookHandler` serves the state, unlock, lock, setup and recovery-key routes; `BookStarter` starts
   `NO_BOOK` (no directory entry at the path; a link to nothing is not vacant), `LOCKED` (the file's first 16 bytes
-  are not SQLite's plain header and its size is a whole number of 512-byte pages; any other size is `NOT_A_BOOK`) or
-  `UNLOCKED` (a plain book, opened as before). The secret routes read their JSON with a streaming parser into
+  are not SQLite's plain header and its size is a whole number of 512-byte pages; any other size is `NOT_A_BOOK`),
+  `DAMAGED` (a plain book too damaged to open, or no book: D13) or `UNLOCKED` (a plain book, opened as before). The
+  secret routes read their JSON with a streaming parser into
   `char[]` (`SecretBody`, reading at most 8 KiB from the request), so the password and a typed recovery key are not
   a `String` there and are zeroed after use. The exception is a password not already in NFC: `PasswordKey.utf8Nfc`
   normalises it through a `String`, which cannot be zeroed (D18.2). *Lock now* waits for running requests (up to
@@ -2163,6 +2179,7 @@ the routes), with Settings → Security in the web:
   | Code | HTTP | When |
   |---|---|---|
   | `BOOK_LOCKED` | 423 | Any book route while locked or re-keying |
+  | `BOOK_DAMAGED` | 423 | Any route that needs the book, but a restore, while it is too damaged to open (D13) |
   | `UNLOCK_FAILED` | 401 | Wrong password or wrong recovery key. One code for both, and for a wrap that fails its check |
   | `UNLOCK_THROTTLED` | 429 | `retryAfterSeconds` |
   | `SECRET_NEEDS_TLS` | 403 | Server mode, a route that carries a secret, over plain HTTP from a client that is not loopback (D18.5) |
@@ -2212,7 +2229,8 @@ the routes), with Settings → Security in the web:
 - **A plain book shows a lasting notice** on the main screen: *This book is not encrypted. Anyone who can read your
   files, your backups or your disk can read it.* With the action *Encrypt*. It cannot be dismissed for good, only
   for the session.
-- `GET /api/book/state` returns `NO_BOOK`, `LOCKED`, `UNLOCKED` or `REKEYING`, and `encrypted` (true or false), so
+- `GET /api/book/state` returns `NO_BOOK`, `LOCKED`, `DAMAGED`, `UNLOCKED` or `REKEYING`, and `encrypted` (true or
+  false), so
   the web knows which screen to show.
 - *Built (#272):* `POST /api/book/setup/key` takes the password and returns the recovery key, keeping the data key
   and wraps in memory only; `POST /api/book/setup/encrypted` takes the last group typed back (`RECOVERY_NOT_CONFIRMED`
@@ -2492,11 +2510,12 @@ entry begun before the change and saved after it.
 
 - the account has a `mny_id`, even with no transaction; or
 - a transaction is in it; or
+- a statement is against it (D22, issue #531), as its balances are in the account's currency; or
 - a schedule is paid from it or has a transfer line to it, ended schedules included. Deleting the schedule frees it.
 
 `AccountDetail.currencyLocked` says so in advance. And every amount entered against an account names the currency it was
 entered in: `currencyCode` on a transaction, a valuation and a schedule with an account, and `transferCurrencyCode`
-beside a transfer line's `transferAmountCents`. When the account is now in another, the write is refused
+beside a transfer line's `transferAmountCents`; `currencyCode` on a statement's details too (issue #531). When the account is now in another, the write is refused
 (`ACCOUNT_CURRENCY_CHANGED`, 409) with nothing written, as a security's price already is. The check and the write are
 under one write lock. A schedule's transfer line has no amount in the other account's currency, so it names none.
 
@@ -2530,6 +2549,9 @@ account can be) and not accounts kept by valuation (`is_value_only`).
 - The list has every transaction of the account that is neither reconciled nor void, except one ticked for another
   unfinished statement, which stays that statement's. A tick makes one `cleared` and links it to the statement; an untick
   makes it `uncleared` and on no statement.
+- The running balance in the list starts from the statement's opening balance and adds each listed transaction, ticked
+  or not, so it does not depend on what is reconciled elsewhere in the register.
+- One voided after it was ticked is no longer listed or counted, and finishing takes it off the statement.
 - One already `cleared` and dated on or before the statement date starts ticked.
 - difference = closing balance - (opening balance + transactions ticked for this statement).
 - A transfer's two sides are ticked separately, each in its own account.
@@ -2544,12 +2566,16 @@ account can be) and not accounts kept by valuation (`is_value_only`).
   postpones, or enters an adjustment for the difference, dated on the statement date, in a category they pick. A
   statement has one adjustment: when the difference changes later, entering it again changes the linked transaction, or
   deletes it when none is needed. The link is never moved to a second one, which would leave the first behind.
+- A transaction the statement entered that has since been split or made a transfer in the register, or that another
+  statement has ticked, is neither changed nor deleted from the statement's details or by entering the adjustment again: the
+  request is refused, and the user changes it in the register.
 - A postponed statement keeps its details and ticks. A new one cannot be started while one is unfinished.
 - Discard removes an unfinished statement, and undo the account's latest finished one, after asking. Both do the same:
   - the transactions it ticked go back to `uncleared`;
   - those in `statement_cleared_before` go back to `cleared`, ticked at the time or not, unless one is on another
     statement by then;
-  - the fees, interest and adjustment it entered are deleted, ticked or not, so starting again does not enter them twice;
+  - the fees, interest and adjustment it entered are deleted, ticked or not, so starting again does not enter them twice,
+    unless one is ticked for another statement by then: it is that statement's, and stays;
   - other transactions added or changed meanwhile stay as they are.
 - There is no action to reopen a finished statement: it becomes unfinished only as the next point says.
 - The account's finished statements are listed. Money keeps none, so the list starts empty.

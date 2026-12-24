@@ -96,7 +96,8 @@ public final class Main {
     if (config.mode() == Mode.SERVER) {
       runServer(config, log);
     } else {
-      runStandalone(config, log, new AppWindow(config.dataDir().resolve("browser")));
+      runStandalone(
+          config, log, new AppWindow(config.dataDir().resolve("browser"), config.bookFlags()));
     }
   }
 

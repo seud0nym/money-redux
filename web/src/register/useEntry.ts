@@ -7,6 +7,7 @@ import type { components } from '../api/schema'
 export type TxnDetail = components['schemas']['TxnDetail']
 export type TxnInput = components['schemas']['TxnInput']
 export type PayeeItem = components['schemas']['PayeeItem']
+export type PayeeLast = components['schemas']['PayeeLast']
 export type CategoryItem = components['schemas']['CategoryItem']
 
 /** How many matches a picker shows. */
@@ -79,13 +80,16 @@ export function useCreateCategory() {
   })
 }
 
-/** The payee's latest transaction in the account, to copy on entry, or null when it has none. */
-export async function readLast(payeeUid: string, accountUid: string): Promise<TxnDetail | null> {
+/**
+ * What to fill in for a payee picked in the account: its latest transaction there or in another
+ * account, or only a category (its default one, or that of a transaction in another currency).
+ */
+export async function readLast(payeeUid: string, accountUid: string): Promise<PayeeLast> {
   const { data, error } = await api.GET('/api/payees/{uid}/last', {
     params: { path: { uid: payeeUid }, query: { account: accountUid } },
   })
   if (error || !data) throw apiError(error)
-  return data.transaction ?? null
+  return data
 }
 
 /** One transaction with its lines, for editing. Read afresh each time an editor opens. */

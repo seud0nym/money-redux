@@ -199,11 +199,15 @@ final class PayeesHandler {
       methods = HttpMethod.GET,
       operationId = "lastPayeeTransaction",
       summary =
-          "The payee's latest transaction in an account, for entry to copy its category and amount",
+          "What entry fills in for a payee: the lines and amount of its latest transaction in the"
+              + " account or another one, or only a category",
       tags = {"Payees"},
       pathParams = {@OpenApiParam(name = "uid", required = true, description = "The payee")},
       queryParams = {
-        @OpenApiParam(name = "account", required = true, description = "The account to look in")
+        @OpenApiParam(
+            name = "account",
+            required = true,
+            description = "The account entered in, looked in first")
       },
       responses = {
         @OpenApiResponse(
@@ -223,9 +227,8 @@ final class PayeesHandler {
     }
     String uid = ctx.pathParam("uid");
     ctx.json(
-        new PayeeLast(
-            ServerApp.dsl(ctx)
-                .transactionResult(tx -> new TxnStore(tx.dsl()).lastForPayee(uid, account))));
+        ServerApp.dsl(ctx)
+            .transactionResult(tx -> new TxnStore(tx.dsl()).lastForPayee(uid, account)));
   }
 
   @OpenApi(

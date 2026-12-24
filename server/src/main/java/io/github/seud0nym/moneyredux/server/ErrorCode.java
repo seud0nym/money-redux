@@ -122,11 +122,32 @@ public enum ErrorCode {
    * and the entry has changed since.
    */
   UID_IN_USE,
+  /** Statements: an investment account, or one kept by valuation, is not reconciled. HTTP 409. */
+  ACCOUNT_NOT_RECONCILABLE,
+  /** Statements: the account has an unfinished statement: finish or discard it first. HTTP 409. */
+  STATEMENT_UNFINISHED,
+  /** Statements: the statement is finished, so it can only be read or undone. HTTP 409. */
+  STATEMENT_FINISHED,
+  /** Statements: the difference is not zero, so the statement cannot be finished. HTTP 409. */
+  STATEMENT_NOT_BALANCED,
+  /** Statements: only the account's latest finished statement can be undone. HTTP 409. */
+  STATEMENT_NOT_LATEST,
+  /**
+   * Statements: the transaction in {@code field} cannot be ticked, as it is not in the statement's
+   * list: it is void, reconciled, or ticked for another statement. HTTP 409.
+   */
+  STATEMENT_TXN_NOT_LISTED,
+  /**
+   * Statements: the transaction the statement entered ({@code field}: {@code fee}, {@code interest}
+   * or {@code adjustment}) has been split or made a transfer, or is ticked for another statement,
+   * so it cannot be changed or deleted from the statement; change it in the register. HTTP 409.
+   */
+  STATEMENT_ENTRY_LOCKED,
   /** Accounts: {@code kind} cannot change once the account exists. */
   ACCOUNT_KIND_FIXED,
   /**
    * Accounts: {@code currencyCode} cannot change on an account imported from Money, or once a
-   * transaction or a schedule refers to the account.
+   * transaction, a statement or a schedule refers to the account.
    */
   ACCOUNT_CURRENCY_LOCKED,
   /**
@@ -168,6 +189,11 @@ public enum ErrorCode {
    * (docs/schema-design.md D18.4). HTTP 423.
    */
   BOOK_LOCKED,
+  /**
+   * A route that needs the book, while the file at its place is damaged or no book at all: only a
+   * restore, which sets that file aside, helps (D13). HTTP 423.
+   */
+  BOOK_DAMAGED,
   /** Unlock, or show the recovery key: the password or the recovery key is wrong. HTTP 401. */
   UNLOCK_FAILED,
   /** Sign-in: the name or the password is wrong; which one is not said. HTTP 401. */

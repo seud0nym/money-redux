@@ -23,10 +23,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
 import org.jooq.Record1;
+import org.jooq.Record2;
 import org.jooq.Select;
 import org.jooq.UpdatableRecord;
 import org.jooq.impl.DSL;
@@ -170,9 +172,7 @@ public final class TxnStore {
                         r.get(c0.UID),
                         r.get(c0.UID) == null
                             ? List.of()
-                            : Stream.of(r.get(c2.NAME), r.get(c1.NAME), r.get(c0.NAME))
-                                .filter(Objects::nonNull)
-                                .toList(),
+                            : path(r.get(c2.NAME), r.get(c1.NAME), r.get(c0.NAME)),
                         r.get(s.MEMO),
                         r.get(otherAccount.UID),
                         r.get(otherTxn.UID),
@@ -196,32 +196,105 @@ public final class TxnStore {
   }
 
   /**
-   * The payee's latest transaction in the account, for entry to copy: the latest date, then the one
-   * entered last; standard, not void and holding no investment cash. Null when there is none.
+   * What entry fills in for a payee picked in the account: the payee's latest transaction there,
+   * else its latest usable one in another account, else its default category. The latest is the one
+   * with the latest date, then the one entered last; only standard transactions that are not void
+   * and hold no investment cash count.
+   *
+   * <p>From another account, a transaction with a transfer is not usable: the accounts it moved
+   * money between say nothing about this one, and either side may be the latest. Amounts are copied
+   * only from an account in this account's currency. From one in another currency only the category
+   * is, so a transaction there is usable only if it has a single line, with a category.
    */
-  TxnDetail lastForPayee(String payeeUid, String accountUid) {
+  PayeeLast lastForPayee(String payeeUid, String accountUid) {
     Acct account = account(accountUid);
-    Long payeeId =
-        dsl.select(PAYEE.ID).from(PAYEE).where(PAYEE.UID.eq(payeeUid)).fetchOne(PAYEE.ID);
-    if (account == null || payeeId == null) {
+    Record2<Long, Long> payee =
+        dsl.select(PAYEE.ID, PAYEE.DEFAULT_CATEGORY_ID)
+            .from(PAYEE)
+            .where(PAYEE.UID.eq(payeeUid))
+            .fetchOne();
+    if (account == null || payee == null) {
       throw notFound();
     }
-    Long id =
-        dsl.select(TXN.ID)
-            .from(TXN)
-            .where(TXN.PAYEE_ID.eq(payeeId))
-            .and(TXN.ACCOUNT_ID.eq(account.id()))
-            .and(TXN.KIND.eq(STANDARD))
-            .and(TXN.IS_VOID.eq(0L))
-            .andNotExists(
-                DSL.selectOne()
-                    .from(TXN_SPLIT)
-                    .where(TXN_SPLIT.TXN_ID.eq(TXN.ID))
-                    .and(TXN_SPLIT.INVESTMENT_TXN_ID.isNotNull()))
-            .orderBy(TXN.POSTED_ON.desc(), TXN.ID.desc())
-            .limit(1)
-            .fetchOne(TXN.ID);
-    return id == null ? null : detail(id);
+    long payeeId = payee.get(PAYEE.ID);
+    Long here = latest(payeeId, TXN.ACCOUNT_ID.eq(account.id()));
+    if (here != null) {
+      return new PayeeLast(PayeeLast.THIS_ACCOUNT, detail(here), null);
+    }
+    Condition sameCurrency = ACCOUNT.CURRENCY_CODE.eq(account.currency());
+    Long elsewhere =
+        latest(
+            payeeId,
+            TXN.ACCOUNT_ID
+                .ne(account.id())
+                .andNotExists(lineWith(TXN_SPLIT.TRANSFER_SPLIT_ID.isNotNull()))
+                .and(
+                    sameCurrency.or(
+                        DSL.exists(lineWith(TXN_SPLIT.CATEGORY_ID.isNotNull()))
+                            .and(
+                                DSL.field(
+                                        DSL.selectCount()
+                                            .from(TXN_SPLIT)
+                                            .where(TXN_SPLIT.TXN_ID.eq(TXN.ID)))
+                                    .eq(1)))));
+    if (elsewhere != null) {
+      TxnDetail last = detail(elsewhere);
+      if (account.currency().equals(account(last.accountUid()).currency())) {
+        return new PayeeLast(PayeeLast.OTHER_ACCOUNT, last, null);
+      }
+      TxnSplitDetail line = last.splits().getFirst();
+      return new PayeeLast(
+          PayeeLast.OTHER_ACCOUNT,
+          null,
+          new PayeeCategory(line.categoryUid(), line.categoryPath()));
+    }
+    Long categoryId = payee.get(PAYEE.DEFAULT_CATEGORY_ID);
+    return categoryId == null
+        ? new PayeeLast(PayeeLast.NONE, null, null)
+        : new PayeeLast(PayeeLast.DEFAULT_CATEGORY, null, category(categoryId));
+  }
+
+  /** The id of the payee's latest transaction that entry may copy, or null when there is none. */
+  private Long latest(long payeeId, Condition where) {
+    return dsl.select(TXN.ID)
+        .from(TXN)
+        .join(ACCOUNT)
+        .on(ACCOUNT.ID.eq(TXN.ACCOUNT_ID))
+        .where(TXN.PAYEE_ID.eq(payeeId))
+        .and(TXN.KIND.eq(STANDARD))
+        .and(TXN.IS_VOID.eq(0L))
+        .andNotExists(lineWith(TXN_SPLIT.INVESTMENT_TXN_ID.isNotNull()))
+        .and(where)
+        .orderBy(TXN.POSTED_ON.desc(), TXN.ID.desc())
+        .limit(1)
+        .fetchOne(TXN.ID);
+  }
+
+  /** The lines, of the transaction a query is at, that the condition holds for. */
+  private static Select<Record1<Integer>> lineWith(Condition condition) {
+    return DSL.selectOne().from(TXN_SPLIT).where(TXN_SPLIT.TXN_ID.eq(TXN.ID)).and(condition);
+  }
+
+  private PayeeCategory category(long id) {
+    Category c0 = CATEGORY.as("c0");
+    Category c1 = CATEGORY.as("c1");
+    Category c2 = CATEGORY.as("c2");
+    return dsl.select(c0.UID, c0.NAME, c1.NAME, c2.NAME)
+        .from(c0)
+        .leftJoin(c1)
+        .on(c1.ID.eq(c0.PARENT_ID))
+        .leftJoin(c2)
+        .on(c2.ID.eq(c1.PARENT_ID))
+        .where(c0.ID.eq(id))
+        .fetchSingle(
+            r ->
+                new PayeeCategory(
+                    r.get(c0.UID), path(r.get(c2.NAME), r.get(c1.NAME), r.get(c0.NAME))));
+  }
+
+  /** A category's names from the top level down, without the levels it does not have. */
+  private static List<String> path(String... names) {
+    return Stream.of(names).filter(Objects::nonNull).toList();
   }
 
   // ---- writes ----------------------------------------------------------------------------------
@@ -822,7 +895,7 @@ public final class TxnStore {
   }
 
   /** Sets a field only when the value differs, so an unchanged row is not written or re-stamped. */
-  private static <T> void put(UpdatableRecord<?> r, Field<T> field, T value) {
+  static <T> void put(UpdatableRecord<?> r, Field<T> field, T value) {
     if (!Objects.equals(r.get(field), value)) {
       r.set(field, value);
     }

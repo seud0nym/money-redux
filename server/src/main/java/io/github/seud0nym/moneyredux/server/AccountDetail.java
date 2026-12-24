@@ -8,8 +8,8 @@ import io.javalin.openapi.OpenApiNullable;
  *
  * @param balanceCents the balance as at today (the server's date), void transactions excluded
  * @param availableCents the balance with every recorded transaction, future ones included
- * @param currencyLocked the account came from Money, or a transaction or a schedule refers to it,
- *     so its currency cannot change ({@code ACCOUNT_CURRENCY_LOCKED})
+ * @param currencyLocked the account came from Money, or a transaction, a statement or a schedule
+ *     refers to it, so its currency cannot change ({@code ACCOUNT_CURRENCY_LOCKED})
  * @param institutionUid the institution, or null
  * @param institutionName its name, or null
  * @param accountNumberLast4 last characters as the institution shows them (at most 4), or null

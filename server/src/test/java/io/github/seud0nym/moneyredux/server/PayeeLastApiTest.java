@@ -24,14 +24,18 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * GET /api/payees/{uid}/last?account=: the payee's most recent standard, non-void transaction in
- * one account, for pre-filling a new entry. Synthetic data, canary strings.
+ * GET /api/payees/{uid}/last?account=: what to pre-fill a new entry with. The payee's most recent
+ * standard, non-void transaction in the account; failing that, its latest usable one in another
+ * account (whole in the same currency, only the category otherwise); failing that, the payee's
+ * default category. Synthetic data, canary strings.
  */
 class PayeeLastApiTest {
 
@@ -42,7 +46,11 @@ class PayeeLastApiTest {
     "CANARY_CHEQUE",
     "CANARY_SAVINGS",
     "CANARY_SHARES",
-    "CANARY_BILLS"
+    "CANARY_BILLS",
+    "CANARY_EUROS",
+    "CANARY_TOP",
+    "CANARY_MIDDLE",
+    "CANARY_LEAF"
   };
 
   @TempDir Path tmp;
@@ -110,17 +118,23 @@ class PayeeLastApiTest {
   }
 
   private String account(String name, String kind) throws SQLException {
+    return account(name, kind, "AUD");
+  }
+
+  private String account(String name, String kind, String currency) throws SQLException {
     exec(
         "insert or ignore into currency(code, minor_units, is_historic, is_enabled)"
-            + " values ('AUD', 2, 0, 1)");
+            + " values (?, 2, 0, 1)",
+        currency);
     String uid = Uid.next();
     exec(
         "insert into account(uid, name, kind, currency_code, opened_on, is_value_only,"
             + " is_favourite, include_in_forecast, sort_order)"
-            + " values (?, ?, ?, 'AUD', '2000-01-01', 0, 0, 1, 0)",
+            + " values (?, ?, ?, ?, '2000-01-01', 0, 0, 1, 0)",
         uid,
         name,
-        kind);
+        kind,
+        currency);
     return uid;
   }
 
@@ -137,6 +151,24 @@ class PayeeLastApiTest {
         uid,
         name);
     return uid;
+  }
+
+  private String subcategory(String name, String parentUid) throws SQLException {
+    String uid = Uid.next();
+    exec(
+        "insert into category(uid, parent_id, depth, kind, name)"
+            + " select ?, id, depth + 1, 'expense', ? from category where uid = ?",
+        uid,
+        name,
+        parentUid);
+    return uid;
+  }
+
+  private void defaultCategory(String payeeUid, String categoryUid) throws SQLException {
+    exec(
+        "update payee set default_category_id = ? where uid = ?",
+        id("category", categoryUid),
+        payeeUid);
   }
 
   /** One standard transaction with a single split of the same amount; void when asked. */
@@ -165,15 +197,47 @@ class PayeeLastApiTest {
   }
 
   private String split(String txnUid, long cents, String categoryUid) throws SQLException {
+    return split(txnUid, 0, cents, categoryUid);
+  }
+
+  private String split(String txnUid, int lineNo, long cents, String categoryUid)
+      throws SQLException {
     String uid = Uid.next();
     exec(
         "insert into txn_split(uid, txn_id, line_no, amount_cents, category_id)"
-            + " values (?, ?, 0, ?, ?)",
+            + " values (?, ?, ?, ?, ?)",
         uid,
         id("txn", txnUid),
+        lineNo,
         cents,
         categoryUid == null ? null : id("category", categoryUid));
     return uid;
+  }
+
+  /** One standard transaction with a single split in a category. */
+  private String categorised(
+      String accountUid, String payeeUid, String date, long cents, String categoryUid)
+      throws SQLException {
+    String uid = txn(accountUid, payeeUid, date, "standard", cents, false);
+    split(uid, cents, categoryUid);
+    return uid;
+  }
+
+  /** Pairs two splits as the two sides of a transfer. */
+  private void pair(String fromSplit, String toSplit) throws SQLException {
+    String link = "update txn_split set transfer_split_id = ? where uid = ?";
+    exec(link, id("txn_split", toSplit), fromSplit);
+    exec(link, id("txn_split", fromSplit), toSplit);
+  }
+
+  /** A one-line transfer with the payee on the from side; returns that side's txn uid. */
+  private String transfer(
+      String fromAccount, String toAccount, String payeeUid, String date, long cents)
+      throws SQLException {
+    String from = txn(fromAccount, payeeUid, date, "standard", -cents, false);
+    String to = txn(toAccount, null, date, "standard", cents, false);
+    pair(split(from, -cents, null), split(to, cents, null));
+    return from;
   }
 
   // ---- HTTP helpers ----------------------------------------------------------------------------
@@ -193,11 +257,43 @@ class PayeeLastApiTest {
     return new Resp(r.statusCode(), parsed);
   }
 
-  private JsonNode last(String payeeUid, String accountUid) throws Exception {
+  /** The whole answer; all three keys are always present, and never both fills. */
+  private JsonNode answer(String payeeUid, String accountUid) throws Exception {
     Resp r = get("/api/payees/" + payeeUid + "/last?account=" + accountUid);
     assertEquals(200, r.status(), String.valueOf(r.body()));
+    assertNotNull(r.body().get("source"), "source key present");
     assertNotNull(r.body().get("transaction"), "transaction key present");
-    return r.body().get("transaction");
+    assertNotNull(r.body().get("category"), "category key present");
+    assertTrue(
+        r.body().get("transaction").isNull() || r.body().get("category").isNull(),
+        "never both: " + r.body());
+    return r.body();
+  }
+
+  private JsonNode last(String payeeUid, String accountUid) throws Exception {
+    return answer(payeeUid, accountUid).get("transaction");
+  }
+
+  private static void assertTransaction(JsonNode answer, String source, String txnUid) {
+    assertEquals(source, answer.get("source").asText(), answer.toString());
+    assertEquals(txnUid, answer.get("transaction").path("uid").asText(), answer.toString());
+    assertTrue(answer.get("category").isNull(), answer.toString());
+  }
+
+  private static void assertCategory(
+      JsonNode answer, String source, String categoryUid, String... path) {
+    assertEquals(source, answer.get("source").asText(), answer.toString());
+    assertTrue(answer.get("transaction").isNull(), answer.toString());
+    assertEquals(categoryUid, answer.get("category").path("uid").asText(), answer.toString());
+    List<String> names = new ArrayList<>();
+    answer.get("category").path("path").forEach(n -> names.add(n.asText()));
+    assertEquals(List.of(path), names);
+  }
+
+  private static void assertNothing(JsonNode answer) {
+    assertEquals("none", answer.get("source").asText(), answer.toString());
+    assertTrue(answer.get("transaction").isNull(), answer.toString());
+    assertTrue(answer.get("category").isNull(), answer.toString());
   }
 
   private static void assertError(Resp r, int status, String code, String field) {
@@ -327,31 +423,248 @@ class PayeeLastApiTest {
   }
 
   @Test
-  void transactionIsNullWhenThePayeeHasNoneAtAll() throws Exception {
+  void aPayeeWithNoTransactionAndNoDefaultCategoryAnswersNone() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
     String p = payee("CANARY_PAYEE");
 
-    assertTrue(last(p, a).isNull());
+    assertNothing(answer(p, a));
   }
 
   @Test
-  void transactionIsNullWhenThePayeeOnlyHasTransactionsInOtherAccounts() throws Exception {
-    String a = account("CANARY_CHEQUE", "bank");
-    String b = account("CANARY_SAVINGS", "bank");
-    String p = payee("CANARY_PAYEE");
-    txn(b, p, "2024-01-01", -100);
-
-    assertTrue(last(p, a).isNull());
-  }
-
-  @Test
-  void transactionIsNullWhenTheOnlyOnesAreVoid() throws Exception {
+  void aPayeeWhoseOnlyTransactionIsVoidAnswersNone() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
     String p = payee("CANARY_PAYEE");
     String v = txn(a, p, "2024-01-01", "standard", -100, true);
     split(v, -100, null);
 
-    assertTrue(last(p, a).isNull());
+    assertNothing(answer(p, a));
+  }
+
+  // ---- this account first -----------------------------------------------------------------------
+
+  @Test
+  void anOlderTransactionInThisAccountBeatsANewerOneElsewhereAndTheDefault() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String p = payee("CANARY_PAYEE");
+    defaultCategory(p, category("CANARY_BILLS"));
+    String here = txn(a, p, "2023-12-31", -100);
+    txn(b, p, "2024-01-01", -999);
+
+    assertTransaction(answer(p, a), "this_account", here);
+  }
+
+  @Test
+  void aTransferInThisAccountIsStillCopied() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String p = payee("CANARY_PAYEE");
+    String here = transfer(a, b, p, "2024-01-01", 100);
+
+    assertTransaction(answer(p, a), "this_account", here);
+  }
+
+  // ---- other accounts ---------------------------------------------------------------------------
+
+  @Test
+  void theLatestTransactionAcrossOtherAccountsOfTheSameCurrencyIsAnswered() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String c = account("CANARY_BILLS", "bank");
+    String p = payee("CANARY_PAYEE");
+    defaultCategory(p, category("CANARY_TOP"));
+    txn(b, p, "2024-01-01", -100);
+    String newest = categorised(c, p, "2024-02-29", -200, category("CANARY_LEAF"));
+    txn(b, p, "2024-02-28", -300);
+
+    JsonNode body = answer(p, a);
+
+    assertTransaction(body, "other_account", newest);
+    assertEquals(-200, body.get("transaction").get("amountCents").asLong());
+    assertEquals(c, body.get("transaction").get("accountUid").asText());
+  }
+
+  @Test
+  void theSameDayTieAcrossOtherAccountsGoesToTheOneEnteredLast() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String c = account("CANARY_BILLS", "bank");
+    String p = payee("CANARY_PAYEE");
+    txn(c, p, "2024-12-31", -100);
+    String enteredLast = txn(b, p, "2024-12-31", -200);
+
+    assertTransaction(answer(p, a), "other_account", enteredLast);
+  }
+
+  @Test
+  void aSplitInAnotherAccountOfTheSameCurrencyIsAnsweredWhole() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String p = payee("CANARY_PAYEE");
+    String split = txn(b, p, "2024-01-31", "standard", -101, false);
+    split(split, 0, -34, category("CANARY_TOP"));
+    split(split, 1, -67, null);
+
+    JsonNode body = answer(p, a);
+
+    assertTransaction(body, "other_account", split);
+    JsonNode lines = body.get("transaction").get("splits");
+    assertEquals(2, lines.size());
+    assertEquals(-34, lines.get(0).get("amountCents").asLong());
+    assertEquals(-67, lines.get(1).get("amountCents").asLong());
+  }
+
+  @Test
+  void aZeroAmountTransactionElsewhereIsUsable() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String p = payee("CANARY_PAYEE");
+    String zero = txn(b, p, "2024-01-01", 0);
+
+    assertTransaction(answer(p, a), "other_account", zero);
+  }
+
+  @Test
+  void aTransferElsewhereIsSkippedForAnOlderTransaction() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String c = account("CANARY_BILLS", "bank");
+    String p = payee("CANARY_PAYEE");
+    String older = txn(b, p, "2024-01-01", -100);
+    transfer(b, c, p, "2024-06-01", 500);
+
+    assertTransaction(answer(p, a), "other_account", older);
+  }
+
+  @Test
+  void aSplitWithOneTransferLineElsewhereIsSkippedForAnOlderTransaction() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String c = account("CANARY_BILLS", "bank");
+    String p = payee("CANARY_PAYEE");
+    String older = txn(b, p, "2024-01-01", -100);
+    String mixed = txn(b, p, "2024-06-01", "standard", -300, false);
+    split(mixed, 0, -100, category("CANARY_TOP"));
+    String from = split(mixed, 1, -200, null);
+    String to = txn(c, null, "2024-06-01", "standard", 200, false);
+    pair(from, split(to, 200, null));
+
+    assertTransaction(answer(p, a), "other_account", older);
+  }
+
+  @Test
+  void aTransferIntoTheRequestedAccountFromElsewhereIsNotUsable() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String p = payee("CANARY_PAYEE");
+    transfer(b, a, p, "2024-06-01", 500);
+
+    assertNothing(answer(p, a));
+  }
+
+  @Test
+  void voidNonStandardAndInvestmentCashTransactionsElsewhereAreSkipped() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String shares = account("CANARY_SHARES", "investment");
+    String p = payee("CANARY_PAYEE");
+    String plain = txn(b, p, "2024-01-01", -100);
+    String voided = txn(b, p, "2024-06-30", "standard", 0, true);
+    split(voided, 0, null);
+    for (String kind : new String[] {"opening", "valuation", "investment"}) {
+      split(txn(b, p, "2024-06-30", kind, 500, false), 500, null);
+    }
+    String invTxn = txn(shares, null, "2024-06-30", "investment", 0, false);
+    exec(
+        "insert into investment_txn(txn_id, security_id, activity, total_cents)"
+            + " values (?, null, 'dividend', 4200)",
+        id("txn", invTxn));
+    String cash = txn(b, p, "2024-06-30", "standard", 4_200, false);
+    exec(
+        "insert into txn_split(uid, txn_id, line_no, amount_cents, investment_txn_id)"
+            + " values (?, ?, 0, 4200, ?)",
+        Uid.next(),
+        id("txn", cash),
+        id("txn", invTxn));
+
+    assertTransaction(answer(p, a), "other_account", plain);
+  }
+
+  @Test
+  void anotherCurrencyAnswersOnlyTheCategoryOfASingleLine() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String euros = account("CANARY_EUROS", "bank", "EUR");
+    String p = payee("CANARY_PAYEE");
+    String top = category("CANARY_TOP");
+    String leaf = subcategory("CANARY_LEAF", top);
+    defaultCategory(p, category("CANARY_BILLS"));
+    categorised(euros, p, "2024-01-01", -4_200, leaf);
+
+    assertCategory(answer(p, a), "other_account", leaf, "CANARY_TOP", "CANARY_LEAF");
+  }
+
+  @Test
+  void anotherCurrencySkipsSplitsUncategorisedAndTransfersForAnOlderUsableOne() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String euros = account("CANARY_EUROS", "bank", "EUR");
+    String b = account("CANARY_SAVINGS", "bank");
+    String p = payee("CANARY_PAYEE");
+    String bills = category("CANARY_BILLS");
+    categorised(euros, p, "2024-01-01", -100, bills);
+    String split = txn(euros, p, "2024-02-01", "standard", -200, false);
+    split(split, 0, -100, bills);
+    split(split, 1, -100, bills);
+    txn(euros, p, "2024-03-01", -300);
+    transfer(euros, b, p, "2024-04-01", 400);
+
+    assertCategory(answer(p, a), "other_account", bills, "CANARY_BILLS");
+  }
+
+  @Test
+  void theLatestUsableWinsBetweenASameCurrencyAndAnotherCurrencyAccount() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String euros = account("CANARY_EUROS", "bank", "EUR");
+    String p = payee("CANARY_PAYEE");
+    String bills = category("CANARY_BILLS");
+    String same = txn(b, p, "2024-01-01", -100);
+    txn(euros, p, "2024-06-01", -300);
+
+    assertTransaction(answer(p, a), "other_account", same);
+
+    categorised(euros, p, "2024-05-01", -200, bills);
+
+    assertCategory(answer(p, a), "other_account", bills, "CANARY_BILLS");
+  }
+
+  // ---- default category -------------------------------------------------------------------------
+
+  @Test
+  void aPayeeWithNoTransactionAnswersItsDefaultCategoryWithThePathFromTheTop() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String p = payee("CANARY_PAYEE");
+    String top = category("CANARY_TOP");
+    String middle = subcategory("CANARY_MIDDLE", top);
+    String leaf = subcategory("CANARY_LEAF", middle);
+    defaultCategory(p, leaf);
+
+    assertCategory(
+        answer(p, a), "default_category", leaf, "CANARY_TOP", "CANARY_MIDDLE", "CANARY_LEAF");
+  }
+
+  @Test
+  void voidAndTransferOnlyElsewhereFallThroughToTheDefaultCategory() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    String c = account("CANARY_EUROS", "bank");
+    String p = payee("CANARY_PAYEE");
+    String bills = category("CANARY_BILLS");
+    defaultCategory(p, bills);
+    String voided = txn(b, p, "2024-06-01", "standard", -100, true);
+    split(voided, -100, null);
+    transfer(b, c, p, "2024-06-02", 500);
+
+    assertCategory(answer(p, a), "default_category", bills, "CANARY_BILLS");
   }
 
   // ---- B and C. errors --------------------------------------------------------------------------
@@ -392,5 +705,11 @@ class PayeeLastApiTest {
     JsonNode schema = doc.get("components").get("schemas").get("PayeeLast");
     assertNotNull(schema, "PayeeLast schema");
     assertNotNull(schema.get("properties").get("transaction"), "transaction property");
+    assertNotNull(schema.get("properties").get("source"), "source property");
+    assertNotNull(schema.get("properties").get("category"), "category property");
+    JsonNode category = doc.get("components").get("schemas").get("PayeeCategory");
+    assertNotNull(category, "PayeeCategory schema");
+    assertNotNull(category.get("properties").get("uid"), "uid property");
+    assertNotNull(category.get("properties").get("path"), "path property");
   }
 }

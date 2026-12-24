@@ -22,13 +22,16 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Finds the configured book at startup (docs/schema-design.md D18.4, D18.9) and returns the {@link
  * BookHolder} that serves it. It never makes a book: with no file the server starts in {@code
  * NO_BOOK}, and setup makes it, encrypted from its first byte or plain. A plain book is opened at
  * once and given its user; an encrypted one starts {@code LOCKED} and is opened at unlock, or at
- * once with the machine key in server mode when {@code book-key-file} is set (D18.5).
+ * once with the machine key in server mode when {@code book-key-file} is set (D18.5). A plain book
+ * that is damaged, or a file that is no book, starts {@code DAMAGED}, so that there is a screen to
+ * restore a backup from (D13); a book that cannot be opened for another reason stops the start.
  */
 public final class BookStarter {
 
@@ -43,15 +46,16 @@ public final class BookStarter {
    * Looks at {@link Config#bookFile()}: absent, the holder is {@code NO_BOOK}; encrypted, {@code
    * LOCKED}, unless the machine key in {@link Config#bookKeyFile()} unlocks it (the caller first
    * makes {@link MachineKeyFile#check}'s checks); plain, it is opened, migrated and given the
-   * {@link Users#LOCAL} user (decision D17), then {@code UNLOCKED}. Failures are logged with their
-   * reason, never a path or message.
+   * {@link Users#LOCAL} user (decision D17), then {@code UNLOCKED}, or {@code DAMAGED} if that
+   * shows that it is ({@link Book#damaged}). Failures are logged with their reason, never a path or
+   * message.
    *
    * @param locale the defaults for the user's settings when they are made (now, or at unlock or
    *     setup); an existing user's settings are left as they are
    *     <p>The holder keeps the book's {@link BookLock} until it is closed.
    * @throws BookException {@code IN_USE} if another app is running on the book, {@code LOCK_FAILED}
-   *     if it cannot be locked, the reason a plain book could not be opened or given its user, or
-   *     the file could not be read
+   *     if it cannot be locked, or, unless the book is damaged, the reason a plain book could not
+   *     be opened or given its user, or the file could not be read
    * @throws IllegalStateException if the book file would be inside the import temp folder
    */
   public static BookHolder start(Config config, Log log, Locale locale) {
@@ -114,11 +118,19 @@ public final class BookStarter {
           file, log, locale, imports, spool, throttle, BookState.NO_BOOK, false, null);
     }
     warnIfShared(file, log);
+    Supplier<BookHolder> damaged =
+        () ->
+            new BookHolder(
+                file, log, locale, imports, spool, throttle, BookState.DAMAGED, false, null);
     boolean encrypted;
     try {
       encrypted = Book.encryptedOnDisk(file);
     } catch (BookException e) {
-      throw failed(log, e);
+      failed(log, e);
+      if (Book.damaged(file, e)) {
+        return damaged.get();
+      }
+      throw e;
     }
     if (encrypted) {
       BookHolder locked =
@@ -128,7 +140,16 @@ public final class BookStarter {
       }
       return locked;
     }
-    Book book = Book.open(file, log);
+    Book book;
+    try {
+      book = Book.open(file, log);
+    } catch (BookException e) {
+      // Logged by Book with its reason.
+      if (Book.damaged(file, e)) {
+        return damaged.get();
+      }
+      throw e;
+    }
     try {
       Users.ensure(book.dsl(), Users.LOCAL, Users.LOCAL, locale.toLanguageTag());
       return new BookHolder(
@@ -137,10 +158,10 @@ public final class BookStarter {
       if (e instanceof BookException b) {
         failed(log, b);
       }
-      try {
-        book.close();
-      } catch (BookException closing) {
-        // Logged by Book; the first failure is the one reported.
+      // Logged by Book if it fails; the first failure is the one reported.
+      book.closeForGood();
+      if (e instanceof BookException b && Book.damaged(file, b)) {
+        return damaged.get();
       }
       throw e;
     }

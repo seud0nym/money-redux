@@ -33,9 +33,12 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -365,16 +368,31 @@ class StandaloneTest {
 
   @Test
   void aBookThatCannotBeOpenedStopsTheLaunchWithoutLeavingTheLockHeld() throws Exception {
-    Files.writeString(config().bookFile(), "not a book");
+    Files.createDirectory(config().bookFile());
     StandaloneException e =
         org.junit.jupiter.api.Assertions.assertThrows(
             StandaloneException.class,
             () -> Standalone.launch(config(), log(), new Probe().opener, TIMING, c -> {}, null));
     assertEquals(StandaloneException.Reason.START_FAILED, e.reason());
     String logged = buffer.toString(StandardCharsets.UTF_8);
-    assertTrue(logged.contains("OPEN_FAILED"));
+    assertTrue(logged.contains("NOT_FOUND"));
     assertFalse(logged.contains(CANARY_DIR), "no path in the log");
     assertTrue(lockFileAbsentOrEmpty());
+  }
+
+  @Test
+  void aLaunchOverADamagedBookStartsWithItsWindowAndStateDamaged() throws Exception {
+    Files.writeString(config().bookFile(), "not a book");
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    assertEquals(1, p.urls.size());
+    String cookie = openLaunchUrl(p.urls.get(0));
+    HttpResponse<String> state = get("http://127.0.0.1:" + s.port() + "/api/book/state", cookie);
+    assertTrue(state.body().contains("\"state\":\"DAMAGED\""), state.body());
+    assertTrue(state.body().contains("\"encrypted\":false"), state.body());
+    assertEquals(423, get("http://127.0.0.1:" + s.port() + "/api/accounts", cookie).statusCode());
+    assertEquals("not a book", Files.readString(config().bookFile()));
+    assertFalse(buffer.toString(StandardCharsets.UTF_8).contains(CANARY_DIR), "no path in the log");
   }
 
   // ---- no app-mode browser (issue #60) ----
@@ -723,6 +741,208 @@ class StandaloneTest {
 
   private static void assertNotEquals(String a, String b) {
     assertFalse(a.equals(b));
+  }
+
+  // ---- bringing the open window forward (issue #541) ----
+
+  /** An opener on a system where a window can be brought forward, or refuses to be. */
+  private static final class Desktop implements Standalone.WindowOpener {
+    final List<String> urls = new CopyOnWriteArrayList<>();
+    final AtomicInteger asked = new AtomicInteger();
+    final BooleanSupplier comesForward;
+
+    Desktop(BooleanSupplier comesForward) {
+      this.comesForward = comesForward;
+    }
+
+    @Override
+    public AppWindow.Browser open(String url) {
+      urls.add(url);
+      return AppWindow.Browser.EDGE;
+    }
+
+    @Override
+    public boolean canBringForward() {
+      return true;
+    }
+
+    @Override
+    public boolean bringForward() {
+      asked.incrementAndGet();
+      return comesForward.getAsBoolean();
+    }
+  }
+
+  private Standalone.Launch launchWith(Standalone.WindowOpener opener, boolean newWindow)
+      throws Exception {
+    Config c = config();
+    Config asked =
+        new Config(
+            c.mode(),
+            c.host(),
+            c.port(),
+            c.dataDir(),
+            c.dataDirConfigured(),
+            c.logDir(),
+            c.bookFile(),
+            c.shutdownGrace(),
+            c.access(),
+            c.openWindow(),
+            c.allowSharedDataDir(),
+            c.allowPlainSecrets(),
+            c.bookKeyFile(),
+            newWindow);
+    return Standalone.launch(asked, log(), opener, TIMING, code -> {}, null);
+  }
+
+  /** Starts the server with one window connected. */
+  private Standalone.Started startWithAWindow() throws Exception {
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    connect(s.port(), openLaunchUrl(p.urls.get(0)));
+    return s;
+  }
+
+  @Test
+  void aSecondLaunchBringsTheOpenWindowForwardAndOpensNone() throws Exception {
+    Standalone.Started s = startWithAWindow();
+    Desktop desktop = new Desktop(() -> true);
+    Standalone.Launch l = launchWith(desktop, false);
+    assertEquals(s.port(), assertInstanceOf(Standalone.Reused.class, l).port());
+    assertEquals(1, desktop.asked.get());
+    assertTrue(desktop.urls.isEmpty(), "no window was opened");
+    String logged = buffer.toString(StandardCharsets.UTF_8);
+    assertTrue(logged.contains("window.brought_forward"));
+    assertTrue(logged.contains("standalone.instance_reused"));
+    assertFalse(logged.contains("CANARY"), "no path in the log");
+  }
+
+  @Test
+  void aWindowThatDoesNotComeForwardIsJoinedByANewOne() throws Exception {
+    startWithAWindow();
+    Desktop desktop = new Desktop(() -> false);
+    assertInstanceOf(Standalone.Reused.class, launchWith(desktop, false));
+    assertEquals(1, desktop.asked.get());
+    assertEquals(1, desktop.urls.size());
+    assertTrue(buffer.toString(StandardCharsets.UTF_8).contains("window.not_brought_forward"));
+  }
+
+  @Test
+  void aFailureToBringTheWindowForwardOpensANewOneAndLogsNoMessage() throws Exception {
+    startWithAWindow();
+    Desktop desktop =
+        new Desktop(
+            () -> {
+              throw new IllegalStateException("CANARY_TITLE");
+            });
+    assertInstanceOf(Standalone.Reused.class, launchWith(desktop, false));
+    assertEquals(1, desktop.urls.size());
+    String logged = buffer.toString(StandardCharsets.UTF_8);
+    assertTrue(logged.contains("window.not_brought_forward"));
+    assertTrue(logged.contains("IllegalStateException"));
+    assertFalse(logged.contains("CANARY"), "no message or path in the log");
+  }
+
+  @Test
+  void aLaunchAskedForANewWindowOpensOneBesideTheOpenOne() throws Exception {
+    startWithAWindow();
+    Desktop desktop = new Desktop(() -> true);
+    assertInstanceOf(Standalone.Reused.class, launchWith(desktop, true));
+    assertEquals(0, desktop.asked.get());
+    assertEquals(1, desktop.urls.size());
+  }
+
+  @Test
+  void aLaunchInTheShutdownGraceOpensAWindowAtOnce() throws Exception {
+    Probe p = new Probe();
+    Standalone.Timing patient =
+        new Standalone.Timing(Duration.ofSeconds(30), TIMING.firstConnect());
+    Standalone.Started s =
+        assertInstanceOf(
+            Standalone.Started.class,
+            Standalone.launch(config(), log(), p.opener, patient, p.exits::add, null));
+    started.add(s);
+    String cookie = openLaunchUrl(p.urls.get(0));
+    WebSocket window = connect(s.port(), cookie);
+    String windows = "http://127.0.0.1:" + s.port() + Guard.WINDOWS_PATH;
+    window.sendClose(WebSocket.NORMAL_CLOSURE, "").get(5, TimeUnit.SECONDS);
+    await(
+        "the window to be gone",
+        () -> {
+          try {
+            return get(windows, cookie).body().contains("\"connected\":0");
+          } catch (Exception e) {
+            throw new AssertionError(e);
+          }
+        });
+    Desktop desktop = new Desktop(() -> true);
+    long before = System.nanoTime();
+    assertInstanceOf(Standalone.Reused.class, launchWith(desktop, false));
+    assertTrue(Duration.ofNanos(System.nanoTime() - before).toSeconds() < 5, "it does not wait");
+    assertEquals(0, desktop.asked.get(), "no window is connected");
+    assertEquals(1, desktop.urls.size());
+    assertEquals(s.port(), portOf(desktop.urls.get(0)));
+  }
+
+  /** What a second launch is told at the moment the first one logs {@code server.started}. */
+  private String windowsAsTheServerStarts(boolean openWindow) throws Exception {
+    Config c = withOpenWindow(config(), openWindow);
+    AtomicReference<String> told = new AtomicReference<>();
+    PrintStream console =
+        new PrintStream(buffer, true, StandardCharsets.UTF_8) {
+          @Override
+          public void println(String line) {
+            super.println(line);
+            if (line.contains("server.started")) {
+              InstanceLock.Instance i = InstanceLock.read(c.dataDir()).orElseThrow();
+              try {
+                told.set(
+                    get(
+                            "http://127.0.0.1:" + i.port() + Guard.WINDOWS_PATH,
+                            Guard.cookieName(i.port()) + "=" + i.token())
+                        .body());
+              } catch (Exception e) {
+                throw new AssertionError(e);
+              }
+            }
+          }
+        };
+    log = Log.consoleOnly(console);
+    Standalone.Launch l = Standalone.launch(c, log, new Probe().opener, TIMING, code -> {}, null);
+    started.add(assertInstanceOf(Standalone.Started.class, l));
+    return told.get();
+  }
+
+  @Test
+  void theFirstWindowIsAnnouncedBeforeASecondLaunchCanFindTheServer() throws Exception {
+    assertEquals("{\"connected\":0,\"expected\":true}", windowsAsTheServerStarts(true));
+  }
+
+  @Test
+  void aServerStartedWithoutAWindowAnnouncesNone() throws Exception {
+    assertEquals("{\"connected\":0,\"expected\":false}", windowsAsTheServerStarts(false));
+  }
+
+  @Test
+  void aLaunchWhileTheFirstWindowIsStillOpeningWaitsForItAndOpensNone() throws Exception {
+    Probe p = new Probe();
+    Standalone.Started s = launchStarted(p);
+    Desktop desktop = new Desktop(() -> true);
+    CompletableFuture<Standalone.Launch> second =
+        CompletableFuture.supplyAsync(
+            () -> {
+              try {
+                return launchWith(desktop, false);
+              } catch (Exception e) {
+                throw new AssertionError(e);
+              }
+            });
+    Thread.sleep(700);
+    assertFalse(second.isDone(), "it waits for the announced window");
+    connect(s.port(), openLaunchUrl(p.urls.get(0)));
+    assertInstanceOf(Standalone.Reused.class, second.get(8, TimeUnit.SECONDS));
+    assertEquals(1, desktop.asked.get());
+    assertTrue(desktop.urls.isEmpty());
   }
 
   // ---- grace shutdown ----

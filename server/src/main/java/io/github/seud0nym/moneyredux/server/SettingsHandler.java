@@ -21,25 +21,30 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.jooq.DSLContext;
-import org.jooq.Record4;
+import org.jooq.Record5;
 
 /**
  * {@code GET} and {@code PUT /api/settings}: the current user's locale, financial-year start, first
  * day of the week and the accounts picked for the forecast. The current user is the one signed in
  * or, in standalone, which has no sign-in, {@link Users#LOCAL} ({@link SignIn#subject}). A refused
  * value is a {@code BAD_REQUEST} naming the field, never the value.
+ *
+ * <p>A change of the locale and dates sends the version read ({@link UserSettings#version()}) and a
+ * different one is refused with {@code STALE}. The forecast choice has no version: the last pick
+ * wins, and picking leaves the version as it is.
  */
 final class SettingsHandler {
 
   static final String PATH = "/api/settings";
 
   private static final Set<String> FORMAT_FIELDS =
-      Set.of("locale", "fyStartMonth", "fyStartDay", "firstDayOfWeek");
+      Set.of("locale", "fyStartMonth", "fyStartDay", "firstDayOfWeek", "version");
 
   private static final String FORECAST_ACCOUNTS = "forecastAccountUids";
 
   private static final Set<String> FIELDS =
-      Set.of("locale", "fyStartMonth", "fyStartDay", "firstDayOfWeek", FORECAST_ACCOUNTS);
+      Set.of(
+          "locale", "fyStartMonth", "fyStartDay", "firstDayOfWeek", "version", FORECAST_ACCOUNTS);
 
   private static final int MAX_FORECAST_ACCOUNTS = 1_000;
 
@@ -91,8 +96,8 @@ final class SettingsHandler {
       methods = HttpMethod.PUT,
       operationId = "updateSettings",
       summary =
-          "Change the current user's settings: the locale and dates, sent together, the forecast"
-              + " accounts, or both; a part left out is kept",
+          "Change the current user's settings: the locale and dates, sent together with the version"
+              + " read, the forecast accounts, or both; a part left out is kept",
       tags = {"Settings"},
       requestBody =
           @OpenApiRequestBody(
@@ -107,6 +112,10 @@ final class SettingsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
             status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            description = "The version sent is stale: refused with STALE, and nothing is written",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
             status = "415",
@@ -135,7 +144,8 @@ final class SettingsHandler {
   }
 
   /** The settings dates and amounts are shown with, checked. */
-  private record Formats(String locale, int fyStartMonth, int fyStartDay, int firstDayOfWeek) {}
+  private record Formats(
+      String locale, int fyStartMonth, int fyStartDay, int firstDayOfWeek, long version) {}
 
   private static Formats formats(RequestBody body) {
     String locale = locale(body.requiredString("locale"));
@@ -146,11 +156,13 @@ final class SettingsHandler {
             inRange(
                 body.requiredLong("fyStartDay"), 1, Month.of(month).length(false), "fyStartDay");
     int firstDay = (int) inRange(body.requiredLong("firstDayOfWeek"), 1, 7, "firstDayOfWeek");
-    return new Formats(locale, month, day, firstDay);
+    return new Formats(locale, month, day, firstDay, body.requiredLong("version"));
   }
 
   private static void save(DSLContext dsl, String subject, Formats in) {
-    // updated_at_ms and user_id are left alone: the table's trigger sets the first.
+    // updated_at_ms is the version: the table's trigger moves it on, and the update matches only
+    // the
+    // one read, so the check and the write are one statement.
     int changed =
         dsl.update(USER_SETTING)
             .set(USER_SETTING.LOCALE, in.locale())
@@ -160,9 +172,12 @@ final class SettingsHandler {
             .where(
                 USER_SETTING.USER_ID.eq(
                     dsl.select(APP_USER.ID).from(APP_USER).where(APP_USER.SUBJECT.eq(subject))))
+            .and(USER_SETTING.UPDATED_AT_MS.eq(in.version()))
             .execute();
     if (changed == 0) {
-      throw notFound();
+      // Throws NOT_FOUND if the user has no settings; otherwise they have changed since.
+      read(dsl, subject);
+      throw new ApiException(409, ErrorCode.STALE, Map.of());
     }
   }
 
@@ -211,12 +226,13 @@ final class SettingsHandler {
   }
 
   private static UserSettings read(DSLContext dsl, String subject) {
-    Record4<String, Long, Long, Long> r =
+    Record5<String, Long, Long, Long, Long> r =
         dsl.select(
                 USER_SETTING.LOCALE,
                 USER_SETTING.FY_START_MONTH,
                 USER_SETTING.FY_START_DAY,
-                USER_SETTING.FIRST_DAY_OF_WEEK)
+                USER_SETTING.FIRST_DAY_OF_WEEK,
+                USER_SETTING.UPDATED_AT_MS)
             .from(USER_SETTING)
             .join(APP_USER)
             .on(APP_USER.ID.eq(USER_SETTING.USER_ID))
@@ -230,7 +246,8 @@ final class SettingsHandler {
         r.value2().intValue(),
         r.value3().intValue(),
         r.value4().intValue(),
-        forecastAccounts(dsl, subject));
+        forecastAccounts(dsl, subject),
+        r.value5());
   }
 
   /**

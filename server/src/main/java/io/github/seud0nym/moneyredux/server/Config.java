@@ -6,7 +6,9 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
@@ -35,6 +37,8 @@ import java.util.Set;
  * @param bookKeyFile server mode: the machine key file that unlocks an encrypted book at start
  *     (D18.5), or null; a relative setting is taken from the working folder; always null in
  *     standalone
+ * @param newWindow standalone: whether a launch that finds a window open opens another one instead
+ *     of bringing the open one forward; always false in server mode
  */
 public record Config(
     Mode mode,
@@ -49,9 +53,43 @@ public record Config(
     boolean openWindow,
     boolean allowSharedDataDir,
     boolean allowPlainSecrets,
-    Path bookKeyFile) {
+    Path bookKeyFile,
+    boolean newWindow) {
 
   static final String DEFAULT_BOOK_FILE = "book.sqlite";
+  private static final String DEFAULT_LOG_DIR = "logs";
+
+  /** Bringing an open window forward rather than opening another. */
+  public Config(
+      Mode mode,
+      String host,
+      int port,
+      Path dataDir,
+      boolean dataDirConfigured,
+      Path logDir,
+      Path bookFile,
+      Duration shutdownGrace,
+      NetworkAccess access,
+      boolean openWindow,
+      boolean allowSharedDataDir,
+      boolean allowPlainSecrets,
+      Path bookKeyFile) {
+    this(
+        mode,
+        host,
+        port,
+        dataDir,
+        dataDirConfigured,
+        logDir,
+        bookFile,
+        shutdownGrace,
+        access,
+        openWindow,
+        allowSharedDataDir,
+        allowPlainSecrets,
+        bookKeyFile,
+        false);
+  }
 
   /** Without plain secrets or a machine key file. */
   public Config(
@@ -232,7 +270,7 @@ public record Config(
       throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.DATA_DIR);
     }
     String logs = pick(ConfigKey.LOG_DIR, flags, fromEnv, props);
-    Path logDir = logs == null ? dataDir.resolve("logs") : path(logs, ConfigKey.LOG_DIR);
+    Path logDir = logs == null ? dataDir.resolve(DEFAULT_LOG_DIR) : path(logs, ConfigKey.LOG_DIR);
     String bookText = pick(ConfigKey.BOOK_FILE, flags, fromEnv, props);
     Path bookFile =
         bookText == null
@@ -246,6 +284,7 @@ public record Config(
             pick(ConfigKey.TRUSTED_PROXIES, flags, fromEnv, props),
             pick(ConfigKey.ALLOWED_HOSTS, flags, fromEnv, props));
     String openText = pick(ConfigKey.OPEN_WINDOW, flags, fromEnv, props);
+    String newText = pick(ConfigKey.NEW_WINDOW, flags, fromEnv, props);
     // Never from the properties file: it can sit in the folder this opens up (in the container the
     // working folder is the data folder), so whoever can write there could grant it.
     String sharedText = pick(ConfigKey.ALLOW_SHARED_DATA_DIR, flags, fromEnv, new Properties());
@@ -279,7 +318,28 @@ public record Config(
         mode == Mode.SERVER
             && plainText != null
             && parseBoolean(plainText, ConfigKey.ALLOW_PLAIN_SECRETS),
-        bookKeyFile);
+        bookKeyFile,
+        // Standalone only, as for open-window.
+        mode == Mode.STANDALONE && newText != null && parseBoolean(newText, ConfigKey.NEW_WINDOW));
+  }
+
+  /**
+   * The flags that open this book again whatever the environment, properties file and working
+   * folder are then: the folders and the book file that are not the defaults, as absolute paths.
+   * They are private data, never to be logged.
+   */
+  public List<String> bookFlags() {
+    List<String> flags = new ArrayList<>();
+    if (dataDirConfigured) {
+      flags.add(ConfigKey.DATA_DIR.flag() + "=" + dataDir.toAbsolutePath().normalize());
+    }
+    if (!bookFile.equals(dataDir.resolve(DEFAULT_BOOK_FILE))) {
+      flags.add(ConfigKey.BOOK_FILE.flag() + "=" + bookFile.toAbsolutePath().normalize());
+    }
+    if (!logDir.equals(dataDir.resolve(DEFAULT_LOG_DIR))) {
+      flags.add(ConfigKey.LOG_DIR.flag() + "=" + logDir.toAbsolutePath().normalize());
+    }
+    return List.copyOf(flags);
   }
 
   private static Map<ConfigKey, String> parseFlags(String[] args) throws ConfigException {

@@ -194,6 +194,32 @@ class BookEncryptionTest {
   }
 
   @Test
+  void aPlainBookClosedForGoodKeepsNoConnectionWhenItCannotCheckpoint() throws Exception {
+    Book book = Book.create(file, log);
+    try (Connection reader = book.connection()) {
+      try (Statement st = reader.createStatement()) {
+        st.execute("create table canary_hold (t text) strict");
+        st.execute("insert into canary_hold values ('" + CANARY_ROW + "')");
+      }
+      reader.setAutoCommit(false);
+      assertEquals(1, queryInt(reader, "select count(*) from canary_hold"));
+
+      BookException e = assertThrows(BookException.class, book::close);
+      assertEquals(BookException.Reason.CHECKPOINT_FAILED, e.reason());
+      book.connection().close(); // still open, so that the close can be tried again
+      book.closeForGood();
+      book.close(); // already closed: nothing to retry
+      reader.rollback();
+    }
+    // SQLite deletes the log when the last connection closes, so none is left open.
+    assertFalse(Files.exists(file.resolveSibling(file.getFileName() + "-wal")));
+    try (Book reopened = Book.open(file, log);
+        Connection c = reopened.connection()) {
+      assertEquals(1, queryInt(c, "select count(*) from canary_hold"), "nothing is lost");
+    }
+  }
+
+  @Test
   void theDriverHoldsNoKeyTextOnceAConnectionIsOpen() throws Exception {
     assumeTrue(CIPHER, "needs sqlite-jdbc-crypt");
     Book.create(file, KEY, log).close();

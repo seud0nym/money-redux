@@ -53,8 +53,9 @@ import org.jooq.impl.DSL;
 
 /**
  * The book the server serves, and its state (docs/schema-design.md D18.4, D18.9): no book yet,
- * locked, unlocked or being re-keyed. Only an unlocked book's routes are served ({@link #serve});
- * every other state answers them 423 {@code BOOK_LOCKED}.
+ * locked, damaged, unlocked or being re-keyed. Only an unlocked book's routes are served ({@link
+ * #serve}); every other state answers them 423 {@code BOOK_LOCKED}, or {@code BOOK_DAMAGED}, which
+ * only a restore ends.
  *
  * <p>Unlocking opens the book with its data key, runs Flyway's migrate and {@link Users#ensure},
  * and only then lets a book route in. Locking closes the book, which zeroes the data key held in
@@ -128,7 +129,7 @@ public final class BookHolder implements AutoCloseable {
    */
   private volatile boolean plainCopy;
 
-  /** How many times a restore has replaced a book, open or locked ({@link BookStatus}). */
+  /** How many times a restore has replaced a book, in whatever state ({@link BookStatus}). */
   private volatile int replacements;
 
   /** How many times the book password has been changed ({@link BookStatus}). */
@@ -404,14 +405,15 @@ public final class BookHolder implements AutoCloseable {
    * Runs a book route's handler with the open book (attributes {@link #BOOK_ATTR} and {@link
    * #IMPORTS_ATTR}), holding the read lock throughout, so the book cannot be closed under it.
    *
-   * @throws ApiException 423 {@code BOOK_LOCKED} unless the book is unlocked
+   * @throws ApiException 423 {@code BOOK_LOCKED} unless the book is unlocked, or {@code
+   *     BOOK_DAMAGED}
    */
   void serve(Context ctx, Handler handler) throws Exception {
     Lock read = rw.readLock();
     read.lock();
     try {
       if (state != BookState.UNLOCKED || book == null) {
-        throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+        throw state == BookState.DAMAGED ? damaged() : locked();
       }
       ctx.attribute(BOOK_ATTR, book);
       ctx.attribute(IMPORTS_ATTR, imports);
@@ -455,11 +457,12 @@ public final class BookHolder implements AutoCloseable {
    * @param exempt the client is loopback or the standalone window: not held by the global ceiling
    * @throws ApiException 401 {@code UNLOCK_FAILED}, 400 {@code RECOVERY_KEY_INVALID}, 409 {@code
    *     BOOK_KEY_FILE_MISSING}, {@code BOOK_KEY_FILE_INVALID} or {@code NO_BOOK}, 423 {@code
-   *     BOOK_LOCKED} while re-keying, 429 {@code UNLOCK_THROTTLED}, 500 {@code INTERNAL_ERROR}
+   *     BOOK_LOCKED} while re-keying or {@code BOOK_DAMAGED}, 429 {@code UNLOCK_THROTTLED}, 500
+   *     {@code INTERNAL_ERROR}
    */
   BookStatus unlock(byte[] password, char[] recoveryKey, String client, boolean exempt) {
     if (state == BookState.REKEYING) {
-      throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+      throw locked();
     }
     attempts.lock();
     try {
@@ -468,7 +471,8 @@ public final class BookHolder implements AutoCloseable {
           return status();
         }
         case NO_BOOK -> throw conflict(ErrorCode.NO_BOOK);
-        case REKEYING -> throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+        case REKEYING -> throw locked();
+        case DAMAGED -> throw damaged();
         case LOCKED -> {}
       }
       throttle(client, exempt);
@@ -549,7 +553,7 @@ public final class BookHolder implements AutoCloseable {
    * Already locked: nothing changes.
    *
    * @throws ApiException 409 {@code NO_BOOK}, {@code BOOK_NOT_ENCRYPTED}, or {@code BOOK_BUSY}
-   *     while an import runs or book requests do not end in time
+   *     while an import runs or book requests do not end in time, 423 {@code BOOK_DAMAGED}
    */
   BookStatus lock() {
     attempts.lock();
@@ -557,6 +561,9 @@ public final class BookHolder implements AutoCloseable {
       BookState now = state;
       if (now == BookState.NO_BOOK) {
         throw conflict(ErrorCode.NO_BOOK);
+      }
+      if (now == BookState.DAMAGED) {
+        throw damaged();
       }
       if (!encrypted) {
         throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
@@ -1059,7 +1066,7 @@ public final class BookHolder implements AutoCloseable {
    */
   char[][] recoveryKey(byte[] password, String client, boolean exempt) {
     if (state == BookState.REKEYING) {
-      throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+      throw locked();
     }
     attempts.lock();
     try {
@@ -1600,12 +1607,12 @@ public final class BookHolder implements AutoCloseable {
   /**
    * Restores a backup: opens and checks all of it beside the live book, and only then closes the
    * live book, if there is one, puts the backup's book and key file in its place, and opens it. The
-   * live book is kept beside it ({@link Rekey#replaceOpen}, {@link Rekey#replaceLocked}). What the
-   * backup is opened with is not throttled: what is guessed at is the caller's own file, not this
-   * book.
+   * live book is kept beside it ({@link Rekey#replaceOpen}, {@link Rekey#replaceUnopened}). What
+   * the backup is opened with is not throttled: what is guessed at is the caller's own file, not
+   * this book.
    *
    * <p>A locked book is replaced without its password, which may be what was lost: nothing of it
-   * is, since it is kept for good.
+   * is, since it is kept for good. So is a damaged one, or whatever else is at the book's place.
    *
    * @param in the backup, read to its end; closed here before the book is replaced, or when the
    *     restore is refused
@@ -1613,10 +1620,10 @@ public final class BookHolder implements AutoCloseable {
    *     zeroes both, and the recovery key
    * @param bookPassword the password the book had when it was backed up, or null
    * @param recoveryKey its typed recovery key, or null
-   * @param confirmed the state of the book the user has confirmed is replaced, {@code UNLOCKED} or
-   *     {@code LOCKED}, which decides how long it is kept; null when none is. If the book is in
-   *     another by now, it is not the one, or not the terms, that was confirmed
-   * @param typed the open book's password typed again; not looked at with no book or a locked one
+   * @param confirmed the state of the book the user has confirmed is replaced, {@code UNLOCKED},
+   *     {@code LOCKED} or {@code DAMAGED}, which decides how long it is kept; null when none is. If
+   *     the book is in another by now, it is not the one, or not the terms, that was confirmed
+   * @param typed the open book's password typed again; looked at only with an open one
    * @throws ApiException 400 {@code BACKUP_INVALID}, {@code BACKUP_TOO_NEW}, {@code
    *     BACKUP_BOOK_SECRET_NEEDED}, {@code BACKUP_KEY_FILE_INVALID} (use the recovery key), {@code
    *     RECOVERY_KEY_INVALID} or {@code BOOK_PASSWORD_NEEDED}, 401 {@code BACKUP_PASSWORD_WRONG},
@@ -1682,7 +1689,7 @@ public final class BookHolder implements AutoCloseable {
       prepareLockedFolder();
       return;
     }
-    if (was != BookState.LOCKED) {
+    if (was != BookState.LOCKED && was != BookState.DAMAGED) {
       requireOpen();
     }
     if (was != confirmed) {
@@ -1699,8 +1706,8 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
-   * Under attempts: the staged book replaces the open or locked one, which is kept, or takes the
-   * empty place.
+   * Under attempts: the staged book replaces the open, locked or damaged one, which is kept, or
+   * takes the empty place.
    *
    * @param was the state the restore began in
    * @param byRecoveryKey its recovery key opened it, so its key file is not known to be its own
@@ -1727,7 +1734,7 @@ public final class BookHolder implements AutoCloseable {
     try {
       switch (was) {
         case UNLOCKED -> kept = Rekey.replaceOpen(file, staged.keys(), log);
-        case LOCKED -> Rekey.replaceLocked(file, staged.keys(), log);
+        case LOCKED, DAMAGED -> Rekey.replaceUnopened(file, staged.keys(), log);
         default -> Rekey.publish(file, staged.keys(), log);
       }
     } catch (RekeyException e) {
@@ -1938,7 +1945,7 @@ public final class BookHolder implements AutoCloseable {
     boolean closeFailed = false;
     try {
       if (state != BookState.UNLOCKED || book == null) {
-        throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+        throw locked();
       }
       if (imports != null && ImportStatus.RUNNING.equals(imports.status().state())) {
         throw conflict(ErrorCode.BOOK_BUSY);
@@ -2130,11 +2137,12 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
-  /** An open book: 409 {@code NO_BOOK} without one, 423 while locked or re-keying. */
+  /** An open book: 409 {@code NO_BOOK} without one, 423 while locked, damaged or re-keying. */
   private void requireOpen() {
     switch (state) {
       case NO_BOOK -> throw conflict(ErrorCode.NO_BOOK);
-      case LOCKED, REKEYING -> throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+      case LOCKED, REKEYING -> throw locked();
+      case DAMAGED -> throw damaged();
       case UNLOCKED -> {}
     }
   }
@@ -2451,6 +2459,14 @@ public final class BookHolder implements AutoCloseable {
     for (Consumer<BookStatus> l : listeners) {
       l.accept(s);
     }
+  }
+
+  private static ApiException locked() {
+    return new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+  }
+
+  private static ApiException damaged() {
+    return new ApiException(423, ErrorCode.BOOK_DAMAGED, Map.of());
   }
 
   private static ApiException conflict(ErrorCode code) {

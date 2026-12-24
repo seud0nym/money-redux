@@ -16,7 +16,7 @@ import { ApiError, errorText } from '../api/errors'
 import { BackupSettings } from '../book/BackupSettings'
 import { SecuritySettings } from '../book/SecuritySettings'
 import { PeopleSettings } from '../signin/PeopleSettings'
-import { type UserSettings, useSaveSettings, useSettings } from './useSettings'
+import { type UserSettings, useFollowSettings, useSaveSettings, useSettings } from './useSettings'
 
 const FIELDS = ['locale', 'fyStartMonth', 'fyStartDay', 'firstDayOfWeek'] as const
 type Field = (typeof FIELDS)[number]
@@ -34,7 +34,13 @@ function monthName(locale: string, month: number): string {
   )
 }
 
-function Form({ initial }: { initial: UserSettings }) {
+function Form({
+  initial,
+  reload,
+}: {
+  initial: UserSettings
+  reload: () => Promise<UserSettings | undefined>
+}) {
   const { t, i18n } = useTranslation()
   const save = useSaveSettings()
   const [locale, setLocale] = useState(initial.locale ?? '')
@@ -42,6 +48,25 @@ function Form({ initial }: { initial: UserSettings }) {
   const [day, setDay] = useState<number | string>(initial.fyStartDay)
   const [firstDay, setFirstDay] = useState(initial.firstDayOfWeek)
   const [saved, setSaved] = useState(false)
+  // The version the next save is made from.
+  const [version, setVersion] = useState(initial.version)
+  const [reloading, setReloading] = useState(false)
+  // A save was refused as stale, and the fields have been read again since.
+  const [reloaded, setReloaded] = useState(false)
+
+  const reloadStale = async () => {
+    setReloading(true)
+    const now = await reload()
+    setReloading(false)
+    if (!now) return
+    setLocale(now.locale ?? '')
+    setMonth(now.fyStartMonth)
+    setDay(now.fyStartDay)
+    setFirstDay(now.firstDayOfWeek)
+    setVersion(now.version)
+    save.reset()
+    setReloaded(true)
+  }
 
   // Month and weekday names follow the language the page is shown in.
   const ui = i18n.language
@@ -50,11 +75,13 @@ function Form({ initial }: { initial: UserSettings }) {
   const known = (FIELDS as readonly string[]).includes(field ?? '')
   const against = (f: Field) => (known && field === f && err ? errorText(t, err) : undefined)
   // A refusal that names no setting is shown above the form.
-  const general = err && !known ? errorText(t, err) : undefined
+  const stale = err instanceof ApiError && err.code === 'STALE'
+  const general = err && !known && !stale ? errorText(t, err) : undefined
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
     setSaved(false)
+    setReloaded(false)
     save.mutate(
       {
         locale,
@@ -62,8 +89,17 @@ function Form({ initial }: { initial: UserSettings }) {
         // A blank day is sent as 0, which the server refuses against this field.
         fyStartDay: typeof day === 'number' ? day : 0,
         firstDayOfWeek: firstDay,
+        version,
       },
-      { onSuccess: () => setSaved(true) },
+      {
+        onSuccess: (data) => {
+          setVersion(data.version)
+          setSaved(true)
+        },
+        onError: (e) => {
+          if (e instanceof ApiError && e.code === 'STALE') void reloadStale()
+        },
+      },
     )
   }
 
@@ -71,6 +107,7 @@ function Form({ initial }: { initial: UserSettings }) {
     <form onSubmit={submit} noValidate>
       <Stack gap="md" maw={420}>
         {general && <Alert color="red">{general}</Alert>}
+        {reloaded && <Alert color="yellow">{t('settings.stale')}</Alert>}
         {saved && <Alert color="green">{t('settings.saved')}</Alert>}
         <TextInput
           label={t('settings.locale')}
@@ -107,7 +144,7 @@ function Form({ initial }: { initial: UserSettings }) {
           }))}
           error={against('firstDayOfWeek')}
         />
-        <Button type="submit" loading={save.isPending}>
+        <Button type="submit" loading={save.isPending || reloading}>
           {t('settings.save')}
         </Button>
       </Stack>
@@ -118,6 +155,13 @@ function Form({ initial }: { initial: UserSettings }) {
 export function SettingsPage() {
   const { t } = useTranslation()
   const { data, isPending, error, refetch } = useSettings()
+  const followSettings = useFollowSettings()
+  const reload = async () => {
+    const { data, isError } = await refetch()
+    if (isError || !data) return undefined
+    await followSettings(data)
+    return data
+  }
   return (
     <Stack gap="md">
       <Title order={1}>{t('settings.title')}</Title>
@@ -127,13 +171,13 @@ export function SettingsPage() {
         <Alert color="red" title={t('settings.failed')}>
           <Group gap="sm">
             <Text>{errorText(t, error)}</Text>
-            <Button variant="subtle" size="compact-sm" onClick={() => void refetch()}>
+            <Button variant="subtle" size="compact-sm" onClick={() => void reload()}>
               {t('settings.retry')}
             </Button>
           </Group>
         </Alert>
       ) : (
-        <Form initial={data} />
+        <Form initial={data} reload={reload} />
       )}
       <PeopleSettings />
       <SecuritySettings />

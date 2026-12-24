@@ -45,7 +45,8 @@ export interface EntryFormProps {
 /**
  * The entry row under the register: a new transaction, or the one being edited. Tab moves through
  * the fields, Enter saves and Esc cancels. Picking a payee for a new transaction fills in the
- * category (or split, or transfer) and amount of its last transaction in this account.
+ * category (or split, or transfer) and amount of its last transaction in this account, or what the
+ * server finds instead: its last one in another account, or only a category.
  */
 export function EntryForm({
   initial,
@@ -68,7 +69,7 @@ export function EntryForm({
   if (current !== draft) setDraft(current)
   const ctx = useMemo(() => ({ ...live, currency: draft.currency }), [live, draft.currency])
   const dateRef = useRef<HTMLInputElement>(null)
-  // Counts payee picks and changes, so that a payee's last transaction that arrives after
+  // Counts payee picks and changes, so that a payee's fill that arrives after
   // another pick or a different name is dropped.
   const pending = useRef(0)
   // The draft as last rendered, for answers that arrive after more typing.
@@ -97,11 +98,11 @@ export function EntryForm({
     const ticket = ++pending.current
     readLast(p.uid, ctx.accountUid).then(
       (last) => {
-        if (!last || ticket !== pending.current) return
+        if (ticket !== pending.current) return
         // Only if nothing has been typed in the meantime.
         setDraft((d) => (d.payeeUid === p.uid && canFill(d) ? fillFrom(d, last, ctx) : d))
       },
-      // No last transaction to copy is no reason to stop entry: the fields stay as typed.
+      // A fill that cannot be read is no reason to stop entry: the fields stay as typed.
       () => {},
     )
   }

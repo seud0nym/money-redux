@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -302,6 +303,48 @@ class ConfigTest {
   void openWindowIsNotValidatedInServerMode() throws Exception {
     Config c = load(new String[] {"--mode=server", "--open-window=canary-maybe"}, Map.of());
     assertEquals(Mode.SERVER, c.mode());
+  }
+
+  // ---- new-window ----
+
+  @Test
+  void newWindowDefaultsToFalseAndTakesFlagVariableAndProperty() throws Exception {
+    assertFalse(load(NO_ARGS, Map.of()).newWindow());
+    assertTrue(load(new String[] {"--new-window=true"}, Map.of()).newWindow());
+    assertTrue(load(NO_ARGS, Map.of("MONEYREDUX_NEW_WINDOW", "true")).newWindow());
+    Path file = props("w.properties", "new-window=true\n");
+    assertTrue(load(new String[] {"--config=" + file}, Map.of()).newWindow());
+    assertFalse(
+        load(new String[] {"--config=" + file, "--new-window=false"}, Map.of()).newWindow());
+  }
+
+  @Test
+  void anInvalidNewWindowIsReportedWithItsKeyInStandaloneOnly() throws Exception {
+    ConfigException e = loadFails(new String[] {"--new-window=canary-maybe"}, Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.NEW_WINDOW, e.key());
+    String[] server = {"--mode=server", "--new-window=canary-maybe"};
+    assertFalse(load(server, Map.of()).newWindow());
+  }
+
+  // ---- the flags that open the same book again ----
+
+  @Test
+  void theBookFlagsAreOnlyTheFoldersAndFileThatAreNotTheDefaults() throws Exception {
+    assertEquals(List.of(), load(NO_ARGS, Map.of()).bookFlags());
+    assertEquals(List.of(), load(new String[] {"--new-window=true"}, Map.of()).bookFlags());
+    String[] args = {"--data-dir=CANARY_BOOKS", "--book-file=other.sqlite"};
+    Path dir = Path.of("CANARY_BOOKS").toAbsolutePath();
+    assertEquals(
+        List.of("--data-dir=" + dir, "--book-file=" + dir.resolve("other.sqlite")),
+        load(args, Map.of()).bookFlags());
+    Path logs = Path.of("CANARY_LOGS").toAbsolutePath();
+    assertEquals(
+        List.of("--data-dir=" + dir, "--log-dir=" + logs),
+        load(
+                new String[] {"--data-dir=CANARY_BOOKS"},
+                Map.of("MONEYREDUX_LOG_DIR", logs.toString()))
+            .bookFlags());
   }
 
   // ---- allow-shared-data-dir ----

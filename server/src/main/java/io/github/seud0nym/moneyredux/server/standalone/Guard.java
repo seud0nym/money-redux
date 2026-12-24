@@ -23,6 +23,7 @@ import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Standalone security (docs/architecture.md, Standalone security). Every request must carry a
@@ -49,13 +50,14 @@ import java.util.function.BooleanSupplier;
  * asked for no password; a bad, used or expired code gives 403 {@code LAUNCH_CODE_INVALID}. The
  * token itself never appears in a URL. {@code POST /api/launch-codes} (token required) returns
  * {@code {"code": "..."}}: how a second launch, which reads the token from the lock file, opens a
- * window here.
+ * window here. {@code GET /api/windows} (token required) tells it first whether one is open.
  */
 public final class Guard {
 
   public static final Duration LAUNCH_CODE_LIFETIME = Duration.ofSeconds(60);
   public static final String LAUNCH_PATH = "/launch";
   public static final String LAUNCH_CODES_PATH = "/api/launch-codes";
+  public static final String WINDOWS_PATH = "/api/windows";
 
   /** Where a launch that found the book still unlocked lands; the web app reads the parameter. */
   public static final String STILL_UNLOCKED_TARGET = "/?stillUnlocked=1";
@@ -73,17 +75,24 @@ public final class Guard {
   private final byte[] tokenBytes;
   private final Runnable onLaunchCode;
   private final BooleanSupplier stillUnlocked;
+  private final Supplier<OpenWindows> windows;
   private final Clock clock;
   private final Map<String, Code> codes = new HashMap<>();
 
   /** A pending launch code: until when it can be spent, and where it then leads. */
   private record Code(Instant expiry, String target) {}
 
-  private Guard(String token, Runnable onLaunchCode, BooleanSupplier stillUnlocked, Clock clock) {
+  private Guard(
+      String token,
+      Runnable onLaunchCode,
+      BooleanSupplier stillUnlocked,
+      Supplier<OpenWindows> windows,
+      Clock clock) {
     this.token = token;
     this.tokenBytes = token.getBytes(StandardCharsets.US_ASCII);
     this.onLaunchCode = onLaunchCode;
     this.stillUnlocked = stillUnlocked;
+    this.windows = windows;
     this.clock = clock;
   }
 
@@ -94,7 +103,7 @@ public final class Guard {
    *     expectWindow}); it may throw an {@link ApiException} to refuse
    */
   public static Guard create(Runnable onLaunchCode) {
-    return create(onLaunchCode, () -> false);
+    return create(onLaunchCode, () -> false, () -> OpenWindows.NONE);
   }
 
   /**
@@ -102,9 +111,11 @@ public final class Guard {
    *
    * @param stillUnlocked asked as each launch code is issued: whether its window will find an
    *     encrypted book unlocked that no window is showing
+   * @param windows the windows open now
    */
-  public static Guard create(Runnable onLaunchCode, BooleanSupplier stillUnlocked) {
-    return new Guard(randomSecret(), onLaunchCode, stillUnlocked, Clock.systemUTC());
+  public static Guard create(
+      Runnable onLaunchCode, BooleanSupplier stillUnlocked, Supplier<OpenWindows> windows) {
+    return new Guard(randomSecret(), onLaunchCode, stillUnlocked, windows, Clock.systemUTC());
   }
 
   /** The per-launch token. */
@@ -156,6 +167,7 @@ public final class Guard {
     cfg.routes.wsBeforeUpgrade(ctx -> check(ctx, true));
     cfg.routes.get(LAUNCH_PATH, this::launch);
     cfg.routes.post(LAUNCH_CODES_PATH, this::issueLaunchCode);
+    cfg.routes.get(WINDOWS_PATH, this::openWindows);
   }
 
   private void check(Context ctx, boolean upgrade) {
@@ -239,6 +251,30 @@ public final class Guard {
   private void issueLaunchCode(Context ctx) {
     ctx.header("Cache-Control", "no-store");
     ctx.json(new LaunchCode(newLaunchCode()));
+  }
+
+  @OpenApi(
+      path = WINDOWS_PATH,
+      methods = HttpMethod.GET,
+      operationId = "getOpenWindows",
+      summary = "Standalone: whether an app window is open, for a second launch to bring forward",
+      tags = {"System"},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = OpenWindows.class)}),
+        @OpenApiResponse(
+            status = "401",
+            description = "UNAUTHORIZED: no token cookie",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            description = "HOST_NOT_ALLOWED",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void openWindows(Context ctx) {
+    ctx.header("Cache-Control", "no-store");
+    ctx.json(windows.get());
   }
 
   private static String randomSecret() {

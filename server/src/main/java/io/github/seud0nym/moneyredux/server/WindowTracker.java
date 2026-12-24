@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import io.github.seud0nym.moneyredux.server.standalone.OpenWindows;
 import java.time.Duration;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -115,6 +116,14 @@ public final class WindowTracker implements AutoCloseable {
       arm(windowAllowance);
     }
     return true;
+  }
+
+  /**
+   * The windows connected now, and whether one announced by {@link #expectWindow} is still to
+   * connect. Read together, so a window that connects meanwhile is always in one or the other.
+   */
+  public synchronized OpenWindows openWindows() {
+    return new OpenWindows(open, expecting && expectedUntil - System.nanoTime() > 0);
   }
 
   /** Windows connected now. */

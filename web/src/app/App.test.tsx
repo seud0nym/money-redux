@@ -142,6 +142,28 @@ describe('book gate', () => {
     expect(screen.queryByRole('grid', { name: 'Register' })).not.toBeInTheDocument()
   })
 
+  it('shows the damaged-book screen, and no app, when the book cannot be opened', async () => {
+    book.status = { state: 'DAMAGED', encrypted: false }
+    renderAt('/accounts/a-1')
+    expect(
+      await screen.findByRole('heading', { name: 'Your book cannot be opened' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('grid', { name: 'Register' })).not.toBeInTheDocument()
+  })
+
+  it('offers no restore of a damaged book until it knows it may send a secret', async () => {
+    let answer = () => {}
+    book.held = new Promise((resolve) => (answer = resolve))
+    book.status = { state: 'DAMAGED', encrypted: false }
+    const client = createQueryClient()
+    renderAt('/', 'en', client)
+    act(() => applyBookStatus(client, { state: 'DAMAGED', encrypted: false }))
+    expect(screen.getByLabelText('Opening the book')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Restore from a backup' })).not.toBeInTheDocument()
+    act(() => answer())
+    expect(await screen.findByRole('button', { name: 'Restore from a backup' })).toBeInTheDocument()
+  })
+
   it('offers Lock now for an encrypted book and no plain-book notice', async () => {
     renderAt('/')
     expect(await screen.findByRole('button', { name: 'Lock now' })).toBeInTheDocument()

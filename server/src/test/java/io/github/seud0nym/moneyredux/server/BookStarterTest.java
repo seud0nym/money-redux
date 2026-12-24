@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
 import static io.github.seud0nym.moneyredux.server.BookStatuses.assertStatus;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -23,18 +24,27 @@ import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.io.RandomAccessFile;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -147,8 +157,8 @@ class BookStarterTest {
     byte[] keys = Files.readAllBytes(KeyFile.pathFor(file));
     BookStarter.start(config(file), log).close();
     assertEquals(book.length, Files.readAllBytes(file).length);
-    assertTrue(java.util.Arrays.equals(book, Files.readAllBytes(file)));
-    assertTrue(java.util.Arrays.equals(keys, Files.readAllBytes(KeyFile.pathFor(file))));
+    assertTrue(Arrays.equals(book, Files.readAllBytes(file)));
+    assertTrue(Arrays.equals(keys, Files.readAllBytes(KeyFile.pathFor(file))));
   }
 
   // ---- a plain book's user ----
@@ -234,15 +244,429 @@ class BookStarterTest {
     assertFalse(logged().contains("CANARY_LEFTOVER_KEYS_TMP"));
   }
 
+  // ---- damaged books ----
+
+  private static final int PAGE_BYTES = 4096;
+
+  /** Starts over a file that is to be taken for damaged, and checks that nothing was written. */
+  private void assertStartsDamaged(Path file) throws Exception {
+    Path wal = file.resolveSibling(file.getFileName() + "-wal");
+    byte[] book = Files.readAllBytes(file);
+    byte[] log0 = Files.exists(wal) ? Files.readAllBytes(wal) : new byte[0];
+    logBuffer.reset();
+    try (BookHolder holder = BookStarter.start(config(file), log)) {
+      assertStatus(BookState.DAMAGED, false, holder.status());
+    }
+    assertArrayEquals(book, Files.readAllBytes(file), "the damaged file is not written to");
+    assertArrayEquals(
+        log0, Files.exists(wal) ? Files.readAllBytes(wal) : new byte[0], "nor is its log");
+    assertTrue(logged().contains("book.failed"));
+    assertFalse(logged().contains("CANARY"), "no path, name or content in the log");
+  }
+
+  private BookException.Reason startFails(Path file) {
+    BookException e =
+        assertThrows(BookException.class, () -> BookStarter.start(config(file), log).close());
+    assertFalse(logged().contains("CANARY"), "no path, name or content in the log");
+    return e.reason();
+  }
+
+  private Path canaryBook() throws Exception {
+    Path file = plainBook(CANARY_BOOK_DIR + ".sqlite");
+    sql(
+        file,
+        "insert into payee (uid, name) values ('" + Uid.next() + "', 'CANARY_PAYEE_5d1e')",
+        "pragma wal_checkpoint(truncate)");
+    return file;
+  }
+
+  private static void sql(Path file, String... statements) throws Exception {
+    try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + file);
+        Statement st = c.createStatement()) {
+      for (String s : statements) {
+        st.execute(s);
+      }
+    }
+  }
+
+  /** Overwrites the root page of the payee table; the rest of the book stays readable. */
+  private static void damagePage(Path file, String table) throws Exception {
+    long root;
+    try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + file);
+        Statement st = c.createStatement();
+        ResultSet rs =
+            st.executeQuery("select rootpage from sqlite_master where name = '" + table + "'")) {
+      assertTrue(rs.next());
+      root = rs.getLong(1);
+    }
+    overwrite(file, (root - 1) * PAGE_BYTES, PAGE_BYTES);
+  }
+
+  private static void overwrite(Path file, long from, int length) throws Exception {
+    byte[] junk = new byte[length];
+    Arrays.fill(junk, (byte) 0x5a);
+    try (RandomAccessFile f = new RandomAccessFile(file.toFile(), "rw")) {
+      f.seek(from);
+      f.write(junk);
+    }
+  }
+
   @Test
-  void aFileThatIsNotABookFailsWithATypedReasonAndNoPathInTheLog() throws Exception {
+  void aShortFileThatIsNotABookStartsDamagedAndIsLeftAsItIs() throws Exception {
     Path file = tmp.resolve(CANARY_BOOK_DIR + ".sqlite");
     Files.writeString(file, "not a book");
-    BookException e = assertThrows(BookException.class, () -> BookStarter.start(config(file), log));
-    assertEquals(BookException.Reason.OPEN_FAILED, e.reason());
-    assertTrue(logged().contains("OPEN_FAILED"));
-    assertFalse(logged().contains(CANARY_BOOK_DIR));
-    assertEquals("not a book", Files.readString(file), "a refused file is left untouched");
+    assertStartsDamaged(file);
+    assertTrue(logged().contains("OPEN_FAILED") || logged().contains("NOT_A_BOOK"));
+  }
+
+  @Test
+  void aFileThatIsNeitherPlainSqliteNorWholePagesStartsDamagedAndNotEncrypted() throws Exception {
+    Path file = tmp.resolve(CANARY_BOOK_DIR + ".sqlite");
+    Files.writeString(file, "CANARY_NOT_A_BOOK_6b1d ".repeat(10), StandardCharsets.UTF_8);
+    assertStartsDamaged(file);
+    assertTrue(logged().contains("NOT_A_BOOK"));
+  }
+
+  @Test
+  void anEmptyFileStartsDamaged() throws Exception {
+    Path file = Files.createFile(tmp.resolve(CANARY_BOOK_DIR + ".sqlite"));
+    assertStartsDamaged(file);
+    assertTrue(logged().contains("NOT_A_BOOK"));
+  }
+
+  @Test
+  void aSqliteFileThatWasNeverABookStartsDamaged() throws Exception {
+    Path file = tmp.resolve(CANARY_BOOK_DIR + ".sqlite");
+    sql(file, "create table canary_other(x text)", "insert into canary_other values ('CANARY_1')");
+    assertStartsDamaged(file);
+    assertTrue(logged().contains("NOT_A_BOOK"));
+  }
+
+  @Test
+  void aBookWithADamagedSchemaPageStartsDamaged() throws Exception {
+    Path file = canaryBook();
+    // Page 1 after the 100-byte file header: the root of the schema.
+    overwrite(file, 100, PAGE_BYTES - 100);
+    assertStartsDamaged(file);
+  }
+
+  @Test
+  void aBookWithADamagedPageThatOpeningItReadsStartsDamaged() throws Exception {
+    for (String table : List.of("flyway_schema_history", "app_user", "user_setting")) {
+      Path file = plainBook(CANARY_BOOK_DIR + table + ".sqlite");
+      damagePage(file, table);
+      assertStartsDamaged(file);
+    }
+  }
+
+  /** What is damaged is a part of the book that opening it does not need: the rest can be used. */
+  @Test
+  void aBookDamagedWhereOpeningItDoesNotReadStillOpens() throws Exception {
+    Path file = canaryBook();
+    damagePage(file, "payee");
+    try (BookHolder holder = BookStarter.start(config(file), log)) {
+      assertStatus(BookState.UNLOCKED, false, holder.status());
+    }
+  }
+
+  @Test
+  void aDamagedBookInRollbackJournalModeIsNotSwitchedToWal() throws Exception {
+    Path file = canaryBook();
+    sql(file, "pragma journal_mode=delete");
+    damagePage(file, "flyway_schema_history");
+    assertStartsDamaged(file);
+  }
+
+  @Test
+  void aDamagedBookWithMigrationsPendingIsNotMigrated() throws Exception {
+    Path file = canaryBook();
+    sql(
+        file,
+        "delete from flyway_schema_history where installed_rank ="
+            + " (select max(installed_rank) from flyway_schema_history)",
+        "drop table user_forecast_account");
+    damagePage(file, "payee");
+    assertStartsDamaged(file);
+  }
+
+  @Test
+  void aDamagedBooksWriteAheadLogIsNotCheckpointedOrChanged() throws Exception {
+    Path source = plainBook("source.sqlite");
+    Path file = tmp.resolve(CANARY_BOOK_DIR + ".sqlite");
+    try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + source);
+        Statement st = c.createStatement()) {
+      st.execute("pragma journal_mode=wal");
+      st.execute(
+          "insert into currency(code, minor_units, is_historic, is_enabled)"
+              + " values ('AUD', 2, 0, 1)");
+      // Copied while the connection is open, so the last write is still in the log.
+      Files.copy(source, file);
+      Files.copy(
+          source.resolveSibling("source.sqlite-wal"),
+          file.resolveSibling(file.getFileName() + "-wal"));
+    }
+    // Not through a connection, which would checkpoint the log: page numbers as in the source.
+    long root;
+    try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + source);
+        Statement st = c.createStatement();
+        ResultSet rs =
+            st.executeQuery("select rootpage from sqlite_master where name = 'user_setting'")) {
+      assertTrue(rs.next());
+      root = rs.getLong(1);
+    }
+    overwrite(file, (root - 1) * PAGE_BYTES, PAGE_BYTES);
+    assertStartsDamaged(file);
+  }
+
+  @Test
+  void aDamagedBookIsStillLockedAgainstAnotherApp() throws Exception {
+    Path file = canaryBook();
+    damagePage(file, "app_user");
+    try (BookHolder holder = BookStarter.start(config(file), log)) {
+      assertEquals(BookState.DAMAGED, holder.status().state());
+      BookException e = assertThrows(BookException.class, () -> BookLock.acquire(file, log));
+      assertEquals(BookException.Reason.IN_USE, e.reason());
+    }
+    BookLock.acquire(file, log).close();
+  }
+
+  @Test
+  void aBookFoundDamagedOnceOpenKeepsNoConnectionEvenIfItsLogIsInUse() throws Exception {
+    Path file = canaryBook();
+    // An index, which the look before opening leaves unread, but finding the user reads.
+    damagePage(file, "sqlite_autoindex_app_user_1");
+    damagePage(file, "sqlite_autoindex_app_user_2");
+    try (Connection reader = DriverManager.getConnection("jdbc:sqlite:" + file);
+        Statement st = reader.createStatement()) {
+      st.execute("insert into payee (uid, name) values ('" + Uid.next() + "', 'CANARY_LOG_5d1e')");
+      // An open read transaction on the log keeps the book's close from emptying it.
+      st.execute("begin");
+      st.executeQuery("select count(*) from payee").close();
+      try (BookHolder holder = BookStarter.start(config(file), log)) {
+        assertStatus(BookState.DAMAGED, false, holder.status());
+        assertTrue(logged().contains("USER_SETUP_FAILED"));
+        assertTrue(logged().contains("CHECKPOINT_FAILED"));
+        st.execute("rollback");
+        reader.close();
+        // SQLite deletes the log when the last connection closes, so the start left none open.
+        assertFalse(Files.exists(walOf(file)));
+      }
+    }
+    assertFalse(logged().contains("CANARY"), "no path, name or content in the log");
+  }
+
+  // ---- failures that still stop the start ----
+
+  /** A schema this SQLite cannot read, which it reports as damage (result code 11). */
+  private static void addUnreadableView(Path file) throws Exception {
+    sql(
+        file,
+        "pragma writable_schema=on",
+        "insert into sqlite_master values('view','CANARY_VIEW_5d1e','CANARY_VIEW_5d1e',0,"
+            + "'create view CANARY_VIEW_5d1e as select CANARY_COL from CANARY_TABLE qualify CANARY_ZIP')",
+        "pragma wal_checkpoint(truncate)");
+  }
+
+  @Test
+  void aBookWhoseSchemaCannotBeReadStartsDamaged() throws Exception {
+    Path file = canaryBook();
+    addUnreadableView(file);
+    assertStartsDamaged(file);
+  }
+
+  @Test
+  void aBookWrittenByANewerSqliteIsNotTakenForADamagedOne() throws Exception {
+    Path file = canaryBook();
+    addUnreadableView(file);
+    try (RandomAccessFile f = new RandomAccessFile(file.toFile(), "rw")) {
+      // The header's version of the library that last wrote the file: 3.999.0.
+      f.seek(96);
+      f.writeInt(3_999_000);
+    }
+    byte[] book = Files.readAllBytes(file);
+    startFails(file);
+    assertArrayEquals(book, Files.readAllBytes(file));
+  }
+
+  /**
+   * A book whose unreadable view is only in its write-ahead log, as an app that was killed leaves
+   * it.
+   */
+  private Path bookWithAnUnreadableViewInItsLog() throws Exception {
+    Path source = plainBook("source.sqlite");
+    sql(source, "pragma wal_checkpoint(truncate)");
+    Path file = tmp.resolve(CANARY_BOOK_DIR + ".sqlite");
+    try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + source);
+        Statement st = c.createStatement()) {
+      st.execute("pragma journal_mode=wal");
+      st.execute("pragma writable_schema=on");
+      st.execute(
+          "insert into sqlite_master values('view','CANARY_VIEW_5d1e','CANARY_VIEW_5d1e',0,"
+              + "'create view CANARY_VIEW_5d1e as select CANARY_COL from CANARY_TABLE qualify CANARY_ZIP')");
+      // As any change to the schema does, this writes the first page.
+      st.execute("pragma schema_version = 9999");
+      // Copied while the connection is open, so the view is still only in the log.
+      Files.copy(source, file);
+      Files.copy(walOf(source), walOf(file));
+    }
+    return file;
+  }
+
+  private static Path walOf(Path file) {
+    return file.resolveSibling(file.getFileName() + "-wal");
+  }
+
+  /**
+   * Writes the SQLite version into every copy of the first page in the log, and its checksums anew,
+   * without which SQLite would ignore the log.
+   */
+  private static void setWriterInLog(Path wal, int version) throws IOException {
+    byte[] bytes = Files.readAllBytes(wal);
+    ByteBuffer log = ByteBuffer.wrap(bytes);
+    ByteBuffer words =
+        ByteBuffer.wrap(bytes)
+            .order((log.getInt(0) & 1) == 1 ? ByteOrder.BIG_ENDIAN : ByteOrder.LITTLE_ENDIAN);
+    int pageBytes = log.getInt(8);
+    int[] sum = {log.getInt(24), log.getInt(28)};
+    int changed = 0;
+    for (int at = 32; at + 24 + pageBytes <= bytes.length; at += 24 + pageBytes) {
+      if (log.getInt(at) == 1) {
+        log.putInt(at + 24 + 96, version);
+        changed++;
+      }
+      addToChecksum(sum, words, at, 8);
+      addToChecksum(sum, words, at + 24, pageBytes);
+      log.putInt(at + 16, sum[0]);
+      log.putInt(at + 20, sum[1]);
+    }
+    assertTrue(changed > 0, "the first page is in the log");
+    Files.write(wal, bytes);
+  }
+
+  private static void addToChecksum(int[] sum, ByteBuffer words, int from, int length) {
+    for (int i = from; i < from + length; i += 8) {
+      sum[0] += words.getInt(i) + sum[1];
+      sum[1] += words.getInt(i + 4) + sum[0];
+    }
+  }
+
+  @Test
+  void aSchemaInTheLogThatCannotBeReadStartsDamaged() throws Exception {
+    assertStartsDamaged(bookWithAnUnreadableViewInItsLog());
+  }
+
+  @Test
+  void aBookWhoseLogANewerSqliteWroteIsNotTakenForADamagedOne() throws Exception {
+    Path file = bookWithAnUnreadableViewInItsLog();
+    setWriterInLog(walOf(file), 3_999_000);
+    byte[] book = Files.readAllBytes(file);
+    byte[] wal = Files.readAllBytes(walOf(file));
+    startFails(file);
+    assertArrayEquals(book, Files.readAllBytes(file));
+    assertArrayEquals(wal, Files.readAllBytes(walOf(file)));
+  }
+
+  @Test
+  void aFrameThatWasNotFinishedDoesNotHideThatANewerSqliteWroteTheLog() throws Exception {
+    Path file = bookWithAnUnreadableViewInItsLog();
+    Path wal = walOf(file);
+    byte[] older = firstPageFrame(Files.readAllBytes(wal));
+    setWriterInLog(wal, 3_999_000);
+    // The log's own salts, but not the checksum that would follow: SQLite ignores the frame.
+    Files.write(wal, older, StandardOpenOption.APPEND);
+    startFails(file);
+  }
+
+  private static byte[] firstPageFrame(byte[] wal) {
+    ByteBuffer log = ByteBuffer.wrap(wal);
+    int frameBytes = 24 + log.getInt(8);
+    int at = 32;
+    while (log.getInt(at) != 1) {
+      at += frameBytes;
+    }
+    return Arrays.copyOfRange(wal, at, at + frameBytes);
+  }
+
+  @Test
+  void aDatabaseWithoutHistoryThatANewerSqliteWroteStopsTheStart() throws Exception {
+    Path file = tmp.resolve(CANARY_BOOK_DIR + ".sqlite");
+    sql(file, "create table CANARY_TABLE_5d1e (id integer)");
+    assertStartsDamaged(file);
+    try (RandomAccessFile f = new RandomAccessFile(file.toFile(), "rw")) {
+      f.seek(96);
+      f.writeInt(3_999_000);
+    }
+    assertEquals(BookException.Reason.NOT_A_BOOK, startFails(file));
+  }
+
+  @Test
+  void aDamagedBookBehindALinkStopsTheStartSinceARestoreCannotReplaceIt() throws Exception {
+    Path file = canaryBook();
+    damagePage(file, "app_user");
+    Path link = tmp.resolve("link.sqlite");
+    try {
+      Files.createSymbolicLink(link, file);
+    } catch (UnsupportedOperationException | IOException e) {
+      assumeTrue(false, "symbolic links not available");
+    }
+    startFails(link);
+    assertStartsDamaged(file);
+  }
+
+  @Test
+  void aBookInUseByAnotherAppStopsTheStart() throws Exception {
+    Path file = canaryBook();
+    try (BookLock other = BookLock.acquire(file, log)) {
+      assertEquals(BookException.Reason.IN_USE, startFails(file));
+    }
+  }
+
+  @Test
+  void aDirectoryAtTheBooksPlaceStopsTheStart() throws Exception {
+    Path file = Files.createDirectory(tmp.resolve(CANARY_BOOK_DIR + ".sqlite"));
+    assertEquals(BookException.Reason.NOT_FOUND, startFails(file));
+  }
+
+  @Test
+  void aBookLockedByAnotherSqliteConnectionIsNotTakenForADamagedOne() throws Exception {
+    Path file = canaryBook();
+    // In WAL mode an exclusive transaction still lets others read.
+    sql(file, "pragma journal_mode=delete");
+    try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + file);
+        Statement st = c.createStatement()) {
+      st.execute("begin exclusive");
+      startFails(file);
+    }
+  }
+
+  @Test
+  void aBookThatMayNotBeReadIsNotTakenForADamagedOne() throws Exception {
+    assumeTrue(posix(tmp));
+    Path file = canaryBook();
+    Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("---------"));
+    try {
+      assumeTrue(!Files.isReadable(file), "root reads any file");
+      startFails(file);
+    } finally {
+      Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
+    }
+  }
+
+  @Test
+  void aBookWithAChangedMigrationChecksumStopsTheStart() throws Exception {
+    Path file = canaryBook();
+    sql(file, "update flyway_schema_history set checksum = checksum + 1 where installed_rank = 1");
+    assertEquals(BookException.Reason.MIGRATION_FAILED, startFails(file));
+  }
+
+  @Test
+  void onlyANotABookFailureIsDamageAmongThoseWithoutASqliteResult() throws Exception {
+    Path junk = Files.writeString(tmp.resolve("junk.sqlite"), "CANARY_NOT_A_BOOK ".repeat(10));
+    BookException notABook = assertThrows(BookException.class, () -> Book.encryptedOnDisk(junk));
+    assertTrue(Book.damaged(junk, notABook));
+    Path none = tmp.resolve("none.sqlite");
+    BookException notFound = assertThrows(BookException.class, () -> Book.encryptedOnDisk(none));
+    assertFalse(Book.damaged(none, notFound));
   }
 
   // ---- serving the started book ----
@@ -400,16 +824,6 @@ class BookStarterTest {
   // ---- review fixes ----
 
   @Test
-  void aFileThatIsNeitherPlainSqliteNorWholePagesIsNotTakenForAnEncryptedBook() throws Exception {
-    Path file = tmp.resolve("not-a-book.sqlite");
-    // More than the 16-byte header, and not a whole number of pages.
-    Files.writeString(file, "CANARY_NOT_A_BOOK_6b1d ".repeat(10), StandardCharsets.UTF_8);
-    BookException e = assertThrows(BookException.class, () -> BookStarter.start(config(file), log));
-    assertEquals(BookException.Reason.NOT_A_BOOK, e.reason());
-    assertFalse(logged().contains("CANARY_NOT_A_BOOK"));
-  }
-
-  @Test
   void aLinkWhoseTargetIsMissingIsNotTakenForAVacantPath() throws Exception {
     Path link = tmp.resolve("dangling.sqlite");
     try {
@@ -417,7 +831,7 @@ class BookStarterTest {
     } catch (UnsupportedOperationException | IOException e) {
       assumeTrue(false, "symbolic links not available");
     }
-    assertThrows(BookException.class, () -> BookStarter.start(config(link), log));
+    assertEquals(BookException.Reason.NOT_FOUND, startFails(link));
   }
 
   @Test

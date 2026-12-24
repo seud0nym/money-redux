@@ -82,6 +82,13 @@ public enum Code implements LogCode {
   INSTANCE_REUSED("standalone.instance_reused", Level.INFO, EnumSet.noneOf(Field.class)),
   WINDOW_OPENED("window.opened", Level.INFO, EnumSet.of(BROWSER)),
   WINDOW_OPEN_FAILED("window.open_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
+  /** A launch brought the open window forward instead of opening another (issue #541). */
+  WINDOW_BROUGHT_FORWARD("window.brought_forward", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** A window is connected but could not be brought forward, so the launch opens another. */
+  WINDOW_NOT_BROUGHT_FORWARD(
+      "window.not_brought_forward", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
+  /** The window could not be put under the app's taskbar icon; it works under one of its own. */
+  WINDOW_LABEL_FAILED("window.label_failed", Level.WARN, EnumSet.of(EXCEPTION)),
   BOOK_CREATED("book.created", Level.INFO, EnumSet.noneOf(Field.class)),
   BOOK_OPENED("book.opened", Level.INFO, EnumSet.noneOf(Field.class)),
   BOOK_MIGRATED("book.migrated", Level.INFO, EnumSet.of(MIGRATIONS)),

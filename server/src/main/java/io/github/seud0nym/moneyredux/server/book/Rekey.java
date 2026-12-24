@@ -231,13 +231,13 @@ public final class Rekey {
   }
 
   /**
-   * As {@link #replaceOpen}, for a book that is locked and may never open: it is kept for good,
-   * with what is in its write-ahead log.
+   * As {@link #replaceOpen}, for a book that is locked or damaged and may never open: it is kept
+   * for good, with what is in its write-ahead log.
    *
    * @throws RekeyException as {@link #replaceOpen}
    */
-  public static void replaceLocked(Path bookFile, KeyFile newKeys, Log log) {
-    putInPlace(bookFile, newKeys, KeptBook.Kind.LOCKED, log, step -> {});
+  public static void replaceUnopened(Path bookFile, KeyFile newKeys, Log log) {
+    putInPlace(bookFile, newKeys, KeptBook.Kind.UNOPENED, log, step -> {});
   }
 
   /**
@@ -307,8 +307,9 @@ public final class Rekey {
       throw fail(log, notSwapped(replaces, e));
     }
     // Only an encrypted book is ever locked, so its key file is known without reading a book that
-    // may be too damaged by now to tell.
-    boolean hadKeyFile = replaced == KeptBook.Kind.LOCKED || (replaces && hasKeyFile(bookFile));
+    // may be too damaged by now to tell. One found damaged at the start may have been encrypted, so
+    // a key file beside it is kept with it: nothing else would open it if it is ever repaired.
+    boolean hadKeyFile = replaced == KeptBook.Kind.UNOPENED || (replaces && hasKeyFile(bookFile));
     return swap(bookFile, newKeys, replaces, replaced, hadKeyFile, log, sync, after);
   }
 
@@ -392,9 +393,9 @@ public final class Rekey {
     Path keysNew = newKeyFilePathFor(bookFile);
     boolean keyWriteAttempted = false;
     try {
-      if (keep != KeptBook.Kind.LOCKED) {
-        // A locked book was perhaps not closed, and only its key could put its log in it: the log
-        // is kept with it below.
+      if (keep != KeptBook.Kind.UNOPENED) {
+        // A book that was not open was perhaps not closed either, and its log cannot be put in it
+        // here (without its key, or since it is damaged): the log is kept with it below.
         requireNoWal(bookFile);
       }
       force(copy);
@@ -451,7 +452,10 @@ public final class Rekey {
       }
     }
     after.accept(Step.BOOK_REPLACED);
-    if (!bookSynced && (newKeys != null || hadKeyFile)) {
+    // The old book's key file is still at its name, if it had one: it was kept under a second one.
+    boolean oldKeys =
+        hadKeyFile && !Files.notExists(KeyFile.pathFor(bookFile), LinkOption.NOFOLLOW_LINKS);
+    if (!bookSynced && (newKeys != null || oldKeys)) {
       throw fail(log, new RekeyException(RekeyException.Reason.KEY_FILE_PENDING));
     }
     try {
@@ -547,8 +551,10 @@ public final class Rekey {
         }
       } else if (Files.exists(KeyFile.pathFor(bookFile), LinkOption.NOFOLLOW_LINKS)
           && Files.isRegularFile(bookFile, LinkOption.NOFOLLOW_LINKS)
+          && !Book.tooShortToTell(bookFile)
           && !encrypted(bookFile)) {
-        // Removing encryption, after the book's rename: the removal is complete.
+        // Removing encryption, after the book's rename: the removal is complete. A file cut short
+        // may be an encrypted book's, so its key file stays, to be kept with it.
         sync.sync(bookFile);
         setAside(KeyFile.pathFor(bookFile), bookFile, log);
         done = Recovery.KEY_FILE_SET_ASIDE;

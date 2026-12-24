@@ -209,6 +209,36 @@ final class RegisterHandler {
     long firstIndex = totals.value2();
     long totalRows = totals.value3();
 
+    List<RegisterRow> rows = rowsOf(dsl, txns, start);
+    // Counted in the same snapshot as the rows, so the cursors agree with the counts.
+    String prev = null;
+    String next = null;
+    if (!txns.isEmpty()) {
+      if (firstIndex > 0) {
+        prev = encodeCursor(keyOf(txns.get(0)));
+      }
+      if (firstIndex + txns.size() < totalRows) {
+        next = encodeCursor(keyOf(txns.get(txns.size() - 1)));
+      }
+    }
+    return new RegisterPage(
+        account.get(ACCOUNT.UID),
+        account.get(ACCOUNT.CURRENCY_CODE),
+        start,
+        totalRows,
+        firstIndex,
+        rows,
+        prev,
+        next);
+  }
+
+  /**
+   * Rows read by {@link #rowsQuery} as the API gives them, each with the balance after it.
+   *
+   * @param txns at most {@link #MAX_LIMIT} rows, in the order given
+   * @param start the balance before the first
+   */
+  static List<RegisterRow> rowsOf(DSLContext dsl, List<? extends Record> txns, long start) {
     List<Long> ids = txns.stream().map(r -> r.get(TXN.ID)).toList();
     Map<Long, SplitInfo> splits = splits(dsl, ids);
     Map<Long, RegisterTransfer> cashLegs =
@@ -249,26 +279,7 @@ final class RegisterHandler {
               s.path(),
               s.to()));
     }
-    // Counted in the same snapshot as the rows, so the cursors agree with the counts.
-    String prev = null;
-    String next = null;
-    if (!txns.isEmpty()) {
-      if (firstIndex > 0) {
-        prev = encodeCursor(keyOf(txns.get(0)));
-      }
-      if (firstIndex + txns.size() < totalRows) {
-        next = encodeCursor(keyOf(txns.get(txns.size() - 1)));
-      }
-    }
-    return new RegisterPage(
-        account.get(ACCOUNT.UID),
-        account.get(ACCOUNT.CURRENCY_CODE),
-        start,
-        totalRows,
-        firstIndex,
-        rows,
-        prev,
-        next);
+    return rows;
   }
 
   private static Key keyOf(Record r) {
