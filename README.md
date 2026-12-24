@@ -111,9 +111,15 @@ The Money importer can also be run on its own, without the app: see [`importer/m
 
 Tagged releases attach an installer, `money-redux-<tag>.msi`, to the GitHub releases page. It brings its own Java, so
 the only other thing needed is Microsoft Edge, which Windows includes, for the app's window. It installs for the current user only, to
-`%LOCALAPPDATA%\Money Redux App`, with no administrator rights, and adds Start menu and desktop shortcuts. The installer is not signed yet, so Windows
-SmartScreen warns about it: choose *More info*, then *Run anyway*, only for a file downloaded from this repository's
-releases page.
+`%LOCALAPPDATA%\Money Redux App`, with no administrator rights, and adds Start menu and desktop shortcuts.
+
+**Warnings.** The installer is not signed yet, so Windows SmartScreen warns about it. Go on only with a file downloaded
+from this repository's releases page.
+
+- **Downloading it with Edge:** Edge says the file isn't commonly downloaded. Point at it in the downloads list, choose
+  *…* and *Keep*. Edge then asks again, with only *Delete* and *Cancel* in view: open the arrow beside *Delete* and
+  choose *Keep anyway*.
+- **Running it:** if Windows shows a blue warning, choose *More info*, then *Run anyway*.
 
 **Memory.** Allow the machine at least 512 MiB of memory for the installed app. It starts Java with `-Xms128m`, the
 heap needed to unlock an encrypted book, and lets it grow with the memory available.
