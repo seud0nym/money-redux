@@ -24,6 +24,8 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY_PRICE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SPLIT_CLASSIFICATION;
+import static io.github.seud0nym.moneyredux.server.db.Tables.STATEMENT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.STATEMENT_CLEARED_BEFORE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
@@ -2132,6 +2134,41 @@ class ReimportTest {
                 .exec("delete from payee where id = 203"));
     assertEquals(1L, r.synced("payee", SyncAction.DELETED));
     assertEquals(0, bk.dsl().fetchCount(PAYEE, PAYEE.MNY_ID.eq(203L)));
+  }
+
+  @Test
+  void aGoneTransactionOnlyNotedAsClearedBeforeAStatementGoesWithItsNote() {
+    run(money());
+    long txn = id(TXN, 1006);
+    long statement =
+        bk.dsl()
+            .insertInto(STATEMENT)
+            .set(STATEMENT.UID, Uid.next())
+            .set(
+                STATEMENT.ACCOUNT_ID,
+                bk.dsl().select(TXN.ACCOUNT_ID).from(TXN).where(TXN.ID.eq(txn)))
+            .set(STATEMENT.STATEMENT_ON, "2024-01-31")
+            .set(STATEMENT.OPENING_BALANCE_CENTS, 0L)
+            .set(STATEMENT.CLOSING_BALANCE_CENTS, 0L)
+            .set(STATEMENT.STATUS, "open")
+            .returning(STATEMENT.ID)
+            .fetchSingle()
+            .getId();
+    bk.dsl()
+        .insertInto(STATEMENT_CLEARED_BEFORE)
+        .set(STATEMENT_CLEARED_BEFORE.STATEMENT_ID, statement)
+        .set(STATEMENT_CLEARED_BEFORE.TXN_ID, txn)
+        .execute();
+
+    ImportResult r =
+        run(
+            money()
+                .exec("delete from txn_split where txn_id = 1006")
+                .exec("delete from txn where id = 1006"));
+
+    assertEquals(1L, r.synced("txn", SyncAction.DELETED));
+    assertEquals(0, bk.dsl().fetchCount(TXN, TXN.MNY_ID.eq(1006L)));
+    assertEquals(0, bk.dsl().fetchCount(STATEMENT_CLEARED_BEFORE));
   }
 
   @Test

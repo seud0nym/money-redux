@@ -138,6 +138,23 @@ How V11 (`V11__user_forecast_account.sql`, issue #351) implements `user_forecast
 - The row is not a use of the account: a re-import deletes an account gone from Money that only a choice names (D15).
 - Index `user_forecast_account (account_id)`, for the cascade.
 
+How V12 (`V12__reconciliation.sql`, issue #530) implements what D22 adds to `statement` (section 3.4):
+
+- `minimum_payment_cents`, `payment_due_on`, `fee_txn_id` and `interest_txn_id` are added with `ALTER TABLE ADD COLUMN`,
+  each with its column `CHECK`. The account's kind is in another table, so triggers keep the first two to credit cards:
+  an insert or update that sets either on another account's statement is refused, and a card that becomes another kind
+  (only a re-import changes a kind) has both cleared on its statements, as `account`'s own card columns are (D15).
+- `statement_one_open` is dropped (D22). Nothing in the schema stops two unfinished statements in one account; the server
+  refuses to start one while another is unfinished.
+- `statement_cleared_before` has the two ids as its key and sync key: `deleted_row.row_key`
+  `["<statement uid>","<txn uid>"]`, and a trigger refuses to update them. A row deleted by `CASCADE` with its statement
+  or transaction leaves no tombstone. It is not a use of the transaction: one gone from Money goes in a re-import, and
+  its row with it (D15).
+- Indexes: unique `statement (fee_txn_id)` and unique `(interest_txn_id)`, so no two statements share either;
+  `statement_cleared_before (txn_id)`, for the cascade.
+- `v_chk_statement_links` is recreated with three more problems: `fee_account`, `interest_account` and
+  `cleared_before_account` (the transaction is in another account than the statement).
+
 Enums used in several tables:
 
 | Enum | Values |
@@ -169,6 +186,8 @@ erDiagram
   account ||--o{ txn : holds
   account ||--o{ statement : reconciles
   statement ||--o{ txn : "cleared by"
+  statement ||--o{ statement_cleared_before : notes
+  txn ||--o{ statement_cleared_before : "was cleared before"
   payee ||--o{ payee_alias : "matched by"
   payee ||--o{ txn : paid
   txn ||--|{ txn_split : "split into"
@@ -241,6 +260,13 @@ erDiagram
     text statement_on
     int closing_balance_cents
     text status
+    int fee_txn_id FK
+    int interest_txn_id FK
+    int adjustment_txn_id FK
+  }
+  statement_cleared_before {
+    int statement_id PK
+    int txn_id PK
   }
   category {
     int id PK
@@ -254,6 +280,8 @@ erDiagram
   category ||--o{ txn_split : categorises
   account ||--o{ statement : reconciles
   statement ||--o{ txn : "cleared by"
+  statement ||--o{ statement_cleared_before : notes
+  txn ||--o{ statement_cleared_before : "was cleared before"
 ```
 
 ### 2.3 Investments
@@ -736,21 +764,45 @@ Indexes: unique `(txn_id, line_no)`, `(category_id)`.
 
 #### `statement`
 
-A reconciliation against one bank or card statement.
+A reconciliation against one bank or card statement (D22). Balances have the ledger's sign, so what is owed on a card is
+negative, however the statement prints it.
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | std | | | |
 | `account_id` | FK `account` CASCADE | no | |
 | `statement_on` | TEXT date | no | statement ending date |
-| `opening_balance_cents` | INTEGER | no | as printed on the statement |
-| `closing_balance_cents` | INTEGER | no | as printed |
-| `status` | TEXT enum | no | `open` (in progress), `done` |
+| `opening_balance_cents` | INTEGER | no | |
+| `closing_balance_cents` | INTEGER | no | |
+| `minimum_payment_cents` | INTEGER | yes | credit card (V12): the least the statement asks to be paid, `>= 0` |
+| `payment_due_on` | TEXT date | yes | credit card (V12): when it asks to be paid |
+| `status` | TEXT enum | no | `open` (unfinished), `done` |
 | `finished_at_ms` | INTEGER | yes | |
+| `fee_txn_id` | FK `txn` SET NULL, UNIQUE | yes | the transaction it entered for the statement's fees (V12) |
+| `interest_txn_id` | FK `txn` SET NULL, UNIQUE | yes | the one it entered for the interest (V12) |
 | `adjustment_txn_id` | FK `txn` SET NULL | yes | balancing adjustment, if the user accepted one |
 | `notes` | TEXT | yes | |
 
-Unique `(account_id, statement_on)`; unique `(account_id) WHERE status = 'open'`.
+Unique `(account_id, statement_on)`. `CHECK`: `interest_txn_id` is neither `fee_txn_id` nor `adjustment_txn_id`, and
+`fee_txn_id` is not `adjustment_txn_id`. `minimum_payment_cents` and `payment_due_on` are null unless the account is a
+credit card (triggers). An account can have more than one unfinished statement (D22).
+
+The transactions ticked for a statement are those whose `txn.statement_id` names it. The three it entered itself have
+links of their own, as one can be unticked and is still the statement's to delete.
+
+#### `statement_cleared_before`
+
+The transactions that were already `cleared`, on no statement, when a statement ticked them (V12, D22). A row is written
+with that tick, once, and stays when the transaction is unticked and when the statement is finished, so discarding or
+undoing the statement can put it back to `cleared`.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `statement_id` | FK `statement` CASCADE | no | |
+| `txn_id` | FK `txn` CASCADE | no | |
+| `updated_at_ms` | INTEGER | no | |
+
+PK `(statement_id, txn_id)`, `WITHOUT ROWID`. Index: `(txn_id)`.
 
 #### Views (derived, not tables)
 
@@ -1303,8 +1355,10 @@ memo, would be in the book twice, as nothing can tell the two are one.
 - "Edited in the app since the last import" = `updated_at_ms` later than the previous `import_run`'s finish time.
 - Each re-import is one `import_run` with counts per table and action in `counts_json`; it runs in one transaction,
   so a failure changes nothing.
-- Reconciliation states come from Money while it is the source; the app's own reconciliation (deferred past v0.1)
-  only applies to app-created rows until the user stops importing.
+- Reconciling done in the app (D22; built in issue #533): a re-import returns every transaction from Money to Money's own
+  cleared state, on no statement, and removes the statements made in the app for Money's accounts, finished or not. They
+  are counted in the confirmation shown before anything is removed. So reconciling in the app lasts only once the user
+  stops re-importing. Accounts made in the app keep their statements.
 
 How it is done (`server/.../imports/Reimport`, issue #27):
 
@@ -2444,6 +2498,91 @@ Until the importer reads currencies (#3, #104), every imported account has the b
 the user cannot correct it. When they are read, a re-import can change the currency of an account that has transactions
 entered in the app. They are gone by then: a re-import removes every entry made in the app in an account from Money (D15,
 issue #394). That also covers an account whose currency was changed in the app before this decision.
+
+### D22. Reconciling an account against a statement (confirmed 2026-12-24, issue #441)
+
+How the user balances an account against a bank or card statement, as Money does: enter the statement's details, tick off
+what is on it, finish when the difference is zero. The details of each screen and endpoint are in the build issues
+(#531 to #538); this records the rules the schema and the server follow.
+
+**Accounts.** Bank, credit card, cash, asset, liability and loan accounts. Not investment accounts (their linked cash
+account can be) and not accounts kept by valuation (`is_value_only`).
+
+**Details.**
+
+- Statement date, opening and closing balance; fees and interest, each with an amount, date and category; on a card, the
+  minimum payment and its due date.
+- The opening balance offered is the account's reconciled balance, which for an account from Money is what Money had
+  reconciled. Another figure is accepted, and the app says by how much it differs.
+- A card's balances are typed as printed, with what is owed positive, and stored with the ledger's sign.
+- Fees and interest become ordinary transactions, ticked, and are entered once only: changing them in the details changes
+  the linked transaction, or deletes it when the amount is taken out, and never enters a second.
+- For an account from Money, the first screen says that a re-import removes the reconciliation.
+
+**Ticking.**
+
+- The list has every transaction of the account that is neither reconciled nor void, except one ticked for another
+  unfinished statement, which stays that statement's. A tick makes one `cleared` and links it to the statement; an untick
+  makes it `uncleared` and on no statement.
+- One already `cleared` and dated on or before the statement date starts ticked.
+- difference = closing balance - (opening balance + transactions ticked for this statement).
+- A transfer's two sides are ticked separately, each in its own account.
+- Auto-balance only ticks, never finishes. In turn, each only if the one before does not give the closing balance:
+  everything up to the statement date; everything up to an earlier transaction, within 7 days before that date, where the
+  running balance is the closing balance; everything but the fewest transactions, at most three, from those 7 days. The
+  ones left out are marked. When several sets fit, the user chooses; when none does, nothing changes.
+
+**Finishing, postponing, discarding, undoing.**
+
+- Finish needs a difference of zero. The ticked transactions become `reconciled`. Otherwise the user keeps looking,
+  postpones, or enters an adjustment for the difference, dated on the statement date, in a category they pick. A
+  statement has one adjustment: when the difference changes later, entering it again changes the linked transaction, or
+  deletes it when none is needed. The link is never moved to a second one, which would leave the first behind.
+- A postponed statement keeps its details and ticks. A new one cannot be started while one is unfinished.
+- Discard removes an unfinished statement, and undo the account's latest finished one, after asking. Both do the same:
+  - the transactions it ticked go back to `uncleared`;
+  - those in `statement_cleared_before` go back to `cleared`, ticked at the time or not, unless one is on another
+    statement by then;
+  - the fees, interest and adjustment it entered are deleted, ticked or not, so starting again does not enter them twice;
+  - other transactions added or changed meanwhile stay as they are.
+- There is no action to reopen a finished statement: it becomes unfinished only as the next point says.
+- The account's finished statements are listed. Money keeps none, so the list starts empty.
+
+**Changing a reconciled transaction.**
+
+- Payee, category, memo and classifications change freely.
+- Changing its amount, deleting it, voiding it or moving it to another account makes its statement unfinished again. The
+  app asks first, naming the statement, and the server refuses the change without that answer.
+- One moved to another account leaves the statement altogether: its `statement_id`, its `statement_cleared_before` row and
+  any fee, interest or adjustment link to it go with the move (`v_chk_statement_links`).
+- The statement is then as if postponed: its other transactions are `cleared` and still ticked. Later finished statements
+  are not touched. If another statement of the account is already unfinished, both are, and the older is opened first.
+- One that Money had reconciled is on no statement. The app still asks, nothing becomes unfinished, and the next
+  statement's opening balance shows the difference.
+
+**Paying a card.** After finishing a card's statement: pay now, or later, which does nothing. The amount is the closing balance for a card paid
+in full, else the minimum payment if one was entered, else what the user types, less payments made since the statement
+date. The bill used is the one D20 finds; without one, a transfer to the card is opened, already filled in. For a card not paid in full, the forecast uses the statement's minimum for the
+next payment.
+
+**Re-importing from Money.** Money wins, as D15 says.
+
+What the schema needs for this:
+
+- **More than one unfinished statement.** V1 allowed one per account by a unique index. A change to a reconciled
+  transaction can leave a second, so the index goes (V12), and only starting a statement checks for another.
+- **What to delete.** Fees and interest get a link each on `statement`, beside the adjustment's. The transaction's own
+  `statement_id` cannot say it: it is null while the transaction is unticked, and it does not tell a transaction the
+  statement entered from one it ticked. The links also give the first screen its amounts back after a postponement.
+- **What was already cleared:**
+
+| Option | For | Against |
+|---|---|---|
+| **A. A link table, `statement_cleared_before`** | Kept when the transaction is unticked; two statements can each have their own row for one transaction; `txn` is not touched | One more table |
+| B. A column on `txn` with the statement it was cleared before | No new table | Holds one statement at most, so the second takes the first's place; a column on the largest table that is nearly always null |
+| C. A flag on `txn` that means something only with `statement_id` | Smallest | Lost when the transaction is unticked, so a discard would leave it `uncleared` |
+
+**Decided: A.**
 
 ## 5. MoneyRedux review
 
