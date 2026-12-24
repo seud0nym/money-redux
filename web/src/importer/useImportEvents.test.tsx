@@ -176,6 +176,28 @@ describe('the window WebSocket', () => {
     expect(client.getQueryData(BOOK_STATE_KEY)).toMatchObject(state)
   })
 
+  it('refetches securities, investments and the portfolio when a security changes elsewhere', () => {
+    const client = createQueryClient()
+    render(
+      <I18nextProvider i18n={createI18n('en')}>
+        <QueryClientProvider client={client}>
+          <Probe />
+        </QueryClientProvider>
+      </I18nextProvider>,
+    )
+    const keys = ['securities', 'investments', 'portfolio', 'accounts']
+    for (const key of keys) client.setQueryData([key], [])
+    const invalidated = () => keys.filter((k) => client.getQueryState([k])?.isInvalidated)
+    const send = (message: object) =>
+      act(() => FakeSocket.all[0].onmessage?.({ data: JSON.stringify(message) }))
+
+    send({ type: 'change', entity: 'payee', uid: 'CANARY-uid', action: 'updated' })
+    expect(invalidated()).toEqual([])
+
+    send({ type: 'change', entity: 'security', uid: 'CANARY-uid', action: 'updated' })
+    expect(invalidated()).toEqual(['securities', 'investments', 'portfolio'])
+  })
+
   it('stops reconnecting when the window goes away', async () => {
     const view = mount()
     view.unmount()

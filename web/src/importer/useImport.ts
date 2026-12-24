@@ -199,9 +199,9 @@ const SOCKET_SESSION_ENDED = 4401
  * Holds the server's WebSocket open for the whole window, as the standalone server needs: it shuts
  * down when no window holds one. Reconnects with backoff after a drop or a silence, and stops on a 401
  * (a browser does not show a socket's handshake status, so a socket that never opened is followed by
- * a plain request to find out). It also listens for the import's progress: the import screen
- * shows it, and when a run finishes every query is refetched, so other open screens (accounts,
- * registers) show the new data.
+ * a plain request to find out). A change to a security refetches the queries that show securities.
+ * It also listens for the import's progress: the import screen shows it, and when a run finishes
+ * every query is refetched, so other open screens (accounts, registers) show the new data.
  *
  * @returns whether the window has heard nothing for longer than {@link SOCKET_GRACE_MS}, and so does
  *   not know whether the book is still open; until the server sends its state again
@@ -271,6 +271,7 @@ export function useImportEvents(): boolean {
         if (told) heard()
         let message: {
           type?: string
+          entity?: string
           status?: ImportStatus
           state?: BookStatus['state']
           encrypted?: boolean
@@ -303,6 +304,13 @@ export function useImportEvents(): boolean {
           told = true
           heard()
           setOutOfReach(false)
+          return
+        }
+        // Another window, or this one, changed a security: read what shows securities again.
+        if (message.type === 'change' && message.entity === 'security') {
+          for (const key of ['securities', 'investments', 'portfolio']) {
+            void client.invalidateQueries({ queryKey: [key] })
+          }
           return
         }
         if (message.type !== 'import' || !message.status) return
