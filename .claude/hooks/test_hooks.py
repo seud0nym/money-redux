@@ -44,6 +44,10 @@ BOOK_FILES = [f"{BOOK}-journal"]
 BOOK_FILES += [f"{BOOK}.keys{end}" for end in ("", ".tmp", ".new", ".unused", ".unused.2", ".unsaved")]
 BOOK_FILES += [f"{KEPT[0]}.keys", f"{KEPT[1]}.keys"]
 BOOK_FILES += [kept + end for kept in KEPT for end in ("", "-wal", "-shm", "-journal")]
+TEMP = ".money-redux-new-book-01234567-89ab-cdef-0123-456789abcdef.tmp"
+BOOK_FILES += [TEMP + end for end in ("", "-wal", "-shm", "-journal")]
+# An encrypted backup.
+BOOK_FILES += ["money-redux-backup.age"]
 for name in BOOK_FILES:
     CASES += [
         ("Read", {"file_path": f"/home/u/MoneyRedux/{name}"}, 2),
@@ -52,6 +56,32 @@ for name in BOOK_FILES:
         ("Read", {"file_path": f"scratch/synthetic/{name}"}, 0),
         ("Bash", {"command": f"strings scratch/synthetic/{name}"}, 0),
     ]
+
+# Shell punctuation right after a path does not hide it.
+for command in ["cat /home/u/b.sqlite; echo", "(strings /home/u/b.sqlite.keys)", "cat /home/u/b.sqlite&&ls",
+                "cat /home/u/b.sqlite|head", "cat</home/u/b.sqlite", "echo $(cat /home/u/b.sqlite)",
+                "echo `cat /home/u/b.sqlite`", "ls\ncat /home/u/b.sqlite;ls"]:
+    CASES.append(("Bash", {"command": command}, 2))
+
+# A shell wildcard that would match a book or its key file.
+for pattern in ["b.sqlite*", "*.sqlite*", "b.sq*", "b.*", "*.d?", "b.sqlite.key*", "b.sqlite.keys*", "*sqlite*",
+                "Family.mn?", ".money-redux-new-book-*", "*.ag[e]", "b.v2.*"]:
+    CASES.append(("Bash", {"command": f"cat /home/u/MoneyRedux/{pattern}"}, 2))
+CASES += [
+    ("Bash", {"command": "cat scratch/synthetic/b.sqlite*"}, 0),
+    ("Bash", {"command": "cat docs/*.md"}, 0),
+    ("Bash", {"command": "grep -rn TODO importer/* server/src/*.java"}, 0),
+    ("Bash", {"command": "grep -rn 'foo.*' server/src"}, 0),
+    ("Bash", {"command": "grep -rn \"import .*sqlite.*\" server/src"}, 0),
+    ("Bash", {"command": "grep -rn foo\\.\\* server/src"}, 0),
+    ("Bash", {"command": "grep -rn 'a|b; c' server/src | head"}, 0),
+    ("Grep", {"pattern": "x", "path": "/home/u/MoneyRedux", "glob": "*.sqlite*"}, 2),
+    ("Grep", {"pattern": "x", "path": "web/src", "glob": "*.{ts,tsx}"}, 0),
+    ("Grep", {"pattern": "money-redux-new-book-", "path": "server/src"}, 0),
+    ("Bash", {"command": "grep -rn '\\.money-redux-new-book-' server/src"}, 0),
+    ("Bash", {"command": "grep -rn '\\.age' server/src"}, 0),
+    ("Bash", {"command": "java -jar importer/mny/target/importer-mny.jar extract --money ~/Family.mny --out ~/out; echo"}, 0),
+]
 
 
 def run(tool: str, data: dict) -> int:

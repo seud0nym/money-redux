@@ -10,13 +10,19 @@ Blocks (exit code 2, reason on stderr, which Claude sees):
 Sensitive paths: Money files (*.mny, *.mbf), anything under a private/ or data/ directory (outside src/), and, unless
 they sit under a synthetic/, samples/, fixtures/ or target/ directory:
   - SQLite databases (*.sqlite, *.db, ...);
+  - encrypted backups (*.age);
+  - the temporary name a new book is built under (.money-redux-new-book-*.tmp), which can be a second link to the book;
   - a book's key file and its copies (*.keys, *.keys.tmp, ...; docs/schema-design.md D18.2);
   - whole books under another name: those a restore keeps (*.replaced-*, *.set-aside-*, *.kept.tmp; D13) and a
     re-key's copy (*.rekey; D18.6).
+A shell wildcard is blocked if it could match one of these: it spells out a dot and fits a book's extension, or
+names sqlite, mny, mbf or the temporary name. A bare "*" or "book*" is not caught, so that searches of the source run.
+
 Put outputs from synthetic sample files under a synthetic/ directory.
 
 This is a guard, not a guarantee: the rules in CLAUDE.md still apply.
 """
+import fnmatch
 import json
 import re
 import shlex
@@ -29,6 +35,17 @@ DATABASE = re.compile(r"\.(sqlite3?|db)(-wal|-shm|-journal)?$", re.IGNORECASE)
 KEY_FILE = re.compile(r"[^/\\]\.keys(\.(tmp|new|unused|unsaved)[^/\\]*)?$", re.IGNORECASE)
 OTHER_BOOK = re.compile(
     r"[^/\\]\.((replaced|set-aside)-[^/\\]*|(kept\.tmp|rekey)(-wal|-shm|-journal)?)$", re.IGNORECASE)
+BACKUP = re.compile(r"[^/\\]\.age$", re.IGNORECASE)
+NEW_BOOK = re.compile(r"\.money-redux-new-book-[^/\\]*\.tmp(-wal|-shm|-journal)?$", re.IGNORECASE)
+# Endings a wildcard is tried against.
+SUFFIXES = (
+    ".mny", ".mbf", ".sqlite", ".sqlite3", ".db", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".sqlite.keys",
+    ".sqlite.keys.tmp", ".sqlite.rekey", ".sqlite.kept.tmp", ".sqlite.replaced-1", ".sqlite.set-aside-1", ".age",
+)
+WILDCARDS = "*?["
+# Stand-ins for wildcard characters that are quoted or escaped, which the shell does not expand.
+QUOTED = str.maketrans(WILDCARDS, "\x01\x02\x03")
+UNQUOTED = str.maketrans("\x01\x02\x03", WILDCARDS)
 PRIVATE_DIR = re.compile(r"(^|[/\\])(private|data)([/\\]|$)", re.IGNORECASE)
 SOURCE_DIR = re.compile(r"(^|[/\\])src[/\\]")
 SAFE_DIR = re.compile(r"(^|[/\\])(synthetic|samples|fixtures|target)([/\\])", re.IGNORECASE)
@@ -48,8 +65,54 @@ def sensitive(path: str) -> bool:
         return True
     if PRIVATE_DIR.search(p) and not SOURCE_DIR.search(p):
         return True
-    book = DATABASE.search(p) or KEY_FILE.search(p) or OTHER_BOOK.search(p)
-    return bool(book) and not SAFE_DIR.search(p)
+    book = any(kind.search(p) for kind in (DATABASE, KEY_FILE, OTHER_BOOK, BACKUP, NEW_BOOK))
+    return book and not SAFE_DIR.search(p)
+
+
+def wildcard_sensitive(path: str) -> bool:
+    """Whether a wildcard in the last part of the path could match a sensitive file."""
+    name = re.split(r"[/\\]", path)[-1].lower()
+    if not any(c in name for c in WILDCARDS) or SAFE_DIR.search(path):
+        return False
+    if any(word in name for word in ("sqlite", "mny", "mbf", "money-redux-new-book")):
+        return True
+    if "." not in name[1:]:
+        return False
+    first = re.split(r"[.*?\[]", name)[0]
+    last = name.rsplit(".", 1)[0]
+    stems = {first or "book", last if not any(c in last for c in WILDCARDS) else "book"}
+    return any(fnmatch.fnmatchcase(stem + suffix, name) for stem in stems for suffix in SUFFIXES)
+
+
+def mark_quoted(command: str) -> str:
+    """Replace quoted and escaped wildcard characters with stand-ins."""
+    out, quote, escaped = [], "", False
+    for c in command:
+        if escaped or (quote and c != quote):
+            out.append(c.translate(QUOTED))
+        else:
+            out.append(c)
+        if escaped:
+            escaped = False
+        elif c == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            quote = "" if c == quote else quote
+        elif c in "'\"":
+            quote = c
+    return "".join(out)
+
+
+def split_command(command: str) -> list:
+    """The command's words, with shell punctuation and backticks split off unless quoted."""
+    lexer = shlex.shlex(mark_quoted(command), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        tokens = re.split(r"[\s();<>|&]+", command)
+    return [t.strip("`") for t in tokens]
 
 
 def block(reason: str) -> None:
@@ -61,12 +124,9 @@ def block(reason: str) -> None:
 
 
 def check_bash(command: str) -> None:
-    try:
-        tokens = shlex.split(command, posix=True)
-    except ValueError:
-        tokens = command.split()
+    tokens = split_command(command)
     words = [re.split(r"[/\\]", t)[-1] for t in tokens]
-    paths = [t for t in tokens if sensitive(t)]
+    paths = [t for t in tokens if sensitive(t.translate(UNQUOTED)) or wildcard_sensitive(t)]
     if paths and any(w in READERS for w in words):
         block("this command would show the contents of a sensitive file.")
 
@@ -85,6 +145,9 @@ def main() -> None:
         value = data.get(key)
         if isinstance(value, str) and sensitive(value):
             block(f"{tool} on a sensitive path.")
+    # Grep reads the contents of the files its glob picks.
+    if tool == "Grep" and wildcard_sensitive(str(data.get("glob", ""))):
+        block("Grep with a glob that matches sensitive files.")
     sys.exit(0)
 
 
