@@ -7,9 +7,10 @@ Node: the version in `.nvmrc`; package manager: npm.
 
 ## Build
 
-The Maven build runs it (`mvn -B verify`; `-Dweb.skip=true` skips it): after the server compiles, `npm ci`,
-`npm run build` (generate API types, type check, bundle), `npm run lint` and `npm test`, then copies `dist/` to `/web`
-on the server's classpath.
+The Maven build runs it (`mvn -B verify`): after the server compiles, `npm ci`, `npm run build` (generate API types, type
+check, bundle), `npm run lint` and `npm test`, then copies `dist/` to `/web` on the server's classpath.
+`-Dweb.skip=true` skips all of it; `-Dweb.check.skip=true` skips only the lint and tests, which CI runs in a job of
+their own.
 
 A production build embeds the commit Maven recorded (`server/target/classes/git.properties`), which the About page
 compares with the server's. The API client also sends it with every request, and the server refuses a write from another

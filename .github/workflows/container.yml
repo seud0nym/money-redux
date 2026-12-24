@@ -49,8 +49,9 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
+      # forkCount=1C: one test JVM per core (see ci.yml).
       - name: Build and test
-        run: mvn -B -ntp verify
+        run: mvn -B -ntp verify -DforkCount=1C
 
       - uses: actions/upload-artifact@v7
         with:

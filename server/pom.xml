@@ -118,6 +118,11 @@
     <web.dir>${project.basedir}/../web</web.dir>
     <!-- -Dweb.skip=true skips the web build (and so its tests and lint), for a quick Java-only build. -->
     <web.skip>false</web.skip>
+    <!--
+      -Dweb.check.skip=true still builds the web UI into the jar but skips its lint and tests, which CI runs in a job
+      of their own. Follows web.skip, which it overrides for those two steps.
+    -->
+    <web.check.skip>${web.skip}</web.check.skip>
     <!-- Set true by the "m2e" profile: the editor does not build the web UI, so it must not wipe an earlier Maven build's copy. -->
     <clean.web.skip>false</clean.web.skip>
     <!-- The server's driver, sqlite-jdbc-crypt, has the cipher; the sqlite-xerial profile turns this off. -->
@@ -349,13 +354,19 @@
             <id>web-lint</id>
             <phase>process-classes</phase>
             <goals><goal>exec</goal></goals>
-            <configuration><arguments><argument>run</argument><argument>lint</argument></arguments></configuration>
+            <configuration>
+              <skip>${web.check.skip}</skip>
+              <arguments><argument>run</argument><argument>lint</argument></arguments>
+            </configuration>
           </execution>
           <execution>
             <id>web-test</id>
             <phase>process-classes</phase>
             <goals><goal>exec</goal></goals>
-            <configuration><arguments><argument>test</argument></arguments></configuration>
+            <configuration>
+              <skip>${web.check.skip}</skip>
+              <arguments><argument>test</argument></arguments>
+            </configuration>
           </execution>
         </executions>
       </plugin>
