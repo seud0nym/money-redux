@@ -1,8 +1,10 @@
 import { Alert, Badge, Button, Group, Loader, Stack, Table, Text, Title } from '@mantine/core'
+import { IconCalendarCog, IconCheck, IconPencil, IconPlayerSkipForward } from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
 import { errorText } from '../api/errors'
+import { RowAction } from '../app/RowAction'
 import { dateFormatter } from '../lib/date'
 import { useMinorUnits } from '../api/useCurrencies'
 import type { MinorUnits } from '../lib/currency'
@@ -56,50 +58,36 @@ function BillRow({
       </Table.Td>
       <Table.Td>
         <Group gap="xs" wrap="nowrap" justify="flex-end">
-          <Button
-            size="xs"
+          <RowAction
+            icon={IconCheck}
+            label={t('bills.enterFor', { payee: name, date: date(bill.dueOn) })}
+            title={t('bills.enter')}
             disabled={!canEnter || busy}
-            title={
+            reason={
               canEnter ? undefined : t(bill.accountUid ? 'bills.splitsMismatch' : 'bills.noAccount')
             }
-            aria-label={t('bills.enterFor', {
-              payee: name,
-              date: date(bill.dueOn),
-            })}
             onClick={() => onEnter(bill)}
-          >
-            {t('bills.enter')}
-          </Button>
-          <Button
-            size="xs"
-            variant="default"
+          />
+          <RowAction
+            icon={IconPlayerSkipForward}
+            label={t('bills.skipFor', { payee: name, date: date(bill.dueOn) })}
+            title={t('bills.skip')}
             disabled={busy}
-            aria-label={t('bills.skipFor', { payee: name, date: date(bill.dueOn) })}
             onClick={() => onSkip(bill)}
-          >
-            {t('bills.skip')}
-          </Button>
-          <Button
-            size="xs"
-            variant="default"
+          />
+          <RowAction
+            icon={IconCalendarCog}
+            label={t('bills.changeFor', { payee: name, date: date(bill.dueOn) })}
+            title={t('bills.changeTitle')}
             disabled={busy}
-            aria-label={t('bills.changeFor', {
-              payee: name,
-              date: date(bill.dueOn),
-            })}
             onClick={() => onChange(bill)}
-          >
-            {t('bills.change')}
-          </Button>
-          <Button
-            size="xs"
-            variant="subtle"
-            component={Link}
+          />
+          <RowAction
+            icon={IconPencil}
+            label={t('bills.editFor', { payee: name })}
+            title={t('bills.editTitle')}
             to={`/bills/${encodeURIComponent(bill.scheduleUid ?? '')}/edit`}
-            aria-label={t('bills.editFor', { payee: name })}
-          >
-            {t('bills.edit')}
-          </Button>
+          />
         </Group>
       </Table.Td>
     </Table.Tr>

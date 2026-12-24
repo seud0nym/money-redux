@@ -13,10 +13,12 @@ import {
   TextInput,
   Title,
 } from '@mantine/core'
+import { IconPencil, IconTrash } from '@tabler/icons-react'
 import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
 import { useCurrencyCodes } from '../api/useCurrencies'
+import { RowAction } from '../app/RowAction'
 import {
   SECURITY_KINDS,
   useDeleteSecurity,
@@ -260,28 +262,24 @@ export function SecuritiesSection() {
                 <Table.Td>{t(`securities.kinds.${s.kind}`, { defaultValue: s.kind })}</Table.Td>
                 <Table.Td>{s.currencyCode}</Table.Td>
                 <Table.Td>
-                  <Group gap="xs" justify="flex-end">
-                    <Button
-                      variant="subtle"
-                      size="compact-sm"
-                      aria-label={t('securities.editNamed', { name: s.name })}
+                  <Group gap="xs" justify="flex-end" wrap="nowrap">
+                    <RowAction
+                      icon={IconPencil}
+                      label={t('securities.editNamed', { name: s.name })}
+                      title={t('securities.edit')}
                       // Not while the list is being read again: the row may be out of date.
                       disabled={isFetching}
                       onClick={() => setEditing(s)}
-                    >
-                      {t('securities.edit')}
-                    </Button>
+                    />
                     {!s.hasHistory && (
-                      <Button
-                        variant="subtle"
+                      <RowAction
+                        icon={IconTrash}
                         color="red"
-                        size="compact-sm"
-                        aria-label={t('securities.deleteNamed', { name: s.name })}
+                        label={t('securities.deleteNamed', { name: s.name })}
+                        title={t('securities.delete')}
                         disabled={isFetching}
                         onClick={() => setDeleting(s)}
-                      >
-                        {t('securities.delete')}
-                      </Button>
+                      />
                     )}
                   </Group>
                 </Table.Td>

@@ -148,7 +148,7 @@ describe('investments page', () => {
     post.mockResolvedValue({ data: { securityUid: 's-1' }, error: undefined })
     renderPage()
     await screen.findByRole('region', { name: 'Canary Brokerage' })
-    await userEvent.click(screen.getByRole('button', { name: 'Enter price' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Enter price for / }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.clear(within(dialog).getByLabelText('Date'))
     await userEvent.type(within(dialog).getByLabelText('Date'), '2026-03-04')
@@ -169,7 +169,7 @@ describe('investments page', () => {
     })
     renderPage()
     await screen.findByRole('region', { name: 'Canary Brokerage' })
-    await userEvent.click(screen.getByRole('button', { name: 'Enter price' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Enter price for / }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByLabelText('Price (USD)'), '8')
     const reads = get.mock.calls.length
@@ -182,7 +182,7 @@ describe('investments page', () => {
     post.mockResolvedValue({ data: { securityUid: 's-1' }, error: undefined })
     const client = renderPage()
     await screen.findByRole('region', { name: 'Canary Brokerage' })
-    await userEvent.click(screen.getByRole('button', { name: 'Enter price' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Enter price for / }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByLabelText('Price (USD)'), '8')
     get.mockResolvedValue({
@@ -196,14 +196,14 @@ describe('investments page', () => {
     await waitFor(() => expect(post).toHaveBeenCalled())
     expect(post.mock.calls[0]?.[1]).toMatchObject({ body: { currencyCode: 'USD' } })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    await userEvent.click(screen.getByRole('button', { name: 'Enter price' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Enter price for / }))
     expect(await screen.findByLabelText('Price (EUR)')).toBeInTheDocument()
   })
 
   it('refuses a price that is not a number, without calling the server', async () => {
     renderPage()
     await screen.findByRole('region', { name: 'Canary Brokerage' })
-    await userEvent.click(screen.getByRole('button', { name: 'Enter price' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Enter price for / }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByLabelText('Price (USD)'), 'abc')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save price' }))
