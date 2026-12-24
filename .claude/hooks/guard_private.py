@@ -24,9 +24,9 @@ import sys
 
 MONEY_FILE = re.compile(r"\.(mny|mbf)$", re.IGNORECASE)
 DATABASE = re.compile(r"\.(sqlite3?|db)(-wal|-shm|-journal)?$", re.IGNORECASE)
-# These two need a name before the dot, and one that is not Object, so that a search of the source for "\.keys" or
-# "Object.keys" still runs.
-KEY_FILE = re.compile(r"[^/\\](?<!\bObject)\.keys(\.(tmp|new|unused|unsaved)[^/\\]*)?$", re.IGNORECASE)
+# These two need a name right before the dot, so that a search of the source still runs with the dot escaped: "\.keys",
+# "Object\.keys".
+KEY_FILE = re.compile(r"[^/\\]\.keys(\.(tmp|new|unused|unsaved)[^/\\]*)?$", re.IGNORECASE)
 OTHER_BOOK = re.compile(
     r"[^/\\]\.((replaced|set-aside)-[^/\\]*|(kept\.tmp|rekey)(-wal|-shm|-journal)?)$", re.IGNORECASE)
 PRIVATE_DIR = re.compile(r"(^|[/\\])(private|data)([/\\]|$)", re.IGNORECASE)

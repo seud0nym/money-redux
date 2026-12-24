@@ -26,9 +26,10 @@ CASES = [
     ("Bash", {"command": "mvn -B verify"}, 0),
     ("Bash", {"command": "grep -rn TODO importer"}, 0),
     ("Bash", {"command": "sqlite3 scratch/synthetic/staging.sqlite '.tables'"}, 0),
-    # A search of the source for these names, and code that only looks like one.
+    # A search of the source for these names runs with the dot escaped. Unescaped, it could be a book's key file.
     ("Grep", {"pattern": "\\.keys", "path": "server/src"}, 0),
-    ("Bash", {"command": "grep -rn 'Object.keys' web/src"}, 0),
+    ("Bash", {"command": "grep -rn 'Object\\.keys' web/src"}, 0),
+    ("Bash", {"command": "cat Object.keys"}, 2),
     ("Bash", {"command": "grep -rn '\\.replaced-' server/src"}, 0),
     ("Read", {"file_path": "server/src/main/java/KeyFile.java"}, 0),
     ("Glob", {"pattern": "**/*.keys"}, 2),
