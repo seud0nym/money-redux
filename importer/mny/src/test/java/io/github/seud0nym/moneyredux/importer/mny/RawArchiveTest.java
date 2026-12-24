@@ -16,10 +16,12 @@ import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -282,17 +284,25 @@ class RawArchiveTest {
 
   @Test
   void runningOutOfMemoryHasItsOwnExitCode() throws Exception {
+    assertOutOfMemory("heap", () -> new OutOfMemoryError("x"));
+    assertOutOfMemory("sqlite", () -> new SQLException("x", null, 7));
+  }
+
+  private void assertOutOfMemory(String name, Supplier<Throwable> failure) throws Exception {
     Faults full =
         new Faults() {
           @Override
-          public void at(Point point, int tableNo, long row) {
+          public void at(Point point, int tableNo, long row) throws Exception {
             if (point == Point.WRITE_ROW && row == 10) {
-              throw new OutOfMemoryError("x");
+              if (failure.get() instanceof Error e) {
+                throw e;
+              }
+              throw (Exception) failure.get();
             }
           }
         };
-    Path out = newDir("out_memory");
-    TestRun.Result r = raw(out, newDir("logs_memory"), full);
+    Path out = newDir("out_memory_" + name);
+    TestRun.Result r = raw(out, newDir("logs_memory_" + name), full);
     assertEquals(Main.EXIT_OUT_OF_MEMORY, r.exit(), r.console());
     assertFalse(Files.exists(out.resolve("raw.sqlite.tmp")));
   }

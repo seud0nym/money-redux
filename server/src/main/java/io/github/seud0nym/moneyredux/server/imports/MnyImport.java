@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server.imports;
 
+import io.github.seud0nym.moneyredux.common.log.Exceptions;
 import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
@@ -12,7 +13,6 @@ import io.github.seud0nym.moneyredux.server.log.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
-import java.sql.SQLException;
 import java.util.Map;
 import org.jooq.DSLContext;
 
@@ -38,9 +38,6 @@ public final class MnyImport {
    * places ({@code BASE_CURRENCY_NOT_CENTS}).
    */
   public static final int BASE_MINOR_UNITS = 2;
-
-  /** SQLite's result code for memory it could not get. */
-  private static final int SQLITE_NOMEM = 7;
 
   private MnyImport() {}
 
@@ -135,12 +132,14 @@ public final class MnyImport {
         result = firstImport(book, read(staging, stagingKey), newBook, log);
       }
     } catch (ImportException e) {
-      throw fail(log, outOfMemory(e.original()) ? outOfMemoryFailure(e.original()) : e);
+      throw fail(log, Exceptions.outOfMemory(e) ? outOfMemoryFailure(e.original()) : e);
     } catch (RuntimeException | OutOfMemoryError e) {
       // The transaction is rolled back by now, and what filled the memory is let go of.
       throw fail(
           log,
-          outOfMemory(e) ? outOfMemoryFailure(e) : new ImportException(Reason.WRITE_FAILED, e));
+          Exceptions.outOfMemory(e)
+              ? outOfMemoryFailure(e)
+              : new ImportException(Reason.WRITE_FAILED, e));
     }
     // Committed. A failure to log from here on is not a failed import, so it is not reported as
     // one.
@@ -188,17 +187,6 @@ public final class MnyImport {
 
   private static ImportException outOfMemoryFailure(Throwable t) {
     return new ImportException(Reason.OUT_OF_MEMORY, t);
-  }
-
-  /** Whether the Java heap ran out, or SQLite could get no memory of its own. */
-  static boolean outOfMemory(Throwable t) {
-    for (Throwable c = t; c != null; c = c.getCause()) {
-      if (c instanceof OutOfMemoryError
-          || (c instanceof SQLException sql && sql.getErrorCode() == SQLITE_NOMEM)) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /** Writes the new book's {@code book} row, currencies and account groups, inside the import. */

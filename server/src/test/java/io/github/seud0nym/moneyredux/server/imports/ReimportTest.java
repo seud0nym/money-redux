@@ -48,7 +48,6 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.sql.SQLException;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -59,7 +58,6 @@ import java.util.regex.Pattern;
 import org.jooq.Record;
 import org.jooq.Table;
 import org.jooq.TableField;
-import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -3242,18 +3240,6 @@ class ReimportTest {
     run(moneyWithUnusedSecurity());
     useInAppAccount(105);
     assertOutOfMemory(moneyWithUnusedSecurity().exec("delete from account where id = 105"));
-  }
-
-  @Test
-  void onlyRunningOutOfMemoryCountsAsThat() {
-    assertTrue(MnyImport.outOfMemory(new OutOfMemoryError()));
-    assertTrue(MnyImport.outOfMemory(new IllegalStateException(new OutOfMemoryError())));
-    // SQLite's own memory: SQLITE_NOMEM.
-    assertTrue(MnyImport.outOfMemory(new DataAccessException("x", new SQLException("x", null, 7))));
-    assertFalse(
-        MnyImport.outOfMemory(new DataAccessException("x", new SQLException("x", null, 19))));
-    assertFalse(MnyImport.outOfMemory(new IllegalStateException()));
-    assertFalse(MnyImport.outOfMemory(null));
   }
 
   @Test

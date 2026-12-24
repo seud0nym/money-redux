@@ -1714,24 +1714,26 @@ final class Reimport {
    */
   private void fillScheduleLinks(Plan p) {
     Spec s = spec(TXN);
-    for (Record paid :
+    try (Cursor<? extends Record> links =
         scratch
             .dsl()
             .select(TXN.ID, TXN.SCHEDULE_ID, TXN.SCHEDULE_OCCURRENCE_ON)
             .from(TXN)
             .where(TXN.SCHEDULE_ID.isNotNull())
             .orderBy(TXN.ID)
-            .fetch()) {
-      String key = fresh.keyOf(TXN, paid.get(TXN.ID));
-      String schedule = fresh.keyOf(SCHEDULE, paid.get(TXN.SCHEDULE_ID));
-      int filled =
-          db.update(TXN)
-              .set(TXN.SCHEDULE_OCCURRENCE_ON, paid.get(TXN.SCHEDULE_OCCURRENCE_ON))
-              .set(TXN.SCHEDULE_ID, fresh.bookId(SCHEDULE, schedule))
-              .where(TXN.ID.eq(fresh.bookId(TXN, key)).and(TXN.SCHEDULE_ID.isNull()))
-              .execute();
-      if (filled == 1 && !p.inserts.contains(key) && !p.updates.containsKey(key)) {
-        add(s, SyncAction.UPDATED);
+            .fetchLazy()) {
+      for (Record paid : links) {
+        String key = fresh.keyOf(TXN, paid.get(TXN.ID));
+        String schedule = fresh.keyOf(SCHEDULE, paid.get(TXN.SCHEDULE_ID));
+        int filled =
+            db.update(TXN)
+                .set(TXN.SCHEDULE_OCCURRENCE_ON, paid.get(TXN.SCHEDULE_OCCURRENCE_ON))
+                .set(TXN.SCHEDULE_ID, fresh.bookId(SCHEDULE, schedule))
+                .where(TXN.ID.eq(fresh.bookId(TXN, key)).and(TXN.SCHEDULE_ID.isNull()))
+                .execute();
+        if (filled == 1 && !p.inserts.contains(key) && !p.updates.containsKey(key)) {
+          add(s, SyncAction.UPDATED);
+        }
       }
     }
   }

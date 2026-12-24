@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.importer.mny;
 
+import io.github.seud0nym.moneyredux.common.log.Exceptions;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.importer.mny.log.Code;
 import io.github.seud0nym.moneyredux.importer.mny.log.Field;
@@ -210,7 +211,7 @@ public final class Main {
     } catch (Throwable t) {
       StepFailure failure = StepFailure.wrap(Step.UNKNOWN, t);
       failure.log(log);
-      exit = failure.original() instanceof OutOfMemoryError ? EXIT_OUT_OF_MEMORY : EXIT_FAILURE;
+      exit = Exceptions.outOfMemory(failure) ? EXIT_OUT_OF_MEMORY : EXIT_FAILURE;
     }
     log.event(Code.RUN_DONE)
         .with(Field.RESULT, exit == EXIT_PASS ? Result.PASS : Result.FAIL)

@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server.imports;
 
 import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
+import io.github.seud0nym.moneyredux.common.log.Exceptions;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.ApiException;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
@@ -273,7 +274,7 @@ public final class ImportService implements AutoCloseable {
       log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
     } catch (Error e) {
       // Reported as failed below, but never swallowed.
-      if (MnyImport.outOfMemory(e)) {
+      if (Exceptions.outOfMemory(e)) {
         outcome = ImportStatus.failed(ImportException.Reason.OUT_OF_MEMORY.name(), null);
       }
       log.event(Code.IMPORT_JOB_FAILED).with(Field.EXCEPTION, e).emit();
