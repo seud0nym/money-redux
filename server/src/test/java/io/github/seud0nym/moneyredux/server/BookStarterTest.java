@@ -430,6 +430,31 @@ class BookStarterTest {
     BookLock.acquire(file, log).close();
   }
 
+  @Test
+  void aBookFoundDamagedOnceOpenKeepsNoConnectionEvenIfItsLogIsInUse() throws Exception {
+    Path file = canaryBook();
+    // An index, which the look before opening leaves unread, but finding the user reads.
+    damagePage(file, "sqlite_autoindex_app_user_1");
+    damagePage(file, "sqlite_autoindex_app_user_2");
+    try (Connection reader = DriverManager.getConnection("jdbc:sqlite:" + file);
+        Statement st = reader.createStatement()) {
+      st.execute("insert into payee (uid, name) values ('" + Uid.next() + "', 'CANARY_LOG_5d1e')");
+      // An open read transaction on the log keeps the book's close from emptying it.
+      st.execute("begin");
+      st.executeQuery("select count(*) from payee").close();
+      try (BookHolder holder = BookStarter.start(config(file), log)) {
+        assertStatus(BookState.DAMAGED, false, holder.status());
+        assertTrue(logged().contains("USER_SETUP_FAILED"));
+        assertTrue(logged().contains("CHECKPOINT_FAILED"));
+        st.execute("rollback");
+        reader.close();
+        // SQLite deletes the log when the last connection closes, so the start left none open.
+        assertFalse(Files.exists(walOf(file)));
+      }
+    }
+    assertFalse(logged().contains("CANARY"), "no path, name or content in the log");
+  }
+
   // ---- failures that still stop the start ----
 
   /** A schema this SQLite cannot read, which it reports as damage (result code 11). */
