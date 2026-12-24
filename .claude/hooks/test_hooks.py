@@ -67,7 +67,7 @@ for command in ["cat /home/u/b.sqlite; echo", "(strings /home/u/b.sqlite.keys)",
 
 # A shell wildcard that would match a book or its key file.
 for pattern in ["b.sqlite*", "*.sqlite*", "b.sq*", "b.*", "*.d?", "b.sqlite.key*", "b.sqlite.keys*", "*sqlite*",
-                "Family.mn?", "*Family.*", "Fam?ly.sq*", "Fam*ly.d?", "*ily.k*", "b.{db,bak}", ".money*", ".*", "*.rekey*", "*.kept.tmp*", "*.rekey-w?l",
+                "Family.mn?", "*Family.*", "Fam?ly.sq*", "Fam*ly.d?", "*ily.k*", "b.{db,bak}", ".money*", ".*", "b.[s]qlite[.]key?", "b.[d]b[.]reke?", "*.rekey*", "*.kept.tmp*", "*.rekey-w?l",
                 "b.keys.unuse*", "*.set-aside-*",
                 ".money-redux-new-book-*", "*.ag[e]", "b.v2.*"]:
     CASES.append(("Bash", {"command": f"cat /home/u/MoneyRedux/{pattern}"}, 2))

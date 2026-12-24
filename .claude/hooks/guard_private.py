@@ -39,10 +39,16 @@ BACKUP = re.compile(r"[^/\\]\.age$", re.IGNORECASE)
 NEW_BOOK = re.compile(r"\.money-redux-new-book-[^/\\]*\.tmp(-wal|-shm|-journal)?$", re.IGNORECASE)
 # Endings a wildcard is tried against: every guarded one, with the sidecars a database has.
 SIDECARS = ("", "-wal", "-shm", "-journal")
-SUFFIXES = (
-    ".mny", ".mbf", ".sqlite3", ".age", ".replaced-1", ".set-aside-1",
-    *(ending + end for ending in (".sqlite", ".db", ".rekey", ".kept.tmp") for end in SIDECARS),
+# Endings added to a book's name, alone or after its own extension.
+ADDED = (
+    ".age", ".replaced-1", ".set-aside-1",
+    *(ending + end for ending in (".rekey", ".kept.tmp") for end in SIDECARS),
     *(".keys" + end for end in ("", ".tmp", ".new", ".unused", ".unsaved")),
+)
+SUFFIXES = (
+    ".mny", ".mbf", ".sqlite3",
+    *(ending + end for ending in (".sqlite", ".db") for end in SIDECARS),
+    *(book + added for book in ("", ".sqlite", ".db") for added in ADDED),
 )
 TEMP_NAMES = tuple(".money-redux-new-book-x.tmp" + end for end in ("", "-wal", "-shm", "-journal"))
 WILDCARDS = "*?["
