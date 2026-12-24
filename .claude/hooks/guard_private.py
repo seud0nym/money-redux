@@ -70,6 +70,15 @@ READERS = {
 }
 
 
+def in_safe_dir(path: str) -> bool:
+    """Whether the path is under a directory for synthetic files. A substitution's own text says nothing about that."""
+    found = 1
+    while found:
+        path, found = re.subn(r"\$\([^()]*\)|`[^`]*`", "X", path)
+    # Anything left of a substitution is too nested to read, so it vouches for nothing.
+    return "$(" not in path and "`" not in path and bool(SAFE_DIR.search(path))
+
+
 def sensitive(path: str) -> bool:
     p = path.strip().strip("'\"")
     if not p:
@@ -79,7 +88,7 @@ def sensitive(path: str) -> bool:
     if PRIVATE_DIR.search(p) and not SOURCE_DIR.search(p):
         return True
     book = any(kind.search(p) for kind in (DATABASE, KEY_FILE, OTHER_BOOK, BACKUP, NEW_BOOK))
-    return book and not SAFE_DIR.search(p)
+    return book and not in_safe_dir(p)
 
 
 def braces(path: str) -> list:
@@ -94,7 +103,7 @@ def braces(path: str) -> list:
 def wildcard_sensitive(path: str) -> bool:
     """Whether a wildcard in the last part of the path could match a sensitive file."""
     name = re.split(r"[/\\]", path)[-1].lower()
-    if not any(c in name for c in WILDCARDS) or SAFE_DIR.search(path):
+    if not any(c in name for c in WILDCARDS) or in_safe_dir(path):
         return False
     if any(word in name for word in ("sqlite", "mny", "mbf", "money-redux-new-book")):
         return True
