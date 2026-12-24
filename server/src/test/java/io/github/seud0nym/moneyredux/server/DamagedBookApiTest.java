@@ -221,10 +221,6 @@ class DamagedBookApiTest {
     return send(request(path).GET());
   }
 
-  private static String q(String s) {
-    return "\"" + s + "\"";
-  }
-
   private static Map<String, String> fields(String... namesAndValues) {
     Map<String, String> m = new LinkedHashMap<>();
     for (int i = 0; i < namesAndValues.length; i += 2) {

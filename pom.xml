@@ -68,7 +68,25 @@
     <spotless.version>3.12.0</spotless.version>
     <google-java-format.version>1.35.0</google-java-format.version>
     <git-commit-id.version>10.1.1</git-commit-id.version>
+    <ecj.version>3.47.0</ecj.version>
+    <!-- -Dunused.check.skip=true skips the unused-code check (see maven-antrun-plugin below). -->
+    <unused.check.skip>false</unused.check.skip>
   </properties>
+
+  <profiles>
+    <!-- Active only inside m2e (VS Code, Eclipse), which sets m2e.version. The editor reports unused code itself. -->
+    <profile>
+      <id>m2e</id>
+      <activation>
+        <property>
+          <name>m2e.version</name>
+        </property>
+      </activation>
+      <properties>
+        <unused.check.skip>true</unused.check.skip>
+      </properties>
+    </profile>
+  </profiles>
 
   <dependencyManagement>
     <dependencies>
@@ -179,6 +197,47 @@
             <!-- Keep test output quiet and free of anything a test might print. -->
             <redirectTestOutputToFile>true</redirectTestOutputToFile>
           </configuration>
+        </plugin>
+        <plugin>
+          <!--
+            Unused code fails the build: imports, local variables and private members. javac has no warning for these,
+            so the sources are checked (nothing is written) by the Eclipse compiler, the one behind the Java warnings
+            in VS Code, right after the tests compile. Name a variable that is needed but never read "_", such as a
+            lock held open by a try. Each module with Java sources lists this plugin.
+          -->
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-antrun-plugin</artifactId>
+          <version>3.2.0</version>
+          <dependencies>
+            <dependency>
+              <groupId>org.eclipse.jdt</groupId>
+              <artifactId>ecj</artifactId>
+              <version>${ecj.version}</version>
+            </dependency>
+          </dependencies>
+          <executions>
+            <execution>
+              <?m2e ignore?>
+              <id>unused-code</id>
+              <phase>process-test-classes</phase>
+              <goals><goal>run</goal></goals>
+              <configuration>
+                <skip>${unused.check.skip}</skip>
+                <target>
+                  <java classname="org.eclipse.jdt.internal.compiler.batch.Main" classpathref="maven.plugin.classpath"
+                        fork="true" failonerror="true">
+                    <arg line="--release ${maven.compiler.release} -encoding ${project.build.sourceEncoding}"/>
+                    <arg line="-proc:none -d none -enableJavadoc -failOnWarning"/>
+                    <arg value="-warn:unusedImport,unusedLabel,unusedLocal,unusedPrivate,unusedTypeArgs"/>
+                    <arg value="-classpath"/>
+                    <arg pathref="maven.test.classpath"/>
+                    <arg file="${project.build.sourceDirectory}"/>
+                    <arg file="${project.build.testSourceDirectory}"/>
+                  </java>
+                </target>
+              </configuration>
+            </execution>
+          </executions>
         </plugin>
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>

@@ -28,7 +28,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** One running app per book (issue #288). Synthetic data, canary names. */
-@SuppressWarnings("try") // A holder is held open for its lock, not read.
 class BookLockTest {
 
   private static final String CANARY_BOOK_DIR = "CANARY_LOCK_BOOK_DIR_3b9a";
@@ -69,7 +68,7 @@ class BookLockTest {
     byte[] dataKey = BookUnlock.newDataKey();
     KeyFile keys = KeyFile.create(dataKey, PasswordKey.utf8Nfc("CANARY_PASSWORD_9a1c"), CHEAP);
 
-    try (BookHolder first = BookStarter.start(config(book), log)) {
+    try (BookHolder _ = BookStarter.start(config(book), log)) {
       keys.writeFirst(
           book,
           log,
@@ -94,7 +93,7 @@ class BookLockTest {
   @Test
   void aSecondStartOnAHeldBookIsRefusedBeforeItCleansUp() throws Exception {
     Path book = plainBook();
-    try (BookHolder first = BookStarter.start(config(book), log)) {
+    try (BookHolder _ = BookStarter.start(config(book), log)) {
       Files.write(KeyFile.tempPathFor(book), new byte[] {1});
 
       BookException e =
@@ -111,7 +110,7 @@ class BookLockTest {
     BookStarter.start(config(book), log).close();
     Files.write(KeyFile.tempPathFor(book), new byte[] {1});
 
-    try (BookHolder next = BookStarter.start(config(book), log)) {
+    try (BookHolder _ = BookStarter.start(config(book), log)) {
       assertFalse(Files.exists(KeyFile.tempPathFor(book)));
     }
     assertTrue(Files.exists(BookLock.pathFor(book)), "the lock file stays");
@@ -139,7 +138,7 @@ class BookLockTest {
       abort("links cannot be made here");
     }
     for (Path[] pair : new Path[][] {{book, link}, {link, book}}) {
-      try (BookHolder first = BookStarter.start(config(pair[0]), log)) {
+      try (BookHolder _ = BookStarter.start(config(pair[0]), log)) {
         BookException e =
             assertThrows(BookException.class, () -> BookStarter.start(config(pair[1]), log));
 
@@ -156,8 +155,8 @@ class BookLockTest {
   @Test
   void aStartWithNoFolderMakesNoneAndTakesNoLock() {
     Path book = tmp.resolve(CANARY_BOOK_DIR).resolve(CANARY_BOOK_NAME);
-    try (BookHolder first = BookStarter.start(config(book), log);
-        BookHolder second = BookStarter.start(config(book), log)) {
+    try (BookHolder _ = BookStarter.start(config(book), log);
+        BookHolder _ = BookStarter.start(config(book), log)) {
       assertFalse(Files.exists(book.getParent()));
     }
   }

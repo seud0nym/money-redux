@@ -96,43 +96,6 @@ class AccountsWriteApiTest {
     }
   }
 
-  private String group(String name, int sort) throws SQLException {
-    String uid = Uid.next();
-    exec("insert into account_group(uid, name, sort_order) values (?, ?, ?)", uid, name, sort);
-    return uid;
-  }
-
-  private String account(String name, String kind, Long groupId, String closedOn, int sort)
-      throws SQLException {
-    exec(
-        "insert or ignore into currency(code, minor_units, is_historic, is_enabled)"
-            + " values ('AUD', 2, 0, 1)");
-    String uid = Uid.next();
-    exec(
-        "insert into account(uid, name, kind, account_group_id, currency_code, opened_on, closed_on,"
-            + " is_value_only, is_favourite, include_in_forecast, sort_order)"
-            + " values (?, ?, ?, ?, 'AUD', '2020-01-01', ?, 0, 0, 1, ?)",
-        uid,
-        name,
-        kind,
-        groupId,
-        closedOn,
-        sort);
-    return uid;
-  }
-
-  private void txn(String accountUid, long cents, String cleared, int isVoid) throws SQLException {
-    long accountId = id("account", accountUid);
-    exec(
-        "insert into txn(uid, account_id, posted_on, kind, amount_cents, cleared_state, is_void)"
-            + " values (?, ?, '2024-01-01', 'standard', ?, ?, ?)",
-        Uid.next(),
-        accountId,
-        cents,
-        cleared,
-        isVoid);
-  }
-
   private record Reply(int status, JsonNode body) {
     String code() {
       return body.get("code").asText();

@@ -53,7 +53,6 @@ import org.junit.jupiter.api.io.TempDir;
  * Starting the configured book at startup, in server mode: no book, a plain book, an encrypted
  * book. Synthetic data, canary names.
  */
-@SuppressWarnings("try") // A lock is held open, not read.
 class BookStarterTest {
 
   private static final String CANARY_BOOK_DIR = "CANARY_BOOK_DIR_7c2e";
@@ -116,7 +115,7 @@ class BookStarterTest {
     Path file = tmp.resolve(CANARY_BOOK_DIR).resolve("CANARY_BOOK_NAME_9d4b.sqlite");
     try (BookHolder holder = BookStarter.start(config(file), log)) {
       Files.createDirectories(file.getParent());
-      try (BookLock other = BookLock.acquire(file, log)) {
+      try (BookLock _ = BookLock.acquire(file, log)) {
         ApiException e = assertThrows(ApiException.class, holder::setupPlain);
         assertEquals(409, e.status());
         assertFalse(Files.exists(file));
@@ -431,6 +430,7 @@ class BookStarterTest {
   }
 
   @Test
+  @SuppressWarnings("try") // The reader is closed inside its try, before the check.
   void aBookFoundDamagedOnceOpenKeepsNoConnectionEvenIfItsLogIsInUse() throws Exception {
     Path file = canaryBook();
     // An index, which the look before opening leaves unread, but finding the user reads.
@@ -616,7 +616,7 @@ class BookStarterTest {
   @Test
   void aBookInUseByAnotherAppStopsTheStart() throws Exception {
     Path file = canaryBook();
-    try (BookLock other = BookLock.acquire(file, log)) {
+    try (BookLock _ = BookLock.acquire(file, log)) {
       assertEquals(BookException.Reason.IN_USE, startFails(file));
     }
   }
