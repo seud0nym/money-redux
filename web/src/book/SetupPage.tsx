@@ -68,7 +68,7 @@ export function SetupPage({
     return (
       <Stack gap="md" maw={560}>
         <Title order={1}>{t('book.backup.restoreTitle')}</Title>
-        <RestoreBackup replaces={false} onBack={() => setRestoring(false)} />
+        <RestoreBackup over="nothing" onBack={() => setRestoring(false)} />
       </Stack>
     )
   }

@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
 import { NewPassword } from './EncryptionSettings'
 import { SecretsBlockedNotice } from './SecretsBlockedNotice'
-import { useBackUp, useRestore } from './useBackup'
+import { type RestoreOver, useBackUp, useBookPasswordAsked, useRestore } from './useBackup'
 import {
   Secret,
   setRekeyDone,
@@ -51,7 +51,7 @@ export function BackupSettings() {
           <Stack gap="sm">
             <Title order={3}>{t('book.backup.restoreTitle')}</Title>
             {restoring ? (
-              <RestoreBackup replaces onBack={() => setRestoring(false)} />
+              <RestoreBackup over="open" onBack={() => setRestoring(false)} />
             ) : (
               <Button variant="default" w="fit-content" onClick={() => setRestoring(true)}>
                 {t('book.backup.restoreTitle')}
@@ -102,6 +102,8 @@ function MakeBackup({ encrypted }: { encrypted: boolean }) {
   const { t } = useTranslation()
   const backUp = useBackUp()
   const busy = useBookChangeBusy()
+  const asked = useBookPasswordAsked()
+  const [bookPassword, setBookPassword] = useState('')
   const [password, setPassword] = useState('')
   const [again, setAgain] = useState('')
   const [tried, setTried] = useState(false)
@@ -109,14 +111,25 @@ function MakeBackup({ encrypted }: { encrypted: boolean }) {
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
     setTried(true)
-    if (!password || password !== again || busy) return
-    backUp.mutate(new Secret(password), {
+    if (!password || password !== again || (asked && !bookPassword) || busy) return
+    const typed = {
+      backupPassword: new Secret(password),
+      password: asked ? new Secret(bookPassword) : undefined,
+    }
+    backUp.mutate(typed, {
+      onSettled: () => setBookPassword(''),
       onSuccess: () => {
         setPassword('')
         setAgain('')
         setTried(false)
       },
     })
+  }
+
+  const message = () => {
+    const code = codeOf(backUp.error) ?? ''
+    if (asked && code === 'UNLOCK_FAILED') return t('book.backup.ownPasswordWrong')
+    return KEY_FILE.has(code) ? t('book.backup.keyFile') : errorText(t, backUp.error)
   }
 
   return (
@@ -130,15 +143,20 @@ function MakeBackup({ encrypted }: { encrypted: boolean }) {
         </Text>
         {backUp.error && (
           <Alert color="red" role="alert">
-            {KEY_FILE.has(codeOf(backUp.error) ?? '')
-              ? t('book.backup.keyFile')
-              : errorText(t, backUp.error)}
+            {message()}
           </Alert>
         )}
         {backUp.isSuccess && (
           <Alert color="green" role="status">
             {t('book.backup.made')}
           </Alert>
+        )}
+        {asked && (
+          <OwnPassword
+            value={bookPassword}
+            onChange={setBookPassword}
+            disabled={backUp.isPending}
+          />
         )}
         <NewPassword
           password={password}
@@ -151,7 +169,11 @@ function MakeBackup({ encrypted }: { encrypted: boolean }) {
         />
         <Text size="sm">{t('book.backup.lost')}</Text>
         <Group>
-          <Button type="submit" loading={backUp.isPending} disabled={!password || busy}>
+          <Button
+            type="submit"
+            loading={backUp.isPending}
+            disabled={!password || (asked && !bookPassword) || busy}
+          >
             {t('book.backup.make')}
           </Button>
         </Group>
@@ -160,12 +182,37 @@ function MakeBackup({ encrypted }: { encrypted: boolean }) {
   )
 }
 
+/** The password of the open book, typed again. */
+function OwnPassword({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string
+  onChange: (value: string) => void
+  disabled: boolean
+}) {
+  const { t } = useTranslation()
+  return (
+    <PasswordInput
+      label={t('book.backup.ownPassword')}
+      value={value}
+      onChange={(e) => onChange(e.currentTarget.value)}
+      // Not "current-password": the browser must not offer to save it (#250).
+      autoComplete="new-password"
+      disabled={disabled}
+      maw={320}
+    />
+  )
+}
+
 /**
  * Restore from a backup: the file, its password, and the password or recovery key of the book in it.
  *
- * @param replaces whether there is an open book, which the user must confirm is replaced
+ * @param over what the backup's book takes the place of: a book, open or locked, is kept, and the
+ *     user must confirm it
  */
-export function RestoreBackup({ replaces, onBack }: { replaces: boolean; onBack: () => void }) {
+export function RestoreBackup({ over, onBack }: { over: RestoreOver; onBack: () => void }) {
   const { t } = useTranslation()
   const restore = useRestore()
   const machineKeyBusy = useMachineKeyBusy()
@@ -174,8 +221,17 @@ export function RestoreBackup({ replaces, onBack }: { replaces: boolean; onBack:
   const [withKey, setWithKey] = useState(false)
   const [bookSecret, setBookSecret] = useState('')
   const [understood, setUnderstood] = useState(false)
+  // Not for a locked book: its password may be what was lost.
+  const asked = useBookPasswordAsked() && over === 'open'
+  const [ownPassword, setOwnPassword] = useState('')
+  const replaces = over !== 'nothing'
 
-  const ready = file && backupPassword && (understood || !replaces) && !machineKeyBusy
+  const ready =
+    file &&
+    backupPassword &&
+    (understood || !replaces) &&
+    (ownPassword || !asked) &&
+    !machineKeyBusy
   const code = codeOf(restore.error)
 
   const submit = (event: SyntheticEvent) => {
@@ -191,7 +247,8 @@ export function RestoreBackup({ replaces, onBack }: { replaces: boolean; onBack:
           : withKey
             ? { recoveryKey: new Secret(typed) }
             : { password: new Secret(typed) },
-        replace: replaces,
+        currentPassword: asked ? new Secret(ownPassword) : undefined,
+        over,
       },
       {
         // The form can outlive the restore, if this window missed the screen shown meanwhile.
@@ -200,6 +257,7 @@ export function RestoreBackup({ replaces, onBack }: { replaces: boolean; onBack:
         onError: (e) => {
           if (codeOf(e) === 'BACKUP_PASSWORD_WRONG') setBackupPassword('')
           if (codeOf(e) === 'UNLOCK_FAILED' && !withKey) setBookSecret('')
+          if (codeOf(e) === 'BOOK_PASSWORD_WRONG') setOwnPassword('')
         },
       },
     )
@@ -215,7 +273,7 @@ export function RestoreBackup({ replaces, onBack }: { replaces: boolean; onBack:
       <Stack gap="sm">
         <Text size="sm">{t('book.backup.restoreIntro')}</Text>
         {restore.error &&
-          !(replaces && code === 'RESTORE_FAILED') &&
+          !(over === 'open' && code === 'RESTORE_FAILED') &&
           code !== 'RESTORE_KEY_FILE_PENDING' && (
             <Alert color="red" role="alert">
               {message()}
@@ -271,11 +329,27 @@ export function RestoreBackup({ replaces, onBack }: { replaces: boolean; onBack:
         </Button>
         {replaces && (
           <>
-            <Alert color="yellow" title={t('book.backup.replacesTitle')}>
-              {t('book.backup.replaces')}
+            <Alert
+              color="yellow"
+              title={
+                over === 'open' ? t('book.backup.replacesTitle') : t('book.backup.setAsideTitle')
+              }
+            >
+              {over === 'open' ? t('book.backup.replaces') : t('book.backup.setAside')}
             </Alert>
+            {asked && (
+              <OwnPassword
+                value={ownPassword}
+                onChange={setOwnPassword}
+                disabled={restore.isPending}
+              />
+            )}
             <Checkbox
-              label={t('book.backup.replaceUnderstood')}
+              label={
+                over === 'open'
+                  ? t('book.backup.replaceUnderstood')
+                  : t('book.backup.setAsideUnderstood')
+              }
               checked={understood}
               onChange={(e) => setUnderstood(e.currentTarget.checked)}
               disabled={restore.isPending}

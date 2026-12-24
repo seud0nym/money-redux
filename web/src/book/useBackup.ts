@@ -10,6 +10,7 @@ import {
   type Secret,
   SECRET_MUTATION,
   setRekeyDone,
+  useKnownBookState,
   useStateChange,
 } from './useBook'
 
@@ -20,14 +21,30 @@ export function backupFileName(now: Date) {
   return `money-redux-backup-${day}.age`
 }
 
+export interface BackupRequest {
+  backupPassword: Secret
+  /** The book's own, where it is asked for ({@link useBookPasswordAsked}). */
+  password?: Secret
+}
+
+/**
+ * Whether a backup, and a restore over the open book, need its password typed again: in server mode,
+ * the only one with a sign-in, where an open book is open to everyone who is signed in. A book that
+ * is not encrypted has none.
+ */
+export function useBookPasswordAsked(): boolean {
+  const book = useKnownBookState()
+  return book?.signedIn === true && book.encrypted === true
+}
+
 /** Makes a full backup with its own password (docs/schema-design.md D13), and saves it as a file. */
 export function useBackUp() {
   return useMutation({
     ...ALWAYS,
     ...SECRET_MUTATION,
-    mutationFn: async (backupPassword: Secret) => {
+    mutationFn: async ({ backupPassword, password }: BackupRequest) => {
       const { data, error } = await api.POST('/api/book/backup', {
-        body: { backupPassword: backupPassword.take() },
+        body: { backupPassword: backupPassword.take(), password: password?.take() },
         parseAs: 'blob',
       })
       if (error || !data) throw apiError(error)
@@ -36,28 +53,35 @@ export function useBackUp() {
   })
 }
 
+/** What is at the book's place when a backup is restored. */
+export type RestoreOver = 'nothing' | 'open' | 'locked'
+
 export interface RestoreRequest {
   file: File
   backupPassword: Secret
   /** What opens the book in the backup; neither for a book that was not encrypted. */
   secret?: { password: Secret } | { recoveryKey: Secret }
-  /** The user has confirmed that the open book is replaced; false when there is none. */
-  replace: boolean
+  /** The open book's own, where it is asked for ({@link useBookPasswordAsked}). */
+  currentPassword?: Secret
+  /** The book the user has confirmed is replaced, or that there is none. */
+  over: RestoreOver
 }
 
 /**
- * Restores a backup. The server checks all of it before the open book is replaced; the window then
- * shows the screen that says the book cannot be used, which unmounts the form, so what came of it is
- * recorded for Settings to report ({@link setRekeyDone}).
+ * Restores a backup. The server checks all of it before a book is replaced. Over an open one, the
+ * window then shows the screen that says the book cannot be used, which unmounts the form, so what
+ * came of it is recorded for Settings to report ({@link setRekeyDone}).
  */
 export function useRestore() {
   const client = useQueryClient()
-  return useStateChange(async ({ file, backupPassword, secret, replace }: RestoreRequest) => {
+  return useStateChange(async (request: RestoreRequest) => {
+    const { file, backupPassword, secret, currentPassword, over } = request
     const form = new FormData()
     form.append('backupPassword', backupPassword.take())
     if (secret && 'password' in secret) form.append('password', secret.password.take())
     if (secret && 'recoveryKey' in secret) form.append('recoveryKey', secret.recoveryKey.take())
-    if (replace) form.append('confirmReplace', 'true')
+    if (currentPassword) form.append('currentPassword', currentPassword.take())
+    if (over !== 'nothing') form.append('confirmReplace', 'true')
     // The file goes last: the server reads the other parts first.
     form.append('file', file)
     const { data, error } = await api.POST('/api/book/restore', {
@@ -72,10 +96,10 @@ export function useRestore() {
         setRekeyDone('restorePending')
         // The book is another one all the same: ask, in case this window heard nothing of it.
         void client.invalidateQueries({ queryKey: BOOK_STATE_KEY })
-      } else if (replace && failure.code === 'RESTORE_FAILED') setRekeyDone('restoreFailed')
+      } else if (over === 'open' && failure.code === 'RESTORE_FAILED') setRekeyDone('restoreFailed')
       throw failure
     }
-    if (replace) setRekeyDone('restored')
+    if (over !== 'nothing') setRekeyDone('restored')
     return data
   }, KEY_CHANGE)
 }

@@ -2,6 +2,7 @@ import { Alert, Anchor, Button, PasswordInput, Stack, Text, TextInput, Title } f
 import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
+import { RestoreBackup } from './BackupSettings'
 import { SecretsBlockedNotice } from './SecretsBlockedNotice'
 import { type RecoveryAnswered, Secret, useSecretsBlocked, useUnlock } from './useBook'
 
@@ -11,7 +12,8 @@ const NEEDS_RECOVERY_KEY = new Set(['BOOK_KEY_FILE_MISSING', 'BOOK_KEY_FILE_INVA
 /**
  * The unlock screen: the book's password, or (Forgot password?) its recovery key. Neither is kept
  * once the request is sent, and the browser is not offered either to save (#250). A recovery key is
- * also handed to `onRecovery`, for the step that sets a new password with it (D18.3).
+ * also handed to `onRecovery`, for the step that sets a new password with it (D18.3). For a book that
+ * neither opens, it offers to restore a backup in its place (D13).
  */
 export function UnlockPage({
   onRecovery,
@@ -26,6 +28,7 @@ export function UnlockPage({
   const [useRecovery, setUseRecovery] = useState(false)
   // Once the key file is known to be missing or unusable, only the recovery key can help.
   const [recoveryOnly, setRecoveryOnly] = useState(false)
+  const [restoring, setRestoring] = useState(false)
 
   const err = unlock.error
   const recovery = useRecovery || recoveryOnly
@@ -64,6 +67,15 @@ export function UnlockPage({
       <Stack gap="md" maw={480}>
         <Title order={1}>{t('book.unlock.title')}</Title>
         <SecretsBlockedNotice />
+      </Stack>
+    )
+  }
+
+  if (restoring) {
+    return (
+      <Stack gap="md" maw={560}>
+        <Title order={1}>{t('book.backup.restoreTitle')}</Title>
+        <RestoreBackup over="locked" onBack={() => setRestoring(false)} />
       </Stack>
     )
   }
@@ -116,6 +128,19 @@ export function UnlockPage({
             {t('book.unlock.forgot')}
           </Anchor>
         )}
+        <Text size="sm">{t('book.unlock.restoreIntro')}</Text>
+        <Button
+          variant="default"
+          w="fit-content"
+          disabled={unlock.isPending}
+          onClick={() => {
+            // What was typed goes with the form.
+            switchTo(false)
+            setRestoring(true)
+          }}
+        >
+          {t('book.backup.restoreTitle')}
+        </Button>
       </Stack>
     </form>
   )

@@ -877,7 +877,10 @@ class BookRekeyApiTest {
     rotateLeavingTheKeyFilePending(file);
     byte[] pending = Files.readAllBytes(Rekey.newKeyFilePathFor(file));
 
-    Resp r = post("/api/book/backup", "{\"backupPassword\":" + q(NEW_PASSWORD) + "}");
+    Resp r =
+        post(
+            "/api/book/backup",
+            "{\"backupPassword\":" + q(NEW_PASSWORD) + ",\"password\":" + q(PASSWORD) + "}");
 
     assertEquals(200, r.status(), r.body());
     assertFalse(Files.exists(Rekey.newKeyFilePathFor(file)));

@@ -554,9 +554,15 @@ class BackupTest {
 
   /** What is at the book's place when the backup is restored. */
   enum Live {
-    NONE,
-    PLAIN,
-    ENCRYPTED
+    NONE(null),
+    PLAIN(KeptBook.Kind.OPEN),
+    ENCRYPTED(KeptBook.Kind.OPEN);
+
+    private final KeptBook.Kind replaced;
+
+    Live(KeptBook.Kind replaced) {
+      this.replaced = replaced;
+    }
   }
 
   static Stream<Arguments> crashCases() {
@@ -566,12 +572,13 @@ class BackupTest {
         for (Step step :
             new Step[] {
               Step.NEW_KEY_FILE_WRITTEN,
+              Step.BOOK_KEPT,
               Step.BOOK_LINKED,
               Step.BOOK_REPLACED,
               Step.KEY_FILE_REPLACED
             }) {
           if ((encrypted || step != Step.NEW_KEY_FILE_WRITTEN)
-              && (live == Live.NONE || step != Step.BOOK_LINKED)) {
+              && step != (live == Live.NONE ? Step.BOOK_KEPT : Step.BOOK_LINKED)) {
             cases.add(Arguments.of(live, encrypted, step));
           }
         }
@@ -599,7 +606,7 @@ class BackupTest {
       Rekey.putInPlace(
           to,
           staged.keys(),
-          live != Live.NONE,
+          live.replaced,
           log,
           step -> {
             if (step == crashAfter) {
@@ -614,8 +621,9 @@ class BackupTest {
 
     Rekey.recover(to, log);
 
-    if (crashAfter == Step.NEW_KEY_FILE_WRITTEN) {
+    if (crashAfter == Step.NEW_KEY_FILE_WRITTEN || crashAfter == Step.BOOK_KEPT) {
       // Before the rename: as if there had been no restore.
+      assertEquals(List.of(), KeptBook.all(to, KeptBook.Kind.OPEN));
       if (live == Live.NONE) {
         assertFalse(Files.exists(to));
         assertFalse(Files.exists(KeyFile.pathFor(to)));
@@ -630,11 +638,131 @@ class BackupTest {
         BookUnlock.withPassword(to, PASSWORD, log).close();
       }
       assertEquals(CANARY_BACKED_UP, bookName(to, backedUpKey));
+      if (live != Live.NONE) {
+        Path kept = KeptBook.all(to, KeptBook.Kind.OPEN).get(0);
+        assertEquals(live == Live.ENCRYPTED, Files.exists(KeyFile.pathFor(kept)));
+        assertEquals(CANARY_LIVE, bookName(kept, liveKey));
+      }
     }
     assertFalse(Files.exists(Rekey.copyPathFor(to)));
     assertFalse(Files.exists(Rekey.newKeyFilePathFor(to)));
     assertEquals(Recovery.NOTHING, Rekey.recover(to, log));
     assertNothingSecret(out.toString(UTF_8));
+  }
+
+  // ---- the replaced book (issue #375) ----------------------------------------------------------
+
+  private static final byte[] WAL = "CANARY_WAL_0f4c".getBytes(UTF_8);
+
+  private static Path wal(Path book) {
+    return book.resolveSibling(book.getFileName() + "-wal");
+  }
+
+  /** A locked book was perhaps not closed: what is in its log is not to be lost with a crash. */
+  @ParameterizedTest(name = "crashed after {0}")
+  @CsvSource({"NEW_KEY_FILE_WRITTEN", "BOOK_KEPT", "BOOK_REPLACED", "KEY_FILE_REPLACED"})
+  void aCrashWhileALockedBookIsSetAsideLosesNothingOfIt(Step crashAfter) throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    byte[] container = backup(true);
+    Path to = folder("to").resolve("book.db");
+    makeBook(to, CANARY_LIVE, LIVE_PASSWORD);
+    Files.write(wal(to), WAL);
+    byte[] book = Files.readAllBytes(to);
+    byte[] keys = Files.readAllBytes(KeyFile.pathFor(to));
+    Backup.Staged staged = stage(container, PASSWORD, null, to);
+
+    assertThrows(
+        RekeyCrash.Crash.class,
+        () ->
+            Rekey.putInPlace(
+                to,
+                staged.keys(),
+                KeptBook.Kind.LOCKED,
+                log,
+                step -> {
+                  if (step == crashAfter) {
+                    throw new RekeyCrash.Crash();
+                  }
+                }));
+    Rekey.recover(to, log);
+
+    List<Path> aside = KeptBook.all(to, KeptBook.Kind.LOCKED);
+    boolean replaced = crashAfter == Step.BOOK_REPLACED || crashAfter == Step.KEY_FILE_REPLACED;
+    assertEquals(replaced ? 1 : 0, aside.size());
+    Path was = replaced ? aside.get(0) : to;
+    assertArrayEquals(book, Files.readAllBytes(was));
+    assertArrayEquals(keys, Files.readAllBytes(KeyFile.pathFor(was)));
+    assertArrayEquals(WAL, Files.readAllBytes(wal(was)));
+    if (replaced) {
+      assertFalse(Files.exists(wal(to)), "the old log is not left for the new book");
+      BookUnlock.withPassword(to, PASSWORD, log).close();
+    }
+    assertEquals(Recovery.NOTHING, Rekey.recover(to, log));
+    assertNothingSecret(out.toString(UTF_8));
+  }
+
+  @Test
+  void aBookThatCannotBeKeptIsNotReplaced() throws Exception {
+    byte[] container = backup(false);
+    Path to = folder("to").resolve("book.db");
+    makeBook(to, CANARY_LIVE, null);
+    Backup.Staged staged = stage(container, null, null, to);
+
+    RekeyException e =
+        assertThrows(
+            RekeyException.class,
+            () ->
+                Rekey.putInPlace(
+                    to,
+                    staged.keys(),
+                    KeptBook.Kind.OPEN,
+                    log,
+                    book -> {
+                      throw new IOException();
+                    },
+                    step -> {}));
+
+    assertEquals(RekeyException.Reason.SWAP_FAILED, e.reason());
+    assertEquals(CANARY_LIVE, bookName(to, null));
+    assertEquals(List.of(), KeptBook.all(to, KeptBook.Kind.OPEN));
+    assertFalse(Files.exists(Rekey.copyPathFor(to)));
+  }
+
+  /** Only the names this app gives are its own to delete. */
+  @Test
+  void aFileTheUserNamedLikeAKeptBookIsNotDeleted() throws Exception {
+    byte[] container = backup(false);
+    Path to = folder("to").resolve("book.db");
+    makeBook(to, CANARY_LIVE, null);
+    Path theirs = to.resolveSibling("book.db.replaced-mine");
+    Path earlier = to.resolveSibling("book.db.replaced-20261224T010203004Z");
+    Files.write(theirs, WAL);
+    Files.write(earlier, WAL);
+
+    Path kept = Rekey.replaceOpen(to, stage(container, null, null, to).keys(), log);
+    Rekey.deleteEarlierKept(to, kept, log);
+
+    assertTrue(Files.exists(theirs));
+    assertFalse(Files.exists(earlier));
+    assertEquals(
+        List.of(kept.getFileName()),
+        KeptBook.all(to, KeptBook.Kind.OPEN).stream().map(Path::getFileName).toList());
+    assertTrue(out.toString(UTF_8).contains("book.kept_deleted"));
+  }
+
+  /** What a file system without hard links gets instead of the second name. */
+  @Test
+  void theCopyMadeWhereThereAreNoHardLinksIsWholeAndLeavesNoTemporaryFile() throws Exception {
+    Path from = folder("from").resolve("book.db");
+    makeBook(from, CANARY_LIVE, null);
+    Path to = from.resolveSibling("copy.db");
+    Path temp = from.resolveSibling("copy.tmp");
+    Files.write(temp, WAL);
+
+    KeptBook.copy(from, to, temp);
+
+    assertArrayEquals(Files.readAllBytes(from), Files.readAllBytes(to));
+    assertFalse(Files.exists(temp));
   }
 
   /** Issue #316: a power cut may still undo the restored book's rename or link. */
@@ -675,10 +803,11 @@ class BackupTest {
                 Rekey.putInPlace(
                     to,
                     staged.keys(),
-                    live != Live.NONE,
+                    live.replaced,
                     log,
                     book -> {
-                      if (syncs.incrementAndGet() == 1) {
+                      // The first sync over a live book is of the name it is kept under.
+                      if (syncs.incrementAndGet() == (live == Live.NONE ? 1 : 2)) {
                         throw new IOException();
                       }
                     },
@@ -770,7 +899,7 @@ class BackupTest {
     Rekey.putInPlace(
         to,
         staged.keys(),
-        live == Live.PLAIN,
+        live.replaced,
         log,
         step -> {
           if (step == appears) {
@@ -804,7 +933,7 @@ class BackupTest {
     Path to = folder("to").resolve("book.db");
     makeBook(to, CANARY_LIVE, LIVE_PASSWORD);
 
-    Rekey.replace(to, stage(container, encrypted ? PASSWORD : null, null, to).keys(), log);
+    Rekey.replaceOpen(to, stage(container, encrypted ? PASSWORD : null, null, to).keys(), log);
 
     assertEquals(encrypted, Files.exists(KeyFile.pathFor(to)));
     assertFalse(Files.exists(Rekey.unusedKeyFilePathFor(to)));
@@ -831,7 +960,7 @@ class BackupTest {
                 Rekey.putInPlace(
                     to,
                     staged.keys(),
-                    false,
+                    null,
                     log,
                     step -> {
                       if (late && step == Step.NEW_KEY_FILE_WRITTEN) {

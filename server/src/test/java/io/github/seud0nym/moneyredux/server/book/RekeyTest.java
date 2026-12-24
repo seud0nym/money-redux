@@ -734,7 +734,7 @@ class RekeyTest {
         if (op == Op.DECRYPT && step == Step.NEW_KEY_FILE_WRITTEN) {
           continue; // removing encryption writes no new key file
         }
-        if (step == Step.BOOK_LINKED) {
+        if (step == Step.BOOK_LINKED || step == Step.BOOK_KEPT) {
           continue; // only a restore into an empty place links
         }
         cases.add(Arguments.of(op, step));
@@ -1053,7 +1053,7 @@ class RekeyTest {
   }
 
   static Stream<Step> encryptCrashes() {
-    return Stream.of(Step.values()).filter(s -> s != Step.BOOK_LINKED);
+    return Stream.of(Step.values()).filter(s -> s != Step.BOOK_LINKED && s != Step.BOOK_KEPT);
   }
 
   /** A crash after the key file took its name, before the staged name was dropped. */

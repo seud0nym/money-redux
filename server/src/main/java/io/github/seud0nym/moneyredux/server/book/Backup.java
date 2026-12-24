@@ -66,8 +66,8 @@ import org.jooq.impl.DSL;
  * the book password or the recovery key opens the book.
  *
  * <p>{@link #stage} opens a backup, checks all of it and leaves the book, brought up to the current
- * schema, at {@code <book>.rekey}: the live book is not touched. {@link Rekey#replace} then puts it
- * in place with the re-key's swap, so a crash at any step is recovered at the next start.
+ * schema, at {@code <book>.rekey}: the live book is not touched. {@link Rekey#replaceOpen} then
+ * puts it in place with the re-key's swap, so a crash at any step is recovered at the next start.
  *
  * <p>Passwords and keys are only read; the caller zeroes them.
  */
@@ -229,8 +229,8 @@ public final class Backup {
 
   /**
    * Opens a backup, checks all of it, and leaves its book at {@code <book>.rekey}, brought up to
-   * the current schema, ready for {@link Rekey#replace}. Nothing else changes. On any failure the
-   * copy is deleted.
+   * the current schema, ready for {@link Rekey#replaceOpen}. Nothing else changes. On any failure
+   * the copy is deleted.
    *
    * @param in the backup; read to its end, not closed
    * @param backupPassword as {@link PasswordKey#utf8Nfc}

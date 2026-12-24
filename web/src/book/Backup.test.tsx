@@ -9,12 +9,14 @@ import { createQueryClient } from '../api/queryClient'
 import { createI18n } from '../i18n'
 import { BackupSettings, RestorePendingNotice } from './BackupSettings'
 import { SetupPage } from './SetupPage'
-import { applyBookStatus, BOOK_STATE_KEY, Secret, setRekeyDone, useKnownBookState } from './useBook'
-import { backupFileName } from './useBackup'
+import { UnlockPage } from './UnlockPage'
+import { applyBookStatus, BOOK_STATE_KEY, setRekeyDone, useKnownBookState } from './useBook'
+import { backupFileName, type BackupRequest } from './useBackup'
 
 // Synthetic values only.
 const BACKUP_PASSWORD = 'CANARY_BACKUP_PASSWORD_51f0'
 const PASSWORD = 'CANARY_PASSWORD_51f0'
+const OWN_PASSWORD = 'CANARY_OWN_PASSWORD_51f0'
 const KEY = 'ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789-ABCD-EFGH-JKMN-PQRS-TVWX-Z9Y8'
 
 const post = vi.fn()
@@ -28,10 +30,11 @@ vi.mock('../api/client', () => ({
 
 type State = 'NO_BOOK' | 'LOCKED' | 'UNLOCKED'
 
-function clientFor(state: State, encrypted: boolean, secretsAllowed = true) {
+/** `signedIn` is what only server mode says. */
+function clientFor(state: State, encrypted: boolean, secretsAllowed = true, signedIn = false) {
   const client = createQueryClient()
   client.setDefaultOptions({ queries: { retry: false } })
-  client.setQueryData(BOOK_STATE_KEY, { state, encrypted, secretsAllowed })
+  client.setQueryData(BOOK_STATE_KEY, { state, encrypted, secretsAllowed, signedIn })
   return client
 }
 
@@ -121,7 +124,7 @@ describe('making a backup', () => {
     const kept = client
       .getMutationCache()
       .getAll()
-      .map((m) => (m.state.variables instanceof Secret ? m.state.variables.take() : ''))
+      .map((m) => (m.state.variables as BackupRequest | undefined)?.backupPassword.take())
     expect(kept.join('')).toBe('')
     click.mockRestore()
   })
@@ -151,6 +154,36 @@ describe('making a backup', () => {
     await userEvent.type(screen.getByLabelText('Type the backup password again'), BACKUP_PASSWORD)
     await userEvent.click(button('Make a backup'))
     expect(await screen.findByRole('alert')).toHaveTextContent(/opened with its recovery key/)
+  })
+
+  it('asks for the book’s password too in server mode, and sends it', async () => {
+    post.mockResolvedValueOnce(refused('UNLOCK_FAILED'))
+    post.mockResolvedValueOnce(refused('BACKUP_FAILED'))
+    renderWith(<BackupSettings />, clientFor('UNLOCKED', true, true, true))
+    await userEvent.type(screen.getByLabelText('Backup password'), BACKUP_PASSWORD)
+    await userEvent.type(screen.getByLabelText('Type the backup password again'), BACKUP_PASSWORD)
+    expect(button('Make a backup')).toBeDisabled()
+    const own = screen.getByLabelText('Password of the book you have open')
+    expect(own).toHaveAttribute('autocomplete', 'new-password')
+    await userEvent.type(own, OWN_PASSWORD)
+    await userEvent.click(button('Make a backup'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /not the password of the book you have open/,
+    )
+    expect(post.mock.calls[0][1]).toMatchObject({
+      body: { backupPassword: BACKUP_PASSWORD, password: OWN_PASSWORD },
+    })
+    // Only what was wrong is typed again.
+    expect(own).toHaveValue('')
+    expect(screen.getByLabelText('Backup password')).toHaveValue(BACKUP_PASSWORD)
+    await userEvent.type(own, OWN_PASSWORD)
+    await userEvent.click(button('Make a backup'))
+    expect(await screen.findByText(/backup could not be made/)).toBeInTheDocument()
+  })
+
+  it('asks for no book password in server mode when the book has none', () => {
+    renderWith(<BackupSettings />, clientFor('UNLOCKED', false, true, true))
+    expect(screen.queryByLabelText('Password of the book you have open')).toBeNull()
   })
 
   it('asks for no password in a window that may not send secrets', () => {
@@ -190,6 +223,25 @@ describe('restoring over the open book', () => {
     expect(client.getQueryData(['accounts'])).toBeUndefined()
   })
 
+  it('asks for the open book’s password in server mode, and tells it from the backup’s', async () => {
+    post.mockResolvedValueOnce(refused('BOOK_PASSWORD_WRONG'))
+    renderWith(<BackupSettings />, clientFor('UNLOCKED', true, true, true))
+    await userEvent.click(button('Restore from a backup'))
+    expect(screen.getByText(/is kept beside it, in the same folder/)).toBeInTheDocument()
+    await fillRestore()
+    await userEvent.type(screen.getByLabelText('Password of the book in the backup'), PASSWORD)
+    await userEvent.click(screen.getByLabelText(/the open book will be replaced/))
+    expect(button('Restore')).toBeDisabled()
+    // The first is the backup form's.
+    const own = screen.getAllByLabelText('Password of the book you have open')[1]
+    await userEvent.type(own, OWN_PASSWORD)
+    await userEvent.click(button('Restore'))
+    expect(await screen.findByText(/lock the book, then choose/)).toBeInTheDocument()
+    expect(sentForm()).toMatchObject({ password: PASSWORD, currentPassword: OWN_PASSWORD })
+    expect(own).toHaveValue('')
+    expect(screen.getByLabelText('Password of the book in the backup')).toHaveValue(PASSWORD)
+  })
+
   it('drops the old book’s data even when this window missed the screen shown meanwhile', async () => {
     post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: false, replacements: 1 } })
     const client = renderWith(<GatedBackup />, clientFor('UNLOCKED', false))
@@ -217,6 +269,48 @@ describe('restoring over the open book', () => {
     await act(async () => answer(refused('RESTORE_FAILED')))
     act(() => applyBookStatus(client, { state: 'UNLOCKED', encrypted: false }))
     expect(await screen.findByText(/could not be restored/)).toBeInTheDocument()
+  })
+})
+
+describe('restoring over a locked book', () => {
+  it('is offered by the unlock screen, asks for no password of the locked book, and opens the restored one', async () => {
+    post.mockResolvedValueOnce(refused('RESTORE_FAILED'))
+    post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true, replacements: 1 } })
+    const client = renderWith(<UnlockPage />, clientFor('LOCKED', true, true, true))
+    await userEvent.type(screen.getByLabelText('Password'), OWN_PASSWORD)
+    await userEvent.click(button('Restore from a backup'))
+    expect(screen.getByText(/The locked book is not changed or deleted/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Password of the book you have open')).toBeNull()
+    await fillRestore()
+    await userEvent.type(screen.getByLabelText('Password of the book in the backup'), PASSWORD)
+    expect(button('Restore')).toBeDisabled()
+    await userEvent.click(screen.getByLabelText(/the locked book will be set aside/))
+    await userEvent.click(button('Restore'))
+    // The form stays, so it says what happened.
+    expect(await screen.findByText(/could not be restored/)).toBeInTheDocument()
+    await userEvent.click(button('Restore'))
+    await waitFor(() =>
+      expect(client.getQueryData(BOOK_STATE_KEY)).toMatchObject({ state: 'UNLOCKED' }),
+    )
+    expect(sentForm(1)).toEqual({
+      backupPassword: BACKUP_PASSWORD,
+      password: PASSWORD,
+      confirmReplace: 'true',
+      file: expect.any(File) as File,
+    })
+  })
+
+  it('goes back to the unlock screen, with nothing typed kept', async () => {
+    renderWith(<UnlockPage />, clientFor('LOCKED', true))
+    await userEvent.type(screen.getByLabelText('Password'), OWN_PASSWORD)
+    await userEvent.click(button('Restore from a backup'))
+    await userEvent.click(button('Back'))
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+  })
+
+  it('is not offered in a window that may not send secrets', () => {
+    renderWith(<UnlockPage />, clientFor('LOCKED', true, false))
+    expect(screen.queryByRole('button', { name: 'Restore from a backup' })).toBeNull()
   })
 })
 

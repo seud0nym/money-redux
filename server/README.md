@@ -250,10 +250,21 @@ with a backup password. It holds the whole book and, for an encrypted book, its 
 
 - **On a new machine:** start the app, choose *Restore from a backup* on the setup screen, and give the file, the
   backup password, and the book's password or recovery key.
-- **Over the open book:** *Settings → Backup → Restore from a backup*. The open book is replaced, and not kept: make a
-  backup of it first if it may be wanted.
-- **Over a book that is locked for good or damaged:** stop the server, move the book file and its `.keys` file out of
-  the data folder, start the server, and restore as on a new machine.
+- **Over the open book:** *Settings → Backup → Restore from a backup*. The replaced book is kept beside the new one, as
+  `<book>.replaced-<UTC time>`, with its key file at `.keys` after that name. Only one is kept: the next restore over an
+  open book deletes it once it has kept its own.
+- **Over a locked book**, whose password and recovery key are lost or which is damaged: *Restore from a backup* on the
+  unlock screen. The locked book is set aside as `<book>.set-aside-<UTC time>`, with its key file and its `-wal`, and
+  never deleted by the app.
+- **Over a damaged book that stops the server from starting:** move the book file, its `.keys` and its `-wal` out of the
+  data folder, start the server, and restore as on a new machine.
+- **To go back to a kept book:** stop the server, move the book in use and its `.keys` away, and rename the kept book,
+  and the files that begin with its name, to the book's name. Or start the server with `book-file` set to the kept
+  file. A kept book that was not encrypted can be read by anyone who can read the folder: delete it when it is no
+  longer wanted.
+- **In server mode, an encrypted book's password** is asked for by a backup (`password`) and by a restore over the open
+  book (`currentPassword`), and wrong ones count as failed unlocks. Without it they answer `BOOK_PASSWORD_NEEDED`, so a
+  script that makes backups must send it. A restore over a locked book does not ask.
 - The restored book has the password, recovery key and machine key it had when it was backed up. If the server's
   machine key file holds a newer one, the next start is locked, until a new machine key is made.
 - Any `age` tool opens the file with the backup password (`age -d`); inside is a zip with `manifest.json`, `book.keys`
