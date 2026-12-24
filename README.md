@@ -140,7 +140,10 @@ To build the installer yourself, on Windows with JDK 25 and the [WiX Toolset](ht
 powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
 ```
 
-The installer is written to `server/target/installer`.
+The installer is written to `server/target/installer`. Every CI run also keeps one, as the artifact `installer` on the
+run's page (sign in to GitHub to download it), for trying a change before it is released. It installs over a release,
+and a later release installs over it. Back up your book first, and run only builds you trust: it opens the same book,
+and can change it so that an older version no longer opens it.
 
 ## Running in a container
 

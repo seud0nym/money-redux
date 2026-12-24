@@ -181,7 +181,8 @@ jobs:
         run: bash .github/scripts/smoke-image.sh money-redux:ci
 
   # Builds the Windows installer from the tested jar (packaging/windows), installs it, checks that the installed app
-  # starts with its launch options and shows one window in Edge under its own taskbar identity, and uninstalls it.
+  # starts with its launch options and shows one window in Edge under its own taskbar identity, and uninstalls it. The
+  # installer is kept with the run, for trying a pull request by hand on a PC.
   installer:
     needs: build
     runs-on: windows-latest
@@ -202,13 +203,29 @@ jobs:
           name: jar
           path: server/target
 
+      # The run number is a fourth part of the version: Windows refuses an installer with the version of the installed
+      # app, and this one must install over the release, and a later release over this one.
       - name: Build the installer
         shell: pwsh
-        run: packaging/windows/build-installer.ps1
+        run: |
+          $version = ([xml](Get-Content -Raw pom.xml)).project.version -replace '-.*$', ''
+          packaging/windows/build-installer.ps1 -Version "$version.$env:GITHUB_RUN_NUMBER"
+
+      - name: Download the latest release's installer, to install over it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.msi' --dir server/target/released
 
       - name: Smoke test the installer
         shell: pwsh
         run: .github/scripts/smoke-installer.ps1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: server/target/installer/*.msi
+          if-no-files-found: error
 
   # D18.1: the same server build and tests on xerial's driver, so the server can fall back to it if sqlite-jdbc-crypt
   # falls behind on a fix. Plain books only: the encryption tests check that an encrypted book refuses to open there.

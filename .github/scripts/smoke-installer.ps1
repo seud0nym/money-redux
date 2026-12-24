@@ -1,6 +1,6 @@
-# Installs the built MSI on a throwaway CI runner, starts the installed launcher in server mode on the default data
-# folder, and checks that it answers with the launch options in effect; then checks its window (smoke-window.ps1).
-# Prints pass or fail only.
+# Installs the built MSI on a throwaway CI runner, over the latest release's if that is in server/target/released, starts
+# the installed launcher in server mode on the default data folder, and checks that it answers with the launch options in
+# effect; then checks its window (smoke-window.ps1). Prints pass or fail only.
 $ErrorActionPreference = "Stop"
 
 # It installs, and runs server mode (no account) on the default data folder: never on a PC that holds a book.
@@ -10,8 +10,15 @@ if ($env:CI -ne "true" -or (Test-Path (Join-Path $env:LOCALAPPDATA "MoneyRedux")
 
 $msi = @(Get-ChildItem server/target/installer -Filter *.msi)
 if ($msi.Count -ne 1) { throw "FAIL: expected one installer" }
-$install = Start-Process msiexec -ArgumentList "/i", "`"$($msi[0].FullName)`"", "/qn", "/norestart" -Wait -PassThru
-if ($install.ExitCode -ne 0) { throw "FAIL: msiexec exited with $($install.ExitCode)" }
+$released = @(Get-ChildItem server/target/released -Filter *.msi -ErrorAction SilentlyContinue)
+foreach ($package in $released + $msi) {
+    $install = Start-Process msiexec -ArgumentList "/i", "`"$($package.FullName)`"", "/qn", "/norestart" -Wait -PassThru
+    if ($install.ExitCode -ne 0) { throw "FAIL: msiexec exited with $($install.ExitCode)" }
+}
+# The upgrade code in packaging/windows/jpackage.args: the new installer must replace the old app, not sit beside it.
+$upgradeCode = "{80D9FA91-31EF-4F6A-A3EA-05BFE8601495}"
+$installed = (New-Object -ComObject WindowsInstaller.Installer).RelatedProducts($upgradeCode).Count
+if ($installed -ne 1) { throw "FAIL: $installed versions of the app are installed" }
 
 $exe = Join-Path $env:LOCALAPPDATA "MoneyReduxApp\Money Redux.exe"
 if (-not (Test-Path $exe)) { throw "FAIL: the launcher is not where it should be installed" }
