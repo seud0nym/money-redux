@@ -26,7 +26,31 @@ CASES = [
     ("Bash", {"command": "mvn -B verify"}, 0),
     ("Bash", {"command": "grep -rn TODO importer"}, 0),
     ("Bash", {"command": "sqlite3 scratch/synthetic/staging.sqlite '.tables'"}, 0),
+    # A search of the source for these names, and code that only looks like one.
+    ("Grep", {"pattern": "\\.keys", "path": "server/src"}, 0),
+    ("Bash", {"command": "grep -rn 'Object.keys' web/src"}, 0),
+    ("Bash", {"command": "grep -rn '\\.replaced-' server/src"}, 0),
+    ("Read", {"file_path": "server/src/main/java/KeyFile.java"}, 0),
+    ("Glob", {"pattern": "**/*.keys"}, 2),
+    ("Glob", {"pattern": "**/*.replaced-*"}, 2),
 ]
+
+# A book's files that hold its key or all of its data: blocked, except where synthetic ones are kept.
+BOOK = "book.sqlite"
+KEPT = [f"{BOOK}.replaced-20260102T030405Z", f"{BOOK}.set-aside-20260102T030405Z", f"{BOOK}.kept.tmp",
+        f"{BOOK}.rekey"]
+BOOK_FILES = [f"{BOOK}-journal"]
+BOOK_FILES += [f"{BOOK}.keys{end}" for end in ("", ".tmp", ".new", ".unused", ".unused.2", ".unsaved")]
+BOOK_FILES += [f"{KEPT[0]}.keys", f"{KEPT[1]}.keys"]
+BOOK_FILES += [kept + end for kept in KEPT for end in ("", "-wal", "-shm", "-journal")]
+for name in BOOK_FILES:
+    CASES += [
+        ("Read", {"file_path": f"/home/u/MoneyRedux/{name}"}, 2),
+        ("Read", {"file_path": f"C:\\Users\\u\\MoneyRedux\\{name}"}, 2),
+        ("Bash", {"command": f"strings /home/u/MoneyRedux/{name}"}, 2),
+        ("Read", {"file_path": f"scratch/synthetic/{name}"}, 0),
+        ("Bash", {"command": f"strings scratch/synthetic/{name}"}, 0),
+    ]
 
 
 def run(tool: str, data: dict) -> int:

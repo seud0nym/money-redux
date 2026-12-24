@@ -7,9 +7,13 @@ Blocks (exit code 2, reason on stderr, which Claude sees):
     (cat, sqlite3, grep, python, ...). Running the importer on a real file is allowed: its output is
     privacy-safe by design (docs/privacy-and-logging.md).
 
-Sensitive paths: Money files (*.mny, *.mbf), anything under a private/ or data/ directory (outside src/), and SQLite
-databases (*.sqlite, *.db, ...) unless they sit under a synthetic/, samples/, fixtures/ or target/
-directory. Put outputs from synthetic sample files under a synthetic/ directory.
+Sensitive paths: Money files (*.mny, *.mbf), anything under a private/ or data/ directory (outside src/), and, unless
+they sit under a synthetic/, samples/, fixtures/ or target/ directory:
+  - SQLite databases (*.sqlite, *.db, ...);
+  - a book's key file and its copies (*.keys, *.keys.tmp, ...; docs/schema-design.md D18.2);
+  - whole books under another name: those a restore keeps (*.replaced-*, *.set-aside-*, *.kept.tmp; D13) and a
+    re-key's copy (*.rekey; D18.6).
+Put outputs from synthetic sample files under a synthetic/ directory.
 
 This is a guard, not a guarantee: the rules in CLAUDE.md still apply.
 """
@@ -19,7 +23,12 @@ import shlex
 import sys
 
 MONEY_FILE = re.compile(r"\.(mny|mbf)$", re.IGNORECASE)
-DATABASE = re.compile(r"\.(sqlite3?|db)(-wal|-shm)?$", re.IGNORECASE)
+DATABASE = re.compile(r"\.(sqlite3?|db)(-wal|-shm|-journal)?$", re.IGNORECASE)
+# These two need a name before the dot, and one that is not Object, so that a search of the source for "\.keys" or
+# "Object.keys" still runs.
+KEY_FILE = re.compile(r"[^/\\](?<!\bObject)\.keys(\.(tmp|new|unused|unsaved)[^/\\]*)?$", re.IGNORECASE)
+OTHER_BOOK = re.compile(
+    r"[^/\\]\.((replaced|set-aside)-[^/\\]*|(kept\.tmp|rekey)(-wal|-shm|-journal)?)$", re.IGNORECASE)
 PRIVATE_DIR = re.compile(r"(^|[/\\])(private|data)([/\\]|$)", re.IGNORECASE)
 SOURCE_DIR = re.compile(r"(^|[/\\])src[/\\]")
 SAFE_DIR = re.compile(r"(^|[/\\])(synthetic|samples|fixtures|target)([/\\])", re.IGNORECASE)
@@ -39,7 +48,8 @@ def sensitive(path: str) -> bool:
         return True
     if PRIVATE_DIR.search(p) and not SOURCE_DIR.search(p):
         return True
-    return bool(DATABASE.search(p)) and not SAFE_DIR.search(p)
+    book = DATABASE.search(p) or KEY_FILE.search(p) or OTHER_BOOK.search(p)
+    return bool(book) and not SAFE_DIR.search(p)
 
 
 def block(reason: str) -> None:
