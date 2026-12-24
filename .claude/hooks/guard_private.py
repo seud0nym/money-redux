@@ -57,6 +57,8 @@ EXPANDABLE = WILDCARDS + "{},"
 STAND_INS = "\x01\x02\x03\x04\x05\x06"
 QUOTED = str.maketrans(EXPANDABLE, STAND_INS)
 UNQUOTED = str.maketrans(STAND_INS, EXPANDABLE)
+# Marks what follows a substitution in the same quoted word. It is checked as part of the whole word instead.
+REST = "\x07"
 PRIVATE_DIR = re.compile(r"(^|[/\\])(private|data)([/\\]|$)", re.IGNORECASE)
 SOURCE_DIR = re.compile(r"(^|[/\\])src[/\\]")
 SAFE_DIR = re.compile(r"(^|[/\\])(synthetic|samples|fixtures|target)([/\\])", re.IGNORECASE)
@@ -131,7 +133,7 @@ def mark_quoted(command: str, substitutions: bool = True) -> str:
             out.append(c if c == quote else c.translate(QUOTED))
             quote = "" if c == quote else quote
         elif inside and c == inside[-1][0] and not inside[-1][1]:
-            out.append(" " + c + ' "')
+            out.append(" " + c + ' "' + REST)
             inside.pop()
             quote = '"'
         else:
@@ -154,7 +156,8 @@ def split_command(command: str, substitutions: bool = True) -> list:
         tokens = re.split(r"[\s();<>|&]+", command)
     words = [t.strip("`") for t in tokens]
     # A quoted word with spaces may be a script for another shell, which expands it.
-    return words + [w for t in words if " " in t for w in t.translate(UNQUOTED).split() if "{" in w]
+    return words + [w for t in words if any(c.isspace() for c in t)
+                    for w in t.translate(UNQUOTED).split() if "{" in w]
 
 
 def block(reason: str) -> None:
@@ -169,7 +172,7 @@ def check_bash(command: str) -> None:
     # Also as written, so that "$(id -un).keys" keeps its whole name.
     tokens = split_command(command) + split_command(command, substitutions=False)
     words = [re.split(r"[/\\]", t)[-1] for t in tokens]
-    paths = [p for t in tokens for p in braces(t) if sensitive(p.translate(UNQUOTED)) or wildcard_sensitive(p)]
+    paths = [p for t in tokens if not t.startswith(REST) for p in braces(t) if sensitive(p.translate(UNQUOTED)) or wildcard_sensitive(p)]
     if paths and any(w in READERS for w in words):
         block("this command would show the contents of a sensitive file.")
 
