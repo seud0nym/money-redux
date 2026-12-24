@@ -390,7 +390,7 @@ public final class Standalone {
             },
             // A launch in the shutdown grace finds the book as the last window left it (D18.4).
             () -> windows.open() == 0 && books.isUnlockedEncrypted(),
-            () -> new OpenWindows(windows.open(), windows.expected()));
+            windows::openWindows);
     try {
       Javalin app =
           ServerApp.create(config, log, windows, guard, books, Clock.systemDefaultZone(), extra);
@@ -401,6 +401,11 @@ public final class Standalone {
       throw fail(log, StandaloneException.Reason.START_FAILED, e);
     }
     int port = started.port();
+    // Before the lock file is published: a second launch that reads it at once must find that this
+    // one is about to open a window, or it would open another.
+    if (config.openWindow()) {
+      windows.expectWindow();
+    }
     try {
       lock.publish(new InstanceLock.Instance(port, ProcessHandle.current().pid(), guard.token()));
     } catch (IOException | RuntimeException e) {

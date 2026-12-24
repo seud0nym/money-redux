@@ -6,7 +6,9 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
@@ -55,6 +57,7 @@ public record Config(
     boolean newWindow) {
 
   static final String DEFAULT_BOOK_FILE = "book.sqlite";
+  private static final String DEFAULT_LOG_DIR = "logs";
 
   /** Bringing an open window forward rather than opening another. */
   public Config(
@@ -267,7 +270,7 @@ public record Config(
       throw new ConfigException(ConfigException.Reason.INVALID_VALUE, ConfigKey.DATA_DIR);
     }
     String logs = pick(ConfigKey.LOG_DIR, flags, fromEnv, props);
-    Path logDir = logs == null ? dataDir.resolve("logs") : path(logs, ConfigKey.LOG_DIR);
+    Path logDir = logs == null ? dataDir.resolve(DEFAULT_LOG_DIR) : path(logs, ConfigKey.LOG_DIR);
     String bookText = pick(ConfigKey.BOOK_FILE, flags, fromEnv, props);
     Path bookFile =
         bookText == null
@@ -318,6 +321,25 @@ public record Config(
         bookKeyFile,
         // Standalone only, as for open-window.
         mode == Mode.STANDALONE && newText != null && parseBoolean(newText, ConfigKey.NEW_WINDOW));
+  }
+
+  /**
+   * The flags that open this book again whatever the environment, properties file and working
+   * folder are then: the folders and the book file that are not the defaults, as absolute paths.
+   * They are private data, never to be logged.
+   */
+  public List<String> bookFlags() {
+    List<String> flags = new ArrayList<>();
+    if (dataDirConfigured) {
+      flags.add(ConfigKey.DATA_DIR.flag() + "=" + dataDir.toAbsolutePath().normalize());
+    }
+    if (!bookFile.equals(dataDir.resolve(DEFAULT_BOOK_FILE))) {
+      flags.add(ConfigKey.BOOK_FILE.flag() + "=" + bookFile.toAbsolutePath().normalize());
+    }
+    if (!logDir.equals(dataDir.resolve(DEFAULT_LOG_DIR))) {
+      flags.add(ConfigKey.LOG_DIR.flag() + "=" + logDir.toAbsolutePath().normalize());
+    }
+    return List.copyOf(flags);
   }
 
   private static Map<ConfigKey, String> parseFlags(String[] args) throws ConfigException {

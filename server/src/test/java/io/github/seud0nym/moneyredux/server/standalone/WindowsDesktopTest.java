@@ -27,6 +27,6 @@ class WindowsDesktopTest {
         desktop.label(
             profile,
             new WindowsDesktop.Identity(
-                AppWindow.APP_ID, profile.resolve("app.exe"), AppWindow.TITLE)));
+                AppWindow.APP_ID, "app.exe", "app.exe,0", AppWindow.TITLE)));
   }
 }

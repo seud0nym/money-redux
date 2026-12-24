@@ -98,6 +98,7 @@ public final class AppWindow implements Standalone.WindowOpener {
   private static final String LAUNCHER_PROPERTY = "jpackage.app-path";
 
   private final Path profilesDir;
+  private final List<String> bookFlags;
 
   // Guarded by this. Made on first use, on Windows only.
   private WindowsDesktop desktop;
@@ -107,7 +108,30 @@ public final class AppWindow implements Standalone.WindowOpener {
    *     chrome})
    */
   public AppWindow(Path profilesDir) {
+    this(profilesDir, List.of());
+  }
+
+  /**
+   * As {@link #AppWindow(Path)}.
+   *
+   * @param bookFlags the flags with which the app opens this window's book again, for a pin that is
+   *     made from the window
+   */
+  public AppWindow(Path profilesDir, List<String> bookFlags) {
     this.profilesDir = profilesDir;
+    this.bookFlags = List.copyOf(bookFlags);
+  }
+
+  /** A Windows command line: each word quoted, as {@code CommandLineToArgvW} reads it. */
+  static String commandLine(String program, List<String> args) {
+    StringBuilder line = new StringBuilder("\"").append(program).append('"');
+    for (String arg : args) {
+      // A path has no quotes, but may end in a backslash (a drive's root), which would escape the
+      // closing quote.
+      String trailing = arg.endsWith("\\") ? "\\" : "";
+      line.append(" \"").append(arg).append(trailing).append('"');
+    }
+    return line.toString();
   }
 
   private synchronized WindowsDesktop desktop() {
@@ -141,11 +165,12 @@ public final class AppWindow implements Standalone.WindowOpener {
 
   @Override
   public void labelWindows() {
+    String launcher = System.getProperty(LAUNCHER_PROPERTY);
     desktop()
         .label(
             profileOf(Browser.EDGE, profilesDir),
             new WindowsDesktop.Identity(
-                APP_ID, Path.of(System.getProperty(LAUNCHER_PROPERTY)), TITLE));
+                APP_ID, commandLine(launcher, bookFlags), launcher + ",0", TITLE));
   }
 
   /**

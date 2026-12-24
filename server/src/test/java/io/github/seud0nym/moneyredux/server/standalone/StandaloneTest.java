@@ -38,6 +38,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -866,6 +867,45 @@ class StandaloneTest {
     assertEquals(0, desktop.asked.get(), "no window is connected");
     assertEquals(1, desktop.urls.size());
     assertEquals(s.port(), portOf(desktop.urls.get(0)));
+  }
+
+  /** What a second launch is told at the moment the first one logs {@code server.started}. */
+  private String windowsAsTheServerStarts(boolean openWindow) throws Exception {
+    Config c = withOpenWindow(config(), openWindow);
+    AtomicReference<String> told = new AtomicReference<>();
+    PrintStream console =
+        new PrintStream(buffer, true, StandardCharsets.UTF_8) {
+          @Override
+          public void println(String line) {
+            super.println(line);
+            if (line.contains("server.started")) {
+              InstanceLock.Instance i = InstanceLock.read(c.dataDir()).orElseThrow();
+              try {
+                told.set(
+                    get(
+                            "http://127.0.0.1:" + i.port() + Guard.WINDOWS_PATH,
+                            Guard.cookieName(i.port()) + "=" + i.token())
+                        .body());
+              } catch (Exception e) {
+                throw new AssertionError(e);
+              }
+            }
+          }
+        };
+    log = Log.consoleOnly(console);
+    Standalone.Launch l = Standalone.launch(c, log, new Probe().opener, TIMING, code -> {}, null);
+    started.add(assertInstanceOf(Standalone.Started.class, l));
+    return told.get();
+  }
+
+  @Test
+  void theFirstWindowIsAnnouncedBeforeASecondLaunchCanFindTheServer() throws Exception {
+    assertEquals("{\"connected\":0,\"expected\":true}", windowsAsTheServerStarts(true));
+  }
+
+  @Test
+  void aServerStartedWithoutAWindowAnnouncesNone() throws Exception {
+    assertEquals("{\"connected\":0,\"expected\":false}", windowsAsTheServerStarts(false));
   }
 
   @Test

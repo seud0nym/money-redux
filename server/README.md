@@ -306,7 +306,9 @@ Package `...server.standalone`; `Main` runs it in standalone mode. Server mode h
 - **Taskbar identity (installed app on Windows).** Edge gives an app window an AppUserModelID of its own, and so its own
   taskbar icon. The installer sets the id `MoneyRedux.MoneyRedux` on the Start menu and desktop shortcuts
   (`build-installer.ps1`, through the MSI's `MsiShortcutProperty` table, as `jpackage` has no option for it), and the
-  running server sets the same id on its windows, with the launcher as what a pin made from the window starts. Edge sets
+  running server sets the same id on its windows. The window also tells Windows what
+  a pin made from it should start: the launcher, with that window's data folder, log folder and book file where they are
+  not the defaults, so the pin opens the same book. Edge sets
   its own id again when a new profile's icon is ready, so the server looks every 200 ms for 60 s after each window it
   announces. A failure is logged (`window.label_failed`) and leaves the window under an icon of its own. The plain jar
   has no launcher or shortcut, so its window keeps Edge's id. Never change the id: a pinned shortcut keeps the old one.

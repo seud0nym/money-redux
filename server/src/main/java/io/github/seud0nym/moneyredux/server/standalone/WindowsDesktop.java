@@ -30,10 +30,11 @@ final class WindowsDesktop {
    * How the taskbar sees a window.
    *
    * @param appId the AppUserModelID: windows and pinned shortcuts with the same one share an icon
-   * @param launcher the program a pin made from the window starts, and where its icon is
+   * @param command the command line that a pin made from the window starts
+   * @param icon that pin's icon, as {@code <file>,<index>}
    * @param name the name of such a pin
    */
-  record Identity(String appId, Path launcher, String name) {}
+  record Identity(String appId, String command, String icon, String name) {}
 
   /** A Windows call that failed. Carries no message. */
   static final class DesktopException extends RuntimeException {
@@ -244,9 +245,9 @@ final class WindowsDesktop {
           return false;
         }
         // The taskbar looks at the window again when the id is set, so the id goes last.
-        set(arena, store, RELAUNCH_COMMAND, "\"" + identity.launcher() + "\"");
+        set(arena, store, RELAUNCH_COMMAND, identity.command());
         set(arena, store, RELAUNCH_NAME, identity.name());
-        set(arena, store, RELAUNCH_ICON, identity.launcher() + ",0");
+        set(arena, store, RELAUNCH_ICON, identity.icon());
         set(arena, store, APP_ID, identity.appId());
         return true;
       } finally {
