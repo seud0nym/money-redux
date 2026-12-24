@@ -83,7 +83,6 @@ final class BookHandler {
   private static final String BACKUP_PASSWORD = "backupPassword";
   private static final String CONFIRM_REPLACE = "confirmReplace";
   private static final String CURRENT_PASSWORD = "currentPassword";
-  private static final String FILE = "file";
 
   private BookHandler() {}
 

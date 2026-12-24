@@ -147,7 +147,6 @@ class BookTest {
   }
 
   @Test
-  @SuppressWarnings("try") // the retried Book is opened only to prove it can be created
   void aMigrationFailureAfterTheClaimRemovesTheFileAndAllowsARetry() throws Exception {
     BookException e =
         assertThrows(BookException.class, () -> Book.create(file, log, "classpath:db-broken"));
@@ -225,7 +224,6 @@ class BookTest {
   }
 
   @Test
-  @SuppressWarnings("try") // the Book is opened only to prove it can be created
   void aCreateKilledMidMigrationDoesNotBlockTheNextStart() throws Exception {
     Path java = Path.of(System.getProperty("java.home"), "bin", "java");
     ProcessBuilder pb =

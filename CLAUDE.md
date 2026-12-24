@@ -41,6 +41,8 @@ non-negotiable.
 - **jOOQ** for all application SQL, using generated classes; never edit generated code.
 - **Money import is read-only.** The importer copies the `.mny` file and opens the copy read-only; nothing is ever
   written to a Money file. It must refuse to run if the copy fails to open cleanly.
+- **Unused Java code fails the build** (imports, locals, private members), in tests too. Name a variable that is
+  needed but never read `_`, such as a lock held open by a `try`; do not suppress the warning.
 - **Fail loudly.** Stop or report with counts; never swallow an error and continue.
 - **No hard-coded user-facing text.** Web UI text goes through react-i18next keys; the server returns error codes
   with parameters, not English sentences. Format numbers, money and dates with `Intl`, by user locale and currency.

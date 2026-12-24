@@ -84,7 +84,6 @@ class ImportProtectedBookApiTest {
   private final ByteArrayOutputStream logBuffer = new ByteArrayOutputStream();
   private final Log log = Log.consoleOnly(new PrintStream(logBuffer, true, StandardCharsets.UTF_8));
   private final HttpClient http = HttpClient.newHttpClient();
-  private final ObjectMapper json = new ObjectMapper();
   private final List<WebSocket> sockets = new ArrayList<>();
   private final FakeExtractor extractor = new FakeExtractor();
 

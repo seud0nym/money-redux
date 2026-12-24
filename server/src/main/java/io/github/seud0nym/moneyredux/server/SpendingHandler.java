@@ -138,7 +138,6 @@ final class SpendingHandler {
     // Net amounts (money out negative) by top-level category; the null key is uncategorised.
     Map<Long, Long> totals = new HashMap<>();
     Set<Long> omitted = new HashSet<>();
-    Condition inPeriod = TXN.IS_VOID.eq(0L).and(TXN.POSTED_ON.between(from, to));
 
     // Ordinary lines.
     linesQuery(dsl, from, to)

@@ -21,7 +21,6 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The lock is held for its side effect, so the try-with-resources variables are never read. */
-@SuppressWarnings("try")
 class InstanceLockTest {
 
   @TempDir Path dir;
