@@ -2543,8 +2543,8 @@ account can be) and not accounts kept by valuation (`is_value_only`).
   statement has one adjustment: when the difference changes later, entering it again changes the linked transaction, or
   deletes it when none is needed. The link is never moved to a second one, which would leave the first behind.
 - A transaction the statement entered that has since been split or made a transfer in the register, or that another
-  statement has ticked, is not changed from the statement's details or by entering the adjustment again: the request is
-  refused, and the user changes it in the register.
+  statement has ticked, is neither changed nor deleted from the statement's details or by entering the adjustment again: the
+  request is refused, and the user changes it in the register.
 - A postponed statement keeps its details and ticks. A new one cannot be started while one is unfinished.
 - Discard removes an unfinished statement, and undo the account's latest finished one, after asking. Both do the same:
   - the transactions it ticked go back to `uncleared`;

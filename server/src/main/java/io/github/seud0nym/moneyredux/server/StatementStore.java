@@ -41,13 +41,14 @@ import org.jooq.impl.DSL;
  * <p>The statement's fees, interest and adjustment are ordinary transactions, written with {@link
  * TxnStore}. The statement keeps a link to each, so each is entered once and changed after that.
  * One that was split or made a transfer in the register, or that another statement has ticked by
- * now, is not changed from here ({@link ErrorCode#STATEMENT_ENTRY_LOCKED}).
+ * now, is neither changed nor deleted by a change to the details or a new adjustment ({@link
+ * ErrorCode#STATEMENT_ENTRY_LOCKED}).
  *
  * <p>Concurrency is optimistic, as for schedules ({@link ScheduleWriter}). A statement's version is
- * a digest of its row, of the transactions ticked for it (which, their amounts and void flags) and
- * of the versions of those it entered, so it moves whenever its difference or its details can have
- * changed, whoever changed them, the register included. A write names the version its editor read,
- * and a different one is refused ({@link ErrorCode#STALE}) before anything is written.
+ * a digest of its row and of the versions of the transactions ticked for it and of those it
+ * entered, so it moves whenever one of them changes, whoever changes it, the register included. A
+ * write names the version its editor read, and a different one is refused ({@link ErrorCode#STALE})
+ * before anything is written.
  */
 final class StatementStore {
 
@@ -90,7 +91,7 @@ final class StatementStore {
   private record Acct(long id, String uid, String kind, String currency, boolean valueOnly) {}
 
   /** A transaction ticked for a statement, as its figures and version need it. */
-  private record Ticked(long id, long amountCents, boolean voided) {}
+  private record Ticked(long id, long amountCents, boolean voided, long revision) {}
 
   /** What a transaction the statement entered is now. */
   private record Entry(TxnDetail txn, Long statementId) {
@@ -233,13 +234,18 @@ final class StatementStore {
 
   /** Transactions ticked for a statement, void ones included, by statement, in id order. */
   private Map<Long, List<Ticked>> ticked(Condition which) {
-    return dsl.select(TXN.STATEMENT_ID, TXN.ID, TXN.AMOUNT_CENTS, TXN.IS_VOID)
+    return dsl.select(TXN.STATEMENT_ID, TXN.ID, TXN.AMOUNT_CENTS, TXN.IS_VOID, TXN.REVISION)
         .from(TXN)
         .where(which)
         .orderBy(TXN.ID)
         .fetchGroups(
             TXN.STATEMENT_ID,
-            r -> new Ticked(r.get(TXN.ID), r.get(TXN.AMOUNT_CENTS), r.get(TXN.IS_VOID) == 1));
+            r ->
+                new Ticked(
+                    r.get(TXN.ID),
+                    r.get(TXN.AMOUNT_CENTS),
+                    r.get(TXN.IS_VOID) == 1,
+                    r.get(TXN.REVISION)));
   }
 
   private List<Ticked> ticked(StatementRecord s) {
@@ -295,7 +301,7 @@ final class StatementStore {
     }
     ScheduleWriter.digest(md, 's', s);
     for (Ticked t : ticked) {
-      ScheduleWriter.digestValues(md, 't', t.id(), t.amountCents(), t.voided());
+      ScheduleWriter.digestValues(md, 't', t.id(), t.revision());
     }
     for (Entered e : Entered.values()) {
       Long id = s.get(e.link);
@@ -526,7 +532,7 @@ final class StatementStore {
     if (in != null && e.is(in)) {
       return;
     }
-    if (e.onAnother(s) || (in != null && !e.plain())) {
+    if (e.onAnother(s) || !e.plain()) {
       throw locked(which);
     }
     if (in == null) {

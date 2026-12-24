@@ -633,6 +633,10 @@ class StatementsApiTest extends ScheduleApiTestBase {
       in.set("fee", changed);
       assertError(update(d, in, 409), "STATEMENT_ENTRY_LOCKED", "fee");
     }
+    ObjectNode without = withFeeAndInterest(-255);
+    without.remove("fee");
+    assertError(update(d, without, 409), "STATEMENT_ENTRY_LOCKED", "fee");
+    assertTrue(exists(fee));
     ObjectNode echo = withFeeAndInterest(-200);
     echo.set("fee", entry(-300, "2024-12-30", null));
     update(d, echo, 200);
@@ -975,6 +979,51 @@ class StatementsApiTest extends ScheduleApiTestBase {
     HttpResponse<String> lost = x.statusCode() == 409 ? x : y;
     assertError(json.readTree(lost.body()), "STALE", null);
     assertLogHasNoCanary();
+  }
+
+  @Test
+  void aSplitAdjustmentThatIsNoLongerNeededIsNotDeleted() throws Exception {
+    JsonNode d = adjust(start(0, 300), cat, 200);
+    String adjustment = entryUid(d, "adjustment");
+    ObjectNode split = asRead(adjustment, END, 300);
+    split.putArray("splits").addObject().put("amountCents", 100);
+    ((ArrayNode) split.get("splits")).addObject().put("amountCents", 200);
+    send("PUT", "/api/transactions/" + adjustment + "?version=" + revision(adjustment), split, 200);
+    String found = uncleared(300);
+    ticks(detail(d), List.of(found), List.of(), 200);
+
+    assertError(adjust(detail(d), cat, 409), "STATEMENT_ENTRY_LOCKED", "adjustment");
+
+    assertTrue(exists(adjustment));
+  }
+
+  @Test
+  void movingATickedTransactionToAnotherDateMakesTheStatementStale() throws Exception {
+    String a = cleared(100);
+    JsonNode d = start(0, 100);
+    send(
+        "PUT",
+        "/api/transactions/" + a + "?version=" + revision(a),
+        asRead(a, "2025-02-01", 100),
+        200);
+
+    assertError(finish(d, 409), "STALE", null);
+
+    assertEquals("cleared", state(a));
+    finish(detail(d), 200);
+  }
+
+  /** A {@code PUT} body for a ticked transaction of one line, on another date. */
+  private ObjectNode asRead(String txnUid, String date, long cents) throws Exception {
+    ObjectNode in =
+        json.createObjectNode()
+            .put("postedOn", date)
+            .put("amountCents", cents)
+            .put("currencyCode", "AUD")
+            .put("clearedState", "cleared");
+    String line = queryString("select uid from txn_split where txn_id = ?", id("txn", txnUid));
+    in.putArray("splits").addObject().put("uid", line).put("amountCents", cents);
+    return in;
   }
 
   @Test

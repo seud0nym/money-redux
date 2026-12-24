@@ -140,7 +140,7 @@ public enum ErrorCode {
   /**
    * Statements: the transaction the statement entered ({@code field}: {@code fee}, {@code interest}
    * or {@code adjustment}) has been split or made a transfer, or is ticked for another statement,
-   * so it cannot be changed from the statement; change it in the register. HTTP 409.
+   * so it cannot be changed or deleted from the statement; change it in the register. HTTP 409.
    */
   STATEMENT_ENTRY_LOCKED,
   /** Accounts: {@code kind} cannot change once the account exists. */
