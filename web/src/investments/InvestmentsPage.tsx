@@ -12,6 +12,7 @@ import {
   TextInput,
   Title,
 } from '@mantine/core'
+import { IconCoin } from '@tabler/icons-react'
 import { useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
@@ -19,6 +20,7 @@ import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { parseAmount } from '../lib/amount'
 import { UNKNOWN_AMOUNT as UNKNOWN } from '../app/Amount'
+import { RowAction } from '../app/RowAction'
 import type { MinorUnits } from '../lib/currency'
 import { formatDate, today } from '../lib/date'
 import { newUid } from '../lib/uid'
@@ -153,9 +155,12 @@ function HoldingRow({
       </Table.Td>
       <Table.Td ta="right">{money(h.realisedGainCents, account.currency, units, locale)}</Table.Td>
       <Table.Td>
-        <Button variant="subtle" size="compact-sm" onClick={() => setOpen(true)}>
-          {t('investments.enterPrice')}
-        </Button>
+        <RowAction
+          icon={IconCoin}
+          label={t('investments.enterPriceNamed', { name: h.securityName })}
+          title={t('investments.enterPrice')}
+          onClick={() => setOpen(true)}
+        />
         {open && <PriceForm holding={h} onClose={() => setOpen(false)} />}
       </Table.Td>
     </Table.Tr>

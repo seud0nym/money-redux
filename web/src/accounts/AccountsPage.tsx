@@ -12,6 +12,7 @@ import {
   Tooltip,
   UnstyledButton,
 } from '@mantine/core'
+import { IconPencil } from '@tabler/icons-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
@@ -19,6 +20,7 @@ import type { components } from '../api/schema'
 import { useMinorUnits } from '../api/useCurrencies'
 import { Amount } from '../app/Amount'
 import { TOOLTIP_EVENTS } from '../app/iconButton'
+import { RowAction } from '../app/RowAction'
 import type { MinorUnits } from '../lib/currency'
 import { formatScaled } from '../lib/scaled'
 import { useFormatLocale } from '../settings/FormatSettings'
@@ -127,13 +129,12 @@ function AccountSection({
               <Table.Td ta="right">{money(shownCents(a), a.currency ?? '')}</Table.Td>
               <Table.Td ta="right">{money(shownAvailableCents(a), a.currency ?? '')}</Table.Td>
               <Table.Td ta="right">
-                <Anchor
-                  component={Link}
+                <RowAction
+                  icon={IconPencil}
+                  label={t('accounts.editNamed', { name: a.name })}
+                  title={t('accounts.edit')}
                   to={`/accounts/${a.uid}/edit`}
-                  aria-label={t('accounts.editNamed', { name: a.name })}
-                >
-                  {t('accounts.edit')}
-                </Anchor>
+                />
               </Table.Td>
             </Table.Tr>
           ))}

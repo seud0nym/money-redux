@@ -1,0 +1,22 @@
+/* A held finger names the action, so it must not also select text or open a link's preview. */
+.action {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* The icons take the text's colour, in both themes, as the header's do. */
+.plain {
+  color: var(--mantine-color-text);
+}
+
+.plain[data-disabled] {
+  color: var(--mantine-color-disabled-color);
+}
+
+/* A finger needs more room than a mouse pointer. */
+@media (pointer: coarse) {
+  .action {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+}

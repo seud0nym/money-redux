@@ -211,9 +211,25 @@ describe('bills list', () => {
 
   it('cannot enter a bill whose lines do not add up or that has no account', async () => {
     renderPage()
-    expect(await screen.findByRole('button', { name: /Enter Canary Broken/ })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /Enter Canary Reminder/ })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /Skip Canary Reminder/ })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: /Enter Canary Broken/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: /Enter Canary Reminder/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    // And each says why.
+    expect(screen.getByRole('button', { name: /Enter Canary Broken/ })).toHaveAccessibleDescription(
+      'The lines do not add up to the amount',
+    )
+    expect(
+      screen.getByRole('button', { name: /Enter Canary Reminder/ }),
+    ).toHaveAccessibleDescription('No account: a reminder only')
+    expect(screen.getByRole('button', { name: /Skip Canary Reminder/ })).toHaveAttribute(
+      'aria-disabled',
+      'false',
+    )
   })
 
   it('shows a refused request by its code, not the server text', async () => {

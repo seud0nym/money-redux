@@ -688,6 +688,7 @@
     "unrealised": "Unrealised gain",
     "realised": "Realised gain",
     "enterPrice": "Enter price",
+    "enterPriceNamed": "Enter price for {{name}}",
     "priceFor": "Price for {{name}}",
     "priceDate": "Date",
     "priceIn": "Price ({{currency}})",
@@ -796,6 +797,8 @@
     "change": "Change",
     "editFor": "Edit {{payee}}",
     "changeFor": "Change this occurrence of {{payee}} due {{date}}",
+    "changeTitle": "Change this occurrence",
+    "editTitle": "Edit the whole bill",
     "uidInUse": "This bill may already have been saved: check the list before saving it again.",
     "stale": "This bill was changed elsewhere after it was opened. Reload it to see the change.",
     "form": {

@@ -1,5 +1,13 @@
-import { Button, Group } from '@mantine/core'
+import { Group } from '@mantine/core'
+import {
+  IconArrowMerge,
+  IconEye,
+  IconEyeOff,
+  IconFolderSymlink,
+  IconPencil,
+} from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
+import { RowAction } from '../app/RowAction'
 
 /** Edit, hide or unhide, move (where rows have parents) and merge, for one row. */
 export function RowActions({
@@ -20,25 +28,38 @@ export function RowActions({
   onMerge: () => void
 }) {
   const { t } = useTranslation()
-  const action = (label: string, named: string, onClick: () => void) => (
-    <Button
-      variant="subtle"
-      size="compact-sm"
-      aria-label={named}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {label}
-    </Button>
-  )
   return (
-    <Group gap="xs" justify="flex-end">
-      {action(t('lists.edit'), t('lists.editNamed', { name }), onEdit)}
-      {hidden
-        ? action(t('lists.unhide'), t('lists.unhideNamed', { name }), onHide)
-        : action(t('lists.hide'), t('lists.hideNamed', { name }), onHide)}
-      {onMove && action(t('lists.move.open'), t('lists.move.openNamed', { name }), onMove)}
-      {action(t('lists.merge.open'), t('lists.merge.openNamed', { name }), onMerge)}
+    <Group gap="xs" justify="flex-end" wrap="nowrap">
+      <RowAction
+        icon={IconPencil}
+        label={t('lists.editNamed', { name })}
+        title={t('lists.edit')}
+        disabled={disabled}
+        onClick={onEdit}
+      />
+      <RowAction
+        icon={hidden ? IconEye : IconEyeOff}
+        label={t(hidden ? 'lists.unhideNamed' : 'lists.hideNamed', { name })}
+        title={t(hidden ? 'lists.unhide' : 'lists.hide')}
+        disabled={disabled}
+        onClick={onHide}
+      />
+      {onMove && (
+        <RowAction
+          icon={IconFolderSymlink}
+          label={t('lists.move.openNamed', { name })}
+          title={t('lists.move.open')}
+          disabled={disabled}
+          onClick={onMove}
+        />
+      )}
+      <RowAction
+        icon={IconArrowMerge}
+        label={t('lists.merge.openNamed', { name })}
+        title={t('lists.merge.open')}
+        disabled={disabled}
+        onClick={onMerge}
+      />
     </Group>
   )
 }
