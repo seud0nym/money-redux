@@ -280,7 +280,7 @@ public final class SignIn {
   /**
    * Changes the password of the user signed in, once they have typed the current one, and ends
    * their other sessions. The one that made the change goes on, under a new cookie, so a copy of
-   * the old one is of no more use.
+   * the old one is soon of no more use ({@link Sessions#RENEWED_GRACE}).
    *
    * @throws ApiException as {@link #signIn} for the current password, and 500 {@code
    *     INTERNAL_ERROR}

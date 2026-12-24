@@ -673,7 +673,10 @@ class ServerSignInTest {
     String renewed = session(changed);
     assertClosedForSessionEnd(elsewhere);
     assertEquals(401, status(aliceAgain));
-    // A copy of the cookie from before the change is of no more use.
+    // A window's poll, sent before the new cookie reached the browser, is not refused.
+    assertEquals(200, get("/api/health", alice).status());
+    // Soon a copy of the cookie from before the change is of no more use.
+    millis += Sessions.RENEWED_GRACE.toMillis();
     assertEquals(401, status(alice));
     assertEquals(200, status(renewed));
     assertEquals(200, status(bob));
@@ -691,6 +694,16 @@ class ServerSignInTest {
     stopServer();
     startServer();
     signIn(ALICE, NEW_PW);
+  }
+
+  @Test
+  void signingOutEndsTheSessionForTheReplacedCookieToo() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    String renewed = session(post("/api/users/password", passwordChange(NEW_PW, PW), alice));
+    assertEquals(200, post("/api/sign-out", null, renewed).status());
+    assertEquals(401, status(alice));
+    assertEquals(401, status(renewed));
   }
 
   @Test

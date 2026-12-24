@@ -333,6 +333,24 @@ describe('people in Settings', () => {
     })
   })
 
+  it('cannot be closed while the password change is under way', async () => {
+    let answer: (response: unknown) => void = () => {}
+    server.post.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    renderApp('/settings')
+    await userEvent.click(await screen.findByRole('button', { name: 'Change your password' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.type(dialog.getByLabelText('Current password'), 'CANARY_OWN')
+    await userEvent.type(dialog.getByLabelText('New password'), PASSWORD)
+    await userEvent.type(dialog.getByLabelText('The same password again'), PASSWORD)
+    await userEvent.click(dialog.getByRole('button', { name: 'Change' }))
+    for (const cancel of dialog.getAllByRole('button', { name: 'Cancel' }))
+      expect(cancel).toBeDisabled()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    answer({ data: {} })
+    expect(await screen.findByText('Your password has been changed.')).toBeInTheDocument()
+  })
+
   it('offers no password change where a password could not be sent', async () => {
     server.secretsAllowed = false
     renderApp('/settings')

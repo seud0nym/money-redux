@@ -207,12 +207,15 @@ function ChangePassword({ onClose, onChanged }: { onClose: () => void; onChanged
     )
   }
 
+  // Closing would not stop a change already sent, and would hide how it went.
   return (
     <Modal
       opened
       onClose={onClose}
       title={t('signIn.people.changeTitle')}
-      closeButtonProps={{ 'aria-label': t('signIn.people.cancel') }}
+      closeButtonProps={{ 'aria-label': t('signIn.people.cancel'), disabled: change.isPending }}
+      closeOnEscape={!change.isPending}
+      closeOnClickOutside={!change.isPending}
     >
       <form onSubmit={submit} noValidate>
         <Stack gap="md">
@@ -230,7 +233,7 @@ function ChangePassword({ onClose, onChanged }: { onClose: () => void; onChanged
           />
           <NewPasswordFields fields={password} />
           <Group justify="flex-end">
-            <Button variant="default" onClick={onClose}>
+            <Button variant="default" onClick={onClose} disabled={change.isPending}>
               {t('signIn.people.cancel')}
             </Button>
             <Button type="submit" loading={change.isPending} disabled={!own || !password.value}>
