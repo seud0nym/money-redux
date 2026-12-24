@@ -14,6 +14,7 @@ public enum ConfigKey {
   TRUSTED_PROXIES("trusted-proxies", "--trusted-proxies", "MONEYREDUX_TRUSTED_PROXIES"),
   ALLOWED_HOSTS("allowed-hosts", "--allowed-hosts", "MONEYREDUX_ALLOWED_HOSTS"),
   OPEN_WINDOW("open-window", "--open-window", "MONEYREDUX_OPEN_WINDOW"),
+  NEW_WINDOW("new-window", "--new-window", "MONEYREDUX_NEW_WINDOW"),
   ALLOW_SHARED_DATA_DIR(
       "allow-shared-data-dir", "--allow-shared-data-dir", "MONEYREDUX_ALLOW_SHARED_DATA_DIR"),
   ALLOW_PLAIN_SECRETS(

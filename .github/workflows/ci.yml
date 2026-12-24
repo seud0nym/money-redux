@@ -181,7 +181,7 @@ jobs:
         run: bash .github/scripts/smoke-image.sh money-redux:ci
 
   # Builds the Windows installer from the tested jar (packaging/windows), installs it, checks that the installed app
-  # starts with its launch options, and uninstalls it.
+  # starts with its launch options and shows one window in Edge under its own taskbar identity, and uninstalls it.
   installer:
     needs: build
     runs-on: windows-latest

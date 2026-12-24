@@ -117,6 +117,11 @@ public final class WindowTracker implements AutoCloseable {
     return true;
   }
 
+  /** Whether a window announced by {@link #expectWindow} is still to connect. */
+  public synchronized boolean expected() {
+    return expecting && expectedUntil - System.nanoTime() > 0;
+  }
+
   /** Windows connected now. */
   public synchronized int open() {
     return open;

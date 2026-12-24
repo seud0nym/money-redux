@@ -28,6 +28,9 @@ import java.util.function.Predicate;
  * other sites would send it to any other service on loopback. {@link #canOpen} says whether one is
  * installed; with neither found, {@link #open} throws {@link NoBrowserException} and starts
  * nothing.
+ *
+ * <p>On Windows it also brings an open window forward, and gives the windows of the installed app
+ * the taskbar identity its shortcuts have ({@link #APP_ID}), so they share the pinned icon.
  */
 public final class AppWindow implements Standalone.WindowOpener {
 
@@ -82,7 +85,22 @@ public final class AppWindow implements Standalone.WindowOpener {
   private static final List<String> EDGE_BASES =
       List.of("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA");
 
+  /**
+   * The app's AppUserModelID. The installer gives the shortcuts the same one
+   * (packaging/windows/build-installer.ps1): never change one without the other.
+   */
+  static final String APP_ID = "MoneyRedux.MoneyRedux";
+
+  /** The app window's title ({@code app.name} in the web app's en.json), and the app's name. */
+  static final String TITLE = "Money Redux";
+
+  /** Set by the installed app's launcher (jpackage) to its own path; unset for the plain jar. */
+  private static final String LAUNCHER_PROPERTY = "jpackage.app-path";
+
   private final Path profilesDir;
+
+  // Guarded by this. Made on first use, on Windows only.
+  private WindowsDesktop desktop;
 
   /**
    * @param profilesDir the folder holding one profile folder per browser ({@code edge}, {@code
@@ -90,6 +108,44 @@ public final class AppWindow implements Standalone.WindowOpener {
    */
   public AppWindow(Path profilesDir) {
     this.profilesDir = profilesDir;
+  }
+
+  private synchronized WindowsDesktop desktop() {
+    if (desktop == null) {
+      desktop = new WindowsDesktop();
+    }
+    return desktop;
+  }
+
+  private static boolean onWindows() {
+    return browserFor(System.getProperty("os.name")) == Browser.EDGE;
+  }
+
+  /** On Windows only. */
+  @Override
+  public boolean canBringForward() {
+    return onWindows();
+  }
+
+  /** Finds the window by its browser profile and title, so never another app's. */
+  @Override
+  public boolean bringForward() {
+    return onWindows() && desktop().bringForward(profileOf(Browser.EDGE, profilesDir), TITLE);
+  }
+
+  /** On Windows, for the installed app: the plain jar has no launcher or shortcut to pin. */
+  @Override
+  public boolean labelsWindows() {
+    return onWindows() && System.getProperty(LAUNCHER_PROPERTY) != null;
+  }
+
+  @Override
+  public void labelWindows() {
+    desktop()
+        .label(
+            profileOf(Browser.EDGE, profilesDir),
+            new WindowsDesktop.Identity(
+                APP_ID, Path.of(System.getProperty(LAUNCHER_PROPERTY)), TITLE));
   }
 
   /**

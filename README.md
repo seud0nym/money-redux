@@ -124,6 +124,11 @@ from this repository's releases page.
 **Memory.** Allow the machine at least 512 MiB of memory for the installed app. It starts Java with `-Xms128m`, the
 heap needed to unlock an encrypted book, and lets it grow with the memory available.
 
+**Taskbar.** Pin the app from its Start menu entry, or while its window is open. The window shows under the pinned icon,
+and clicking the icon, or a shortcut, brings the open window forward. To open a second window on purpose, make a
+shortcut that starts `Money Redux.exe` with `--new-window=true`. An icon pinned with v0.2.0-rc.1 keeps showing the window
+beside it: unpin it and pin the app again.
+
 Uninstalling the app keeps your books: they are in the data folder, `%LOCALAPPDATA%\MoneyRedux`
 ([Data folder](server/README.md#data-folder)). **Crash files** go to the `crash` folder there, and no memory dump is
 written. **Never paste or attach anything from `crash/` to an issue.**

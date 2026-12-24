@@ -65,6 +65,20 @@ class WindowTrackerTest {
   }
 
   @Test
+  void anAnnouncedWindowIsExpectedUntilItConnectsOrItsAllowanceEnds() throws Exception {
+    WindowTracker t = standalone(LONG, Duration.ofMillis(300));
+    assertFalse(t.expected(), "none announced");
+    t.expectWindow();
+    assertTrue(t.expected());
+    t.opened();
+    assertFalse(t.expected(), "it connected");
+    t.expectWindow();
+    assertTrue(t.expected(), "another one");
+    sleep(400);
+    assertFalse(t.expected(), "it never came");
+  }
+
+  @Test
   void onIdleRunsOnceAfterTheLastWindowClosesAndTheGracePasses() throws Exception {
     WindowTracker t = standalone(Duration.ofMillis(200), LONG);
     t.opened();

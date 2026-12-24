@@ -1,5 +1,6 @@
 # Installs the built MSI on a throwaway CI runner, starts the installed launcher in server mode on the default data
-# folder, and checks that it answers with the launch options in effect. Prints pass or fail only.
+# folder, and checks that it answers with the launch options in effect; then checks its window (smoke-window.ps1).
+# Prints pass or fail only.
 $ErrorActionPreference = "Stop"
 
 # It installs, and runs server mode (no account) on the default data folder: never on a PC that holds a book.
@@ -40,10 +41,14 @@ try {
     $expected = "-XX:ErrorFile=$($env:LOCALAPPDATA)/MoneyRedux/crash/hs_err_pid"
     if (-not $flags.Contains($expected)) { throw "FAIL: the crash file option was not expanded" }
     if (-not $flags.Contains("-Xms128m")) { throw "FAIL: the heap floor is missing" }
+    # AppWindow reads it to give the window the installed app's taskbar identity.
+    if (-not $flags.Contains("-Djpackage.app-path=")) { throw "FAIL: the launcher does not say where it is" }
 } finally {
     # The launcher runs the JVM in a child process: stop both.
     taskkill /PID $app.Id /T /F | Out-Null
 }
+
+& (Join-Path $PSScriptRoot "smoke-window.ps1") -Exe $exe
 
 $remove = Start-Process msiexec -ArgumentList "/x", "`"$($msi[0].FullName)`"", "/qn", "/norestart" -Wait -PassThru
 if ($remove.ExitCode -ne 0) { throw "FAIL: uninstall exited with $($remove.ExitCode)" }

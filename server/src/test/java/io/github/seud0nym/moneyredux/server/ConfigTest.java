@@ -304,6 +304,28 @@ class ConfigTest {
     assertEquals(Mode.SERVER, c.mode());
   }
 
+  // ---- new-window ----
+
+  @Test
+  void newWindowDefaultsToFalseAndTakesFlagVariableAndProperty() throws Exception {
+    assertFalse(load(NO_ARGS, Map.of()).newWindow());
+    assertTrue(load(new String[] {"--new-window=true"}, Map.of()).newWindow());
+    assertTrue(load(NO_ARGS, Map.of("MONEYREDUX_NEW_WINDOW", "true")).newWindow());
+    Path file = props("w.properties", "new-window=true\n");
+    assertTrue(load(new String[] {"--config=" + file}, Map.of()).newWindow());
+    assertFalse(
+        load(new String[] {"--config=" + file, "--new-window=false"}, Map.of()).newWindow());
+  }
+
+  @Test
+  void anInvalidNewWindowIsReportedWithItsKeyInStandaloneOnly() throws Exception {
+    ConfigException e = loadFails(new String[] {"--new-window=canary-maybe"}, Map.of());
+    assertEquals(ConfigException.Reason.INVALID_VALUE, e.reason());
+    assertEquals(ConfigKey.NEW_WINDOW, e.key());
+    String[] server = {"--mode=server", "--new-window=canary-maybe"};
+    assertFalse(load(server, Map.of()).newWindow());
+  }
+
   // ---- allow-shared-data-dir ----
 
   private static final String[] SERVER = {"--mode=server"};

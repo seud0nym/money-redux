@@ -35,6 +35,8 @@ import java.util.Set;
  * @param bookKeyFile server mode: the machine key file that unlocks an encrypted book at start
  *     (D18.5), or null; a relative setting is taken from the working folder; always null in
  *     standalone
+ * @param newWindow standalone: whether a launch that finds a window open opens another one instead
+ *     of bringing the open one forward; always false in server mode
  */
 public record Config(
     Mode mode,
@@ -49,9 +51,42 @@ public record Config(
     boolean openWindow,
     boolean allowSharedDataDir,
     boolean allowPlainSecrets,
-    Path bookKeyFile) {
+    Path bookKeyFile,
+    boolean newWindow) {
 
   static final String DEFAULT_BOOK_FILE = "book.sqlite";
+
+  /** Bringing an open window forward rather than opening another. */
+  public Config(
+      Mode mode,
+      String host,
+      int port,
+      Path dataDir,
+      boolean dataDirConfigured,
+      Path logDir,
+      Path bookFile,
+      Duration shutdownGrace,
+      NetworkAccess access,
+      boolean openWindow,
+      boolean allowSharedDataDir,
+      boolean allowPlainSecrets,
+      Path bookKeyFile) {
+    this(
+        mode,
+        host,
+        port,
+        dataDir,
+        dataDirConfigured,
+        logDir,
+        bookFile,
+        shutdownGrace,
+        access,
+        openWindow,
+        allowSharedDataDir,
+        allowPlainSecrets,
+        bookKeyFile,
+        false);
+  }
 
   /** Without plain secrets or a machine key file. */
   public Config(
@@ -246,6 +281,7 @@ public record Config(
             pick(ConfigKey.TRUSTED_PROXIES, flags, fromEnv, props),
             pick(ConfigKey.ALLOWED_HOSTS, flags, fromEnv, props));
     String openText = pick(ConfigKey.OPEN_WINDOW, flags, fromEnv, props);
+    String newText = pick(ConfigKey.NEW_WINDOW, flags, fromEnv, props);
     // Never from the properties file: it can sit in the folder this opens up (in the container the
     // working folder is the data folder), so whoever can write there could grant it.
     String sharedText = pick(ConfigKey.ALLOW_SHARED_DATA_DIR, flags, fromEnv, new Properties());
@@ -279,7 +315,9 @@ public record Config(
         mode == Mode.SERVER
             && plainText != null
             && parseBoolean(plainText, ConfigKey.ALLOW_PLAIN_SECRETS),
-        bookKeyFile);
+        bookKeyFile,
+        // Standalone only, as for open-window.
+        mode == Mode.STANDALONE && newText != null && parseBoolean(newText, ConfigKey.NEW_WINDOW));
   }
 
   private static Map<ConfigKey, String> parseFlags(String[] args) throws ConfigException {
