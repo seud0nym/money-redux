@@ -41,6 +41,8 @@ export function RowAction({
   const [shown, setShown] = useState(false)
   // Set by a long press, so that the click its release may send does nothing.
   const held = useRef(false)
+  // A finger or pen is down on the icon.
+  const touching = useRef(false)
   const press = useRef<number>(undefined)
   const hide = useRef<number>(undefined)
 
@@ -57,7 +59,10 @@ export function RowAction({
     window.clearTimeout(hide.current)
     hide.current = window.setTimeout(() => setShown(false), TOUCH_TOOLTIP_MS)
   }
-  const release = () => window.clearTimeout(press.current)
+  const release = () => {
+    touching.current = false
+    window.clearTimeout(press.current)
+  }
 
   const shared = {
     ...ICON_BUTTON,
@@ -69,6 +74,7 @@ export function RowAction({
       held.current = false
       release()
       if (e.pointerType === 'mouse') return
+      touching.current = true
       press.current = window.setTimeout(() => {
         held.current = true
         show()
@@ -82,7 +88,7 @@ export function RowAction({
     },
     // A touch screen's long press would otherwise open the browser's menu over the tooltip.
     onContextMenu: (e: MouseEvent) => {
-      if (press.current !== undefined) e.preventDefault()
+      if (touching.current || held.current) e.preventDefault()
     },
     onClick: (e: MouseEvent) => {
       if (held.current || disabled) {

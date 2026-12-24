@@ -74,6 +74,17 @@ describe('RowAction', () => {
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the browser menu from a held finger, but not from a later right-click', () => {
+    vi.useFakeTimers()
+    renderAction({ to: '/accounts/a-1/edit' })
+    const link = screen.getByRole('link', { name: NAME })
+    fireEvent.pointerDown(link, { pointerType: 'touch' })
+    expect(fireEvent.contextMenu(link)).toBe(false)
+    fireEvent.pointerUp(link, { pointerType: 'touch' })
+    fireEvent.pointerDown(link, { pointerType: 'mouse', button: 2 })
+    expect(fireEvent.contextMenu(link)).toBe(true)
+  })
+
   it('stays focusable when unavailable, says why, and does nothing', async () => {
     const onClick = renderAction({ disabled: true, reason: 'No account: a reminder only' })
     expect(button()).toHaveAttribute('aria-disabled', 'true')
