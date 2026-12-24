@@ -305,6 +305,12 @@ describe('ImportPage', () => {
     expect(screen.getByText('Your book was not changed.')).toBeInTheDocument()
   })
 
+  it('says when the import ran out of memory', async () => {
+    info({ ...idle, state: 'FAILED', reason: 'OUT_OF_MEMORY' })
+    renderPage()
+    expect(await screen.findByText(/The app ran out of memory/)).toBeInTheDocument()
+  })
+
   it('marks the cached currencies stale when a poll sees the run finish', async () => {
     const client = createQueryClient()
     // As a screen opened before the first import leaves it: an empty list, cached for good.

@@ -12,7 +12,9 @@ public final class ExtractFailed extends RuntimeException {
     /** The importer failed or was refused. */
     FAILED,
     /** The importer built staging, but its own verification failed. */
-    VERIFY_FAILED
+    VERIFY_FAILED,
+    /** The importer needed more memory than the app has. */
+    OUT_OF_MEMORY
   }
 
   private final Kind kind;

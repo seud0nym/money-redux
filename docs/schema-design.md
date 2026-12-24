@@ -1380,6 +1380,12 @@ How it is done (`server/.../imports/Reimport`, issue #27):
 
 - The staging file is imported in full into a book in memory, by the first import's code and with all its checks.
   That copy is what Money holds now; it is held in memory only (temporary storage too), never in a file. The book is then made to match it.
+- Memory (issue #502): a book can have hundreds of thousands of transactions, so its rows are never all held as Java
+  objects. The copy stays in SQLite's own memory until the book is written. The rows of both are read one at a time;
+  for each of the copy's, only its key, a digest of its values (128 bits of SHA-256) and the id of the book's row are
+  held. A row of the large tables (transactions, lines, prices, lots and their classifications) is read again when it
+  is to be written, and staging's rows are let go of once the copy has them. A re-import then needs about the Java
+  heap of a first import.
 - Keys: an imported row's `mny_id`; an account's opening balance transaction (D8, no `mny_id`) by its account; a row
   of a child table by its parent's key and its place in the parent: `txn_split` and `schedule_split` by line number,
   `txn_classification` and `split_classification` by classification, `payee_alias` by match type and pattern,

@@ -12,8 +12,9 @@ import java.util.Map;
  *
  * @param state {@code IDLE} (nothing run yet), {@code RUNNING}, {@code DONE} or {@code FAILED}
  * @param step while running, {@code EXTRACTING} or {@code IMPORTING}; else null
- * @param reason when failed, an {@link ImportException.Reason} name, {@code EXTRACT_FAILED}, {@code
- *     EXTRACT_VERIFY_FAILED} or {@code INTERNAL_ERROR}; else null. The book is unchanged.
+ * @param reason when failed, an {@link ImportException.Reason} name ({@code OUT_OF_MEMORY} also
+ *     where the extract step ran out), {@code EXTRACT_FAILED}, {@code EXTRACT_VERIFY_FAILED} or
+ *     {@code INTERNAL_ERROR}; else null. The book is unchanged.
  * @param mnyId when failed, the Money id of the staged row that stopped the import, if known
  * @param result when done, what was imported
  * @param removal when failed with {@code APP_ENTRIES_NOT_CONFIRMED}, what the re-import would

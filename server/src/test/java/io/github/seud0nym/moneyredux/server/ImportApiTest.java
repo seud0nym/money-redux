@@ -660,6 +660,15 @@ class ImportApiTest {
   }
 
   @Test
+  void anImporterOutOfMemoryGivesFailedWithThatReason() throws Exception {
+    extractor.failure = new ExtractFailed(ExtractFailed.Kind.OUT_OF_MEMORY);
+    assertEquals(202, postUpload().statusCode());
+    assertFailedWith(awaitFinished(), "OUT_OF_MEMORY");
+    assertTempRootEmpty();
+    assertEquals(0, accountCount());
+  }
+
+  @Test
   void unexpectedExceptionGivesInternalErrorAndNeverEchoesItsMessage() throws Exception {
     extractor.failure = new RuntimeException("CANARY_EXCEPTION_MESSAGE " + PASSWORD);
     assertEquals(202, postUpload().statusCode());
