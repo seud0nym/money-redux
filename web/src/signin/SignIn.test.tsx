@@ -308,6 +308,56 @@ describe('people in Settings', () => {
     expect(screen.queryByText('CANARY_Other')).not.toBeInTheDocument()
   })
 
+  it('changes your own password, after the current one and the new one twice', async () => {
+    server.post.mockResolvedValueOnce(refuse('SIGN_IN_FAILED'))
+    renderApp('/settings')
+    await userEvent.click(await screen.findByRole('button', { name: 'Change your password' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const submit = dialog.getByRole('button', { name: 'Change' })
+    await userEvent.type(dialog.getByLabelText('Current password'), 'wrong')
+    await userEvent.type(dialog.getByLabelText('New password'), PASSWORD)
+    await userEvent.type(dialog.getByLabelText('The same password again'), 'other')
+    expect(submit).toBeDisabled()
+    await userEvent.clear(dialog.getByLabelText('The same password again'))
+    await userEvent.type(dialog.getByLabelText('The same password again'), PASSWORD)
+    await userEvent.click(submit)
+    expect(await dialog.findByRole('alert')).toHaveTextContent('password is wrong')
+    expect(dialog.getByLabelText('Current password')).toHaveValue('')
+    await userEvent.type(dialog.getByLabelText('Current password'), 'CANARY_OWN')
+    await userEvent.click(submit)
+    expect(await screen.findByText('Your password has been changed.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(server.post).toHaveBeenLastCalledWith('/api/users/password', {
+      password: PASSWORD,
+      ownPassword: 'CANARY_OWN',
+    })
+  })
+
+  it('cannot be closed while the password change is under way', async () => {
+    let answer: (response: unknown) => void = () => {}
+    server.post.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    renderApp('/settings')
+    await userEvent.click(await screen.findByRole('button', { name: 'Change your password' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.type(dialog.getByLabelText('Current password'), 'CANARY_OWN')
+    await userEvent.type(dialog.getByLabelText('New password'), PASSWORD)
+    await userEvent.type(dialog.getByLabelText('The same password again'), PASSWORD)
+    await userEvent.click(dialog.getByRole('button', { name: 'Change' }))
+    for (const cancel of dialog.getAllByRole('button', { name: 'Cancel' }))
+      expect(cancel).toBeDisabled()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    answer({ data: {} })
+    expect(await screen.findByText('Your password has been changed.')).toBeInTheDocument()
+  })
+
+  it('offers no password change where a password could not be sent', async () => {
+    server.secretsAllowed = false
+    renderApp('/settings')
+    expect(await screen.findByText(`${NAME} (you)`)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change your password' })).not.toBeInTheDocument()
+  })
+
   it('is not shown in standalone', async () => {
     server.signedIn = false
     renderApp('/settings')

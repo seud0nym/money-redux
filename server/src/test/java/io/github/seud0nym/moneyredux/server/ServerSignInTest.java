@@ -62,6 +62,7 @@ class ServerSignInTest {
   private static final String BOB_PW = "CANARY_PW_BOB_a04c";
   private static final String WRONG_PW = "CANARY_PW_WRONG_6d1f";
   private static final String BOOK_PW = "CANARY_BOOK_PW_90ee";
+  private static final String NEW_PW = "CANARY_PW_NEW_2b77";
   private static final String WRONG_CODE = "CANARY-WRONG-CODE";
   private static final String LAN = "192.168.1.20";
   private static final long HOUR = Duration.ofHours(1).toMillis();
@@ -73,7 +74,8 @@ class ServerSignInTest {
   private final ByteArrayOutputStream logBuffer = new ByteArrayOutputStream();
   private final Log log = Log.consoleOnly(new PrintStream(logBuffer, true, StandardCharsets.UTF_8));
   private final HttpClient http = HttpClient.newHttpClient();
-  private final List<String> secrets = new ArrayList<>(List.of(ALICE, BOB, PW, BOB_PW, WRONG_PW));
+  private final List<String> secrets =
+      new ArrayList<>(List.of(ALICE, BOB, PW, BOB_PW, WRONG_PW, NEW_PW));
   private final List<Socket> sockets = new ArrayList<>();
 
   private volatile long millis = Instant.parse("2001-02-03T04:05:06Z").toEpochMilli();
@@ -204,6 +206,10 @@ class ServerSignInTest {
 
   private static String removal(String name, String ownPassword) {
     return "{\"name\":\"" + name + "\",\"ownPassword\":\"" + ownPassword + "\"}";
+  }
+
+  private static String passwordChange(String password, String ownPassword) {
+    return "{\"password\":\"" + password + "\",\"ownPassword\":\"" + ownPassword + "\"}";
   }
 
   /** The {@code name=value} to send back, from a response that signed in. */
@@ -645,6 +651,113 @@ class ServerSignInTest {
     assertError(post("/api/sign-in", creds(ALICE, PW), null), 403, "SECRET_NEEDS_TLS");
     assertError(post("/api/users", newUser(BOB, BOB_PW, PW), alice), 403, "SECRET_NEEDS_TLS");
     assertError(post("/api/users/remove", removal(BOB, PW), alice), 403, "SECRET_NEEDS_TLS");
+    assertError(
+        post("/api/users/password", passwordChange(NEW_PW, PW), alice), 403, "SECRET_NEEDS_TLS");
+  }
+
+  // ---- changing one's own password -------------------------------------------------------------
+
+  @Test
+  void changingYourPasswordEndsYourOtherSessionsAndKeepsThisOne() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    String bob = addBob(alice);
+    String aliceAgain = signIn(ALICE, PW);
+    Socket here = connect(alice);
+    Socket elsewhere = connect(aliceAgain);
+    Socket bobs = connect(bob);
+
+    Resp changed = post("/api/users/password", passwordChange(NEW_PW, PW), alice);
+    assertEquals(200, changed.status(), changed.body());
+    assertTrue(changed.json().get("signedIn").asBoolean());
+    String renewed = session(changed);
+    assertClosedForSessionEnd(elsewhere);
+    assertEquals(401, status(aliceAgain));
+    // A window's poll, sent before the new cookie reached the browser, is not refused.
+    assertEquals(200, get("/api/health", alice).status());
+    // Soon a copy of the cookie from before the change is of no more use.
+    millis += Sessions.RENEWED_GRACE.toMillis();
+    assertEquals(401, status(alice));
+    assertEquals(200, status(renewed));
+    assertEquals(200, status(bob));
+    assertFalse(here.closed.isDone(), "the session that made the change stays");
+    assertFalse(bobs.closed.isDone(), "another user's socket stays open");
+
+    assertError(post("/api/sign-in", creds(ALICE, PW), null), 401, "SIGN_IN_FAILED");
+    signIn(ALICE, NEW_PW);
+    signIn(BOB, BOB_PW);
+    assertEquals(List.of(ALICE + ":true", BOB + ":false"), users(get("/api/users", renewed)));
+
+    assertEquals(200, post("/api/sign-out", null, renewed).status());
+    assertClosedForSessionEnd(here);
+
+    stopServer();
+    startServer();
+    signIn(ALICE, NEW_PW);
+  }
+
+  @Test
+  void signingOutEndsTheSessionForTheReplacedCookieToo() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    String renewed = session(post("/api/users/password", passwordChange(NEW_PW, PW), alice));
+    assertEquals(200, post("/api/sign-out", null, renewed).status());
+    assertEquals(401, status(alice));
+    assertEquals(401, status(renewed));
+  }
+
+  @Test
+  void theOnlyAccountCanChangeItsPassword() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    assertEquals(200, post("/api/users/password", passwordChange(NEW_PW, PW), alice).status());
+    signIn(ALICE, NEW_PW);
+  }
+
+  @Test
+  void aWrongCurrentPasswordIsRefusedAndThrottledAndChangesNothing() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    String aliceAgain = signIn(ALICE, PW);
+    for (int i = 0; i < 5; i++) {
+      assertError(
+          post("/api/users/password", passwordChange(NEW_PW, WRONG_PW), alice),
+          401,
+          "SIGN_IN_FAILED");
+    }
+    assertError(
+        post("/api/users/password", passwordChange(NEW_PW, PW), alice), 429, "UNLOCK_THROTTLED");
+    assertEquals(200, status(aliceAgain));
+    signIn(ALICE, PW);
+  }
+
+  @Test
+  void changingAPasswordNeedsASessionAndBothPasswords() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    assertError(post("/api/users/password", passwordChange(NEW_PW, PW), null), 401, "UNAUTHORIZED");
+    assertError(post("/api/users/password", passwordChange("", PW), alice), 400, "INVALID_REQUEST");
+    assertError(
+        post("/api/users/password", "{\"password\":\"" + NEW_PW + "\"}", alice),
+        400,
+        "INVALID_REQUEST");
+    signIn(ALICE, PW);
+  }
+
+  @Test
+  void aPasswordThatCannotBeWrittenLeavesTheOldOneWorking() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    String aliceAgain = signIn(ALICE, PW);
+    // A folder with something in it, where the new file would be written, cannot be replaced.
+    Path inTheWay = data.resolve(SignIn.ACCOUNTS_FILE + UserAccounts.TEMP_SUFFIX);
+    Files.createDirectory(inTheWay);
+    Files.createFile(inTheWay.resolve("x"));
+    assertError(
+        post("/api/users/password", passwordChange(NEW_PW, PW), alice), 500, "INTERNAL_ERROR");
+    assertEquals(200, status(aliceAgain));
+    assertError(post("/api/sign-in", creds(ALICE, NEW_PW), null), 401, "SIGN_IN_FAILED");
+    signIn(ALICE, PW);
   }
 
   // ---- session expiry --------------------------------------------------------------------------

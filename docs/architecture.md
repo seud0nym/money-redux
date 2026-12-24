@@ -140,14 +140,17 @@ network, `Host` and `Origin` rules above, which stay.
   `docker inspect`; so was a code in the log, because logs are shared.
 - **After that, people add each other.** Anyone signed in can add and remove accounts (*Settings → People*), after
   typing their own password again. There are no roles, so no administrator. The last account cannot be removed.
+- **Your own password** (issue #505) is changed in *Settings → People*, after typing the current one. That person's
+  other sessions end and their sockets close; the session that made the change stays, under a new cookie; the old one works for ten
+  seconds more, for requests the browser had already sent.
 - **Names.** At most 64 characters, matched ignoring case. The lower-case name is the `app_user` subject. `local` is
   reserved: it is standalone's user, below.
 - **The accounts file** is `sign-in.json` in the data folder: owner-only, written whole and swapped in. A damaged one
   stops the start; it is never taken for a server without accounts, which would offer the first account again. If
   every password is lost, the operator deletes the file and restarts: the next first account needs a new code.
 - **Wrong passwords are throttled** as failed unlocks are, apart from them and counted by client and name, so signing
-  in to one's own account does not clear the guesses at another's. The password typed again to add or remove an account
-  is counted by user, outside the limit that all clients share, so a flood of wrong sign-ins cannot stop a removal.
+  in to one's own account does not clear the guesses at another's. The password typed again to add or remove an account,
+  or to change one's own, is counted by user, outside the limit that all clients share, so a flood of wrong sign-ins cannot stop a removal.
   Whoever has the use of a person's open session can hold that person's own changes up this way, for at most five
   minutes at a time; someone else can still remove the account. One attempt is checked at a time. An unknown name takes
   as long as a wrong password and gets the same answer.
