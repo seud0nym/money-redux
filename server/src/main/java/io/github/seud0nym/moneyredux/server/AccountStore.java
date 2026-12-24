@@ -8,6 +8,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.INSTITUTION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.LOYALTY_PROGRAM;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.STATEMENT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 
 import io.github.seud0nym.moneyredux.server.book.Uid;
@@ -58,6 +59,8 @@ final class AccountStore {
 
   private static final Set<String> KINDS =
       Set.of("bank", "credit_card", "cash", "asset", "liability", "loan", "investment");
+  static final String CREDIT_CARD = "credit_card";
+
   private static final Set<String> FORECAST_KINDS = Set.of("bank", "cash", "credit_card");
   private static final int MAX_TEXT = 4_000;
 
@@ -330,7 +333,7 @@ final class AccountStore {
 
   /** The rules that depend on the account's kind. */
   private static void checkKindRules(AccountInput in, boolean relatedKept) {
-    boolean card = in.kind().equals("credit_card");
+    boolean card = in.kind().equals(CREDIT_CARD);
     if (!card) {
       notAllowed(in.creditLimitCents(), "creditLimitCents", in);
       notAllowed(in.minimumPaymentCents(), "minimumPaymentCents", in);
@@ -373,12 +376,13 @@ final class AccountStore {
 
   /**
    * Whether the account's currency can no longer change (docs/schema-design.md, D21): it came from
-   * Money, which is the source of truth for it, or a transaction or a schedule (its own account, or
-   * the other side of a transfer line) already holds amounts in it.
+   * Money, which is the source of truth for it, or a transaction, a statement or a schedule (its
+   * own account, or the other side of a transfer line) already holds amounts in it.
    */
   static boolean currencyLocked(DSLContext dsl, long accountId) {
     return dsl.fetchExists(ACCOUNT, ACCOUNT.ID.eq(accountId).and(ACCOUNT.MNY_ID.isNotNull()))
         || dsl.fetchExists(TXN, TXN.ACCOUNT_ID.eq(accountId))
+        || dsl.fetchExists(STATEMENT, STATEMENT.ACCOUNT_ID.eq(accountId))
         || dsl.fetchExists(SCHEDULE, SCHEDULE.ACCOUNT_ID.eq(accountId))
         || dsl.fetchExists(SCHEDULE_SPLIT, SCHEDULE_SPLIT.TRANSFER_ACCOUNT_ID.eq(accountId));
   }

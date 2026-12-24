@@ -352,6 +352,28 @@ class AccountsWriteApiTest {
   }
 
   @Test
+  void currencyCannotChangeOnceThereIsAStatement() throws Exception {
+    String a = created("CANARY_S", "bank", "");
+    exec(
+        "insert into statement(uid, account_id, statement_on, opening_balance_cents,"
+            + " closing_balance_cents, status) values ('"
+            + Uid.next()
+            + "', (select id from account where uid = ?), '2024-12-31', 0, 100, 'open')",
+        a);
+    JsonNode before = send("GET", "/api/accounts/" + a, "").body();
+    assertTrue(before.get("currencyLocked").asBoolean());
+
+    Reply refused =
+        put(
+            a,
+            before.get("version").asLong(),
+            body("CANARY_S", "bank", "").replace("\"AUD\"", "\"NZD\""));
+
+    assertEquals(400, refused.status());
+    assertEquals("ACCOUNT_CURRENCY_LOCKED", refused.code());
+  }
+
+  @Test
   void theCurrencyOfAnAccountFromMoneyCannotChangeEvenWithNoTransaction() throws Exception {
     String a = created("CANARY_M", "bank", "");
     exec("update account set mny_id = 7 where uid = ?", a);

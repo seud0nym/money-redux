@@ -895,7 +895,7 @@ public final class TxnStore {
   }
 
   /** Sets a field only when the value differs, so an unchanged row is not written or re-stamped. */
-  private static <T> void put(UpdatableRecord<?> r, Field<T> field, T value) {
+  static <T> void put(UpdatableRecord<?> r, Field<T> field, T value) {
     if (!Objects.equals(r.get(field), value)) {
       r.set(field, value);
     }

@@ -554,7 +554,7 @@ Download settings (OFX URL, FID) are added with that feature.
 | `kind` | TEXT enum | no | `bank`, `credit_card`, `cash`, `asset`, `liability`, `loan`, `investment`. Fixed: behaviour depends on it |
 | `account_group_id` | FK `account_group` SET NULL | yes | null: shown under a heading for its kind (an i18n key). A new account, imported or made in the app, takes its kind's `account_kind_default` group, or null when the kind has none |
 | `institution_id` | FK `institution` SET NULL | yes | |
-| `currency_code` | FK `currency` RESTRICT | no | fixed on an account from Money, or once a transaction or a schedule refers to the account (D21) |
+| `currency_code` | FK `currency` RESTRICT | no | fixed on an account from Money, or once a transaction, a statement or a schedule refers to the account (D21) |
 | `opened_on` | TEXT date | no | |
 | `closed_on` | TEXT date | yes | `>= opened_on`; closed accounts keep history and drop out of pickers |
 | `related_account_id` | FK `account` SET NULL | yes | an investment account's linked cash account. `CHECK (related_account_id != id)` |
@@ -2504,11 +2504,12 @@ entry begun before the change and saved after it.
 
 - the account has a `mny_id`, even with no transaction; or
 - a transaction is in it; or
+- a statement is against it (D22, issue #531), as its balances are in the account's currency; or
 - a schedule is paid from it or has a transfer line to it, ended schedules included. Deleting the schedule frees it.
 
 `AccountDetail.currencyLocked` says so in advance. And every amount entered against an account names the currency it was
 entered in: `currencyCode` on a transaction, a valuation and a schedule with an account, and `transferCurrencyCode`
-beside a transfer line's `transferAmountCents`. When the account is now in another, the write is refused
+beside a transfer line's `transferAmountCents`; `currencyCode` on a statement's details too (issue #531). When the account is now in another, the write is refused
 (`ACCOUNT_CURRENCY_CHANGED`, 409) with nothing written, as a security's price already is. The check and the write are
 under one write lock. A schedule's transfer line has no amount in the other account's currency, so it names none.
 
@@ -2542,6 +2543,9 @@ account can be) and not accounts kept by valuation (`is_value_only`).
 - The list has every transaction of the account that is neither reconciled nor void, except one ticked for another
   unfinished statement, which stays that statement's. A tick makes one `cleared` and links it to the statement; an untick
   makes it `uncleared` and on no statement.
+- The running balance in the list starts from the statement's opening balance and adds each listed transaction, ticked
+  or not, so it does not depend on what is reconciled elsewhere in the register.
+- One voided after it was ticked is no longer listed or counted, and finishing takes it off the statement.
 - One already `cleared` and dated on or before the statement date starts ticked.
 - difference = closing balance - (opening balance + transactions ticked for this statement).
 - A transfer's two sides are ticked separately, each in its own account.
@@ -2556,12 +2560,16 @@ account can be) and not accounts kept by valuation (`is_value_only`).
   postpones, or enters an adjustment for the difference, dated on the statement date, in a category they pick. A
   statement has one adjustment: when the difference changes later, entering it again changes the linked transaction, or
   deletes it when none is needed. The link is never moved to a second one, which would leave the first behind.
+- A transaction the statement entered that has since been split or made a transfer in the register, or that another
+  statement has ticked, is neither changed nor deleted from the statement's details or by entering the adjustment again: the
+  request is refused, and the user changes it in the register.
 - A postponed statement keeps its details and ticks. A new one cannot be started while one is unfinished.
 - Discard removes an unfinished statement, and undo the account's latest finished one, after asking. Both do the same:
   - the transactions it ticked go back to `uncleared`;
   - those in `statement_cleared_before` go back to `cleared`, ticked at the time or not, unless one is on another
     statement by then;
-  - the fees, interest and adjustment it entered are deleted, ticked or not, so starting again does not enter them twice;
+  - the fees, interest and adjustment it entered are deleted, ticked or not, so starting again does not enter them twice,
+    unless one is ticked for another statement by then: it is that statement's, and stays;
   - other transactions added or changed meanwhile stay as they are.
 - There is no action to reopen a finished statement: it becomes unfinished only as the next point says.
 - The account's finished statements are listed. Money keeps none, so the list starts empty.
