@@ -158,11 +158,8 @@ public final class BookStarter {
       if (e instanceof BookException b) {
         failed(log, b);
       }
-      try {
-        book.close();
-      } catch (BookException closing) {
-        // Logged by Book; the first failure is the one reported.
-      }
+      // Logged by Book if it fails; the first failure is the one reported.
+      book.closeForGood();
       if (e instanceof BookException b && Book.damaged(file, b)) {
         return damaged.get();
       }

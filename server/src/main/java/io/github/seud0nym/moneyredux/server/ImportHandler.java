@@ -292,7 +292,7 @@ final class ImportHandler {
               + " that exists keeps its own password: none of these may be sent (409 BOOK_EXISTS)."
               + " Header X-MoneyRedux-Request is required. Further errors: 403 SECRET_NEEDS_TLS"
               + " (with or without a password), 409 BOOK_BUSY or CONFLICT (an import is running),"
-              + " 423 BOOK_LOCKED.",
+              + " 423 BOOK_LOCKED or BOOK_DAMAGED.",
       tags = {"Import"},
       requestBody =
           @OpenApiRequestBody(

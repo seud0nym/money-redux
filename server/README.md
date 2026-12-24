@@ -262,8 +262,9 @@ with a backup password. It holds the whole book and, for an encrypted book, its 
   the only screen offers *Restore from a backup*. The file is set aside in the same way. The log says `book.failed`
   with the reason. If `book-file` names the wrong file, stop the server and correct it instead.
 - **A book that cannot be opened for another reason** still stops the start, and is not offered for replacement: it is
-  in use, it may not be read, a migration failed, or a newer SQLite than the app's wrote it (start the newer version of
-  the app). `book.failed` has the reason.
+  in use, it may not be read, a migration failed, a newer SQLite than the app's wrote it (start the newer version of
+  the app), or it is damaged but `book-file` is a symbolic link, which a restore does not replace (set `book-file` to
+  the file itself). `book.failed` has the reason.
 - **To go back to a kept book:** stop the server, move the book in use and its `.keys` away, and rename the kept book,
   and the files that begin with its name, to the book's name. Or start the server with `book-file` set to the kept
   file. A kept book that was not encrypted can be read by anyone who can read the folder: delete it when it is no

@@ -32,6 +32,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -325,7 +326,7 @@ public final class Book implements AutoCloseable {
     } catch (IOException | RuntimeException e) {
       throw new BookException(BookException.Reason.OPEN_FAILED, e);
     }
-    if (read < head.length || java.util.Arrays.equals(head, PLAIN_HEADER)) {
+    if (read < head.length || Arrays.equals(head, PLAIN_HEADER)) {
       return false;
     }
     // Without the key an encrypted file cannot be told from any other: only its shape can be
@@ -385,13 +386,16 @@ public final class Book implements AutoCloseable {
   /**
    * Whether a plain book that failed to open is damaged, or is no book at all, so that a restore
    * may be offered in its place. Not for any other failure: a book in use, one that may not be
-   * read, or one that was made by a newer version of the app is the user's to keep. Only the
-   * failure's reason and SQLite's result code are looked at, never a message, and the file is only
-   * read.
+   * read, or one that was made by a newer version of the app is the user's to keep. Nor for a book
+   * reached through a symbolic link, which a restore never replaces. Only the failure's reason and
+   * SQLite's result code are looked at, never a message, and the file is only read.
    */
   public static boolean damaged(Path file, BookException failure) {
+    if (Files.isSymbolicLink(file)) {
+      return false;
+    }
     if (failure.reason() == BookException.Reason.NOT_A_BOOK) {
-      return true;
+      return !writtenByNewerSqlite(file);
     }
     Throwable t = failure;
     for (int depth = 0; t != null && depth < 16; depth++) {
@@ -421,64 +425,66 @@ public final class Book implements AutoCloseable {
    * Whether a newer SQLite than this app's last changed the file. SQLite reports a schema it cannot
    * read as damage, so a later version of the app that uses newer SQL in its schema would otherwise
    * have its books taken for damaged ones. If that app was killed, its schema and its version may
-   * be only in the write-ahead log, so the first page is looked for there too.
+   * be only in the write-ahead log, so the first page is looked for there too. Either is enough,
+   * whatever was written after it: a book is offered for replacement only if nothing says so. A
+   * file that does not begin as SQLite's do has no such version.
    */
   private static boolean writtenByNewerSqlite(Path file) {
     try {
-      // SQLite keeps the log beside the real file, not beside a link to it.
-      Path real = file.toRealPath();
-      Integer writer = writerInLog(real.resolveSibling(real.getFileName() + "-wal"));
-      if (writer == null) {
-        try (FileChannel in = FileChannel.open(real, StandardOpenOption.READ)) {
-          writer = readInt(in, WRITER_VERSION_OFFSET);
+      Integer writer;
+      try (FileChannel in = FileChannel.open(file, StandardOpenOption.READ)) {
+        ByteBuffer head = read(in, 0, PLAIN_HEADER.length);
+        if (head == null || !Arrays.equals(head.array(), PLAIN_HEADER)) {
+          return false;
         }
-      }
-      if (writer == null) {
-        return false;
+        writer = readInt(in, WRITER_VERSION_OFFSET);
       }
       String[] ours = sqliteVersion().split("\\.");
       int own =
           Integer.parseInt(ours[0]) * 1_000_000
               + Integer.parseInt(ours[1]) * 1_000
               + Integer.parseInt(ours[2]);
-      return writer > own && writer < NO_SQLITE_YET;
+      return newer(writer, own)
+          || newerInLog(file.resolveSibling(file.getFileName() + "-wal"), own);
     } catch (IOException | SQLException | RuntimeException e) {
       // It cannot be told, so the book is not offered for replacement.
       return true;
     }
   }
 
+  private static boolean newer(Integer writer, int own) {
+    return writer != null && writer > own && writer < NO_SQLITE_YET;
+  }
+
   /**
-   * The writer's version in the last copy of the first page in a write-ahead log, or null if the
-   * log has none: SQLite writes that page whenever the schema changes. As SQLite does, it stops at
-   * the first frame whose salts are not the log's own, which an earlier use of the log left. The
-   * checksums are not checked: at worst, a frame that was not finished keeps a book from being
-   * offered for replacement.
+   * Whether a newer SQLite wrote any copy of the first page in a write-ahead log: SQLite writes
+   * that page whenever the schema changes. As SQLite does, it stops at the first frame whose salts
+   * are not the log's own, which an earlier use of the log left. The checksums are not checked: at
+   * worst, a frame that was not finished keeps a book from being offered for replacement.
    */
-  private static Integer writerInLog(Path wal) throws IOException {
+  private static boolean newerInLog(Path wal, int own) throws IOException {
     if (!Files.exists(wal)) {
-      return null;
+      return false;
     }
     try (FileChannel in = FileChannel.open(wal, StandardOpenOption.READ)) {
       ByteBuffer header = read(in, 0, WAL_HEADER_BYTES);
       if (header == null || (header.getInt(0) & ~1) != WAL_MAGIC) {
-        return null;
+        return false;
       }
       int pageBytes = header.getInt(8);
       if (pageBytes < MIN_PAGE_BYTES || pageBytes > 65_536 || Integer.bitCount(pageBytes) != 1) {
-        return null;
+        return false;
       }
       long salts = header.getLong(16);
-      Integer writer = null;
       long at = WAL_HEADER_BYTES;
       while (true) {
         ByteBuffer frame = read(in, at, WAL_FRAME_HEADER_BYTES);
         if (frame == null || frame.getLong(8) != salts) {
-          return writer;
+          return false;
         }
-        if (frame.getInt(0) == 1) {
-          Integer found = readInt(in, at + WAL_FRAME_HEADER_BYTES + WRITER_VERSION_OFFSET);
-          writer = found == null ? writer : found;
+        if (frame.getInt(0) == 1
+            && newer(readInt(in, at + WAL_FRAME_HEADER_BYTES + WRITER_VERSION_OFFSET), own)) {
+          return true;
         }
         at += WAL_FRAME_HEADER_BYTES + pageBytes;
       }
@@ -876,6 +882,21 @@ public final class Book implements AutoCloseable {
     // An encrypted book's data key is held only until the book closes (D18.4).
     release(dataSource, log);
     log.event(Code.BOOK_CLOSED).emit();
+  }
+
+  /**
+   * Closes a book that will not be used again, even if its log cannot be put in the main file: the
+   * log then stays beside it for the next open. Failures are logged, not thrown.
+   */
+  public synchronized void closeForGood() {
+    try {
+      close();
+    } catch (BookException e) {
+      // Logged by close.
+      if (!closed.getAndSet(true)) {
+        releaseAfter(dataSource, log);
+      }
+    }
   }
 
   /**

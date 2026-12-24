@@ -339,6 +339,26 @@ class DamagedBookApiTest {
   }
 
   @Test
+  void theApiDescriptionSaysWhichRoutesAnswerBookDamaged() throws Exception {
+    startDamaged();
+    int routes = 0;
+    for (JsonNode path : get("/api/openapi.json").json().required("paths")) {
+      for (JsonNode operation : path) {
+        String id = operation.path("operationId").asText();
+        String description = operation.path("description").asText();
+        // A restore is what a damaged book is for.
+        if ((description.contains("BOOK_LOCKED") && !id.equals("restoreBook"))
+            || id.equals("lockBook")) {
+          assertTrue(description.contains("BOOK_DAMAGED"), id);
+          assertTrue(operation.required("responses").has("423"), id);
+          routes++;
+        }
+      }
+    }
+    assertTrue(routes > 10, "the book's routes are described");
+  }
+
+  @Test
   void setupDoesNotMakeABookOverADamagedOne() throws Exception {
     Path file = startDamaged();
     assertError(

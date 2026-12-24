@@ -452,7 +452,10 @@ public final class Rekey {
       }
     }
     after.accept(Step.BOOK_REPLACED);
-    if (!bookSynced && (newKeys != null || hadKeyFile)) {
+    // The old book's key file is still at its name, if it had one: it was kept under a second one.
+    boolean oldKeys =
+        hadKeyFile && !Files.notExists(KeyFile.pathFor(bookFile), LinkOption.NOFOLLOW_LINKS);
+    if (!bookSynced && (newKeys != null || oldKeys)) {
       throw fail(log, new RekeyException(RekeyException.Reason.KEY_FILE_PENDING));
     }
     try {

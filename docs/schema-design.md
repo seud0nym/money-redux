@@ -1280,14 +1280,14 @@ password the user chooses.
 - **A plain book too damaged to open, or a file that is no book** (issue #527): the server starts all the same, in state
   `DAMAGED`, and its only screen offers a restore. The file is set aside as a locked book is, with a key file beside it
   (an encrypted book cut short looks like no book at all; the start's recovery leaves the key file beside one too
-  short to tell) and its logs. `confirmReplace` is `damaged`; every other
-  route that needs the book answers `BOOK_DAMAGED`. What makes a book damaged (`Book.damaged`):
+  short to tell) and its logs. `confirmReplace` is `damaged`; every other route that needs the book answers
+  `BOOK_DAMAGED`. What makes a book damaged (`Book.damaged`):
   - SQLite says so (`SQLITE_CORRUPT`, `SQLITE_NOTADB`) of a plain book, or the file has no migration history, or it is
     neither plain SQLite nor the size of an encrypted book.
   - Any other failure still stops the start, and no replacement is offered: a book in use, one that may not be read,
-    a migration that fails. Nor is one offered when a newer SQLite than the app's last changed the file (the
-    header says, in the write-ahead log if the first page is there), since SQLite reports a schema it is too old to
-    read as damage: that book may only need a newer app.
+    a migration that fails. Nor is one offered for a book reached through a symbolic link, which a restore never
+    replaces, nor when a newer SQLite than the app's changed the file (its header or its write-ahead log says),
+    since SQLite reports a schema it is too old to read as damage: that book may only need a newer app.
   - Before the book is opened for writing, what opening it reads is read through a read-only connection, and every
     table if it is to be migrated. So damage is found before anything is written. Damage elsewhere does not stop the
     book from opening, since the rest of it can still be used. Damage that this reading misses (in an index, say) and

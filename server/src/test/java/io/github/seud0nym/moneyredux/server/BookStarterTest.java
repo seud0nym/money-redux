@@ -34,6 +34,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -538,6 +539,53 @@ class BookStarterTest {
     startFails(file);
     assertArrayEquals(book, Files.readAllBytes(file));
     assertArrayEquals(wal, Files.readAllBytes(walOf(file)));
+  }
+
+  @Test
+  void aFrameThatWasNotFinishedDoesNotHideThatANewerSqliteWroteTheLog() throws Exception {
+    Path file = bookWithAnUnreadableViewInItsLog();
+    Path wal = walOf(file);
+    byte[] older = firstPageFrame(Files.readAllBytes(wal));
+    setWriterInLog(wal, 3_999_000);
+    // The log's own salts, but not the checksum that would follow: SQLite ignores the frame.
+    Files.write(wal, older, StandardOpenOption.APPEND);
+    startFails(file);
+  }
+
+  private static byte[] firstPageFrame(byte[] wal) {
+    ByteBuffer log = ByteBuffer.wrap(wal);
+    int frameBytes = 24 + log.getInt(8);
+    int at = 32;
+    while (log.getInt(at) != 1) {
+      at += frameBytes;
+    }
+    return Arrays.copyOfRange(wal, at, at + frameBytes);
+  }
+
+  @Test
+  void aDatabaseWithoutHistoryThatANewerSqliteWroteStopsTheStart() throws Exception {
+    Path file = tmp.resolve(CANARY_BOOK_DIR + ".sqlite");
+    sql(file, "create table CANARY_TABLE_5d1e (id integer)");
+    assertStartsDamaged(file);
+    try (RandomAccessFile f = new RandomAccessFile(file.toFile(), "rw")) {
+      f.seek(96);
+      f.writeInt(3_999_000);
+    }
+    assertEquals(BookException.Reason.NOT_A_BOOK, startFails(file));
+  }
+
+  @Test
+  void aDamagedBookBehindALinkStopsTheStartSinceARestoreCannotReplaceIt() throws Exception {
+    Path file = canaryBook();
+    damagePage(file, "app_user");
+    Path link = tmp.resolve("link.sqlite");
+    try {
+      Files.createSymbolicLink(link, file);
+    } catch (UnsupportedOperationException | IOException e) {
+      assumeTrue(false, "symbolic links not available");
+    }
+    startFails(link);
+    assertStartsDamaged(file);
   }
 
   @Test

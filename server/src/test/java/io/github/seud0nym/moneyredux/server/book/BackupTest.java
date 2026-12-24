@@ -892,6 +892,45 @@ class BackupTest {
   }
 
   /** Issue #316: a power cut may still undo the restored book's rename or link. */
+  @ParameterizedTest(name = "with a key file {0}")
+  @ValueSource(booleans = {false, true})
+  void aPlainBackupOverADamagedBookWaitsForAKeyFileOnlyIfThereIsOne(boolean hasKeyFile)
+      throws Exception {
+    Path from = folder("from").resolve("book.db");
+    byte[] container = backupOf(from, makeBook(from, CANARY_BACKED_UP, null));
+    Path to = folder("to").resolve("book.db");
+    Files.writeString(to, "CANARY_DAMAGED_81c3");
+    if (hasKeyFile) {
+      Files.writeString(KeyFile.pathFor(to), "CANARY_KEYS_81c3");
+    }
+    Backup.Staged staged = stage(container, null, null, to);
+    AtomicInteger syncs = new AtomicInteger();
+
+    RekeyException e =
+        assertThrows(
+            RekeyException.class,
+            () ->
+                Rekey.putInPlace(
+                    to,
+                    staged.keys(),
+                    KeptBook.Kind.UNOPENED,
+                    log,
+                    book -> {
+                      // The first is of the name the damaged book is kept under.
+                      if (syncs.incrementAndGet() == 2) {
+                        throw new IOException();
+                      }
+                    },
+                    step -> {}));
+
+    assertEquals(
+        hasKeyFile ? RekeyException.Reason.KEY_FILE_PENDING : RekeyException.Reason.SYNC_FAILED,
+        e.reason());
+    assertTrue(e.bookReplaced());
+    assertEquals(hasKeyFile, Files.exists(KeyFile.pathFor(to)));
+    assertEquals(CANARY_BACKED_UP, bookName(to, null));
+  }
+
   @ParameterizedTest(name = "over {0}, encrypted backup {1}, a power cut undoes it {2}")
   @CsvSource({
     "NONE,false,false",
