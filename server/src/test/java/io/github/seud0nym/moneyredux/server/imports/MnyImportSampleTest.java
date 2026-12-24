@@ -205,6 +205,22 @@ class MnyImportSampleTest {
       assertTrue(r.count(ImportCount.INVESTMENT_TXN) > 0);
       assertTrue(r.count(ImportCount.INVESTMENT_LOT) > 0);
 
+      // Each security has the kind Money holds (issue 557); the sample names them after it.
+      Map<String, String> kinds = new java.util.TreeMap<>();
+      bk.dsl().selectFrom(SECURITY).fetch().forEach(s -> kinds.put(s.getName(), s.getKind()));
+      assertEquals("share", kinds.get("Telstra"));
+      assertEquals("managed_fund", kinds.get("Unit Trust"));
+      assertEquals("cash", kinds.get("Cash Management Trust"));
+      assertEquals("cash", kinds.get("*Cash*"));
+      assertEquals("index", kinds.get("Index"));
+      for (String bond : new String[] {"Savings", "Corporate", "Government", "Other"}) {
+        assertEquals("bond", kinds.get(bond + " Bond"), bond);
+      }
+      for (String other : new String[] {"Other", "CoSuper", "PerSuper", "Transferrable"}) {
+        assertEquals("other", kinds.get(other), other);
+      }
+      assertEquals(4, bk.dsl().fetchCount(SECURITY, SECURITY.KIND.eq("index")));
+
       // Cards (issue 261): Money pays the two PIF cards in full, but only one was ever balanced
       // against a statement (November 2026, month end), so only it has a closing day.
       var cards =

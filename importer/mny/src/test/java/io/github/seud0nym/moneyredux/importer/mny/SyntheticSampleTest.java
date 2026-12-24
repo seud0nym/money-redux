@@ -93,6 +93,26 @@ class SyntheticSampleTest {
     HOLDINGS.put("Personal Superannuation / PerSuper", "25000.000000");
   }
 
+  /**
+   * Kind by security, named after its type in Money, for every security in the sample but Money's
+   * built-in indexes.
+   */
+  static final Map<String, String> SECURITY_KINDS =
+      Map.ofEntries(
+          Map.entry("Telstra", "share"),
+          Map.entry("Unit Trust", "managed_fund"),
+          Map.entry("Savings Bond", "bond"),
+          Map.entry("Cash Management Trust", "cash"),
+          Map.entry("Corporate Bond", "bond"),
+          Map.entry("Government Bond", "bond"),
+          Map.entry("Other Bond", "bond"),
+          Map.entry("Index", "index"),
+          Map.entry("*Cash*", "cash"),
+          Map.entry("Other", "other"),
+          Map.entry("CoSuper", "other"),
+          Map.entry("PerSuper", "other"),
+          Map.entry("Transferrable", "other"));
+
   /** Scheduled bills from sample-scheduled_bills.csv: next due, frequency, interval, amount. */
   static final List<String> BILLS =
       List.of(
@@ -217,6 +237,23 @@ class SyntheticSampleTest {
       Map<String, String> held = new LinkedHashMap<>();
       holdings.forEach((k, v) -> held.put(k, units(v)));
       assertEquals(HOLDINGS, new java.util.TreeMap<>(held), "holdings");
+
+      // Security kinds from Money's type codes, which are kept.
+      List<String> kinds =
+          strings(c, "SELECT name || '|' || kind || '|' || src_type FROM security ORDER BY name");
+      Map<String, String> named = new java.util.TreeMap<>();
+      List<String> others = new ArrayList<>();
+      for (String k : kinds) {
+        String[] f = k.split("\\|");
+        if (SECURITY_KINDS.containsKey(f[0])) {
+          named.put(f[0], f[1]);
+        } else {
+          others.add(f[1] + "|" + f[2]);
+        }
+      }
+      assertEquals(new java.util.TreeMap<>(SECURITY_KINDS), named, "security kinds");
+      assertEquals(
+          List.of("index|7", "index|7", "index|7"), others, "Money's three built-in indexes");
 
       // Scheduled bills.
       List<String> bills =

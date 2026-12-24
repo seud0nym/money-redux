@@ -100,6 +100,7 @@ class MnyImportExtrasTest {
         .account(102, "CANARY_INVEST", "investment", "2024-01-01", 0)
         .set("account", 102, "related_account_id", 101L)
         .security(501, "CANARY_SECURITY")
+        .set("security", 501, "kind", "managed_fund")
         .price(501, "2024-03-01", 5_000_000)
         .inv(2001, 102, "2024-02-01", 501L, 1, 5000, 10_000_000L, 5_000_000L)
         .set("investment_txn", 2001, "transfer_txn_id", 1001L)
@@ -205,7 +206,7 @@ class MnyImportExtrasTest {
 
     var sec = bk.dsl().selectFrom(SECURITY).where(SECURITY.MNY_ID.eq(501L)).fetchSingle();
     assertEquals("CANARY_SECURITY", sec.getName());
-    assertEquals("other", sec.getKind());
+    assertEquals("managed_fund", sec.getKind(), "as staged");
     assertEquals("AUD", sec.getCurrencyCode());
     var price = bk.dsl().selectFrom(SECURITY_PRICE).fetchSingle();
     assertEquals(50_000_000_000L, price.getPriceE10());

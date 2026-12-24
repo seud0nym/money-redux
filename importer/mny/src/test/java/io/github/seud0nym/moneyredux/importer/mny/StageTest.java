@@ -478,6 +478,34 @@ class StageTest {
   }
 
   @Test
+  void unknownAndMissingSecurityTypesStageAsOtherAndAreCountedWithTheirCode() throws Exception {
+    Path[] d =
+        alteredRaw(
+            "unknown_security_type",
+            "UPDATE SEC SET sct = 6 WHERE hsec = 8",
+            "UPDATE SEC SET sct = NULL WHERE hsec = 9");
+    TestRun.Result r = stage(d[0], d[1]);
+    assertEquals(Main.EXIT_PASS, r.exit(), r.console());
+    for (String e :
+        List.of(
+            "event=stage.adjusted entity=HOLDING adjustment=SECURITY_TYPE_UNKNOWN count=2",
+            "event=stage.code_count entity=SECURITY column=sct src_type=6 count=1",
+            "event=stage.code_count entity=SECURITY column=sct src_type=-1 count=1")) {
+      assertTrue(r.console().contains(e), "missing: " + e + "\n" + r.console());
+    }
+    List<List<Object>> kinds = new ArrayList<>();
+    try (Connection c =
+            DriverManager.getConnection("jdbc:sqlite:" + d[0].resolve("staging.sqlite"));
+        Statement st = c.createStatement();
+        ResultSet rs = st.executeQuery("SELECT id, kind, src_type FROM security ORDER BY id")) {
+      while (rs.next()) {
+        kinds.add(row(rs.getObject(1), rs.getObject(2), rs.getObject(3)));
+      }
+    }
+    assertEquals(List.of(row(7, "share", 1), row(8, "other", 6), row(9, "other", null)), kinds);
+  }
+
+  @Test
   void fractionalCentsStopWithTheMoneyId() throws Exception {
     Path[] d = alteredRaw("fraction", "UPDATE ACCT SET amtOpen = '1.2345' WHERE hacct = 7");
     TestRun.Result r = stage(d[0], d[1]);

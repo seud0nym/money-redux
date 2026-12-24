@@ -255,7 +255,7 @@ account), and `transfer_txn_id` points at it. These rows are not in `v_account_b
 | `id` | no | `hsec` |
 | `name` | no | |
 | `symbol` | yes | |
-| `kind` | no | Always `other` for now: Money's type code is not mapped yet. Use `src_type`. |
+| `kind` | no | From Money's type code: 1 `share`, 2 `managed_fund`, 3 and 5 `bond`, 4 and 9 `cash`, 7 `index`, 10 `other`. `other` too for no code or one not seen yet (counted as `SECURITY_TYPE_UNKNOWN`) |
 | `is_closed` | no | Always 0 for now |
 | `src_type` | yes | raw `SEC.sct` |
 | `is_hidden` | no | hidden in Money |

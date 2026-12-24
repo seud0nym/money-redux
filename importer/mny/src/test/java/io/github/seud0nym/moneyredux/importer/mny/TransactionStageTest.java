@@ -460,9 +460,10 @@ class TransactionStageTest {
   void securitiesPricesHoldingsAndLots() throws Exception {
     assertEquals(
         List.of(
-            java.util.Arrays.asList(7L, SyntheticMoney.SECURITY, "CNRY", "other", 1L, 0L),
-            java.util.Arrays.asList(8L, SyntheticMoney.SECURITY + "_EIGHT", null, "other", 2L, 1L),
-            java.util.Arrays.asList(9L, SyntheticMoney.SECURITY + "_NINE", null, "other", 1L, 0L)),
+            java.util.Arrays.asList(7L, SyntheticMoney.SECURITY, "CNRY", "share", 1L, 0L),
+            java.util.Arrays.asList(
+                8L, SyntheticMoney.SECURITY + "_EIGHT", null, "managed_fund", 2L, 1L),
+            java.util.Arrays.asList(9L, SyntheticMoney.SECURITY + "_NINE", null, "share", 1L, 0L)),
         rows("SELECT id, name, symbol, kind, src_type, is_hidden FROM security ORDER BY id"));
     String d50 = SyntheticMoney.DATE.toLocalDate().plusDays(50).toString();
     String d200 = SyntheticMoney.DATE.toLocalDate().plusDays(200).toString();
@@ -497,9 +498,11 @@ class TransactionStageTest {
             "entity=HOLDING adjustment=LOT_UNUSABLE count=1",
             "event=stage.lot_check id=6 security_id=7 match=true",
             "event=stage.code_count entity=SECURITY column=sct src_type=1 count=2",
+            "event=stage.code_count entity=SECURITY column=sct src_type=2 count=1",
             "event=stage.value_no_input")) {
       assertTrue(c.contains(e), "missing: " + e + "\n" + c);
     }
+    assertFalse(c.contains("SECURITY_TYPE_UNKNOWN"), "every type code in the file is mapped");
     assertTrue(
         Files.readString(out.resolve("private").resolve("report.txt")).contains("HOLDINGS (1"));
   }

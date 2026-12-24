@@ -840,6 +840,51 @@ class ReimportTest {
     assertEquals(0L, forecastFlag(101));
   }
 
+  // ---- a security's kind (issue #557) ----
+
+  private String kind(long mnyId) {
+    return bk.dsl()
+        .select(SECURITY.KIND)
+        .from(SECURITY)
+        .where(SECURITY.MNY_ID.eq(mnyId))
+        .fetchOne(SECURITY.KIND);
+  }
+
+  @Test
+  void aSecurityImportedAsOtherGetsTheKindMoneyHoldsAndKeepsItsId() {
+    // As a book imported before the type codes were mapped: every security is 'other'.
+    run(money());
+    assertEquals("other", kind(501));
+    long before = id(SECURITY, 501);
+
+    ImportResult r = run(money().set("security", 501, "kind", "share"));
+
+    assertEquals("share", kind(501));
+    assertEquals(before, id(SECURITY, 501));
+    assertEquals(1L, r.synced("security", SyncAction.UPDATED));
+    assertEquals(0L, r.synced("security", SyncAction.REPLACED_APP_EDITS));
+
+    ImportResult again = run(money().set("security", 501, "kind", "share"));
+    assertEquals(0L, again.synced(SyncAction.UPDATED));
+  }
+
+  @Test
+  void aKindSetInTheAppGoesBackToMoneys() {
+    run(money().set("security", 501, "kind", "share"));
+    bk.dsl()
+        .update(SECURITY)
+        .set(SECURITY.KIND, "etf")
+        .set(SECURITY.UPDATED_AT_MS, lastFinish() + 1_000)
+        .where(SECURITY.MNY_ID.eq(501L))
+        .execute();
+
+    ImportResult r = run(money().set("security", 501, "kind", "share"));
+
+    assertEquals("share", kind(501));
+    assertEquals(1L, r.synced("security", SyncAction.UPDATED));
+    assertEquals(1L, r.synced("security", SyncAction.REPLACED_APP_EDITS));
+  }
+
   // ---- a security's currency (issue #341) ----
 
   /** {@link #money()} with a second security that Money has no price or activity for. */
