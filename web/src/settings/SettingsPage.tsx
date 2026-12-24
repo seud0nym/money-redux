@@ -171,7 +171,7 @@ export function SettingsPage() {
         <Alert color="red" title={t('settings.failed')}>
           <Group gap="sm">
             <Text>{errorText(t, error)}</Text>
-            <Button variant="subtle" size="compact-sm" onClick={() => void refetch()}>
+            <Button variant="subtle" size="compact-sm" onClick={() => void reload()}>
               {t('settings.retry')}
             </Button>
           </Group>

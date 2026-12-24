@@ -6,6 +6,7 @@ import { I18nextProvider } from 'react-i18next'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { createI18n } from '../i18n'
+import { FORMAT_SETTINGS_KEY } from './FormatSettings'
 import { SettingsPage } from './SettingsPage'
 
 // Synthetic data only.
@@ -160,6 +161,24 @@ describe('SettingsPage', () => {
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument()
     expect(put.mock.calls[1][1].body.version).toBe(12)
     expect(screen.queryByText(/changed elsewhere/)).not.toBeInTheDocument()
+  })
+
+  it('formats with the settings a retry reads, after the reload of a stale save failed', async () => {
+    put.mockResolvedValue({ error: { code: 'STALE', params: {} } })
+    const client = newClient()
+    client.setQueryData(FORMAT_SETTINGS_KEY, current)
+    renderPage(client)
+    const user = userEvent.setup()
+    await screen.findByLabelText('Locale')
+    get.mockResolvedValueOnce({ error: { code: 'INTERNAL_ERROR', params: {} } })
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('The settings could not be loaded.')).toBeInTheDocument()
+
+    const newer = { ...current, locale: 'en-GB', version: 12 }
+    get.mockResolvedValue({ data: newer })
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByLabelText('Locale')).toHaveValue('en-GB')
+    await waitFor(() => expect(client.getQueryData(FORMAT_SETTINGS_KEY)).toEqual(newer))
   })
 
   it('shows a failed load with a retry', async () => {
