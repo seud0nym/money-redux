@@ -4,7 +4,9 @@
 set -eu
 tag="${1:?usage: check-tag.sh <tag>}"
 cd "$(dirname "$0")/../.."
-if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-rc\.[0-9]+)?$ ]]; then
+# As in semantic versioning, no number has a leading zero: the image's tags are made by those rules.
+n='(0|[1-9][0-9]*)'
+if [[ ! "$tag" =~ ^v($n\.$n\.$n)(-rc\.$n)?$ ]]; then
   echo "FAIL: a version tag looks like v1.2.3 or v1.2.3-rc.1"
   exit 1
 fi
