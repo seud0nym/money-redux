@@ -548,8 +548,10 @@ public final class Rekey {
         }
       } else if (Files.exists(KeyFile.pathFor(bookFile), LinkOption.NOFOLLOW_LINKS)
           && Files.isRegularFile(bookFile, LinkOption.NOFOLLOW_LINKS)
+          && !Book.tooShortToTell(bookFile)
           && !encrypted(bookFile)) {
-        // Removing encryption, after the book's rename: the removal is complete.
+        // Removing encryption, after the book's rename: the removal is complete. A file cut short
+        // may be an encrypted book's, so its key file stays, to be kept with it.
         sync.sync(bookFile);
         setAside(KeyFile.pathFor(bookFile), bookFile, log);
         done = Recovery.KEY_FILE_SET_ASIDE;

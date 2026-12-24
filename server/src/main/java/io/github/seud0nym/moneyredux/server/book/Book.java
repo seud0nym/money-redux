@@ -8,6 +8,7 @@ import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
@@ -342,6 +343,14 @@ public final class Book implements AutoCloseable {
     return true;
   }
 
+  /**
+   * Whether the book file is too short to say if it was encrypted: it ends before the first bytes
+   * that tell ({@link #encryptedOnDisk} calls it not encrypted). It is damaged, whichever it was.
+   */
+  static boolean tooShortToTell(Path file) throws IOException {
+    return Files.size(file) < PLAIN_HEADER.length;
+  }
+
   /** SQLite's smallest page; every database file is a whole number of pages. */
   private static final int MIN_PAGE_BYTES = 512;
 
@@ -400,18 +409,33 @@ public final class Book implements AutoCloseable {
   /** SQLite's version number for 4.0.0: a header that claims more is damaged, not newer. */
   private static final int NO_SQLITE_YET = 4_000_000;
 
+  /** The sizes of a write-ahead log's header, and of the header before each page in it. */
+  private static final int WAL_HEADER_BYTES = 32;
+
+  private static final int WAL_FRAME_HEADER_BYTES = 24;
+
+  /** A write-ahead log's first four bytes, but for the last bit (its checksums' byte order). */
+  private static final int WAL_MAGIC = 0x377f0682;
+
   /**
    * Whether a newer SQLite than this app's last changed the file. SQLite reports a schema it cannot
    * read as damage, so a later version of the app that uses newer SQL in its schema would otherwise
-   * have its books taken for damaged ones.
+   * have its books taken for damaged ones. If that app was killed, its schema and its version may
+   * be only in the write-ahead log, so the first page is looked for there too.
    */
   private static boolean writtenByNewerSqlite(Path file) {
-    try (var in = Files.newInputStream(file)) {
-      byte[] header = in.readNBytes(WRITER_VERSION_OFFSET + Integer.BYTES);
-      if (header.length < WRITER_VERSION_OFFSET + Integer.BYTES) {
+    try {
+      // SQLite keeps the log beside the real file, not beside a link to it.
+      Path real = file.toRealPath();
+      Integer writer = writerInLog(real.resolveSibling(real.getFileName() + "-wal"));
+      if (writer == null) {
+        try (FileChannel in = FileChannel.open(real, StandardOpenOption.READ)) {
+          writer = readInt(in, WRITER_VERSION_OFFSET);
+        }
+      }
+      if (writer == null) {
         return false;
       }
-      int writer = ByteBuffer.wrap(header).getInt(WRITER_VERSION_OFFSET);
       String[] ours = sqliteVersion().split("\\.");
       int own =
           Integer.parseInt(ours[0]) * 1_000_000
@@ -422,6 +446,60 @@ public final class Book implements AutoCloseable {
       // It cannot be told, so the book is not offered for replacement.
       return true;
     }
+  }
+
+  /**
+   * The writer's version in the last copy of the first page in a write-ahead log, or null if the
+   * log has none: SQLite writes that page whenever the schema changes. As SQLite does, it stops at
+   * the first frame whose salts are not the log's own, which an earlier use of the log left. The
+   * checksums are not checked: at worst, a frame that was not finished keeps a book from being
+   * offered for replacement.
+   */
+  private static Integer writerInLog(Path wal) throws IOException {
+    if (!Files.exists(wal)) {
+      return null;
+    }
+    try (FileChannel in = FileChannel.open(wal, StandardOpenOption.READ)) {
+      ByteBuffer header = read(in, 0, WAL_HEADER_BYTES);
+      if (header == null || (header.getInt(0) & ~1) != WAL_MAGIC) {
+        return null;
+      }
+      int pageBytes = header.getInt(8);
+      if (pageBytes < MIN_PAGE_BYTES || pageBytes > 65_536 || Integer.bitCount(pageBytes) != 1) {
+        return null;
+      }
+      long salts = header.getLong(16);
+      Integer writer = null;
+      long at = WAL_HEADER_BYTES;
+      while (true) {
+        ByteBuffer frame = read(in, at, WAL_FRAME_HEADER_BYTES);
+        if (frame == null || frame.getLong(8) != salts) {
+          return writer;
+        }
+        if (frame.getInt(0) == 1) {
+          Integer found = readInt(in, at + WAL_FRAME_HEADER_BYTES + WRITER_VERSION_OFFSET);
+          writer = found == null ? writer : found;
+        }
+        at += WAL_FRAME_HEADER_BYTES + pageBytes;
+      }
+    }
+  }
+
+  /** The big-endian number at {@code at}, or null if the file ends before it does. */
+  private static Integer readInt(FileChannel in, long at) throws IOException {
+    ByteBuffer bytes = read(in, at, Integer.BYTES);
+    return bytes == null ? null : bytes.getInt(0);
+  }
+
+  /** {@code length} bytes from {@code at}, or null if the file ends before they do. */
+  private static ByteBuffer read(FileChannel in, long at, int length) throws IOException {
+    ByteBuffer bytes = ByteBuffer.allocate(length);
+    while (bytes.hasRemaining()) {
+      if (in.read(bytes, at + bytes.position()) < 0) {
+        return null;
+      }
+    }
+    return bytes;
   }
 
   /**

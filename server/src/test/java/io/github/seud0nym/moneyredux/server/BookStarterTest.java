@@ -29,6 +29,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -458,6 +460,84 @@ class BookStarterTest {
     byte[] book = Files.readAllBytes(file);
     startFails(file);
     assertArrayEquals(book, Files.readAllBytes(file));
+  }
+
+  /**
+   * A book whose unreadable view is only in its write-ahead log, as an app that was killed leaves
+   * it.
+   */
+  private Path bookWithAnUnreadableViewInItsLog() throws Exception {
+    Path source = plainBook("source.sqlite");
+    sql(source, "pragma wal_checkpoint(truncate)");
+    Path file = tmp.resolve(CANARY_BOOK_DIR + ".sqlite");
+    try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + source);
+        Statement st = c.createStatement()) {
+      st.execute("pragma journal_mode=wal");
+      st.execute("pragma writable_schema=on");
+      st.execute(
+          "insert into sqlite_master values('view','CANARY_VIEW_5d1e','CANARY_VIEW_5d1e',0,"
+              + "'create view CANARY_VIEW_5d1e as select CANARY_COL from CANARY_TABLE qualify CANARY_ZIP')");
+      // As any change to the schema does, this writes the first page.
+      st.execute("pragma schema_version = 9999");
+      // Copied while the connection is open, so the view is still only in the log.
+      Files.copy(source, file);
+      Files.copy(walOf(source), walOf(file));
+    }
+    return file;
+  }
+
+  private static Path walOf(Path file) {
+    return file.resolveSibling(file.getFileName() + "-wal");
+  }
+
+  /**
+   * Writes the SQLite version into every copy of the first page in the log, and its checksums anew,
+   * without which SQLite would ignore the log.
+   */
+  private static void setWriterInLog(Path wal, int version) throws IOException {
+    byte[] bytes = Files.readAllBytes(wal);
+    ByteBuffer log = ByteBuffer.wrap(bytes);
+    ByteBuffer words =
+        ByteBuffer.wrap(bytes)
+            .order((log.getInt(0) & 1) == 1 ? ByteOrder.BIG_ENDIAN : ByteOrder.LITTLE_ENDIAN);
+    int pageBytes = log.getInt(8);
+    int[] sum = {log.getInt(24), log.getInt(28)};
+    int changed = 0;
+    for (int at = 32; at + 24 + pageBytes <= bytes.length; at += 24 + pageBytes) {
+      if (log.getInt(at) == 1) {
+        log.putInt(at + 24 + 96, version);
+        changed++;
+      }
+      addToChecksum(sum, words, at, 8);
+      addToChecksum(sum, words, at + 24, pageBytes);
+      log.putInt(at + 16, sum[0]);
+      log.putInt(at + 20, sum[1]);
+    }
+    assertTrue(changed > 0, "the first page is in the log");
+    Files.write(wal, bytes);
+  }
+
+  private static void addToChecksum(int[] sum, ByteBuffer words, int from, int length) {
+    for (int i = from; i < from + length; i += 8) {
+      sum[0] += words.getInt(i) + sum[1];
+      sum[1] += words.getInt(i + 4) + sum[0];
+    }
+  }
+
+  @Test
+  void aSchemaInTheLogThatCannotBeReadStartsDamaged() throws Exception {
+    assertStartsDamaged(bookWithAnUnreadableViewInItsLog());
+  }
+
+  @Test
+  void aBookWhoseLogANewerSqliteWroteIsNotTakenForADamagedOne() throws Exception {
+    Path file = bookWithAnUnreadableViewInItsLog();
+    setWriterInLog(walOf(file), 3_999_000);
+    byte[] book = Files.readAllBytes(file);
+    byte[] wal = Files.readAllBytes(walOf(file));
+    startFails(file);
+    assertArrayEquals(book, Files.readAllBytes(file));
+    assertArrayEquals(wal, Files.readAllBytes(walOf(file)));
   }
 
   @Test

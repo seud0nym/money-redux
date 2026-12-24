@@ -40,6 +40,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A damaged book over HTTP (issue #527): the server starts, serves nothing from it, and a restore
@@ -404,15 +406,17 @@ class DamagedBookApiTest {
     assertNothingLogged();
   }
 
-  @Test
-  void aTruncatedEncryptedBookIsSetAsideWithItsKeyFile() throws Exception {
+  /** Cut short by a little, and to less than the bytes that tell an encrypted file from a plain. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aTruncatedEncryptedBookIsSetAsideWithItsKeyFile(boolean toAFewBytes) throws Exception {
     start(encryptedBook(sourcePath()));
     assertState(post("/api/book/unlock", "{\"password\":\"" + PASSWORD + "\"}"), "UNLOCKED", true);
     byte[] backup = backup();
 
     Path file = encryptedBook(bookPath());
     byte[] whole = Files.readAllBytes(file);
-    byte[] truncated = Arrays.copyOf(whole, whole.length - 100);
+    byte[] truncated = Arrays.copyOf(whole, toAFewBytes ? 10 : whole.length - 100);
     Files.write(file, truncated);
     byte[] keys = Files.readAllBytes(KeyFile.pathFor(file));
     start(file);
