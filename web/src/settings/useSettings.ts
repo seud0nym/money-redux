@@ -26,9 +26,21 @@ export function useSettings() {
   })
 }
 
+/** Makes the whole page format with these settings, as the server now has them. */
+export function useFollowSettings() {
+  const client = useQueryClient()
+  return async (data: UserSettings) => {
+    // An older formatting read still under way must not land after, and undo, this.
+    await client.cancelQueries({ queryKey: FORMAT_SETTINGS_KEY })
+    // (A failed first read holds an entry without data, which this must still fill.)
+    if (client.getQueryState(FORMAT_SETTINGS_KEY)) client.setQueryData(FORMAT_SETTINGS_KEY, data)
+  }
+}
+
 /** Saves the four settings of the form, leaving the forecast choice as it is; the server's answer replaces the cached ones. */
 export function useSaveSettings() {
   const client = useQueryClient()
+  const follow = useFollowSettings()
   return useMutation({
     mutationFn: async (body: UserSettingsInput) => {
       const { data, error } = await api.PUT('/api/settings', { body })
@@ -39,11 +51,8 @@ export function useSaveSettings() {
       // Only update a read that is still held: recreating a collected one would, with the read
       // never repeated, hide a later change made elsewhere.
       if (client.getQueryData(KEY)) client.setQueryData(KEY, data)
-      // An older formatting read still under way must not land after, and undo, this save.
-      await client.cancelQueries({ queryKey: FORMAT_SETTINGS_KEY })
       // The whole page's formatting follows the saved settings.
-      // (A failed first read holds an entry without data, which a save must still fill.)
-      if (client.getQueryState(FORMAT_SETTINGS_KEY)) client.setQueryData(FORMAT_SETTINGS_KEY, data)
+      await follow(data)
     },
   })
 }

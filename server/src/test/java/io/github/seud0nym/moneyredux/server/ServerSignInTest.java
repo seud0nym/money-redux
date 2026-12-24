@@ -362,12 +362,19 @@ class ServerSignInTest {
             + "'");
   }
 
-  private static String settings(String locale, int fyMonth) {
+  private Resp saveSettings(String locale, int fyMonth, String cookie) throws Exception {
+    long version = get("/api/settings", cookie).json().get("version").asLong();
+    return send("PUT", "/api/settings", settings(locale, fyMonth, version), cookie);
+  }
+
+  private static String settings(String locale, int fyMonth, long version) {
     return "{\"locale\":\""
         + locale
         + "\",\"fyStartMonth\":"
         + fyMonth
-        + ",\"fyStartDay\":1,\"firstDayOfWeek\":1}";
+        + ",\"fyStartDay\":1,\"firstDayOfWeek\":1,\"version\":"
+        + version
+        + "}";
   }
 
   private static void assertOwnerOnly(Path file) throws Exception {
@@ -870,10 +877,10 @@ class ServerSignInTest {
     assertEquals("nl-NL|4|6|3", settingsOf(subject));
     assertEquals(ALICE, sql("select display_name from app_user where subject = '" + subject + "'"));
 
-    assertEquals(200, send("PUT", "/api/settings", settings("en-AU", 7), alice).status());
+    assertEquals(200, saveSettings("en-AU", 7, alice).status());
     String bob = addBob(alice);
     assertEquals("nl-NL|4|6|3", settingsOf(BOB.toLowerCase(Locale.ROOT)));
-    assertEquals(200, send("PUT", "/api/settings", settings("de-DE", 2), bob).status());
+    assertEquals(200, saveSettings("de-DE", 2, bob).status());
 
     assertEquals("en-AU", get("/api/settings", alice).json().get("locale").asText());
     assertEquals("de-DE", get("/api/settings", bob).json().get("locale").asText());
@@ -909,7 +916,7 @@ class ServerSignInTest {
     String bob = addBob(alice);
     Resp unlocked = post("/api/book/unlock", "{\"password\":\"" + BOOK_PW + "\"}", alice);
     assertEquals(200, unlocked.status(), unlocked.body());
-    assertEquals(200, send("PUT", "/api/settings", settings("de-DE", 2), bob).status());
+    assertEquals(200, saveSettings("de-DE", 2, bob).status());
     assertNotEquals("de-DE", get("/api/settings", alice).json().get("locale").asText());
   }
 

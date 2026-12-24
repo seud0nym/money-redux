@@ -9,7 +9,7 @@ import { createI18n } from '../i18n'
 import { SettingsPage } from './SettingsPage'
 
 // Synthetic data only.
-const current = { locale: 'en-US', fyStartMonth: 1, fyStartDay: 1, firstDayOfWeek: 7 }
+const current = { locale: 'en-US', fyStartMonth: 1, fyStartDay: 1, firstDayOfWeek: 7, version: 10 }
 
 const get = vi.fn()
 const put = vi.fn()
@@ -57,7 +57,7 @@ describe('SettingsPage', () => {
 
   it('saves every field and confirms', async () => {
     put.mockResolvedValue({
-      data: { locale: 'en-AU', fyStartMonth: 7, fyStartDay: 1, firstDayOfWeek: 1 },
+      data: { locale: 'en-AU', fyStartMonth: 7, fyStartDay: 1, firstDayOfWeek: 1, version: 11 },
     })
     renderPage()
     const user = userEvent.setup()
@@ -70,8 +70,12 @@ describe('SettingsPage', () => {
 
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument()
     expect(put).toHaveBeenCalledWith('/api/settings', {
-      body: { locale: 'en-AU', fyStartMonth: 7, fyStartDay: 1, firstDayOfWeek: 1 },
+      body: { locale: 'en-AU', fyStartMonth: 7, fyStartDay: 1, firstDayOfWeek: 1, version: 10 },
     })
+    // The next save is made from the version the last one answered with.
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
+    expect(put.mock.calls[1][1].body.version).toBe(11)
   })
 
   it.each([
@@ -133,6 +137,29 @@ describe('SettingsPage', () => {
     get.mockResolvedValue({ data: { ...current, locale: 'en-GB' } })
     renderPage(client)
     expect(await screen.findByLabelText('Locale')).toHaveValue('en-GB')
+  })
+
+  it('reloads the settings when a save is refused as stale, and saves from the new version', async () => {
+    put.mockResolvedValueOnce({ error: { code: 'STALE', params: {} } })
+    renderPage()
+    const user = userEvent.setup()
+    const locale = await screen.findByLabelText('Locale')
+    await user.clear(locale)
+    await user.type(locale, 'en-AU')
+    get.mockResolvedValue({ data: { ...current, locale: 'en-GB', fyStartMonth: 4, version: 12 } })
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText(/changed elsewhere, so nothing was saved/)).toBeInTheDocument()
+    expect(locale).toHaveValue('en-GB')
+    expect(screen.getByLabelText('Financial year starts in')).toHaveValue('4')
+    expect(screen.queryByText(/This transaction/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Settings saved.')).not.toBeInTheDocument()
+
+    put.mockResolvedValue({ data: { ...current, locale: 'en-GB', version: 13 } })
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument()
+    expect(put.mock.calls[1][1].body.version).toBe(12)
+    expect(screen.queryByText(/changed elsewhere/)).not.toBeInTheDocument()
   })
 
   it('shows a failed load with a retry', async () => {
