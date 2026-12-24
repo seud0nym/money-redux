@@ -67,28 +67,24 @@ jobs:
             python3 -I "$t"
           done
 
+      # The plugin is named in full because the short form (spotless:check) makes Maven look the name up on Maven
+      # Central even with everything cached, and a refused lookup is retried for minutes.
       - name: Java format (Spotless)
-        run: mvn -B -ntp spotless:check
+        run: mvn -B -ntp com.diffplug.spotless:spotless-maven-plugin:check
 
       # SQLCipher's own CLI, for the proof that an encrypted book opens in it with the hex key and that a file it
       # writes opens in the app (D18.1). The test is skipped where the CLI is missing, except here.
       - name: Install the SQLCipher CLI
         run: sudo apt-get update -q && sudo apt-get install -y -q sqlcipher
 
-      # Also runs the web build: generated API types, type check, bundle, ESLint, Prettier check and Vitest.
+      # Also runs the web build: generated API types, type check and bundle. Its lint and tests run in the web job
+      # (web.check.skip).
+      # forkCount=1C: one test JVM per core (see the windows job for what that asks of a test).
       # The server runs on sqlite-jdbc-crypt, its driver (D18.1); the sqlite-xerial job runs it on xerial's.
       - name: Build and test
         env:
           MONEYREDUX_REQUIRE_SQLCIPHER_CLI: 'true'
-        run: mvn -B -ntp verify
-
-      # Layout needs a real browser, which the Maven build does not ask of whoever runs it, so these run here. The
-      # web's packages and generated API types are already there from the build above.
-      - name: Layout tests (real browser)
-        working-directory: web
-        run: |
-          npx playwright install --with-deps chromium
-          npm run test:layout
+        run: mvn -B -ntp verify -Dweb.check.skip=true -DforkCount=1C
 
       # The shaded jar must start on its own and serve the bundled web UI and the API.
       - name: Smoke test the runnable jar
@@ -103,6 +99,61 @@ jobs:
           name: jar
           path: server/target/money-redux.jar
           if-no-files-found: error
+
+  # The web UI's lint, unit tests and layout tests, beside the build job rather than inside it, so that they do not
+  # add to its time. The build job still type-checks and bundles the web UI into the jar.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      # Restore only: the build job saves this cache (see there).
+      - name: Restore the Maven repository
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-full-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-full-${{ runner.os }}-
+
+      - name: Set up Node (version from web/.nvmrc)
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # Compiling the server writes the OpenAPI description, which the web's API types are generated from.
+      - name: Compile the server
+        run: mvn -B -ntp process-classes -pl server -am -Dweb.skip=true
+
+      - name: Install the web packages
+        working-directory: web
+        run: npm ci
+
+      - name: Generate the API types
+        working-directory: web
+        run: npm run generate:api
+
+      - name: Lint
+        working-directory: web
+        run: npm run lint
+
+      - name: Unit tests
+        working-directory: web
+        run: npm test
+
+      # Layout needs a real browser, which the Maven build does not ask of whoever runs it, so these run only here.
+      - name: Layout tests (real browser)
+        working-directory: web
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:layout
 
   # Builds the Docker image (never pushed) and checks that it starts and answers, so a change to the Dockerfile or
   # to its base image (Dependabot proposes those) is verified before merge, not first at publish time on main.
@@ -162,7 +213,7 @@ jobs:
   # D18.1: the same server build and tests on xerial's driver, so the server can fall back to it if sqlite-jdbc-crypt
   # falls behind on a fix. Plain books only: the encryption tests check that an encrypted book refuses to open there.
   # Allowed to fail (the job shows red in the checks list but does not block a merge); it is how we learn early if
-  # the fallback breaks.
+  # the fallback breaks. No web build: it does not depend on the driver.
   sqlite-xerial:
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -183,19 +234,12 @@ jobs:
           key: maven-full-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-full-${{ runner.os }}-
 
-      - name: Set up Node (version from web/.nvmrc)
-        uses: actions/setup-node@v7
-        with:
-          node-version-file: web/.nvmrc
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
       - name: Build and test the server on xerial's driver
-        run: mvn -B -ntp verify -pl server -am -Psqlite-xerial
+        run: mvn -B -ntp verify -pl server -am -Psqlite-xerial -Dweb.skip=true -DforkCount=1C
 
   # The app is aimed at Windows desktops, where file permissions, instance locks and data-folder handling behave
   # differently (the owner-only ACL checks run only here; on Linux they are skipped). Java modules only: the web
-  # build and its tests do not depend on the operating system and run in the build job.
+  # build and its tests do not depend on the operating system and run in the build and web jobs.
   windows:
     runs-on: windows-latest
     # A run whose test classes ran one at a time took up to about 17 minutes (#407), so they are spread over one test
