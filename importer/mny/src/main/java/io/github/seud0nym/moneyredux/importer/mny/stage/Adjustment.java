@@ -125,6 +125,11 @@ public enum Adjustment {
    */
   LOAN_SPLIT_UNSUPPORTED,
   /**
+   * Security type (SEC.sct) missing or not seen before; staged as kind 'other' with the code kept.
+   * {@code stage.code_count entity=SECURITY column=sct} gives the count per code (-1 for none).
+   */
+  SECURITY_TYPE_UNKNOWN,
+  /**
    * Security with no price-list entry: its latest transaction price was staged as its price
    * (Money's last price).
    */

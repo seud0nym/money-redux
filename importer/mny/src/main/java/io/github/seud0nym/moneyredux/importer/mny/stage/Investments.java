@@ -63,6 +63,22 @@ public final class Investments {
           Map.entry(22L, 1),
           Map.entry(35L, 1));
 
+  /**
+   * Staging kind per Money security type code (SEC.sct), named from the synthetic sample
+   * (2026-12-24), whose securities are named after their type. 6 and 8 have not been seen. 10 is
+   * Money's own "other"; 9 is on the {@code *Cash*} row Money makes itself.
+   */
+  static final Map<Long, String> SECURITY_KINDS =
+      Map.of(
+          1L, "share",
+          2L, "managed_fund",
+          3L, "bond",
+          4L, "cash",
+          5L, "bond",
+          7L, "index",
+          9L, "cash",
+          10L, "other");
+
   public record SecRow(long hsec, String name, String symbol, Long sct, boolean hidden) {}
 
   public record PriceRow(long hsp, long hsec, String dt, Double price) {}
@@ -82,7 +98,8 @@ public final class Investments {
       Long hlotOpen,
       Long lott) {}
 
-  public record Security(long id, String name, String symbol, Long srcType, boolean hidden) {}
+  public record Security(
+      long id, String name, String symbol, String kind, Long srcType, boolean hidden) {}
 
   /**
    * {@code fromTransaction}: no price-list entry; the security's latest transaction price, as Money
@@ -174,8 +191,13 @@ public final class Investments {
         name = "Security " + r.hsec();
         tally.add(Adjustment.NAME_MISSING);
       }
+      String kind = r.sct() == null ? null : SECURITY_KINDS.get(r.sct());
+      if (kind == null) {
+        kind = "other";
+        tally.add(Adjustment.SECURITY_TYPE_UNKNOWN);
+      }
       securities.add(
-          new Security(r.hsec(), name, MoneyValues.clean(r.symbol()), r.sct(), r.hidden()));
+          new Security(r.hsec(), name, MoneyValues.clean(r.symbol()), kind, r.sct(), r.hidden()));
     }
 
     // Prices: one per security and day; on a tie the latest entered (highest hsp) wins.

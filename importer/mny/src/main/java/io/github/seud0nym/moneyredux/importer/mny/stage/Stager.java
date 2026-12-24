@@ -1375,13 +1375,14 @@ public final class Stager {
     try (PreparedStatement ps =
         conn.prepareStatement(
             "INSERT INTO security (id, name, symbol, kind, is_closed,"
-                + " src_type, is_hidden) VALUES (?, ?, ?, 'other', 0, ?, ?)")) {
+                + " src_type, is_hidden) VALUES (?, ?, ?, ?, 0, ?, ?)")) {
       for (Investments.Security x : t.invest().securities()) {
         ps.setLong(1, x.id());
         ps.setString(2, x.name());
         setText(ps, 3, x.symbol());
-        setLong(ps, 4, x.srcType());
-        ps.setInt(5, x.hidden() ? 1 : 0);
+        ps.setString(4, x.kind());
+        setLong(ps, 5, x.srcType());
+        ps.setInt(6, x.hidden() ? 1 : 0);
         ps.addBatch();
       }
       ps.executeBatch();

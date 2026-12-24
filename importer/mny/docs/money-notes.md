@@ -383,6 +383,23 @@ head row):
 - Money keeps an open lot of quantity 0 for a short position (sample: 2, from Short Sell and Transfer In Short). It
   holds nothing; the app import skips it, counted.
 
+- Security types (`SEC.sct`), verified on the synthetic sample (2026-12-24), whose securities are named after their
+  type:
+
+  | `sct` | Securities in the sample | Staged `kind` |
+  |---|---|---|
+  | 1 | Telstra | `share` |
+  | 2 | Unit Trust | `managed_fund` |
+  | 3 | Savings Bond | `bond` |
+  | 4 | Cash Management Trust | `cash` |
+  | 5 | Corporate Bond, Government Bond, Other Bond | `bond` |
+  | 7 | Index, and Money's three built-in indexes | `index` |
+  | 9 | `*Cash*`, a row Money makes itself | `cash` |
+  | 10 | Other, CoSuper, PerSuper, Transferrable | `other` |
+
+  6 and 8 not seen: an option and a term deposit are likely **(unverified)**. Money has no type for ETFs,
+  superannuation or crypto: they carry whichever type they were given.
+
 - `TRN_INV` rows join to `TRN` by `htrn`; `act` is the activity type, `hsec` the security. `SP` holds prices over time.
 - Staging carries only today's holdings and the latest prices. The extractor computes quantities from the full history,
   including splits, and the result is checked by comparing market value with what Money displays. **(unverified)**

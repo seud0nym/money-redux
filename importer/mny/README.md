@@ -143,7 +143,7 @@ an investment account stays in `txn`, so an investment account's own cash is sti
 
 | Staging | Rule |
 |---|---|
-| `security` | One row per `SEC` row: `szFull`, `szSymbol`, raw type code `sct` (`src_type`), `fHidden` (`is_hidden`). `kind` stays `other` until the `sct` mapping is known. |
+| `security` | One row per `SEC` row: `szFull`, `szSymbol`, raw type code `sct` (`src_type`), `fHidden` (`is_hidden`). `kind` comes from `sct` (codes in `docs/money-notes.md`). No code, or one not in that table, stages as `other` and is counted as `SECURITY_TYPE_UNKNOWN`; `stage.code_count entity=SECURITY column=sct src_type=N count=N` gives the count per code (-1 for none). |
 | `security_price` | `SP` prices as micros (half-even from Money's doubles), one per security and day; on a same-day tie the latest entered (highest `hsp`) wins. Prices for unknown securities or without a usable date are skipped and counted. |
 | `investment_txn` detail | `TRN_INV` adds quantity (x1e6, unsigned as stored), price, commission and interest to its investment transaction. |
 | `holding` | Per account and security: the sum over non-void investment transactions of `effect(act) x qty`. Effects found on the real file by the value search: 1, 9, 10 and 32 add; 2, 13 and 33 remove; others none (6, assumed to add, does not occur and is **(unverified)**). Holdings below zero are not staged: they are logged by id and listed in the report. |
