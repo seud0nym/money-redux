@@ -20,6 +20,7 @@ import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { parseAmount } from '../lib/amount'
 import { UNKNOWN_AMOUNT as UNKNOWN } from '../app/Amount'
+import classes from '../app/listTable.module.css'
 import { RowAction } from '../app/RowAction'
 import type { MinorUnits } from '../lib/currency'
 import { formatDate, today } from '../lib/date'
@@ -35,6 +36,9 @@ import {
   type Holding,
   type InvestmentAccount,
 } from './useInvestments'
+
+/** The columns of the table of accounts. */
+const COLUMNS = 8
 
 /** A cents figure, or a dash when the server could not work it out. */
 function money(
@@ -132,28 +136,43 @@ function HoldingRow({
   return (
     <Table.Tr>
       <Table.Td>
-        {h.securityName}
-        {h.symbol && (
-          <Text span c="dimmed" ml="xs">
-            {h.symbol}
-          </Text>
-        )}
+        <div className={classes.name}>
+          {h.securityName}
+          {h.symbol && (
+            <Text span c="dimmed" ml="xs" className={classes.amount}>
+              {h.symbol}
+            </Text>
+          )}
+        </div>
       </Table.Td>
-      <Table.Td ta="right">{formatScaled(h.quantityE8, 8, locale)}</Table.Td>
-      <Table.Td ta="right">
-        {h.priceE10 == null ? UNKNOWN : formatScaled(h.priceE10, 10, locale, 2, 10)}
+      <Table.Td ta="right" className={classes.amount}>
+        {formatScaled(h.quantityE8, 8, locale)}
+      </Table.Td>
+      <Table.Td ta="right" className={classes.wide}>
+        <span className={classes.amount}>
+          {h.priceE10 == null ? UNKNOWN : formatScaled(h.priceE10, 10, locale, 2, 10)}
+        </span>
         {h.priceOn && (
-          <Text span c="dimmed" size="xs" ml="xs">
-            {formatDate(h.priceOn, locale)}
-          </Text>
+          <>
+            {' '}
+            <Text span c="dimmed" size="xs" ml={4} className={classes.amount}>
+              {formatDate(h.priceOn, locale)}
+            </Text>
+          </>
         )}
       </Table.Td>
-      <Table.Td ta="right">{money(h.marketValueCents, h.currency, units, locale)}</Table.Td>
-      <Table.Td ta="right">{money(h.costBasisCents, account.currency, units, locale)}</Table.Td>
-      <Table.Td ta="right">
+      <Table.Td ta="right" className={classes.amount}>
+        {money(h.marketValueCents, h.currency, units, locale)}
+      </Table.Td>
+      <Table.Td ta="right" className={classes.amount}>
+        {money(h.costBasisCents, account.currency, units, locale)}
+      </Table.Td>
+      <Table.Td ta="right" className={classes.amount}>
         {money(h.unrealisedGainCents, account.currency, units, locale)}
       </Table.Td>
-      <Table.Td ta="right">{money(h.realisedGainCents, account.currency, units, locale)}</Table.Td>
+      <Table.Td ta="right" className={classes.amount}>
+        {money(h.realisedGainCents, account.currency, units, locale)}
+      </Table.Td>
       <Table.Td>
         <RowAction
           icon={IconCoin}
@@ -182,8 +201,12 @@ function AmountRow({
   const Cell = total ? Table.Th : Table.Td
   return (
     <Table.Tr data-testid={testId}>
-      <Cell colSpan={3}>{label}</Cell>
-      <Cell ta="right">{amount}</Cell>
+      <Cell colSpan={3}>
+        <div className={classes.name}>{label}</div>
+      </Cell>
+      <Cell ta="right" className={classes.amount}>
+        {amount}
+      </Cell>
       <Cell colSpan={4} />
     </Table.Tr>
   )
@@ -314,7 +337,8 @@ function ValuationForm({
   )
 }
 
-function AccountSection({
+/** One account, as a row group of the page's table. */
+function AccountGroup({
   account: a,
   units,
   locale,
@@ -324,75 +348,103 @@ function AccountSection({
   locale?: string
 }) {
   const { t } = useTranslation()
+  const total = (cents: number | null | undefined) => (
+    <Table.Th ta="right" className={classes.amount}>
+      {money(cents, a.currency, units, locale)}
+    </Table.Th>
+  )
   return (
-    <Stack gap="xs" component="section" aria-label={a.name}>
-      <Group justify="space-between">
-        <Title order={2} size="h4">
-          {a.name}
-          {a.closed && (
-            <Text span c="dimmed" ml="xs">
-              {t('accounts.closedTag')}
+    <Table.Tbody aria-label={a.name}>
+      <Table.Tr>
+        <Table.Th colSpan={COLUMNS} scope="rowgroup" className={classes.groupHeading}>
+          <Group justify="space-between" className={classes.across}>
+            <Title order={2} size="h4">
+              {a.name}
+              {a.closed && (
+                <Text span c="dimmed" ml="xs">
+                  {t('accounts.closedTag')}
+                </Text>
+              )}
+            </Title>
+            <Text fw="normal" data-testid="account-value">
+              {t('investments.accountValue', {
+                value: money(a.valueCents, a.currency, units, locale),
+              })}
             </Text>
-          )}
-        </Title>
-        <Text data-testid="account-value">
-          {t('investments.accountValue', { value: money(a.valueCents, a.currency, units, locale) })}
-        </Text>
-      </Group>
+          </Group>
+        </Table.Th>
+      </Table.Tr>
       {a.valueOnly ? (
-        <Stack gap="xs">
-          <Text c="dimmed">
-            {a.valuedOn
-              ? t('investments.valuedOn', { date: formatDate(a.valuedOn, locale) })
-              : t('investments.neverValued')}
-          </Text>
-          {!a.closed && <ValuationForm account={a} units={units} locale={locale} />}
-        </Stack>
+        <Table.Tr>
+          <Table.Td colSpan={COLUMNS}>
+            <Stack gap="xs" className={classes.across}>
+              <Text c="dimmed">
+                {a.valuedOn
+                  ? t('investments.valuedOn', { date: formatDate(a.valuedOn, locale) })
+                  : t('investments.neverValued')}
+              </Text>
+              {!a.closed && <ValuationForm account={a} units={units} locale={locale} />}
+            </Stack>
+          </Table.Td>
+        </Table.Tr>
       ) : (
-        <Table>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>{t('investments.security')}</Table.Th>
-              <Table.Th ta="right">{t('investments.quantity')}</Table.Th>
-              <Table.Th ta="right">{t('investments.price')}</Table.Th>
-              <Table.Th ta="right">{t('investments.marketValue')}</Table.Th>
-              <Table.Th ta="right">{t('investments.costBasis')}</Table.Th>
-              <Table.Th ta="right">{t('investments.unrealised')}</Table.Th>
-              <Table.Th ta="right">{t('investments.realised')}</Table.Th>
-              <Table.Th />
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {a.holdings.map((h) => (
-              <HoldingRow
-                key={h.securityUid}
-                holding={h}
-                account={a}
-                units={units}
-                locale={locale}
-              />
-            ))}
-          </Table.Tbody>
-          <Table.Tfoot>
-            <Table.Tr data-testid="account-total">
-              <Table.Th>{t('accounts.total')}</Table.Th>
-              <Table.Th />
-              <Table.Th />
-              <Table.Th ta="right">{money(a.marketValueCents, a.currency, units, locale)}</Table.Th>
-              <Table.Th ta="right">{money(a.costBasisCents, a.currency, units, locale)}</Table.Th>
-              <Table.Th ta="right">
-                {money(a.unrealisedGainCents, a.currency, units, locale)}
-              </Table.Th>
-              <Table.Th ta="right">
-                {money(a.realisedGainCents, a.currency, units, locale)}
-              </Table.Th>
-              <Table.Th />
-            </Table.Tr>
-            <CashRows account={a} units={units} locale={locale} />
-          </Table.Tfoot>
-        </Table>
+        <>
+          {a.holdings.map((h) => (
+            <HoldingRow key={h.securityUid} holding={h} account={a} units={units} locale={locale} />
+          ))}
+          <Table.Tr data-testid="account-total">
+            <Table.Th scope="row">{t('accounts.total')}</Table.Th>
+            <Table.Th />
+            <Table.Th />
+            {total(a.marketValueCents)}
+            {total(a.costBasisCents)}
+            {total(a.unrealisedGainCents)}
+            {total(a.realisedGainCents)}
+            <Table.Th />
+          </Table.Tr>
+          <CashRows account={a} units={units} locale={locale} />
+        </>
       )}
-    </Stack>
+    </Table.Tbody>
+  )
+}
+
+/** The accounts and their holdings: one table, so that the columns line up between accounts. */
+function AccountsTable({
+  accounts,
+  units,
+  locale,
+}: {
+  accounts: InvestmentAccount[]
+  units: MinorUnits
+  locale?: string
+}) {
+  const { t } = useTranslation()
+  const heading = (label: string) => (
+    <Table.Th ta="right" className={classes.wide}>
+      {label}
+    </Table.Th>
+  )
+  return (
+    <Table>
+      {accounts.some((a) => !a.valueOnly) && (
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th className={classes.nameHeading}>{t('investments.security')}</Table.Th>
+            {heading(t('investments.quantity'))}
+            {heading(t('investments.price'))}
+            {heading(t('investments.marketValue'))}
+            {heading(t('investments.costBasis'))}
+            {heading(t('investments.unrealised'))}
+            {heading(t('investments.realised'))}
+            <Table.Th />
+          </Table.Tr>
+        </Table.Thead>
+      )}
+      {accounts.map((a) => (
+        <AccountGroup key={a.uid} account={a} units={units} locale={locale} />
+      ))}
+    </Table>
   )
 }
 
@@ -489,9 +541,7 @@ export function InvestmentsPage() {
       </Group>
       {shown.length === 0 && <Text c="dimmed">{t('investments.empty')}</Text>}
       {shown.length > 0 && <GrandTotals accounts={shown} units={units.data} locale={locale} />}
-      {shown.map((a) => (
-        <AccountSection key={a.uid} account={a} units={units.data} locale={locale} />
-      ))}
+      {shown.length > 0 && <AccountsTable accounts={shown} units={units.data} locale={locale} />}
       <SecuritiesSection />
     </Stack>
   )
