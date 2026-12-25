@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 
 /**
  * {@code GET /api/bills}: the coming occurrences of active schedules. {@code POST
@@ -357,6 +358,7 @@ final class BillsHandler {
       LocalDate postedOn,
       CardAmount card,
       LocalDate today) {
+    lockForWrite(dsl);
     ScheduleStore.Loaded s = ScheduleStore.byUid(dsl, uid);
     if (s == null) {
       throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
@@ -376,6 +378,14 @@ final class BillsHandler {
       throw conflict(ErrorCode.BILL_CHANGED);
     }
     return move(dsl, s, a, enter, postedOn, card, today);
+  }
+
+  /**
+   * Takes the database's write lock before anything is read, as {@link TxnStore} does: a write
+   * committed between the reads and this transaction's own would otherwise make it fail.
+   */
+  static void lockForWrite(DSLContext dsl) {
+    dsl.update(SCHEDULE).set(SCHEDULE.ID, SCHEDULE.ID).where(DSL.falseCondition()).execute();
   }
 
   /**

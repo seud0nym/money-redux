@@ -237,6 +237,10 @@ describe('the window WebSocket', () => {
       'register',
       'spending',
       'card-payment',
+      'statement',
+      'statements',
+      'investments',
+      'portfolio',
     ]
     const keys = [...refreshed, 'schedule', 'securities']
     for (const key of keys) client.setQueryData([key], [])

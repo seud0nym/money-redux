@@ -322,7 +322,14 @@ export function useImportEvents(): boolean {
         // A schedule changed, or one of its bills was entered: by a window, or by the server when due.
         if (message.type === 'change' && message.entity === 'schedule') {
           refreshAfterBill(client)
-          for (const key of ['spending', 'card-payment']) {
+          for (const key of [
+            'spending',
+            'card-payment',
+            'statement',
+            'statements',
+            'investments',
+            'portfolio',
+          ]) {
             void client.invalidateQueries({ queryKey: [key] })
           }
           return

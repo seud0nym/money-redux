@@ -350,6 +350,55 @@ class AutoEnterTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void enteringByHandWaitsForAnotherWriteInsteadOfFailing() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "monthly", 1, "2025-01-05", "2025-01-05");
+    String body = billBody("2025-01-05", null, billVersion(s));
+    exec("begin immediate");
+    txn(a, "2025-01-02", -5);
+
+    CompletableFuture<HttpResponse<String>> request =
+        http.sendAsync(
+            HttpRequest.newBuilder(
+                    URI.create("http://127.0.0.1:" + app.port() + "/api/bills/" + s + "/enter"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    Thread.sleep(700);
+    exec("commit");
+
+    assertEquals(201, request.get(20, TimeUnit.SECONDS).statusCode());
+    assertEquals(List.of("2025-01-02 -5", "2025-01-05 -100"), written());
+  }
+
+  @Test
+  void anImportStartedDuringAnEntryWaitsForIt() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    automatic(a, -100, "weekly", "2025-01-03");
+    exec("begin immediate");
+    CompletableFuture<HttpResponse<String>> request =
+        http.sendAsync(
+            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + "/api/bills"))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    // The pass is now in its first entry, waiting for this write.
+    Thread.sleep(700);
+    CompletableFuture<ImportStatus> started =
+        CompletableFuture.supplyAsync(
+            () ->
+                imports.start(
+                    new ByteArrayInputStream(new byte[1]), 1, null, MnyImport.Confirmed.NONE));
+    Thread.sleep(200);
+    assertFalse(started.isDone());
+    exec("commit");
+
+    assertEquals(ImportStatus.RUNNING, started.get(20, TimeUnit.SECONDS).state());
+    assertEquals(200, request.get(20, TimeUnit.SECONDS).statusCode());
+    assertTrue(written().contains("2025-01-03 -100"));
+  }
+
+  @Test
   void nothingIsEnteredWhileAnImportRuns() throws Exception {
     automatic(account("CANARY_CHEQUE", "bank"), -100, "monthly", TODAY);
     imports.start(new ByteArrayInputStream(new byte[1]), 1, null, MnyImport.Confirmed.NONE);
