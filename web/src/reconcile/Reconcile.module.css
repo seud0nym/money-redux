@@ -1,0 +1,94 @@
+/* All the height the shell has for a page, so that the list can take what the rest leaves. */
+.page {
+  flex: 1 0 auto;
+}
+
+/* The figures beside the list, as Money shows them; above it in a narrow window. */
+.ticking {
+  display: flex;
+  flex: 1 0 auto;
+  gap: var(--mantine-spacing-md);
+}
+
+.side {
+  display: flex;
+  flex: 0 0 15rem;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+}
+
+.figures dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.25rem var(--mantine-spacing-sm);
+}
+
+.pair {
+  display: contents;
+}
+
+.figures dt {
+  margin: 0;
+}
+
+.figures dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+}
+
+@media (max-width: 48em) {
+  .ticking {
+    flex-direction: column;
+    gap: var(--mantine-spacing-xs);
+  }
+
+  /* The figures and buttons join the column of the page, so that the figures can stay in view
+     while it scrolls past the list and the entry form. */
+  .side {
+    display: contents;
+  }
+
+  .figures {
+    position: sticky;
+    top: var(--app-shell-header-offset, 0px);
+    z-index: 2;
+    background: var(--mantine-color-body);
+    font-size: var(--mantine-font-size-sm);
+  }
+
+  /* Two figures to a line, each under its name, to leave room for the list. */
+  .figures dl {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+
+  .pair {
+    display: block;
+  }
+
+  .figures dd {
+    text-align: left;
+  }
+
+  .list {
+    flex: 1 0 auto;
+  }
+}
+
+.form {
+  max-width: 48rem;
+}
+
+.amount input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

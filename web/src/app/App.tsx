@@ -14,6 +14,7 @@ import { InvestmentsPage } from '../investments/InvestmentsPage'
 import { ImportPage } from '../importer/ImportPage'
 import { CategoriesPage } from '../lists/CategoriesPage'
 import { PayeesPage } from '../lists/PayeesPage'
+import { ReconcilePage } from '../reconcile/ReconcilePage'
 import { RegisterPage } from '../register/RegisterPage'
 import { AwaitFormatSettings, FormatSettingsProvider } from '../settings/FormatSettings'
 import { SettingsPage } from '../settings/SettingsPage'
@@ -83,6 +84,14 @@ export function App({ stillUnlocked }: { stillUnlocked?: boolean }) {
                   element={
                     <AwaitFormatSettings>
                       <RegisterPage />
+                    </AwaitFormatSettings>
+                  }
+                />
+                <Route
+                  path="accounts/:uid/reconcile"
+                  element={
+                    <AwaitFormatSettings>
+                      <ReconcilePage />
                     </AwaitFormatSettings>
                   }
                 />

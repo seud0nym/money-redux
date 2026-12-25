@@ -303,6 +303,15 @@ class StatementsApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void theListSaysWhetherTheAccountCameFromMoney() throws Exception {
+    assertFalse(get(list(chq), 200).get("fromMoney").asBoolean());
+
+    exec("update account set mny_id = 1 where uid = ?", chq);
+
+    assertTrue(get(list(chq), 200).get("fromMoney").asBoolean());
+  }
+
+  @Test
   void startingReturnsTheStatementAsEntered() throws Exception {
     JsonNode d = start(100, 250);
 
