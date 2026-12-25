@@ -108,9 +108,19 @@ final class UserAccounts {
     }
   }
 
+  /** The folder's fsync, {@link KeyFile#syncFolder}; the tests pass one that fails. */
+  @FunctionalInterface
+  interface FolderSync {
+    void sync(Path file) throws IOException;
+  }
+
   private final Path file;
   private final PasswordKey.Params params;
   private final Log log;
+  private final FolderSync folderSync;
+
+  /** The file in use is in place, but the folder's sync after it failed. */
+  private boolean unsynced;
 
   /** By subject, in the order made. */
   private Map<String, Account> accounts;
@@ -125,7 +135,8 @@ final class UserAccounts {
    * @throws FileException the file is there but cannot be read as one: never taken for no accounts,
    *     which would let a new first account be made
    */
-  UserAccounts(Path file, PasswordKey.Params params, Log log) {
+  UserAccounts(Path file, PasswordKey.Params params, Log log, FolderSync folderSync) {
+    this.folderSync = folderSync;
     this.file = file;
     this.params = params;
     this.log = log;
@@ -143,6 +154,18 @@ final class UserAccounts {
 
   boolean isEmpty() {
     return accounts.isEmpty();
+  }
+
+  /** Whether the accounts in use might not survive a power cut: the folder could not be synced. */
+  boolean unsynced() {
+    return unsynced;
+  }
+
+  /** Tries the folder's sync again, if the last one failed. */
+  void syncIfUnsynced() {
+    if (unsynced) {
+      syncFolder();
+    }
   }
 
   /** Every account's {@link User#holder}. */
@@ -349,6 +372,8 @@ final class UserAccounts {
 
   /** Writes a new file and puts it in place of the old in one step; only then are they in use. */
   private void save(Map<String, Account> changed) {
+    // The change before this one, should this one not get as far as the disk.
+    syncIfUnsynced();
     ObjectNode root = JSON.createObjectNode().put("format", FORMAT);
     var list = root.putArray("accounts");
     for (Account a : changed.values()) {
@@ -374,10 +399,22 @@ final class UserAccounts {
       throw new FileException(e);
     }
     accounts = changed;
+    syncFolder();
+  }
+
+  /**
+   * Syncs the folder, so that the file now in place is the one found after a power cut. If it
+   * cannot, the file is still in use, and {@link #unsynced} until a later sync.
+   */
+  private void syncFolder() {
     try {
-      KeyFile.syncFolder(file);
+      folderSync.sync(file);
+      if (unsynced) {
+        log.event(Code.SIGN_IN_FILE_SYNCED).emit();
+        unsynced = false;
+      }
     } catch (IOException | RuntimeException e) {
-      // In place and in use, but a power cut could still bring the old file back.
+      unsynced = true;
       log.event(Code.SIGN_IN_FILE_NOT_SYNCED).with(Field.EXCEPTION, e).emit();
     }
   }

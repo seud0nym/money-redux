@@ -117,14 +117,15 @@ public final class SignIn {
       UnlockThrottle throttle,
       InstantSource clock,
       PasswordKey.Params params,
-      Oidc oidc) {
+      Oidc oidc,
+      UserAccounts.FolderSync folderSync) {
     this.oidc = oidc;
     this.codeFile = folder.resolve(CODE_FILE);
     this.log = log;
     this.throttle = throttle;
     this.sessions = new Sessions(clock);
     try {
-      this.accounts = new UserAccounts(folder.resolve(ACCOUNTS_FILE), params, log);
+      this.accounts = new UserAccounts(folder.resolve(ACCOUNTS_FILE), params, log, folderSync);
       if (accounts.isEmpty()) {
         this.code = writeCode();
       } else {
@@ -175,7 +176,18 @@ public final class SignIn {
       InstantSource clock,
       PasswordKey.Params params,
       Oidc oidc) {
-    return new SignIn(folder, log, throttle, clock, params, oidc);
+    return open(folder, log, throttle, clock, params, oidc, KeyFile::syncFolder);
+  }
+
+  static SignIn open(
+      Path folder,
+      Log log,
+      UnlockThrottle throttle,
+      InstantSource clock,
+      PasswordKey.Params params,
+      Oidc oidc,
+      UserAccounts.FolderSync folderSync) {
+    return new SignIn(folder, log, throttle, clock, params, oidc, folderSync);
   }
 
   // ---- the check --------------------------------------------------------------------------------
@@ -369,6 +381,16 @@ public final class SignIn {
 
   synchronized List<User> users() {
     return accounts.users();
+  }
+
+  /** Whether a change to the accounts is in use but might not survive a power cut. */
+  synchronized boolean accountsUnsynced() {
+    return accounts.unsynced();
+  }
+
+  /** At a clean stop: tries once more to get a change that might be lost to the disk. */
+  synchronized void syncAccounts() {
+    accounts.syncIfUnsynced();
   }
 
   /**

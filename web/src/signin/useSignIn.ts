@@ -125,10 +125,12 @@ export function useSignOut() {
 export function useUsers() {
   return useQuery({
     queryKey: USERS_KEY,
+    // Another window or browser may have changed the accounts, or a change may since be on disk.
+    refetchOnWindowFocus: 'always',
     queryFn: async () => {
       const { data, error } = await api.GET('/api/users')
       if (error || !data) throw apiError(error)
-      return { users: userItems(data), oidc: data.oidc }
+      return { users: userItems(data), oidc: data.oidc, unsynced: data.unsynced }
     },
   })
 }
@@ -182,6 +184,8 @@ export function useChangePassword() {
     },
     // The new password unlocks the book if the old one did; if it could not, it does not now.
     onSuccess: () => {
+      // The accounts were written again, which the list says if it might not last.
+      void client.invalidateQueries({ queryKey: USERS_KEY })
       void client.invalidateQueries({ queryKey: SIGN_IN_UNLOCK_KEY })
     },
   })
@@ -227,6 +231,11 @@ export function useChangeSignInUnlock() {
     onSuccess: (on) => {
       void client.cancelQueries({ queryKey: SIGN_IN_UNLOCK_KEY })
       client.setQueryData(SIGN_IN_UNLOCK_KEY, on)
+    },
+    // Turning it on writes the accounts file, even if the book then refuses, which may change
+    // whether the list says the last change will survive a power cut.
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: USERS_KEY })
     },
   })
 }

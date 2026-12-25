@@ -1254,6 +1254,7 @@
       "changeIntro": "You stay signed in here. You are signed out everywhere else.",
       "change": "Change",
       "changed": "Your password has been changed.",
+      "unsynced": "A change to who can sign in is in use, but the server could not confirm that it is saved to disk. A power cut could undo it, which could bring back a removed account. The server tries again at the next change and when it stops.",
       "currentPassword": "Current password",
       "cancel": "Cancel",
       "close": "Close"
