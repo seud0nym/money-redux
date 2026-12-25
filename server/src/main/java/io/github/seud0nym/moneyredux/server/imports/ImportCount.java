@@ -84,8 +84,8 @@ public enum ImportCount {
   /** A loan whose interest category in Money is one of its headings: imported with none. */
   LOAN_CATEGORY_GROUPING,
   /**
-   * A loan whose payments are not worked out: not monthly or weekly, no rate, or not exactly one
-   * active schedule paying it.
+   * A loan whose payments are not worked out: not monthly or weekly, no rate, not exactly one
+   * active schedule paying it, or a payment Money's own rule could not split.
    */
   LOAN_INTEREST_MANUAL,
   SCHEDULE,

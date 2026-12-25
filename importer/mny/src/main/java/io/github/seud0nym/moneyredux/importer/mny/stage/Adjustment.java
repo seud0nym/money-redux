@@ -158,6 +158,11 @@ public enum Adjustment {
   BUDGET_MONTHLY_UNKNOWN,
   /** Scheduled transfer: the template's TRN_XFER partner gives the transfer account. */
   SCHEDULE_TRANSFER,
+  /**
+   * Schedule line that is a transfer (a loan payment's principal): its TRN_XFER partner gives the
+   * line's transfer account.
+   */
+  SCHEDULE_LINE_TRANSFER,
   /** Schedule end date (dtMax) before its start; ignored. */
   SCHEDULE_END_BEFORE_START,
   /**

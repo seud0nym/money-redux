@@ -281,9 +281,12 @@ head row):
   does not count the days between its payments (15 or 16).
 - Staging applies these rules to the next due payment of every loan schedule (`LOAN_INTEREST_COMPUTED`: 8 of 8 on the
   sample). Daily loans have no rule and keep the template (`LOAN_SPLIT_UNSUPPORTED`), as does a loan with no rate.
-- Staging 7 does not carry the Principal line's transfer: on the synthetic sample (2026-12-08) no schedule with a line
-  in a loan's interest category has a `transfer_account_id`. The app import therefore cannot tie a payment schedule to
-  its loan, imports every loan with the `manual` interest rule and keeps the staged (already split) lines.
+- The Principal line of a loan payment's template is a split child (`TRN_SPLIT`) with no category, paired by `TRN_XFER`
+  with a template row in the loan account; the template itself has no `TRN_XFER` row. Verified on the synthetic sample
+  (2026-12-25) for all eight loan payment schedules, six of which have no "pay from" account. The Interest line has the
+  loan's `hcatInterest` and no partner. Staged as `schedule_split.transfer_account_id` (staging 13).
+- Other bills can have a transfer among their lines too, stored the same way: the sample's monthly pay deposit has one of
+  0.00 to a superannuation account's contributions.
 
 ## Investments (`TRN_INV`, `SEC`, `SP`)
 
