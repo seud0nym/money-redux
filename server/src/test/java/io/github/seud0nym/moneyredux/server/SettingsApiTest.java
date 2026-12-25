@@ -699,9 +699,9 @@ class SettingsApiTest {
   /** The stored rows of the user with this subject: panel, flags and row time, in order. */
   private List<String> storedPanels(String subject) throws SQLException {
     return query(
-        "select p.panel || '|' || p.collapsed || '|' || p.hidden || '|' || p.updated_at_ms"
+        "select p.panel || '|' || p.is_collapsed || '|' || p.is_hidden || '|' || p.updated_at_ms"
             + " from user_home_panel p join app_user u on u.id = p.user_id"
-            + " where u.subject = ? order by p.position",
+            + " where u.subject = ? order by p.sort_order",
         subject);
   }
 
@@ -851,7 +851,7 @@ class SettingsApiTest {
   @Test
   void thePanelsAreEachUsersOwn() throws Exception {
     execute(
-        "insert into user_home_panel(user_id, panel, position, collapsed, hidden)"
+        "insert into user_home_panel(user_id, panel, sort_order, is_collapsed, is_hidden)"
             + " select id, 'canary-theirs', 0, 1, 1 from app_user where subject = ?",
         Users.LOCAL);
     List<String> before = storedPanels(Users.LOCAL);

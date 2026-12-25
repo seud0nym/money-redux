@@ -279,32 +279,33 @@ final class SettingsHandler {
       dsl.insertInto(USER_HOME_PANEL)
           .set(USER_HOME_PANEL.USER_ID, user)
           .set(USER_HOME_PANEL.PANEL, p.id())
-          .set(USER_HOME_PANEL.POSITION, position)
-          .set(USER_HOME_PANEL.COLLAPSED, collapsed)
-          .set(USER_HOME_PANEL.HIDDEN, hidden)
+          .set(USER_HOME_PANEL.SORT_ORDER, position)
+          .set(USER_HOME_PANEL.IS_COLLAPSED, collapsed)
+          .set(USER_HOME_PANEL.IS_HIDDEN, hidden)
           .onConflict(USER_HOME_PANEL.USER_ID, USER_HOME_PANEL.PANEL)
           .doUpdate()
-          .set(USER_HOME_PANEL.POSITION, position)
-          .set(USER_HOME_PANEL.COLLAPSED, collapsed)
-          .set(USER_HOME_PANEL.HIDDEN, hidden)
+          .set(USER_HOME_PANEL.SORT_ORDER, position)
+          .set(USER_HOME_PANEL.IS_COLLAPSED, collapsed)
+          .set(USER_HOME_PANEL.IS_HIDDEN, hidden)
           .where(
               USER_HOME_PANEL
-                  .POSITION
+                  .SORT_ORDER
                   .ne(position)
-                  .or(USER_HOME_PANEL.COLLAPSED.ne(collapsed))
-                  .or(USER_HOME_PANEL.HIDDEN.ne(hidden)))
+                  .or(USER_HOME_PANEL.IS_COLLAPSED.ne(collapsed))
+                  .or(USER_HOME_PANEL.IS_HIDDEN.ne(hidden)))
           .execute();
     }
   }
 
   /** The user's Home page panels, in order. */
   private static List<HomePanel> homePanels(DSLContext dsl, String subject) {
-    return dsl.select(USER_HOME_PANEL.PANEL, USER_HOME_PANEL.COLLAPSED, USER_HOME_PANEL.HIDDEN)
+    return dsl.select(
+            USER_HOME_PANEL.PANEL, USER_HOME_PANEL.IS_COLLAPSED, USER_HOME_PANEL.IS_HIDDEN)
         .from(USER_HOME_PANEL)
         .join(APP_USER)
         .on(APP_USER.ID.eq(USER_HOME_PANEL.USER_ID))
         .where(APP_USER.SUBJECT.eq(subject))
-        .orderBy(USER_HOME_PANEL.POSITION, USER_HOME_PANEL.PANEL)
+        .orderBy(USER_HOME_PANEL.SORT_ORDER, USER_HOME_PANEL.PANEL)
         .fetch(r -> new HomePanel(r.value1(), r.value2() != 0, r.value3() != 0));
   }
 

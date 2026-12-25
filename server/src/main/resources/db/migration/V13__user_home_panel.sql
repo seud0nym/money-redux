@@ -15,9 +15,9 @@ CREATE TABLE user_home_panel (
     length(panel) BETWEEN 1 AND 40 AND substr(panel, 1, 1) BETWEEN 'a' AND 'z'
     AND trim(panel, 'abcdefghijklmnopqrstuvwxyz0123456789-') = ''
   ),
-  position INTEGER NOT NULL CHECK (position >= 0),
-  collapsed INTEGER NOT NULL CHECK (collapsed IN (0, 1)),
-  hidden INTEGER NOT NULL CHECK (hidden IN (0, 1)),
+  sort_order INTEGER NOT NULL CHECK (sort_order >= 0),
+  is_collapsed INTEGER NOT NULL CHECK (is_collapsed IN (0, 1)),
+  is_hidden INTEGER NOT NULL CHECK (is_hidden IN (0, 1)),
   updated_at_ms INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, panel)
 ) STRICT, WITHOUT ROWID;

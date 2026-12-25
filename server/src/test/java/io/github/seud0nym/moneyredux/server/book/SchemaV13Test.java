@@ -17,7 +17,7 @@ class SchemaV13Test extends SchemaV1Support {
   static final Set<String> V13_TABLES = Set.of("user_home_panel");
 
   private static final String INSERT =
-      "insert into user_home_panel(user_id, panel, position, collapsed, hidden)"
+      "insert into user_home_panel(user_id, panel, sort_order, is_collapsed, is_hidden)"
           + " values (?, ?, ?, ?, ?)";
 
   private long user(String name) throws SQLException {
@@ -130,11 +130,11 @@ class SchemaV13Test extends SchemaV1Support {
     choose(u, "canary-a");
     long set = rowTime(u, "canary-a");
     assertTrue(set > 0);
-    exec("update user_home_panel set hidden = 1 where panel = ?", "canary-a");
+    exec("update user_home_panel set is_hidden = 1 where panel = ?", "canary-a");
     assertTrue(rowTime(u, "canary-a") > set);
 
     exec(
-        "insert into user_home_panel(user_id, panel, position, collapsed, hidden, updated_at_ms)"
+        "insert into user_home_panel(user_id, panel, sort_order, is_collapsed, is_hidden, updated_at_ms)"
             + " values (?, 'canary-b', 1, 0, 0, 42)",
         u);
     assertEquals(42, rowTime(u, "canary-b"));

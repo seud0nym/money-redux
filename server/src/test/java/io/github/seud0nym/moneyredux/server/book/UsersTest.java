@@ -295,7 +295,7 @@ class UsersTest {
   private void choosePanel(long userId, String panel, int position, int collapsed, int hidden) {
     book.dsl()
         .execute(
-            "insert into user_home_panel(user_id, panel, position, collapsed, hidden)"
+            "insert into user_home_panel(user_id, panel, sort_order, is_collapsed, is_hidden)"
                 + " values (?, ?, ?, ?, ?)",
             userId,
             panel,
@@ -307,9 +307,9 @@ class UsersTest {
   private List<String> panels(String subject) {
     return book.dsl()
         .fetch(
-            "select p.panel || '|' || p.position || '|' || p.collapsed || '|' || p.hidden"
+            "select p.panel || '|' || p.sort_order || '|' || p.is_collapsed || '|' || p.is_hidden"
                 + " from user_home_panel p join app_user u on u.id = p.user_id"
-                + " where u.subject = ? order by p.position",
+                + " where u.subject = ? order by p.sort_order",
             subject)
         .map(r -> r.get(0, String.class));
   }

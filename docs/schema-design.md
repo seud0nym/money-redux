@@ -469,8 +469,8 @@ An arrangement replaces the whole of the last one.
 |---|---|---|---|
 | `user_id` | INTEGER FK `app_user` CASCADE | no | |
 | `panel` | TEXT | no | the page's id for the panel: 1–40 of `a`–`z`, `0`–`9` and `-`, starting with a letter |
-| `position` | INTEGER | no | from 0, down the narrow window |
-| `collapsed`, `hidden` | INTEGER | no | 0 or 1 |
+| `sort_order` | INTEGER | no | from 0, down the narrow window |
+| `is_collapsed`, `is_hidden` | INTEGER | no | 0 or 1 |
 | `updated_at_ms` | INTEGER | no | |
 
 PK `(user_id, panel)`, `WITHOUT ROWID`.
@@ -1640,7 +1640,7 @@ if either is missing, in one transaction, and never changes existing rows. The s
 name `local`) every time it opens a book, standalone or server, with the machine's default locale. In v0.1, which had
 no login in either mode, the household shared that user. In server mode each user is now ensured with their subject at
 their first sign-in, or at their first request once the book is unlocked (issue #437). Their settings then start as a
-copy of the `local` user's (its forecast accounts included), so a household keeps what it had chosen; `local` itself stays for standalone, and nobody is
+copy of the `local` user's (its forecast accounts and Home page panels included), so a household keeps what it had chosen; `local` itself stays for standalone, and nobody is
 it on a server. `BookSetup.create` makes no user.
 
 Settings defaults for a new user come from the locale, reduced to language, script and region (`en` when it names

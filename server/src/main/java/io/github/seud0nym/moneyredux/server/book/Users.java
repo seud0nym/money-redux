@@ -184,16 +184,16 @@ public final class Users {
                     USER_HOME_PANEL,
                     USER_HOME_PANEL.USER_ID,
                     USER_HOME_PANEL.PANEL,
-                    USER_HOME_PANEL.POSITION,
-                    USER_HOME_PANEL.COLLAPSED,
-                    USER_HOME_PANEL.HIDDEN)
+                    USER_HOME_PANEL.SORT_ORDER,
+                    USER_HOME_PANEL.IS_COLLAPSED,
+                    USER_HOME_PANEL.IS_HIDDEN)
                 .select(
                     tx.select(
                             DSL.val(id),
                             USER_HOME_PANEL.PANEL,
-                            USER_HOME_PANEL.POSITION,
-                            USER_HOME_PANEL.COLLAPSED,
-                            USER_HOME_PANEL.HIDDEN)
+                            USER_HOME_PANEL.SORT_ORDER,
+                            USER_HOME_PANEL.IS_COLLAPSED,
+                            USER_HOME_PANEL.IS_HIDDEN)
                         .from(USER_HOME_PANEL)
                         .join(APP_USER)
                         .on(APP_USER.ID.eq(USER_HOME_PANEL.USER_ID))
