@@ -332,6 +332,8 @@ public final class ServerApp {
             cfg.routes.delete(StatementsHandler.ITEM_PATH, open(books, StatementsHandler::delete));
             cfg.routes.post(StatementsHandler.TICKS_PATH, open(books, StatementsHandler::ticks));
             cfg.routes.post(
+                StatementsHandler.AUTO_BALANCE_PATH, open(books, StatementsHandler::autoBalance));
+            cfg.routes.post(
                 StatementsHandler.ADJUSTMENT_PATH, open(books, StatementsHandler::adjust));
             cfg.routes.post(StatementsHandler.FINISH_PATH, open(books, StatementsHandler::finish));
             cfg.routes.get(BillsHandler.LIST_PATH, open(books, BillsHandler::list));

@@ -591,6 +591,7 @@ database transaction. Every write to a started statement sends `?version=`. Each
 | `PUT /api/statements/{uid}` | Replaces the details; `fee` or `interest` left out is deleted |
 | `DELETE /api/statements/{uid}` | Discards an unfinished one, or undoes the account's latest finished one |
 | `POST .../ticks` | `{"tick": [...], "untick": [...]}`, transaction uids; answers with the figures and those transactions only |
+| `POST .../auto-balance` | Works out which transactions are on the statement and ticks them when there is one answer; never finishes it |
 | `POST .../adjustment` | `{"categoryUid": ...}`: makes the one adjustment the whole difference, or deletes it when none is needed |
 | `POST .../finish` | Makes the ticked transactions `reconciled`; refused unless the difference is zero |
 
@@ -607,6 +608,10 @@ database transaction. Every write to a started statement sends `?version=`. Each
   (the fee, interest or adjustment has been split, made a transfer or ticked for another statement: change it in the
   register). Deleting a statement deletes what it entered as the register would, so it can be refused with
   `TRANSFER_IN_SPLIT`.
+- Auto-balance (`AutoBalance`) answers `ticked`, `choose` or `none`, with the transactions each answer leaves out and the
+  statement as it is then. Only `ticked` changes anything, and it replaces the ticks made before. At most 10 answers are
+  given, and the search for sets of three stops after 5 million pairs, about 3,000 transactions in the last 7 days.
+  `complete` is false when either cut the search short; a single answer is then offered, not ticked.
 - Changing a transaction of a finished statement makes it unfinished, once confirmed (`TXN_RECONCILED`, under
   Transactions). `DELETE` takes `confirmReconciled` too: a fee, interest or adjustment that has been made a transfer goes
   with its other side, which can be reconciled in another account. It never asks about the statement's own transactions.
