@@ -3,7 +3,12 @@ import type { QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import { useRefresh } from '../register/useEntry'
-import type { StatementDetail, StatementInput, StatementList } from './statement'
+import type {
+  StatementAutoBalance,
+  StatementDetail,
+  StatementInput,
+  StatementList,
+} from './statement'
 
 export const listKey = (accountUid: string) => ['statements', accountUid]
 export const detailKey = (uid: string) => ['statement', uid]
@@ -111,6 +116,28 @@ export function useStatementAction(accountUid: string) {
     onSuccess: async (detail) => {
       await keep(client, detail)
       await client.invalidateQueries({ queryKey: listKey(accountUid) })
+      refresh()
+    },
+    onError: (_, { uid }) => reread(client, accountUid, uid),
+  })
+}
+
+/** Asks which transactions are on the statement, at the version read; one answer is ticked. */
+export function useAutoBalance(accountUid: string) {
+  const client = useQueryClient()
+  const refresh = useRefresh()
+  return useMutation({
+    mutationFn: async (ask: { uid: string; version: number }): Promise<StatementAutoBalance> => {
+      const { data, error } = await api.POST('/api/statements/{uid}/auto-balance', {
+        params: { path: { uid: ask.uid }, query: { version: ask.version } },
+      })
+      if (error || !data) throw apiError(error)
+      return data
+    },
+    onSuccess: async (result) => {
+      await keep(client, result.detail!)
+      await client.invalidateQueries({ queryKey: listKey(accountUid) })
+      // Ticking changes what is cleared.
       refresh()
     },
     onError: (_, { uid }) => reread(client, accountUid, uid),

@@ -60,6 +60,21 @@
   background: var(--mantine-primary-color-light);
 }
 
+/* Left out by auto-balance: a bar and a tint, and a dashed box, so it is not by colour alone. */
+.row[data-left-out] {
+  background: var(--mantine-color-yellow-light);
+  box-shadow: inset 4px 0 0 var(--mantine-color-yellow-filled);
+}
+
+.row[data-left-out] .box {
+  border-style: dashed;
+  border-width: 2px;
+}
+
+.row[data-left-out][aria-selected='true'] {
+  background: var(--mantine-primary-color-light);
+}
+
 .row[data-voided] {
   color: var(--mantine-color-dimmed);
 }

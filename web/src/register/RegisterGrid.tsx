@@ -74,7 +74,11 @@ export interface RegisterGridProps {
   tick?: {
     isTicked: (row: RegisterRow) => boolean
     toggle: (row: RegisterRow) => void
+    /** Rows auto-balance left out: highlighted, to be found. */
+    isLeftOut?: (row: RegisterRow) => boolean
   }
+  /** A row to select and scroll to; a new object asks again. */
+  goTo?: { uid: string }
 }
 
 /**
@@ -97,6 +101,7 @@ export function RegisterGrid({
   onDelete,
   gridRef,
   tick,
+  goTo,
 }: RegisterGridProps) {
   const { t } = useTranslation()
   const idPrefix = useId()
@@ -224,6 +229,17 @@ export function RegisterGrid({
     }
   }, [count, landing, virtualizer])
 
+  const gone = useRef(goTo)
+  useEffect(() => {
+    if (goTo === gone.current) return
+    gone.current = goTo
+    if (!goTo) return
+    const index = tableRows.findIndex((r) => r.id === goTo.uid)
+    if (index < 0) return
+    setActiveId(goTo.uid)
+    virtualizer.scrollToIndex(index, { align: 'center' })
+  }, [goTo, tableRows, virtualizer])
+
   // The entry form under the grid takes height from it as it opens or grows. Scroll by what that
   // hides of the active row, or, when that is not in view, of the last rows for a grid at its end.
   const activeNow = useRef(activeIndex)
@@ -342,6 +358,7 @@ export function RegisterGrid({
         {items.map((item) => {
           const row = tableRows[item.index]
           const active = item.index === activeIndex
+          const leftOut = tick?.isLeftOut?.(row.original) ?? false
           return (
             <div
               key={row.id}
@@ -350,6 +367,7 @@ export function RegisterGrid({
               aria-rowindex={item.index + 2}
               aria-selected={active}
               data-voided={row.original.voided || undefined}
+              data-left-out={leftOut || undefined}
               className={classes.row}
               style={{
                 gridTemplateColumns: template,
@@ -379,7 +397,7 @@ export function RegisterGrid({
                     <span
                       role="checkbox"
                       aria-checked={tick.isTicked(row.original)}
-                      aria-label={t('reconcile.tick', {
+                      aria-label={t(leftOut ? 'reconcile.tickLeftOut' : 'reconcile.tick', {
                         date: dateFormatter(locale)(row.original.postedOn ?? ''),
                         payee: row.original.payeeName ?? '',
                         amount: formatMoney(row.original.amountCents, currency, digits, locale),

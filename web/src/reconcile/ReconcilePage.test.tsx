@@ -45,8 +45,10 @@ let reconciled = 10000
 let statements: ReturnType<typeof statement>[] = []
 let ticked = new Set<string>()
 let override: (c: Call) => Answer | Promise<Answer> | undefined = () => undefined
+/** What auto-balance finds: the transactions each answer leaves out. */
+let auto = { outcome: 'none', complete: true, leftOut: [] as string[][] }
 
-const TXNS = [
+const TXNS: { uid: string; amountCents: number; payeeName: string; postedOn?: string }[] = [
   { uid: 't-1', amountCents: -1000, payeeName: 'Canary Rent' },
   { uid: 't-2', amountCents: -250, payeeName: 'Canary Shop' },
   { uid: 't-3', amountCents: 500, payeeName: 'Canary Pay' },
@@ -95,8 +97,8 @@ function detail(s: ReturnType<typeof statement>) {
       return {
         ticked: ticked.has(x.uid),
         transaction: {
-          ...x,
           postedOn: '2024-03-10',
+          ...x,
           kind: 'standard',
           number: null,
           memo: null,
@@ -192,6 +194,21 @@ async function answer(c: Call): Promise<Answer> {
         },
       }
     }
+    case 'POST /api/statements/{uid}/auto-balance': {
+      if (auto.outcome === 'ticked') {
+        const listed = TXNS.filter((x) => (x.postedOn ?? '2024-03-10') <= s.statementOn)
+        ticked = new Set(listed.map((x) => x.uid).filter((u) => !auto.leftOut[0].includes(u)))
+        s.version += 1
+      }
+      return {
+        data: {
+          outcome: auto.outcome,
+          complete: auto.complete,
+          answers: auto.leftOut.map((leftOut) => ({ leftOut })),
+          detail: detail(s),
+        },
+      }
+    }
     case 'POST /api/statements/{uid}/finish':
       Object.assign(s, { status: 'done', version: s.version + 1 })
       reconciled = s.closingBalanceCents
@@ -241,6 +258,8 @@ beforeEach(() => {
   statements = []
   ticked = new Set()
   override = () => undefined
+  auto = { outcome: 'none', complete: true, leftOut: [] }
+  TXNS.length = 3
 })
 
 function show(path = `/accounts/${ACCOUNT}/reconcile`) {
@@ -669,5 +688,184 @@ describe('finished statements', () => {
     expect(sent('DELETE', '/api/statements/{uid}')[0].init.params).toMatchObject({
       path: { uid: 's-2' },
     })
+  })
+})
+
+describe('auto-balance', () => {
+  const SHOP = '3/10/24 Canary Shop -$2.50'
+  const PAY = '3/10/24 Canary Pay $5.00'
+  const TWIN = '3/31/24 Canary Twin -$2.50'
+  const leftOut = ', left out by auto-balance'
+
+  const button = () => screen.getByRole('button', { name: 'Auto-balance' })
+  const named = (name: string) => screen.getByRole('checkbox', { name })
+  const row = (payee: string) => box(payee).closest('[role="row"]')
+  const ticks = () => sent('POST', '/api/statements/{uid}/ticks')
+
+  beforeEach(() => {
+    statements = [statement()]
+  })
+
+  async function run() {
+    const user = userEvent.setup()
+    show()
+    await toTicks(user)
+    await user.click(button())
+    return user
+  }
+
+  it('is offered only while there is a difference, and not while a tick is being saved', async () => {
+    let release = () => {}
+    const held = new Promise<void>((r) => (release = r))
+    override = (c) => {
+      if (c.path !== '/api/statements/{uid}/ticks') return undefined
+      override = () => undefined
+      return held.then(() => answer(c))
+    }
+    ticked = new Set(['t-1'])
+    const user = userEvent.setup()
+    show()
+    await toTicks(user)
+    expect(button()).toBeEnabled()
+    await user.click(box('Canary Shop'))
+    expect(button()).toBeDisabled()
+    release()
+    await waitFor(() => expect(difference()).toHaveTextContent('$0.00'))
+    expect(screen.queryByRole('button', { name: 'Auto-balance' })).toBeNull()
+  })
+
+  it('shows the ticks of the one answer and marks what it left out, which can still be ticked', async () => {
+    auto = { outcome: 'ticked', complete: true, leftOut: [['t-3']] }
+    const user = await run()
+    expect(
+      await screen.findByText('Left 1 transaction unticked and highlighted in the list.'),
+    ).toBeInTheDocument()
+    expect(sent('POST', '/api/statements/{uid}/auto-balance')[0].init.params).toMatchObject({
+      path: { uid: 's-1' },
+      query: { version: 2 },
+    })
+    expect(box('Canary Rent')).toBeChecked()
+    expect(box('Canary Shop')).toBeChecked()
+    expect(difference()).toHaveTextContent('$0.00')
+    expect(named(`Tick ${PAY}${leftOut}`)).not.toBeChecked()
+    expect(row('Canary Pay')).toHaveAttribute('data-left-out')
+    expect(row('Canary Rent')).not.toHaveAttribute('data-left-out')
+    expect(ticks()).toHaveLength(0)
+
+    await user.click(box('Canary Pay'))
+    await waitFor(() => expect(named(`Tick ${PAY}`)).toBeChecked())
+    expect(ticks()[0].init.body).toEqual({ tick: ['t-3'], untick: [] })
+  })
+
+  it('says when everything up to the statement date was ticked', async () => {
+    statements = [statement({ closingBalanceCents: 9250 })]
+    auto = { outcome: 'ticked', complete: true, leftOut: [[]] }
+    await run()
+    expect(
+      await screen.findByText('Ticked everything up to the statement date.'),
+    ).toBeInTheDocument()
+    for (const payee of ['Canary Rent', 'Canary Shop', 'Canary Pay']) {
+      expect(box(payee)).toBeChecked()
+      expect(row(payee)).not.toHaveAttribute('data-left-out')
+    }
+  })
+
+  it('offers several answers and ticks only the one picked, up to the statement date', async () => {
+    TXNS.push(
+      { uid: 't-4', amountCents: -250, payeeName: 'Canary Twin', postedOn: '2024-03-31' },
+      { uid: 't-5', amountCents: -999, payeeName: 'Canary Later', postedOn: '2024-04-01' },
+    )
+    ticked = new Set(['t-2'])
+    auto = {
+      outcome: 'choose',
+      complete: true,
+      leftOut: [
+        ['t-3', 't-4'],
+        ['t-2', 't-3'],
+      ],
+    }
+    const user = await run()
+    expect(await screen.findByText('Several answers fit. Pick one to tick it.')).toBeInTheDocument()
+    expect(screen.queryByText(/cut short/)).toBeNull()
+    const first = screen.getByRole('button', { name: `Leave out ${PAY}; ${TWIN}` })
+    const second = screen.getByRole('button', { name: `Leave out ${SHOP}; ${PAY}` })
+    expect(first).toHaveAttribute('aria-pressed', 'false')
+    expect(second).toHaveAttribute('aria-pressed', 'false')
+    expect(ticks()).toHaveLength(0)
+
+    await user.click(second)
+    await waitFor(() => expect(difference()).toHaveTextContent('$0.00'))
+    expect(ticks()).toHaveLength(1)
+    const body = ticks()[0].init.body as { tick: string[]; untick: string[] }
+    expect([...body.tick].sort()).toEqual(['t-1', 't-4'])
+    expect(body.untick).toEqual(['t-2'])
+    expect(second).toHaveAttribute('aria-pressed', 'true')
+    expect(first).toHaveAttribute('aria-pressed', 'false')
+    expect(named(`Tick ${SHOP}${leftOut}`)).not.toBeChecked()
+    expect(named(`Tick ${PAY}${leftOut}`)).not.toBeChecked()
+    expect(row('Canary Later')).not.toHaveAttribute('data-left-out')
+    expect(box('Canary Later')).not.toBeChecked()
+  })
+
+  it('offers a single answer of a search cut short, without ticking it', async () => {
+    auto = { outcome: 'choose', complete: false, leftOut: [['t-3']] }
+    await run()
+    expect(await screen.findByText('One answer was found. Pick it to tick it.')).toBeInTheDocument()
+    expect(
+      screen.getByText(/The search was cut short, so there may be other answers\./),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `Leave out ${PAY}` })).toBeInTheDocument()
+    expect(box('Canary Rent')).not.toBeChecked()
+    expect(ticks()).toHaveLength(0)
+  })
+
+  it.each([
+    [true, 'Nothing fits, so no tick was changed. Tick by hand.'],
+    [
+      false,
+      'The search was cut short without finding an answer, so no tick was changed. Tick by hand.',
+    ],
+  ])(
+    'says that no tick was changed when nothing is found (complete: %s)',
+    async (complete, text) => {
+      ticked = new Set(['t-1'])
+      auto = { outcome: 'none', complete, leftOut: [] }
+      await run()
+      expect(await screen.findByText(text)).toBeInTheDocument()
+      expect(box('Canary Rent')).toBeChecked()
+      expect(box('Canary Shop')).not.toBeChecked()
+      expect(ticks()).toHaveLength(0)
+    },
+  )
+
+  it('drops the answers once the statement’s figures have changed', async () => {
+    auto = { outcome: 'choose', complete: true, leftOut: [['t-3'], ['t-2']] }
+    const user = await run()
+    await screen.findByText('Several answers fit. Pick one to tick it.')
+    // Changed in another window: the next write is refused and the statement read again.
+    statements[0].closingBalanceCents = 9999
+    override = (c) =>
+      c.path === '/api/statements/{uid}/ticks'
+        ? { error: { code: 'STALE' }, status: 409 }
+        : undefined
+    await user.click(box('Canary Rent'))
+    await waitFor(() =>
+      expect(screen.queryByText('Several answers fit. Pick one to tick it.')).toBeNull(),
+    )
+    expect(screen.queryByRole('button', { name: /^Leave out/ })).toBeNull()
+  })
+
+  it('reads the statement again when it is refused as stale', async () => {
+    override = (c) =>
+      c.path === '/api/statements/{uid}/auto-balance'
+        ? { error: { code: 'STALE' }, status: 409 }
+        : undefined
+    const user = userEvent.setup()
+    show()
+    await toTicks(user)
+    const reads = sent('GET', '/api/statements/{uid}').length
+    await user.click(button())
+    expect(await screen.findByText(/was changed elsewhere/)).toBeInTheDocument()
+    await waitFor(() => expect(sent('GET', '/api/statements/{uid}').length).toBeGreaterThan(reads))
   })
 })
