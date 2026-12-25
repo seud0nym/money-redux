@@ -177,6 +177,15 @@ Decision: `docs/architecture.md`, Sign-in. Server mode only: each person signs i
 - **Your own password.** *Settings → People → Change your password*, on your own line, takes the password you have now and the
   new one twice. Your sessions elsewhere end; the browser that made the change stays signed in, with a new cookie (the old one stops working ten
   seconds later).
+- **Unlocking the book when you sign in.** After a restart an encrypted book is locked until someone types its password.
+  *Settings → People → Unlock the book when you sign in* lets your own password do that too: turn it on with your
+  password and the book's. From then on, signing in opens a locked book for everyone, also after *Lock now*. It follows a change of
+  your password, and ends when your
+  account is removed, when the recovery key is replaced, when the book's password is changed with the recovery key, and
+  when a backup is restored; turn it on again afterwards. Whoever gets the book and its `.keys` file, from a copy of the data
+  folder for example, can then guess at your sign-in password as well as the book's, so it must be a strong one. A
+  backup made with *Settings → Backup* does not hold it. For a server that must open the book with nobody there, use a
+  machine key (below).
 - **A password needs TLS or loopback** (Secrets over TLS, below). From another machine over plain HTTP nobody can sign
   in: put a proxy that adds TLS in front, or accept the risk with `allow-plain-secrets=true`. In a container even the
   host's own browser is another machine, because its requests arrive from the container network's gateway.
@@ -202,7 +211,7 @@ Decision: `docs/architecture.md`, Sign-in. Server mode only: each person signs i
 
 Decision: `docs/schema-design.md` D18.5. In server mode a password or a key must not cross the network in clear,
 in a request or in a response. Every route that carries one (signing in, the first
-account, adding and removing accounts, unlock, setup, encrypt, remove encryption, change
+account, adding and removing accounts, letting a sign-in password unlock the book, unlock, setup, encrypt, remove encryption, change
 password, replace the recovery key, *Show recovery key*, the machine key, every import of a Money
 file, with a password or without, the claim and
 confirmation of its recovery key, backup and restore, and *Lock now*, which only a window that could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:
@@ -279,7 +288,8 @@ with a backup password. It holds the whole book and, for an encrypted book, its 
 - **In server mode, an encrypted book's password** is asked for by a backup (`password`) and by a restore over the open
   book (`currentPassword`), and wrong ones count as failed unlocks. Without it they answer `BOOK_PASSWORD_NEEDED`, so a
   script that makes backups must send it. A restore over a locked book does not ask.
-- The restored book has the password, recovery key and machine key it had when it was backed up. If the server's
+- The restored book has the password, recovery key and machine key it had when it was backed up. In server mode, nobody's
+  sign-in password unlocks it until they turn that on again (Sign-in, above). If the server's
   machine key file holds a newer one, the next start is locked, until a new machine key is made.
 - Any `age` tool opens the file with the backup password (`age -d`); inside is a zip with `manifest.json`, `book.keys`
   and `book.db`.

@@ -29,6 +29,8 @@ const server = vi.hoisted(() => ({
   post: vi.fn(),
   put: vi.fn(),
   settings: {},
+  bookUnlock: false,
+  encrypted: true,
 }))
 
 vi.mock('../api/client', () => ({
@@ -36,12 +38,13 @@ vi.mock('../api/client', () => ({
     GET: vi.fn(async (path: string) => {
       if (path === '/api/sign-in') return { data: server.signIn, error: server.signInError }
       if (path === '/api/settings') return { data: server.settings }
+      if (path === '/api/users/book-unlock') return { data: { on: server.bookUnlock } }
       if (path === '/api/users') return { data: { users: server.users } }
       if (path === '/api/book/state')
         return {
           data: {
             state: server.bookState,
-            encrypted: true,
+            encrypted: server.encrypted,
             secretsAllowed: server.secretsAllowed,
             signedIn: server.signedIn,
           },
@@ -79,6 +82,8 @@ beforeEach(() => {
   server.signedIn = true
   server.secretsAllowed = true
   server.bookState = 'UNLOCKED'
+  server.bookUnlock = false
+  server.encrypted = true
   server.users = [
     { id: 'u-1', name: NAME, self: true },
     { id: 'u-2', name: 'CANARY_Other', self: false },
@@ -400,4 +405,58 @@ describe('people in Settings', () => {
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'People' })).not.toBeInTheDocument()
   })
+})
+
+describe('unlocking the book with your sign-in password', () => {
+  it("is turned on with your own password and the book's, and off with your own", async () => {
+    server.post.mockResolvedValueOnce(refuse('UNLOCK_FAILED'))
+    server.post.mockResolvedValueOnce({ data: { on: true } })
+    server.post.mockResolvedValueOnce({ data: { on: false } })
+    renderApp('/settings')
+    expect(await screen.findByTestId('sign-in-unlock-state')).toHaveTextContent('does not unlock')
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    const own = screen.getByLabelText('Your sign-in password')
+    const book = screen.getByLabelText("The book's password")
+    await userEvent.type(own, 'CANARY_OWN')
+    expect(screen.getByRole('button', { name: 'Turn on' })).toBeDisabled()
+    await userEvent.type(book, 'wrong')
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent("not the book's password")
+    expect(own).toHaveValue('')
+    expect(book).toHaveValue('')
+    await userEvent.type(own, 'CANARY_OWN')
+    await userEvent.type(book, PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('sign-in-unlock-state')).toHaveTextContent('unlocks the book'),
+    )
+    expect(server.post).toHaveBeenLastCalledWith('/api/users/book-unlock', {
+      ownPassword: 'CANARY_OWN',
+      bookPassword: PASSWORD,
+    })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Turn off' }))
+    expect(screen.queryByLabelText("The book's password")).not.toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Your sign-in password'), 'CANARY_OWN')
+    await userEvent.click(screen.getByRole('button', { name: 'Turn off' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('sign-in-unlock-state')).toHaveTextContent('does not unlock'),
+    )
+    expect(server.post).toHaveBeenLastCalledWith('/api/users/book-unlock/off', {
+      ownPassword: 'CANARY_OWN',
+    })
+  })
+
+  it.each(['a book without a password', 'a window that may send no password'])(
+    'is not offered for %s',
+    async (why) => {
+      if (why.startsWith('a book')) server.encrypted = false
+      else server.secretsAllowed = false
+      renderApp('/settings')
+      expect(await screen.findByText(`${NAME} (you)`)).toBeInTheDocument()
+      expect(
+        screen.queryByRole('heading', { name: 'Unlock the book when you sign in' }),
+      ).not.toBeInTheDocument()
+    },
+  )
 })

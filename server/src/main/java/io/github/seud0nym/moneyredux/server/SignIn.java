@@ -5,6 +5,7 @@ import static java.nio.charset.StandardCharsets.US_ASCII;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.UserAccounts.FileException;
 import io.github.seud0nym.moneyredux.server.UserAccounts.User;
+import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.log.Code;
@@ -41,6 +42,10 @@ import org.jooq.DSLContext;
  * alone, outside the limit for all clients. One attempt is checked at a time, so guesses sent
  * together are throttled too, and Argon2id's memory is needed once. Never logged: a name, a
  * password, the code, a token or a path.
+ *
+ * <p>Someone's password can also unlock the book, through a wrap in its key file that they turned
+ * on ({@link #unlockBook}); it follows each change to their account. This class's lock is always
+ * taken before {@link BookHolder}'s, never after.
  */
 public final class SignIn {
 
@@ -286,17 +291,18 @@ public final class SignIn {
 
   /**
    * Removes an account and ends its sessions, once the user signed in has typed their own password
-   * again. Its {@code app_user} row and settings stay in the book.
+   * again. Its {@code app_user} row and settings stay in the book; its wrap in the key file goes.
    *
    * @param id the account's {@link User#id}
-   * @throws ApiException as {@link #signIn} for their own password, and 409 {@code USER_GONE} or
-   *     {@code LAST_USER} or 500 {@code INTERNAL_ERROR}
+   * @param books the book whose key file may have the account's wrap; may be null
+   * @throws ApiException as {@link #signIn} for their own password, and 409 {@code USER_GONE},
+   *     {@code LAST_USER} or {@code BOOK_BUSY}, or 500 {@code INTERNAL_ERROR}: nothing is changed
    */
-  synchronized void removeUser(Context ctx, byte[] ownPassword, String id) {
+  synchronized void removeUser(Context ctx, byte[] ownPassword, String id, BookHolder books) {
     confirm(ctx, ownPassword);
-    User removed;
+    User removed = accounts.removable(id);
     try {
-      removed = accounts.remove(id);
+      withWrap(books, removed, null, null, () -> accounts.remove(removed));
     } catch (FileException e) {
       throw internal(e);
     }
@@ -307,16 +313,19 @@ public final class SignIn {
   /**
    * Changes the password of the user signed in, once they have typed the current one, and ends
    * their other sessions. The one that made the change goes on, under a new cookie, so a copy of
-   * the old one is soon of no more use ({@link Sessions#RENEWED_GRACE}).
+   * the old one is soon of no more use ({@link Sessions#RENEWED_GRACE}). If the password unlocked
+   * the book, the new one does instead.
    *
-   * @throws ApiException as {@link #signIn} for the current password, and 500 {@code
-   *     INTERNAL_ERROR}
+   * @param books the book whose key file may have the user's wrap; may be null
+   * @throws ApiException as {@link #signIn} for the current password, and 409 {@code BOOK_BUSY} or
+   *     500 {@code INTERNAL_ERROR}: nothing is changed
    */
-  synchronized void changePassword(Context ctx, byte[] ownPassword, byte[] password) {
-    confirm(ctx, ownPassword);
+  synchronized void changePassword(
+      Context ctx, byte[] ownPassword, byte[] password, BookHolder books) {
+    User user = confirm(ctx, ownPassword);
     Sessions.Session current = session(ctx.attributeMap());
     try {
-      accounts.setPassword(current.user(), password);
+      withWrap(books, user, ownPassword, password, () -> accounts.setPassword(user, password));
     } catch (FileException e) {
       throw internal(e);
     }
@@ -328,7 +337,53 @@ public final class SignIn {
     }
   }
 
+  /**
+   * Lets the password of the user signed in unlock the book from now on, once they have typed it
+   * and the book's own password: a wrap of the book's key made from it ({@link KeyFile}).
+   *
+   * @param bookPassword as {@link PasswordKey#utf8Nfc}, as is {@code ownPassword}; the caller
+   *     zeroes both
+   * @throws ApiException as {@link #signIn} for their own password, and as {@link
+   *     BookHolder#addUserWrap}
+   */
+  synchronized void unlockBook(
+      Context ctx, byte[] ownPassword, byte[] bookPassword, BookHolder books) {
+    User user = confirm(ctx, ownPassword);
+    try {
+      accounts.keepHolders();
+    } catch (FileException e) {
+      throw internal(e);
+    }
+    books.addUserWrap(
+        user.holder(),
+        ownPassword,
+        accounts.holders(),
+        bookPassword,
+        BookHandler.clientKey(ctx),
+        BookHandler.exempt(ctx));
+  }
+
+  /**
+   * The password of the user signed in no longer unlocks the book, once they have typed it.
+   *
+   * @throws ApiException as {@link #signIn} for their own password, and 409 {@code BOOK_BUSY} or
+   *     500 {@code INTERNAL_ERROR}: it still does
+   */
+  synchronized void stopUnlockingBook(Context ctx, byte[] ownPassword, BookHolder books) {
+    User user = confirm(ctx, ownPassword);
+    withWrap(books, user, null, null, () -> {});
+  }
+
   // ---- inside; callers hold the lock ------------------------------------------------------------
+
+  private static void withWrap(
+      BookHolder books, User user, byte[] password, byte[] newPassword, Runnable accountChange) {
+    if (books == null) {
+      accountChange.run();
+    } else {
+      books.changeUserWrap(user.holder(), password, newPassword, accountChange);
+    }
+  }
 
   private User add(char[] name, byte[] password) {
     User user;
@@ -351,10 +406,12 @@ public final class SignIn {
    * Checks the own password of the user signed in. Outside the limit that all clients share, which
    * anyone can use up with wrong sign-ins: that must not stop an account from being removed.
    * Counted for the user instead, from whatever address.
+   *
+   * @return the user as their account is now: it may have been made again since they signed in
    */
-  private void confirm(Context ctx, byte[] ownPassword) {
+  private User confirm(Context ctx, byte[] ownPassword) {
     User user = session(ctx.attributeMap()).user();
-    check("\n" + user.subject(), true, user.name(), ownPassword);
+    return check("\n" + user.subject(), true, user.name(), ownPassword);
   }
 
   private User check(String key, boolean exempt, CharSequence name, byte[] password) {

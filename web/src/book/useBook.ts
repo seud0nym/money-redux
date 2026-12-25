@@ -441,7 +441,8 @@ export function useFinishEncrypt() {
 /**
  * Replace the recovery key, step 1: the password typed again; answers the new recovery key, which
  * the caller copies into component state and then resets the mutation, and whether the book has a
- * machine key that step 2 will stop from working (the server's machine key file does not hold it).
+ * machine key that step 2 will stop from working (the server's machine key file does not hold it),
+ * and whether anyone's sign-in password unlocks the book, which step 2 always stops.
  */
 export function useBeginRotate() {
   return useMutation({
@@ -452,7 +453,11 @@ export function useBeginRotate() {
         body: { password: password.take() },
       })
       if (error || !data?.recoveryKey) throw apiError(error)
-      return { recoveryKey: data.recoveryKey, machineKeyDropped: data.machineKeyDropped === true }
+      return {
+        recoveryKey: data.recoveryKey,
+        machineKeyDropped: data.machineKeyDropped === true,
+        signInUnlockDropped: data.signInUnlockDropped === true,
+      }
     },
   })
 }
@@ -485,7 +490,8 @@ export function useRemoveEncryption() {
 
 /**
  * Change the book password, with the current password or the recovery key. With the recovery key
- * the key file is made afresh, without a machine key's wrap; with the password it keeps it.
+ * the key file is made afresh, without a machine key's wrap or anyone's sign-in password's; with
+ * the password it keeps them.
  */
 export function useChangePassword() {
   const client = useQueryClient()
@@ -507,7 +513,10 @@ export function useChangePassword() {
       if (error || !data) throw apiError(error)
       setRekeyDone('passwordChanged')
       forgetOldPasswordKept()
-      if (!('password' in input)) machineWrapDropped(client)
+      if (!('password' in input)) {
+        machineWrapDropped(client)
+        signInWrapsDropped(client)
+      }
       input.changed?.()
       return data
     },
@@ -541,6 +550,7 @@ function reportRekey(
     setRekeyDone(pending ? `${done}Pending` : done)
     // Set here, not left to the socket's status, which this window may miss.
     if (machineKeyDropped) machineWrapDropped(client)
+    if (done === 'rotated') signInWrapsDropped(client)
   }
   if (pending) {
     // The change is made all the same: ask, in case this window heard nothing of it.
@@ -613,6 +623,15 @@ function machineWrapDropped(client: QueryClient) {
   client.setQueryData(MACHINE_KEY_KEY, false)
 }
 
+/** The query key of whether this person's sign-in password unlocks the book; book data too. */
+export const SIGN_IN_UNLOCK_KEY = ['sign-in-unlock']
+
+/** As {@link machineWrapDropped}, for the wraps made from sign-in passwords. */
+function signInWrapsDropped(client: QueryClient) {
+  void client.cancelQueries({ queryKey: SIGN_IN_UNLOCK_KEY })
+  client.setQueryData(SIGN_IN_UNLOCK_KEY, false)
+}
+
 let keyChangesStaged = 0
 const stagedListeners = new Set<() => void>()
 
@@ -623,7 +642,8 @@ function setStaged(change: number) {
 
 /**
  * Marks a new recovery key as shown and waiting to be confirmed while `staged` is true and
- * the caller is mounted. Making or revoking a machine key meanwhile would drop it on the server.
+ * the caller is mounted. Making or revoking a machine key meanwhile would drop it on the server, as
+ * would letting a sign-in password unlock the book.
  */
 export function useStageKeyChange(staged: boolean) {
   useEffect(() => {
@@ -646,8 +666,8 @@ export function useKeyChangeStaged(): boolean {
   )
 }
 
-/** The mutation key of making or revoking the machine key. */
-const MACHINE_KEY_MUTATION = ['machine-key-change']
+/** The mutation key of making or revoking the machine key or a sign-in password's wrap. */
+export const MACHINE_KEY_MUTATION = ['machine-key-change']
 
 /**
  * Whether a machine key is being made or revoked in this window. Re-keying, removing encryption and

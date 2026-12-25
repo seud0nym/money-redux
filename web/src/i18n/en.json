@@ -1059,7 +1059,10 @@
         "rotated": "The recovery key is replaced. The old one no longer opens this book.",
         "decrypted": "The book is no longer encrypted.",
         "passwordChanged": "The password is changed."
-      }
+      },
+      "signInUnlockStopsTitle": "Sign-in passwords will stop unlocking the book",
+      "rotateSignInUnlock": "At least one person's sign-in password unlocks this book. Once you replace the recovery key, it no longer does, and someone has to unlock the book with its own password after each start of the server. Each person can turn it on again in Settings → People.",
+      "changeSignInUnlock": "Changing the password with the recovery key also stops everyone's sign-in password from unlocking the book. Each person can turn it on again in Settings → People."
     },
     "machineKey": {
       "title": "Machine key",
@@ -1237,6 +1240,19 @@
       "currentPassword": "Current password",
       "cancel": "Cancel",
       "close": "Close"
+    },
+    "unlock": {
+      "title": "Unlock the book when you sign in",
+      "intro": "After the server restarts, or someone locks the book, it stays locked until someone types the book's password. You can let your sign-in password do that too: when you sign in, the book opens for everyone.",
+      "on": "Signing in with your password unlocks the book.",
+      "off": "Signing in with your password does not unlock the book.",
+      "stateFailed": "The app could not find out whether your password unlocks the book.",
+      "turnOn": "Turn on",
+      "turnOff": "Turn off",
+      "risk": "Whoever gets a copy of the book and its key file can then try to guess your sign-in password as well as the book's, so choose one that is hard to guess. Replacing the recovery key, or restoring a backup, turns this off again.",
+      "ownPassword": "Your sign-in password",
+      "bookPassword": "The book's password",
+      "waitForRotate": "Finish or cancel replacing the recovery key first: this change would cancel it."
     }
   },
   "reconcile": {

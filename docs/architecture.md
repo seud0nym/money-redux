@@ -185,7 +185,9 @@ network, `Host` and `Origin` rules above, which stay.
   app's files, which hold no data. Everything else under `/api/`, `/api/health`, `/api/about` and the OpenAPI
   description included, needs one.
 - **Signing in and unlocking the book stay separate** (schema design D18.5). A signed-in user may use the book;
-  roles are not part of this decision.
+  roles are not part of this decision. Someone who knows the book's password can let their own sign-in password unlock
+  it too (issue #506): *Settings → People → Unlock the book when you sign in*. It is off until they turn it on, as
+  it adds one more password that opens the book's file.
 - **Never logged, nor in an error parameter:** account names, passwords, session tokens, a provider's `sub` (it can be
   an email address) and the OIDC client secret.
 - **What `/api/ws` requires.** The upgrade passes the network, `Host` and `Origin` checks, and must also

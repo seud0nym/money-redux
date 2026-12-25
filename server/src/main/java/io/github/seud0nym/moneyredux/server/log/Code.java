@@ -134,6 +134,10 @@ public enum Code implements LogCode {
   BOOK_MACHINE_KEY_MADE("book.machine_key_made", Level.INFO, EnumSet.noneOf(Field.class)),
   /** The machine key's wrap was removed from the key file: that key no longer unlocks the book. */
   BOOK_MACHINE_KEY_REVOKED("book.machine_key_revoked", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** Server mode: someone's sign-in password now unlocks the book too; never whose. */
+  BOOK_SIGN_IN_UNLOCK_ON("book.sign_in_unlock_on", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** Server mode: a sign-in password no longer unlocks the book, or its account was removed. */
+  BOOK_SIGN_IN_UNLOCK_OFF("book.sign_in_unlock_off", Level.INFO, EnumSet.noneOf(Field.class)),
   /**
    * Encrypting, removing encryption or rotating failed, at the step the reason names (D18.6). Up to
    * the book's rename the old book is in use, unchanged.

@@ -376,6 +376,7 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
   const { t } = useTranslation()
   const change = useChangePassword()
   const machineKeyBusy = useMachineKeyBusy()
+  const signedIn = useKnownBookState()?.signedIn === true
   const [withKey, setWithKey] = useState(false)
   const [current, setCurrent] = useState('')
   const [password, setPassword] = useState('')
@@ -443,6 +444,9 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
             text={t('book.security.changeMachineKey')}
           />
         ) : null}
+        {withKey && signedIn ? (
+          <Text size="sm">{t('book.security.changeSignInUnlock')}</Text>
+        ) : null}
         <NewPassword
           password={password}
           again={again}
@@ -477,9 +481,11 @@ function ReplaceRecoveryKey({ onDone }: { onDone: () => void }) {
   const begin = useBeginRotate()
   const finish = useFinishRotate()
   const [password, setPassword] = useState('')
-  const [begun, setBegun] = useState<{ recoveryKey: string; machineKeyDropped: boolean } | null>(
-    null,
-  )
+  const [begun, setBegun] = useState<{
+    recoveryKey: string
+    machineKeyDropped: boolean
+    signInUnlockDropped: boolean
+  } | null>(null)
   // The key is replaced even when its key file is still to be finished.
   const replaced =
     finish.isSuccess ||
@@ -519,6 +525,15 @@ function ReplaceRecoveryKey({ onDone }: { onDone: () => void }) {
             title={t('book.security.machineKeyStopsTitle')}
             text={t('book.security.rotateMachineKey')}
           />
+        ) : null}
+        {begun.signInUnlockDropped ? (
+          <Alert
+            color="yellow"
+            title={t('book.security.signInUnlockStopsTitle')}
+            data-testid="sign-in-unlock-stops"
+          >
+            <Text size="sm">{t('book.security.rotateSignInUnlock')}</Text>
+          </Alert>
         ) : null}
       </ConfirmNewKey>
     )

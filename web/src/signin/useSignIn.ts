@@ -3,7 +3,13 @@ import { api } from '../api/client'
 import { ApiError, apiError } from '../api/errors'
 import type { components } from '../api/schema'
 import { markUnauthorizedLater, resetUnauthorized } from '../api/session'
-import { ALWAYS, type Secret, SECRET_MUTATION } from '../book/useBook'
+import {
+  ALWAYS,
+  MACHINE_KEY_MUTATION,
+  type Secret,
+  SECRET_MUTATION,
+  SIGN_IN_UNLOCK_KEY,
+} from '../book/useBook'
 
 type SignInState = components['schemas']['SignInState']
 export type UserItem = { id: string; name: string; self: boolean }
@@ -117,6 +123,7 @@ export function useChangeUsers() {
 
 /** Changes one's own password: the server ends this user's other sessions, not this one. */
 export function useChangePassword() {
+  const client = useQueryClient()
   return useMutation({
     ...ALWAYS,
     ...SECRET_MUTATION,
@@ -126,5 +133,48 @@ export function useChangePassword() {
       })
       if (error) throw apiError(error)
     },
+    // The new password unlocks the book if the old one did; if it could not, it does not now.
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: SIGN_IN_UNLOCK_KEY })
+    },
+  })
+}
+
+/** Whether this person's sign-in password also unlocks the open, encrypted book. */
+export function useSignInUnlock() {
+  return useQuery({
+    ...ALWAYS,
+    queryKey: SIGN_IN_UNLOCK_KEY,
+    queryFn: async () => {
+      const { data, error } = await api.GET('/api/users/book-unlock')
+      if (error || !data) throw apiError(error)
+      return data.on
+    },
+  })
+}
+
+/**
+ * Lets one's own password unlock the book, with the book's own password too, or stops it. A change
+ * of the book's keys waits for it, as it does for one of the machine key.
+ */
+export function useChangeSignInUnlock() {
+  const client = useQueryClient()
+  return useMutation({
+    ...ALWAYS,
+    ...SECRET_MUTATION,
+    mutationKey: MACHINE_KEY_MUTATION,
+    mutationFn: async (input: { ownPassword: Secret; bookPassword?: Secret }) => {
+      const ownPassword = input.ownPassword.take()
+      const { data, error } = input.bookPassword
+        ? await api.POST('/api/users/book-unlock', {
+            body: { ownPassword, bookPassword: input.bookPassword.take() },
+          })
+        : await api.POST('/api/users/book-unlock/off', { body: { ownPassword } })
+      if (error || !data) throw apiError(error)
+      return data.on
+    },
+    // A read still on its way must not overwrite what this change sets.
+    onMutate: () => client.cancelQueries({ queryKey: SIGN_IN_UNLOCK_KEY }),
+    onSuccess: (on) => client.setQueryData(SIGN_IN_UNLOCK_KEY, on),
   })
 }

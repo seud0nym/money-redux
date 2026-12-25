@@ -40,6 +40,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -166,7 +167,9 @@ public final class Backup {
       } finally {
         ConnectionFactory.forget(check);
       }
-      byte[] keyJson = keys == null ? null : keys.toJson();
+      // Without the users' wraps: a backup is kept for years, and would let the sign-in password of
+      // someone removed since, or one they have replaced, be guessed at.
+      byte[] keyJson = keys == null ? null : keys.keepingUsers(Set.of()).toJson();
       byte[] manifest = manifest(summary, keyJson, copy);
       writeContainer(target, password, manifest, keyJson, copy);
       if (Files.size(target) > maxBytes) {
