@@ -42,6 +42,12 @@ export function useStatement(uid: string | null | undefined) {
   })
 }
 
+/** After a write refused: it may be out of date, so the next try is made from a fresh read. */
+function reread(client: QueryClient, accountUid: string, uid: string) {
+  void client.invalidateQueries({ queryKey: detailKey(uid) })
+  void client.invalidateQueries({ queryKey: listKey(accountUid) })
+}
+
 /** Puts a statement a write answered with in place of any read of it still under way. */
 async function keep(client: QueryClient, detail: StatementDetail) {
   const key = detailKey(detail.statement?.uid ?? '')
@@ -107,6 +113,7 @@ export function useStatementAction(accountUid: string) {
       await client.invalidateQueries({ queryKey: listKey(accountUid) })
       refresh()
     },
+    onError: (_, { uid }) => reread(client, accountUid, uid),
   })
 }
 
@@ -132,5 +139,6 @@ export function useRemoveStatement(accountUid: string) {
       await client.invalidateQueries({ queryKey: listKey(accountUid) })
       refresh()
     },
+    onError: (_, { uid }) => reread(client, accountUid, uid),
   })
 }

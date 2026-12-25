@@ -1275,6 +1275,8 @@
       "button": "Enter adjustment",
       "title": "Enter an adjustment",
       "body": "Enters a transaction of {{amount}} on {{date}} and ticks it.",
+      "change": "Changes the adjustment entered before to {{amount}} on {{date}} and ticks it.",
+      "remove": "Deletes the adjustment entered before: the difference is zero without it.",
       "enter": "Enter"
     },
     "discard": {

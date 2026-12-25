@@ -7,7 +7,7 @@ import type { AccountSummary } from '../register/pickers'
 import type { EntryContext } from '../register/draft'
 import { RemoveStatement } from './RemoveStatement'
 import { printed } from './statement'
-import type { StatementList, StatementSummary } from './statement'
+import type { StatementList } from './statement'
 
 /** The account's finished statements, latest first; only the latest can be undone. */
 export function History({
@@ -15,15 +15,20 @@ export function History({
   card,
   ctx,
   accounts,
+  onUndone,
 }: {
   list: StatementList
   card: boolean
   ctx: EntryContext
   accounts: AccountSummary[]
+  /** The reconciled balance has changed: what was filled in from it is out of date. */
+  onUndone: () => void
 }) {
   const { t } = useTranslation()
-  const [undoing, setUndoing] = useState<StatementSummary>()
+  const [undoingUid, setUndoingUid] = useState<string>()
   const finished = (list.statements ?? []).filter((s) => s.status === 'done')
+  // As the list has it now: a refused undo reads the list again, for its version.
+  const undoing = finished.find((s) => s.uid === undoingUid)
   const date = dateFormatter(ctx.locale)
   const money = (cents: number) =>
     formatMoney(printed(cents, card), ctx.currency, ctx.minorUnits(ctx.currency), ctx.locale)
@@ -54,7 +59,7 @@ export function History({
                   <Table.Td ta="right">{money(s.closingBalanceCents)}</Table.Td>
                   <Table.Td ta="right">
                     {i === 0 && (
-                      <Button size="xs" variant="default" onClick={() => setUndoing(s)}>
+                      <Button size="xs" variant="default" onClick={() => setUndoingUid(s.uid)}>
                         {t('reconcile.undo.button')}
                       </Button>
                     )}
@@ -70,8 +75,11 @@ export function History({
           statement={undoing}
           accountUid={list.accountUid ?? ''}
           accounts={accounts}
-          onClose={() => setUndoing(undefined)}
-          onRemoved={() => setUndoing(undefined)}
+          onClose={() => setUndoingUid(undefined)}
+          onRemoved={() => {
+            setUndoingUid(undefined)
+            onUndone()
+          }}
         />
       )}
     </Stack>

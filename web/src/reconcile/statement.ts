@@ -100,8 +100,7 @@ export function draftFromStatement(
   const money = (cents: number) => formatAmountInput(cents, ctx.digits, ctx.locale)
   const entry = (which: 'fee' | 'interest', e: StatementEntry | null | undefined): EntryDraft => {
     if (!e) return emptyEntry()
-    const row = detail.transactions?.find((r) => r.transaction?.uid === e.transactionUid)
-    const label = (row?.transaction?.categoryPath ?? []).join(pathSeparator)
+    const label = (e.categoryPath ?? []).join(pathSeparator)
     return {
       amount: money(e.amountCents * entrySign(which, ctx.kind)),
       postedOn: e.postedOn ?? '',

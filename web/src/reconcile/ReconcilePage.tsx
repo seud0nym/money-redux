@@ -77,11 +77,13 @@ function Reconcile({ uid }: { uid: string }) {
   const detail = unfinishedUid ? statement.data : undefined
 
   function retry() {
-    void account.refetch()
-    void accounts.refetch()
-    void units.refetch()
-    void list.refetch()
-    if (unfinishedUid) void statement.refetch()
+    return Promise.all([
+      account.refetch(),
+      accounts.refetch(),
+      units.refetch(),
+      list.refetch(),
+      unfinishedUid ? statement.refetch() : undefined,
+    ])
   }
 
   /** Back to the first screen, started afresh. */
@@ -102,7 +104,7 @@ function Reconcile({ uid }: { uid: string }) {
         <Alert color="red">
           <Group justify="space-between">
             <Text size="sm">{statementError(t, list.error ?? statement.error)}</Text>
-            <Button size="xs" variant="default" onClick={retry}>
+            <Button size="xs" variant="default" onClick={() => void retry()}>
               {t('register.retry')}
             </Button>
           </Group>
@@ -141,10 +143,8 @@ function Reconcile({ uid }: { uid: string }) {
                   setFinished(false)
                   setTicking(true)
                 }}
-                onReload={() => {
-                  retry()
-                  setForms((n) => n + 1)
-                }}
+                // The form is made once, so only after the fresh read has arrived.
+                onReload={() => void retry().then(() => setForms((n) => n + 1))}
               />
               {detail?.statement && (
                 <Discard
@@ -159,6 +159,7 @@ function Reconcile({ uid }: { uid: string }) {
                 card={isCard(account.data.kind)}
                 ctx={ctx}
                 accounts={accountList}
+                onUndone={startAgain}
               />
             </>
           )}

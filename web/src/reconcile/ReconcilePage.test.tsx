@@ -8,7 +8,7 @@ import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { createI18n } from '../i18n'
 import { FORMAT_SETTINGS_KEY, FormatSettingsProvider } from '../settings/FormatSettings'
-import { seedCurrencies } from '../test/currencies'
+import { seedCurrencies, TEST_CURRENCIES } from '../test/currencies'
 import { RegisterPage } from '../register/RegisterPage'
 import { ReconcilePage } from './ReconcilePage'
 
@@ -145,6 +145,8 @@ async function answer(c: Call): Promise<Answer> {
           categories: [{ uid: 'c-fees', name: 'Canary Fees', path: ['Canary Fees'] }],
         },
       }
+    case 'GET /api/currencies':
+      return { data: TEST_CURRENCIES }
     case 'GET /api/payees':
       return { data: { payees: [] } }
     case 'GET /api/accounts/{uid}/statements': {
@@ -534,7 +536,122 @@ describe('ticking off', () => {
   })
 })
 
+describe('after something changed elsewhere', () => {
+  it('reads the statement again when finishing is refused, so that trying again works', async () => {
+    statements = [statement({ closingBalanceCents: 10000 })]
+    let refuse = true
+    override = (c) => {
+      if (c.path !== '/api/statements/{uid}/finish' || !refuse) return undefined
+      refuse = false
+      statements[0].version = 9
+      return { error: { code: 'STALE' }, status: 409 }
+    }
+    const user = userEvent.setup()
+    show()
+    await toTicks(user)
+    await user.click(screen.getByRole('button', { name: 'Finish' }))
+    expect(await screen.findByText(/was changed elsewhere/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Finish' }))
+    expect(await screen.findByText('The statement is finished.')).toBeInTheDocument()
+    expect(sent('POST', '/api/statements/{uid}/finish')[1].init.params).toMatchObject({
+      query: { version: 9 },
+    })
+  })
+
+  it('Reload fills the form from a fresh read, at its version', async () => {
+    statements = [statement()]
+    let refuse = true
+    override = (c) => {
+      if (c.method !== 'PUT' || !refuse) return undefined
+      refuse = false
+      Object.assign(statements[0], { version: 9, closingBalanceCents: 1200 })
+      return { error: { code: 'STALE' }, status: 409 }
+    }
+    const user = userEvent.setup()
+    show()
+    await details()
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await user.click(await screen.findByRole('button', { name: 'Reload' }))
+    await waitFor(() => expect(field('Closing balance')).toHaveValue('12.00'))
+    await toTicks(user)
+    expect(sent('PUT', '/api/statements/{uid}')[1].init.params).toMatchObject({
+      query: { version: 9 },
+    })
+  })
+
+  it('still sends the ticks waiting when the screen is left', async () => {
+    statements = [statement()]
+    let release = () => {}
+    const held = new Promise<void>((r) => (release = r))
+    override = (c) => {
+      if (c.path !== '/api/statements/{uid}/ticks') return undefined
+      override = () => undefined
+      return held.then(() => answer(c))
+    }
+    const user = userEvent.setup()
+    show()
+    await toTicks(user)
+    await user.click(box('Canary Rent'))
+    await user.click(box('Canary Shop'))
+    await user.click(screen.getByRole('button', { name: 'Postpone' }))
+    await screen.findByRole('link', { name: 'Reconcile' })
+    release()
+    await waitFor(() => expect(sent('POST', '/api/statements/{uid}/ticks')).toHaveLength(2))
+    expect(sent('POST', '/api/statements/{uid}/ticks')[1].init.params).toMatchObject({
+      query: { version: 3 },
+    })
+  })
+
+  it('says what entering the adjustment again changes it to', async () => {
+    statements = [statement()]
+    ticked = new Set(['t-1'])
+    override = (c) => {
+      if (c.method !== 'GET' || c.path !== '/api/statements/{uid}') return undefined
+      return {
+        data: {
+          ...detail(statements[0]),
+          adjustment: {
+            transactionUid: 't-1',
+            amountCents: -1000,
+            postedOn: '2024-03-31',
+            categoryUid: 'c-fees',
+            categoryPath: ['Canary Fees'],
+            ticked: true,
+          },
+        },
+      }
+    }
+    const user = userEvent.setup()
+    show()
+    await toTicks(user)
+    await user.click(screen.getByRole('button', { name: 'Enter adjustment' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Enter an adjustment' })
+    expect(
+      within(dialog).getByText(/Changes the adjustment entered before to -\$12.50/),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Category', { selector: 'input' })).toHaveValue(
+      'Canary Fees',
+    )
+  })
+})
+
 describe('finished statements', () => {
+  it('offers the reconciled balance as it is after an undo', async () => {
+    statements = [statement({ status: 'done', closingBalanceCents: 8750 })]
+    reconciled = 8750
+    override = (c) => {
+      if (c.method === 'DELETE') reconciled = 10000
+      return undefined
+    }
+    const user = userEvent.setup()
+    show()
+    await details()
+    expect(field('Opening balance')).toHaveValue('87.50')
+    await user.click(screen.getByRole('button', { name: 'Undo' }))
+    await user.click(await screen.findByRole('button', { name: 'Undo statement' }))
+    await waitFor(() => expect(field('Opening balance')).toHaveValue('100.00'))
+  })
+
   it('asks before undoing the latest, the only one that can be', async () => {
     statements = [
       statement({ uid: 's-2', status: 'done' }),

@@ -113,6 +113,10 @@ public final class StatementStore {
       return plain() ? txn.splits().get(0).categoryUid() : null;
     }
 
+    List<String> categoryPath() {
+      return categoryUid() == null ? null : txn.splits().get(0).categoryPath();
+    }
+
     boolean on(StatementRecord s) {
       return s.getId().equals(statementId);
     }
@@ -229,6 +233,7 @@ public final class StatementStore {
             e.txn().amountCents(),
             e.txn().postedOn(),
             e.categoryUid(),
+            e.categoryPath(),
             e.on(s) && !e.txn().voided());
   }
 

@@ -68,6 +68,11 @@ export function Ticking({
   const waiting = ticks.pending.size > 0
   const balanced = statement.differenceCents === 0
   const openingOff = detail.openingDifferenceCents ?? 0
+  // An adjustment entered before is changed, not added to: what it becomes counts its own amount.
+  const adjustment = detail.adjustment
+  const adjustmentCents =
+    statement.differenceCents +
+    (adjustment && isTicked(adjustment.transactionUid ?? '') ? adjustment.amountCents : 0)
 
   function finish() {
     // Not mutate's callbacks: the finished statement's ticks are gone before they would run.
@@ -190,8 +195,17 @@ export function Ticking({
       </div>
       {adjusting && (
         <Adjustment
-          amount={money(statement.differenceCents)}
-          date={dateFormatter(ctx.locale)(statement.statementOn ?? '')}
+          body={t(
+            !adjustment
+              ? 'reconcile.adjust.body'
+              : adjustmentCents === 0
+                ? 'reconcile.adjust.remove'
+                : 'reconcile.adjust.change',
+            {
+              amount: money(adjustmentCents),
+              date: dateFormatter(ctx.locale)(statement.statementOn ?? ''),
+            },
+          )}
           ctx={ctx}
           detail={detail}
           pending={action.isPending}
@@ -226,8 +240,7 @@ function noop() {}
 
 /** Asks for the category of the adjustment that brings the difference to zero. */
 function Adjustment({
-  amount,
-  date,
+  body,
   ctx,
   detail,
   pending,
@@ -235,8 +248,7 @@ function Adjustment({
   onEnter,
   onClose,
 }: {
-  amount: string
-  date: string
+  body: string
   ctx: EntryContext
   detail: StatementDetail
   pending: boolean
@@ -248,8 +260,7 @@ function Adjustment({
   // A statement has one adjustment: entering it again changes it, so its category is offered.
   const [picked, setPicked] = useState<{ target: Target; text: string }>(() => {
     const e = detail.adjustment
-    const row = detail.transactions?.find((r) => r.transaction?.uid === e?.transactionUid)
-    const label = (row?.transaction?.categoryPath ?? []).join(ctx.pathSeparator)
+    const label = (e?.categoryPath ?? []).join(ctx.pathSeparator)
     return e?.categoryUid
       ? { target: { kind: 'category', uid: e.categoryUid, label }, text: label }
       : { target: NO_TARGET, text: '' }
@@ -270,7 +281,7 @@ function Adjustment({
     >
       <form onSubmit={submit}>
         <Stack>
-          <Text size="sm">{t('reconcile.adjust.body', { amount, date })}</Text>
+          <Text size="sm">{body}</Text>
           <TargetPicker
             label={t('reconcile.details.category')}
             data-autofocus

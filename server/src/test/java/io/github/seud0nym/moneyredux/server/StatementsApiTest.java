@@ -550,6 +550,7 @@ class StatementsApiTest extends ScheduleApiTestBase {
     assertEquals(-300, d.get("fee").get("amountCents").asLong());
     assertEquals("2024-12-30", d.get("fee").get("postedOn").asText());
     assertEquals(cat, d.get("fee").get("categoryUid").asText());
+    assertEquals("CANARY_BILLS", d.get("fee").get("categoryPath").get(0).asText());
     assertTrue(d.get("fee").get("ticked").asBoolean());
     assertTrue(isNull(d.get("interest"), "categoryUid"));
     assertEquals(Map.of(fee, true, entryUid(d, "interest"), true), listed(d));
