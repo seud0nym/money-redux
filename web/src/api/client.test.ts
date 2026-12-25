@@ -27,7 +27,7 @@ describe('api client session middleware', () => {
   it('ignores a late refusal of a request from before the last sign-in', async () => {
     const answerOld = send()
     resetUnauthorized()
-    await expect(answerOld(respond(401, { code: 'UNAUTHORIZED', params: {} }))).rejects.toThrow()
+    await answerOld(respond(401, { code: 'UNAUTHORIZED', params: {} }))
     expect(isUnauthorized()).toBe(false)
     await check(respond(401, { code: 'UNAUTHORIZED', params: {} }))
     expect(isUnauthorized()).toBe(true)
@@ -100,28 +100,41 @@ describe('a window and the sign-in it shows', () => {
     expect(isUnauthorized()).toBe(false)
   })
 
-  it('stops a save that was still reading when the window signed in again', async () => {
-    await read()
-    let answer = () => {}
-    const slow = async (request: Request) => {
-      const response = await fetch(request)
-      await new Promise<void>((resolve) => (answer = resolve))
-      return response
-    }
-    const readThenWrite = async () => {
-      const { data } = await api.GET('/api/settings', { ...options, fetch: slow })
-      if (data) await save()
-    }
-    const old = readThenWrite()
-    await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(2))
-    current = 'canary-second'
-    resetUnauthorized()
-    await read()
-    answer()
-    await expect(old).rejects.toMatchObject({ code: 'UNAUTHORIZED' })
-    expect(received).not.toHaveBeenCalledWith('PUT', expect.anything())
-    expect(isUnauthorized()).toBe(false)
-  })
+  it.each(['answer', 'body'])(
+    'stops a save still waiting for the %s of its read when the window signed in again',
+    async (part) => {
+      await read()
+      let answer = () => {}
+      const wait = new Promise<void>((resolve) => (answer = resolve))
+      const slow = async (request: Request) => {
+        const { headers } = await fetch(request)
+        if (part === 'answer') await wait
+        const body = new ReadableStream({
+          async start(controller) {
+            if (part === 'body') await wait
+            controller.enqueue(new TextEncoder().encode('{}'))
+            controller.close()
+          },
+        })
+        return new Response(body, { status: 200, headers })
+      }
+      const readThenWrite = async () => {
+        const { data } = await api.GET('/api/settings', { ...options, fetch: slow })
+        if (data) await save()
+      }
+      const old = readThenWrite()
+      await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(2))
+      // The answer's headers have been dealt with by now, if they were not held back.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      current = 'canary-second'
+      resetUnauthorized()
+      await read()
+      answer()
+      await expect(old).rejects.toMatchObject({ code: 'UNAUTHORIZED' })
+      expect(received).not.toHaveBeenCalledWith('PUT', expect.anything())
+      expect(isUnauthorized()).toBe(false)
+    },
+  )
 
   it('starts again when two sign-ins answered its first requests', async () => {
     const first = send()
@@ -142,7 +155,7 @@ describe('a window and the sign-in it shows', () => {
     resetUnauthorized()
     const response = respond(200, {})
     response.headers.set(SESSION_HEADER, 'canary-old')
-    await expect(late(response)).rejects.toThrow()
+    await late(response)
     await read()
     expect(received).toHaveBeenLastCalledWith('GET', null)
     expect(isUnauthorized()).toBe(false)

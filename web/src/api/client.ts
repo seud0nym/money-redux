@@ -11,8 +11,30 @@ import { ApiError } from './errors'
 import type { paths } from './schema'
 import { BUILD_HEADER, webBuild } from './webBuild'
 
+const client = createClient<paths>({ baseUrl: '' })
+
+/**
+ * A request whose answer is an error once the window has signed in again: whoever asked was on the
+ * last sign-in's screens. Given the answer, a save that reads before it writes would go on, and its
+ * write would go out as the new sign-in's. Checked here and not in a middleware, which runs before
+ * the answer's body has arrived. It does not say that the server refused: a write may be done.
+ */
+function forThisSignIn<F extends (...args: never[]) => Promise<unknown>>(send: F): F {
+  return (async (...args: Parameters<F>) => {
+    const tooLate = signedInAgainLater()
+    const answer = await send(...args)
+    if (tooLate()) throw new ApiError('UNAUTHORIZED')
+    return answer
+  }) as F
+}
+
 /** Typed client for the server API; the types are generated from /api/openapi.json by `npm run generate:api`. */
-export const api = createClient<paths>({ baseUrl: '' })
+export const api = {
+  GET: forThisSignIn(client.GET),
+  POST: forThisSignIn(client.POST),
+  PUT: forThisSignIn(client.PUT),
+  DELETE: forThisSignIn(client.DELETE),
+}
 
 /** The error code of a failed response, read from a copy so the caller can still read the body. */
 async function codeOf(response: Response): Promise<string | undefined> {
@@ -42,8 +64,6 @@ const startNow = () => ({
   refused: markUnauthorizedLater(),
   /** For the sign-in the answer names. */
   answered: noteSessionLater(),
-  /** Whether the window has signed in again meanwhile. */
-  tooLate: signedInAgainLater(),
 })
 const pending = new WeakMap<Request, ReturnType<typeof startNow>>()
 
@@ -59,9 +79,6 @@ export const sessionMiddleware: Middleware = {
   },
   async onResponse({ request, response }) {
     const started = pending.get(request)
-    // Whoever asked was on the last sign-in's screens. Given the answer, a save that reads before it
-    // writes would go on, and its write would go out as the new sign-in's.
-    if (started?.tooLate()) throw new ApiError('UNAUTHORIZED')
     // A 401 means the window's token or session is no longer accepted, except a wrong password, which is an
     // answer to the request.
     if (response.status === 401 && !WRONG_PASSWORD.has((await codeOf(response)) ?? '')) {
@@ -81,4 +98,4 @@ export const buildMiddleware: Middleware = {
   },
 }
 
-api.use(sessionMiddleware, buildMiddleware)
+client.use(sessionMiddleware, buildMiddleware)
