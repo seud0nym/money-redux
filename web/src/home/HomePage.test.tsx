@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
@@ -165,7 +165,7 @@ function renderPage(lng = 'en-US') {
   const client = createQueryClient()
   seedCurrencies(client)
   client.setDefaultOptions({ queries: { retry: false } })
-  return render(
+  render(
     <MantineProvider>
       <I18nextProvider i18n={createI18n(lng)}>
         <QueryClientProvider client={client}>
@@ -176,6 +176,7 @@ function renderPage(lng = 'en-US') {
       </I18nextProvider>
     </MantineProvider>,
   )
+  return client
 }
 
 const panel = (name: string) => screen.getByRole('region', { name })
@@ -613,6 +614,38 @@ describe('keeping the choice on the server', () => {
     await userEvent.click(screen.getByRole('button', { name: `Collapse ${FAV}` }))
     expect(screen.getByRole('button', { name: `Expand ${FAV}` })).toBeInTheDocument()
     expect(put).not.toHaveBeenCalled()
+  })
+
+  it('keeps saving off for the visit once a change was made without the kept choice', async () => {
+    serve({ failing: ['/api/settings'] })
+    const client = renderPage()
+    expect(await screen.findByText(NOT_LOADED)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: `Collapse ${FAV}` }))
+    serve({ homePanels: list({ hidden: ['bills'] }) })
+    await act(() => client.refetchQueries({ queryKey: ['home-panels'] }))
+    expect(screen.getByText(NOT_LOADED)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: `Collapse ${BILLS}` }))
+    expect(put).not.toHaveBeenCalled()
+  })
+
+  it('gives up on a settings read that is not answered, and shows the panels', async () => {
+    const abort = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(abort.signal)
+    serve()
+    const answers = get.getMockImplementation()!
+    get.mockImplementation((path: string, init?: { signal: AbortSignal }) =>
+      path === '/api/settings'
+        ? new Promise((_, reject) =>
+            init?.signal.addEventListener('abort', () => reject(new Error('CANARY timed out'))),
+          )
+        : answers(path),
+    )
+    renderPage()
+    await waitFor(() => expect(asked('/api/settings')).not.toHaveLength(0))
+    expect(timeout).toHaveBeenCalledWith(10_000)
+    act(() => abort.abort())
+    expect(await screen.findByText(NOT_LOADED)).toBeInTheDocument()
+    expect(await favLoaded()).toBeInTheDocument()
   })
 
   it('says so when a choice cannot be saved, and still applies it', async () => {

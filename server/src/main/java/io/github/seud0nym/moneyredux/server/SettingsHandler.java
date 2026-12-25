@@ -261,16 +261,18 @@ final class SettingsHandler {
 
   /** Makes these the user's Home page panels, leaving the rows that do not change as they are. */
   private static void savePanels(DSLContext dsl, String subject, List<HomePanel> panels) {
+    // A write comes first, so that the transaction waits for its turn instead of failing.
+    dsl.deleteFrom(USER_HOME_PANEL)
+        .where(
+            USER_HOME_PANEL.USER_ID.eq(
+                dsl.select(APP_USER.ID).from(APP_USER).where(APP_USER.SUBJECT.eq(subject))))
+        .and(USER_HOME_PANEL.PANEL.notIn(panels.stream().map(HomePanel::id).toList()))
+        .execute();
     Long user =
         dsl.select(APP_USER.ID)
             .from(APP_USER)
             .where(APP_USER.SUBJECT.eq(subject))
             .fetchOne(APP_USER.ID);
-    // A write comes first, so that the transaction waits for its turn instead of failing.
-    dsl.deleteFrom(USER_HOME_PANEL)
-        .where(USER_HOME_PANEL.USER_ID.eq(user))
-        .and(USER_HOME_PANEL.PANEL.notIn(panels.stream().map(HomePanel::id).toList()))
-        .execute();
     for (int i = 0; i < panels.size(); i++) {
       HomePanel p = panels.get(i);
       long position = i;

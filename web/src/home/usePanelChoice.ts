@@ -5,6 +5,8 @@ import { apiError } from '../api/errors'
 import type { HomePanel } from './panelChoice'
 
 const KEY = ['home-panels']
+/** A read still unanswered after this has failed: the page shows no panel while it waits. */
+export const READ_TIMEOUT_MS = 10_000
 
 /** The Home page's panels, kept in the user's settings on the server. */
 export interface PanelChoice {
@@ -12,7 +14,7 @@ export interface PanelChoice {
   panels: HomePanel[]
   /** True until the kept arrangement is read: no panel is shown before that. */
   pending: boolean
-  /** It could not be read, so a change is not saved: it would write over what is kept. */
+  /** It could not be read, so changes are not saved: they would write over what is kept. */
   readFailed: boolean
   /** The last change could not be kept; it applies until the page is left. */
   saveFailed: boolean
@@ -26,10 +28,14 @@ export interface PanelChoice {
 export function usePanelChoice(): PanelChoice {
   const client = useQueryClient()
   const [changed, setChanged] = useState<HomePanel[] | null>(null)
+  // A change was made without the kept arrangement, so none on this visit is saved.
+  const [unread, setUnread] = useState(false)
   const kept = useQuery({
     queryKey: KEY,
     queryFn: async ({ signal }) => {
-      const { data, error } = await api.GET('/api/settings', { signal })
+      const { data, error } = await api.GET('/api/settings', {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]),
+      })
       if (error || !data) throw apiError(error)
       return data.homePanels ?? []
     },
@@ -52,7 +58,8 @@ export function usePanelChoice(): PanelChoice {
       client.setQueryData(KEY, panels)
     },
   })
-  const readFailed = kept.isError && kept.data === undefined
+  const failed = kept.isError && kept.data === undefined
+  const readFailed = unread || failed
   return {
     panels: changed ?? kept.data ?? [],
     pending: changed === null && kept.isPending,
@@ -60,7 +67,9 @@ export function usePanelChoice(): PanelChoice {
     saveFailed: save.isError,
     set: (panels) => {
       setChanged(panels)
-      if (!readFailed) save.mutate(panels)
+      // A later read may succeed (on reconnecting), but this change was not made over it.
+      if (readFailed) setUnread(true)
+      else save.mutate(panels)
     },
   }
 }
