@@ -334,18 +334,23 @@ final class BookList {
   }
 
   /**
-   * The name in a book that is not open; null if it is encrypted, has none, or cannot be read: it
-   * is then known once the book is opened, which also reports what is wrong with it.
+   * The name in a book that is not open; null if it is encrypted, has none, or, which is logged,
+   * cannot be read: it is then known once the book is opened.
    */
-  private static String nameIn(Path book) {
+  private String nameIn(Path book) {
     try {
-      if (Book.encryptedOnDisk(book) || !ReadOnlyFile.isUsable(book)) {
+      if (Book.encryptedOnDisk(book)) {
+        return null;
+      }
+      if (!ReadOnlyFile.isUsable(book)) {
+        log.event(Code.BOOKS_NAME_NOT_READ).emit();
         return null;
       }
       try (Connection c = ReadOnlyFile.connect(book)) {
         return DSL.using(c, SQLDialect.SQLITE).fetchValue(BOOK.NAME);
       }
     } catch (BookException | SQLException | DataAccessException e) {
+      log.event(Code.BOOKS_NAME_NOT_READ).with(Field.EXCEPTION, e).emit();
       return null;
     }
   }

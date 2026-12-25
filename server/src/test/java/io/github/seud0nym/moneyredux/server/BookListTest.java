@@ -538,6 +538,8 @@ class BookListTest {
     assertArrayEquals(book, Files.readAllBytes(inBooks(ID_1)));
     assertTrue(logged().contains("event=books.list_remade"));
     assertTrue(logged().contains("count=3"));
+    // For the damaged one only.
+    assertEquals(2, logged().split("event=books.name_not_read", -1).length);
     assertFalse(logged().contains("CANARY"));
     assertFalse(logged().contains(ID_1));
   }
@@ -553,6 +555,7 @@ class BookListTest {
     assertBook(books.get(ID_1), null, "LOCKED");
     assertBook(books.get(idAt("book.sqlite")), NAME, "OPEN");
     assertTrue(logged().contains("event=books.list_remade"));
+    assertFalse(logged().contains("event=books.name_not_read"), "it is not tried");
   }
 
   // ---- a list that cannot be used ----

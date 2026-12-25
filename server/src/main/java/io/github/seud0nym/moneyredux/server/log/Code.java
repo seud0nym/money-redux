@@ -108,8 +108,12 @@ public enum Code implements LogCode {
   BOOKS_FILE_NOT_SYNCED("books.file_not_synced", Level.WARN, EnumSet.of(EXCEPTION)),
   /** The list of books was missing and made again from the books found: how many. */
   BOOKS_LIST_REMADE("books.list_remade", Level.WARN, EnumSet.of(COUNT)),
-  /** An open book's name could not be read for the list of books, which keeps what it had. */
-  BOOKS_NAME_NOT_READ("books.name_not_read", Level.WARN, EnumSet.of(EXCEPTION)),
+  /**
+   * A book's name could not be read for the list of books: once for each. The list keeps the name
+   * it had, or has none until the book is opened.
+   */
+  BOOKS_NAME_NOT_READ(
+      "books.name_not_read", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
   BOOK_CREATED("book.created", Level.INFO, EnumSet.noneOf(Field.class)),
   BOOK_OPENED("book.opened", Level.INFO, EnumSet.noneOf(Field.class)),
   BOOK_MIGRATED("book.migrated", Level.INFO, EnumSet.of(MIGRATIONS)),

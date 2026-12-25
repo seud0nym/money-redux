@@ -96,9 +96,9 @@ Decision: `docs/architecture.md`, Several books. Code: `BookList`, `BooksHandler
   a book is locked. An encrypted book's name is added when it is first opened.
 - The first start makes it, with the book already in use where it is, and the empty folder `books/` for further books.
 - **If it is damaged the app does not start** (`books.file_failed`, with `UNREADABLE` or `INVALID`). Put it back from a copy
-  of the data folder, or delete it: the next start makes it again from the `book-file` book and those in `books/`, and logs
-  the warning `books.list_remade` with how many it found. The books themselves are not touched. A book that is somewhere else is
-  listed again when `book-file` names it.
+  of the data folder, or delete it: the next start makes it again from the `book-file` book and those in `books/`. It logs
+  the warning `books.list_remade` with how many it found, and `books.name_not_read` for each whose name it could not
+  read. The books themselves are not touched. A book that is somewhere else is listed again when `book-file` names it.
 - `books.file_failed` with `WRITE_FAILED` stops only the start that first makes the file. Later the app goes on, and
   writes the file again with the next change.
 - `GET /api/books` gives each book's id, name and state (`OPEN`, `REKEYING`, `LOCKED`, `CLOSED`, `DAMAGED`, `MISSING` or
