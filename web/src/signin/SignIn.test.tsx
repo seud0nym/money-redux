@@ -25,7 +25,7 @@ const server = vi.hoisted(() => ({
   signedIn: true as boolean | undefined,
   secretsAllowed: true,
   bookState: 'UNLOCKED',
-  users: [] as { name: string; self: boolean }[],
+  users: [] as { id: string; name: string; self: boolean }[],
   post: vi.fn(),
   put: vi.fn(),
   settings: {},
@@ -80,8 +80,8 @@ beforeEach(() => {
   server.secretsAllowed = true
   server.bookState = 'UNLOCKED'
   server.users = [
-    { name: NAME, self: true },
-    { name: 'CANARY_Other', self: false },
+    { id: 'u-1', name: NAME, self: true },
+    { id: 'u-2', name: 'CANARY_Other', self: false },
   ]
   server.settings = { locale: 'en-AU', fyStartMonth: 7, fyStartDay: 1, firstDayOfWeek: 1 }
   server.post = vi.fn(async () => ({ data: {} }))
@@ -252,8 +252,8 @@ describe('people in Settings', () => {
   it('adds someone after your own password', async () => {
     // The answer is older than the list: someone else was added at the same time.
     server.post.mockImplementation(() => {
-      const users = [...server.users, { name: 'CANARY_New', self: false }]
-      server.users = [...users, { name: 'CANARY_Meanwhile', self: false }]
+      const users = [...server.users, { id: 'u-3', name: 'CANARY_New', self: false }]
+      server.users = [...users, { id: 'u-4', name: 'CANARY_Meanwhile', self: false }]
       return Promise.resolve({ data: { users } })
     })
     renderApp('/settings')
@@ -290,11 +290,47 @@ describe('people in Settings', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(screen.queryByText('CANARY_Other')).not.toBeInTheDocument())
     expect(server.post).toHaveBeenLastCalledWith('/api/users/remove', {
-      name: 'CANARY_Other',
+      id: 'u-2',
       ownPassword: 'CANARY_OWN',
     })
     // The last account cannot be removed, so it is not offered.
     expect(screen.queryByRole('button', { name: `Remove ${NAME}` })).not.toBeInTheDocument()
+  })
+
+  it('removes nobody when the account was replaced meanwhile, and reads the list again', async () => {
+    renderApp('/settings')
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove CANARY_Other' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    // Someone else removes the account and adds the same name again, and another person.
+    server.users = [
+      server.users[0],
+      { id: 'u-5', name: 'CANARY_Other', self: false },
+      { id: 'u-6', name: 'CANARY_Meanwhile', self: false },
+    ]
+    server.post.mockResolvedValueOnce(refuse('USER_GONE'))
+    await userEvent.type(dialog.getByLabelText('Your own password'), 'CANARY_OWN')
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('nothing was removed')
+    expect(server.post).toHaveBeenLastCalledWith('/api/users/remove', {
+      id: 'u-2',
+      ownPassword: 'CANARY_OWN',
+    })
+    expect(await screen.findByText('CANARY_Meanwhile')).toBeInTheDocument()
+    // The confirmation was for the account that has gone, so it cannot be sent for the new one.
+    expect(dialog.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument()
+
+    await userEvent.click(dialog.getAllByRole('button', { name: 'Close' })[0])
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await userEvent.click(screen.getByRole('button', { name: 'Remove CANARY_Other' }))
+    const again = within(await screen.findByRole('dialog'))
+    await userEvent.type(again.getByLabelText('Your own password'), 'CANARY_OWN')
+    await userEvent.click(again.getByRole('button', { name: 'Remove' }))
+    await waitFor(() =>
+      expect(server.post).toHaveBeenLastCalledWith('/api/users/remove', {
+        id: 'u-5',
+        ownPassword: 'CANARY_OWN',
+      }),
+    )
   })
 
   it('shows the sign-in screen at once after removing yourself', async () => {

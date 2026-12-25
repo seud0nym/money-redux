@@ -36,11 +36,13 @@ final class Sessions {
   static final Duration RENEWED_GRACE = Duration.ofSeconds(10);
 
   private static final int TOKEN_BYTES = 32;
+  private static final int ID_BYTES = 16;
   private static final SecureRandom RANDOM = new SecureRandom();
 
   /** One sign-in, in one browser. */
   static final class Session {
     private final UserAccounts.User user;
+    private final String id = random(ID_BYTES);
     private final long startedAt;
 
     // Guarded by the Sessions.
@@ -56,6 +58,13 @@ final class Sessions {
 
     UserAccounts.User user() {
       return user;
+    }
+
+    /**
+     * Tells the sign-in from every other. Not a secret: it finds no session, only the token does.
+     */
+    String id() {
+      return id;
     }
   }
 
@@ -74,13 +83,13 @@ final class Sessions {
 
   /** Starts a session; returns its token, which is not kept. */
   synchronized String start(UserAccounts.User user) {
-    String token = newToken();
+    String token = random(TOKEN_BYTES);
     byToken.put(key(token), new Session(user, clock.millis()));
     return token;
   }
 
-  private static String newToken() {
-    byte[] bytes = new byte[TOKEN_BYTES];
+  private static String random(int length) {
+    byte[] bytes = new byte[length];
     RANDOM.nextBytes(bytes);
     return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
   }
@@ -161,7 +170,7 @@ final class Sessions {
               replaced.put(e.getKey(), new Replaced(session, until));
               return true;
             });
-    String token = newToken();
+    String token = random(TOKEN_BYTES);
     byToken.put(key(token), session);
     return token;
   }

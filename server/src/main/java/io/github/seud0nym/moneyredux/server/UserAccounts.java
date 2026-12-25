@@ -54,6 +54,7 @@ final class UserAccounts {
   static final String TEMP_SUFFIX = ".tmp";
 
   private static final int FORMAT = 1;
+  private static final int ID_BYTES = 16;
   private static final long MAX_FILE_BYTES = 1024 * 1024;
   private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -68,8 +69,11 @@ final class UserAccounts {
    *
    * @param subject the name in lower case: {@code app_user.subject}, and what tells accounts apart
    * @param name the name as it was typed when the account was made
+   * @param id tells the account from one made later with the same name. Random, and not in the
+   *     file: a restart gives new ones, but it ends every session too, so nobody still holds an old
+   *     one
    */
-  record User(String subject, String name) {}
+  record User(String subject, String name, String id) {}
 
   private record Account(User user, PasswordKey.Params params, byte[] salt, byte[] hash) {}
 
@@ -114,7 +118,7 @@ final class UserAccounts {
     this.log = log;
     this.nobody =
         new Account(
-            new User("", ""),
+            new User("", "", ""),
             params,
             random(PasswordKey.SALT_BYTES),
             random(PasswordKey.KEY_BYTES));
@@ -166,7 +170,7 @@ final class UserAccounts {
       throw new ApiException(409, ErrorCode.USER_EXISTS, Map.of());
     }
     byte[] salt = random(PasswordKey.SALT_BYTES);
-    User user = new User(subject, name);
+    User user = new User(subject, name, newId());
     Map<String, Account> changed = new LinkedHashMap<>(accounts);
     changed.put(
         subject, new Account(user, params, salt, PasswordKey.derive(password, salt, params)));
@@ -177,16 +181,18 @@ final class UserAccounts {
   /**
    * Removes an account, once the file no longer has it.
    *
+   * @param id the {@link User#id} of the account, so that one made since with its name stays
    * @return the user removed
-   * @throws ApiException 404 {@code NOT_FOUND}, or 409 {@code LAST_USER}: without an account nobody
+   * @throws ApiException 409 {@code USER_GONE}, or {@code LAST_USER}: without an account nobody
    *     could sign in
    * @throws FileException the file could not be written; the account is still there
    */
-  User remove(CharSequence name) {
-    Account account = accounts.get(subject(clean(name)));
-    if (account == null) {
-      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
-    }
+  User remove(String id) {
+    Account account =
+        accounts.values().stream()
+            .filter(a -> a.user().id().equals(id))
+            .findFirst()
+            .orElseThrow(() -> new ApiException(409, ErrorCode.USER_GONE, Map.of()));
     if (accounts.size() == 1) {
       throw new ApiException(409, ErrorCode.LAST_USER, Map.of());
     }
@@ -247,6 +253,10 @@ final class UserAccounts {
     };
   }
 
+  private static String newId() {
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(random(ID_BYTES));
+  }
+
   private static byte[] random(int length) {
     byte[] out = new byte[length];
     RANDOM.nextBytes(out);
@@ -273,7 +283,7 @@ final class UserAccounts {
       Map<String, Account> out = new LinkedHashMap<>();
       for (JsonNode node : list) {
         String name = node.path("name").asText();
-        User user = new User(subject(name), name);
+        User user = new User(subject(name), name, newId());
         PasswordKey.Params params =
             new PasswordKey.Params(
                 node.path("memoryKib").asInt(),

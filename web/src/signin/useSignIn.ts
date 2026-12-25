@@ -6,11 +6,11 @@ import { markUnauthorizedLater, resetUnauthorized } from '../api/session'
 import { ALWAYS, type Secret, SECRET_MUTATION } from '../book/useBook'
 
 type SignInState = components['schemas']['SignInState']
-export type UserItem = { name: string; self: boolean }
+export type UserItem = { id: string; name: string; self: boolean }
 
 /** The generated types mark every string as one that may be missing; these never are. */
 function userItems(list: components['schemas']['UserList']): UserItem[] {
-  return (list.users ?? []).map((u) => ({ name: u.name ?? '', self: u.self }))
+  return (list.users ?? []).map((u) => ({ id: u.id ?? '', name: u.name ?? '', self: u.self }))
 }
 
 const SIGN_IN_KEY = ['sign-in']
@@ -80,22 +80,37 @@ export function useUsers() {
   })
 }
 
-/** Adds an account, or removes one. */
+/** The account shown has been removed since, or replaced by another with its name. */
+export function isUserGone(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'USER_GONE'
+}
+
+type UsersChange = { ownPassword: Secret } & (
+  { add: { name: string; password: Secret } } | { remove: UserItem }
+)
+
+/** Adds an account, or removes the one shown: not another that has taken its name since. */
 export function useChangeUsers() {
   const client = useQueryClient()
   return useMutation({
     ...ALWAYS,
     ...SECRET_MUTATION,
-    mutationFn: async (input: { name: string; ownPassword: Secret; password?: Secret }) => {
-      const body = { name: input.name, ownPassword: input.ownPassword.take() }
-      const { error } = input.password
-        ? await api.POST('/api/users', { body: { ...body, password: input.password.take() } })
-        : await api.POST('/api/users/remove', { body })
+    mutationFn: async (input: UsersChange) => {
+      const ownPassword = input.ownPassword.take()
+      const { error } =
+        'add' in input
+          ? await api.POST('/api/users', {
+              body: { name: input.add.name, password: input.add.password.take(), ownPassword },
+            })
+          : await api.POST('/api/users/remove', { body: { id: input.remove.id, ownPassword } })
       if (error) throw apiError(error)
     },
     // Not the list in the answer: of two changes at once, the last to answer may be the older.
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: USERS_KEY })
+    },
+    onError: (e) => {
+      if (isUserGone(e)) void client.invalidateQueries({ queryKey: USERS_KEY })
     },
   })
 }

@@ -195,6 +195,8 @@ Decision: `docs/architecture.md`, Sign-in. Server mode only: each person signs i
 - **One server per data folder.** A second one, even with another book, logs `server.data_dir_in_use` and exits.
 - **Monitoring.** `GET /api/sign-in` answers 200 without a session; `GET /api/health` and every other `/api/` route
   answer 401. A script signs in with `POST /api/sign-in` (`{"name": …, "password": …}`) and sends the cookie it gets.
+- **Several tabs, one cookie.** The web app sends the `X-MoneyRedux-Session` of the first answer it got with every request,
+  and one that is not the cookie's gives 401: another tab has signed in since. A script can leave it out.
 
 ## Secrets over TLS
 

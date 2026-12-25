@@ -1,10 +1,40 @@
 import createClient, { type Middleware } from 'openapi-fetch'
-import { markBookLocked, markUnauthorizedLater } from './session'
+import {
+  markBookLocked,
+  markUnauthorizedLater,
+  noteSessionLater,
+  SESSION_HEADER,
+  sessionHeaders,
+  signedInAgainLater,
+} from './session'
+import { ApiError } from './errors'
 import type { paths } from './schema'
 import { BUILD_HEADER, webBuild } from './webBuild'
 
+const client = createClient<paths>({ baseUrl: '' })
+
+/**
+ * A request whose answer is an error once the window has signed in again: whoever asked was on the
+ * last sign-in's screens. Given the answer, a save that reads before it writes would go on, and its
+ * write would go out as the new sign-in's. Checked here and not in a middleware, which runs before
+ * the answer's body has arrived. It does not say that the server refused: a write may be done.
+ */
+function forThisSignIn<F extends (...args: never[]) => Promise<unknown>>(send: F): F {
+  return (async (...args: Parameters<F>) => {
+    const tooLate = signedInAgainLater()
+    const answer = await send(...args)
+    if (tooLate()) throw new ApiError('UNAUTHORIZED')
+    return answer
+  }) as F
+}
+
 /** Typed client for the server API; the types are generated from /api/openapi.json by `npm run generate:api`. */
-export const api = createClient<paths>({ baseUrl: '' })
+export const api = {
+  GET: forThisSignIn(client.GET),
+  POST: forThisSignIn(client.POST),
+  PUT: forThisSignIn(client.PUT),
+  DELETE: forThisSignIn(client.DELETE),
+}
 
 /** The error code of a failed response, read from a copy so the caller can still read the body. */
 async function codeOf(response: Response): Promise<string | undefined> {
@@ -28,20 +58,33 @@ const WRONG_PASSWORD = new Set([
   'SIGN_IN_FAILED',
 ])
 
-/** By request: what to do when it is answered with a 401. */
-const refused = new WeakMap<Request, () => void>()
+/** What an answer is handled with, noted as its request started. */
+const startNow = () => ({
+  /** For a 401. */
+  refused: markUnauthorizedLater(),
+  /** For the sign-in the answer names. */
+  answered: noteSessionLater(),
+})
+const pending = new WeakMap<Request, ReturnType<typeof startNow>>()
 
-/** What every response is checked for: a lost session, or a book locked since the page loaded. */
+/**
+ * Ties every request to the sign-in this window shows, and checks every response for a lost session,
+ * another sign-in, or a book locked since the page loaded.
+ */
 export const sessionMiddleware: Middleware = {
   onRequest({ request }) {
-    refused.set(request, markUnauthorizedLater())
+    pending.set(request, startNow())
+    for (const [name, value] of Object.entries(sessionHeaders())) request.headers.set(name, value)
+    return request
   },
   async onResponse({ request, response }) {
+    const started = pending.get(request)
     // A 401 means the window's token or session is no longer accepted, except a wrong password, which is an
     // answer to the request.
     if (response.status === 401 && !WRONG_PASSWORD.has((await codeOf(response)) ?? '')) {
-      refused.get(request)?.()
+      started?.refused()
     }
+    started?.answered(response.headers.get(SESSION_HEADER))
     // The book was locked from another window, or the server restarted locked: show the unlock screen.
     if (response.status === 423) markBookLocked()
   },
@@ -55,4 +98,4 @@ export const buildMiddleware: Middleware = {
   },
 }
 
-api.use(sessionMiddleware, buildMiddleware)
+client.use(sessionMiddleware, buildMiddleware)

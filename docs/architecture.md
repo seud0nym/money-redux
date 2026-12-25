@@ -140,6 +140,9 @@ network, `Host` and `Origin` rules above, which stay.
   `docker inspect`; so was a code in the log, because logs are shared.
 - **After that, people add each other.** Anyone signed in can add and remove accounts (*Settings → People*), after
   typing their own password again. There are no roles, so no administrator. The last account cannot be removed.
+  A removal names the account by a random id from the list, not by its name (issue #508), so one that was replaced
+  while the confirmation was open stays: 409 `USER_GONE`. The ids are made at each start and are not in the accounts
+  file, as a restart ends every session, and so every open confirmation.
 - **Your own password** (issue #505) is changed in *Settings → People*, after typing the current one. That person's
   other sessions end and their sockets close; the session that made the change stays, under a new cookie; the old one works for ten
   seconds more, for requests the browser had already sent.
@@ -168,6 +171,15 @@ network, `Host` and `Origin` rules above, which stay.
   restart signs everyone out. `GET /api/health` and connecting the WebSocket never keep one alive, as a window
   left open does both by itself. What such a window fetches again after someone's change, a finished import or a
   dropped connection does count as use; the 30 days end it all the same.
+- **A window acts only for the sign-in it shows** (issue #508). All tabs of a browser share the cookie, so one can
+  sign in as someone else while another still shows the first person's form. Each answer names its sign-in in
+  `X-MoneyRedux-Session`, by a random id that is not the token and signs nobody in. The web app sends back the first one
+  it was given with every later request, and a request that names another than the cookie's is refused with 401
+  `UNAUTHORIZED` before any route runs; the window then starts afresh as whoever is signed in now. An answer that
+  arrives after that is dropped, so a save that was still reading does not go on to write. Signing out and
+  *Lock now* are accepted from any window: they are for the whole browser and the whole book, and a refusal would
+  leave open what someone meant to close. A request that names none, as a script's, goes by its cookie alone, and so
+  does the WebSocket, whose upgrade cannot carry a header.
 - **Open without a session:** `GET /api/sign-in` (whether this browser is signed in, whether the first account is
   still to be made, and whether a password may be sent), `POST /api/sign-in`, `POST /api/sign-in/first`, and the web
   app's files, which hold no data. Everything else under `/api/`, `/api/health`, `/api/about` and the OpenAPI

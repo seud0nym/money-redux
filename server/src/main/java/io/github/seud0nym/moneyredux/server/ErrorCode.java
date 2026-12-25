@@ -8,7 +8,8 @@ public enum ErrorCode {
   BAD_REQUEST,
   /**
    * Standalone: the request did not carry this launch's token cookie. Server mode: it carried no
-   * session that is still valid; sign in. HTTP 401.
+   * session that is still valid, or came from a window of an earlier sign-in in the same browser.
+   * Nothing was done; sign in. HTTP 401.
    */
   UNAUTHORIZED,
   /**
@@ -225,6 +226,11 @@ public enum ErrorCode {
   USER_NAME_INVALID,
   /** Accounts to sign in with: the name is taken, whatever its case. HTTP 409. */
   USER_EXISTS,
+  /**
+   * Accounts to sign in with: the one shown has been removed since, or replaced by another with its
+   * name. Nothing was removed; read the list again. HTTP 409.
+   */
+  USER_GONE,
   /** Accounts to sign in with: the last one cannot be removed. HTTP 409. */
   LAST_USER,
   /**

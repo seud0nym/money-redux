@@ -53,6 +53,12 @@ public final class SignIn {
   /** The WebSocket's close code when its session has ended (from 4000 on, codes are the app's). */
   static final int SOCKET_SESSION_ENDED = 4401;
 
+  /**
+   * Names the sign-in ({@link Sessions.Session#id}) that answered a request. A window sends it back
+   * with its next ones, which are refused once the browser's cookie is of another sign-in.
+   */
+  static final String SESSION_HEADER = "X-MoneyRedux-Session";
+
   private static final String COOKIE_PREFIX = "mr_session_";
 
   /** The request attribute that holds the {@link Sessions.Session}, once checked. */
@@ -64,6 +70,13 @@ public final class SignIn {
           "GET " + SignInHandler.PATH,
           "POST " + SignInHandler.PATH,
           "POST " + SignInHandler.FIRST_PATH);
+
+  /**
+   * What a window of an earlier sign-in may still do: these are for the whole browser or the whole
+   * book, whoever is signed in, and a refusal would leave open what someone meant to close.
+   */
+  private static final Set<String> ANY_WINDOW =
+      Set.of(SignInHandler.OUT_PATH, BookHandler.LOCK_PATH);
 
   /** Without the letters that are taken for digits (I, L and O) and U, as in the recovery key. */
   private static final String CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -148,10 +161,23 @@ public final class SignIn {
     // itself: neither says that anyone is there.
     boolean use = !upgrade && !path.equals(HealthHandler.PATH);
     Sessions.Session session = sessions.find(token(ctx), use);
-    if (session == null) {
+    if (session == null || (!ANY_WINDOW.contains(path) && ofAnotherSignIn(ctx, session))) {
       throw new ApiException(401, ErrorCode.UNAUTHORIZED, Map.of());
     }
     ctx.attribute(SESSION_ATTR, session);
+    if (!upgrade) {
+      ctx.header(SESSION_HEADER, session.id());
+    }
+  }
+
+  /**
+   * Whether the window that sent the request shows what an earlier sign-in in this browser was
+   * given: its windows share one cookie, so another tab may have signed in as someone else. A
+   * client that names no sign-in, such as a script or a socket, is known by its cookie alone.
+   */
+  private static boolean ofAnotherSignIn(Context ctx, Sessions.Session session) {
+    String sent = ctx.header(SESSION_HEADER);
+    return sent != null && !sent.equals(session.id());
   }
 
   /** The session of a request or a socket that passed the check. */
@@ -262,14 +288,15 @@ public final class SignIn {
    * Removes an account and ends its sessions, once the user signed in has typed their own password
    * again. Its {@code app_user} row and settings stay in the book.
    *
-   * @throws ApiException as {@link #signIn} for their own password, and 404 {@code NOT_FOUND}, 409
+   * @param id the account's {@link User#id}
+   * @throws ApiException as {@link #signIn} for their own password, and 409 {@code USER_GONE} or
    *     {@code LAST_USER} or 500 {@code INTERNAL_ERROR}
    */
-  synchronized void removeUser(Context ctx, byte[] ownPassword, char[] name) {
+  synchronized void removeUser(Context ctx, byte[] ownPassword, String id) {
     confirm(ctx, ownPassword);
     User removed;
     try {
-      removed = accounts.remove(CharBuffer.wrap(name));
+      removed = accounts.remove(id);
     } catch (FileException e) {
       throw internal(e);
     }

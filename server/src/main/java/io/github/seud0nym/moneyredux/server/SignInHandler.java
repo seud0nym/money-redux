@@ -34,6 +34,7 @@ final class SignInHandler {
   static final String PASSWORD_PATH = "/api/users/password";
 
   private static final String CODE = "code";
+  private static final String ID = "id";
   private static final String NAME = "name";
   private static final String PASSWORD = "password";
   private static final String OWN_PASSWORD = "ownPassword";
@@ -84,8 +85,8 @@ final class SignInHandler {
   /** Request of {@code POST /api/users}: the new account, and the caller's own password again. */
   public record NewUser(String name, String password, String ownPassword) {}
 
-  /** Request of {@code POST /api/users/remove}: whose account, and the caller's own password. */
-  public record RemoveUser(String name, String ownPassword) {}
+  /** Request of {@code POST /api/users/remove}: the account's id, and the caller's own password. */
+  public record RemoveUser(String id, String ownPassword) {}
 
   /**
    * Request of {@code POST /api/users/password}: the caller's new password, and the current one.
@@ -93,9 +94,10 @@ final class SignInHandler {
   public record NewOwnPassword(String password, String ownPassword) {}
 
   /**
+   * @param id of this account, not of a later one with its name; until the server restarts
    * @param self this is the account signed in
    */
-  public record UserItem(String name, boolean self) {}
+  public record UserItem(String id, String name, boolean self) {}
 
   /** Everyone who can sign in, in the order their accounts were made. */
   public record UserList(List<UserItem> users) {}
@@ -246,7 +248,7 @@ final class SignInHandler {
     ctx.json(
         new UserList(
             signIn.users().stream()
-                .map(u -> new UserItem(u.name(), u.subject().equals(self)))
+                .map(u -> new UserItem(u.id(), u.name(), u.subject().equals(self)))
                 .toList()));
   }
 
@@ -311,7 +313,7 @@ final class SignInHandler {
       description =
           "Ends the account's sessions; its settings stay in the book, for an account made again"
               + " with the name. Errors: 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (your own"
-              + " password), 403 SECRET_NEEDS_TLS, 404 NOT_FOUND, 409 LAST_USER, 429"
+              + " password), 403 SECRET_NEEDS_TLS, 409 USER_GONE or LAST_USER, 429"
               + " UNLOCK_THROTTLED (retryAfterSeconds).",
       tags = {"Sign-in"},
       requestBody =
@@ -332,9 +334,6 @@ final class SignInHandler {
             status = "403",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
-            status = "404",
-            content = {@OpenApiContent(from = ErrorBody.class)}),
-        @OpenApiResponse(
             status = "409",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
@@ -343,11 +342,11 @@ final class SignInHandler {
       })
   private void removeUser(Context ctx) {
     BookHandler.requireSafeForSecrets(ctx);
-    try (SecretBody body = SecretBody.read(ctx, Set.of(NAME, OWN_PASSWORD))) {
-      char[] name = body.requiredString(NAME);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(ID, OWN_PASSWORD))) {
+      String id = new String(body.requiredString(ID));
       byte[] own = bytes(body, OWN_PASSWORD);
       try {
-        signIn.removeUser(ctx, own, name);
+        signIn.removeUser(ctx, own, id);
       } finally {
         Arrays.fill(own, (byte) 0);
       }
