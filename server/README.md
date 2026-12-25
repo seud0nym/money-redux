@@ -221,7 +221,9 @@ Keycloak, Pocket ID or Google. Local accounts go on working beside it. Code: `Oi
    authorization code flow and PKCE (`S256`), the scopes `openid` and `profile`, and ID tokens signed with an `RS`, `PS`
    or `ES` algorithm. `HS256` is refused: in Authentik, choose a signing key. The redirect URL is the address people
    open the app at, followed by `/api/sign-in/oidc/callback`, for example
-   `https://money.example.lan/api/sign-in/oidc/callback`; register one for each address in use.
+   `https://money.example.lan/api/sign-in/oidc/callback`; register one for each address in use. If the provider asks how
+   the client authenticates at the token endpoint, choose `client_secret_basic`. `client_secret_post` works only if it
+   is the one kind the provider offers at all.
 2. **Save the client secret** to a file, alone, that only the server's user can read (`chmod 600`; in the container,
    owned by uid 10001), in a folder nobody else can change: the server checks the file, not the folder. The server stops
    with `OIDC_SECRET_FILE_NOT_PRIVATE` if group or others can read or write it, and with `OIDC_SECRET_FILE_UNUSABLE` if
@@ -264,7 +266,7 @@ What to know:
 | `ISSUER_MISMATCH` | `oidc-issuer` differs from the issuer the provider names, often by a final `/` |
 | `STATE_MISMATCH` | It took over ten minutes, was finished in another browser or tab, or the server restarted meanwhile |
 | `PROVIDER_REFUSED` | The provider sent the browser back without a sign-in: cancelled, or not allowed there |
-| `TOKEN_REFUSED` | The client id, the client secret or the redirect URL is not what the provider has |
+| `TOKEN_REFUSED` | The client id, the client secret or the redirect URL is not what the provider has, or it expects this client to use `client_secret_post` (step 1) |
 | `TOKEN_INVALID` | The ID token did not pass the checks: an `HS256` signature, or clocks more than a minute apart |
 | `USER_NOT_ALLOWED` | The person's `sub` is not in `oidc-allowed-users` |
 
