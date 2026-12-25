@@ -41,12 +41,18 @@ export function PayCard(props: Props) {
   const [state, setState] = useState<'ask' | 'later' | 'paid'>('ask')
   // What the open dialog shows: fixed until the user asks to check again.
   const [review, setReview] = useState<Review>()
+  // The last check failed: what was offered before is not to be taken as current.
+  const [checkError, setCheckError] = useState<unknown>(null)
   const { ctx } = props
 
   /** Opens the dialog, or reviews afresh, from what is offered now. */
   async function check() {
-    const { data } = await offer.refetch()
-    if (data) {
+    setCheckError(null)
+    const { data, isError, error } = await offer.refetch()
+    // A failed read still carries the earlier offer: nothing is opened or reset from it.
+    if (isError) {
+      setCheckError(error)
+    } else if (data) {
       setReview((old) => ({
         bill: data.bill ?? null,
         amountCents: data.amountCents,
@@ -93,6 +99,11 @@ export function PayCard(props: Props) {
             {t('reconcile.pay.later')}
           </Button>
         </Group>
+        {checkError != null && !review && (
+          <Text size="sm" c="red" role="alert">
+            {errorText(t, checkError)}
+          </Text>
+        )}
       </Stack>
       <Modal
         opened={review !== undefined}
@@ -108,6 +119,7 @@ export function PayCard(props: Props) {
             // A lost answer may have entered it already, and the next one must not be entered
             // for it: nothing is recorded until the user has seen what is offered now.
             changed={billKey(offer.data.bill) !== billKey(review.bill)}
+            checkError={checkError}
             onCheck={() => void check()}
             onClose={() => setReview(undefined)}
             onPaid={() => setState('paid')}
@@ -132,6 +144,7 @@ function billKey(bill: Bill | null | undefined): string {
 interface PaymentProps extends Props {
   review: Review
   changed: boolean
+  checkError: unknown
   onCheck: () => void
   onClose: () => void
   onPaid: () => void
@@ -170,12 +183,14 @@ function PaymentForm({
   pending,
   disabled,
   changed,
+  checkError,
   onCheck,
   onSubmit,
   onClose,
   children,
 }: {
   changed: boolean
+  checkError: unknown
   onCheck: () => void
   details: ReturnType<typeof useDetails>
   error: unknown
@@ -210,6 +225,11 @@ function PaymentForm({
         {error != null && (
           <Alert color="red" role="alert">
             {errorText(t, error)}
+          </Alert>
+        )}
+        {checkError != null && (
+          <Alert color="red" role="alert">
+            {errorText(t, checkError)}
           </Alert>
         )}
         {changed && (
@@ -275,6 +295,7 @@ function BillPayment({ bill, ...props }: PaymentProps & { bill: Bill }) {
       pending={pay.isPending}
       disabled={!bill.linesMatch}
       changed={props.changed}
+      checkError={props.checkError}
       onCheck={props.onCheck}
       onSubmit={submit}
       onClose={props.onClose}
@@ -369,6 +390,7 @@ function TransferPayment(props: PaymentProps) {
       pending={save.isPending}
       disabled={!from}
       changed={props.changed}
+      checkError={props.checkError}
       onCheck={props.onCheck}
       onSubmit={submit}
       onClose={props.onClose}

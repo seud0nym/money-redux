@@ -1043,4 +1043,16 @@ describe('paying a card', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Undo statement' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Pay now' })).toBeNull())
   })
+
+  it('opens nothing when the offer cannot be read again, and says so', async () => {
+    const user = userEvent.setup()
+    await finish(user)
+    const before = override
+    await screen.findByRole('button', { name: 'Pay now' })
+    override = (c) =>
+      c.path === '/api/statements/{uid}/payment' ? { error: { code: 'UNKNOWN' } } : before(c)
+    await user.click(screen.getByRole('button', { name: 'Pay now' }))
+    expect(await screen.findByText('Something went wrong. Try again.')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
 })
