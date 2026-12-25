@@ -148,9 +148,9 @@ and can change it so that an older version no longer opens it.
 
 ## Running in a container
 
-**Server mode is an early preview.** The sign-in is new: you cannot change your own password yet, everyone who signs in
-can add and remove other people, and reaching the server from another device needs HTTPS (below). For books you depend
-on, use the app on your PC for now, or keep good backups.
+**Server mode is an early preview.** The sign-in is new: everyone who signs in can add and remove other people, and
+reaching the server from another device needs HTTPS (below). For books you depend on, use the app on your PC for now, or
+keep good backups.
 
 A container image for server mode is published to the GitHub Container Registry on every push to `main`
 (`ghcr.io/seud0nym/money-redux:main`) and on every release (`:1.2.3`, `:1.2` and `:latest`). It runs as a
@@ -222,9 +222,10 @@ Then open `http://127.0.0.1:8080`, or your proxy's `https://` address.
 docker exec money-redux cat /data/sign-in-code.txt
 ```
 
-Type it with a name and a password. Add the rest of the household in *Settings → People*. If you upgrade from a
-version without a sign-in, your books are kept, and the first start asks for this first account too. More, including
-forgotten passwords and monitoring: [Sign-in](server/README.md#sign-in).
+Type it with a name and a password. Add the rest of the household in *Settings → People*, where each person can
+also change their own password. If you upgrade from a version without a sign-in, your books are kept, and the first start
+asks for this first account too. More, including forgotten passwords and monitoring:
+[Sign-in](server/README.md#sign-in).
 
 **Moving a book from your PC to a server.** The server must run the same version as the PC, or a newer one.
 
