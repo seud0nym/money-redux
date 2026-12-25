@@ -607,6 +607,7 @@ final class ScheduleWriter {
         null,
         entered,
         null,
+        List.of(),
         List.of());
   }
 

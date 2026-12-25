@@ -8,13 +8,18 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_EXCEPTION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.STATEMENT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
 
 import io.github.seud0nym.moneyredux.server.db.tables.Account;
 import io.github.seud0nym.moneyredux.server.db.tables.Category;
+import io.github.seud0nym.moneyredux.server.db.tables.Txn;
+import io.github.seud0nym.moneyredux.server.db.tables.TxnSplit;
 import io.github.seud0nym.moneyredux.server.schedule.Frequency;
 import io.github.seud0nym.moneyredux.server.schedule.Occurrences;
 import io.github.seud0nym.moneyredux.server.schedule.Recurrence;
+import java.math.BigInteger;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -28,6 +33,7 @@ import java.util.TreeMap;
 import java.util.stream.Stream;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
+import org.jooq.Field;
 import org.jooq.Record;
 import org.jooq.impl.DSL;
 
@@ -40,6 +46,12 @@ public final class ScheduleStore {
 
   /** The {@code account.payment_rule} of a card paid its statement balance. */
   public static final String STATEMENT_BALANCE = "statement_balance";
+
+  /**
+   * How long after a statement its minimum is still the one to pay: a payment due later is for the
+   * next statement, whose minimum is not known (docs/schema-design.md, D20).
+   */
+  private static final int MINIMUM_DAYS = 31;
 
   private ScheduleStore() {}
 
@@ -81,7 +93,30 @@ public final class ScheduleStore {
       long intervalCount,
       boolean autoEnter,
       List<LineInfo> lines,
-      Occurrences.Plan plan) {}
+      Occurrences.Plan plan) {
+
+    private Loaded withPlan(Occurrences.Plan other) {
+      return new Loaded(
+          id,
+          uid,
+          active,
+          accountId,
+          accountUid,
+          accountName,
+          currency,
+          payeeId,
+          payeeUid,
+          payeeName,
+          memo,
+          number,
+          amountMethod,
+          frequency,
+          intervalCount,
+          autoEnter,
+          lines,
+          other);
+    }
+  }
 
   /** Every schedule that is active and has a next date, in id order. */
   public static List<Loaded> active(DSLContext dsl) {
@@ -91,7 +126,16 @@ public final class ScheduleStore {
   /** The schedule with this uid, active or not; null when there is none. */
   static Loaded byUid(DSLContext dsl, String uid) {
     List<Loaded> found = read(dsl, SCHEDULE.UID.eq(uid));
-    return found.isEmpty() ? null : found.get(0);
+    if (found.isEmpty()) {
+      return null;
+    }
+    Loaded alone = found.get(0);
+    if (alone.plan().minimums().isEmpty()) {
+      return alone;
+    }
+    // It pays a card's statement minimum unless another bill pays the card first, which only
+    // reading them all tells. It is active: an ended schedule has no occurrences.
+    return active(dsl).stream().filter(l -> l.id() == alone.id()).findFirst().orElseThrow();
   }
 
   private static List<Loaded> read(DSLContext dsl, Condition which) {
@@ -138,8 +182,12 @@ public final class ScheduleStore {
     Map<Long, Occurrences.Loan> loans = loans(dsl, lines);
     Map<Long, Set<LocalDate>> entered = enteredDates(dsl, which);
     Map<Long, Integer> cards = statementBalanceCards(dsl);
+    Map<Long, StatementMinimum> minimums = statementMinimums(dsl);
+    Set<Long> paidCards = new HashSet<>(cards.keySet());
+    paidCards.addAll(minimums.keySet());
 
     List<Loaded> out = new ArrayList<>(heads.size());
+    List<List<CardLine>> cardLines = new ArrayList<>(heads.size());
     for (Record r : heads) {
       long id = r.get(SCHEDULE.ID);
       List<LineInfo> stored = lines.getOrDefault(id, List.of());
@@ -175,6 +223,9 @@ public final class ScheduleStore {
                           l.transferAccountId() == null
                               || (!l.transferAccountId().equals(ownAccount)
                                   && currency.equals(l.transferCurrency())));
+      List<CardLine> pays =
+          enterable && loan == null ? cardLines(ownAccount, stored, paidCards) : List.of();
+      cardLines.add(pays);
       Occurrences.Plan plan =
           new Occurrences.Plan(
               rule,
@@ -196,7 +247,14 @@ public final class ScheduleStore {
               loan,
               entered.getOrDefault(id, Set.of()),
               ownAccount,
-              enterable && loan == null ? cardPayments(ownAccount, stored, cards) : List.of());
+              pays.stream()
+                  .filter(c -> cards.containsKey(c.accountId()))
+                  .map(
+                      c ->
+                          new Occurrences.CardPayment(
+                              c.accountId(), cards.get(c.accountId()), c.line(), c.fromCard()))
+                  .toList(),
+              List.of());
       List<LineInfo> shown =
           stored.isEmpty()
               ? List.of(
@@ -225,7 +283,151 @@ public final class ScheduleStore {
               shown,
               plan));
     }
+    minimums.forEach((card, minimum) -> payMinimum(dsl, card, minimum, out, cardLines));
     return out;
+  }
+
+  /** A line of a schedule that pays a card; {@code fromCard}: the schedule is the card's own. */
+  private record CardLine(long accountId, int line, boolean fromCard) {}
+
+  /** The minimum payment on a card's latest finished statement. */
+  private record StatementMinimum(LocalDate statementOn, long amountCents) {}
+
+  /**
+   * The minimum on the latest finished statement of every open card that is not paid its statement
+   * balance, by account id. A card whose latest one gives no minimum is left out.
+   */
+  private static Map<Long, StatementMinimum> statementMinimums(DSLContext dsl) {
+    Map<Long, StatementMinimum> out = new HashMap<>();
+    dsl.select(STATEMENT.ACCOUNT_ID, STATEMENT.STATEMENT_ON, STATEMENT.MINIMUM_PAYMENT_CENTS)
+        .from(STATEMENT)
+        .join(ACCOUNT)
+        .on(ACCOUNT.ID.eq(STATEMENT.ACCOUNT_ID))
+        .where(ACCOUNT.KIND.eq("credit_card"))
+        .and(ACCOUNT.CLOSED_ON.isNull())
+        .and(ACCOUNT.PAYMENT_RULE.isNull().or(ACCOUNT.PAYMENT_RULE.ne(STATEMENT_BALANCE)))
+        .and(STATEMENT.STATUS.eq("done"))
+        .orderBy(STATEMENT.STATEMENT_ON)
+        .fetch()
+        .forEach(
+            r -> {
+              // In date order, so the latest is what stays.
+              if (r.value3() == null) {
+                out.remove(r.value1());
+              } else {
+                out.put(r.value1(), new StatementMinimum(LocalDate.parse(r.value2()), r.value3()));
+              }
+            });
+    return out;
+  }
+
+  /**
+   * Gives the first payment of a card after its statement the statement's minimum, less the
+   * payments booked since, never below zero (docs/schema-design.md, D20). First by due date, then
+   * in the order of {@code schedules}, which is id order; nothing changes when a payment before it
+   * has been entered, as that one was the first.
+   */
+  private static void payMinimum(
+      DSLContext dsl,
+      long card,
+      StatementMinimum minimum,
+      List<Loaded> schedules,
+      List<List<CardLine>> cardLines) {
+    LocalDate from = minimum.statementOn();
+    LocalDate until = from.plusDays(MINIMUM_DAYS);
+    int first = -1;
+    CardLine line = null;
+    Occurrences.Occurrence payment = null;
+    for (int i = 0; i < schedules.size(); i++) {
+      for (CardLine c : cardLines.get(i)) {
+        if (c.accountId() != card) {
+          continue;
+        }
+        Occurrences.Occurrence o =
+            Occurrences.firstPayment(schedules.get(i).plan(), c.line(), c.fromCard(), from, until);
+        if (o != null && (payment == null || o.dueOn().isBefore(payment.dueOn()))) {
+          first = i;
+          line = c;
+          payment = o;
+        }
+      }
+    }
+    if (payment == null) {
+      return;
+    }
+    Loaded schedule = schedules.get(first);
+    BigInteger left = BigInteger.valueOf(minimum.amountCents());
+    for (BookedPayment b : paymentsSince(dsl, card, from)) {
+      if (b.isBefore(payment.dueOn(), schedule.id()) && b.dueOn().isAfter(from)) {
+        return;
+      }
+      if (!b.postedOn().isAfter(until)) {
+        left = left.subtract(BigInteger.valueOf(b.amountCents()));
+      }
+    }
+    long pays = left.max(BigInteger.ZERO).longValueExact();
+    schedules.set(
+        first,
+        schedule.withPlan(
+            schedule
+                .plan()
+                .withMinimum(
+                    new Occurrences.Minimum(
+                        payment.occurrenceOn(), line.line(), line.fromCard() ? pays : -pays))));
+  }
+
+  /**
+   * A booked payment of a card.
+   *
+   * @param dueOn when the bill it was entered from was due, or null when it is from no bill
+   */
+  private record BookedPayment(
+      LocalDate postedOn, long amountCents, Long scheduleId, LocalDate dueOn) {
+
+    /** It was entered from a bill that comes before the one given. */
+    boolean isBefore(LocalDate due, long schedule) {
+      return dueOn != null
+          && (dueOn.isBefore(due) || (dueOn.equals(due) && scheduleId <= schedule));
+    }
+  }
+
+  /**
+   * What has been paid to a card after a day: transfers and uncategorised amounts that do not take
+   * money out of it. A credit with a category is a refund, which does not pay a minimum. The bill a
+   * payment was entered from is read from either side of the transfer: editing the paying side can
+   * replace the card's transaction with one that names no bill.
+   */
+  private static List<BookedPayment> paymentsSince(DSLContext dsl, long card, LocalDate after) {
+    TxnSplit otherSplit = TXN_SPLIT.as("other_split");
+    Txn other = TXN.as("other");
+    Field<Long> amount = DSL.coalesce(TXN_SPLIT.AMOUNT_CENTS, TXN.AMOUNT_CENTS);
+    Field<Long> bill = DSL.coalesce(TXN.SCHEDULE_ID, other.SCHEDULE_ID);
+    Field<String> occurrenceOn =
+        DSL.coalesce(TXN.SCHEDULE_OCCURRENCE_ON, other.SCHEDULE_OCCURRENCE_ON);
+    Field<String> dueOn = DSL.coalesce(SCHEDULE_EXCEPTION.MOVED_TO_ON, occurrenceOn);
+    return dsl.select(TXN.POSTED_ON, amount, bill, dueOn, TXN_SPLIT.TRANSFER_SPLIT_ID)
+        .from(TXN)
+        .leftJoin(TXN_SPLIT)
+        .on(TXN_SPLIT.TXN_ID.eq(TXN.ID))
+        .leftJoin(otherSplit)
+        .on(otherSplit.ID.eq(TXN_SPLIT.TRANSFER_SPLIT_ID))
+        .leftJoin(other)
+        .on(other.ID.eq(otherSplit.TXN_ID))
+        .leftJoin(SCHEDULE_EXCEPTION)
+        .on(SCHEDULE_EXCEPTION.SCHEDULE_ID.eq(bill))
+        .and(SCHEDULE_EXCEPTION.OCCURRENCE_ON.eq(occurrenceOn))
+        .where(TXN.ACCOUNT_ID.eq(card))
+        .and(TXN.IS_VOID.eq(0L))
+        .and(TXN.POSTED_ON.gt(after.toString()))
+        .and(TXN_SPLIT.CATEGORY_ID.isNull())
+        .and(amount.ge(0L))
+        .fetch(
+            r ->
+                new BookedPayment(
+                    LocalDate.parse(r.value1()),
+                    r.value2(),
+                    r.value3(),
+                    r.value3() == null || r.value5() == null ? null : date(r.value4())));
   }
 
   /**
@@ -241,30 +443,29 @@ public final class ScheduleStore {
   }
 
   /**
-   * The cards an enterable schedule pays the statement balance of (docs/schema-design.md, D20):
-   * each card with exactly one line, which does not take money out of it; else the schedule's own
-   * card, when its one line is a transfer from another account that does not take money out of the
-   * card.
+   * The lines of an enterable schedule that pay one of {@code cards} (docs/schema-design.md, D20):
+   * for each card with exactly one line, that line, if it does not take money out of the card; else
+   * the schedule's own card, when its one line is a transfer from another account that does not
+   * take money out of the card.
    */
-  private static List<Occurrences.CardPayment> cardPayments(
-      Long ownAccount, List<LineInfo> lines, Map<Long, Integer> cards) {
-    List<Occurrences.CardPayment> out = new ArrayList<>();
+  private static List<CardLine> cardLines(Long ownAccount, List<LineInfo> lines, Set<Long> cards) {
+    List<CardLine> out = new ArrayList<>();
     for (int i = 0; i < lines.size(); i++) {
       LineInfo l = lines.get(i);
       Long to = l.transferAccountId();
       if (to != null
-          && cards.containsKey(to)
+          && cards.contains(to)
           && l.amountCents() <= 0
           && lines.stream().filter(o -> to.equals(o.transferAccountId())).count() == 1) {
-        out.add(new Occurrences.CardPayment(to, cards.get(to), i, false));
+        out.add(new CardLine(to, i, false));
       }
     }
     if (out.isEmpty()
-        && cards.containsKey(ownAccount)
+        && cards.contains(ownAccount)
         && lines.size() == 1
         && lines.get(0).transferAccountId() != null
         && lines.get(0).amountCents() >= 0) {
-      out.add(new Occurrences.CardPayment(ownAccount, cards.get(ownAccount), 0, true));
+      out.add(new CardLine(ownAccount, 0, true));
     }
     return out;
   }
