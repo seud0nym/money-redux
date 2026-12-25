@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server.book;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.APP_USER;
 import static io.github.seud0nym.moneyredux.server.db.Tables.USER_FORECAST_ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.USER_HOME_PANEL;
 import static io.github.seud0nym.moneyredux.server.db.Tables.USER_SETTING;
 
 import java.time.temporal.WeekFields;
@@ -135,7 +136,7 @@ public final class Users {
 
   /**
    * Makes the rows that are missing, in one transaction; returns the user's id. New settings start
-   * with the forecast accounts of the user {@code forecastFrom}, or with none, the default set.
+   * with the forecast accounts of the user {@code settingsFrom}, or with none, the default set.
    */
   private static long make(
       DSLContext dsl,
@@ -145,7 +146,7 @@ public final class Users {
       long fyStartMonth,
       long fyStartDay,
       long firstDayOfWeek,
-      String forecastFrom) {
+      String settingsFrom) {
     return dsl.transactionResult(
         cfg -> {
           DSLContext tx = cfg.dsl();
@@ -167,7 +168,7 @@ public final class Users {
                   .onConflict(USER_SETTING.USER_ID)
                   .doNothing()
                   .execute();
-          if (made == 1 && forecastFrom != null) {
+          if (made == 1 && settingsFrom != null) {
             tx.insertInto(
                     USER_FORECAST_ACCOUNT,
                     USER_FORECAST_ACCOUNT.USER_ID,
@@ -177,7 +178,26 @@ public final class Users {
                         .from(USER_FORECAST_ACCOUNT)
                         .join(APP_USER)
                         .on(APP_USER.ID.eq(USER_FORECAST_ACCOUNT.USER_ID))
-                        .where(APP_USER.SUBJECT.eq(forecastFrom)))
+                        .where(APP_USER.SUBJECT.eq(settingsFrom)))
+                .execute();
+            tx.insertInto(
+                    USER_HOME_PANEL,
+                    USER_HOME_PANEL.USER_ID,
+                    USER_HOME_PANEL.PANEL,
+                    USER_HOME_PANEL.SORT_ORDER,
+                    USER_HOME_PANEL.IS_COLLAPSED,
+                    USER_HOME_PANEL.IS_HIDDEN)
+                .select(
+                    tx.select(
+                            DSL.val(id),
+                            USER_HOME_PANEL.PANEL,
+                            USER_HOME_PANEL.SORT_ORDER,
+                            USER_HOME_PANEL.IS_COLLAPSED,
+                            USER_HOME_PANEL.IS_HIDDEN)
+                        .from(USER_HOME_PANEL)
+                        .join(APP_USER)
+                        .on(APP_USER.ID.eq(USER_HOME_PANEL.USER_ID))
+                        .where(APP_USER.SUBJECT.eq(settingsFrom)))
                 .execute();
           }
           return id;

@@ -1,41 +1,26 @@
-const KEY = 'money-redux.home.panels'
+import type { components } from '../api/schema'
 
-/** The ids of the panels the user collapsed or hid. Any other panel is shown open. */
-export interface PanelChoice {
-  collapsed: string[]
-  hidden: string[]
+/** A Home panel as the user arranged it. The list's order is the order of the panels. */
+export type HomePanel = components['schemas']['HomePanel']
+
+/**
+ * The kept arrangement as this page shows it: a kept panel the page no longer has is left out, and
+ * one not kept is added at the end, open and shown.
+ */
+export function arrange(stored: HomePanel[], known: string[]): HomePanel[] {
+  const kept = stored.filter((p) => known.includes(p.id))
+  const added = known
+    .filter((id) => !kept.some((p) => p.id === id))
+    .map((id) => ({ id, collapsed: false, hidden: false }))
+  return [...kept, ...added]
 }
 
-export interface PanelChoiceRead {
-  choice: PanelChoice
-  /** True when something was stored but could not be read, so everything is shown open. */
-  failed: boolean
-}
-
-const everythingOpen = (): PanelChoice => ({ collapsed: [], hidden: [] })
-
-const ids = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((v) => typeof v === 'string')
-
-/** The panel choice kept in this browser's storage. A missing one is everything open. */
-export function readPanelChoice(storage?: Pick<Storage, 'getItem'>): PanelChoiceRead {
-  try {
-    const raw = (storage ?? localStorage).getItem(KEY)
-    if (raw === null) return { choice: everythingOpen(), failed: false }
-    const { collapsed, hidden } = JSON.parse(raw) as Partial<PanelChoice>
-    if (ids(collapsed) && ids(hidden)) return { choice: { collapsed, hidden }, failed: false }
-  } catch {
-    // Reported below: the stored choice could not be read.
-  }
-  return { choice: everythingOpen(), failed: true }
-}
-
-/** Remembers the choice. Returns false when the browser would not keep it. */
-export function savePanelChoice(choice: PanelChoice, storage?: Pick<Storage, 'setItem'>): boolean {
-  try {
-    ;(storage ?? localStorage).setItem(KEY, JSON.stringify(choice))
-    return true
-  } catch {
-    return false
-  }
+/** The list with the panel one place earlier or later; the same list if it is already at that end. */
+export function move(list: HomePanel[], id: string, by: -1 | 1): HomePanel[] {
+  const from = list.findIndex((p) => p.id === id)
+  const to = from + by
+  if (from < 0 || to < 0 || to >= list.length) return list
+  const next = [...list]
+  ;[next[from], next[to]] = [next[to], next[from]]
+  return next
 }

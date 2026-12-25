@@ -25,6 +25,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -661,6 +662,272 @@ class SettingsApiTest {
     refusedKeepingTheChoice(withChoice(body("en-AU", 13, 1, 1), array(b)), "fyStartMonth");
     refusedKeepingTheChoice(withChoice(body("en-AU", 2, 29, 1), array(b)), "fyStartDay");
     refusedKeepingTheChoice(withChoice(body("en-AU", 7, 1, 8), "[]"), "firstDayOfWeek");
+  }
+
+  // ---- the Home page panels (issue #391) ----
+
+  private static String panel(String id, boolean collapsed, boolean hidden) {
+    return "{\"id\":\"" + id + "\",\"collapsed\":" + collapsed + ",\"hidden\":" + hidden + "}";
+  }
+
+  private static String panels(String... entries) {
+    return "{\"homePanels\":[" + String.join(",", entries) + "]}";
+  }
+
+  private static String withPanels(String settings, String value) {
+    return settings.substring(0, settings.length() - 1) + ",\"homePanels\":" + value + "}";
+  }
+
+  /** The answered panels as {@code id|collapsed|hidden}, in order. */
+  private static List<String> answered(JsonNode settings) {
+    JsonNode a = settings.get("homePanels");
+    assertTrue(a != null && a.isArray(), "homePanels is always an array");
+    List<String> out = new ArrayList<>();
+    a.forEach(
+        n -> {
+          assertTrue(n.get("collapsed").isBoolean() && n.get("hidden").isBoolean());
+          out.add(
+              n.get("id").asText()
+                  + "|"
+                  + n.get("collapsed").asBoolean()
+                  + "|"
+                  + n.get("hidden").asBoolean());
+        });
+    return out;
+  }
+
+  /** The stored rows of the user with this subject: panel, flags and row time, in order. */
+  private List<String> storedPanels(String subject) throws SQLException {
+    return query(
+        "select p.panel || '|' || p.is_collapsed || '|' || p.is_hidden || '|' || p.updated_at_ms"
+            + " from user_home_panel p join app_user u on u.id = p.user_id"
+            + " where u.subject = ? order by p.sort_order",
+        subject);
+  }
+
+  private String storedPanel(String id) throws SQLException {
+    return storedPanels(SignedInServer.SUBJECT).stream()
+        .filter(r -> r.startsWith(id + "|"))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private long panelTombstones() throws SQLException {
+    return Long.parseLong(
+        query("select count(*) from deleted_row where table_name = 'user_home_panel'").get(0));
+  }
+
+  private void refusedKeepingThePanels(String body, String field) throws Exception {
+    List<String> before = storedPanels(SignedInServer.SUBJECT);
+    long tombstones = panelTombstones();
+    refused(body, field);
+    assertEquals(before, storedPanels(SignedInServer.SUBJECT), "a refused change writes no panel");
+    assertEquals(tombstones, panelTombstones());
+  }
+
+  @Test
+  void withNoChoiceTheHomePanelsAreAnEmptyArray() throws Exception {
+    assertEquals(List.of(), answered(get(200)));
+  }
+
+  @Test
+  void thePanelsAreAnsweredInTheUsersOrderIncludingIdsTheServerDoesNotKnow() throws Exception {
+    JsonNode s =
+        put(
+            panels(
+                panel("spending", false, true),
+                panel("canary-unheard-of", true, false),
+                panel("bills", true, true)),
+            200);
+
+    assertEquals(
+        List.of("spending|false|true", "canary-unheard-of|true|false", "bills|true|true"),
+        answered(s));
+    assertEquals(s, get(200));
+  }
+
+  @Test
+  void thePanelsNeedNoVersionAndLeaveTheOtherPartsAlone() throws Exception {
+    put(VALID, 200);
+    String a = account("CANARY_A");
+    put(choice(a), 200);
+    String before = row();
+    long read = version();
+
+    JsonNode s = put(panels(panel("bills", true, false)), 200);
+
+    assertEquals(read, s.get("version").asLong());
+    assertEquals("en-AU", s.get("locale").asText());
+    assertEquals(List.of(a), forecast(s));
+    assertEquals(before, row());
+  }
+
+  @Test
+  void otherSavesKeepTheStoredPanelsWhenTheyAreAbsentOrNull() throws Exception {
+    put(panels(panel("bills", true, false)), 200);
+    List<String> before = storedPanels(SignedInServer.SUBJECT);
+    String a = account("CANARY_A");
+
+    put(VALID, 200);
+    put(withPanels(VALID, "null"), 200);
+    put(choice(a), 200);
+    JsonNode s = put(withPanels(choice(a), "null"), 200);
+
+    assertEquals(List.of("bills|true|false"), answered(s));
+    assertEquals(before, storedPanels(SignedInServer.SUBJECT));
+  }
+
+  @Test
+  void allThreePartsChangeTogether() throws Exception {
+    String a = account("CANARY_A");
+    JsonNode s =
+        put(withPanels(withChoice(VALID, array(a)), "[" + panel("bills", false, true) + "]"), 200);
+    assertEquals("en-AU", s.get("locale").asText());
+    assertEquals(List.of(a), forecast(s));
+    assertEquals(List.of("bills|false|true"), answered(s));
+  }
+
+  @Test
+  void aStaleSaveKeepsThePanelsSentWithIt() throws Exception {
+    put(panels(panel("bills", true, false)), 200);
+    long read = version();
+    put(VALID, 200);
+    List<String> before = storedPanels(SignedInServer.SUBJECT);
+
+    putAsIs(withVersion(withPanels(VALID, "[]"), read), 409);
+
+    assertEquals(before, storedPanels(SignedInServer.SUBJECT));
+  }
+
+  @Test
+  void aNewListReplacesTheWholeChoiceAndUnchangedRowsKeepTheirTimes() throws Exception {
+    String bills = panel("bills", false, false);
+    put(panels(bills, panel("forecast", false, false), panel("spending", false, false)), 200);
+    String kept = storedPanel("bills");
+    String changed = storedPanel("forecast");
+    Thread.sleep(5);
+
+    JsonNode s = put(panels(bills, panel("forecast", true, false)), 200);
+
+    assertEquals(List.of("bills|false|false", "forecast|true|false"), answered(s));
+    assertEquals(2, storedPanels(SignedInServer.SUBJECT).size());
+    assertEquals(kept, storedPanel("bills"));
+    assertFalse(changed.equals(storedPanel("forecast")));
+  }
+
+  @Test
+  void savingTheSameListAgainWritesNothing() throws Exception {
+    String body = panels(panel("bills", true, false), panel("forecast", false, true));
+    put(body, 200);
+    List<String> before = storedPanels(SignedInServer.SUBJECT);
+    long tombstones = panelTombstones();
+    Thread.sleep(5);
+
+    put(body, 200);
+
+    assertEquals(before, storedPanels(SignedInServer.SUBJECT));
+    assertEquals(tombstones, panelTombstones());
+  }
+
+  @Test
+  void reorderingChangesTheAnsweredOrder() throws Exception {
+    String a = panel("bills", false, false);
+    String b = panel("forecast", false, false);
+    put(panels(a, b), 200);
+
+    assertEquals(
+        List.of("forecast|false|false", "bills|false|false"), answered(put(panels(b, a), 200)));
+  }
+
+  @Test
+  void anEmptyListGoesBackToTheDefault() throws Exception {
+    put(panels(panel("bills", true, false), panel("forecast", false, true)), 200);
+
+    assertEquals(List.of(), answered(put(panels(), 200)));
+    assertEquals(List.of(), storedPanels(SignedInServer.SUBJECT));
+    assertEquals(2, panelTombstones());
+  }
+
+  @Test
+  void thePanelsAreEachUsersOwn() throws Exception {
+    execute(
+        "insert into user_home_panel(user_id, panel, sort_order, is_collapsed, is_hidden)"
+            + " select id, 'canary-theirs', 0, 1, 1 from app_user where subject = ?",
+        Users.LOCAL);
+    List<String> before = storedPanels(Users.LOCAL);
+    assertEquals(List.of(), answered(get(200)));
+
+    assertEquals(
+        List.of("bills|false|false"), answered(put(panels(panel("bills", false, false)), 200)));
+    put(panels(), 200);
+
+    assertEquals(before, storedPanels(Users.LOCAL));
+  }
+
+  @Test
+  void panelsThatAreNotAnArrayAreRefused() throws Exception {
+    put(panels(panel("bills", true, false)), 200);
+    for (String value : List.of("\"CANARY\"", "1", "true", "{}")) {
+      refusedKeepingThePanels("{\"homePanels\":" + value + "}", "homePanels");
+    }
+    refusedKeepingThePanels(withPanels(VALID, "\"CANARY\""), "homePanels");
+  }
+
+  @Test
+  void anEntryThatIsNotAnObjectOrHasAnUnknownPropertyIsRefusedByItsIndex() throws Exception {
+    put(panels(panel("bills", true, false)), 200);
+    String ok = panel("forecast", false, false);
+    for (String element : List.of("1", "null", "true", "\"CANARY\"", "[]")) {
+      refusedKeepingThePanels(panels(ok, element), "homePanels[1]");
+    }
+    refusedKeepingThePanels(
+        panels(panel("bills", false, false).replace("}", ",\"CANARY\":1}")), "homePanels[0]");
+  }
+
+  @Test
+  void aBadMissingOrRepeatedIdIsRefused() throws Exception {
+    put(panels(panel("bills", true, false)), 200);
+    for (String id : List.of("", "CANARY", "1canary", "-canary", "can_ary", "a".repeat(41))) {
+      refusedKeepingThePanels(panels(panel(id, false, false)), "homePanels[0].id");
+    }
+    refusedKeepingThePanels(panels("{\"collapsed\":false,\"hidden\":false}"), "homePanels[0].id");
+    for (String id : List.of("null", "7")) {
+      refusedKeepingThePanels(
+          panels("{\"id\":" + id + ",\"collapsed\":false,\"hidden\":false}"), "homePanels[0].id");
+    }
+    refusedKeepingThePanels(
+        panels(
+            panel("forecast", false, false),
+            panel("spending", false, false),
+            panel("forecast", true, true)),
+        "homePanels[2].id");
+    assertEquals(1, answered(put(panels(panel("a".repeat(40), false, false)), 200)).size());
+  }
+
+  @Test
+  void aMissingOrNonBooleanFlagIsRefused() throws Exception {
+    put(panels(panel("bills", true, false)), 200);
+    for (String flag : List.of("collapsed", "hidden")) {
+      String other = flag.equals("hidden") ? "collapsed" : "hidden";
+      String start = "{\"id\":\"forecast\",\"" + other + "\":false";
+      String field = "homePanels[0]." + flag;
+      refusedKeepingThePanels(panels(start + "}"), field);
+      for (String value : List.of("null", "0", "1", "\"true\"")) {
+        refusedKeepingThePanels(panels(start + ",\"" + flag + "\":" + value + "}"), field);
+      }
+    }
+    refusedKeepingThePanels(withPanels(VALID, "[{\"id\":\"bills\"}]"), "homePanels[0].collapsed");
+  }
+
+  @Test
+  void moreThanFiftyPanelsAreRefused() throws Exception {
+    put(panels(panel("bills", true, false)), 200);
+    String[] many = new String[51];
+    for (int i = 0; i < many.length; i++) {
+      many[i] = panel("canary-" + i, false, false);
+    }
+    refusedKeepingThePanels(panels(many), "homePanels");
+    assertEquals(50, answered(put(panels(Arrays.copyOf(many, 50)), 200)).size());
   }
 
   @Test
