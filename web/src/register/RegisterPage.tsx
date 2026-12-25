@@ -1,5 +1,6 @@
 import { Alert, Anchor, Button, Group, Loader, Stack, Text, TextInput, Title } from '@mantine/core'
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { useDebouncedValue } from '@mantine/hooks'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
@@ -7,12 +8,14 @@ import { useAccount, useAccounts } from '../accounts/useAccounts'
 import { useMinorUnits } from '../api/useCurrencies'
 import { canReconcile } from '../reconcile/statement'
 import { useFormatLocale } from '../settings/FormatSettings'
-import { matchesText } from './filter'
 import { RegisterGrid } from './RegisterGrid'
 import classes from './RegisterPage.module.css'
 import { useEntryPanel } from './useEntryPanel'
 import { useRegister } from './useRegister'
 import type { Jump, Range } from './useRegister'
+
+/** How long typing in the filter pauses before the register is searched. */
+const DEBOUNCE_MS = 200
 
 /**
  * One account's register, opening at the newest rows, with the entry row under it: a new
@@ -32,13 +35,14 @@ function AccountRegister({ uid }: { uid: string }) {
   const units = useMinorUnits()
   const minorUnits = units.data
 
-  const [range, setRange] = useState<Range>({})
+  const [dates, setDates] = useState<Omit<Range, 'q'>>({})
   const [jump, setJump] = useState<Jump>()
   // Counts every jump, and is never reset: a repeated jump is always a new read.
   const jumps = useRef(0)
   const [jumpDate, setJumpDate] = useState('')
   const [text, setText] = useState('')
-  const needle = useDeferredValue(text.trim().toLocaleLowerCase(locale))
+  const [q] = useDebouncedValue(text.trim(), DEBOUNCE_MS)
+  const range: Range = { ...dates, q: q || undefined }
 
   const gridRef = useRef<HTMLDivElement>(null)
   const panel = useEntryPanel(uid, gridRef)
@@ -61,10 +65,10 @@ function AccountRegister({ uid }: { uid: string }) {
     currentKey.current = readKey
   }, [readKey])
   const pages = register.data?.pages
-  const rows = useMemo(
-    () => (pages ?? []).flatMap((p) => p.rows ?? []).filter((r) => matchesText(r, needle, locale)),
-    [pages, needle, locale],
-  )
+  const rows = useMemo(() => (pages ?? []).flatMap((p) => p.rows ?? []), [pages])
+  // The read whose rows are on screen: the last one, while a changed filter is read.
+  const [shownKey, setShownKey] = useState(readKey)
+  if (shownKey !== readKey && !register.isPlaceholderData) setShownKey(readKey)
   // A call while a read is under way is ignored rather than restarting it, so a fast scroll that
   // asks twice reads once.
   const loadPrevious = useCallback(async () => {
@@ -90,8 +94,8 @@ function AccountRegister({ uid }: { uid: string }) {
     if (!pages || (register.isError && !pageReadFailed)) void register.refetch()
   }
 
-  function setEnd(end: keyof Range, value: string) {
-    setRange((r) => ({ ...r, [end]: value || undefined }))
+  function setEnd(end: keyof typeof dates, value: string) {
+    setDates((r) => ({ ...r, [end]: value || undefined }))
     setJump(undefined)
   }
 
@@ -135,13 +139,13 @@ function AccountRegister({ uid }: { uid: string }) {
         <TextInput
           type="date"
           label={t('register.from')}
-          value={range.from ?? ''}
+          value={dates.from ?? ''}
           onChange={(e) => setEnd('from', e.currentTarget.value)}
         />
         <TextInput
           type="date"
           label={t('register.to')}
-          value={range.to ?? ''}
+          value={dates.to ?? ''}
           onChange={(e) => setEnd('to', e.currentTarget.value)}
         />
         <Group component="form" align="end" gap="xs" onSubmit={onJump}>
@@ -155,7 +159,9 @@ function AccountRegister({ uid }: { uid: string }) {
             {t('register.jump')}
           </Button>
         </Group>
-        {(register.isFetchingPreviousPage || register.isFetchingNextPage) && (
+        {(register.isFetchingPreviousPage ||
+          register.isFetchingNextPage ||
+          register.isPlaceholderData) && (
           <Loader size="sm" aria-label={t('register.loadingMore')} />
         )}
       </Group>
@@ -184,7 +190,7 @@ function AccountRegister({ uid }: { uid: string }) {
         <>
           <RegisterGrid
             // A new read lands afresh.
-            key={readKey}
+            key={shownKey}
             rows={rows}
             currency={pages?.[0]?.currency ?? ''}
             digits={minorUnits(pages?.[0]?.currency ?? '')}
@@ -199,9 +205,7 @@ function AccountRegister({ uid }: { uid: string }) {
             onDelete={panel.remove}
             gridRef={gridRef}
           />
-          {empty && (
-            <Text c="dimmed">{needle ? t('register.noMatches') : t('register.empty')}</Text>
-          )}
+          {empty && <Text c="dimmed">{q ? t('register.noMatches') : t('register.empty')}</Text>}
         </>
       )}
       {panel.element}

@@ -51,6 +51,17 @@ describe('readPage', () => {
     expect(query.cursor).toBeUndefined()
   })
 
+  it.each([
+    { read: 'newest' },
+    { read: 'from', date: '2024-02-10', jump: true },
+    { read: 'before', date: '2024-02-10' },
+    { read: 'cursor', cursor: 'C', direction: 'forward' },
+  ] as const)('sends the text with every request of a $read read', async (param) => {
+    await readPage('a-1', { from: '2024-01-01', q: 'canary' }, param)
+    expect(get).toHaveBeenCalled()
+    for (const call of get.mock.calls) expect(call[1].params.query.q).toBe('canary')
+  })
+
   it('passes the cancellation signal to every request', async () => {
     const signal = new AbortController().signal
     await readPage('a-1', {}, { read: 'from', date: '2024-02-10', jump: true }, signal)

@@ -2459,6 +2459,31 @@ Run once by the driver build issue, and again before release:
 
   The first request on the encrypted book with investments is over the 200 ms bar by the figures above: about 110 ms
   of it is reading and decrypting the balances' index, as before, and about 45 ms the investments.
+- **Text filter of the register** (issue #100): `GET /api/accounts/{uid}/register?q=` finds its rows in `RegisterSearch`.
+  - Java decides every match, as SQLite folds only ASCII letters (D12). Payee, category and account names are matched
+    first and their transactions found by id. Numbers and memos are searched in SQL, which hands Java the rows that
+    match or hold other than ASCII text: reading all of them into Java took three to five times as long.
+  - A line matches by its category's path or the account on its other side, whichever of a transaction's lines it is.
+    The lines are read from the account's rows, never from the categories: for a common category that read the lines of
+    the whole book, over 1 s.
+  - A matching row keeps its balance in the full register. One query sums the rows left out between each two rows of the
+    page, from `txn_register` alone, and Java adds them up. A window sum over the whole account took about five times as
+    long as that query (200 against 35 ms on 100,000 rows).
+
+  Medians in ms of nine requests for the newest 200 matches, after a first one, sqlite-jdbc-crypt, 64 MiB cache, in a
+  4-core container. The 50,000-row account has a memo on every row and is nearly all of its book; the 100,000-row one
+  is a third of the perf book:
+
+  | | 50,000 rows: plain | cipher | 100,000 rows: plain | cipher |
+  |---|---|---|---|---|
+  | matches nothing | 31 | 28 | 56 | 55 |
+  | in a few memos | 46 | 42 | 68 | 69 |
+  | one category | 69 | 68 | 158 | 460 |
+  | one transfer account | 98 | 74 | 187 | 379 |
+  | matches every row | 185 | 190 | 503 | 623 |
+
+  On the encrypted perf book a category or account name is over the 200 ms bar: the lines it reads are spread over the
+  whole book, which is larger than the cache, so they are decrypted again each time.
 
 #### D18.12 Build issues
 

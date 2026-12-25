@@ -21,6 +21,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +50,10 @@ import org.jooq.impl.DSL;
  * page's two row counts in one pass over the {@code txn_register} index ({@link #totalsQuery}): on
  * an encrypted book each page read is a decryption. Running balances are added up in Java with
  * exact arithmetic.
+ *
+ * <p>A text filter ({@code q}) keeps the rows that {@link RegisterSearch} finds. They keep their
+ * balances in the full register, so the rows left out between two of a page's are summed and added
+ * too.
  */
 final class RegisterHandler {
 
@@ -68,7 +73,15 @@ final class RegisterHandler {
   }
 
   /** The register key of a row: where a page that follows or precedes it starts. */
-  record Key(String postedOn, long id) {}
+  record Key(String postedOn, long id) implements Comparable<Key> {
+
+    /** Register order. */
+    @Override
+    public int compareTo(Key other) {
+      int byDate = postedOn.compareTo(other.postedOn);
+      return byDate != 0 ? byDate : Long.compare(id, other.id);
+    }
+  }
 
   /**
    * The rows of the account that come before a page: the condition they meet, and the latest date
@@ -98,6 +111,20 @@ final class RegisterHandler {
     }
   }
 
+  /**
+   * A page's rows before they are described.
+   *
+   * @param start the balance before the first
+   * @param between what the rows left out between a row and the one before it add to the balance,
+   *     by the row's id
+   */
+  private record Slice(
+      List<? extends Record> txns,
+      long start,
+      Map<Long, Long> between,
+      long firstIndex,
+      long totalRows) {}
+
   /** What a single split says about its row. */
   private record SplitInfo(int count, String categoryUid, List<String> path, RegisterTransfer to) {}
 
@@ -111,6 +138,11 @@ final class RegisterHandler {
       queryParams = {
         @OpenApiParam(name = "from", description = "First date, YYYY-MM-DD, inclusive"),
         @OpenApiParam(name = "to", description = "Last date, YYYY-MM-DD, inclusive"),
+        @OpenApiParam(
+            name = "q",
+            description =
+                "Only the rows with this text, in any case, in their payee, memo, number, or the"
+                    + " category names or transfer account of any split line"),
         @OpenApiParam(
             name = "cursor",
             description =
@@ -141,12 +173,13 @@ final class RegisterHandler {
     Direction direction = direction(ctx.queryParam("direction"));
     int limit = limit(ctx.queryParam("limit"));
     String uid = ctx.pathParam("uid");
+    String q = Lists.query(ctx);
 
     // One read transaction: in WAL mode it reads one snapshot, so the start balance and the rows
     // agree even if another request commits in between. Each page still reads afresh.
     ctx.json(
         ServerApp.dsl(ctx)
-            .transactionResult(tx -> read(tx.dsl(), uid, from, to, cursor, direction, limit)));
+            .transactionResult(tx -> read(tx.dsl(), uid, from, to, q, cursor, direction, limit)));
   }
 
   private static RegisterPage read(
@@ -154,6 +187,7 @@ final class RegisterHandler {
       String uid,
       String from,
       String to,
+      String q,
       Key cursor,
       Direction direction,
       int limit) {
@@ -174,20 +208,53 @@ final class RegisterHandler {
     if (to != null) {
       inRange = inRange.and(TXN.POSTED_ON.le(to));
     }
+    Slice page =
+        q == null
+            ? slice(dsl, accountId, inRange, from, to, cursor, direction, limit)
+            : matchingSlice(dsl, accountId, inRange, from, q, cursor, direction, limit);
 
+    List<? extends Record> txns = page.txns();
+    List<RegisterRow> rows = rowsOf(dsl, txns, page.start(), page.between());
+    // Counted in the same snapshot as the rows, so the cursors agree with the counts.
+    String prev = null;
+    String next = null;
+    if (!txns.isEmpty()) {
+      if (page.firstIndex() > 0) {
+        prev = encodeCursor(keyOf(txns.get(0)));
+      }
+      if (page.firstIndex() + txns.size() < page.totalRows()) {
+        next = encodeCursor(keyOf(txns.get(txns.size() - 1)));
+      }
+    }
+    return new RegisterPage(
+        account.get(ACCOUNT.UID),
+        account.get(ACCOUNT.CURRENCY_CODE),
+        page.start(),
+        page.totalRows(),
+        page.firstIndex(),
+        rows,
+        prev,
+        next);
+  }
+
+  /** A page of all the range's rows. */
+  private static Slice slice(
+      DSLContext dsl,
+      long accountId,
+      Condition inRange,
+      String from,
+      String to,
+      Key cursor,
+      Direction direction,
+      int limit) {
     List<? extends Record> txns;
     Before before;
     if (direction == Direction.FORWARD) {
-      // The page starts after the cursor's row or at `from`, whichever is later. A cursor dated
-      // before `from` adds nothing, so only one of the two bounds the page.
-      boolean byCursor = cursor != null && (from == null || cursor.postedOn().compareTo(from) >= 0);
       Condition inPage = inRange;
-      if (byCursor) {
+      if (startsAtCursor(cursor, from)) {
         inPage = inPage.and(DSL.row(TXN.POSTED_ON, TXN.ID).gt(cursor.postedOn(), cursor.id()));
-        before = Before.upTo(cursor);
-      } else {
-        before = from == null ? Before.none() : Before.date(from);
       }
+      before = startOfPage(direction, cursor, from);
       txns = rows(dsl, inPage, limit, false);
     } else {
       // The page ends just before the cursor's row or at `to`, whichever is earlier: a cursor
@@ -197,39 +264,77 @@ final class RegisterHandler {
         inPage = inPage.and(DSL.row(TXN.POSTED_ON, TXN.ID).lt(cursor.postedOn(), cursor.id()));
       }
       txns = rows(dsl, inPage, limit, true).reversed();
-      if (txns.isEmpty()) {
-        // No row of the range comes before the cursor, so the page sits at the range's start.
-        before = from == null ? Before.none() : Before.date(from);
-      } else {
-        before = Before.row(keyOf(txns.get(0)));
-      }
+      before =
+          txns.isEmpty() ? startOfPage(direction, cursor, from) : Before.row(keyOf(txns.get(0)));
     }
     var totals = totalsQuery(dsl, accountId, from, to, before).fetchSingle();
-    long start = totals.value1();
-    long firstIndex = totals.value2();
-    long totalRows = totals.value3();
+    return new Slice(txns, totals.value1(), Map.of(), totals.value2(), totals.value3());
+  }
 
-    List<RegisterRow> rows = rowsOf(dsl, txns, start);
-    // Counted in the same snapshot as the rows, so the cursors agree with the counts.
-    String prev = null;
-    String next = null;
-    if (!txns.isEmpty()) {
-      if (firstIndex > 0) {
-        prev = encodeCursor(keyOf(txns.get(0)));
-      }
-      if (firstIndex + txns.size() < totalRows) {
-        next = encodeCursor(keyOf(txns.get(txns.size() - 1)));
-      }
+  /**
+   * A page of the range's rows that hold the text {@code q}. The keys of all of them are read, for
+   * the counts, and then the page's rows and the sums of those between them.
+   */
+  private static Slice matchingSlice(
+      DSLContext dsl,
+      long accountId,
+      Condition inRange,
+      String from,
+      String q,
+      Key cursor,
+      Direction direction,
+      int limit) {
+    List<Key> matches = RegisterSearch.matches(dsl, accountId, inRange, q);
+    int first;
+    int end;
+    if (direction == Direction.FORWARD) {
+      first = cursor == null ? 0 : countBefore(matches, cursor, true);
+      end = Math.min(matches.size(), first + limit);
+    } else {
+      end = cursor == null ? matches.size() : countBefore(matches, cursor, false);
+      first = Math.max(0, end - limit);
     }
-    return new RegisterPage(
-        account.get(ACCOUNT.UID),
-        account.get(ACCOUNT.CURRENCY_CODE),
+    List<Long> ids = matches.subList(first, end).stream().map(Key::id).toList();
+    Before before =
+        ids.isEmpty() ? startOfPage(direction, cursor, from) : Before.row(matches.get(first));
+    long start =
+        before.latest() == null
+            ? 0
+            : totalsQuery(dsl, accountId, null, before.latest(), before).fetchSingle().value1();
+    return new Slice(
+        ids.isEmpty() ? List.of() : rows(dsl, TXN.ID.in(ids), limit, false),
         start,
-        totalRows,
-        firstIndex,
-        rows,
-        prev,
-        next);
+        RegisterSearch.sumsBetween(dsl, accountId, ids),
+        first,
+        matches.size());
+  }
+
+  /** How many of the keys, in register order, come before the key, itself included or not. */
+  private static int countBefore(List<Key> keys, Key key, boolean included) {
+    int at = Collections.binarySearch(keys, key);
+    if (at < 0) {
+      return -at - 1;
+    }
+    return included ? at + 1 : at;
+  }
+
+  /**
+   * Whether a forward page starts after the cursor's row, not at {@code from}: the later of the two
+   * bounds it. A cursor dated before {@code from} adds nothing.
+   */
+  private static boolean startsAtCursor(Key cursor, String from) {
+    return cursor != null && (from == null || cursor.postedOn().compareTo(from) >= 0);
+  }
+
+  /**
+   * The rows before where a page starts reading: before all of its rows forward, and before an
+   * empty page backward, which has no row that comes before the cursor.
+   */
+  private static Before startOfPage(Direction direction, Key cursor, String from) {
+    if (direction == Direction.FORWARD && startsAtCursor(cursor, from)) {
+      return Before.upTo(cursor);
+    }
+    return from == null ? Before.none() : Before.date(from);
   }
 
   /**
@@ -239,6 +344,12 @@ final class RegisterHandler {
    * @param start the balance before the first
    */
   static List<RegisterRow> rowsOf(DSLContext dsl, List<? extends Record> txns, long start) {
+    return rowsOf(dsl, txns, start, Map.of());
+  }
+
+  /** As above, with what the rows left out before each row add to the balance, by its id. */
+  private static List<RegisterRow> rowsOf(
+      DSLContext dsl, List<? extends Record> txns, long start, Map<Long, Long> between) {
     List<Long> ids = txns.stream().map(r -> r.get(TXN.ID)).toList();
     Map<Long, SplitInfo> splits = splits(dsl, ids);
     Map<Long, RegisterTransfer> cashLegs =
@@ -256,6 +367,7 @@ final class RegisterHandler {
       long id = r.get(TXN.ID);
       long amount = r.get(TXN.AMOUNT_CENTS);
       boolean voided = r.get(TXN.IS_VOID) == 1;
+      balance = Math.addExact(balance, between.getOrDefault(id, 0L));
       if (!voided) {
         balance = Math.addExact(balance, amount);
       }
