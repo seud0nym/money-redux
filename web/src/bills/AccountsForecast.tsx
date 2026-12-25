@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next'
 import { dateFormatter } from '../lib/date'
 import { lowPoints } from './forecast'
 import { ForecastChart } from './ForecastChart'
+import { ForecastSummary } from './ForecastSummary'
 import { ForecastNotices, ForecastStatus } from './ForecastNotices'
 import { useForecastChoice } from './useForecastChoice'
 import { useForecastView } from './useForecastView'
@@ -69,18 +70,13 @@ export function AccountsForecast() {
       <ForecastStatus view={view} />
       {f && (
         <>
-          <Text data-testid="forecast-summary">
-            {t('bills.forecast.summary', {
-              start: money(f.startBalanceCents),
-              end: money(f.endBalanceCents),
-            })}
-          </Text>
+          <ForecastSummary view={view} testId="forecast-summary" />
           <ForecastNotices forecast={f} names={names} />
           <ForecastChart forecast={f} names={names} digits={digits} />
           {lows.length > 0 && (
             <List size="sm" aria-label={t('bills.forecast.lowPoints')}>
               {lows.map((d) => (
-                <List.Item key={d.on}>
+                <List.Item key={d.on} c={d.balanceCents < 0 ? 'red' : undefined}>
                   {t('bills.forecast.lowPoint', {
                     date: date(d.on ?? ''),
                     amount: money(d.balanceCents),
@@ -120,7 +116,7 @@ export function AccountsForecast() {
                             aria-label={t('bills.forecast.lowPointsFor', { account: name })}
                           >
                             {accountLows.map((d) => (
-                              <List.Item key={d.on}>
+                              <List.Item key={d.on} c={d.balanceCents < 0 ? 'red' : undefined}>
                                 {t('bills.forecast.lowPoint', {
                                   date: date(d.on ?? ''),
                                   amount: money(d.balanceCents, a.currency ?? baseCurrency),

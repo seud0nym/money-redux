@@ -163,7 +163,11 @@ function AccountGroup({
           <Table.Td>
             <div className={classes.name}>
               <FavouriteStar uid={a.uid ?? ''} name={a.name ?? ''} favourite={a.favourite} />
-              <Anchor component={Link} to={`/accounts/${a.uid}`}>
+              <Anchor
+                component={Link}
+                to={`/accounts/${a.uid}`}
+                c={a.closed ? 'dimmed' : undefined}
+              >
                 {a.name}
               </Anchor>
               {a.closed && (

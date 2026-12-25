@@ -827,7 +827,7 @@
       "days_one": "{{count}} day",
       "days_other": "{{count}} days",
       "failed": "The forecast could not be loaded.",
-      "summary": "Total: {{start}} today, {{end}} at the end.",
+      "summary": "Total: <0/> today, <1/> at the end.",
       "nonePicked": "Pick at least one account to see its forecast.",
       "omitted_one": "{{account}}: {{count}} transfer from a schedule in another currency or with no account is left out.",
       "omitted_other": "{{account}}: {{count}} transfers from schedules in another currency or with no account are left out.",

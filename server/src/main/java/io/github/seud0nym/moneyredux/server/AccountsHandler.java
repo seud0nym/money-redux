@@ -93,8 +93,16 @@ final class AccountsHandler {
               r.get(ACCOUNT.UID),
               r.get(ACCOUNT.NAME),
               currency,
-              FutureCash.asAtToday(all, future, id)));
-      availableCash.put(id, new LinkedCash(r.get(ACCOUNT.UID), r.get(ACCOUNT.NAME), currency, all));
+              FutureCash.asAtToday(all, future, id),
+              r.get(ACCOUNT.CLOSED_ON) != null));
+      availableCash.put(
+          id,
+          new LinkedCash(
+              r.get(ACCOUNT.UID),
+              r.get(ACCOUNT.NAME),
+              currency,
+              all,
+              r.get(ACCOUNT.CLOSED_ON) != null));
       kinds.put(id, r.get(ACCOUNT.KIND));
       if (r.get(ACCOUNT.RELATED_ACCOUNT_ID) != null) {
         related.put(id, r.get(ACCOUNT.RELATED_ACCOUNT_ID));

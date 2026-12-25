@@ -19,7 +19,7 @@
 }
 
 .grid:focus-visible {
-  outline: 2px solid var(--mantine-primary-color-filled);
+  outline: 2px solid var(--mantine-color-text);
   outline-offset: 2px;
 }
 
@@ -56,8 +56,11 @@
   text-overflow: ellipsis;
 }
 
+/* The selected row, which is the newest when the register opens: a grey tint and a bar at its
+   start. Not the primary colour, whose red would read as a warning. */
 .row[aria-selected='true'] {
-  background: var(--mantine-primary-color-light);
+  background: light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5));
+  box-shadow: inset 4px 0 0 var(--mantine-color-text);
 }
 
 /* Left out by auto-balance: a bar and a tint, and a dashed box, so it is not by colour alone. */
@@ -72,7 +75,7 @@
 }
 
 .row[data-left-out][aria-selected='true'] {
-  background: var(--mantine-primary-color-light);
+  background: light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5));
 }
 
 .row[data-voided] {

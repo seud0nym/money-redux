@@ -1,0 +1,7 @@
+/*
+ * Links are the text's colour, so they are underlined on keyboard focus as on hover, besides the
+ * focus outline.
+ */
+.anchor:focus-visible {
+  text-decoration: underline;
+}

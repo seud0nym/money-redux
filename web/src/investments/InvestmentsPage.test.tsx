@@ -291,7 +291,13 @@ describe('investments page', () => {
         accounts: [
           account({
             linkedCash: [
-              { accountUid: 'c-1', name: 'Canary Cash', currency: 'USD', balanceCents: 7000 },
+              {
+                accountUid: 'c-1',
+                name: 'Canary Cash',
+                currency: 'USD',
+                balanceCents: 7000,
+                closed: false,
+              },
             ],
             valueCents: 17500,
           }),
@@ -324,6 +330,31 @@ describe('investments page', () => {
     expect(within(totals).getByTestId('grand-valued')).toHaveTextContent('$2,000.00')
   })
 
+  it('greys a closed linked cash account and says it is closed', async () => {
+    get.mockResolvedValue({
+      data: {
+        accounts: [
+          account({
+            linkedCash: [
+              {
+                accountUid: 'c-1',
+                name: 'Canary Old Cash',
+                currency: 'USD',
+                balanceCents: 7000,
+                closed: true,
+              },
+            ],
+          }),
+        ],
+      },
+      error: undefined,
+    })
+    renderPage()
+    const link = await screen.findByRole('link', { name: 'Canary Old Cash' })
+    expect(link.style.color).toBe('var(--mantine-color-dimmed)')
+    expect(link.parentElement).toHaveTextContent('(closed)')
+  })
+
   it('shows a linked account in another currency in that currency, with the value unknown', async () => {
     get.mockResolvedValue({
       data: {
@@ -331,7 +362,13 @@ describe('investments page', () => {
           account({
             cashCents: 0,
             linkedCash: [
-              { accountUid: 'c-1', name: 'Canary Euros', currency: 'EUR', balanceCents: 1234 },
+              {
+                accountUid: 'c-1',
+                name: 'Canary Euros',
+                currency: 'EUR',
+                balanceCents: 1234,
+                closed: false,
+              },
             ],
             valueCents: null,
           }),
@@ -472,7 +509,13 @@ describe('collapsing accounts', () => {
     serve(
       account({
         linkedCash: [
-          { accountUid: 'c-1', name: 'Canary Cash', currency: 'USD', balanceCents: 7000 },
+          {
+            accountUid: 'c-1',
+            name: 'Canary Cash',
+            currency: 'USD',
+            balanceCents: 7000,
+            closed: false,
+          },
         ],
         valueCents: 17500,
       }),

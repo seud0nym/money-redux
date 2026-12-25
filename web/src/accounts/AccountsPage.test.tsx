@@ -144,7 +144,9 @@ describe('account list', () => {
     await screen.findByRole('link', { name: 'Canary Cheque' })
     expect(screen.queryByRole('link', { name: 'Canary Old' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('switch', { name: 'Show closed accounts' }))
-    expect(screen.getByRole('link', { name: 'Canary Old' })).toBeInTheDocument()
+    const old = screen.getByRole('link', { name: 'Canary Old' })
+    expect(old.style.color).toBe('var(--mantine-color-dimmed)')
+    expect(screen.getByRole('link', { name: 'Canary Saver' }).style.color).toBe('')
   })
 
   it('links each account to its register', async () => {
