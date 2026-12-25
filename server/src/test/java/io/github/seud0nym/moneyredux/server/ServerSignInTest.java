@@ -91,6 +91,9 @@ class ServerSignInTest {
   private String forwardedFor;
   private String forwardedProto;
 
+  /** The sign-in the window that sends the requests shows; null for a client that names none. */
+  private String shown;
+
   private record Resp(int status, String body, java.net.http.HttpHeaders headers) {
     JsonNode json() throws Exception {
       return JSON.readTree(body);
@@ -204,8 +207,18 @@ class ServerSignInTest {
     return creds(name, password).replace("}", ",\"ownPassword\":\"" + ownPassword + "\"}");
   }
 
-  private static String removal(String name, String ownPassword) {
-    return "{\"name\":\"" + name + "\",\"ownPassword\":\"" + ownPassword + "\"}";
+  /** The id the list shows for this account. */
+  private String userId(String name, String cookie) throws Exception {
+    for (JsonNode u : get("/api/users", cookie).json().get("users")) {
+      if (u.get("name").asText().equals(name)) {
+        return u.get("id").asText();
+      }
+    }
+    return fail("no such account");
+  }
+
+  private static String removal(String id, String ownPassword) {
+    return "{\"id\":\"" + id + "\",\"ownPassword\":\"" + ownPassword + "\"}";
   }
 
   private static String passwordChange(String password, String ownPassword) {
@@ -250,6 +263,9 @@ class ServerSignInTest {
     }
     if (forwardedProto != null) {
       b.header("X-Forwarded-Proto", forwardedProto);
+    }
+    if (shown != null) {
+      b.header(SignIn.SESSION_HEADER, shown);
     }
     b.method(
         method,
@@ -599,7 +615,8 @@ class ServerSignInTest {
     startWithPlainBook();
     String alice = firstAccount();
     addBob(alice);
-    assertError(post("/api/users/remove", removal(BOB, WRONG_PW), alice), 401, "SIGN_IN_FAILED");
+    String bobId = userId(BOB, alice);
+    assertError(post("/api/users/remove", removal(bobId, WRONG_PW), alice), 401, "SIGN_IN_FAILED");
     for (int i = 0; i < 4; i++) {
       assertError(
           post("/api/users", newUser("CanaryCarol", BOB_PW, WRONG_PW), alice),
@@ -624,7 +641,7 @@ class ServerSignInTest {
           post("/api/sign-in", creds("CanaryGuess" + i, WRONG_PW), null), 401, "SIGN_IN_FAILED");
     }
     assertError(post("/api/sign-in", creds(ALICE, PW), null), 429, "UNLOCK_THROTTLED");
-    Resp removed = post("/api/users/remove", removal(BOB, PW), alice);
+    Resp removed = post("/api/users/remove", removal(userId(BOB, alice), PW), alice);
     assertEquals(List.of(ALICE + ":true"), users(removed));
   }
 
@@ -634,14 +651,40 @@ class ServerSignInTest {
     String alice = firstAccount();
     String bob = addBob(alice);
     String bobAgain = signIn(BOB, BOB_PW);
-    assertError(post("/api/users/remove", removal("CanaryNobody", PW), alice), 404, "NOT_FOUND");
-    Resp removed = post("/api/users/remove", removal(BOB, PW), alice);
+    assertError(post("/api/users/remove", removal(BOB, PW), alice), 409, "USER_GONE");
+    Resp removed = post("/api/users/remove", removal(userId(BOB, alice), PW), alice);
     assertEquals(List.of(ALICE + ":true"), users(removed));
     assertEquals(401, status(bob));
     assertEquals(401, status(bobAgain));
     assertError(post("/api/sign-in", creds(BOB, BOB_PW), null), 401, "SIGN_IN_FAILED");
-    assertError(post("/api/users/remove", removal(ALICE, PW), alice), 409, "LAST_USER");
+    assertError(
+        post("/api/users/remove", removal(userId(ALICE, alice), PW), alice), 409, "LAST_USER");
     assertEquals(200, status(alice));
+  }
+
+  @Test
+  void aRemovalConfirmedAfterTheAccountWasReplacedRemovesNobody() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    addBob(alice);
+    String shown = removal(userId(BOB, alice), PW);
+    // Someone else replaces a forgotten password while the confirmation is open.
+    assertEquals(200, post("/api/users/remove", shown, alice).status());
+    String newBob = addBob(alice);
+
+    assertError(post("/api/users/remove", shown, alice), 409, "USER_GONE");
+    assertEquals(List.of(ALICE + ":true", BOB + ":false"), users(get("/api/users", alice)));
+    assertEquals(200, status(newBob));
+  }
+
+  @Test
+  void anAccountKeepsItsIdWhenItsPasswordChanges() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    String bob = addBob(alice);
+    String shown = removal(userId(BOB, alice), PW);
+    assertEquals(200, post("/api/users/password", passwordChange(NEW_PW, BOB_PW), bob).status());
+    assertEquals(List.of(ALICE + ":true"), users(post("/api/users/remove", shown, alice)));
   }
 
   @Test
@@ -845,7 +888,7 @@ class ServerSignInTest {
     await(() -> staying.messages.stream().anyMatch(m -> m.contains("\"change\"")));
     assertFalse(leaving.messages.stream().anyMatch(m -> m.contains("\"change\"")));
 
-    assertEquals(200, post("/api/users/remove", removal(BOB, PW), alice).status());
+    assertEquals(200, post("/api/users/remove", removal(userId(BOB, alice), PW), alice).status());
     assertClosedForSessionEnd(removed);
     assertFalse(staying.closed.isDone(), "another user's socket stays open");
   }
@@ -918,6 +961,85 @@ class ServerSignInTest {
     assertEquals(200, unlocked.status(), unlocked.body());
     assertEquals(200, saveSettings("de-DE", 2, bob).status());
     assertNotEquals("de-DE", get("/api/settings", alice).json().get("locale").asText());
+  }
+
+  // ---- a window of an earlier sign-in ----------------------------------------------------------
+
+  /** Names the sign-in a window shows, as the answers to its requests do. */
+  private static String signInOf(Resp r) {
+    return r.headers().firstValue(SignIn.SESSION_HEADER).orElseThrow();
+  }
+
+  @Test
+  void aWindowOfAnEarlierSignInChangesNobodysSettings() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    addBob(alice);
+    Resp form = get("/api/settings", alice);
+    // Another tab signs in as Bob: both tabs send his cookie from now on.
+    String bob = session(post("/api/sign-in", creds(BOB, BOB_PW), alice));
+    Resp bobs = get("/api/settings", bob);
+    String before = settingsOf(BOB.toLowerCase(Locale.ROOT));
+    String alices = settingsOf(ALICE.toLowerCase(Locale.ROOT));
+
+    shown = signInOf(form);
+    // Even with the version that Bob's settings have, and for the choice that has none.
+    long version = bobs.json().get("version").asLong();
+    assertError(
+        send("PUT", "/api/settings", settings("de-DE", 2, version), bob), 401, "UNAUTHORIZED");
+    assertError(
+        send("PUT", "/api/settings", "{\"forecastAccountUids\":[]}", bob), 401, "UNAUTHORIZED");
+    assertError(get("/api/settings", bob), 401, "UNAUTHORIZED");
+    assertEquals(before, settingsOf(BOB.toLowerCase(Locale.ROOT)));
+    assertEquals(alices, settingsOf(ALICE.toLowerCase(Locale.ROOT)));
+
+    shown = signInOf(bobs);
+    assertEquals(200, saveSettings("de-DE", 2, bob).status());
+    shown = null;
+    assertEquals(200, saveSettings("fr-FR", 3, bob).status(), "a script names no sign-in");
+  }
+
+  @Test
+  void aWindowOfAnEarlierSignInChangesNoPasswordEvenIfItIsTheSame() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    assertEquals(200, post("/api/users", newUser(BOB, PW, PW), alice).status());
+    shown = signInOf(get("/api/users", alice));
+    String bob = session(post("/api/sign-in", creds(BOB, PW), alice));
+    assertError(post("/api/users/password", passwordChange(NEW_PW, PW), bob), 401, "UNAUTHORIZED");
+    signIn(BOB, PW);
+  }
+
+  @Test
+  void aWindowOfAnEarlierSignInCanStillSignTheBrowserOut() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    addBob(alice);
+    shown = signInOf(get("/api/users", alice));
+    String bob = session(post("/api/sign-in", creds(BOB, BOB_PW), alice));
+    assertEquals(200, post("/api/sign-out", null, bob).status());
+    shown = null;
+    assertEquals(401, status(bob));
+  }
+
+  @Test
+  void aSignInIsNamedOnlyToWhoeverIsSignedInAndKeepsItsNameWhenItsCookieChanges() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    String named = signInOf(get("/api/users", alice));
+    // Not the token, which would sign in whoever reads it.
+    assertFalse(alice.contains(named));
+    for (Resp r :
+        List.of(
+            get("/api/sign-in", null),
+            get("/api/users", null),
+            get("/api/users", "mr_session_1=x"))) {
+      assertTrue(r.headers().firstValue(SignIn.SESSION_HEADER).isEmpty());
+      assertFalse(r.body().contains(named));
+    }
+    String renewed = session(post("/api/users/password", passwordChange(NEW_PW, PW), alice));
+    assertEquals(named, signInOf(get("/api/users", renewed)));
+    assertNotEquals(named, signInOf(get("/api/users", signIn(ALICE, NEW_PW))));
   }
 
   // ---- restarts and modes ----------------------------------------------------------------------

@@ -1,7 +1,7 @@
 import { vi } from 'vitest'
 import { webCommit } from '../about/webCommit'
 import { api, sessionMiddleware } from './client'
-import { isUnauthorized, onBookLocked, resetUnauthorized } from './session'
+import { isUnauthorized, onBookLocked, resetUnauthorized, SESSION_HEADER } from './session'
 
 vi.mock('../about/webCommit', () => ({ webCommit: vi.fn(() => '') }))
 
@@ -55,6 +55,80 @@ describe('api client session middleware', () => {
     await check(respond(423, { code: 'BOOK_LOCKED', params: {} }))
     expect(heard).toHaveBeenCalledTimes(1)
     stop()
+  })
+})
+
+describe('a window and the sign-in it shows', () => {
+  beforeEach(() => resetUnauthorized())
+  afterEach(() => resetUnauthorized())
+
+  /** A server whose browser is signed in as `current`; answers as `SignIn.check` does. */
+  let current: string
+  const received = vi.fn()
+  const fetch = async (request: Request) => {
+    const sent = request.headers.get(SESSION_HEADER)
+    received(request.method, sent)
+    if (sent !== null && sent !== current) {
+      return respond(401, { code: 'UNAUTHORIZED', params: {} })
+    }
+    const response = respond(200, {})
+    response.headers.set(SESSION_HEADER, current)
+    return response
+  }
+  const options = { baseUrl: 'http://canary.local', fetch }
+  const read = () => api.GET('/api/settings', options)
+  const save = () => api.PUT('/api/settings', { ...options, body: {} as never })
+
+  beforeEach(() => {
+    current = 'canary-first'
+    received.mockClear()
+  })
+
+  it('does not save under the sign-in of another tab, and asks who is signed in', async () => {
+    await read()
+    current = 'canary-second'
+    const { error } = await save()
+    expect(received).toHaveBeenLastCalledWith('PUT', 'canary-first')
+    expect(error).toMatchObject({ code: 'UNAUTHORIZED' })
+    expect(isUnauthorized()).toBe(true)
+
+    // The gate finds this browser signed in: the window starts again, as the other person's.
+    resetUnauthorized()
+    await read()
+    await save()
+    expect(received).toHaveBeenLastCalledWith('PUT', 'canary-second')
+    expect(isUnauthorized()).toBe(false)
+  })
+
+  it('starts again when two sign-ins answered its first requests', async () => {
+    const first = send()
+    const second = send()
+    const named = (id: string) => {
+      const response = respond(200, {})
+      response.headers.set(SESSION_HEADER, id)
+      return response
+    }
+    await first(named('canary-first'))
+    expect(isUnauthorized()).toBe(false)
+    await second(named('canary-second'))
+    expect(isUnauthorized()).toBe(true)
+  })
+
+  it('does not take the last sign-in from a late answer', async () => {
+    const late = send()
+    resetUnauthorized()
+    const response = respond(200, {})
+    response.headers.set(SESSION_HEADER, 'canary-old')
+    await late(response)
+    await read()
+    expect(received).toHaveBeenLastCalledWith('GET', null)
+    expect(isUnauthorized()).toBe(false)
+  })
+
+  it('names no sign-in in standalone, which has none', async () => {
+    await check(respond(200, {}))
+    await read()
+    expect(received).toHaveBeenLastCalledWith('GET', null)
   })
 })
 

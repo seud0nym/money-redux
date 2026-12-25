@@ -482,6 +482,7 @@
     "SIGN_IN_ACCOUNT_EXISTS": "The first account has been made already. Sign in with it.",
     "USER_NAME_INVALID": "That name cannot be used. Use up to 64 visible characters; \"local\" is taken by the app.",
     "USER_EXISTS": "Someone already has that name.",
+    "USER_GONE": "This account has been removed or replaced since you opened the list, so nothing was removed. Check the list again.",
     "LAST_USER": "The last account cannot be removed: nobody could sign in."
   },
   "settings": {
@@ -1219,7 +1220,8 @@
       "change": "Change",
       "changed": "Your password has been changed.",
       "currentPassword": "Current password",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "close": "Close"
     }
   }
 }

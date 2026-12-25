@@ -3,7 +3,12 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
-import { isUnauthorized, markBookLocked, markUnauthorizedLater } from '../api/session'
+import {
+  isUnauthorized,
+  markBookLocked,
+  markUnauthorizedLater,
+  sessionHeaders,
+} from '../api/session'
 import { BUILD_HEADER, webBuild } from '../api/webBuild'
 import {
   applyBookStatus,
@@ -156,7 +161,7 @@ export function useStartImport({
       try {
         const response = await fetch('/api/import', {
           method: 'POST',
-          headers: { [REQUEST_HEADER]: 'web', [BUILD_HEADER]: webBuild() },
+          headers: { [REQUEST_HEADER]: 'web', [BUILD_HEADER]: webBuild(), ...sessionHeaders() },
           body: form,
         })
         // As the typed client does: the book was locked, so the gate asks for its state again.

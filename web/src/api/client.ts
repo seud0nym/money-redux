@@ -1,5 +1,11 @@
 import createClient, { type Middleware } from 'openapi-fetch'
-import { markBookLocked, markUnauthorizedLater } from './session'
+import {
+  markBookLocked,
+  markUnauthorizedLater,
+  noteSessionLater,
+  SESSION_HEADER,
+  sessionHeaders,
+} from './session'
 import type { paths } from './schema'
 import { BUILD_HEADER, webBuild } from './webBuild'
 
@@ -28,20 +34,29 @@ const WRONG_PASSWORD = new Set([
   'SIGN_IN_FAILED',
 ])
 
-/** By request: what to do when it is answered with a 401. */
-const refused = new WeakMap<Request, () => void>()
+/** By request: what to do when it is answered with a 401, and with the sign-in an answer names. */
+const pending = new WeakMap<
+  Request,
+  { refused: () => void; answered: ReturnType<typeof noteSessionLater> }
+>()
 
-/** What every response is checked for: a lost session, or a book locked since the page loaded. */
+/**
+ * Ties every request to the sign-in this window shows, and checks every response for a lost session,
+ * another sign-in, or a book locked since the page loaded.
+ */
 export const sessionMiddleware: Middleware = {
   onRequest({ request }) {
-    refused.set(request, markUnauthorizedLater())
+    pending.set(request, { refused: markUnauthorizedLater(), answered: noteSessionLater() })
+    for (const [name, value] of Object.entries(sessionHeaders())) request.headers.set(name, value)
+    return request
   },
   async onResponse({ request, response }) {
     // A 401 means the window's token or session is no longer accepted, except a wrong password, which is an
     // answer to the request.
     if (response.status === 401 && !WRONG_PASSWORD.has((await codeOf(response)) ?? '')) {
-      refused.get(request)?.()
+      pending.get(request)?.refused()
     }
+    pending.get(request)?.answered(response.headers.get(SESSION_HEADER))
     // The book was locked from another window, or the server restarted locked: show the unlock screen.
     if (response.status === 423) markBookLocked()
   },

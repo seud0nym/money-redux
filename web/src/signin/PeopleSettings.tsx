@@ -16,7 +16,7 @@ import { markUnauthorized } from '../api/session'
 import { SecretsBlockedNotice } from '../book/SecretsBlockedNotice'
 import { Secret, useKnownBookState, useSecretsBlocked } from '../book/useBook'
 import { NewPasswordFields, useNewPassword } from './NewPasswordFields'
-import { useChangePassword, useChangeUsers, type UserItem, useUsers } from './useSignIn'
+import { isUserGone, useChangePassword, useChangeUsers, type UserItem, useUsers } from './useSignIn'
 
 /**
  * Settings → People, in server mode: who can sign in, adding someone, removing someone and changing
@@ -43,7 +43,7 @@ function People() {
         </Alert>
       )}
       {users?.map((user) => (
-        <Group key={user.name} justify="space-between" maw={420}>
+        <Group key={user.id} justify="space-between" maw={420}>
           <Text>{user.self ? t('signIn.people.self', { name: user.name }) : user.name}</Text>
           {!blocked && (
             <Group gap="xs">
@@ -100,7 +100,7 @@ function AddPerson() {
     event.preventDefault()
     if (!name.trim() || !own || !password.value) return
     add.mutate(
-      { name, password: new Secret(password.value), ownPassword: new Secret(own) },
+      { add: { name, password: new Secret(password.value) }, ownPassword: new Secret(own) },
       {
         onSuccess: () => {
           setName('')
@@ -147,12 +147,15 @@ function RemovePerson({ user, onClose }: { user: UserItem; onClose: () => void }
   const { t } = useTranslation()
   const remove = useChangeUsers()
   const [own, setOwn] = useState('')
+  // Trying again would be refused again: the list behind, read again, has whoever is there now.
+  const gone = isUserGone(remove.error)
+  const close = gone ? t('signIn.people.close') : t('signIn.people.cancel')
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!own) return
     remove.mutate(
-      { name: user.name, ownPassword: new Secret(own) },
+      { remove: user, ownPassword: new Secret(own) },
       {
         // Without an account the session is over: nothing it showed may stay.
         onSuccess: user.self ? markUnauthorized : onClose,
@@ -166,24 +169,30 @@ function RemovePerson({ user, onClose }: { user: UserItem; onClose: () => void }
       opened
       onClose={onClose}
       title={t('signIn.people.removeTitle', { name: user.name })}
-      closeButtonProps={{ 'aria-label': t('signIn.people.cancel') }}
+      closeButtonProps={{ 'aria-label': close }}
     >
       <form onSubmit={submit} noValidate autoComplete="off">
         <Stack gap="md">
-          <Text>{user.self ? t('signIn.people.removeSelf') : t('signIn.people.removeOther')}</Text>
+          {!gone && (
+            <Text>
+              {user.self ? t('signIn.people.removeSelf') : t('signIn.people.removeOther')}
+            </Text>
+          )}
           {remove.error && (
             <Alert color="red" role="alert">
               {errorText(t, remove.error)}
             </Alert>
           )}
-          <OwnPassword value={own} onChange={setOwn} />
+          {!gone && <OwnPassword value={own} onChange={setOwn} />}
           <Group justify="flex-end">
             <Button variant="default" onClick={onClose}>
-              {t('signIn.people.cancel')}
+              {close}
             </Button>
-            <Button type="submit" color="red" loading={remove.isPending} disabled={!own}>
-              {t('signIn.people.remove')}
-            </Button>
+            {!gone && (
+              <Button type="submit" color="red" loading={remove.isPending} disabled={!own}>
+                {t('signIn.people.remove')}
+              </Button>
+            )}
           </Group>
         </Stack>
       </form>

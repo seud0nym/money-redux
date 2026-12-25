@@ -79,7 +79,7 @@ public final class SignedInServer {
       return ServerApp.create(config, log, windows, guard, books, clock, extra);
     }
     SignIn signIn = signIn(log);
-    String token = signIn.sessions().start(new UserAccounts.User(SUBJECT, NAME));
+    String token = signIn.sessions().start(new UserAccounts.User(SUBJECT, NAME, "id"));
     return ServerApp.create(
         config,
         log,

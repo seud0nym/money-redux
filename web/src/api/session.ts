@@ -11,6 +11,34 @@ let unauthorized = false
 let signIns = 0
 const listeners = new Set<() => void>()
 
+/** Names the sign-in a request is of (the server's `SignIn.SESSION_HEADER`), both ways. */
+export const SESSION_HEADER = 'X-MoneyRedux-Session'
+
+/**
+ * The sign-in this window's screens are of, in server mode: the first one the server names after the
+ * window signs in or opens. The cookie is not enough to tell, as all tabs share it and another may
+ * have signed in as someone else since.
+ */
+let shown: string | undefined
+
+/** The header that ties a request to what this window shows; none until the server has named it. */
+export function sessionHeaders(): Record<string, string> {
+  return shown === undefined ? {} : { [SESSION_HEADER]: shown }
+}
+
+/**
+ * For a request that starts now: takes the sign-in its answer names. One that is not the window's
+ * means that another tab has signed in, so what this window shows is over.
+ */
+export function noteSessionLater(): (answered: string | null) => void {
+  const now = signIns
+  return (answered) => {
+    if (answered === null || signIns !== now) return
+    if (shown === undefined) shown = answered
+    else if (shown !== answered) markUnauthorized()
+  }
+}
+
 export function markUnauthorized() {
   if (unauthorized) return
   unauthorized = true
@@ -35,6 +63,7 @@ export function isUnauthorized() {
 /** This window has signed in, so the server accepts its requests again. */
 export function resetUnauthorized() {
   unauthorized = false
+  shown = undefined
   signIns++
   listeners.forEach((l) => l())
 }
