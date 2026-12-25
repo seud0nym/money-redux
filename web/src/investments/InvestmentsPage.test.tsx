@@ -528,11 +528,11 @@ describe('collapsing accounts', () => {
     expect(columns('Canary Pension')[0]).toContain('Canary Pension')
     expect(within(section).getByTestId('account-value')).toHaveTextContent('Value: $2,000.00')
     expect(columns('Canary Pension').slice(1).join('')).toBe('')
-    expect(within(section).queryByLabelText('Value (USD)')).not.toBeInTheDocument()
+    expect(within(section).getByLabelText('Value (USD)')).not.toBeVisible()
     expect(
       within(section).queryByRole('button', { name: 'Record valuation' }),
     ).not.toBeInTheDocument()
-    expect(within(section).queryByText(/Last valued on/)).not.toBeInTheDocument()
+    expect(within(section).getByText(/Last valued on/)).not.toBeVisible()
   })
 
   it('expands a collapsed account back to its holdings and cash', async () => {
