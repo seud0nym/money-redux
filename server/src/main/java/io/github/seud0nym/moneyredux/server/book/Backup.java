@@ -42,6 +42,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,6 +50,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.Deflater;
@@ -130,6 +132,9 @@ public final class Backup {
 
   /** What a restore leaves free on the book's disk, whatever size a backup says its book has. */
   private static final long DISK_MARGIN_BYTES = 64L * 1024 * 1024;
+
+  /** SQLite's own limit to a database, 2^32 - 2. */
+  private static final long MAX_PAGES = 4_294_967_294L;
 
   private static final int AGE_PREFIX_BYTES = 128;
   private static final int MAX_SMALL_ENTRY_BYTES = 64 * 1024;
@@ -365,7 +370,7 @@ public final class Backup {
    * any failure the copy is deleted.
    *
    * <p>An export is read to its end, and its hashes and rows checked, before the first row is
-   * stored. The second reading stores them, and knows by then which row each {@code uid} is.
+   * stored. The second reading stores them, and by then the id of every row is known.
    *
    * @param source the backup or export; every stream it gives is closed
    * @param backupPassword as {@link PasswordKey#utf8Nfc}
@@ -387,7 +392,6 @@ public final class Backup {
     try (Opener opener = new Opener(backupPassword)) {
       Manifest manifest;
       KeyFile keys = null;
-      Map<String, Map<UUID, Long>> ids = new HashMap<>();
       try (Container in = open(source, opener)) {
         ZipInputStream zip = in.zip();
         manifest = parseManifest(smallEntry(zip, MANIFEST_ENTRY));
@@ -409,8 +413,11 @@ public final class Backup {
           Book.createRekeyFile(copy);
           copying = true;
           long free = Files.getFileStore(copy).getUsableSpace();
-          // Before it fills the disk for the live book too. A file system may not know: 0.
-          if (free > 0 && !fits(manifest, free - DISK_MARGIN_BYTES)) {
+          // Before it fills the disk for the live book too. A file system may not know: 0. What an
+          // export's rows will take is not known yet: see limit.
+          if (manifest.kind() == Kind.FULL
+              && free > 0
+              && !fits(manifest, free - DISK_MARGIN_BYTES)) {
             throw new BackupException(BackupException.Reason.WRITE_FAILED);
           }
         } catch (IOException e) {
@@ -418,23 +425,10 @@ public final class Backup {
         }
         if (manifest.kind() == Kind.FULL) {
           unpackBook(zip, manifest, copy);
+          requireEnd(in);
         } else {
-          readTables(
-              zip,
-              manifest,
-              (table, file) -> {
-                ExportTables.Scan scan = ExportTables.scan(file);
-                if (scan.rows() != manifest.files().get(tableEntry(table)).rows()) {
-                  throw new BackupException(BackupException.Reason.INVALID);
-                }
-                ids.put(table, scan.ids());
-              });
+          makeBook(in, () -> open(source, opener), manifest, copy, dataKey, log);
         }
-        // To the end: the container's last chunk says that nothing was cut off.
-        requireEnd(zip, in.plain());
-      }
-      if (manifest.kind() == Kind.EXPORT) {
-        makeBook(source, opener, manifest, ids, copy, dataKey, log);
       }
       check(copy, manifest, dataKey, recoveryKey != null);
       migrate(copy, dataKey, log);
@@ -476,8 +470,7 @@ public final class Backup {
 
   /**
    * Opens one container, as often as it is read, with its password. scrypt runs for the first
-   * opening only: its memory does not fit a second time in the smallest heap, beside what the first
-   * reading of a large export has found.
+   * opening only, since it is slow by design and takes much memory.
    */
   private static final class Opener implements RecipientStanzaReader, AutoCloseable {
     private final byte[] password;
@@ -708,42 +701,57 @@ public final class Backup {
    * Makes the book of an export in its empty, owner-only copy: the tables of the schema version it
    * was exported from, then its rows, all or none. Its triggers and constraints check them as they
    * check the app's own.
+   *
+   * @param first the export, read up to its tables' files; read to its end here
+   * @param again opens it a second time
    */
   private static void makeBook(
-      Source source,
-      Opener opener,
+      Container first,
+      Supplier<Container> again,
       Manifest manifest,
-      Map<String, Map<UUID, Long>> ids,
       Path copy,
       byte[] dataKey,
       Log log) {
     try {
-      try (Book book = Book.createAt(copy, dataKey, manifest.summary().schemaVersion(), log)) {
+      Book.createAt(copy, dataKey, manifest.summary().schemaVersion(), log).close();
+      Path ids = Rekey.idsPathFor(copy);
+      try {
+        Book.createRekeyFile(ids);
+      } catch (IOException e) {
+        throw new BackupException(BackupException.Reason.WRITE_FAILED, e);
+      }
+      try (Connection connection = ConnectionFactory.forLoading(copy, dataKey)) {
+        DSLContext dsl = DSL.using(connection, SQLDialect.SQLITE);
         Map<String, ExportTables.Table> tables = new HashMap<>();
-        ExportTables.of(book.dsl()).forEach(t -> tables.put(t.name(), t));
-        if (!tables.keySet().equals(ids.keySet())) {
+        ExportTables.of(dsl).forEach(t -> tables.put(tableEntry(t.name()), t));
+        Set<String> files = new HashSet<>(manifest.files().keySet());
+        files.remove(KEYS_ENTRY);
+        if (!tables.keySet().equals(files)) {
           throw new BackupException(BackupException.Reason.INVALID);
         }
-        try (Container in = open(source, opener)) {
+        ExportTables.attachIds(dsl, ids);
+        limit(dsl, "ids", copy);
+        dsl.transaction(tx -> scan(tx.dsl(), first, manifest));
+        limit(dsl, "main", copy);
+        try (Container in = again.get()) {
           smallEntry(in.zip(), MANIFEST_ENTRY);
           if (manifest.encrypted()) {
             smallEntry(in.zip(), KEYS_ENTRY);
           }
-          book.dsl()
-              .transaction(
-                  tx -> {
-                    // Raw SQL: jOOQ has no PRAGMA. Until the commit, a row may refer to a later
-                    // one.
-                    tx.dsl().execute("pragma defer_foreign_keys = on");
-                    readTables(
-                        in.zip(),
-                        manifest,
-                        (table, file) -> ExportTables.load(tx.dsl(), tables.get(table), file, ids));
-                  });
+          dsl.transaction(
+              tx -> {
+                // Raw SQL: jOOQ has no PRAGMA. Until the commit, a row may refer to a later one.
+                tx.dsl().execute("pragma defer_foreign_keys = on");
+                readTables(
+                    in.zip(),
+                    manifest,
+                    (table, file) ->
+                        ExportTables.load(tx.dsl(), tables.get(tableEntry(table)), file));
+              });
         }
-        for (String table : tables.keySet()) {
-          long rows = book.dsl().fetchCount(DSL.table(DSL.name(table)));
-          if (rows != manifest.files().get(tableEntry(table)).rows()) {
+        for (Map.Entry<String, ExportTables.Table> table : tables.entrySet()) {
+          long rows = dsl.fetchCount(DSL.table(DSL.name(table.getValue().name())));
+          if (rows != manifest.files().get(table.getKey()).rows()) {
             throw new BackupException(BackupException.Reason.CHECK_FAILED);
           }
         }
@@ -753,15 +761,53 @@ public final class Backup {
       throw new BackupException(
           diskFailed(e) ? BackupException.Reason.WRITE_FAILED : BackupException.Reason.CHECK_FAILED,
           e);
-    } catch (BookException | IOException e) {
+    } catch (BookException | IOException | SQLException e) {
       throw new BackupException(BackupException.Reason.MIGRATION_FAILED, e);
     }
+  }
+
+  /** The first reading: checks every file, and notes the id each row will have. */
+  private static void scan(DSLContext tx, Container in, Manifest manifest) {
+    readTables(
+        in.zip(),
+        manifest,
+        (table, file) -> {
+          if (ExportTables.scan(tx, table, file)
+              != manifest.files().get(tableEntry(table)).rows()) {
+            throw new BackupException(BackupException.Reason.INVALID);
+          }
+        });
+    requireEnd(in);
+  }
+
+  /**
+   * Lets a database of the connection grow no further than leaves the live book its margin on the
+   * disk. The rows' sizes in a database are not known from those in the export, so SQLite keeps to
+   * it as it writes, and fails with {@code SQLITE_FULL}.
+   */
+  private static void limit(DSLContext dsl, String schema, Path copy) throws IOException {
+    long free = Files.getFileStore(copy).getUsableSpace();
+    // A file system may not know: 0.
+    if (free > 0) {
+      limit(dsl, schema, free - DISK_MARGIN_BYTES);
+    }
+  }
+
+  static void limit(DSLContext dsl, String schema, long room) {
+    if (room <= 0) {
+      throw new BackupException(BackupException.Reason.WRITE_FAILED);
+    }
+    // Raw SQL: jOOQ has no PRAGMA.
+    long pageSize = ((Number) dsl.fetchValue("pragma " + schema + ".page_size")).longValue();
+    long pages = ((Number) dsl.fetchValue("pragma " + schema + ".page_count")).longValue();
+    long most = Math.min(pages + room / pageSize, MAX_PAGES);
+    dsl.fetch("pragma " + schema + ".max_page_count = " + most);
   }
 
   /** SQLite's result codes for a failure to read or write the file, and for a full disk. */
   private static final Set<Integer> DISK_CODES = Set.of(10, 13);
 
-  private static boolean diskFailed(DataAccessException e) {
+  static boolean diskFailed(DataAccessException e) {
     // A batch's failure wraps that of its statement.
     for (Throwable t = e; t != null; t = t.getCause()) {
       // The low byte is the result code; the rest says more of it.
@@ -808,12 +854,13 @@ public final class Backup {
     requireMatch(manifest, BOOK_ENTRY, size, digest.digest());
   }
 
-  private static void requireEnd(ZipInputStream zip, InputStream plain) {
+  /** To the end: the container's last chunk says that nothing was cut off. */
+  private static void requireEnd(Container in) {
     try {
-      if (zip.getNextEntry() != null) {
+      if (in.zip().getNextEntry() != null) {
         throw new BackupException(BackupException.Reason.INVALID);
       }
-      plain.transferTo(OutputStream.nullOutputStream());
+      in.plain().transferTo(OutputStream.nullOutputStream());
     } catch (IOException e) {
       throw new BackupException(BackupException.Reason.INVALID, e);
     }

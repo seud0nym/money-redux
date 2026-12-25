@@ -834,8 +834,15 @@ public final class Rekey {
     deleteLogged(copy, log);
   }
 
+  /** After the copy's name: what a restore of an export looks the rows' ids up in. */
+  private static final String IDS = "-ids";
+
+  static Path idsPathFor(Path copy) {
+    return sidecar(copy, IDS);
+  }
+
   static void removeCopySidecars(Path copy) throws IOException {
-    for (String suffix : new String[] {"-wal", "-shm", "-journal"}) {
+    for (String suffix : new String[] {"-wal", "-shm", "-journal", IDS}) {
       Files.deleteIfExists(sidecar(copy, suffix));
     }
   }

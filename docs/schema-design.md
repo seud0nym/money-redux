@@ -1351,16 +1351,20 @@ applies to exports alone.
   book is encrypted with the same data key, so the key file and D11's envelopes still work. The key file could be
   another book's, and there is no encrypted page to try the key on, so the manifest holds `keyCheck`, an HMAC-SHA256
   under the data key of a fixed text. The key is random, so that value does not help anyone to guess it.
-- **The JSON is never in a file in clear**, when it is made or when it is restored. The only temporary file with rows is
-  a copy of the book, owner-only, encrypted if the book is. The rows are generated twice from that copy, first for the
+- **The JSON is never in a file in clear**, when it is made or when it is restored. The rows are otherwise only in a
+  copy of the book, owner-only, encrypted if the book is. The rows are generated twice from that copy, first for the
   manifest's hashes and then into the container. A restore reads the container twice: first to check every hash and row
   count and to learn which row each `uid` is, then to store the rows. scrypt runs once.
+- **The rows' ids are not held in memory.** The id of every row, by its `uid`, is kept meanwhile in a file beside the
+  copy, `<book>.rekey-ids`, owner-only, encrypted with the book's key if it has one, and deleted with the copy's other
+  files. SQLite is told (`max_page_count`) to let neither file take the last 64 MB of the disk, which the open book may
+  need. The rows are loaded without a write-ahead log, which would hold them all a second time.
 - **An export of an older version** is restored into the tables of its own schema version, then migrated like a backup.
   The rows go in with the triggers and constraints on, in one transaction, with the foreign keys checked at its end.
   Then the same checks as for a backup run, the `v_chk_*` counts among them.
 - **Size and time.** A synthetic book of 300,000 transactions and 400,000 splits (175 MB) makes an export of 40 MB. On a
   cloud machine with a 128 MiB heap, making it took 15 s and checking and loading it 29 s (a full backup: 58 MB, 9 s and
-  7 s).
+  7 s). The restore had 200 MB of files at most, for a book of 175 MB.
 
 **Decided by the user (2026-12-24, issue #375), and built:**
 

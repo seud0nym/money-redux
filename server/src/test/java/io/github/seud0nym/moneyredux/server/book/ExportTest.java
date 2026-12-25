@@ -26,8 +26,11 @@ import java.io.PrintStream;
 import java.nio.channels.Channels;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
+import java.sql.Connection;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,6 +43,8 @@ import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 import org.jooq.DSLContext;
 import org.jooq.Field;
+import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -635,6 +640,7 @@ class ExportTest {
 
     stage(export, null, null, to);
 
+    assertFalse(Files.exists(Rekey.idsPathFor(Rekey.copyPathFor(to))));
     try (Book book = Book.open(Rekey.copyPathFor(to), log)) {
       // Every row, time and revision, and in the same order, or the files would differ.
       assertEquals(tables(export), tables(export(book, null)));
@@ -726,7 +732,7 @@ class ExportTest {
     assertRefused(Reason.INVALID, withTable(export, "payee", "\"CANARY_PAYEE\"", "[]"), null, null);
     // A row that is in no file, though it is a uid; and what only the schema's checks refuse.
     String uid = JSON.readTree(open(export).get("tables/payee.json")).get(0).get("uid").asText();
-    assertRefused(Reason.INVALID, withTable(export, "payee", uid, Uid.next()), null, null);
+    assertRefused(Reason.CHECK_FAILED, withTable(export, "payee", uid, Uid.next()), null, null);
     assertRefused(
         Reason.CHECK_FAILED, withTable(export, "txn", "2026-03-31", "2026-03-32"), null, null);
     assertRefused(
@@ -793,6 +799,81 @@ class ExportTest {
             entries.get(last),
             m -> ((ArrayNode) m.get("files")).remove(m.get("files").size() - 1));
     assertRefused(Reason.INVALID, oneFewer, null, null);
+  }
+
+  // ---- a large book ----------------------------------------------------------------------------
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aLoadStopsBeforeItTakesTheRoomLeftForTheLiveBook(boolean encrypted) throws Exception {
+    assumeTrue(!encrypted || Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    byte[] key = encrypted ? BookUnlock.newDataKey() : null;
+    Path file = folder("limit").resolve("book.db");
+    Path ids = Rekey.idsPathFor(file);
+    Files.createFile(file);
+    Files.createFile(ids);
+    try (Connection c = ConnectionFactory.forLoading(file, key)) {
+      DSLContext d = DSL.using(c, SQLDialect.SQLITE);
+      d.execute("create table t (x blob)");
+      ExportTables.attachIds(d, ids);
+      // The ids are encrypted as the book is.
+      assertTrue(Files.size(ids) > 0);
+      byte[] start = Arrays.copyOf(Files.readAllBytes(ids), 6);
+      assertEquals(!encrypted, Arrays.equals("SQLite".getBytes(UTF_8), start));
+
+      for (String schema : List.of("main", "ids")) {
+        Path grown = schema.equals("main") ? file : ids;
+        d.execute("create table if not exists " + schema + ".t (x blob)");
+        long before = Files.size(grown);
+        Backup.limit(d, schema, 1_000_000);
+        d.execute("insert into " + schema + ".t values (zeroblob(500000))");
+        DataAccessException e =
+            assertThrows(
+                DataAccessException.class,
+                () -> d.execute("insert into " + schema + ".t values (zeroblob(600000))"));
+        assertTrue(Backup.diskFailed(e));
+        assertTrue(Files.size(grown) <= before + 1_000_000);
+      }
+      BackupException none = assertThrows(BackupException.class, () -> Backup.limit(d, "main", 0));
+      assertEquals(Reason.WRITE_FAILED, none.reason());
+    }
+  }
+
+  @Test
+  void theIdsAreOwnerOnlyAndAreGoneAfterACrash() throws Exception {
+    byte[] export;
+    try (Book book = bookAt(Book.latestSchemaVersion(), null)) {
+      export = export(book, null);
+    }
+    Path to = folder("crash").resolve("book.db");
+    Path copy = Rekey.copyPathFor(to);
+    Path ids = Rekey.idsPathFor(copy);
+    int[] opened = {0};
+    boolean[] privately = {false};
+    Backup.stage(
+        () -> {
+          if (++opened[0] == 2) {
+            // Between the readings: the ids are all there.
+            privately[0] =
+                !Files.getFileStore(ids).supportsFileAttributeView("posix")
+                    || PosixFilePermissions.toString(Files.getPosixFilePermissions(ids))
+                        .equals("rw-------");
+          }
+          return new ByteArrayInputStream(export);
+        },
+        EXPORT_PASSWORD,
+        null,
+        null,
+        to,
+        log);
+    assertEquals(2, opened[0]);
+    assertTrue(privately[0]);
+
+    // As a crash during the load leaves them.
+    Files.createFile(ids);
+    Rekey.recover(to, log);
+    assertFalse(Files.exists(ids));
+    assertFalse(Files.exists(copy));
   }
 
   // ---- an encrypted book -----------------------------------------------------------------------

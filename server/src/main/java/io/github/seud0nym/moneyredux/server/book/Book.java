@@ -512,7 +512,7 @@ public final class Book implements AutoCloseable {
   /**
    * Makes the tables of an earlier schema version, or the current one, in the empty file at {@code
    * file}: for the restore of an export (D13), whose rows are of the schema it was made with. The
-   * caller closes the book, and {@link #open} then brings it up to date.
+   * caller closes the book, and {@link #open} later brings it up to date.
    *
    * @param dataKey as for {@link #create(Path, byte[], Log)}
    * @throws BookException {@code OPEN_FAILED} or {@code MIGRATION_FAILED}

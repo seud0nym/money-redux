@@ -139,6 +139,29 @@ final class ConnectionFactory {
   }
 
   /**
+   * One connection to a restore's new book, to load the rows of an export into it: with a book's
+   * settings, but in journal mode {@code DELETE}. All rows go in with one transaction, and a
+   * write-ahead log would hold every one of them a second time. The caller closes it.
+   *
+   * @param dataKey the book's key, or null for a plain one; only read
+   */
+  static Connection forLoading(Path file, byte[] dataKey) throws SQLException {
+    SQLiteConfig config = new SQLiteConfig();
+    config.setCacheSize(-BOOK_CACHE_KIB);
+    config.setJournalMode(SQLiteConfig.JournalMode.DELETE);
+    config.enforceForeignKeys(true);
+    config.setTempStore(SQLiteConfig.TempStore.MEMORY);
+    config.resetOpenMode(SQLiteOpenMode.CREATE);
+    DataSource ds = source(file, config, dataKey);
+    try {
+      return ds.getConnection();
+    } finally {
+      // The connection is open: the key is needed by no other.
+      forget(ds);
+    }
+  }
+
+  /**
    * Copies the book at {@code source} into the empty file {@code target}, through a read-only
    * connection, with {@code VACUUM INTO} (D18.1, D18.6 step 3): encrypted with {@code targetKey}
    * (SQLCipher 4, raw key), or plain when it is null. The copy is left in journal mode {@code
