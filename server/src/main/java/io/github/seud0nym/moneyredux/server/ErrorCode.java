@@ -75,6 +75,11 @@ public enum ErrorCode {
   SCHEDULE_METHOD_NOT_ALLOWED,
   /** Schedules: the date in {@code field} is not one of the schedule's coming rule dates. */
   NOT_AN_OCCURRENCE,
+  /**
+   * Schedules: the change on the date in {@code field} cannot be undone, as the date is before the
+   * next due date or already entered. HTTP 409.
+   */
+  SCHEDULE_OCCURRENCE_PASSED,
   /** The change would duplicate something that must be unique, such as a category name. */
   CONFLICT,
   /** Categories: a category cannot be moved under itself or one of its subcategories. */

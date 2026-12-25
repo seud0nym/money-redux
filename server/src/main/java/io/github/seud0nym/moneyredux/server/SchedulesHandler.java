@@ -281,6 +281,9 @@ final class SchedulesHandler {
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
             status = "409",
+            description =
+                "STALE, SCHEDULE_ENDED, or SCHEDULE_OCCURRENCE_PASSED: the date is before the next"
+                    + " due date or already entered",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void deleteException(Context ctx) {

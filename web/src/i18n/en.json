@@ -489,6 +489,7 @@
     "SCHEDULE_NO_OCCURRENCE": "There would be no occurrence to come. Check the dates and the number of payments, or end the bill.",
     "SCHEDULE_METHOD_NOT_ALLOWED": "This way of working out the amount is only kept on a bill imported with it.",
     "NOT_AN_OCCURRENCE": "That date is no longer one of this bill's occurrences.",
+    "SCHEDULE_OCCURRENCE_PASSED": "That date has already passed or been entered, so its change can't be undone.",
     "SIGN_IN_FAILED": "The name or the password is wrong.",
     "SIGN_IN_CODE_WRONG": "That is not the code in the server's data folder. It changes each time the server starts.",
     "SIGN_IN_ACCOUNT_EXISTS": "The first account has been made already. Sign in with it.",
