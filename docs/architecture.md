@@ -36,7 +36,7 @@ Moving from standalone to server is a backup restored on the server (`README.md`
 | Tooling | Spotless with google-java-format; npm with `.nvmrc`; Prettier and ESLint; Vitest with Testing Library; shared privacy-safe logging in `common/` | One style and one logging API across modules |
 | Test data | Synthetic `.mny` samples may be committed, only under `importer/mny/src/test/resources/synthetic/`, each listed in its README; CI fails on a `.mny` anywhere else | Real end-to-end import tests in CI without any risk to real data |
 | Book encryption | The book file encrypted with SQLCipher 4 through sqlite-jdbc-crypt, by default for new books; its data key is wrapped by an Argon2id password key in a key file beside the book, and the recovery key is the data key itself. The server starts locked and unlocks in the app window or browser, or in server mode from an optional machine key file (schema design D18; built: the driver and the key at open, #270; the key file and recovery key, #271; standalone unlock and setup, #272; encrypt, remove, rotate and change password, #274; server-mode unlock over TLS and the machine key file, #273; a new book protected with the Money file's password, #266) | Importing a password-protected Money file must not leave the history less protected than it was in Money; owner-only permissions do not protect a backup or a stolen disk |
-| Several books | A list of books, kept outside them. Standalone has one open at a time, from anywhere on the PC. A server has several open, only from its data folder, and each lists who may open it (Several books, below; decided in issue #494, not built yet) | Private and shared books on one household server, and more than one set of books on a PC |
+| Several books | A list of books, kept outside them. Standalone has one open at a time, from anywhere on the PC. A server has several open, only from its data folder and the place `book-file` names, and each lists who may open it (Several books, below; decided in issue #494, not built yet) | Private and shared books on one household server, and more than one set of books on a PC |
 | Re-import | Re-importing the Money file applies only changes and puts the accounts that came from it back to what it says: Money wins for its rows, and entries and statements made in the app in those accounts are removed once the user confirms (schema design D15) | Lets a user keep using Money while trying money-redux |
 | Licence | MIT | Simple for users and contributors |
 
@@ -285,12 +285,15 @@ open at once: each person picks their own, and each book lists who may open it.
   file dialog and keep the path to itself; a browser's dialog gives the page a copy, not the place. The app warns when it can
   tell that the folder is on a network drive or is synced by a cloud service, which can damage a book in use, and points
   to backups instead. A book can be taken off the list, which leaves its files alone.
-- **The first start with this feature** makes `books.json` with the existing book in it, where it is. On a server
+- **The first start with this feature** makes `books.json` with the existing book in it, where it is, and the folder
+  `books/`. On a server
   everyone with an account may open it. OIDC sign-ins already in the book are added when it is first open, as the server
   cannot read them before. With no account yet, the first one gets it.
-- **If `books.json` is missing**, the start makes it again in the same way, from the book `book-file` names and those
-  under `books/`. An encrypted book has a placeholder for a name until it is opened. Whoever can delete that file can
-  already read the data folder, so this gives nothing away.
+- **If `books.json` is missing but `books/` is there**, the list was lost, by a partial restore say. The start makes it
+  again from the book `book-file` names and those under `books/`. An encrypted book has a placeholder for a name until it
+  is opened. On a server nobody is on the lists it makes, since who was is not known, and a private book that is not
+  encrypted has no other barrier. The start writes a one-time code to `books-code.txt`, as for the first account; someone
+  signed in who types it is put on every book that has nobody, and shares each from there.
 
 **Which book a request is for**
 
@@ -306,8 +309,10 @@ open at once: each person picks their own, and each book lists who may open it.
 
 **Who may open a book (server)**
 
-- **Anyone who can open a book can share it, or remove someone from it**, after typing their own password, as for
-  accounts. There is no owner and no role. Someone with no password here (OIDC) can use a shared book but not change its people.
+- **Anyone who can open a book can share it, or remove someone from it.** There is no owner and no role. It asks for
+  one's own password again, as a change to an account does. Someone who signs in through OIDC has no password here, so
+  they confirm without one: their session can already read and change the whole book, and a book they made could
+  otherwise never be shared.
 - **Whoever makes a book is the only one on its list.** A new account can open nothing until someone shares a book with
   it; the form that adds the account offers to share the book in use.
 - **A book is never left with nobody.** The last person cannot be removed from it, nor can an account be removed that is
