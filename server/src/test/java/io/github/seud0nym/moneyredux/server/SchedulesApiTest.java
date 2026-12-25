@@ -1092,7 +1092,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     JsonNode d = create(monthly(-10_000).put("nextDueOn", "2025-02-15"));
     String uid = d.get("uid").asText();
     put(exAt(uid, "2025-02-15", version(d)), changeBody(null, -5_000L), 200);
-    post("/api/bills/" + uid + "/enter", body("2025-02-15", null), 201);
+    enter(uid, "2025-02-15", null, 201);
     ObjectNode two = inputOf(detail(uid), false).put("nextDueOn", "2025-01-15");
     two.putArray("lines").add(lineNode(-4_000, null, null)).add(lineNode(-6_000, null, null));
 
@@ -1350,7 +1350,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     JsonNode d = create(input(chq, -100, "monthly", "2025-01-05"));
     String uid = d.get("uid").asText();
 
-    post("/api/bills/" + uid + "/enter", body("2025-01-05", null), 201);
+    enter(uid, "2025-01-05", null, 201);
 
     JsonNode after = detail(uid);
     assertNotEquals(version(d), version(after));
@@ -1364,8 +1364,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
   void rewindingToAnUnbookedDatePassesOverAnEnteredOccurrence() throws Exception {
     JsonNode d = create(monthly(-100).put("nextDueOn", "2025-02-15").put("maxOccurrences", 3));
     String uid = d.get("uid").asText();
-    String enter = "/api/bills/" + uid + "/enter";
-    post(enter, body("2025-02-15", null), 201);
+    enter(uid, "2025-02-15", null, 201);
     JsonNode after = detail(uid);
 
     refuseUpdate(
@@ -1374,10 +1373,10 @@ class SchedulesApiTest extends ScheduleApiTestBase {
 
     assertEquals(
         List.of("2025-01-15", "2025-03-15"), texts(bills("?until=2025-03-31"), "occurrenceOn"));
-    JsonNode entered = post(enter, body("2025-01-15", null), 201);
+    JsonNode entered = enter(uid, "2025-01-15", null, 201);
     assertEquals("2025-03-15", entered.get("nextDueOn").asText());
-    assertError(post(enter, body("2025-02-15", null), 409), "BILL_NOT_DUE", null);
-    post(enter, body("2025-03-15", null), 201);
+    assertError(enter(uid, "2025-02-15", null, 409), "BILL_NOT_DUE", null);
+    enter(uid, "2025-03-15", null, 201);
     assertEquals(3, detail(uid).get("occurrencesDone").asInt());
     assertEquals(3, count("txn"));
   }
@@ -1386,7 +1385,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
   void aRewindPastAnEnteredOccurrenceKeepsTheChangeOnTheLastOccurrence() throws Exception {
     JsonNode d = create(monthly(-100).put("nextDueOn", "2025-02-15").put("maxOccurrences", 3));
     String uid = d.get("uid").asText();
-    post("/api/bills/" + uid + "/enter", body("2025-02-15", null), 201);
+    enter(uid, "2025-02-15", null, 201);
     JsonNode changed =
         put(exAt(uid, "2025-03-15", version(detail(uid))), changeBody(null, -250L), 200);
 
@@ -1528,7 +1527,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
   void deleteAfterABillWasEnteredIsScheduleHasEntriesAndChangesNothing() throws Exception {
     JsonNode d = create(input(chq, -100, "monthly", "2025-01-05"));
     String uid = d.get("uid").asText();
-    post("/api/bills/" + uid + "/enter", body("2025-01-05", null), 201);
+    enter(uid, "2025-01-05", null, 201);
     JsonNode cur = detail(uid);
     String before = snapshot();
 
@@ -1796,7 +1795,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     assertError(put(path, changeBody(null, Long.MIN_VALUE), 400), "BAD_REQUEST", "amountCents");
     assertEquals(0, detail(uid).get("exceptions").size());
     put(path, changeBody(null, -150L), 200);
-    post("/api/bills/" + uid + "/enter", body("2025-01-15", null), 201);
+    enter(uid, "2025-01-15", null, 201);
   }
 
   @Test
@@ -1910,7 +1909,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
 
     post("/api/bills/" + uid + "/skip", body("2025-01-05", null), 200);
     awaitChange(1, uid, "updated");
-    post("/api/bills/" + uid + "/enter", body("2025-01-06", null), 201);
+    enter(uid, "2025-01-06", null, 201);
     awaitChange(2, uid, "updated");
   }
 

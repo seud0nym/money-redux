@@ -578,7 +578,7 @@ class CardPaymentTest extends ScheduleApiTestBase {
   // ---- entering --------------------------------------------------------------------------------
 
   private String enter(String scheduleUid, String on) throws Exception {
-    return post("/api/bills/" + scheduleUid + "/enter", body(on, null), 201).get("txnUid").asText();
+    return enter(scheduleUid, on, null, 201).get("txnUid").asText();
   }
 
   /** The sum of the account's transactions entered from the schedule. */

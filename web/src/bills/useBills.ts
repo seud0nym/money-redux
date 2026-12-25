@@ -49,15 +49,19 @@ export function useAdvanceBill(action: 'enter' | 'skip') {
   return useMutation({
     mutationFn: async (bill: Bill) => {
       const params = { path: { uid: bill.scheduleUid ?? '' } }
-      const body = { occurrenceOn: bill.occurrenceOn ?? '' }
+      const occurrenceOn = bill.occurrenceOn ?? ''
       const { data, error } =
         action === 'enter'
-          ? await api.POST('/api/bills/{uid}/enter', { params, body })
-          : await api.POST('/api/bills/{uid}/skip', { params, body })
+          ? await api.POST('/api/bills/{uid}/enter', {
+              params,
+              // What the user reviewed: the server refuses a bill that has changed since.
+              body: { occurrenceOn, version: bill.version },
+            })
+          : await api.POST('/api/bills/{uid}/skip', { params, body: { occurrenceOn } })
       if (error || !data) throw apiError(error)
       return data
     },
-    // A refused request (the occurrence moved on elsewhere) is also worth a fresh read.
+    // A refused request (the bill changed or moved on elsewhere) is also worth a fresh read.
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ['bills'] })
       void client.invalidateQueries({ queryKey: ['forecast'] })
