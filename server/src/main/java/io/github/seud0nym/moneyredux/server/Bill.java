@@ -19,7 +19,8 @@ import java.util.List;
  * @param linesMatch the lines add up to {@code amountCents}; when false the occurrence cannot be
  *     entered until its amount or lines are corrected
  * @param version what entering this occurrence would write, as a number that changes when any of it
- *     does (the date due, account, payee, number, memo, amount or a line): pass it to enter it
+ *     does (the date due, account, payee, number, memo, amount or a line): pass it to enter or skip
+ *     it
  * @param lines the split lines for this occurrence; a loan payment's principal and interest are
  *     worked out for it
  */

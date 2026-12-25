@@ -671,9 +671,9 @@ nothing. `GET /api/bills`, entering and skipping bills, and the forecast read th
   detail read, and a different version is refused with `STALE` (409). The version is a digest of the schedule's row,
   lines and exceptions (53 bits, so a JavaScript number holds it), so it moves on any change by any writer, entering
   or skipping a bill included, with no column of its own; a write that changes nothing keeps it.
-- A bill is entered only as the user reviewed it (issue #130): each bill in `GET /api/bills` has a `version`, a
+- A bill is entered or skipped only as the user reviewed it (issues #130 and #332): each bill in `GET /api/bills` has a `version`, a
   digest of what entering it would write (dates, account, payee, number, memo, amount and lines), and `POST
-  /api/bills/{uid}/enter` sends it back. When a re-import, an edit or another transaction has changed any of that
+  /api/bills/{uid}/enter` and `/skip` send it back. When a re-import, an edit or another transaction has changed any of that
   since, the bill is refused with `BILL_CHANGED` (409), nothing is written, and the web app reads the list again.
 - Each change is sent to every window on `/api/ws` while the book is open: `{"type":"change","entity":"schedule",
   "uid":"...","action":"created"|"updated"|"deleted"}` (`ChangeMessage`), also after a bill is entered or skipped. It

@@ -49,15 +49,9 @@ export function useAdvanceBill(action: 'enter' | 'skip') {
   return useMutation({
     mutationFn: async (bill: Bill) => {
       const params = { path: { uid: bill.scheduleUid ?? '' } }
-      const occurrenceOn = bill.occurrenceOn ?? ''
-      const { data, error } =
-        action === 'enter'
-          ? await api.POST('/api/bills/{uid}/enter', {
-              params,
-              // What the user reviewed: the server refuses a bill that has changed since.
-              body: { occurrenceOn, version: bill.version },
-            })
-          : await api.POST('/api/bills/{uid}/skip', { params, body: { occurrenceOn } })
+      // What the user reviewed: the server refuses a bill that has changed since.
+      const body = { occurrenceOn: bill.occurrenceOn ?? '', version: bill.version }
+      const { data, error } = await api.POST(`/api/bills/{uid}/${action}`, { params, body })
       if (error || !data) throw apiError(error)
       return data
     },

@@ -364,7 +364,7 @@
     "TARGET_UNKNOWN": "{{field}}: choose a category or transfer from the list.",
     "BILL_ENDED": "This schedule has ended.",
     "BILL_NOT_DUE": "This occurrence is no longer the next one: the list has been refreshed.",
-    "BILL_CHANGED": "This bill has changed since it was shown, so nothing was entered. The list has been refreshed: check the bill, then enter it again.",
+    "BILL_CHANGED": "This bill has changed since it was shown, so it was not entered or skipped. The list has been refreshed: check the bill, then try again.",
     "BILL_NO_ACCOUNT": "This bill has no account, so it cannot be entered.",
     "BILL_SPLITS_MISMATCH": "The lines do not add up to the amount: correct the schedule first.",
     "BILL_TRANSFER_CURRENCY": "A transfer line is in another currency, so this bill cannot be entered.",

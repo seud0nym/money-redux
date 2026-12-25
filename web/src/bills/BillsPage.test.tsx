@@ -208,7 +208,10 @@ describe('bills list', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     expect(post.mock.calls[0][0]).toBe('/api/bills/{uid}/skip')
     expect(post.mock.calls[0][1].params.path.uid).toBe('s-2')
-    expect(post.mock.calls[0][1].body).toEqual({ occurrenceOn: '2030-01-10' })
+    expect(post.mock.calls[0][1].body).toEqual({
+      occurrenceOn: '2030-01-10',
+      version: bills[1].version,
+    })
   })
 
   it('cannot enter a bill whose lines do not add up or that has no account', async () => {
