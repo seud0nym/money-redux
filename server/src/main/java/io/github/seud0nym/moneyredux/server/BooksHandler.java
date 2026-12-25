@@ -7,6 +7,7 @@ import io.javalin.openapi.HttpMethod;
 import io.javalin.openapi.OpenApi;
 import io.javalin.openapi.OpenApiContent;
 import io.javalin.openapi.OpenApiResponse;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -61,7 +62,12 @@ final class BooksHandler {
   /** What a book the app does not have open looks like from its first bytes. */
   private static ListedBookState onDisk(Path file) {
     try {
-      return Book.encryptedOnDisk(file) ? ListedBookState.LOCKED : ListedBookState.CLOSED;
+      if (Book.encryptedOnDisk(file)) {
+        return ListedBookState.LOCKED;
+      }
+      return Book.tooShortToTell(file) ? ListedBookState.DAMAGED : ListedBookState.CLOSED;
+    } catch (IOException e) {
+      return ListedBookState.UNREADABLE;
     } catch (BookException e) {
       if (e.reason() == BookException.Reason.NOT_FOUND) {
         // Also for something that is no file, such as a folder.

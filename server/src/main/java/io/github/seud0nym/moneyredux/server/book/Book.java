@@ -349,7 +349,7 @@ public final class Book implements AutoCloseable {
    * Whether the book file is too short to say if it was encrypted: it ends before the first bytes
    * that tell ({@link #encryptedOnDisk} calls it not encrypted). It is damaged, whichever it was.
    */
-  static boolean tooShortToTell(Path file) throws IOException {
+  public static boolean tooShortToTell(Path file) throws IOException {
     return Files.size(file) < PLAIN_HEADER.length;
   }
 

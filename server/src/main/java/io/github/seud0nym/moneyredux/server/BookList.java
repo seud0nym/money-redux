@@ -6,8 +6,12 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.cfg.CoercionAction;
+import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.type.LogicalType;
 import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
@@ -25,6 +29,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -72,6 +77,15 @@ final class BookList {
           .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
           .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
           .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+          // Nothing is turned into the type it should have been.
+          .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+          .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+          .withCoercionConfig(
+              LogicalType.Textual,
+              c ->
+                  c.setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
+                      .setCoercion(CoercionInputShape.Float, CoercionAction.Fail)
+                      .setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail))
           .build();
 
   private record Content(int format, List<Entry> books, Map<String, String> lastUsed) {}
@@ -106,7 +120,7 @@ final class BookList {
 
   private String servedId;
 
-  /** The last write failed, or might not survive a power cut. */
+  /** The last write failed or might not survive a power cut, or others can read the file. */
   private boolean unsaved;
 
   private BookList(Path dataDir, Log log, Content content) {
@@ -128,10 +142,29 @@ final class BookList {
   static BookList read(Path dataDir, Log log) {
     Path file = dataDir.resolve(FILE);
     try {
-      return new BookList(
-          dataDir, log, Files.notExists(file, LinkOption.NOFOLLOW_LINKS) ? null : content(file));
+      if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
+        return new BookList(dataDir, log, null);
+      }
+      BookList list = new BookList(dataDir, log, content(file));
+      // Put back from a copy, say: written again, which makes it owner-only.
+      list.unsaved = shared(file);
+      return list;
     } catch (BookListException e) {
       throw failed(log, e);
+    }
+  }
+
+  /** Whether group or others have any access to the file; not checked without POSIX permissions. */
+  private static boolean shared(Path file) {
+    if (!file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+      return false;
+    }
+    try {
+      Set<PosixFilePermission> all = Files.getPosixFilePermissions(file);
+      return all.stream()
+          .anyMatch(p -> p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_"));
+    } catch (IOException e) {
+      throw new BookListException(BookListException.Reason.UNREADABLE, e);
     }
   }
 
@@ -270,7 +303,7 @@ final class BookList {
     try (DirectoryStream<Path> entries = Files.newDirectoryStream(folder)) {
       for (Path entry : entries) {
         Path book = entry.resolve(Config.DEFAULT_BOOK_FILE);
-        if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS) && isFile(book)) {
+        if (attributes(entry).isDirectory() && isFile(book)) {
           own.add(book);
         }
       }
@@ -289,11 +322,15 @@ final class BookList {
 
   private static boolean isFile(Path book) throws IOException {
     try {
-      return Files.readAttributes(book, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS)
-          .isRegularFile();
+      return attributes(book).isRegularFile();
     } catch (NoSuchFileException e) {
       return false;
     }
+  }
+
+  /** Unlike {@link Files#isDirectory}, fails if it cannot tell: a book must not go unnoticed. */
+  private static BasicFileAttributes attributes(Path path) throws IOException {
+    return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
   }
 
   /**

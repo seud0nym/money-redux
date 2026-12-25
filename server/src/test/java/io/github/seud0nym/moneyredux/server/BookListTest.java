@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -586,6 +587,10 @@ class BookListTest {
         "CANARY_NOT_JSON",
         listOf(good).replace("\"format\":1", "\"format\":2"),
         listOf(good).replace("\"format\":1,", ""),
+        listOf(good).replace("\"format\":1", "\"format\":1.5"),
+        listOf(good).replace("\"format\":1", "\"format\":\"1\""),
+        listOf(good.replace("\"book.sqlite\"", "7")),
+        listOf(good.replace("\"" + NAME + "\"", "true")),
         listOf(good).replace("\"format\":1", "\"format\":1,\"CANARY_EXTRA\":1"),
         listOf(good.replace("}", ",\"CANARY_EXTRA\":1}")),
         listOf(good, entry(ID_1, "CANARY_SECOND.sqlite")),
@@ -610,6 +615,47 @@ class BookListTest {
     plainBook(bookFile, NAME);
     Files.createDirectory(listFile());
     assertStartRefused("UNREADABLE");
+  }
+
+  @Test
+  void aBooksFolderThatCannotBeSearchedStopsTheStartAndMakesNoShortList() throws Exception {
+    assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+    plainBook(bookFile, NAME);
+    plainBook(inBooks(ID_1), OTHER_NAME);
+    Path books = data.resolve("books");
+    Files.setPosixFilePermissions(books, PosixFilePermissions.fromString("r--------"));
+    try {
+      assumeFalse(Files.isExecutable(books), "root can search any folder");
+      logBuffer.reset();
+      BookListException e =
+          assertThrows(BookListException.class, () -> BookStarter.start(config(), log).close());
+      assertEquals("UNREADABLE", e.reason().name());
+      assertFalse(Files.exists(listFile()));
+    } finally {
+      Files.setPosixFilePermissions(books, PosixFilePermissions.fromString("rwx------"));
+    }
+  }
+
+  @Test
+  void aListOthersCanReadIsMadeOwnerOnlyAtTheStart() throws Exception {
+    assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+    plainBook(bookFile, NAME);
+    startOnce();
+    JsonNode before = list();
+    Files.setPosixFilePermissions(listFile(), PosixFilePermissions.fromString("rw-r--r--"));
+    startOnce();
+    assertEquals(
+        "rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(listFile())));
+    assertEquals(before, list());
+  }
+
+  @Test
+  void anEmptyBookThatIsNotTheOneOpenIsDamaged() throws Exception {
+    plainBook(bookFile, NAME);
+    Files.createDirectories(inBooks(ID_1).getParent());
+    Files.createFile(inBooks(ID_1));
+    serve();
+    assertBook(apiBooks().get(ID_1), null, "DAMAGED");
   }
 
   @Test
