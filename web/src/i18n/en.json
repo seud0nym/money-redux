@@ -24,7 +24,11 @@
     "expand": "Expand {{panel}}",
     "options": "Options for {{panel}}",
     "hide": "Hide panel",
-    "notRemembered": "This browser would not keep or return your panel choices, so they apply to this visit only or not at all.",
+    "moveUp": "Move {{panel}} up",
+    "moveDown": "Move {{panel}} down",
+    "loading": "Loading the Home page",
+    "notLoaded": "Your panel choices could not be loaded, so changes here apply to this visit only.",
+    "notSaved": "Your panel choices could not be saved, so they apply to this visit only.",
     "favourites": {
       "title": "Favourite accounts",
       "empty": "No favourite accounts. Mark one with the star on the Accounts page.",

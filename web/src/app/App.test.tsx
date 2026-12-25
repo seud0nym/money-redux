@@ -31,6 +31,7 @@ vi.mock('../api/client', () => ({
         data = (await import('../test/currencies')).TEST_CURRENCIES
       else if (path === '/api/accounts') data = { groups: [], accounts: [] }
       else if (path === '/api/bills') data = { bills: [] }
+      else if (path === '/api/settings') data = { homePanels: [] }
       else if (path === '/api/accounts/{uid}')
         data = {
           uid: 'a-1',

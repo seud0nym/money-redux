@@ -1,5 +1,16 @@
-import { Alert, Button, Group, Popover, SimpleGrid, Stack, Switch, Title } from '@mantine/core'
-import { useState } from 'react'
+import {
+  ActionIcon,
+  Alert,
+  Button,
+  Group,
+  Loader,
+  Popover,
+  SimpleGrid,
+  Stack,
+  Switch,
+  Title,
+} from '@mantine/core'
+import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AllocationPanel } from './AllocationPanel'
 import { BillsPanel } from './BillsPanel'
@@ -7,10 +18,11 @@ import { FavouritesPanel } from './FavouritesPanel'
 import { ForecastPanel } from './ForecastPanel'
 import { Panel } from './Panel'
 import { PerformancePanel } from './PerformancePanel'
-import { readPanelChoice, savePanelChoice, type PanelChoice } from './panelChoice'
+import { arrange, move, type HomePanel } from './panelChoice'
 import { SpendingPanel } from './SpendingPanel'
+import { usePanelChoice } from './usePanelChoice'
 
-// In the order of the spec (issue 262), which is the order of a narrow window.
+// The default order is that of the spec (issue 262). The order is also that of a narrow window.
 const PANELS = [
   { id: 'favourites', title: 'home.favourites.title', Content: FavouritesPanel },
   { id: 'bills', title: 'home.bills.title', Content: BillsPanel },
@@ -19,29 +31,62 @@ const PANELS = [
   { id: 'allocation', title: 'home.allocation.title', Content: AllocationPanel },
   { id: 'performance', title: 'home.performance.title', Content: PerformancePanel },
 ]
-
-// A wide window reads down the left column, then the right, so the markup order stays the same.
-const HALF = Math.ceil(PANELS.length / 2)
-const COLUMNS = [PANELS.slice(0, HALF), PANELS.slice(HALF)]
+const IDS = PANELS.map((p) => p.id)
+const BY_ID = new Map(PANELS.map((p) => [p.id, p]))
+// Decorative glyphs, not user-facing text.
+const UP = '\u2191'
+const DOWN = '\u2193'
 
 export function HomePage() {
   const { t } = useTranslation()
-  const [read] = useState(() => readPanelChoice())
-  const [choice, setChoice] = useState(read.choice)
-  const [notKept, setNotKept] = useState(read.failed)
+  const choice = usePanelChoice()
+  const panels = arrange(choice.panels, IDS)
 
-  function set(list: keyof PanelChoice, id: string, on: boolean) {
-    const others = choice[list].filter((other) => other !== id)
-    const next = { ...choice, [list]: on ? [...others, id] : others }
-    setChoice(next)
-    if (!savePanelChoice(next)) setNotKept(true)
+  // A reorder moves elements in the page, which can drop focus: give it back to the button used.
+  const pressed = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    pressed.current?.focus()
+    pressed.current = null
+  })
+
+  function change(id: string, over: Partial<HomePanel>) {
+    choice.set(panels.map((p) => (p.id === id ? { ...p, ...over } : p)))
   }
 
+  function moveButton(id: string, by: -1 | 1, atEnd: boolean, label: string) {
+    return (
+      <ActionIcon
+        variant="subtle"
+        aria-label={label}
+        // Not disabled, which would drop focus as the panel arrives at the end.
+        aria-disabled={atEnd || undefined}
+        data-disabled={atEnd || undefined}
+        onClick={(e) => {
+          if (atEnd) return
+          pressed.current = e.currentTarget
+          choice.set(move(panels, id, by))
+        }}
+      >
+        <span aria-hidden="true">{by < 0 ? UP : DOWN}</span>
+      </ActionIcon>
+    )
+  }
+
+  // A wide window reads down the left column, then the right, so the markup order stays the same.
   // A column with every panel hidden takes no space.
-  const columns = COLUMNS.map((column, side) => ({
-    side,
-    panels: column.filter((p) => !choice.hidden.includes(p.id)),
-  })).filter((column) => column.panels.length > 0)
+  const half = Math.ceil(panels.length / 2)
+  const columns = [panels.slice(0, half), panels.slice(half)]
+    .map((column, side) => ({ side, panels: column.filter((p) => !p.hidden) }))
+    .filter((column) => column.panels.length > 0)
+
+  if (choice.pending) {
+    return (
+      <Stack>
+        <Title order={1}>{t('home.title')}</Title>
+        <Loader aria-label={t('home.loading')} />
+      </Stack>
+    )
+  }
 
   return (
     <Stack>
@@ -54,33 +99,45 @@ export function HomePage() {
           </Popover.Target>
           <Popover.Dropdown>
             <Stack gap="xs">
-              {PANELS.map((p) => (
-                <Switch
-                  key={p.id}
-                  label={t(p.title)}
-                  checked={!choice.hidden.includes(p.id)}
-                  onChange={(e) => set('hidden', p.id, !e.currentTarget.checked)}
-                />
-              ))}
+              {panels.map(({ id, hidden }, i) => {
+                const panel = t(BY_ID.get(id)!.title)
+                return (
+                  <Group key={id} justify="space-between" wrap="nowrap">
+                    <Switch
+                      label={panel}
+                      checked={!hidden}
+                      onChange={(e) => change(id, { hidden: !e.currentTarget.checked })}
+                    />
+                    <Group gap={4} wrap="nowrap">
+                      {moveButton(id, -1, i === 0, t('home.moveUp', { panel }))}
+                      {moveButton(id, 1, i === panels.length - 1, t('home.moveDown', { panel }))}
+                    </Group>
+                  </Group>
+                )
+              })}
             </Stack>
           </Popover.Dropdown>
         </Popover>
       </Group>
-      {notKept && <Alert color="yellow">{t('home.notRemembered')}</Alert>}
+      {choice.readFailed && <Alert color="yellow">{t('home.notLoaded')}</Alert>}
+      {choice.saveFailed && <Alert color="yellow">{t('home.notSaved')}</Alert>}
       <SimpleGrid cols={{ base: 1, md: 2 }} style={{ alignItems: 'start' }}>
         {columns.map((column) => (
           <Stack key={column.side}>
-            {column.panels.map(({ id, title, Content }) => (
-              <Panel
-                key={id}
-                title={t(title)}
-                collapsed={choice.collapsed.includes(id)}
-                onToggle={() => set('collapsed', id, !choice.collapsed.includes(id))}
-                onHide={() => set('hidden', id, true)}
-              >
-                <Content />
-              </Panel>
-            ))}
+            {column.panels.map(({ id, collapsed }) => {
+              const { title, Content } = BY_ID.get(id)!
+              return (
+                <Panel
+                  key={id}
+                  title={t(title)}
+                  collapsed={collapsed}
+                  onToggle={() => change(id, { collapsed: !collapsed })}
+                  onHide={() => change(id, { hidden: true })}
+                >
+                  <Content />
+                </Panel>
+              )
+            })}
           </Stack>
         ))}
       </SimpleGrid>

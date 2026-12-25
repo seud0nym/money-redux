@@ -292,6 +292,51 @@ class UsersTest {
     assertTrue(user != none);
   }
 
+  private void choosePanel(long userId, String panel, int position, int collapsed, int hidden) {
+    book.dsl()
+        .execute(
+            "insert into user_home_panel(user_id, panel, position, collapsed, hidden)"
+                + " values (?, ?, ?, ?, ?)",
+            userId,
+            panel,
+            position,
+            collapsed,
+            hidden);
+  }
+
+  private List<String> panels(String subject) {
+    return book.dsl()
+        .fetch(
+            "select p.panel || '|' || p.position || '|' || p.collapsed || '|' || p.hidden"
+                + " from user_home_panel p join app_user u on u.id = p.user_id"
+                + " where u.subject = ? order by p.position",
+            subject)
+        .map(r -> r.get(0, String.class));
+  }
+
+  @Test
+  void aNewSignedInUserStartsWithACopyOfTheLocalUsersHomePanels() {
+    long local = Users.ensure(book.dsl(), Users.LOCAL, Users.LOCAL, "en-AU");
+    choosePanel(local, "canary-b", 0, 1, 0);
+    choosePanel(local, "canary-a", 1, 0, 1);
+
+    Users.ensureSignedIn(book.dsl(), "CANARY_SUBJECT", "CANARY_DISPLAY");
+
+    assertEquals(List.of("canary-b|0|1|0", "canary-a|1|0|1"), panels("CANARY_SUBJECT"));
+    assertEquals(panels("CANARY_SUBJECT"), panels(Users.LOCAL));
+  }
+
+  @Test
+  void aSignedInUserThatHasItsSettingsKeepsItsOwnHomePanels() {
+    long local = Users.ensure(book.dsl(), Users.LOCAL, Users.LOCAL, "en-AU");
+    Users.ensure(book.dsl(), "CANARY_SUBJECT", "CANARY_DISPLAY", "en-AU");
+    choosePanel(local, "canary-a", 0, 0, 1);
+
+    Users.ensureSignedIn(book.dsl(), "CANARY_SUBJECT", "CANARY_DISPLAY");
+
+    assertEquals(List.of(), panels("CANARY_SUBJECT"));
+  }
+
   @Test
   void aFailingForecastCopyRollsTheNewUserBack() {
     long local = Users.ensure(book.dsl(), Users.LOCAL, Users.LOCAL, "en-AU");

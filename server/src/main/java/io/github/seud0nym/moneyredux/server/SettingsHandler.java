@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server;
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.APP_USER;
 import static io.github.seud0nym.moneyredux.server.db.Tables.USER_FORECAST_ACCOUNT;
+import static io.github.seud0nym.moneyredux.server.db.Tables.USER_HOME_PANEL;
 import static io.github.seud0nym.moneyredux.server.db.Tables.USER_SETTING;
 
 import io.github.seud0nym.moneyredux.server.book.Users;
@@ -13,6 +14,7 @@ import io.javalin.openapi.OpenApiContent;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
 import java.time.Month;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.IllformedLocaleException;
@@ -20,18 +22,19 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.jooq.DSLContext;
 import org.jooq.Record5;
 
 /**
  * {@code GET} and {@code PUT /api/settings}: the current user's locale, financial-year start, first
- * day of the week and the accounts picked for the forecast. The current user is the one signed in
- * or, in standalone, which has no sign-in, {@link Users#LOCAL} ({@link SignIn#subject}). A refused
- * value is a {@code BAD_REQUEST} naming the field, never the value.
+ * day of the week, the accounts picked for the forecast and the Home page's panels. The current
+ * user is the one signed in or, in standalone, which has no sign-in, {@link Users#LOCAL} ({@link
+ * SignIn#subject}). A refused value is a {@code BAD_REQUEST} naming the field, never the value.
  *
  * <p>A change of the locale and dates sends the version read ({@link UserSettings#version()}) and a
- * different one is refused with {@code STALE}. The forecast choice has no version: the last pick
- * wins, and picking leaves the version as it is.
+ * different one is refused with {@code STALE}. The forecast choice and the panels have no version:
+ * the last change wins, and it leaves the version as it is.
  */
 final class SettingsHandler {
 
@@ -42,9 +45,24 @@ final class SettingsHandler {
 
   private static final String FORECAST_ACCOUNTS = "forecastAccountUids";
 
+  private static final String HOME_PANELS = "homePanels";
+
   private static final Set<String> FIELDS =
       Set.of(
-          "locale", "fyStartMonth", "fyStartDay", "firstDayOfWeek", "version", FORECAST_ACCOUNTS);
+          "locale",
+          "fyStartMonth",
+          "fyStartDay",
+          "firstDayOfWeek",
+          "version",
+          FORECAST_ACCOUNTS,
+          HOME_PANELS);
+
+  private static final Set<String> PANEL_FIELDS = Set.of("id", "collapsed", "hidden");
+
+  /** What the {@code user_home_panel.panel} column accepts. */
+  private static final Pattern PANEL_ID = Pattern.compile("[a-z][a-z0-9-]{0,39}");
+
+  private static final int MAX_HOME_PANELS = 50;
 
   private static final int MAX_FORECAST_ACCOUNTS = 1_000;
 
@@ -75,8 +93,8 @@ final class SettingsHandler {
       methods = HttpMethod.GET,
       operationId = "getSettings",
       summary =
-          "The current user's locale, financial-year start, first day of the week and forecast"
-              + " accounts",
+          "The current user's locale, financial-year start, first day of the week, forecast"
+              + " accounts and Home page panels",
       tags = {"Settings"},
       responses = {
         @OpenApiResponse(
@@ -97,7 +115,8 @@ final class SettingsHandler {
       operationId = "updateSettings",
       summary =
           "Change the current user's settings: the locale and dates, sent together with the version"
-              + " read, the forecast accounts, or both; a part left out is kept",
+              + " read, the forecast accounts, the Home page panels, or several; a part left out is"
+              + " kept",
       tags = {"Settings"},
       requestBody =
           @OpenApiRequestBody(
@@ -126,8 +145,10 @@ final class SettingsHandler {
     String subject = SignIn.subject(ctx, dsl);
     RequestBody body = RequestBody.read(ctx, FIELDS);
     List<String> forecastUids = body.optionalStrings(FORECAST_ACCOUNTS, MAX_FORECAST_ACCOUNTS);
-    // The formatting fields go together; without a forecast choice they are what the body is for.
-    boolean formats = forecastUids == null || FORMAT_FIELDS.stream().anyMatch(body::given);
+    List<HomePanel> panels = panels(body);
+    // The formatting fields go together; without another part they are what the body is for.
+    boolean formats =
+        (forecastUids == null && panels == null) || FORMAT_FIELDS.stream().anyMatch(body::given);
     Formats in = formats ? formats(body) : null;
     ctx.json(
         dsl.transactionResult(
@@ -139,8 +160,39 @@ final class SettingsHandler {
               if (forecastUids != null) {
                 saveForecastAccounts(db, subject, forecastUids);
               }
+              if (panels != null) {
+                savePanels(db, subject, panels);
+              }
               return read(db, subject);
             }));
+  }
+
+  /** The Home page panels in the body, checked, or null when the body has none. */
+  private static List<HomePanel> panels(RequestBody body) {
+    if (!body.given(HOME_PANELS)) {
+      return null;
+    }
+    List<RequestBody> given = body.objects(HOME_PANELS, PANEL_FIELDS, MAX_HOME_PANELS);
+    List<HomePanel> out = new ArrayList<>(given.size());
+    Set<String> ids = new HashSet<>();
+    for (int i = 0; i < given.size(); i++) {
+      RequestBody p = given.get(i);
+      String at = HOME_PANELS + "[" + i + "].";
+      String id = p.requiredString("id");
+      if (!PANEL_ID.matcher(id).matches() || !ids.add(id)) {
+        throw RequestBody.badRequest(at + "id");
+      }
+      Boolean collapsed = p.optionalBoolean("collapsed");
+      if (collapsed == null) {
+        throw RequestBody.badRequest(at + "collapsed");
+      }
+      Boolean hidden = p.optionalBoolean("hidden");
+      if (hidden == null) {
+        throw RequestBody.badRequest(at + "hidden");
+      }
+      out.add(new HomePanel(id, collapsed, hidden));
+    }
+    return out;
   }
 
   /** The settings dates and amounts are shown with, checked. */
@@ -207,6 +259,55 @@ final class SettingsHandler {
         .execute();
   }
 
+  /** Makes these the user's Home page panels, leaving the rows that do not change as they are. */
+  private static void savePanels(DSLContext dsl, String subject, List<HomePanel> panels) {
+    Long user =
+        dsl.select(APP_USER.ID)
+            .from(APP_USER)
+            .where(APP_USER.SUBJECT.eq(subject))
+            .fetchOne(APP_USER.ID);
+    // A write comes first, so that the transaction waits for its turn instead of failing.
+    dsl.deleteFrom(USER_HOME_PANEL)
+        .where(USER_HOME_PANEL.USER_ID.eq(user))
+        .and(USER_HOME_PANEL.PANEL.notIn(panels.stream().map(HomePanel::id).toList()))
+        .execute();
+    for (int i = 0; i < panels.size(); i++) {
+      HomePanel p = panels.get(i);
+      long position = i;
+      long collapsed = p.collapsed() ? 1 : 0;
+      long hidden = p.hidden() ? 1 : 0;
+      dsl.insertInto(USER_HOME_PANEL)
+          .set(USER_HOME_PANEL.USER_ID, user)
+          .set(USER_HOME_PANEL.PANEL, p.id())
+          .set(USER_HOME_PANEL.POSITION, position)
+          .set(USER_HOME_PANEL.COLLAPSED, collapsed)
+          .set(USER_HOME_PANEL.HIDDEN, hidden)
+          .onConflict(USER_HOME_PANEL.USER_ID, USER_HOME_PANEL.PANEL)
+          .doUpdate()
+          .set(USER_HOME_PANEL.POSITION, position)
+          .set(USER_HOME_PANEL.COLLAPSED, collapsed)
+          .set(USER_HOME_PANEL.HIDDEN, hidden)
+          .where(
+              USER_HOME_PANEL
+                  .POSITION
+                  .ne(position)
+                  .or(USER_HOME_PANEL.COLLAPSED.ne(collapsed))
+                  .or(USER_HOME_PANEL.HIDDEN.ne(hidden)))
+          .execute();
+    }
+  }
+
+  /** The user's Home page panels, in order. */
+  private static List<HomePanel> homePanels(DSLContext dsl, String subject) {
+    return dsl.select(USER_HOME_PANEL.PANEL, USER_HOME_PANEL.COLLAPSED, USER_HOME_PANEL.HIDDEN)
+        .from(USER_HOME_PANEL)
+        .join(APP_USER)
+        .on(APP_USER.ID.eq(USER_HOME_PANEL.USER_ID))
+        .where(APP_USER.SUBJECT.eq(subject))
+        .orderBy(USER_HOME_PANEL.POSITION, USER_HOME_PANEL.PANEL)
+        .fetch(r -> new HomePanel(r.value1(), r.value2() != 0, r.value3() != 0));
+  }
+
   private static long inRange(long value, int min, int max, String field) {
     if (value < min || value > max) {
       throw RequestBody.badRequest(field);
@@ -247,6 +348,7 @@ final class SettingsHandler {
         r.value3().intValue(),
         r.value4().intValue(),
         forecastAccounts(dsl, subject),
+        homePanels(dsl, subject),
         r.value5());
   }
 

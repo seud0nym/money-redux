@@ -164,6 +164,15 @@ Enums used in several tables:
 | `category_kind` | `income`, `expense` |
 | `expense_type` | `necessary`, `discretionary` (Money's `CAT.lType` 0 and 1) |
 
+How V13 (`V13__user_home_panel.sql`, issue #391) implements `user_home_panel` (section 3.1):
+
+- A row per panel rather than JSON in a column of `user_setting`, for D16's reasons: the database checks each value.
+- The panel id belongs to the web page, so it has no table and no foreign key, only a pattern. The server keeps one it
+  does not know; the page ignores it, and shows a panel with no row.
+- `user_id` and `panel` are the key and the sync key: `deleted_row.row_key` `["<user uid>","<panel>"]`, and a trigger
+  refuses to update them. A row deleted by `CASCADE` with its user leaves no tombstone.
+- No foreign key to anything imported, so a re-import leaves it alone.
+
 ## 2. Diagrams
 
 ### 2.1 Whole schema (relationships only)
@@ -173,6 +182,7 @@ erDiagram
   book ||--|| currency : "base currency"
   app_user ||--|| user_setting : has
   app_user ||--o{ user_forecast_account : "forecasts"
+  app_user ||--o{ user_home_panel : "arranges"
   account ||--o{ user_forecast_account : "picked in"
   currency ||--o{ exchange_rate : "from / to"
   account_group ||--o{ account : groups
@@ -449,6 +459,21 @@ replaces the whole choice as the user saw it, so it drops the rows of closed acc
 | `updated_at_ms` | INTEGER | no | |
 
 PK `(user_id, account_id)`, `WITHOUT ROWID`. Index `(account_id)`.
+
+#### `user_home_panel`
+
+The Home page's panels as a user arranged them (V13). A user with no row has every panel open, in the page's own order.
+An arrangement replaces the whole of the last one.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `user_id` | INTEGER FK `app_user` CASCADE | no | |
+| `panel` | TEXT | no | the page's id for the panel: 1–40 of `a`–`z`, `0`–`9` and `-`, starting with a letter |
+| `position` | INTEGER | no | from 0, down the narrow window |
+| `collapsed`, `hidden` | INTEGER | no | 0 or 1 |
+| `updated_at_ms` | INTEGER | no | |
+
+PK `(user_id, panel)`, `WITHOUT ROWID`.
 
 #### `currency`
 

@@ -20,8 +20,22 @@ const SPEND = 'Spending by category'
 const FORECAST = 'Cash flow forecast'
 const ALLOC = 'Investment allocation'
 const PERF = 'Investment performance'
-const NOT_KEPT =
-  'This browser would not keep or return your panel choices, so they apply to this visit only or not at all.'
+const PERF_ID = 'performance'
+const IDS = ['favourites', 'bills', 'forecast', 'spending', 'allocation', PERF_ID]
+const TITLES = [FAV, BILLS, FORECAST, SPEND, ALLOC, PERF]
+const NOT_LOADED =
+  'Your panel choices could not be loaded, so changes here apply to this visit only.'
+const NOT_SAVED = 'Your panel choices could not be saved, so they apply to this visit only.'
+
+const entry = (id: string, over: { collapsed?: boolean; hidden?: boolean } = {}) => ({
+  id,
+  collapsed: false,
+  hidden: false,
+  ...over,
+})
+/** The whole list a save sends: every panel, in this order, with these flags set. */
+const list = ({ order = IDS, collapsed = [] as string[], hidden = [] as string[] } = {}) =>
+  order.map((id) => entry(id, { collapsed: collapsed.includes(id), hidden: hidden.includes(id) }))
 
 const acct = (uid: string, name: string, balanceCents: number, over: object = {}) => ({
   uid,
@@ -115,7 +129,13 @@ const portfolio = {
 }
 
 const get = vi.fn()
-vi.mock('../api/client', () => ({ api: { GET: (...args: unknown[]) => get(...args) } }))
+const put = vi.fn()
+vi.mock('../api/client', () => ({
+  api: {
+    GET: (...args: unknown[]) => get(...args),
+    PUT: (...args: unknown[]) => put(...args),
+  },
+}))
 // jsdom has no layout: the chart has its own tests.
 vi.mock('../bills/ForecastChart', () => ({ ForecastChart: () => <div data-testid="chart" /> }))
 vi.mock('../home/AllocationChart', () => ({ AllocationChart: () => <div data-testid="pie" /> }))
@@ -124,6 +144,7 @@ function serve({
   accountList = accounts as unknown,
   billList = bills as unknown[],
   failing = [] as string[],
+  homePanels = [] as ReturnType<typeof entry>[],
 } = {}) {
   get.mockImplementation(async (path: string) => {
     if (failing.includes(path)) return { data: undefined, error: {} }
@@ -132,6 +153,8 @@ function serve({
     if (path === '/api/spending') return { data: spending, error: undefined }
     if (path === '/api/forecast') return { data: forecast, error: undefined }
     if (path === '/api/portfolio') return { data: portfolio, error: undefined }
+    if (path === '/api/settings')
+      return { data: { forecastAccountUids: [], homePanels }, error: undefined }
     return { data: undefined, error: {} }
   })
 }
@@ -156,13 +179,29 @@ function renderPage(lng = 'en-US') {
 }
 
 const panel = (name: string) => screen.getByRole('region', { name })
-const stored = () => JSON.parse(localStorage.getItem(KEY) ?? 'null')
+/** The panels of the latest save. */
+const sent = () =>
+  (put.mock.calls.at(-1) as [string, { body: { homePanels: unknown } }] | undefined)?.[1].body
+    .homePanels
+const saved = (expected: unknown) => waitFor(() => expect(sent()).toEqual(expected))
+const regions = () => screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))
+const moveButton = (title: string, way: 'up' | 'down') =>
+  screen.getByRole('button', { name: `Move ${title} ${way}` })
+async function customise() {
+  await userEvent.click(screen.getByRole('button', { name: 'Customise' }))
+  await screen.findByRole('switch', { name: FAV })
+}
 const favLoaded = () => screen.findByRole('link', { name: 'Canary Cheque' })
 const billsLoaded = () => screen.findByRole('link', { name: 'Canary YearEnd' })
 
 beforeEach(() => {
   localStorage.clear()
   get.mockReset()
+  put.mockReset()
+  put.mockImplementation(async (_: string, init: { body: object }) => ({
+    data: { forecastAccountUids: [], ...init.body },
+    error: undefined,
+  }))
   serve()
 })
 afterEach(() => vi.restoreAllMocks())
@@ -172,9 +211,10 @@ describe('home page', () => {
     renderPage()
     expect(screen.getByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
     await favLoaded()
-    const names = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))
-    expect(names).toEqual([FAV, BILLS, FORECAST, SPEND, ALLOC, PERF])
-    expect(screen.queryByText(NOT_KEPT)).not.toBeInTheDocument()
+    expect(regions()).toEqual(TITLES)
+    expect(screen.queryByText(NOT_LOADED)).not.toBeInTheDocument()
+    expect(screen.queryByText(NOT_SAVED)).not.toBeInTheDocument()
+    expect(put).not.toHaveBeenCalled()
   })
 
   it('takes its text from the catalogue', async () => {
@@ -378,7 +418,10 @@ describe('panels load and fail on their own', () => {
     get.mockImplementation((path: string) =>
       path === '/api/accounts'
         ? new Promise(() => {})
-        : Promise.resolve({ data: { bills }, error: undefined }),
+        : Promise.resolve({
+            data: path === '/api/settings' ? { homePanels: [] } : { bills },
+            error: undefined,
+          }),
     )
     renderPage()
     expect(await billsLoaded()).toBeInTheDocument()
@@ -386,7 +429,7 @@ describe('panels load and fail on their own', () => {
 })
 
 describe('collapsing and hiding panels', () => {
-  it('collapses and expands a panel, remembering it', async () => {
+  it('collapses and expands a panel, saving the whole list', async () => {
     renderPage()
     await favLoaded()
     const collapse = screen.getByRole('button', { name: `Collapse ${FAV}` })
@@ -397,15 +440,19 @@ describe('collapsing and hiding panels', () => {
     await waitFor(() =>
       expect(screen.queryByRole('link', { name: 'Canary Cheque' })).not.toBeInTheDocument(),
     )
-    expect(stored()).toEqual({ collapsed: ['favourites'], hidden: [] })
+    await saved(list({ collapsed: ['favourites'] }))
+    expect(put.mock.calls.at(-1)).toEqual([
+      '/api/settings',
+      { body: { homePanels: list({ collapsed: ['favourites'] }) } },
+    ])
     await userEvent.click(expand)
     expect(await favLoaded()).toBeInTheDocument()
-    expect(stored()).toEqual({ collapsed: [], hidden: [] })
+    await saved(list())
   })
 
   it('does not request a collapsed panel until it is expanded', async () => {
     // The forecast panel reads the accounts too, so it is collapsed as well.
-    localStorage.setItem(KEY, JSON.stringify({ collapsed: ['favourites', 'forecast'], hidden: [] }))
+    serve({ homePanels: list({ collapsed: ['favourites', 'forecast'] }) })
     renderPage()
     await billsLoaded()
     expect(panel(FAV)).toBeInTheDocument()
@@ -416,7 +463,7 @@ describe('collapsing and hiding panels', () => {
   })
 
   it('does not request a hidden panel', async () => {
-    localStorage.setItem(KEY, JSON.stringify({ collapsed: [], hidden: ['bills'] }))
+    serve({ homePanels: list({ hidden: ['bills'] }) })
     renderPage()
     await favLoaded()
     expect(screen.queryByRole('region', { name: BILLS })).not.toBeInTheDocument()
@@ -424,11 +471,19 @@ describe('collapsing and hiding panels', () => {
   })
 
   it.each(['collapsed', 'hidden'])('requests no forecast for a %s forecast panel', async (how) => {
-    localStorage.setItem(KEY, JSON.stringify({ collapsed: [], hidden: [], [how]: ['forecast'] }))
+    serve({ homePanels: list({ [how]: ['forecast'] }) })
     renderPage()
     await favLoaded()
     await billsLoaded()
     expect(asked('/api/forecast')).toHaveLength(0)
+  })
+
+  it('shows and requests no panel until the settings are read', async () => {
+    get.mockImplementation(() => new Promise(() => {}))
+    renderPage()
+    await waitFor(() => expect(asked('/api/settings')).not.toHaveLength(0))
+    expect(screen.queryAllByRole('region')).toHaveLength(0)
+    expect(get.mock.calls.filter(([path]) => path !== '/api/settings')).toHaveLength(0)
   })
 
   it.each([
@@ -442,56 +497,131 @@ describe('collapsing and hiding panels', () => {
     await userEvent.click(screen.getByRole('button', { name: `Options for ${title}` }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Hide panel' }))
     expect(screen.queryByRole('region', { name: title })).not.toBeInTheDocument()
-    expect(stored()).toEqual({ collapsed: [], hidden: [id] })
-    await userEvent.click(screen.getByRole('button', { name: 'Customise' }))
-    const toggle = await screen.findByRole('switch', { name: title })
+    await saved(list({ hidden: [id] }))
+    await customise()
+    const toggle = screen.getByRole('switch', { name: title })
     expect(toggle).not.toBeChecked()
     await userEvent.click(toggle)
     expect(panel(title)).toBeInTheDocument()
-    expect(stored()).toEqual({ collapsed: [], hidden: [] })
+    await saved(list())
   })
 
   it('lists every panel in Customise, and hides one from there', async () => {
     renderPage()
     await favLoaded()
-    await userEvent.click(screen.getByRole('button', { name: 'Customise' }))
-    expect(await screen.findByRole('switch', { name: FAV })).toBeChecked()
-    expect(screen.getByRole('switch', { name: BILLS })).toBeChecked()
-    expect(screen.getByRole('switch', { name: FORECAST })).toBeChecked()
-    expect(screen.getByRole('switch', { name: SPEND })).toBeChecked()
+    await customise()
+    for (const title of TITLES) expect(screen.getByRole('switch', { name: title })).toBeChecked()
     await userEvent.click(screen.getByRole('switch', { name: BILLS }))
     expect(screen.queryByRole('region', { name: BILLS })).not.toBeInTheDocument()
-    expect(stored()).toEqual({ collapsed: [], hidden: ['bills'] })
+    await saved(list({ hidden: ['bills'] }))
   })
+})
 
-  it('shows a panel the stored choice does not mention', async () => {
-    localStorage.setItem(
-      KEY,
-      JSON.stringify({ collapsed: ['canary-gone'], hidden: ['favourites'] }),
-    )
+describe('the order of the panels', () => {
+  const order = [PERF_ID, 'bills', 'favourites', 'forecast', 'spending', 'allocation']
+  const titles = [PERF, BILLS, FAV, FORECAST, SPEND, ALLOC]
+
+  it('follows the stored order, on the page and in Customise', async () => {
+    serve({ homePanels: list({ order }) })
     renderPage()
-    expect(await billsLoaded()).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: `Collapse ${BILLS}` })).toBeInTheDocument()
-    expect(screen.queryByText(NOT_KEPT)).not.toBeInTheDocument()
+    await favLoaded()
+    expect(regions()).toEqual(titles)
+    await customise()
+    const switches = screen.getAllByRole('switch')
+    expect(switches).toHaveLength(titles.length)
+    titles.forEach((title, i) => expect(switches[i]).toHaveAccessibleName(title))
   })
 
-  it('says so when the stored choice cannot be read, showing everything', async () => {
-    localStorage.setItem(KEY, 'CANARY not json')
-    renderPage()
-    expect(screen.getByText(NOT_KEPT)).toBeInTheDocument()
-    expect(await favLoaded()).toBeInTheDocument()
-    expect(await billsLoaded()).toBeInTheDocument()
-  })
-
-  it('says so when a choice cannot be saved, and still applies it', async () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('CANARY full')
+  it('ignores a stored panel that no longer exists and shows one it does not mention', async () => {
+    serve({
+      homePanels: [entry('canary-gone', { hidden: true }), entry('bills', { collapsed: true })],
     })
     renderPage()
     await favLoaded()
-    expect(screen.queryByText(NOT_KEPT)).not.toBeInTheDocument()
+    expect(regions()).toEqual([BILLS, FAV, FORECAST, SPEND, ALLOC, PERF])
+    await userEvent.click(screen.getByRole('button', { name: `Expand ${BILLS}` }))
+    await saved(list({ order: ['bills', 'favourites', ...IDS.slice(2)] }))
+  })
+
+  it('moves a panel up or down, saving the new order', async () => {
+    renderPage()
+    await favLoaded()
+    await customise()
+    await userEvent.click(moveButton(BILLS, 'up'))
+    expect(regions()).toEqual([BILLS, FAV, FORECAST, SPEND, ALLOC, PERF])
+    await saved(list({ order: ['bills', 'favourites', ...IDS.slice(2)] }))
+    await userEvent.click(moveButton(FAV, 'down'))
+    expect(regions()).toEqual([BILLS, FORECAST, FAV, SPEND, ALLOC, PERF])
+    await saved(list({ order: ['bills', 'forecast', 'favourites', ...IDS.slice(3)] }))
+  })
+
+  it('keeps focus on the button after a move made by keyboard', async () => {
+    renderPage()
+    await favLoaded()
+    await customise()
+    moveButton(FORECAST, 'up').focus()
+    await userEvent.keyboard('{Enter}')
+    expect(moveButton(FORECAST, 'up')).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    expect(moveButton(FORECAST, 'up')).toHaveFocus()
+    expect(moveButton(FORECAST, 'up')).toHaveAttribute('aria-disabled', 'true')
+    expect(regions()).toEqual([FORECAST, FAV, BILLS, SPEND, ALLOC, PERF])
+    await saved(list({ order: ['forecast', 'favourites', 'bills', ...IDS.slice(3)] }))
+  })
+
+  it('keeps focus on the button after moving down to the end', async () => {
+    renderPage()
+    await favLoaded()
+    await customise()
+    await userEvent.click(moveButton(ALLOC, 'down'))
+    expect(moveButton(ALLOC, 'down')).toHaveFocus()
+    expect(moveButton(ALLOC, 'down')).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('does nothing when the first moves up or the last moves down', async () => {
+    renderPage()
+    await favLoaded()
+    await customise()
+    for (const button of [moveButton(FAV, 'up'), moveButton(PERF, 'down')]) {
+      expect(button).toHaveAttribute('aria-disabled', 'true')
+      await userEvent.click(button)
+    }
+    expect(moveButton(FAV, 'down')).not.toHaveAttribute('aria-disabled', 'true')
+    expect(regions()).toEqual(TITLES)
+    expect(put).not.toHaveBeenCalled()
+  })
+})
+
+describe('keeping the choice on the server', () => {
+  it('neither reads nor writes browser storage', async () => {
+    const old = JSON.stringify({ collapsed: ['bills'], hidden: ['favourites'] })
+    localStorage.setItem(KEY, old)
+    renderPage()
+    await favLoaded()
+    expect(regions()).toEqual(TITLES)
     await userEvent.click(screen.getByRole('button', { name: `Collapse ${FAV}` }))
-    expect(screen.getByText(NOT_KEPT)).toBeInTheDocument()
+    await saved(list({ collapsed: ['favourites'] }))
+    expect(localStorage.getItem(KEY)).toBe(old)
+  })
+
+  it('shows everything when the choice cannot be read, and saves nothing over it', async () => {
+    serve({ failing: ['/api/settings'] })
+    renderPage()
+    expect(await screen.findByText(NOT_LOADED)).toBeInTheDocument()
+    await favLoaded()
+    expect(regions()).toEqual(TITLES)
+    await userEvent.click(screen.getByRole('button', { name: `Collapse ${FAV}` }))
+    expect(screen.getByRole('button', { name: `Expand ${FAV}` })).toBeInTheDocument()
+    expect(put).not.toHaveBeenCalled()
+  })
+
+  it('says so when a choice cannot be saved, and still applies it', async () => {
+    put.mockResolvedValue({ data: undefined, error: {} })
+    renderPage()
+    await favLoaded()
+    expect(screen.queryByText(NOT_SAVED)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: `Collapse ${FAV}` }))
+    expect(await screen.findByText(NOT_SAVED)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: `Expand ${FAV}` })).toBeInTheDocument()
   })
 })
