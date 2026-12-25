@@ -471,6 +471,22 @@ class SignInUnlockTest {
   }
 
   @Test
+  void turningOffFailsWhileTheKeyFileCannotBeRead() throws Exception {
+    String[] c = twoUsers();
+    on(PW, c[0]);
+    Path keyFile = KeyFile.pathFor(bookFile);
+    byte[] whole = Files.readAllBytes(keyFile);
+    Files.writeString(keyFile, "{");
+
+    assertError(post(OFF_ROUTE, json("ownPassword", PW), c[0]), 409, "BOOK_KEY_FILE_INVALID");
+
+    Files.write(keyFile, whole);
+    assertTrue(isOn(c[0]), "it did not say it was off while the wrap was still there");
+    assertFalse(ok(post(OFF_ROUTE, json("ownPassword", PW), c[0])).get("on").asBoolean());
+    assertHolders("password");
+  }
+
+  @Test
   void turningOnDropsAnOrphanWrapAndKeepsOtherAccounts() throws Exception {
     String[] c = twoUsers();
     on(BOB_PW, c[1]);

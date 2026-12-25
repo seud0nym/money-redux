@@ -366,12 +366,12 @@ public final class SignIn {
   /**
    * The password of the user signed in no longer unlocks the book, once they have typed it.
    *
-   * @throws ApiException as {@link #signIn} for their own password, and 409 {@code BOOK_BUSY} or
-   *     500 {@code INTERNAL_ERROR}: it still does
+   * @throws ApiException as {@link #signIn} for their own password, and as {@link
+   *     BookHolder#removeUserWrap}: it still does
    */
   synchronized void stopUnlockingBook(Context ctx, byte[] ownPassword, BookHolder books) {
     User user = confirm(ctx, ownPassword);
-    withWrap(books, user, null, null, () -> {});
+    books.removeUserWrap(user.holder());
   }
 
   // ---- inside; callers hold the lock ------------------------------------------------------------

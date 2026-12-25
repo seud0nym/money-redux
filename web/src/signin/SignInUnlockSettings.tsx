@@ -19,16 +19,17 @@ function SignInUnlock() {
   const { t } = useTranslation()
   const { data: on, isError } = useSignInUnlock()
   const change = useChangeSignInUnlock()
-  const [open, setOpen] = useState(false)
+  // What the form does, as chosen when it was opened: another window may change `on` meanwhile.
+  const [action, setAction] = useState<'turnOn' | 'turnOff'>()
   const [own, setOwn] = useState('')
   const [bookPassword, setBookPassword] = useState('')
   // As for the machine key: a new recovery key not yet confirmed would be dropped on the server.
   const staged = useKeyChangeStaged()
   const busy = useBookChangeBusy() || staged
-  const ready = own !== '' && (on || bookPassword !== '') && !busy
+  const ready = own !== '' && (action === 'turnOff' || bookPassword !== '') && !busy
 
   const close = () => {
-    setOpen(false)
+    setAction(undefined)
     setOwn('')
     setBookPassword('')
     change.reset()
@@ -40,10 +41,10 @@ function SignInUnlock() {
     change.mutate(
       {
         ownPassword: new Secret(own),
-        ...(on ? {} : { bookPassword: new Secret(bookPassword) }),
+        ...(action === 'turnOff' ? {} : { bookPassword: new Secret(bookPassword) }),
       },
       {
-        onSuccess: () => setOpen(false),
+        onSuccess: () => setAction(undefined),
         onSettled: () => {
           setOwn('')
           setBookPassword('')
@@ -65,10 +66,10 @@ function SignInUnlock() {
           <Text size="sm" data-testid="sign-in-unlock-state">
             {on ? t('signIn.unlock.on') : t('signIn.unlock.off')}
           </Text>
-          {open ? (
+          {action ? (
             <form onSubmit={submit} noValidate autoComplete="off">
               <Stack gap="sm">
-                {!on && <Text size="sm">{t('signIn.unlock.risk')}</Text>}
+                {action === 'turnOn' && <Text size="sm">{t('signIn.unlock.risk')}</Text>}
                 {change.error && (
                   <Alert color="red" role="alert">
                     {errorText(t, change.error)}
@@ -81,7 +82,7 @@ function SignInUnlock() {
                   onChange={(e) => setOwn(e.currentTarget.value)}
                   autoComplete="current-password"
                 />
-                {!on && (
+                {action === 'turnOn' && (
                   <PasswordInput
                     label={t('signIn.unlock.bookPassword')}
                     value={bookPassword}
@@ -92,7 +93,7 @@ function SignInUnlock() {
                 )}
                 <Group>
                   <Button type="submit" loading={change.isPending} disabled={!ready}>
-                    {on ? t('signIn.unlock.turnOff') : t('signIn.unlock.turnOn')}
+                    {t(`signIn.unlock.${action}`)}
                   </Button>
                   <Button variant="subtle" onClick={close} disabled={change.isPending}>
                     {t('signIn.people.cancel')}
@@ -101,7 +102,11 @@ function SignInUnlock() {
               </Stack>
             </form>
           ) : (
-            <Button variant="default" w="fit-content" onClick={() => setOpen(true)}>
+            <Button
+              variant="default"
+              w="fit-content"
+              onClick={() => setAction(on ? 'turnOff' : 'turnOn')}
+            >
               {on ? t('signIn.unlock.turnOff') : t('signIn.unlock.turnOn')}
             </Button>
           )}

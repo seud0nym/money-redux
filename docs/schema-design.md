@@ -2009,7 +2009,8 @@ How it is used:
     (`POST /api/users/book-unlock/off`) needs the user's own password. The key file is written first: if that fails,
     the account stays as it was (500), and if the account's file then cannot be written, the key file is put back. A
     wrap that the user's password does not open goes at the next change of password. A key file that cannot be read
-    does not stop a change to an account: it opens nothing. While a restore or a re-key holds the book for over 10
+    does not stop a change to an account, so that someone can still be removed; turning it off then answers 409
+    `BOOK_KEY_FILE_INVALID`, as the wrap may still be there. While a restore or a re-key holds the book for over 10
     seconds these answer 409 `BOOK_BUSY`. Turning it on also removes the wraps of accounts that no longer exist, which
     deleting `sign-in.json` leaves behind.
   - **The book's own changes.** Changing the book's password with the current one keeps the wraps. Changing it with the

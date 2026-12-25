@@ -1503,6 +1503,40 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
+   * Removes a user's wrap, if they have one: their password no longer unlocks the book. Works
+   * whatever the state of the book. Unlike {@link #changeUserWrap}, it fails if the key file cannot
+   * be read, as the wrap may then still be there.
+   *
+   * @throws ApiException 409 {@code BOOK_BUSY} or {@code BOOK_KEY_FILE_INVALID}, or 500 {@code
+   *     INTERNAL_ERROR}: nothing is changed
+   */
+  void removeUserWrap(String holder) {
+    requireAttemptsInTime();
+    try {
+      if (state == BookState.NO_BOOK
+          || file == null
+          || !finishPendingKeyFile()
+          || Files.notExists(KeyFile.pathFor(file), LinkOption.NOFOLLOW_LINKS)) {
+        // As in changeUserWrap, no wrap that opens the book is left while a key file is pending.
+        return;
+      }
+      KeyFile keys;
+      try {
+        keys = KeyFile.read(file, log);
+      } catch (BookKeyException e) {
+        // Logged by KeyFile with its reason.
+        throw keyFileError(e.reason());
+      }
+      if (keys.holders().contains(holder)) {
+        replaceKeyFile(keys, keys.without(holder));
+        log.event(Code.BOOK_SIGN_IN_UNLOCK_OFF).emit();
+      }
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
    * Makes a change to a user's account together with the one it needs to their wrap, if they have
    * one: the wrap is removed, or made again for a new password. The key file is written first, so a
    * failure there leaves the account as it was; if the account's change fails, the key file is put

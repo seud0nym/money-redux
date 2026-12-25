@@ -448,6 +448,26 @@ describe('unlocking the book with your sign-in password', () => {
     })
   })
 
+  it('does what the form was opened for, though another window has turned it on meanwhile', async () => {
+    server.post.mockResolvedValueOnce({ data: { on: true } })
+    renderApp('/settings')
+    await userEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
+    await userEvent.type(screen.getByLabelText('Your sign-in password'), 'CANARY_OWN')
+    await userEvent.type(screen.getByLabelText("The book's password"), PASSWORD)
+    server.bookUnlock = true
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('sign-in-unlock-state')).not.toHaveTextContent('does not unlock'),
+    )
+    await userEvent.type(screen.getByLabelText("The book's password"), '{Enter}')
+    expect(server.post).toHaveBeenLastCalledWith('/api/users/book-unlock', {
+      ownPassword: 'CANARY_OWN',
+      bookPassword: PASSWORD,
+    })
+  })
+
   it('is asked again when another window changes the password, and on coming back', async () => {
     server.bookUnlock = true
     const client = renderApp('/settings')
