@@ -1311,6 +1311,8 @@
       "from": "From: {{account}}",
       "otherLines": "The bill's other lines, {{amount}} in all, are entered with it.",
       "fromAccount": "From account",
+      "changed": "The bills have changed since these details were shown. The payment may already be recorded: check again before recording it.",
+      "checkAgain": "Check again",
       "pickAccount": "Choose an account"
     },
     "discard": {

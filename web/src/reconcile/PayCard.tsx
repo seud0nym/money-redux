@@ -38,8 +38,22 @@ interface Props {
 export function PayCard(props: Props) {
   const { t } = useTranslation()
   const offer = useCardPayment(props.statementUid)
-  const [state, setState] = useState<'ask' | 'paying' | 'later' | 'paid'>('ask')
+  const [state, setState] = useState<'ask' | 'later' | 'paid'>('ask')
+  // What the open dialog shows: fixed until the user asks to check again.
+  const [review, setReview] = useState<Review>()
   const { ctx } = props
+
+  /** Opens the dialog, or reviews afresh, from what is offered now. */
+  async function check() {
+    const { data } = await offer.refetch()
+    if (data) {
+      setReview((old) => ({
+        bill: data.bill ?? null,
+        amountCents: data.amountCents,
+        number: (old?.number ?? 0) + 1,
+      }))
+    }
+  }
 
   if (state === 'later') return null
   if (state === 'paid') return <Alert color="green">{t('reconcile.pay.recorded')}</Alert>
@@ -74,31 +88,28 @@ export function PayCard(props: Props) {
           </Text>
         )}
         <Group gap="xs">
-          <Button onClick={() => setState('paying')}>{t('reconcile.pay.now')}</Button>
+          <Button onClick={() => void check()}>{t('reconcile.pay.now')}</Button>
           <Button variant="default" onClick={() => setState('later')}>
             {t('reconcile.pay.later')}
           </Button>
         </Group>
       </Stack>
       <Modal
-        opened={state === 'paying'}
-        onClose={() => setState('ask')}
+        opened={review !== undefined}
+        onClose={() => setReview(undefined)}
         title={t('reconcile.pay.title')}
         closeButtonProps={{ 'aria-label': t('register.entry.close') }}
       >
-        {offer.data.bill ? (
-          <BillPayment
+        {review && (
+          <Payment
+            key={review.number}
             {...props}
-            bill={offer.data.bill}
-            amountCents={amountCents}
-            onClose={() => setState('ask')}
-            onPaid={() => setState('paid')}
-          />
-        ) : (
-          <TransferPayment
-            {...props}
-            amountCents={amountCents}
-            onClose={() => setState('ask')}
+            review={review}
+            // A lost answer may have entered it already, and the next one must not be entered
+            // for it: nothing is recorded until the user has seen what is offered now.
+            changed={billKey(offer.data.bill) !== billKey(review.bill)}
+            onCheck={() => void check()}
+            onClose={() => setReview(undefined)}
             onPaid={() => setState('paid')}
           />
         )}
@@ -107,15 +118,34 @@ export function PayCard(props: Props) {
   )
 }
 
-interface PaymentProps extends Props {
+interface Review {
+  bill: Bill | null
   amountCents: number | null | undefined
+  /** Counts the reviews, so each starts afresh. */
+  number: number
+}
+
+function billKey(bill: Bill | null | undefined): string {
+  return bill ? `${bill.scheduleUid}:${bill.occurrenceOn}:${bill.version}` : ''
+}
+
+interface PaymentProps extends Props {
+  review: Review
+  changed: boolean
+  onCheck: () => void
   onClose: () => void
   onPaid: () => void
 }
 
+function Payment(props: PaymentProps) {
+  const { bill } = props.review
+  return bill ? <BillPayment {...props} bill={bill} /> : <TransferPayment {...props} />
+}
+
 /** The amount and date typed; null until typed, so that what is offered shows. */
 function useDetails(props: PaymentProps, defaultOn: string) {
-  const { ctx, amountCents } = props
+  const { ctx } = props
+  const { amountCents } = props.review
   const digits = ctx.minorUnits(ctx.currency)
   const [amount, setAmount] = useState<string | null>(null)
   const [postedOn, setPostedOn] = useState<string | null>(null)
@@ -139,10 +169,14 @@ function PaymentForm({
   error,
   pending,
   disabled,
+  changed,
+  onCheck,
   onSubmit,
   onClose,
   children,
 }: {
+  changed: boolean
+  onCheck: () => void
   details: ReturnType<typeof useDetails>
   error: unknown
   pending: boolean
@@ -154,7 +188,7 @@ function PaymentForm({
   const { t } = useTranslation()
   function submit(e: FormEvent) {
     e.preventDefault()
-    if (!pending && !disabled) onSubmit()
+    if (!pending && !disabled && !changed) onSubmit()
   }
   return (
     <form onSubmit={submit}>
@@ -178,11 +212,21 @@ function PaymentForm({
             {errorText(t, error)}
           </Alert>
         )}
+        {changed && (
+          <Alert color="yellow">
+            <Stack gap="xs" align="flex-start">
+              <Text size="sm">{t('reconcile.pay.changed')}</Text>
+              <Button size="xs" variant="default" onClick={onCheck}>
+                {t('reconcile.pay.checkAgain')}
+              </Button>
+            </Stack>
+          </Alert>
+        )}
         <Group justify="end">
           <Button variant="default" onClick={onClose}>
             {t('register.entry.cancel')}
           </Button>
-          <Button type="submit" loading={pending} disabled={disabled}>
+          <Button type="submit" loading={pending} disabled={disabled || changed}>
             {t('reconcile.pay.record')}
           </Button>
         </Group>
@@ -230,6 +274,8 @@ function BillPayment({ bill, ...props }: PaymentProps & { bill: Bill }) {
       error={error}
       pending={pay.isPending}
       disabled={!bill.linesMatch}
+      changed={props.changed}
+      onCheck={props.onCheck}
       onSubmit={submit}
       onClose={props.onClose}
     >
@@ -322,6 +368,8 @@ function TransferPayment(props: PaymentProps) {
       error={error}
       pending={save.isPending}
       disabled={!from}
+      changed={props.changed}
+      onCheck={props.onCheck}
       onSubmit={submit}
       onClose={props.onClose}
     >

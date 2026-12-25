@@ -65,6 +65,10 @@ function Reconcile({ uid }: { uid: string }) {
     }
   }, [uid, currency, minorUnits, locale, accountList, t])
 
+  // Another window may have undone it, or a change may have made it unfinished again.
+  const stillFinished = list.data?.statements?.some(
+    (s) => s.uid === finished && s.status === 'done',
+  )
   const register = `/accounts/${uid}`
   // A statement discarded elsewhere is gone before the list says so: that is no failure.
   const gone = statement.error instanceof ApiError && statement.error.code === 'NOT_FOUND'
@@ -116,8 +120,8 @@ function Reconcile({ uid }: { uid: string }) {
       {loaded && !canReconcile(summary) && <Alert>{t('errors.ACCOUNT_NOT_RECONCILABLE')}</Alert>}
       {loaded && canReconcile(summary) && (
         <>
-          {finished && !ticking && <Alert color="green">{t('reconcile.finished')}</Alert>}
-          {finished && !ticking && isCard(account.data.kind) && (
+          {stillFinished && !ticking && <Alert color="green">{t('reconcile.finished')}</Alert>}
+          {finished && stillFinished && !ticking && isCard(account.data.kind) && (
             <PayCard key={finished} statementUid={finished} accounts={accountList} ctx={ctx} />
           )}
           {ticking && detail && detail.statement?.status === 'open' ? (

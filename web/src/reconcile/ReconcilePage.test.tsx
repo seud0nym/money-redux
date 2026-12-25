@@ -1000,4 +1000,47 @@ describe('paying a card', () => {
       },
     })
   })
+
+  it('does not enter the next bill when the answer to the first was lost', async () => {
+    offer.bill = BILL
+    offer.amountCents = null
+    const user = userEvent.setup()
+    await finish(user)
+    const before = override
+    override = (c) => {
+      if (c.method === 'POST' && c.path === '/api/bills/{uid}/enter') {
+        offer = {
+          ...offer,
+          bill: { ...BILL, occurrenceOn: '2024-05-20', dueOn: '2024-05-20', version: 8 },
+        }
+        return { error: { code: 'UNKNOWN' } }
+      }
+      return before(c)
+    }
+    await user.click(await screen.findByRole('button', { name: 'Pay now' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Pay this card?' })
+    await user.type(within(dialog).getByLabelText('Amount', { selector: 'input' }), '50')
+    const record = within(dialog).getByRole('button', { name: 'Record payment' })
+    await user.click(record)
+    expect(await within(dialog).findByText(/may already be recorded/)).toBeInTheDocument()
+    expect(record).toBeDisabled()
+    expect(sent('POST', '/api/bills/{uid}/enter')).toHaveLength(1)
+    await user.click(within(dialog).getByRole('button', { name: 'Check again' }))
+    await waitFor(() =>
+      expect(within(dialog).getByLabelText('Date', { selector: 'input' })).toHaveValue(
+        '2024-05-20',
+      ),
+    )
+    expect(within(dialog).getByLabelText('Amount', { selector: 'input' })).toHaveValue('')
+  })
+
+  it('takes the offer away once the statement is no longer finished', async () => {
+    const user = userEvent.setup()
+    await finish(user)
+    await screen.findByRole('button', { name: 'Pay now' })
+    await user.click(screen.getByRole('button', { name: 'Undo' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Undo statement' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Pay now' })).toBeNull())
+  })
 })
