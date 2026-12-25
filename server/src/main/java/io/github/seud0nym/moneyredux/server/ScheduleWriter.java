@@ -337,12 +337,7 @@ final class ScheduleWriter {
    * a digest of data values, so it is never logged (docs/privacy-and-logging.md).
    */
   static long version(DSLContext dsl, long scheduleId) {
-    MessageDigest md;
-    try {
-      md = MessageDigest.getInstance("SHA-256");
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 is missing", e);
-    }
+    MessageDigest md = sha256();
     digest(md, 's', dsl.selectFrom(SCHEDULE).where(SCHEDULE.ID.eq(scheduleId)).fetchSingle());
     for (Record r :
         dsl.selectFrom(SCHEDULE_SPLIT)
@@ -369,6 +364,14 @@ final class ScheduleWriter {
       v = (v << 8) | (h[i] & 0xff);
     }
     return v & VERSION_MASK;
+  }
+
+  static MessageDigest sha256() {
+    try {
+      return MessageDigest.getInstance("SHA-256");
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 is missing", e);
+    }
   }
 
   /** Feeds one row to the digest, each value with its length, so no two rows read the same. */

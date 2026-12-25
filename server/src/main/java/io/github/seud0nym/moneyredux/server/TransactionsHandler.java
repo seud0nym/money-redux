@@ -29,8 +29,8 @@ final class TransactionsHandler {
   static final String CONFIRM_RECONCILED = "confirmReconciled";
 
   static final String CONFIRM_DESCRIPTION =
-      "How many reconciled transactions the user confirmed changing: the count that TXN_RECONCILED"
-          + " gave. Another number is refused again";
+      "The user confirmed changing reconciled transactions: the confirm parameter that"
+          + " TXN_RECONCILED gave. It is refused again when what would change is no longer the same";
 
   private TransactionsHandler() {}
 

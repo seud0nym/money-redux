@@ -15,6 +15,8 @@ import io.github.seud0nym.moneyredux.server.db.tables.Txn;
 import io.github.seud0nym.moneyredux.server.db.tables.TxnSplit;
 import io.github.seud0nym.moneyredux.server.db.tables.records.TxnRecord;
 import io.github.seud0nym.moneyredux.server.db.tables.records.TxnSplitRecord;
+import java.math.BigInteger;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -441,7 +443,8 @@ public final class TxnStore {
    * Replaces the transaction's editable fields and lines, if it is still at the version given; see
    * the class comment for transfers, versions and reconciled transactions.
    *
-   * @param confirmed how many reconciled transactions the user confirmed changing, or null
+   * @param confirmed the question the user answered yes to ({@code confirm} of {@link
+   *     ErrorCode#TXN_RECONCILED}), or null
    */
   TxnDetail update(String uid, long version, TxnInput in, Long confirmed) {
     lockForWrite();
@@ -481,7 +484,8 @@ public final class TxnStore {
     Set<Long> otherTxnsToDelete = new LinkedHashSet<>();
     // The other sides that are reconciled, and by how much each one's amount changes.
     Map<Long, TxnRecord> reconciledOthers = new LinkedHashMap<>();
-    Map<Long, Long> otherChanges = new HashMap<>();
+    // Wider than a long: two amounts that each fit one can differ by more.
+    Map<Long, BigInteger> otherChanges = new HashMap<>();
     for (TxnSplitRecord s : old) {
       if (s.getTransferSplitId() == null) {
         continue;
@@ -509,8 +513,9 @@ public final class TxnStore {
         staying.put(s.getId(), o);
         otherChanges.merge(
             otherId,
-            Math.subtractExact(line.transferAmount(), o.split().getAmountCents()),
-            Math::addExact);
+            BigInteger.valueOf(line.transferAmount())
+                .subtract(BigInteger.valueOf(o.split().getAmountCents())),
+            BigInteger::add);
       } else {
         otherTxnsToDelete.add(otherId);
       }
@@ -521,7 +526,7 @@ public final class TxnStore {
     }
     reconciledOthers.forEach(
         (id, o) -> {
-          if (voidChanged || otherTxnsToDelete.contains(id) || otherChanges.get(id) != 0) {
+          if (voidChanged || otherTxnsToDelete.contains(id) || otherChanges.get(id).signum() != 0) {
             changed.add(o);
           }
         });
@@ -657,10 +662,11 @@ public final class TxnStore {
   // ---- helpers ---------------------------------------------------------------------------------
 
   /**
-   * Lets a write change reconciled transactions, or refuses it until the request confirms how many
-   * there are: another number means that one was reconciled since the user was asked. Call it after
-   * every other check and before the first write; the statements the transactions are on become
-   * unfinished here, so their rows have changed when it returns.
+   * Lets a write change reconciled transactions, or refuses it until the request confirms it. What
+   * it confirms is these transactions on these statements: if one was reconciled since the user was
+   * asked, or is now on another statement, the user is asked again. Call it after every other check
+   * and before the first write; the statements the transactions are on become unfinished here, so
+   * their rows have changed when it returns.
    */
   private void changeReconciled(List<TxnRecord> changed, Long confirmed) {
     if (changed.isEmpty()) {
@@ -675,8 +681,10 @@ public final class TxnStore {
             .on(ACCOUNT.ID.eq(STATEMENT.ACCOUNT_ID))
             .where(STATEMENT.ID.in(ids))
             .fetchMap(STATEMENT.ID);
-    if (confirmed == null || confirmed != changed.size()) {
+    long question = questionOf(changed);
+    if (confirmed == null || confirmed != question) {
       Map<String, String> params = new HashMap<>();
+      params.put("confirm", String.valueOf(question));
       params.put("count", String.valueOf(changed.size()));
       params.put(
           "withoutStatement",
@@ -691,6 +699,15 @@ public final class TxnStore {
       StatementStore.makeUnfinished(dsl, id);
       madeUnfinished.add(found.get(id).get(STATEMENT.UID));
     }
+  }
+
+  /** Tells one question from another: a digest of the transactions and the statement of each. */
+  private static long questionOf(List<TxnRecord> changed) {
+    MessageDigest md = ScheduleWriter.sha256();
+    for (TxnRecord t : changed) {
+      ScheduleWriter.digestValues(md, 'q', t.getId(), t.getStatementId());
+    }
+    return ScheduleWriter.version(md);
   }
 
   private static String joined(

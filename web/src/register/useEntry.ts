@@ -116,7 +116,7 @@ export interface Save {
   uid?: string
   /** The version of the transaction replaced, as read: the server refuses a stale one (`STALE`). */
   version?: number
-  /** How many reconciled transactions the user confirmed changing, when the server asked. */
+  /** The question about reconciled transactions the user said yes to, when the server asked. */
   confirmReconciled?: number
   /** A name typed that matches no payee goes in `input.newPayeeName`: the server creates the payee in the same write. */
   input: TxnInput

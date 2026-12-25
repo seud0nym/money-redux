@@ -523,8 +523,9 @@ HTTP by the integration tests (`TransactionsApiTest`).
   `TXN_RECONCILED` (409), whether it is the one named or the other side of one of its transfers. The parameters say what
   to ask: `count` transactions, on the finished statements dated `statementOn` in the accounts `accountUid` (lists
   separated by commas, in one order), and `withoutStatement` of them on none, as those that Money reconciled are. Send
-  the request again with `confirmReconciled=<count>`: the change and those statements becoming unfinished are one write,
-  and each statement is announced. Another number is refused again. Other fields change with no question, and the
+  the request again with `confirmReconciled=<confirm>`, the number given for exactly those transactions on those
+  statements: the change and the statements becoming unfinished are one write, and each statement is announced. If they
+  are no longer the same, the request is refused again with the new question. Other fields change with no question, and the
   transaction stays reconciled. No `POST` or `PUT` makes one `reconciled`; only finishing a statement does.
 - An amount names the currency it was entered in, so that one begun before its account's currency changed is not saved
   in the new one (decision D21): `currencyCode` on a transaction, a valuation, a statement and a schedule that has an

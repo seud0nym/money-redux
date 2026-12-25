@@ -13,7 +13,6 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.V_ACCOUNT_BALANCE;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.db.tables.records.StatementRecord;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -320,12 +319,7 @@ public final class StatementStore {
    * logged (docs/privacy-and-logging.md).
    */
   private static long version(StatementRecord s, List<Ticked> ticked, Map<Long, Long> revisions) {
-    MessageDigest md;
-    try {
-      md = MessageDigest.getInstance("SHA-256");
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 is missing", e);
-    }
+    MessageDigest md = ScheduleWriter.sha256();
     ScheduleWriter.digest(md, 's', s);
     for (Ticked t : ticked) {
       ScheduleWriter.digestValues(md, 't', t.id(), t.revision());
@@ -509,9 +503,8 @@ public final class StatementStore {
    * Removes the statement and undoes what it did: discards an unfinished one, or undoes the
    * account's latest finished one.
    *
-   * @param confirmed how many reconciled transactions of other accounts the user confirmed
-   *     changing, or null: what the statement entered may be a transfer by now, whose other side is
-   *     deleted with it ({@link TxnStore})
+   * @param confirmed as for {@link TxnStore#update}: what the statement entered may be a transfer
+   *     by now, whose other side is deleted with it and can be reconciled in its own account
    * @return the uids of the other accounts' statements that this made unfinished
    */
   Set<String> delete(String uid, long version, Long confirmed) {

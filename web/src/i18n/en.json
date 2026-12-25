@@ -259,6 +259,7 @@
       "amount": "Amount",
       "save": "Save",
       "cancel": "Cancel",
+      "close": "Close",
       "delete": "Delete",
       "reload": "Reload",
       "split": "Split",
@@ -288,7 +289,7 @@
         "unfinished_one": "That statement will be unfinished again. What is left on it stays ticked, and you can finish it again once its difference is zero.",
         "unfinished_other": "Those statements will be unfinished again. What is left on them stays ticked, and you can finish each again once its difference is zero.",
         "withoutStatement_one": "It changes a reconciled transaction that is on no statement in this app, such as one reconciled in Microsoft Money. The opening balance of the account's next statement will show the difference.",
-        "withoutStatement_other": "It changes {{count}} reconciled transactions that are on no statement in this app, such as those reconciled in Microsoft Money. The opening balance of each account's next statement will show the difference.",
+        "withoutStatement_other": "It changes {{number}} reconciled transactions that are on no statement in this app, such as those reconciled in Microsoft Money. The opening balance of each account's next statement will show the difference.",
         "change": "Change anyway",
         "delete": "Delete anyway"
       },

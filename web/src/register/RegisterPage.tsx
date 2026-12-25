@@ -117,7 +117,7 @@ function AccountRegister({ uid }: { uid: string }) {
       {
         uid: deleting.uid,
         version: deleting.version,
-        confirmReconciled: reconciled?.count,
+        confirmReconciled: reconciled?.confirm,
       },
       {
         onError: (err) => setReconciled(reconciledChange(err)),
@@ -350,6 +350,7 @@ function AccountRegister({ uid }: { uid: string }) {
         opened={deleting !== undefined}
         onClose={() => setDeleting(undefined)}
         title={t('register.entry.deleteTitle')}
+        closeButtonProps={{ 'aria-label': t('register.entry.close') }}
       >
         <Stack>
           {reconciled ? (
@@ -361,7 +362,7 @@ function AccountRegister({ uid }: { uid: string }) {
           <Group justify="end">
             {/* The question takes focus from Delete, so that a second Enter does not answer it. */}
             <Button
-              key={reconciled ? 'asked' : 'first'}
+              key={reconciled?.confirm ?? 'first'}
               variant="default"
               autoFocus={reconciled !== undefined}
               onClick={() => setDeleting(undefined)}

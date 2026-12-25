@@ -126,11 +126,12 @@ public enum ErrorCode {
    * Transactions, and discarding or undoing a statement: the request would change the amount, the
    * void flag or the cleared state of a reconciled transaction, or delete one; it may be the other
    * side of a transfer. Nothing was written. Ask the user, then send the request again with {@code
-   * confirmReconciled} set to {@code count}. Parameters: {@code count}, how many such transactions
-   * there are; {@code statementOn}, the dates of the finished statements they are on, which would
-   * become unfinished, separated by commas; {@code accountUid}, those statements' accounts in the
-   * same order; {@code withoutStatement}, how many of them are on no statement, as those that Money
-   * reconciled are. HTTP 409.
+   * confirmReconciled} set to {@code confirm}, a number that stands for these transactions on these
+   * statements: when they are no longer the same, the request is refused again. Other parameters:
+   * {@code count}, how many such transactions there are; {@code statementOn}, the dates of the
+   * finished statements they are on, which would become unfinished, separated by commas; {@code
+   * accountUid}, those statements' accounts in the same order; {@code withoutStatement}, how many
+   * of them are on no statement, as those that Money reconciled are. HTTP 409.
    */
   TXN_RECONCILED,
   /** Statements: an investment account, or one kept by valuation, is not reconciled. HTTP 409. */

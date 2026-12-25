@@ -6,8 +6,8 @@ import { useFormatLocale } from '../settings/FormatSettings'
 
 /** What a write would do to reconciled transactions, for the user to confirm. */
 export interface ReconciledChange {
-  /** How many reconciled transactions it changes: sent back to confirm it. */
-  count: number
+  /** Stands for this question: sent back to confirm it, and refused if it is no longer the same. */
+  confirm: number
   /** The finished statements they are on, which become unfinished. */
   statements: { accountUid: string; on: string }[]
   /** How many of them are on no statement, as those that Money reconciled are. */
@@ -17,16 +17,18 @@ export interface ReconciledChange {
 /** The question in a refusal with `TXN_RECONCILED`; undefined for any other error. */
 export function reconciledChange(err: unknown): ReconciledChange | undefined {
   if (!(err instanceof ApiError) || err.code !== 'TXN_RECONCILED') return undefined
-  const { count, statementOn, accountUid, withoutStatement } = err.params
+  const { confirm, statementOn, accountUid, withoutStatement } = err.params
   const accounts = accountUid?.split(',') ?? []
   const statements = (statementOn?.split(',') ?? []).map((on, i) => ({
     on,
     accountUid: accounts[i] ?? '',
   }))
   // Shown as text or sent back, so nothing but what each should be is let through.
-  if (!/^\d{1,6}$/.test(count ?? '') || !/^\d{1,6}$/.test(withoutStatement ?? '')) return undefined
+  if (!/^\d{1,16}$/.test(confirm ?? '') || !/^\d{1,6}$/.test(withoutStatement ?? '')) {
+    return undefined
+  }
   if (statements.some((s) => !/^\d{4}-\d{2}-\d{2}$/.test(s.on))) return undefined
-  return { count: Number(count), statements, withoutStatement: Number(withoutStatement) }
+  return { confirm: Number(confirm), statements, withoutStatement: Number(withoutStatement) }
 }
 
 /** Says which statements a change makes unfinished, and what it does to a transaction on none. */
@@ -74,7 +76,10 @@ export function ReconciledQuestion({
       )}
       {withoutStatement > 0 && (
         <Text size="sm">
-          {t('register.entry.reconciled.withoutStatement', { count: withoutStatement })}
+          {t('register.entry.reconciled.withoutStatement', {
+            count: withoutStatement,
+            number: new Intl.NumberFormat(locale).format(withoutStatement),
+          })}
         </Text>
       )}
     </Stack>

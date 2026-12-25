@@ -319,13 +319,17 @@ export function EntryForm({
           if (!save.isPending) setAsking(undefined)
         }}
         title={t('register.entry.reconciled.title')}
+        closeButtonProps={{ 'aria-label': t('register.entry.close') }}
       >
         {asking && (
           <Stack>
             <ReconciledQuestion change={asking.change} accounts={accounts} />
             <Group justify="end">
+              {/* Each question takes focus, so that a second Enter does not answer the next one. */}
               <Button
+                key={asking.change.confirm}
                 variant="default"
+                autoFocus
                 disabled={save.isPending}
                 onClick={() => setAsking(undefined)}
                 data-autofocus
@@ -334,7 +338,9 @@ export function EntryForm({
               </Button>
               <Button
                 loading={save.isPending}
-                onClick={() => send({ ...asking.request, confirmReconciled: asking.change.count })}
+                onClick={() =>
+                  send({ ...asking.request, confirmReconciled: asking.change.confirm })
+                }
               >
                 {t('register.entry.reconciled.change')}
               </Button>

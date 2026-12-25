@@ -1148,13 +1148,14 @@ describe('changing a reconciled transaction', () => {
       if (c.method === 'GET' && c.path === '/api/transactions/{uid}')
         return { data: detail({ clearedState: 'reconciled' }) }
       if (c.method !== 'PUT' && c.method !== 'DELETE') return undefined
-      return String(query(c).confirmReconciled) === params.count
+      return String(query(c).confirmReconciled) === params.confirm
         ? undefined
         : { error: { code: 'TXN_RECONCILED', params }, status: 409 }
     }
   }
 
   const ONE = {
+    confirm: '7001',
     count: '1',
     statementOn: '2024-03-31',
     accountUid: ACCOUNT,
@@ -1193,7 +1194,7 @@ describe('changing a reconciled transaction', () => {
     await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(2))
     const [first, second] = sent('PUT', '/api/transactions/{uid}')
     expect(query(first).confirmReconciled).toBeUndefined()
-    expect(query(second)).toEqual({ version: 222, confirmReconciled: 1 })
+    expect(query(second)).toEqual({ version: 222, confirmReconciled: 7001 })
     expect(second.init.body).toEqual(first.init.body)
     expect(bodyOf(second).clearedState).toBe('reconciled')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -1217,6 +1218,7 @@ describe('changing a reconciled transaction', () => {
   it('both sides of a transfer list each statement', async () => {
     const user = userEvent.setup()
     handler = asks({
+      confirm: '9007199254740991',
       count: '2',
       statementOn: '2024-03-31,2024-04-15',
       accountUid: `${ACCOUNT},${SAVINGS}`,
@@ -1233,12 +1235,14 @@ describe('changing a reconciled transaction', () => {
     ).toEqual(['3/31/24, Canary Cheque', '4/15/24, Canary Savings'])
     await user.click(within(dialog).getByRole('button', { name: 'Change anyway' }))
     await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(2))
-    expect(query(sent('PUT', '/api/transactions/{uid}')[1]).confirmReconciled).toBe(2)
+    expect(query(sent('PUT', '/api/transactions/{uid}')[1]).confirmReconciled).toBe(
+      9007199254740991,
+    )
   })
 
   it('one reconciled in Money, on no statement, asks too', async () => {
     const user = userEvent.setup()
-    handler = asks({ count: '1', withoutStatement: '1' })
+    handler = asks({ confirm: '7003', count: '1', withoutStatement: '1' })
     renderPage()
     await changeAmount(user)
 
@@ -1299,9 +1303,35 @@ describe('changing a reconciled transaction', () => {
     await waitFor(() => expect(sent('DELETE', '/api/transactions/{uid}')).toHaveLength(2))
     expect(query(sent('DELETE', '/api/transactions/{uid}')[1])).toEqual({
       version: 111,
-      confirmReconciled: 1,
+      confirmReconciled: 7001,
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('a question that has changed is asked again, with the focus on Cancel each time', async () => {
+    const user = userEvent.setup()
+    const then = { ...ONE, confirm: '7002', statementOn: '2024-04-30' }
+    handler = (c) => (query(c).confirmReconciled ? asks(then)(c) : asks(ONE)(c))
+    renderPage()
+    await changeAmount(user)
+    let dialog = await screen.findByRole('dialog', { name: TITLE })
+    await user.click(within(dialog).getByRole('button', { name: 'Change anyway' }))
+    await within(dialog).findByText(/statement of 4\/30\/24/)
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    const grid = screen.getByRole('grid', { name: 'Register' })
+    grid.focus()
+    await user.keyboard('{Delete}')
+    dialog = await screen.findByRole('dialog', { name: 'Delete transaction' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await user.click(await within(dialog).findByRole('button', { name: 'Delete anyway' }))
+    await within(dialog).findByText(/statement of 4\/30\/24/)
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    await user.click(within(dialog).getByRole('button', { name: 'Delete anyway' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(query(sent('DELETE', '/api/transactions/{uid}')[2]).confirmReconciled).toBe(7002)
   })
 
   it('a deletion cancelled at the question starts again from the first', async () => {

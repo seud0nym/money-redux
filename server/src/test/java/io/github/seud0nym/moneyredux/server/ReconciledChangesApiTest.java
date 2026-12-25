@@ -173,24 +173,41 @@ class ReconciledChangesApiTest extends ScheduleApiTestBase {
     return json.readTree(r.body());
   }
 
-  private static String confirmed(Object confirm) {
-    return confirm == null ? "" : "&confirmReconciled=" + confirm;
+  /**
+   * Sends a write that may confirm. For one expected to succeed, {@code confirm} is how many
+   * transactions the question must be about: the write is sent without an answer first, and then
+   * with the one the question gives. Otherwise it is sent as it is.
+   */
+  private JsonNode ask(String method, String path, ObjectNode body, Object confirm, int status)
+      throws Exception {
+    Object answer = confirm;
+    if (confirm != null && status < 400) {
+      JsonNode asked = send(method, path, body, 409);
+      assertEquals(confirm.toString(), asked.get("params").get("count").asText());
+      answer = answerTo(asked);
+    }
+    return send(
+        method, path + (answer == null ? "" : "&confirmReconciled=" + answer), body, status);
+  }
+
+  private static long answerTo(JsonNode asked) {
+    return Long.parseLong(asked.get("params").get("confirm").asText());
   }
 
   private JsonNode put(String txnUid, ObjectNode in, Object confirm, int status) throws Exception {
     String path = "/api/transactions/" + txnUid + "?version=" + revision(txnUid);
-    return send("PUT", path + confirmed(confirm), in, status);
+    return ask("PUT", path, in, confirm, status);
   }
 
   private JsonNode delete(String txnUid, Object confirm, int status) throws Exception {
     String path = "/api/transactions/" + txnUid + "?version=" + revision(txnUid);
-    return send("DELETE", path + confirmed(confirm), null, status);
+    return ask("DELETE", path, null, confirm, status);
   }
 
   private JsonNode remove(JsonNode statement, Object confirm, int status) throws Exception {
     JsonNode s = statement.get("statement");
     String path = "/api/statements/" + uid(statement) + "?version=" + s.get("version").asLong();
-    return send("DELETE", path + confirmed(confirm), null, status);
+    return ask("DELETE", path, null, confirm, status);
   }
 
   /** A {@code PUT} body that changes nothing. */
@@ -289,7 +306,9 @@ class ReconciledChangesApiTest extends ScheduleApiTestBase {
     if (statementOn != null) {
       params.put("statementOn", statementOn).put("accountUid", accounts);
     }
-    assertEquals(params, e.get("params"));
+    ObjectNode given = e.get("params").deepCopy();
+    assertTrue(given.remove("confirm").asText().matches("[0-9]{1,16}"), e.toString());
+    assertEquals(params, given);
   }
 
   private void assertUnfinished(JsonNode statement, long difference) throws Exception {
@@ -668,6 +687,40 @@ class ReconciledChangesApiTest extends ScheduleApiTestBase {
     assertEquals(uid(first), get(list(chq), 200).path("unfinishedUid").asText());
     JsonNode refused = send("POST", list(chq), input("2025-01-31", 0, 0), 409);
     assertError(refused, "STATEMENT_UNFINISHED", null);
+  }
+
+  // ---- the question changing -------------------------------------------------------------------
+
+  @Test
+  void anAnswerDoesNotCoverAnotherStatementThatTookThePlaceOfTheOneNamed() throws Exception {
+    String out = seed(chq, "2024-11-10", -900, "uncleared");
+    String in = seed(sav, "2024-11-10", 900, "cleared");
+    link(out, in);
+    JsonNode first = reconcile(sav, NOV, 0, 900);
+    JsonNode asked = delete(out, null, 409);
+    remove(first, null, 204);
+    exec("update txn set cleared_state = 'cleared' where uid = ?", in);
+    JsonNode second = reconcile(sav, END, 0, 900);
+    String before = snapshot();
+
+    JsonNode again = delete(out, answerTo(asked), 409);
+
+    assertAsks(asked, 1, 0, NOV, sav);
+    assertAsks(again, 1, 0, END, sav);
+    assertEquals(before, snapshot());
+    delete(out, 1, 204);
+    assertUnfinished(second, 900);
+  }
+
+  @Test
+  void anOtherSideMayChangeByMoreThanALongHolds() throws Exception {
+    String out = seed(chq, "2024-11-10", -Long.MAX_VALUE, "uncleared");
+    String in = seed(sav, "2024-11-10", Long.MAX_VALUE, "uncleared");
+    link(out, in);
+
+    put(out, withAmount(out, 2), null, 200);
+
+    assertEquals(-2, queryLong("select amount_cents from txn where uid = ?", in));
   }
 
   // ---- removing a statement --------------------------------------------------------------------

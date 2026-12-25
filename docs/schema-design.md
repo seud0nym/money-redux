@@ -2593,7 +2593,8 @@ account can be) and not accounts kept by valuation (`is_value_only`).
 - Changing its amount, deleting it, voiding it or moving it to another account makes its statement unfinished again. The
   app asks first, naming the statement, and the server refuses the change without that answer. Bringing a void one back
   and making it `cleared` or `uncleared` ask too, and so does each of these when it reaches the other side of a transfer.
-- The answer names how many reconciled transactions change, so that one reconciled since the question asks again.
+- The answer holds for the transactions and statements in the question only: if they have changed since, the app asks
+  again.
 - Only finishing a statement makes a transaction `reconciled`.
 - One moved to another account leaves the statement altogether: its `statement_id`, its `statement_cleared_before` row and
   any fee, interest or adjustment link to it go with the move (`v_chk_statement_links`).
