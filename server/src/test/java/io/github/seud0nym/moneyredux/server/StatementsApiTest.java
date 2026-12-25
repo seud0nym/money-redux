@@ -303,6 +303,15 @@ class StatementsApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void theListSaysWhetherTheAccountCameFromMoney() throws Exception {
+    assertFalse(get(list(chq), 200).get("fromMoney").asBoolean());
+
+    exec("update account set mny_id = 1 where uid = ?", chq);
+
+    assertTrue(get(list(chq), 200).get("fromMoney").asBoolean());
+  }
+
+  @Test
   void startingReturnsTheStatementAsEntered() throws Exception {
     JsonNode d = start(100, 250);
 
@@ -541,6 +550,7 @@ class StatementsApiTest extends ScheduleApiTestBase {
     assertEquals(-300, d.get("fee").get("amountCents").asLong());
     assertEquals("2024-12-30", d.get("fee").get("postedOn").asText());
     assertEquals(cat, d.get("fee").get("categoryUid").asText());
+    assertEquals("CANARY_BILLS", d.get("fee").get("categoryPath").get(0).asText());
     assertTrue(d.get("fee").get("ticked").asBoolean());
     assertTrue(isNull(d.get("interest"), "categoryUid"));
     assertEquals(Map.of(fee, true, entryUid(d, "interest"), true), listed(d));
@@ -1272,6 +1282,7 @@ class StatementsApiTest extends ScheduleApiTestBase {
             "/api/statements/{uid}", List.of("get", "put", "delete"),
             "/api/statements/{uid}/ticks", List.of("post"),
             "/api/statements/{uid}/adjustment", List.of("post"),
+            "/api/statements/{uid}/auto-balance", List.of("post"),
             "/api/statements/{uid}/finish", List.of("post"));
     for (Map.Entry<String, List<String>> e : expected.entrySet()) {
       assertNotNull(paths.get(e.getKey()), e.getKey());

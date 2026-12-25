@@ -2584,6 +2584,10 @@ account can be) and not accounts kept by valuation (`is_value_only`).
   everything up to the statement date; everything up to an earlier transaction, within 7 days before that date, where the
   running balance is the closing balance; everything but the fewest transactions, at most three, from those 7 days. The
   ones left out are marked. When several sets fit, the user chooses; when none does, nothing changes.
+  - Its answer replaces the ticks made before, so one dated after the statement date is unticked.
+  - The fees and interest the statement entered are always on it, whatever their date. Its adjustment can be left out.
+  - The earlier point can be just before the first transaction of the 7 days. When several fit, the latest is taken.
+  - The search is bounded. One cut short says so, and does not tick the only answer it found, as there may be others.
 
 **Finishing, postponing, discarding, undoing.**
 

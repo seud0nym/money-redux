@@ -1,36 +1,18 @@
-import {
-  Alert,
-  Anchor,
-  Button,
-  Group,
-  Loader,
-  Modal,
-  Stack,
-  Text,
-  TextInput,
-  Title,
-} from '@mantine/core'
+import { Alert, Anchor, Button, Group, Loader, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { useAccount, useAccounts } from '../accounts/useAccounts'
-import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
-import { today } from '../lib/date'
+import { canReconcile } from '../reconcile/statement'
 import { useFormatLocale } from '../settings/FormatSettings'
-import { emptyDraft } from './draft'
-import type { EntryContext } from './draft'
-import { EditEntry, EntryForm } from './EntryForm'
 import { matchesText } from './filter'
-import { ReconciledQuestion, reconciledChange } from './reconciled'
-import type { ReconciledChange } from './reconciled'
 import { RegisterGrid } from './RegisterGrid'
 import classes from './RegisterPage.module.css'
-import { isStale, useDeleteTxn, useRefresh } from './useEntry'
-import type { Deletion } from './useEntry'
+import { useEntryPanel } from './useEntryPanel'
 import { useRegister } from './useRegister'
-import type { Jump, RegisterRow, Range } from './useRegister'
+import type { Jump, Range } from './useRegister'
 
 /**
  * One account's register, opening at the newest rows, with the entry row under it: a new
@@ -58,102 +40,11 @@ function AccountRegister({ uid }: { uid: string }) {
   const [text, setText] = useState('')
   const needle = useDeferredValue(text.trim().toLocaleLowerCase(locale))
 
-  const accounts = useAccounts()
-  const [editing, setEditing] = useState<RegisterRow>()
-  // The uid being edited now: a delete that finishes late must not close another row's editor.
-  const editingUid = useRef<string | undefined>(undefined)
-  useEffect(() => {
-    editingUid.current = editing?.uid
-  }, [editing])
-  // The transaction to delete, and whether the editor asked (else the grid did).
-  const [deleting, setDeleting] = useState<Deletion & { fromEditor: boolean }>()
-  // What the delete does to reconciled transactions, once the server has asked.
-  const [reconciled, setReconciled] = useState<ReconciledChange>()
-  // Counts the editor's reloads after a stale delete, so it reads the transaction afresh.
-  const [reloads, setReloads] = useState(0)
-  // A new entry starts on the date of the last one saved, for runs of entries from one statement.
-  const [entryDate, setEntryDate] = useState(today)
-  // Counts the new entries started, so each starts afresh.
-  const [entries, setEntries] = useState(0)
-  // Whether a new entry row takes focus: after a new entry is saved or cancelled, not after an
-  // edit ends, which gives focus back to the grid.
-  const [focusEntry, setFocusEntry] = useState(false)
   const gridRef = useRef<HTMLDivElement>(null)
-  const remove = useDeleteTxn()
-  const refresh = useRefresh()
-
-  const accountList = useMemo(() => accounts.data?.accounts ?? [], [accounts.data])
-  const currency = account.data?.currency
-  // The entry row waits for the account list too: a transfer's label and other currency come
-  // from it, and an editor's draft is made once.
-  // Loaded once is enough: a later refresh that fails keeps the list, and the row being typed.
-  const accountsLoaded = accounts.data !== undefined
-  const ctx = useMemo<EntryContext | undefined>(() => {
-    if (!currency || !accountsLoaded || !minorUnits) return undefined
-    const names = new Map(accountList.map((a) => [a.uid, a]))
-    return {
-      accountUid: uid,
-      currency,
-      locale,
-      minorUnits,
-      currencyOf: (other) => names.get(other)?.currency,
-      transferLabel: (other) =>
-        t('register.entry.transferOption', { account: names.get(other)?.name ?? '' }),
-      pathSeparator: t('register.pathSeparator'),
-    }
-  }, [uid, currency, accountsLoaded, minorUnits, locale, accountList, t])
-
-  /** Back to a new entry, with focus back in the grid when an edit ends. */
-  function endEdit() {
-    setEditing(undefined)
-    setEntries((n) => n + 1)
-    setFocusEntry(false)
-    gridRef.current?.focus()
-  }
-
-  function confirmDelete() {
-    if (!deleting) return
-    remove.mutate(
-      {
-        uid: deleting.uid,
-        version: deleting.version,
-        confirmReconciled: reconciled?.confirm,
-      },
-      {
-        onError: (err) => setReconciled(reconciledChange(err)),
-        onSuccess: () => {
-          if (editingUid.current === deleting.uid) endEdit()
-          setDeleting(undefined)
-          gridRef.current?.focus()
-        },
-      },
-    )
-  }
-
-  /** Asks to delete a transaction at the version read: the register row's, or the editor's. */
-  function askDelete(uid: string | undefined, version: number, fromEditor: boolean) {
-    if (!uid) return
-    remove.reset()
-    setReconciled(undefined)
-    setDeleting({ uid, version, fromEditor })
-  }
-
-  /**
-   * After a delete refused because the transaction changed elsewhere: reads the register again,
-   * and, when the editor asked, the transaction too, so the change can be seen. The editor then
-   * starts afresh from the new read. A delete asked from the grid leaves an open editor's typing
-   * alone: its own save is refused if it is stale, and offers its own reload.
-   */
-  function reloadStale() {
-    if (deleting?.fromEditor) {
-      refresh(deleting.uid)
-      setReloads((n) => n + 1)
-    } else {
-      refresh()
-    }
-    setDeleting(undefined)
-    gridRef.current?.focus()
-  }
+  const panel = useEntryPanel(uid, gridRef)
+  const accounts = useAccounts()
+  const summary = accounts.data?.accounts?.find((a) => a.uid === uid)
+  const reconcilable = account.data && summary && canReconcile(summary)
 
   const register = useRegister(uid, range, jump)
   const { fetchPreviousPage, fetchNextPage } = register
@@ -218,15 +109,22 @@ function AccountRegister({ uid }: { uid: string }) {
     <Stack className={classes.page}>
       <Group justify="space-between">
         <Title order={1}>{account.data?.name ?? t('register.title')}</Title>
-        {account.data && (
-          <Anchor
-            component={Link}
-            to={`/accounts/${uid}/edit`}
-            aria-label={t('accounts.editNamed', { name: account.data.name })}
-          >
-            {t('accounts.edit')}
-          </Anchor>
-        )}
+        <Group>
+          {reconcilable && (
+            <Anchor component={Link} to={`/accounts/${uid}/reconcile`}>
+              {t('reconcile.start')}
+            </Anchor>
+          )}
+          {account.data && (
+            <Anchor
+              component={Link}
+              to={`/accounts/${uid}/edit`}
+              aria-label={t('accounts.editNamed', { name: account.data.name })}
+            >
+              {t('accounts.edit')}
+            </Anchor>
+          )}
+        </Group>
       </Group>
       <Group align="end" wrap="wrap">
         <TextInput
@@ -297,8 +195,8 @@ function AccountRegister({ uid }: { uid: string }) {
             loading={register.isFetching}
             loadPrevious={loadPrevious}
             loadNext={loadNext}
-            onEdit={setEditing}
-            onDelete={(row) => askDelete(row.uid, row.version, false)}
+            onEdit={panel.edit}
+            onDelete={panel.remove}
             gridRef={gridRef}
           />
           {empty && (
@@ -306,81 +204,7 @@ function AccountRegister({ uid }: { uid: string }) {
           )}
         </>
       )}
-      {accounts.isError && !accountsLoaded && (
-        <Alert color="red">
-          <Group justify="space-between">
-            <Text size="sm">{t('register.entry.accountsFailed')}</Text>
-            <Button size="xs" variant="default" onClick={() => void accounts.refetch()}>
-              {t('register.retry')}
-            </Button>
-          </Group>
-        </Alert>
-      )}
-      {ctx &&
-        (editing?.uid ? (
-          <EditEntry
-            key={`edit-${editing.uid}-${reloads}`}
-            uid={editing.uid}
-            ctx={ctx}
-            accounts={accountList}
-            autoFocus
-            onSaved={endEdit}
-            onCancel={endEdit}
-            onDelete={(version) => askDelete(editing.uid, version, true)}
-          />
-        ) : (
-          <EntryForm
-            key={`new-${entries}`}
-            initial={emptyDraft(entryDate, ctx.currency)}
-            ctx={ctx}
-            accounts={accountList}
-            autoFocus={focusEntry}
-            onSaved={(_, draft) => {
-              setEntryDate(draft.postedOn)
-              setEntries((n) => n + 1)
-              setFocusEntry(true)
-            }}
-            onCancel={() => {
-              setEntries((n) => n + 1)
-              setFocusEntry(true)
-            }}
-          />
-        ))}
-      <Modal
-        opened={deleting !== undefined}
-        onClose={() => setDeleting(undefined)}
-        title={t('register.entry.deleteTitle')}
-        closeButtonProps={{ 'aria-label': t('register.entry.close') }}
-      >
-        <Stack>
-          {reconciled ? (
-            <ReconciledQuestion change={reconciled} accounts={accountList} />
-          ) : (
-            <Text size="sm">{t('register.entry.deleteConfirm')}</Text>
-          )}
-          {remove.isError && !reconciled && <Alert color="red">{errorText(t, remove.error)}</Alert>}
-          <Group justify="end">
-            {/* The question takes focus from Delete, so that a second Enter does not answer it. */}
-            <Button
-              key={reconciled?.confirm ?? 'first'}
-              variant="default"
-              autoFocus={reconciled !== undefined}
-              onClick={() => setDeleting(undefined)}
-            >
-              {t('register.entry.cancel')}
-            </Button>
-            {isStale(remove.error) ? (
-              <Button onClick={reloadStale} data-autofocus>
-                {t('register.entry.reload')}
-              </Button>
-            ) : (
-              <Button color="red" loading={remove.isPending} onClick={confirmDelete} data-autofocus>
-                {reconciled ? t('register.entry.reconciled.delete') : t('register.entry.delete')}
-              </Button>
-            )}
-          </Group>
-        </Stack>
-      </Modal>
+      {panel.element}
     </Stack>
   )
 }

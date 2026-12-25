@@ -7,6 +7,8 @@ import java.util.List;
  * The body of {@code GET /api/accounts/{uid}/statements}.
  *
  * @param currency the account's currency
+ * @param fromMoney whether the account was imported from Money, so that a re-import removes its
+ *     statements
  * @param reconciledBalanceCents the account's reconciled balance: the opening balance to offer for
  *     the next statement
  * @param unfinishedUid the unfinished statement to open, or null. There can be several, as changing
@@ -18,6 +20,7 @@ import java.util.List;
 public record StatementList(
     String accountUid,
     String currency,
+    boolean fromMoney,
     long reconciledBalanceCents,
     @OpenApiNullable String unfinishedUid,
     List<StatementSummary> statements) {}

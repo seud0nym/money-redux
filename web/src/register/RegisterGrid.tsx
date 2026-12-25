@@ -1,4 +1,4 @@
-import { useMergedRef } from '@mantine/hooks'
+import { useMediaQuery, useMergedRef } from '@mantine/hooks'
 import { createColumnHelper, tableFeatures, useTable } from '@tanstack/react-table'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import type { Range } from '@tanstack/react-virtual'
@@ -30,7 +30,24 @@ const LAYOUT = [
   ['amount', '8rem', true],
   ['balance', '8rem', true],
 ] as const
-const TEMPLATE = LAYOUT.map(([, track]) => track).join(' ')
+type ColumnId = (typeof LAYOUT)[number][0]
+
+/** While reconciling, C comes first, so that it is in view however narrow the window. */
+const TICK_LAYOUT: readonly (readonly [ColumnId, string])[] = [
+  ['cleared', '3rem'],
+  ...LAYOUT.filter(([id]) => id !== 'cleared').map(([id, track]) => [id, track] as const),
+]
+/** And in a narrow window, only what a statement is matched by. */
+const NARROW_TICK_LAYOUT: readonly (readonly [ColumnId, string])[] = [
+  ['cleared', '3rem'],
+  ['date', '5.5rem'],
+  ['payee', 'minmax(5rem, 1fr)'],
+  ['amount', '6rem'],
+  ['balance', '6rem'],
+]
+/** The same width as Entry.module.css narrows at. */
+const NARROW = '(max-width: 48em)'
+
 const NUMERIC = new Set<string>(LAYOUT.filter(([, , numeric]) => numeric).map(([id]) => id))
 
 export interface RegisterGridProps {
@@ -53,6 +70,11 @@ export interface RegisterGridProps {
   onDelete?: (row: RegisterRow) => void
   /** The grid's focusable element, to give focus back to it. */
   gridRef?: Ref<HTMLDivElement>
+  /** Reconciling: C is a box ticked by a click on it, or Space on the selected row. */
+  tick?: {
+    isTicked: (row: RegisterRow) => boolean
+    toggle: (row: RegisterRow) => void
+  }
 }
 
 /**
@@ -74,17 +96,26 @@ export function RegisterGrid({
   onEdit,
   onDelete,
   gridRef,
+  tick,
 }: RegisterGridProps) {
   const { t } = useTranslation()
   const idPrefix = useId()
   const scrollRef = useRef<HTMLDivElement>(null)
   const ref = useMergedRef(scrollRef, gridRef)
+  // Read before the first paint, not after it: the columns would jump.
+  const narrow = useMediaQuery(NARROW, undefined, { getInitialValueInEffect: false })
+  const ticking = tick !== undefined
+  const layout = useMemo<readonly (readonly [ColumnId, string])[]>(() => {
+    if (!ticking) return LAYOUT.map(([id, track]) => [id, track] as const)
+    return narrow ? NARROW_TICK_LAYOUT : TICK_LAYOUT
+  }, [ticking, narrow])
+  const template = layout.map(([, track]) => track).join(' ')
 
   const columns = useMemo(() => {
     const date = dateFormatter(locale)
     const money = (cents: number) => formatMoney(cents, currency, digits, locale)
     const separator = t('register.pathSeparator')
-    return helper.columns([
+    const all = helper.columns([
       helper.accessor('postedOn', {
         id: 'date',
         header: () => t('register.column.date'),
@@ -129,7 +160,8 @@ export function RegisterGrid({
         cell: (c) => money(c.getValue()),
       }),
     ])
-  }, [t, locale, currency, digits])
+    return layout.map(([id]) => all.find((c) => c.id === id)!)
+  }, [t, locale, currency, digits, layout])
 
   const table = useTable({ features, columns, data: rows, getRowId: (r) => r.uid ?? '' })
   const tableRows = table.getRowModel().rows
@@ -245,6 +277,12 @@ export function RegisterGrid({
       onEdit(active)
       return
     }
+    if (active && e.key === ' ' && tick) {
+      e.preventDefault()
+      // Held down, it would tick and untick without end.
+      if (!e.repeat) tick.toggle(active)
+      return
+    }
     if (active && e.key === 'Delete' && onDelete) {
       e.preventDefault()
       onDelete(active)
@@ -272,7 +310,7 @@ export function RegisterGrid({
   return (
     <div
       ref={ref}
-      className={classes.grid}
+      className={ticking ? `${classes.grid} ${classes.ticking}` : classes.grid}
       role="grid"
       aria-label={t('register.grid')}
       aria-rowcount={count + 1}
@@ -284,7 +322,7 @@ export function RegisterGrid({
         role="row"
         aria-rowindex={1}
         className={classes.header}
-        style={{ gridTemplateColumns: TEMPLATE, height: HEADER_HEIGHT }}
+        style={{ gridTemplateColumns: template, height: HEADER_HEIGHT }}
       >
         {headers.map((h) => (
           <div
@@ -314,7 +352,7 @@ export function RegisterGrid({
               data-voided={row.original.voided || undefined}
               className={classes.row}
               style={{
-                gridTemplateColumns: TEMPLATE,
+                gridTemplateColumns: template,
                 height: ROW_HEIGHT,
                 transform: `translateY(${item.start - HEADER_HEIGHT}px)`,
               }}
@@ -324,15 +362,43 @@ export function RegisterGrid({
                 onEdit?.(row.original)
               }}
             >
-              {row.getAllCells().map((cell) => (
-                <div
-                  key={cell.id}
-                  role="gridcell"
-                  className={NUMERIC.has(cell.column.id) ? classes.numeric : undefined}
-                >
-                  <table.FlexRender cell={cell} />
-                </div>
-              ))}
+              {row.getAllCells().map((cell) =>
+                tick && cell.column.id === 'cleared' ? (
+                  <div
+                    key={cell.id}
+                    role="gridcell"
+                    className={classes.tickCell}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setActiveId(row.id)
+                      tick.toggle(row.original)
+                    }}
+                    // A double click is two ticks, not an edit.
+                    onDoubleClick={(e) => e.stopPropagation()}
+                  >
+                    <span
+                      role="checkbox"
+                      aria-checked={tick.isTicked(row.original)}
+                      aria-label={t('reconcile.tick', {
+                        date: dateFormatter(locale)(row.original.postedOn ?? ''),
+                        payee: row.original.payeeName ?? '',
+                        amount: formatMoney(row.original.amountCents, currency, digits, locale),
+                      })}
+                      className={classes.box}
+                    >
+                      {tick.isTicked(row.original) && t('register.state.cleared.mark')}
+                    </span>
+                  </div>
+                ) : (
+                  <div
+                    key={cell.id}
+                    role="gridcell"
+                    className={NUMERIC.has(cell.column.id) ? classes.numeric : undefined}
+                  >
+                    <table.FlexRender cell={cell} />
+                  </div>
+                ),
+              )}
             </div>
           )
         })}

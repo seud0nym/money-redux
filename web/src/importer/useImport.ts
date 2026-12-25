@@ -320,7 +320,7 @@ export function useImportEvents(): boolean {
         }
         // A statement changed, and with it the cleared state of its account's transactions.
         if (message.type === 'change' && message.entity === 'statement') {
-          for (const key of ['register', 'accounts', 'account']) {
+          for (const key of ['register', 'accounts', 'account', 'statement', 'statements']) {
             void client.invalidateQueries({ queryKey: [key] })
           }
           return

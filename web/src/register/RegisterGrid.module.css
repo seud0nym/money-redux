@@ -72,3 +72,35 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+/* The whole cell is the touch target, the height of the row and the width of the column. */
+.row > .tickCell {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 1px solid var(--mantine-color-text);
+  border-radius: var(--mantine-radius-xs);
+  font-weight: 700;
+}
+
+/* In a narrow window the ticking list shows fewer columns, so it need not scroll sideways. */
+@media (max-width: 48em) {
+  .ticking .header,
+  .ticking .row {
+    min-width: 29rem;
+    column-gap: var(--mantine-spacing-xs);
+    padding-inline: var(--mantine-spacing-xs);
+  }
+}
