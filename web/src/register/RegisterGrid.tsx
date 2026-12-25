@@ -266,9 +266,8 @@ export function RegisterGrid({
     return () => observer.disconnect()
   }, [])
 
-  // Read on as the view nears a loaded edge, or while there are no rows at all (a filter that
-  // matches none of those loaded). Before the grid has measured itself it shows no rows; that is
-  // not an edge, so nothing is read until it has.
+  // Read on as the view nears a loaded edge, or while there are no rows at all. Before the grid has
+  // measured itself it shows no rows; that is not an edge, so nothing is read until it has.
   const items = virtualizer.getVirtualItems()
   const { first, last } = items.length > 0 ? shown.current : {}
   useEffect(() => {
@@ -305,7 +304,7 @@ export function RegisterGrid({
       return
     }
     const screen = Math.max(1, Math.floor((viewHeight() - HEADER_HEIGHT) / ROW_HEIGHT) - 1)
-    // With no active row in view (a filter hid it), keys start from the first row shown.
+    // With no active row in view (it was deleted, say), keys start from the first row shown.
     const from = activeIndex >= 0 ? activeIndex : (first ?? 0)
     const moves: Record<string, number> = {
       ArrowDown: from + 1,

@@ -534,66 +534,105 @@ describe('date range', () => {
   })
 })
 
+// The server finds the matches (RegisterFilterTest there); the page sends the text and shows them.
 describe('text filter', () => {
-  const data = () => [
-    row(1, { payeeName: 'Canary Grocer' }),
-    row(2, { payeeName: 'Canary Fuel', memo: 'Weekly SHOP' }),
-    row(3, { payeeName: 'Canary Rent', categoryPath: ['Canary Housing', 'Canary Mortgage'] }),
-    row(4, {
-      payeeName: 'Canary Transfer',
-      amountCents: -100,
-      transfer: { accountUid: 'a-2', accountName: 'Canary Saver', txnUid: 't-x' },
-    }),
-    row(5, { payeeName: 'Canary Other', number: 'CK-7777' }),
-  ]
+  const type = (text: string) => userEvent.type(screen.getByLabelText('Filter'), text)
 
-  async function setup() {
-    mockApi(() => page(data()))
+  it('sends the text once typing pauses, and shows the rows the server answers with', async () => {
+    mockApi((q) => (q.q ? page([row(3), row(7)]) : page(rows(1, 30))))
     renderPage()
-    await findGrid()
-    await screen.findByText('Canary Grocer')
-  }
-
-  async function filterBy(text: string, hidden: string, shown: string) {
-    await setup()
-    await userEvent.type(screen.getByLabelText('Filter'), text)
-    await waitFor(() => expect(screen.queryByText(hidden)).not.toBeInTheDocument())
-    expect(screen.getByText(shown)).toBeInTheDocument()
-  }
-
-  it('hides rows that do not match the payee', () =>
-    filterBy('grocer', 'Canary Fuel', 'Canary Grocer'))
-
-  it('matches case-insensitively', () => filterBy('CANARY GROCER', 'Canary Fuel', 'Canary Grocer'))
-
-  it('matches the memo', () => filterBy('weekly shop', 'Canary Grocer', 'Canary Fuel'))
-
-  it('matches the category path', () => filterBy('mortgage', 'Canary Grocer', 'Canary Rent'))
-
-  it('matches the transfer account name', () =>
-    filterBy('saver', 'Canary Grocer', 'Canary Transfer'))
-
-  it('matches the number', () => filterBy('ck-7777', 'Canary Grocer', 'Canary Other'))
-
-  it('keeps reading earlier pages while no loaded row matches', async () => {
-    mockApi((q) =>
-      q.cursor === 'P'
-        ? page([row(1, { payeeName: 'Canary Needle' })])
-        : page(rows(11, 70), { prevCursor: 'P' }),
+    await screen.findByText('Canary Payee 030')
+    expect(registerQueries()[0].q).toBeUndefined()
+    await type('  Canary memo ')
+    await waitFor(() => expect(screen.queryByText('Canary Payee 030')).not.toBeInTheDocument())
+    expect(screen.getByText('Canary Payee 007')).toBeInTheDocument()
+    // The rows are as answered, not checked against the text again.
+    expect(screen.getByText('Canary Payee 003')).toBeInTheDocument()
+    expect(registerQueries()).toHaveLength(2)
+    expect(registerQueries()[1]).toEqual(
+      expect.objectContaining({ q: 'Canary memo', direction: 'backward' }),
     )
+    await waitFor(() => expect(rowOf('Canary Payee 007')).toHaveAttribute('aria-selected', 'true'))
+  })
+
+  it('reads one page for a text that matches nothing, and says so', async () => {
+    mockApi((q) => (q.q ? page([]) : page(rows(31, 90), { prevCursor: 'P' })))
+    renderPage()
+    await screen.findByText('Canary Payee 090')
+    await type('absent')
+    expect(await screen.findByText('No transactions match the filter.')).toBeInTheDocument()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(registerQueries()).toHaveLength(2)
+  })
+
+  it('keeps the filter and the dates when it reads on', async () => {
+    mockApi((q) => {
+      if (!q.q) return page(rows(31, 60))
+      return q.cursor === 'P' ? page([row(1)]) : page(rows(11, 20), { prevCursor: 'P' })
+    })
+    renderPage()
+    await screen.findByText('Canary Payee 060')
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2024-01-01' } })
+    await type('needle')
+    expect(await screen.findByText('Canary Payee 001')).toBeInTheDocument()
+    expect(registerQueries()).toContainEqual(
+      expect.objectContaining({
+        cursor: 'P',
+        direction: 'backward',
+        q: 'needle',
+        from: '2024-01-01',
+      }),
+    )
+  })
+
+  it('keeps the rows on screen while a changed text is read, then lands on the newest match', async () => {
+    let answer = () => {}
+    mockApi(() => page(rows(1, 60)))
+    const newest = get.getMockImplementation()!
+    get.mockImplementation(async (path: string, init: { params: { query?: Query } }) => {
+      if (path === REGISTER && init.params.query?.q) {
+        await new Promise<void>((resolve) => (answer = resolve))
+        return { data: page(rows(1, 40)), error: undefined }
+      }
+      return newest(path, init)
+    })
     renderPage()
     const grid = await findGrid()
-    await screen.findByText('Canary Payee 070')
-    // Landed at the bottom of 60 rows, far from the top edge: nothing reads the page before yet.
-    await waitFor(() => expect(grid.scrollTop).toBeGreaterThanOrEqual(bottomOf(60)))
-    expect(registerQueries()).not.toContainEqual(expect.objectContaining({ cursor: 'P' }))
-    await userEvent.type(screen.getByLabelText('Filter'), 'needle')
-    await waitFor(() =>
-      expect(registerQueries()).toContainEqual(
-        expect.objectContaining({ cursor: 'P', direction: 'backward' }),
-      ),
-    )
-    expect(await screen.findByText('Canary Needle')).toBeInTheDocument()
+    await screen.findByText('Canary Payee 060')
+    await type('needle')
+    await screen.findByLabelText('Loading more rows')
+    expect(await findGrid()).toBe(grid)
+    expect(screen.getByText('Canary Payee 060')).toBeInTheDocument()
+    answer()
+    await waitFor(() => expect(screen.queryByText('Canary Payee 060')).not.toBeInTheDocument())
+    await waitFor(() => expect(rowOf('Canary Payee 040')).toHaveAttribute('aria-selected', 'true'))
+    expect(screen.queryByLabelText('Loading more rows')).not.toBeInTheDocument()
+    expect((await findGrid()).scrollTop).toBe(bottomOf(40))
+  })
+
+  it('shows every row again when the filter is cleared', async () => {
+    mockApi((q) => (q.q ? page([row(3)]) : page(rows(1, 30))))
+    renderPage()
+    await screen.findByText('Canary Payee 030')
+    await type('needle')
+    await waitFor(() => expect(screen.queryByText('Canary Payee 030')).not.toBeInTheDocument())
+    await userEvent.clear(screen.getByLabelText('Filter'))
+    expect(await screen.findByText('Canary Payee 030')).toBeInTheDocument()
+    expect(registerQueries().at(-1)?.q).toBeUndefined()
+  })
+
+  it('reports a filter that could not be read, and Try again reads it', async () => {
+    let fail = true
+    mockApi((q) => (q.q ? (fail ? undefined : page([row(3)])) : page(rows(1, 30))))
+    renderPage()
+    await screen.findByText('Canary Payee 030')
+    await type('needle')
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    // The rows of the last filter are not left to look like matches.
+    expect(screen.queryByText('Canary Payee 030')).not.toBeInTheDocument()
+    fail = false
+    await userEvent.click(retry)
+    expect(await screen.findByText('Canary Payee 003')).toBeInTheDocument()
   })
 })
 

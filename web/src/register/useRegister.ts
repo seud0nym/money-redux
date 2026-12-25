@@ -9,10 +9,11 @@ type Page = components['schemas']['RegisterPage']
 /** Rows per request: big enough that a fast scroll rarely waits, well under the server's 500. */
 export const PAGE_SIZE = 200
 
-/** A date range, `YYYY-MM-DD`, both ends inclusive and optional. */
+/** Which rows to read: a date range, `YYYY-MM-DD`, both ends inclusive, and a text they hold. */
 export interface Range {
   from?: string
   to?: string
+  q?: string
 }
 
 /** Which rows a request reads. Cursor reads use the range; the others narrow it at a date. */
@@ -79,7 +80,7 @@ export async function readPage(
       return linked(await get(uid, { ...range, direction: 'backward' }, signal), 'end')
     case 'from': {
       const start = range.from && range.from > param.date ? range.from : param.date
-      const page = await get(uid, { from: start, to: range.to, direction: 'forward' }, signal)
+      const page = await get(uid, { ...range, from: start, direction: 'forward' }, signal)
       if (param.jump && !page.rows?.length) {
         // Nothing on or after the date jumped to: open at the newest rows instead. Only a jump does
         // this; as the link on from the page before a jump, an empty page is the answer.
@@ -93,11 +94,7 @@ export async function readPage(
     case 'before':
       return {
         ...linked(
-          await get(
-            uid,
-            { from: range.from, to: dayBefore(param.date), direction: 'backward' },
-            signal,
-          ),
+          await get(uid, { ...range, to: dayBefore(param.date), direction: 'backward' }, signal),
           'end',
         ),
         // This page ends the narrowed range, so its own nextCursor is null. A refetch rebuilds the
@@ -114,8 +111,10 @@ export async function readPage(
 
 /** An account's register as pages that grow in both directions, from the newest rows or a jump. */
 export function useRegister(uid: string, range: Range, jump?: Jump) {
+  const { q, ...dates } = range
+  const read = JSON.stringify([uid, dates.from, dates.to, jump])
   return useInfiniteQuery({
-    queryKey: ['register', uid, range.from ?? null, range.to ?? null, jump ?? null],
+    queryKey: ['register', read, q ?? null],
     // Passing the signal lets Query cancel a read nothing waits for any more: one for a selection
     // that was replaced, or for a register that was left. A cancelled read keeps no pages, so a
     // register opened again reads its newest rows afresh.
@@ -125,7 +124,10 @@ export function useRegister(uid: string, range: Range, jump?: Jump) {
       : { read: 'newest' }) as PageParam,
     getPreviousPageParam: (first) => first.prev,
     getNextPageParam: (last) => last.next,
-    // No automatic rereads: a refetch replays every loaded page, which a filter can make the whole
+    // While a filter is typed, the rows of the last one stay until the new ones are read.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === read ? previous : undefined,
+    // No automatic rereads: a refetch replays every loaded page, which scrolling can make the whole
     // range. Leaving the page drops the pages, so opening it again reads the newest rows afresh.
     gcTime: 0,
     staleTime: Infinity,
