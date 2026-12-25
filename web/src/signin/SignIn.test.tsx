@@ -324,6 +324,17 @@ describe('people in Settings', () => {
     await waitFor(() => expect(screen.queryByText(/power cut/)).not.toBeInTheDocument())
   })
 
+  it('asks again on coming back, for a change made elsewhere', async () => {
+    renderApp('/settings')
+    expect(await screen.findByText(`${NAME} (you)`)).toBeInTheDocument()
+    expect(screen.queryByText(/power cut/)).not.toBeInTheDocument()
+    server.unsynced = true
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(await screen.findByText(/A power cut could undo it/)).toBeInTheDocument()
+  })
+
   it('removes someone after your own password', async () => {
     server.post.mockResolvedValueOnce(refuse('SIGN_IN_FAILED'))
     server.post.mockImplementationOnce(() => {
@@ -490,6 +501,20 @@ describe('unlocking the book with your sign-in password', () => {
     expect(server.post).toHaveBeenLastCalledWith('/api/users/book-unlock/off', {
       ownPassword: 'CANARY_OWN',
     })
+  })
+
+  it('reads the accounts again after turning it on, which writes them', async () => {
+    server.unsynced = true
+    server.post.mockImplementationOnce(() => {
+      server.unsynced = false
+      return Promise.resolve({ data: { on: true } })
+    })
+    renderApp('/settings')
+    expect(await screen.findByText(/A power cut could undo it/)).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
+    await userEvent.type(screen.getByLabelText('Your sign-in password'), 'CANARY_OWN')
+    await userEvent.type(screen.getByLabelText("The book's password"), `${PASSWORD}{Enter}`)
+    await waitFor(() => expect(screen.queryByText(/power cut/)).not.toBeInTheDocument())
   })
 
   it('does what the form was opened for, though another window has turned it on meanwhile', async () => {

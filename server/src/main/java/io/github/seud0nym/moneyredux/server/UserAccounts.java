@@ -163,8 +163,8 @@ final class UserAccounts {
 
   /** Tries the folder's sync again, if the last one failed. */
   void syncIfUnsynced() {
-    if (unsynced && syncFolder()) {
-      log.event(Code.SIGN_IN_FILE_SYNCED).emit();
+    if (unsynced) {
+      syncFolder();
     }
   }
 
@@ -406,15 +406,17 @@ final class UserAccounts {
    * Syncs the folder, so that the file now in place is the one found after a power cut. If it
    * cannot, the file is still in use, and {@link #unsynced} until a later sync.
    */
-  private boolean syncFolder() {
+  private void syncFolder() {
     try {
       folderSync.sync(file);
-      unsynced = false;
+      if (unsynced) {
+        log.event(Code.SIGN_IN_FILE_SYNCED).emit();
+        unsynced = false;
+      }
     } catch (IOException | RuntimeException e) {
       unsynced = true;
       log.event(Code.SIGN_IN_FILE_NOT_SYNCED).with(Field.EXCEPTION, e).emit();
     }
-    return !unsynced;
   }
 
   /** Writes an owner-only file through to the disk, in place of one an earlier write left. */

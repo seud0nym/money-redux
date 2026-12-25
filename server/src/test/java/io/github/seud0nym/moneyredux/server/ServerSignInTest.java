@@ -45,6 +45,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -97,6 +98,9 @@ class ServerSignInTest {
 
   /** Makes the data folder's sync fail, as a failing disk would. */
   private volatile boolean syncFails;
+
+  /** How many of the next syncs fail, whatever {@link #syncFails} says. */
+  private final AtomicInteger failingSyncs = new AtomicInteger();
 
   private record Resp(int status, String body, java.net.http.HttpHeaders headers) {
     JsonNode json() throws Exception {
@@ -179,7 +183,7 @@ class ServerSignInTest {
         new PasswordKey.Params(64, 1, 1),
         null,
         file -> {
-          if (syncFails) {
+          if (failingSyncs.getAndDecrement() > 0 || syncFails) {
             throw new IOException();
           }
           KeyFile.syncFolder(file);
@@ -461,6 +465,19 @@ class ServerSignInTest {
     removed = post("/api/users/remove", removal(userId(BOB, alice), PW), alice);
     assertTrue(unsynced(removed));
     assertEquals(List.of(ALICE + ":true"), users(removed));
+  }
+
+  @Test
+  void aRecoveryByTheNextChangesOwnSyncIsLoggedToo() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    syncFails = true;
+    assertTrue(unsynced(post("/api/users", newUser(BOB, BOB_PW, PW), alice)));
+    syncFails = false;
+    // The retry before the next write fails, and the sync after it succeeds.
+    failingSyncs.set(1);
+    assertFalse(unsynced(post("/api/users/remove", removal(userId(BOB, alice), PW), alice)));
+    assertEquals(1, logged("sign_in.file_synced"));
   }
 
   @Test
