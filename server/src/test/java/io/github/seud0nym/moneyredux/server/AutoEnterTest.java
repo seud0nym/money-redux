@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -55,6 +56,8 @@ class AutoEnterTest extends ScheduleApiTestBase {
     return imports;
   }
 
+  // Repeated, as JUnit does not run an override without it.
+  @AfterEach
   @Override
   void stop() throws Exception {
     extract.countDown();
