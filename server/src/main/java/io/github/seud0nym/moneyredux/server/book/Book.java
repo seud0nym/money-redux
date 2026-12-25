@@ -42,6 +42,7 @@ import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfo;
+import org.flywaydb.core.api.MigrationVersion;
 import org.flywaydb.core.api.output.MigrateResult;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
@@ -506,6 +507,29 @@ public final class Book implements AutoCloseable {
       }
     }
     return bytes;
+  }
+
+  /**
+   * Makes the tables of an earlier schema version, or the current one, in the empty file at {@code
+   * file}: for the restore of an export (D13), whose rows are of the schema it was made with. The
+   * caller closes the book, and {@link #open} then brings it up to date.
+   *
+   * @param dataKey as for {@link #create(Path, byte[], Log)}
+   * @throws BookException {@code OPEN_FAILED} or {@code MIGRATION_FAILED}
+   */
+  static Book createAt(Path file, byte[] dataKey, int schemaVersion, Log log) {
+    requireUsable(file, log);
+    Book book = connect(file, false, dataKey, ConnectionFactory.BOOK_CACHE_KIB, log);
+    boolean migrated = false;
+    try {
+      book.migrate(MIGRATIONS, MigrationVersion.fromVersion(String.valueOf(schemaVersion)));
+      migrated = true;
+    } finally {
+      if (!migrated) {
+        releaseAfter(book.dataSource, log);
+      }
+    }
+    return book;
   }
 
   /**
@@ -1004,11 +1028,16 @@ public final class Book implements AutoCloseable {
   }
 
   private void migrate(String migrations) {
+    migrate(migrations, MigrationVersion.LATEST);
+  }
+
+  private void migrate(String migrations, MigrationVersion target) {
     try {
       MigrateResult result =
           Flyway.configure()
               .dataSource(dataSource)
               .locations(migrations)
+              .target(target)
               .validateOnMigrate(true)
               .load()
               .migrate();

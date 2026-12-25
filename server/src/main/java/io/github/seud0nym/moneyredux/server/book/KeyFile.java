@@ -39,6 +39,7 @@ import java.util.Objects;
 import java.util.Set;
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
+import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
@@ -272,6 +273,27 @@ public final class KeyFile {
       return open(key, wrap);
     } finally {
       Arrays.fill(key, (byte) 0);
+    }
+  }
+
+  /**
+   * What an export says of its book's data key (D13), so that a restore can tell another book's key
+   * from it: there is no encrypted file to try the key on. An HMAC-SHA256 under the data key, which
+   * is random and as long as the hash, so it gives nothing of the key away and no guess is easier
+   * for it.
+   */
+  static byte[] keyCheck(byte[] dataKey) {
+    requireDataKey(dataKey);
+    RawKey k = new RawKey(dataKey);
+    try {
+      Mac mac = Mac.getInstance("HmacSHA256");
+      mac.init(k);
+      return mac.doFinal("money-redux export key check".getBytes(UTF_8));
+    } catch (GeneralSecurityException e) {
+      // Every JDK has it; reported by class name only.
+      throw new IllegalStateException(e.getClass().getName());
+    } finally {
+      k.destroy();
     }
   }
 

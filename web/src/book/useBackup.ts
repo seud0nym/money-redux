@@ -14,21 +14,25 @@ import {
   useStateChange,
 } from './useBook'
 
-/** The name a backup is saved under: its day, and never the book's own name. */
-export function backupFileName(now: Date) {
+/** A file that holds the whole book: a full backup, or an export as JSON. */
+export type CopyKind = 'backup' | 'export'
+
+/** The name such a file is saved under: its day, and never the book's own name. */
+export function copyFileName(kind: CopyKind, now: Date) {
   const two = (n: number) => String(n).padStart(2, '0')
   const day = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
-  return `money-redux-backup-${day}.age`
+  return `money-redux-${kind}-${day}.age`
 }
 
-export interface BackupRequest {
-  backupPassword: Secret
+export interface CopyRequest {
+  /** What the file is to be opened with: the backup password or the export password. */
+  filePassword: Secret
   /** The book's own, where it is asked for ({@link useBookPasswordAsked}). */
   password?: Secret
 }
 
 /**
- * Whether a backup, and a restore over the open book, need its password typed again: in server mode,
+ * Whether a backup, an export, and a restore over the open book, need its password typed again: in server mode,
  * the only one with a sign-in, where an open book is open to everyone who is signed in. A book that
  * is not encrypted has none.
  */
@@ -37,18 +41,28 @@ export function useBookPasswordAsked(): boolean {
   return book?.signedIn === true && book.encrypted === true
 }
 
-/** Makes a full backup with its own password (docs/schema-design.md D13), and saves it as a file. */
-export function useBackUp() {
+/**
+ * Makes a full backup or a JSON export with its own password (docs/schema-design.md D13), and saves
+ * it as a file.
+ */
+export function useMakeCopy(kind: CopyKind) {
   return useMutation({
     ...ALWAYS,
     ...SECRET_MUTATION,
-    mutationFn: async ({ backupPassword, password }: BackupRequest) => {
-      const { data, error } = await api.POST('/api/book/backup', {
-        body: { backupPassword: backupPassword.take(), password: password?.take() },
-        parseAs: 'blob',
-      })
+    mutationFn: async ({ filePassword, password }: CopyRequest) => {
+      const own = { password: password?.take() }
+      const { data, error } =
+        kind === 'backup'
+          ? await api.POST('/api/book/backup', {
+              body: { backupPassword: filePassword.take(), ...own },
+              parseAs: 'blob',
+            })
+          : await api.POST('/api/book/export', {
+              body: { exportPassword: filePassword.take(), ...own },
+              parseAs: 'blob',
+            })
       if (error || !data) throw apiError(error)
-      saveFile(data as unknown as Blob, backupFileName(new Date()))
+      saveFile(data as unknown as Blob, copyFileName(kind, new Date()))
     },
   })
 }
@@ -68,7 +82,7 @@ export interface RestoreRequest {
 }
 
 /**
- * Restores a backup. The server checks all of it before a book is replaced. Over an open one, the
+ * Restores a backup or an export. The server checks all of it before a book is replaced. Over an open one, the
  * window then shows the screen that says the book cannot be used, which unmounts the form, so what
  * came of it is recorded for Settings to report ({@link setRekeyDone}).
  */

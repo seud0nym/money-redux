@@ -80,6 +80,7 @@ class ServerModeSecretsTest {
           new Route("POST", "/api/book/machine-key", PW_BODY),
           new Route("POST", "/api/book/machine-key/revoke", PW_BODY),
           new Route("POST", "/api/book/backup", "{\"backupPassword\":\"" + PASSWORD + "\"}"),
+          new Route("POST", "/api/book/export", "{\"exportPassword\":\"" + PASSWORD + "\"}"),
           // Refused before its body is read, so the kind of body does not matter.
           new Route("POST", "/api/book/restore", "{\"backupPassword\":\"" + PASSWORD + "\"}"),
           new Route("POST", "/api/book/lock", null));

@@ -276,7 +276,7 @@ Decision: `docs/schema-design.md` D18.5. In server mode a password or a key must
 request or in a response. Every route that carries one (signing in, with a password or through an OIDC provider, the
 first account, adding and removing accounts, letting a sign-in password unlock the book, unlock, setup, encrypt, remove
 encryption, change password, replace the recovery key, *Show recovery key*, the machine key, every import of a Money
-file, with a password or without, the claim and confirmation of its recovery key, backup and restore, and *Lock now*,
+file, with a password or without, the claim and confirmation of its recovery key, backup, export and restore, and *Lock now*,
 which only a window that could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:
 
 - the client is loopback (the app on the server itself), or
@@ -356,6 +356,15 @@ with a backup password. It holds the whole book and, for an encrypted book, its 
   machine key file holds a newer one, the next start is locked, until a new machine key is made.
 - Any `age` tool opens the file with the backup password (`age -d`); inside is a zip with `manifest.json`, `book.keys`
   and `book.db`.
+
+*Settings → Backup → Export this book* makes `money-redux-export-<date>.age` (`POST /api/book/export`), with an export
+password. It holds the book's rows as JSON, for use without the app: `age -d` opens it, and inside the zip is
+`tables/<table>.json` for each table. In server mode it asks for the book's password as a backup does.
+
+- **The export password alone protects the rows,** also those of an encrypted book. For safe keeping, make a backup.
+- **To restore one,** choose *Restore from a backup* and give the export password as the backup password. An encrypted
+  book also needs its own password or recovery key, and stays encrypted with them.
+- It does not hold the records of deleted rows, or the counts of past imports.
 
 ## Standalone lifecycle
 

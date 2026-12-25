@@ -101,16 +101,20 @@ final class ConnectionFactory {
    * book {@code like} is open on. Its own copy of the key is the caller's to {@link #forget}.
    */
   static DataSource checkOf(Path copy, DataSource like) {
-    DataSource source = like instanceof PooledDataSource pool ? pool.source() : like;
-    if (!(source instanceof KeyedDataSource keyed)) {
-      return checkOf(copy, (byte[]) null);
-    }
-    byte[] key = keyed.key();
+    byte[] key = keyOf(like);
     try {
       return checkOf(copy, key);
     } finally {
-      Arrays.fill(key, (byte) 0);
+      if (key != null) {
+        Arrays.fill(key, (byte) 0);
+      }
     }
+  }
+
+  /** A copy of the data key a data source from this class holds, the caller's to zero, or null. */
+  static byte[] keyOf(DataSource dataSource) {
+    DataSource source = dataSource instanceof PooledDataSource pool ? pool.source() : dataSource;
+    return source instanceof KeyedDataSource keyed ? keyed.key() : null;
   }
 
   /**

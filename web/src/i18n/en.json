@@ -479,7 +479,7 @@
     "BOOK_PASSWORD_NEEDED": "This server asks for the password of the book you have open too. Enter it, then try again.",
     "BOOK_PASSWORD_WRONG": "That is not the password of the book you have open. If you no longer have it, lock the book, then choose Restore from a backup on the unlock screen.",
     "BACKUP_PASSWORD_WRONG": "That is not the backup's password.",
-    "BACKUP_INVALID": "This file is not a complete backup of a book: it is damaged, cut off or something else. Nothing was changed.",
+    "BACKUP_INVALID": "This file is not a complete backup or export of a book: it is damaged, cut off or something else. Nothing was changed.",
     "BACKUP_TOO_NEW": "This backup was made by a newer version of the app. Update the app, then restore it.",
     "BACKUP_KEY_FILE_INVALID": "The password cannot open the book in this backup. Use its recovery key instead.",
     "BACKUP_BOOK_SECRET_NEEDED": "The book in this backup is encrypted. Enter its password or its recovery key too.",
@@ -1108,7 +1108,7 @@
       "made": "The backup is made, and your browser has saved it or is asking where to. Its password is not kept anywhere: make sure you have it.",
       "keyFile": "The book's key file is missing or damaged, so a backup made now could not be opened with the book's password. In Security above, change the password with the recovery key, then make the backup.",
       "restoreTitle": "Restore from a backup",
-      "restoreIntro": "All of the backup is checked before anything is replaced.",
+      "restoreIntro": "This also takes an export: its export password goes where the backup password is asked for. All of the file is checked before anything is replaced.",
       "file": "Backup file",
       "bookPassword": "Password of the book in the backup",
       "bookPasswordHint": "The one the book had when the backup was made. Leave it empty if that book was not encrypted.",
@@ -1131,6 +1131,24 @@
       "bookSecretWrong": "The backup password is right, but that does not open the book inside it. The book has the password and recovery key it had when the backup was made.",
       "back": "Back",
       "hide": "Hide"
+    },
+    "export": {
+      "makeTitle": "Export this book",
+      "makeIntro": "An export is one file that holds the whole book as JSON, a text format other programs can read, so that your records do not depend on this app. The file is encrypted with its own password, the export password, in an open format named age. Restore from a backup takes it too. For safe keeping, make a backup instead.",
+      "inside": "Unlike in a backup, the rows are not encrypted a second time: whoever opens the file with the export password can read the whole book, without the book's own password. To restore it you need the export password, and then the password or the recovery key the book has now, even if you change them later.",
+      "insidePlain": "This book is not encrypted, and the export password is all that protects it in the export.",
+      "strength": "Choose a strong export password. Someone who gets the file can guess at it for as long as they like: only the password's strength protects your records, and how slow scrypt makes each guess. The file also holds the book's key file. Once it is open, the book's password can be guessed at too, each guess slowed by Argon2id.",
+      "strengthPlain": "Choose a strong export password. Someone who gets the file can guess at it for as long as they like: only the password's strength protects it, and how slow scrypt makes each guess.",
+      "password": "Export password",
+      "passwordAgain": "Type the export password again",
+      "lost": "No one can open an export without its password, the project included.",
+      "make": "Make an export",
+      "made": "The export is made, and your browser has saved it or is asking where to. Its password is not kept anywhere: make sure you have it.",
+      "keyFile": "The book's key file is missing or damaged, so an export made now could not be restored with the book's password. In Security above, change the password with the recovery key, then make the export.",
+      "ownPasswordWrong": "That is not the password of the book you have open. If you are sure that it is, the book's key file may be missing or damaged. In Security above, change the password with the recovery key, then make the export.",
+      "failed": "The export could not be made. The server's disk may be full, or the book may be damaged: the server's log has the reason.",
+      "tooLarge": "The export would be too large for the app to restore, so none was made.",
+      "unchecked": "This book was opened with its recovery key, so the app cannot tell whether its password would restore the export. Lock the book and unlock it with its password, or change the password in Security above. Then make the export."
     }
   },
   "lists": {

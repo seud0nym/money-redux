@@ -12,7 +12,7 @@ import { DamagedBookPage } from './DamagedBookPage'
 import { SetupPage } from './SetupPage'
 import { UnlockPage } from './UnlockPage'
 import { applyBookStatus, BOOK_STATE_KEY, setRekeyDone, useKnownBookState } from './useBook'
-import { backupFileName, type BackupRequest } from './useBackup'
+import { copyFileName, type CopyRequest } from './useBackup'
 
 // Synthetic values only.
 const BACKUP_PASSWORD = 'CANARY_BACKUP_PASSWORD_51f0'
@@ -125,13 +125,15 @@ describe('making a backup', () => {
     const kept = client
       .getMutationCache()
       .getAll()
-      .map((m) => (m.state.variables as BackupRequest | undefined)?.backupPassword.take())
+      .map((m) => (m.state.variables as CopyRequest | undefined)?.filePassword.take())
     expect(kept.join('')).toBe('')
     click.mockRestore()
   })
 
   it('names the file by its local day', () => {
-    expect(backupFileName(new Date(2026, 0, 5, 23, 59))).toBe('money-redux-backup-2026-01-05.age')
+    const day = new Date(2026, 0, 5, 23, 59)
+    expect(copyFileName('backup', day)).toBe('money-redux-backup-2026-01-05.age')
+    expect(copyFileName('export', day)).toBe('money-redux-export-2026-01-05.age')
   })
 
   it.each(['BOOK_KEY_FILE_MISSING', 'BOOK_KEY_FILE_INVALID', 'UNLOCK_FAILED'])(
@@ -192,6 +194,95 @@ describe('making a backup', () => {
     expect(screen.getByTestId('secrets-blocked')).toBeInTheDocument()
     expect(screen.queryByLabelText('Backup password')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Restore from a backup' })).toBeNull()
+  })
+})
+
+describe('exporting the book', () => {
+  const EXPORT_PASSWORD = 'CANARY_EXPORT_PASSWORD_51f0'
+
+  async function fillExport() {
+    await userEvent.click(button('Export this book'))
+    await userEvent.type(screen.getByLabelText('Export password'), EXPORT_PASSWORD)
+    await userEvent.type(screen.getByLabelText('Type the export password again'), EXPORT_PASSWORD)
+  }
+
+  it('says what protects an export against guessing, and what does not', async () => {
+    renderWith(<BackupSettings />, clientFor('UNLOCKED', true))
+    await userEvent.click(button('Export this book'))
+    expect(
+      screen.getByText(/only the password's strength protects your records.*scrypt.*Argon2id/),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/the rows are not encrypted a second time/)).toBeInTheDocument()
+    cleanup()
+    renderWith(<BackupSettings />, clientFor('UNLOCKED', false))
+    await userEvent.click(button('Export this book'))
+    expect(screen.getByText(/all that protects it in the export/)).toBeInTheDocument()
+    expect(screen.getByText(/Choose a strong export password.*scrypt/)).toBeInTheDocument()
+    expect(screen.queryByText(/the rows are not encrypted a second time/)).toBeNull()
+  })
+
+  it('sends the export password once it is typed twice, and saves the file', async () => {
+    const created = vi.fn(() => 'blob:export')
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: created, revokeObjectURL: vi.fn() }))
+    let savedAs = ''
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      savedAs = this.download
+    })
+    const blob = new Blob(['age'])
+    post.mockResolvedValueOnce({ data: blob })
+    renderWith(<BackupSettings />, clientFor('UNLOCKED', true))
+    await fillExport()
+    const again = screen.getByLabelText('Type the export password again')
+    await userEvent.type(again, 'x')
+    await userEvent.click(button('Make an export'))
+    expect(post).not.toHaveBeenCalled()
+    await userEvent.type(again, '{Backspace}')
+    await userEvent.click(button('Make an export'))
+
+    expect(await screen.findByText(/The export is made/)).toBeInTheDocument()
+    expect(post).toHaveBeenCalledWith('/api/book/export', {
+      body: { exportPassword: EXPORT_PASSWORD },
+      parseAs: 'blob',
+    })
+    expect(created).toHaveBeenCalledWith(blob)
+    expect(savedAs).toMatch(/^money-redux-export-\d{4}-\d\d-\d\d\.age$/)
+    expect(screen.getByLabelText('Export password')).toHaveValue('')
+    click.mockRestore()
+  })
+
+  it.each([
+    ['BACKUP_FAILED', /export could not be made/],
+    ['BACKUP_TOO_LARGE', /export would be too large/],
+    ['BACKUP_PASSWORD_UNCHECKED', /Then make the export/],
+    ['BOOK_KEY_FILE_MISSING', /then make the export/],
+  ])('says why there is no export (%s)', async (code, text) => {
+    post.mockResolvedValueOnce(refused(code))
+    renderWith(<BackupSettings />, clientFor('UNLOCKED', true))
+    await fillExport()
+    await userEvent.click(button('Make an export'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
+  })
+
+  it('asks for the book’s password too in server mode, and keeps nothing typed on Back', async () => {
+    post.mockResolvedValueOnce(refused('UNLOCK_FAILED'))
+    renderWith(<BackupSettings />, clientFor('UNLOCKED', true, true, true))
+    await fillExport()
+    expect(button('Make an export')).toBeDisabled()
+    // The first is the backup form's.
+    const own = screen.getAllByLabelText('Password of the book you have open')[1]
+    await userEvent.type(own, OWN_PASSWORD)
+    await userEvent.click(button('Make an export'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /not the password of the book you have open.*then make the export/,
+    )
+    expect(post.mock.calls[0][1]).toMatchObject({
+      body: { exportPassword: EXPORT_PASSWORD, password: OWN_PASSWORD },
+    })
+    await userEvent.click(button('Back'))
+    await userEvent.click(button('Export this book'))
+    expect(screen.getByLabelText('Export password')).toHaveValue('')
   })
 })
 

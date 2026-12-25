@@ -15,7 +15,13 @@ import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
 import { NewPassword } from './EncryptionSettings'
 import { SecretsBlockedNotice } from './SecretsBlockedNotice'
-import { type RestoreOver, useBackUp, useBookPasswordAsked, useRestore } from './useBackup'
+import {
+  type CopyKind,
+  type RestoreOver,
+  useBookPasswordAsked,
+  useMakeCopy,
+  useRestore,
+} from './useBackup'
 import {
   Secret,
   setRekeyDone,
@@ -31,12 +37,13 @@ const KEY_FILE = new Set(['BOOK_KEY_FILE_MISSING', 'BOOK_KEY_FILE_INVALID', 'UNL
 const codeOf = (error: unknown) => (error instanceof ApiError ? error.code : undefined)
 
 /**
- * Settings → Backup (docs/schema-design.md D13, D18.7): a full backup with its own password, and
- * restoring one over the open book. Passwords and keys are held in component state only.
+ * Settings → Backup (docs/schema-design.md D13, D18.7): a full backup with its own password, an
+ * export as JSON with its own, and restoring either over the open book. Passwords and keys are held in component state only.
  */
 export function BackupSettings() {
   const { t } = useTranslation()
   const data = useKnownBookState()
+  const [exporting, setExporting] = useState(false)
   const [restoring, setRestoring] = useState(false)
   if (data?.state !== 'UNLOCKED') return null
   return (
@@ -47,7 +54,21 @@ export function BackupSettings() {
         <SecretsBlockedNotice />
       ) : (
         <>
-          <MakeBackup encrypted={data.encrypted === true} />
+          <MakeCopy kind="backup" encrypted={data.encrypted === true} />
+          {exporting ? (
+            <MakeCopy
+              kind="export"
+              encrypted={data.encrypted === true}
+              onBack={() => setExporting(false)}
+            />
+          ) : (
+            <Stack gap="sm">
+              <Title order={3}>{t('book.export.makeTitle')}</Title>
+              <Button variant="default" w="fit-content" onClick={() => setExporting(true)}>
+                {t('book.export.makeTitle')}
+              </Button>
+            </Stack>
+          )}
           <Stack gap="sm">
             <Title order={3}>{t('book.backup.restoreTitle')}</Title>
             {restoring ? (
@@ -97,10 +118,25 @@ export function RestorePendingNotice() {
   )
 }
 
-/** Back up this book: the backup password twice, then the file. */
-function MakeBackup({ encrypted }: { encrypted: boolean }) {
+/** What the server's reasons for making no export say, where its own texts are about a backup. */
+const EXPORT_ERRORS = {
+  BACKUP_FAILED: 'book.export.failed',
+  BACKUP_TOO_LARGE: 'book.export.tooLarge',
+  BACKUP_PASSWORD_UNCHECKED: 'book.export.unchecked',
+} as const
+
+/** Back up or export this book: the file's own password twice, then the file. */
+function MakeCopy({
+  kind,
+  encrypted,
+  onBack,
+}: {
+  kind: CopyKind
+  encrypted: boolean
+  onBack?: () => void
+}) {
   const { t } = useTranslation()
-  const backUp = useBackUp()
+  const make = useMakeCopy(kind)
   const busy = useBookChangeBusy()
   const asked = useBookPasswordAsked()
   const [bookPassword, setBookPassword] = useState('')
@@ -113,10 +149,10 @@ function MakeBackup({ encrypted }: { encrypted: boolean }) {
     setTried(true)
     if (!password || password !== again || (asked && !bookPassword) || busy) return
     const typed = {
-      backupPassword: new Secret(password),
+      filePassword: new Secret(password),
       password: asked ? new Secret(bookPassword) : undefined,
     }
-    backUp.mutate(typed, {
+    make.mutate(typed, {
       onSettled: () => setBookPassword(''),
       onSuccess: () => {
         setPassword('')
@@ -127,36 +163,37 @@ function MakeBackup({ encrypted }: { encrypted: boolean }) {
   }
 
   const message = () => {
-    const code = codeOf(backUp.error) ?? ''
-    if (asked && code === 'UNLOCK_FAILED') return t('book.backup.ownPasswordWrong')
-    return KEY_FILE.has(code) ? t('book.backup.keyFile') : errorText(t, backUp.error)
+    const code = codeOf(make.error) ?? ''
+    if (asked && code === 'UNLOCK_FAILED') return t(`book.${kind}.ownPasswordWrong`)
+    if (kind === 'export' && code in EXPORT_ERRORS) {
+      return t(EXPORT_ERRORS[code as keyof typeof EXPORT_ERRORS])
+    }
+    return KEY_FILE.has(code) ? t(`book.${kind}.keyFile`) : errorText(t, make.error)
   }
 
   return (
     <form onSubmit={submit} noValidate autoComplete="off">
       <Stack gap="sm">
-        <Title order={3}>{t('book.backup.makeTitle')}</Title>
-        <Text size="sm">{t('book.backup.makeIntro')}</Text>
-        <Text size="sm">{encrypted ? t('book.backup.inside') : t('book.backup.insidePlain')}</Text>
+        <Title order={3}>{t(`book.${kind}.makeTitle`)}</Title>
+        <Text size="sm">{t(`book.${kind}.makeIntro`)}</Text>
         <Text size="sm">
-          {encrypted ? t('book.backup.strength') : t('book.backup.strengthPlain')}
+          {encrypted ? t(`book.${kind}.inside`) : t(`book.${kind}.insidePlain`)}
         </Text>
-        {backUp.error && (
+        <Text size="sm">
+          {encrypted ? t(`book.${kind}.strength`) : t(`book.${kind}.strengthPlain`)}
+        </Text>
+        {make.error && (
           <Alert color="red" role="alert">
             {message()}
           </Alert>
         )}
-        {backUp.isSuccess && (
+        {make.isSuccess && (
           <Alert color="green" role="status">
-            {t('book.backup.made')}
+            {t(`book.${kind}.made`)}
           </Alert>
         )}
         {asked && (
-          <OwnPassword
-            value={bookPassword}
-            onChange={setBookPassword}
-            disabled={backUp.isPending}
-          />
+          <OwnPassword value={bookPassword} onChange={setBookPassword} disabled={make.isPending} />
         )}
         <NewPassword
           password={password}
@@ -164,18 +201,23 @@ function MakeBackup({ encrypted }: { encrypted: boolean }) {
           onPassword={setPassword}
           onAgain={setAgain}
           tried={tried}
-          labels={{ password: t('book.backup.password'), again: t('book.backup.passwordAgain') }}
-          disabled={backUp.isPending}
+          labels={{ password: t(`book.${kind}.password`), again: t(`book.${kind}.passwordAgain`) }}
+          disabled={make.isPending}
         />
-        <Text size="sm">{t('book.backup.lost')}</Text>
+        <Text size="sm">{t(`book.${kind}.lost`)}</Text>
         <Group>
           <Button
             type="submit"
-            loading={backUp.isPending}
+            loading={make.isPending}
             disabled={!password || (asked && !bookPassword) || busy}
           >
-            {t('book.backup.make')}
+            {t(`book.${kind}.make`)}
           </Button>
+          {onBack && (
+            <Button variant="subtle" onClick={onBack} disabled={make.isPending}>
+              {t('book.backup.back')}
+            </Button>
+          )}
         </Group>
       </Stack>
     </form>
@@ -226,7 +268,7 @@ const REPLACES = {
 } as const
 
 /**
- * Restore from a backup: the file, its password, and the password or recovery key of the book in it.
+ * Restore from a backup or an export: the file, its password, and the password or recovery key of the book in it.
  *
  * @param over what the backup's book takes the place of: a book, open or not, is kept, and the user
  *     must confirm it
