@@ -202,6 +202,9 @@ an OIDC provider if one is set (Single sign-on, below). Code:
   a backup made with *Settings → Backup*, so a server restored on a new machine starts with a first account again. A
   copy of the whole data folder does hold it. The names, not the passwords, are also in the book and its backups, beside each
   person's settings, and stay there after an account is removed. If it is damaged the server does not start (`sign_in.file_failed`).
+  If the data folder cannot be synced after a change (`sign_in.file_not_synced`), the change is in use, but a power cut
+  could undo it, and *Settings → People* says so. The server tries again at the next change and at a clean stop, and logs
+  `sign_in.file_synced` when it succeeds. A restart does not check, so the warning is gone after one either way.
 - **Sessions** end 12 hours after the last request, 30 days after signing in, at a sign-out and at a restart of the server.
 - **A host name of its own.** Browsers do not keep cookies apart by port, so any other service on the same host name
   receives this app's session cookie and could use it. Give the app its own name in the proxy (such as

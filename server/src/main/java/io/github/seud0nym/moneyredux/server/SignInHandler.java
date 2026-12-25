@@ -86,9 +86,15 @@ final class SignInHandler {
    * @param firstAccountNeeded there is no account yet: the first is made with the server's code
    * @param secretsAllowed this client may send a password, or sign in through the OIDC provider
    * @param oidc people can also sign in through an OIDC provider
+   * @param unsynced told only to someone signed in: a change to the accounts is in use but might
+   *     not survive a power cut
    */
   public record SignInState(
-      boolean signedIn, boolean firstAccountNeeded, boolean secretsAllowed, boolean oidc) {}
+      boolean signedIn,
+      boolean firstAccountNeeded,
+      boolean secretsAllowed,
+      boolean oidc,
+      boolean unsynced) {}
 
   /** Where the browser goes to sign in at the OIDC provider. */
   public record OidcSignIn(String url) {}
@@ -130,8 +136,10 @@ final class SignInHandler {
    *
    * @param oidc people can also sign in through an OIDC provider: they have no account here, so
    *     they are not in the list
+   * @param unsynced a change to the accounts is in use but might not survive a power cut: the data
+   *     folder could not be synced
    */
-  public record UserList(List<UserItem> users, boolean oidc) {}
+  public record UserList(List<UserItem> users, boolean oidc, boolean unsynced) {}
 
   @OpenApi(
       path = PATH,
@@ -335,7 +343,8 @@ final class SignInHandler {
             signIn.users().stream()
                 .map(u -> new UserItem(u.id(), u.name(), u.subject().equals(self)))
                 .toList(),
-            signIn.hasOidc()));
+            signIn.hasOidc(),
+            signIn.accountsUnsynced()));
   }
 
   @OpenApi(
@@ -639,7 +648,8 @@ final class SignInHandler {
             signedIn,
             signIn.firstAccountNeeded(),
             BookHandler.safeForSecrets(ctx),
-            signIn.hasOidc()));
+            signIn.hasOidc(),
+            signedIn && signIn.accountsUnsynced()));
   }
 
   /**

@@ -81,6 +81,11 @@ function People() {
         </Group>
       ))}
       {changed && <Alert color="green">{t('signIn.people.changed')}</Alert>}
+      {data?.unsynced && (
+        <Alert color="yellow" role="alert">
+          {t('signIn.people.unsynced')}
+        </Alert>
+      )}
       {!hasPassword ? (
         <Text>{t('signIn.people.noPassword')}</Text>
       ) : blocked ? (

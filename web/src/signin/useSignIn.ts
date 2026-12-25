@@ -128,7 +128,7 @@ export function useUsers() {
     queryFn: async () => {
       const { data, error } = await api.GET('/api/users')
       if (error || !data) throw apiError(error)
-      return { users: userItems(data), oidc: data.oidc }
+      return { users: userItems(data), oidc: data.oidc, unsynced: data.unsynced }
     },
   })
 }
@@ -182,6 +182,8 @@ export function useChangePassword() {
     },
     // The new password unlocks the book if the old one did; if it could not, it does not now.
     onSuccess: () => {
+      // The accounts were written again, which the list says if it might not last.
+      void client.invalidateQueries({ queryKey: USERS_KEY })
       void client.invalidateQueries({ queryKey: SIGN_IN_UNLOCK_KEY })
     },
   })

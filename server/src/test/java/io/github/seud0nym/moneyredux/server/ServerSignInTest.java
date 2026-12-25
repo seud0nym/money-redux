@@ -19,6 +19,7 @@ import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import io.github.seud0nym.moneyredux.server.standalone.Guard;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -94,6 +95,9 @@ class ServerSignInTest {
   /** The sign-in the window that sends the requests shows; null for a client that names none. */
   private String shown;
 
+  /** Makes the data folder's sync fail, as a failing disk would. */
+  private volatile boolean syncFails;
+
   private record Resp(int status, String body, java.net.http.HttpHeaders headers) {
     JsonNode json() throws Exception {
       return JSON.readTree(body);
@@ -168,7 +172,18 @@ class ServerSignInTest {
 
   private SignIn openSignIn() {
     return SignIn.open(
-        data, log, new UnlockThrottle(() -> nanos), clock, new PasswordKey.Params(64, 1, 1));
+        data,
+        log,
+        new UnlockThrottle(() -> nanos),
+        clock,
+        new PasswordKey.Params(64, 1, 1),
+        null,
+        file -> {
+          if (syncFails) {
+            throw new IOException();
+          }
+          KeyFile.syncFolder(file);
+        });
   }
 
   private void startServer() {
@@ -396,6 +411,76 @@ class ServerSignInTest {
   private static void assertOwnerOnly(Path file) throws Exception {
     assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
     assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
+  }
+
+  // ---- a change that might not reach the disk --------------------------------------------------
+
+  private int logged(String code) {
+    return logBuffer.toString(StandardCharsets.UTF_8).split(code, -1).length - 1;
+  }
+
+  private static boolean unsynced(Resp r) throws Exception {
+    assertEquals(200, r.status(), r.body());
+    return r.json().get("unsynced").asBoolean();
+  }
+
+  @Test
+  void theFirstAccountSaysThatItMightNotSurviveAPowerCut() throws Exception {
+    startWithPlainBook();
+    syncFails = true;
+    Resp made = post("/api/sign-in/first", first(code(), ALICE, PW), null);
+    assertTrue(unsynced(made));
+    String alice = session(made);
+    assertTrue(unsynced(get("/api/users", alice)));
+    assertTrue(unsynced(get("/api/sign-in", alice)));
+    // Not for someone who is not signed in.
+    assertFalse(unsynced(get("/api/sign-in", null)));
+    assertEquals(1, logged("sign_in.file_not_synced"));
+    assertFalse(logBuffer.toString(StandardCharsets.UTF_8).contains(data.toString()));
+  }
+
+  @Test
+  void anAdditionAndARemovalSayThatTheyMightNotSurviveAPowerCut() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    assertFalse(unsynced(get("/api/users", alice)));
+
+    syncFails = true;
+    Resp added = post("/api/users", newUser(BOB, BOB_PW, PW), alice);
+    assertTrue(unsynced(added));
+    assertEquals(List.of(ALICE + ":true", BOB + ":false"), users(added));
+
+    // Tried again by the next change, which syncs: nothing is at risk any more.
+    syncFails = false;
+    Resp removed = post("/api/users/remove", removal(userId(BOB, alice), PW), alice);
+    assertFalse(unsynced(removed));
+    assertEquals(1, logged("sign_in.file_synced"));
+
+    assertEquals(200, post("/api/users", newUser(BOB, BOB_PW, PW), alice).status());
+    syncFails = true;
+    removed = post("/api/users/remove", removal(userId(BOB, alice), PW), alice);
+    assertTrue(unsynced(removed));
+    assertEquals(List.of(ALICE + ":true"), users(removed));
+  }
+
+  @Test
+  void aCleanStopTriesTheSyncAgain() throws Exception {
+    startWithPlainBook();
+    syncFails = true;
+    session(post("/api/sign-in/first", first(code(), ALICE, PW), null));
+    syncFails = false;
+    stopServer();
+    assertEquals(1, logged("sign_in.file_synced"));
+  }
+
+  @Test
+  void aCleanStopSaysWhenTheSyncStillFails() throws Exception {
+    startWithPlainBook();
+    syncFails = true;
+    session(post("/api/sign-in/first", first(code(), ALICE, PW), null));
+    stopServer();
+    assertEquals(2, logged("sign_in.file_not_synced"));
+    assertEquals(0, logged("sign_in.file_synced"));
   }
 
   // ---- the first account -----------------------------------------------------------------------

@@ -33,6 +33,7 @@ const server = vi.hoisted(() => ({
   bookUnlock: false,
   encrypted: true,
   oidc: false,
+  unsynced: false,
   hasSignInPassword: true,
 }))
 const leaveFor = vi.hoisted(() => vi.fn())
@@ -44,7 +45,8 @@ vi.mock('../api/client', () => ({
       if (path === '/api/sign-in') return { data: server.signIn, error: server.signInError }
       if (path === '/api/settings') return { data: server.settings }
       if (path === '/api/users/book-unlock') return { data: { on: server.bookUnlock } }
-      if (path === '/api/users') return { data: { users: server.users, oidc: server.oidc } }
+      if (path === '/api/users')
+        return { data: { users: server.users, oidc: server.oidc, unsynced: server.unsynced } }
       if (path === '/api/book/state')
         return {
           data: {
@@ -96,6 +98,7 @@ beforeEach(() => {
   server.bookUnlock = false
   server.encrypted = true
   server.oidc = false
+  server.unsynced = false
   server.hasSignInPassword = true
   leaveFor.mockClear()
   server.users = [
@@ -291,6 +294,34 @@ describe('people in Settings', () => {
     })
     expect(screen.getByLabelText('New password')).toHaveValue('')
     expect(screen.getByLabelText('Your own password')).toHaveValue('')
+  })
+
+  it('says when a change might not survive a power cut, and no longer once it will', async () => {
+    renderApp('/settings')
+    expect(await screen.findByText(`${NAME} (you)`)).toBeInTheDocument()
+    expect(screen.queryByText(/power cut/)).not.toBeInTheDocument()
+
+    server.post.mockImplementationOnce(() => {
+      server.unsynced = true
+      server.users = [server.users[0]]
+      return Promise.resolve({ data: {} })
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Remove CANARY_Other' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.type(within(dialog).getByLabelText('Your own password'), 'CANARY_OWN')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText(/A power cut could undo it/)).toBeInTheDocument()
+
+    server.post.mockImplementationOnce(() => {
+      server.unsynced = false
+      return Promise.resolve({ data: {} })
+    })
+    await userEvent.type(screen.getByLabelText('Name'), 'CANARY_New')
+    await userEvent.type(screen.getByLabelText('New password'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('The same password again'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('Your own password'), 'CANARY_OWN')
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await waitFor(() => expect(screen.queryByText(/power cut/)).not.toBeInTheDocument())
   })
 
   it('removes someone after your own password', async () => {

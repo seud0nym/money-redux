@@ -297,6 +297,8 @@ public final class ServerApp {
             // Only the household network is served, and of it only who has signed in.
             new ServerGuard(config.access()).install(cfg);
             signIn.install(cfg);
+            // After the last request: a change to the accounts may still need to reach the disk.
+            cfg.events.serverStopped(signIn::syncAccounts);
           }
           new WebBuildGuard(BuildInfo.current().commit()).install(cfg);
           if (signIn != null) {

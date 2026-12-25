@@ -29,6 +29,8 @@ public enum Code implements LogCode {
    */
   SIGN_IN_OIDC_FAILED(
       "sign_in.oidc_failed", Level.WARN, EnumSet.of(OIDC_REASON), EnumSet.of(STATUS, EXCEPTION)),
+  /** A later sync of the data folder succeeded: the accounts in use are now on the disk. */
+  SIGN_IN_FILE_SYNCED("sign_in.file_synced", Level.INFO, EnumSet.noneOf(Field.class)),
   SIGN_IN_USER_ADDED("sign_in.user_added", Level.INFO, EnumSet.noneOf(Field.class)),
   SIGN_IN_USER_REMOVED("sign_in.user_removed", Level.INFO, EnumSet.noneOf(Field.class)),
   SIGN_IN_PASSWORD_CHANGED("sign_in.password_changed", Level.INFO, EnumSet.noneOf(Field.class)),
