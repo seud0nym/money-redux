@@ -229,20 +229,23 @@ describe('the window WebSocket', () => {
         </QueryClientProvider>
       </I18nextProvider>,
     )
-    const keys = ['bills', 'forecast', 'accounts', 'account', 'register', 'schedule', 'securities']
+    const refreshed = [
+      'bills',
+      'forecast',
+      'accounts',
+      'account',
+      'register',
+      'spending',
+      'card-payment',
+    ]
+    const keys = [...refreshed, 'schedule', 'securities']
     for (const key of keys) client.setQueryData([key], [])
     const message = { type: 'change', entity: 'schedule', uid: 'CANARY-uid', action: 'updated' }
 
     act(() => FakeSocket.all[0].onmessage?.({ data: JSON.stringify(message) }))
 
     // Not the schedule itself: an editor open on it keeps what the user typed.
-    expect(keys.filter((k) => client.getQueryState([k])?.isInvalidated)).toEqual([
-      'bills',
-      'forecast',
-      'accounts',
-      'account',
-      'register',
-    ])
+    expect(keys.filter((k) => client.getQueryState([k])?.isInvalidated)).toEqual(refreshed)
   })
 
   it('stops reconnecting when the window goes away', async () => {

@@ -236,6 +236,43 @@ class AutoEnterTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void aBillChangedDuringThePassIsCheckedAgainBeforeItIsEntered() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String b = account("CANARY_SAVINGS", "bank");
+    automatic(a, -100, "monthly", "2025-01-05");
+    String manual = automatic(a, -200, "monthly", "2025-01-06");
+    String later = automatic(a, -300, "monthly", "2025-01-07");
+    automatic(b, -400, "monthly", "2025-01-08");
+    // As an edit would between two entries: the first one entered sets it off.
+    exec(
+        "create trigger edit after insert on txn when new.amount_cents = -100 begin"
+            + " update schedule set auto_enter = 0 where id = "
+            + id("schedule", manual)
+            + "; update schedule set next_due_on = '2025-02-07' where id = "
+            + id("schedule", later)
+            + "; update account set closed_on = '2025-01-09' where id = "
+            + id("account", b)
+            + "; end");
+
+    bills();
+
+    assertEquals(List.of("2025-01-05 -100"), written());
+  }
+
+  @Test
+  void anOccurrenceMovedPastTheNextHoldsItBackAsForTheEnterButton() throws Exception {
+    String s = automatic(account("CANARY_CHEQUE", "bank"), -100, "weekly", "2025-01-01");
+    changeException(s, "2025-01-01", "2025-01-12", null);
+    bills();
+    assertEquals(List.of(), written());
+
+    setToday("2025-01-12");
+    bills();
+
+    assertEquals(List.of("2025-01-12 -100", "2025-01-08 -100"), written());
+  }
+
+  @Test
   void anotherDayEntersWhatFallsDueThen() throws Exception {
     automatic(account("CANARY_CHEQUE", "bank"), -100, "weekly", "2025-01-13");
     bills();

@@ -752,7 +752,8 @@ nothing. `GET /api/bills`, entering and skipping bills, and the forecast read th
   included, each dated its due date and written as `/enter` writes it. This runs ahead of the first book request after
   the book opens, after an import, on a new day (the server's date) and after a change to a schedule or an account, so
   no answer shows a bill as overdue that could be entered; it waits while an import runs. A bill with no account, one
-  that uses a closed account and one that `/enter` would refuse stay listed as overdue. Money can enter a bill some
+  that uses a closed account and one that `/enter` would refuse stay listed as overdue. As with `/enter`, only the next
+  occurrence by the rule can be entered, so one moved past the next holds that back until its new date. Money can enter a bill some
   days early; that number is not imported yet (issue #605).
 - Each change is sent to every window on `/api/ws` while the book is open: `{"type":"change","entity":"schedule",
   "uid":"...","action":"created"|"updated"|"deleted"}` (`ChangeMessage`), also after a bill is entered or skipped. It
