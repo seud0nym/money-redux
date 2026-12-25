@@ -166,8 +166,8 @@ public final class Main {
     try {
       books = BookStarter.start(config, log);
     } catch (RuntimeException e) {
-      // A book failure is already logged with its reason.
-      if (!(e instanceof BookException)) {
+      // A failure of the book or of the list of books is already logged with its reason.
+      if (!(e instanceof BookException || e instanceof BookListException)) {
         log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
       }
       System.exit(1); // lint-allow-console

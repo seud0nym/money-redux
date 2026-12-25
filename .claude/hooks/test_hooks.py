@@ -34,6 +34,13 @@ CASES = [
     ("Read", {"file_path": "server/src/main/java/KeyFile.java"}, 0),
     ("Glob", {"pattern": "**/*.keys"}, 2),
     ("Glob", {"pattern": "**/*.replaced-*"}, 2),
+    # So does a search for the list of books; other JSON files are not guarded.
+    ("Bash", {"command": "grep -rn 'books\\.json' server/src"}, 0),
+    ("Bash", {"command": "cat /home/u/MoneyRedux/{books,x}.json"}, 2),
+    ("Bash", {"command": "cat /home/u/MoneyRedux/book?.json"}, 2),
+    ("Bash", {"command": "cat /home/u/MoneyRedux/books.j*"}, 2),
+    ("Bash", {"command": "grep -n key web/src/i18n/*.json"}, 0),
+    ("Read", {"file_path": "web/src/notebooks.json"}, 0),
 ]
 
 # A book's files that hold its key or all of its data: blocked, except where synthetic ones are kept.
@@ -48,6 +55,8 @@ TEMP = ".money-redux-new-book-01234567-89ab-cdef-0123-456789abcdef.tmp"
 BOOK_FILES += [TEMP + end for end in ("", "-wal", "-shm", "-journal")]
 # An encrypted backup.
 BOOK_FILES += ["money-redux-backup.age"]
+# The list of books.
+BOOK_FILES += ["books.json", "books.json.tmp"]
 for name in BOOK_FILES:
     CASES += [
         ("Read", {"file_path": f"/home/u/MoneyRedux/{name}"}, 2),
