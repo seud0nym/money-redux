@@ -352,17 +352,22 @@ abstract class ScheduleApiTestBase {
     return out;
   }
 
-  /** The JSON of a skip request with the given occurrenceOn (and optional postedOn). */
+  /**
+   * The JSON of a bill request with no version, with the given occurrenceOn (and optional
+   * postedOn).
+   */
   static String body(String occurrenceOn, String postedOn) {
     return postedOn == null
         ? "{\"occurrenceOn\":\"" + occurrenceOn + "\"}"
         : "{\"occurrenceOn\":\"" + occurrenceOn + "\",\"postedOn\":\"" + postedOn + "\"}";
   }
 
-  /** The JSON of an enter request: {@code version} is that of the bill the user reviewed. */
-  static String enterBody(String occurrenceOn, String postedOn, long version) {
-    String skip = body(occurrenceOn, postedOn);
-    return skip.substring(0, skip.length() - 1) + ",\"version\":" + version + "}";
+  /**
+   * The JSON of an enter or skip request: {@code version} is that of the bill the user reviewed.
+   */
+  static String billBody(String occurrenceOn, String postedOn, long version) {
+    String bare = body(occurrenceOn, postedOn);
+    return bare.substring(0, bare.length() - 1) + ",\"version\":" + version + "}";
   }
 
   /** The version the bill list gives the schedule's next occurrence; 0 when it is not listed. */
@@ -382,7 +387,15 @@ abstract class ScheduleApiTestBase {
       throws Exception {
     return post(
         "/api/bills/" + scheduleUid + "/enter",
-        enterBody(occurrenceOn, postedOn, billVersion(scheduleUid)),
+        billBody(occurrenceOn, postedOn, billVersion(scheduleUid)),
+        expectedStatus);
+  }
+
+  /** Reads the bill list, then skips the occurrence with the version listed for the schedule. */
+  JsonNode skip(String scheduleUid, String occurrenceOn, int expectedStatus) throws Exception {
+    return post(
+        "/api/bills/" + scheduleUid + "/skip",
+        billBody(occurrenceOn, null, billVersion(scheduleUid)),
         expectedStatus);
   }
 }

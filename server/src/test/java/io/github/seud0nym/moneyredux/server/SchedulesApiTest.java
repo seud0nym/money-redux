@@ -1407,7 +1407,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     JsonNode d = create(input(chq, -100, "monthly", "2025-01-05"));
     String uid = d.get("uid").asText();
 
-    post("/api/bills/" + uid + "/skip", body("2025-01-05", null), 200);
+    skip(uid, "2025-01-05", 200);
 
     assertNotEquals(version(d), version(detail(uid)));
   }
@@ -1907,7 +1907,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     String uid = d.get("uid").asText();
     connect();
 
-    post("/api/bills/" + uid + "/skip", body("2025-01-05", null), 200);
+    skip(uid, "2025-01-05", 200);
     awaitChange(1, uid, "updated");
     enter(uid, "2025-01-06", null, 201);
     awaitChange(2, uid, "updated");

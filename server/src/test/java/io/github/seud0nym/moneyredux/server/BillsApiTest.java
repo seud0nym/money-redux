@@ -821,7 +821,7 @@ class BillsApiTest extends ScheduleApiTestBase {
     assertError(
         post(
             enterPath(io.github.seud0nym.moneyredux.server.book.Uid.next()),
-            enterBody("2025-01-05", null, 1),
+            billBody("2025-01-05", null, 1),
             404),
         "NOT_FOUND");
     assertError(enter("not-a-uid", "2025-01-05", null, 404), "NOT_FOUND");
@@ -845,7 +845,7 @@ class BillsApiTest extends ScheduleApiTestBase {
       {"{\"occurrenceOn\":\"2025-01-05\",\"version\":1,\"CANARY_FIELD\":1}", "body"},
       {"{\"occurrenceOn\":\"2025-01-05\",\"occurrenceOn\":\"2025-01-05\",\"version\":1}", "body"},
       {"{\"occurrenceOn\":\"2025-01-05\",\"version\":1,\"version\":1}", "body"},
-      {enterBody("2025-01-05", null, 1) + " {}", "body"},
+      {billBody("2025-01-05", null, 1) + " {}", "body"},
       {"{\"occurrenceOn\":\"2025-01-05\"}", "version"},
       {"{\"occurrenceOn\":\"2025-01-05\",\"version\":null}", "version"},
       {"{\"occurrenceOn\":\"2025-01-05\",\"version\":\"1\"}", "version"},
@@ -879,9 +879,7 @@ class BillsApiTest extends ScheduleApiTestBase {
             HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + path))
                 .POST(
                     HttpRequest.BodyPublishers.ofString(
-                        path.equals(enterPath(s))
-                            ? enterBody("2025-01-05", null, billVersion(s))
-                            : body("2025-01-05", null)));
+                        billBody("2025-01-05", null, billVersion(s))));
         if (type != null) {
           b.header("Content-Type", type);
         }
@@ -900,12 +898,8 @@ class BillsApiTest extends ScheduleApiTestBase {
   void enterAndSkipRefuseTrailingContentAndDuplicateProperties() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
     String s = schedule(a, -100, "monthly", 1, "2025-01-05", "2025-01-05");
-    long version = billVersion(s);
+    String ok = billBody("2025-01-05", null, billVersion(s));
     for (String path : List.of(enterPath(s), skipPath(s))) {
-      String ok =
-          path.equals(enterPath(s))
-              ? enterBody("2025-01-05", null, version)
-              : body("2025-01-05", null);
       for (String bad :
           new String[] {
             ok + " CANARY_TRAILING", ok + "{}", ok.replace("{", "{\"occurrenceOn\":\"2025-01-05\",")
@@ -927,7 +921,7 @@ class BillsApiTest extends ScheduleApiTestBase {
     String a = account("CANARY_CHEQUE", "bank");
     String s = richBill(a);
 
-    JsonNode r = post(skipPath(s), body("2025-01-05", null), 200);
+    JsonNode r = skip(s, "2025-01-05", 200);
 
     assertEquals(s, r.get("scheduleUid").asText());
     assertTrue(isNull(r, "txnUid"));
@@ -944,7 +938,7 @@ class BillsApiTest extends ScheduleApiTestBase {
   void skipWorksOnAScheduleWithNoAccount() throws Exception {
     String s = schedule(null, -100, "weekly", 1, "2025-01-10", "2025-01-10");
 
-    JsonNode r = post(skipPath(s), body("2025-01-10", null), 200);
+    JsonNode r = skip(s, "2025-01-10", 200);
 
     assertEquals("2025-01-17", r.get("nextDueOn").asText());
     assertEquals("2025-01-17", nextDue(s));
@@ -961,7 +955,7 @@ class BillsApiTest extends ScheduleApiTestBase {
     // Listed as not matching; entering is refused, not failed; skip moves the schedule on.
     assertFalse(bills("").get(0).get("linesMatch").asBoolean());
     assertError(enter(s, "2025-01-05", null, 409), "BILL_SPLITS_MISMATCH");
-    JsonNode r = post(skipPath(s), body("2025-01-05", null), 200);
+    JsonNode r = skip(s, "2025-01-05", 200);
 
     assertEquals("2025-02-05", r.get("nextDueOn").asText());
     assertEquals(0, count("txn"));
@@ -1000,13 +994,13 @@ class BillsApiTest extends ScheduleApiTestBase {
     String a = account("CANARY_CHEQUE", "bank");
     String s = schedule(a, -100, "once", 1, "2025-01-05", "2025-01-05");
 
-    JsonNode r = post(skipPath(s), body("2025-01-05", null), 200);
+    JsonNode r = skip(s, "2025-01-05", 200);
 
     assertTrue(isNull(r, "nextDueOn"));
     assertFalse(r.get("active").asBoolean());
     assertNull(nextDue(s));
     assertEquals(0, isActive(s));
-    assertError(post(skipPath(s), body("2025-01-05", null), 409), "BILL_ENDED");
+    assertError(skip(s, "2025-01-05", 409), "BILL_ENDED");
   }
 
   @Test
@@ -1015,7 +1009,7 @@ class BillsApiTest extends ScheduleApiTestBase {
     String s = schedule(a, -100, "daily", 1, "2025-01-10", "2025-01-10");
     skipException(s, "2025-01-11");
 
-    JsonNode r = post(skipPath(s), body("2025-01-10", null), 200);
+    JsonNode r = skip(s, "2025-01-10", 200);
 
     assertEquals("2025-01-12", r.get("nextDueOn").asText());
     assertEquals(2, doneCount(s));
@@ -1028,12 +1022,12 @@ class BillsApiTest extends ScheduleApiTestBase {
     String inactive = schedule(a, -100, "weekly", 1, "2025-01-10", "2025-01-10");
     setSchedule(inactive, "is_active", 0);
 
-    assertError(post(skipPath(s), body("2025-01-17", null), 409), "BILL_NOT_DUE");
-    assertError(post(skipPath(inactive), body("2025-01-10", null), 409), "BILL_ENDED");
+    assertError(skip(s, "2025-01-17", 409), "BILL_NOT_DUE");
+    assertError(skip(inactive, "2025-01-10", 409), "BILL_ENDED");
     assertError(
         post(
             skipPath(io.github.seud0nym.moneyredux.server.book.Uid.next()),
-            body("2025-01-10", null),
+            billBody("2025-01-10", null, 0),
             404),
         "NOT_FOUND");
     JsonNode bad = post(skipPath(s), "{\"occurrenceOn\":\"2025-02-30\"}", 400);
@@ -1323,7 +1317,7 @@ class BillsApiTest extends ScheduleApiTestBase {
     // A later date is not due, whatever its amounts; the due one is refused, not failed.
     assertError(enter(s, "2025-02-15", null, 409), "BILL_NOT_DUE");
     assertError(enter(s, "2025-01-15", null, 409), "BILL_SPLITS_MISMATCH");
-    post(skipPath(s), body("2025-01-15", null), 200);
+    skip(s, "2025-01-15", 200);
     assertEquals("2025-02-15", nextDue(s));
   }
 
@@ -1514,7 +1508,7 @@ class BillsApiTest extends ScheduleApiTestBase {
       throws Exception {
     List<Object> before = written(scheduleUid);
 
-    assertError(post(enterPath(scheduleUid), enterBody(on, null, reviewed), 409), "BILL_CHANGED");
+    assertError(post(enterPath(scheduleUid), billBody(on, null, reviewed), 409), "BILL_CHANGED");
 
     assertEquals(before, written(scheduleUid), "a refused request writes nothing");
   }
@@ -1527,7 +1521,7 @@ class BillsApiTest extends ScheduleApiTestBase {
     assertRefusedAsChanged(scheduleUid, on, reviewed);
     long fresh = billVersion(scheduleUid);
     assertNotEquals(reviewed, fresh);
-    JsonNode r = post(enterPath(scheduleUid), enterBody(on, null, fresh), 201);
+    JsonNode r = post(enterPath(scheduleUid), billBody(on, null, fresh), 201);
     return r.get("txnUid").asText();
   }
 
@@ -1621,7 +1615,7 @@ class BillsApiTest extends ScheduleApiTestBase {
     String s = richBill(a);
     long reviewed = versionOf(firstBill("?until=2025-06-30", s));
 
-    JsonNode r = post(enterPath(s), enterBody("2025-01-05", null, reviewed), 201);
+    JsonNode r = post(enterPath(s), billBody("2025-01-05", null, reviewed), 201);
 
     String txnUid = r.get("txnUid").asText();
     assertEquals(-12_345, txnLong("amount_cents", txnUid));
@@ -1862,7 +1856,7 @@ class BillsApiTest extends ScheduleApiTestBase {
     exec("update payee set name = 'CANARY_PAYEE_RENAMED' where name = 'CANARY_PAYEE'");
 
     assertEquals(reviewed, billVersion(s));
-    post(enterPath(s), enterBody("2025-01-05", null, reviewed), 201);
+    post(enterPath(s), billBody("2025-01-05", null, reviewed), 201);
     assertEquals(1, count("txn"));
   }
 
@@ -1875,21 +1869,53 @@ class BillsApiTest extends ScheduleApiTestBase {
     List<Object> before = written(s);
 
     for (long version : new long[] {reviewed, billVersion(s), 0}) {
-      assertError(post(enterPath(s), enterBody("2025-02-05", null, version), 409), "BILL_NOT_DUE");
+      assertError(post(enterPath(s), billBody("2025-02-05", null, version), 409), "BILL_NOT_DUE");
     }
 
     assertEquals(before, written(s));
   }
 
+  private void assertSkipRefusedAsChanged(String scheduleUid, String on, long reviewed)
+      throws Exception {
+    List<Object> before = written(scheduleUid);
+
+    assertError(post(skipPath(scheduleUid), billBody(on, null, reviewed), 409), "BILL_CHANGED");
+
+    assertEquals(before, written(scheduleUid), "a refused request writes nothing");
+  }
+
   @Test
-  void skipRefusesAVersion() throws Exception {
+  void skippingABillEditedSinceItWasReadIsRefusedAndTheFreshVersionSkipsIt() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = schedule(a, -100, "monthly", 1, "2025-01-05", "2025-01-05");
+    long reviewed = billVersion(s);
+    setSchedule(s, "amount_cents", -101L);
+
+    assertSkipRefusedAsChanged(s, "2025-01-05", reviewed);
+    skip(s, "2025-01-05", 200);
+
+    assertEquals("2025-02-05", nextDue(s));
+  }
+
+  @Test
+  void skippingAnOccurrenceChangedSinceItWasReadIsRefused() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String s = richBill(a);
+    long reviewed = billVersion(s);
+    changeException(s, "2025-01-05", "2025-01-07", null);
+
+    assertSkipRefusedAsChanged(s, "2025-01-05", reviewed);
+  }
+
+  @Test
+  void skippingWithoutAVersionIsABadRequestNamingIt() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
     String s = richBill(a);
 
-    JsonNode e = post(skipPath(s), enterBody("2025-01-05", null, billVersion(s)), 400);
+    JsonNode e = post(skipPath(s), body("2025-01-05", null), 400);
 
     assertEquals("BAD_REQUEST", e.get("code").asText());
-    assertEquals("body", e.get("params").get("field").asText());
+    assertEquals("version", e.get("params").get("field").asText());
     assertEquals("2025-01-05", nextDue(s));
     assertEquals(0, doneCount(s));
   }
@@ -1905,7 +1931,7 @@ class BillsApiTest extends ScheduleApiTestBase {
     assertEquals(-55_250, parts(listed)[0]);
     assertEquals(-44_750, parts(listed)[1]);
 
-    JsonNode r = post(enterPath(s), enterBody("2025-02-15", null, versionOf(listed)), 201);
+    JsonNode r = post(enterPath(s), billBody("2025-02-15", null, versionOf(listed)), 201);
 
     assertEquals(-50_250, enteredLine(r, 0));
     assertEquals(-49_750, enteredLine(r, 1));
@@ -1922,7 +1948,7 @@ class BillsApiTest extends ScheduleApiTestBase {
     JsonNode listed = firstBill("", s);
     assertEquals(-53_000, listed.get("amountCents").asLong());
 
-    JsonNode r = post(enterPath(s), enterBody("2025-01-15", null, versionOf(listed)), 201);
+    JsonNode r = post(enterPath(s), billBody("2025-01-15", null, versionOf(listed)), 201);
 
     assertEquals(-50_000, txnLong("amount_cents", r.get("txnUid").asText()));
   }
@@ -1932,14 +1958,14 @@ class BillsApiTest extends ScheduleApiTestBase {
     String a = account("CANARY_CHEQUE", "bank");
     String s = richBill(a);
     long reviewed = billVersion(s);
-    post(enterPath(s), enterBody("2025-01-05", null, reviewed), 201);
+    post(enterPath(s), billBody("2025-01-05", null, reviewed), 201);
     // As a re-import does: the schedule's next date and count go back to Money's.
     setSchedule(s, "next_due_on", "2025-01-05");
     setSchedule(s, "occurrences_done", 0);
 
     assertEquals(List.of("2025-02-05"), texts(bills(""), "occurrenceOn"));
     for (long version : new long[] {reviewed, billVersion(s)}) {
-      assertError(post(enterPath(s), enterBody("2025-01-05", null, version), 409), "BILL_NOT_DUE");
+      assertError(post(enterPath(s), billBody("2025-01-05", null, version), 409), "BILL_NOT_DUE");
     }
 
     assertEquals(1, count("txn"));
@@ -1953,7 +1979,7 @@ class BillsApiTest extends ScheduleApiTestBase {
     String s = richBill(a);
     bills("?until=2025-06-01");
     enter(s, "2025-01-05", null, 201);
-    post(skipPath(s), body("2025-02-05", null), 200);
+    skip(s, "2025-02-05", 200);
     post(enterPath(s), "garbage CANARY_MEMO", 400);
 
     assertLogHasNoCanary();
@@ -1972,17 +1998,17 @@ class BillsApiTest extends ScheduleApiTestBase {
   }
 
   @Test
-  void theOpenApiDescriptionRequiresTheVersionToEnterAndGivesItOnABill() throws Exception {
+  void theOpenApiDescriptionRequiresTheVersionToEnterOrSkipAndGivesItOnABill() throws Exception {
     JsonNode api = get("/api/openapi.json", 200);
     JsonNode schemas = api.get("components").get("schemas");
 
-    for (JsonNode schema : List.of(schemas.get("Bill"), requestSchema(api, "enter"))) {
+    for (JsonNode schema :
+        List.of(schemas.get("Bill"), requestSchema(api, "enter"), requestSchema(api, "skip"))) {
       assertTrue(schema.get("properties").has("version"), "version property: " + schema);
       List<String> required = new java.util.ArrayList<>();
       schema.get("required").forEach(n -> required.add(n.asText()));
       assertTrue(required.contains("version"), "version is required: " + required);
     }
-    assertFalse(requestSchema(api, "skip").get("properties").has("version"));
   }
 
   /** The schema of the JSON body of POST /api/bills/{uid}/{action}. */
