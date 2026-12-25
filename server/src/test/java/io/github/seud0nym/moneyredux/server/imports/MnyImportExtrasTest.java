@@ -600,6 +600,31 @@ class MnyImportExtrasTest {
   }
 
   @Test
+  void loanWhoseNextPaymentIsDueOnTheDayItOpenedIsManualAndKeepsItsLines() {
+    // Staging counts the opening debt before that day; the app's balance before it is nothing.
+    ImportResult r =
+        run(
+            withLoanPayment()
+                .set("account", 103, "opened_on", "2024-02-15")
+                .scheduleTransferLine(601, 0, 103, -15_000)
+                .scheduleSplit(601, 1, 302L, -5_000));
+    assertEquals("manual", bk.dsl().selectFrom(LOAN).fetchSingle().getInterestRule());
+    assertEquals("fixed", schedule(601).getAmountMethod());
+    assertEquals(-5_000L, lines(601).get(1).getAmountCents());
+    assertEquals(1L, r.count(ImportCount.LOAN_INTEREST_MANUAL));
+  }
+
+  @Test
+  void loanWhoseNextPaymentIsDueTheDayAfterItOpenedIsWorkedOut() {
+    run(
+        withLoanPayment()
+            .set("account", 103, "opened_on", "2024-02-14")
+            .scheduleTransferLine(601, 0, 103, -15_000)
+            .scheduleSplit(601, 1, 302L, -5_000));
+    assertEquals("monthly_rate", bk.dsl().selectFrom(LOAN).fetchSingle().getInterestRule());
+  }
+
+  @Test
   void twoLoansWithTheSameInterestCategoryEachHaveTheirOwnPaymentSchedule() {
     ImportResult r =
         run(

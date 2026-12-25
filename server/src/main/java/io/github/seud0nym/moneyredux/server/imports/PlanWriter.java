@@ -77,7 +77,8 @@ final class PlanWriter {
    * {@code daily_365}; anything else, no such schedule, more than one, or no rate is {@code
    * manual}, and the schedule's lines are kept as staged. So is a payment that staging did not work
    * out itself (its amount method is not {@code loan}): its lines are Money's own, which the app's
-   * figures would not match.
+   * figures would not match. And so is a loan whose next payment is due by the day it was opened:
+   * staging counts the opening debt in the balance before that day, and the app does not.
    */
   private void loans() {
     Map<Long, List<ScheduleSplit>> lines = linesBySchedule();
@@ -97,7 +98,8 @@ final class PlanWriter {
       String rule = "manual";
       if (payments.size() == 1
           && loan.annualRateE6() != null
-          && "loan".equals(payments.get(0).amountMethod())) {
+          && "loan".equals(payments.get(0).amountMethod())
+          && payments.get(0).nextDueOn().compareTo(openedOn.get(loan.accountId())) > 0) {
         Schedule sc = payments.get(0);
         if ("monthly".equals(sc.frequency()) && sc.intervalCount() == 1) {
           rule = "monthly_rate";

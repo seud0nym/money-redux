@@ -85,7 +85,8 @@ public enum ImportCount {
   LOAN_CATEGORY_GROUPING,
   /**
    * A loan whose payments are not worked out: not monthly or weekly, no rate, not exactly one
-   * active schedule paying it, or a payment Money's own rule could not split.
+   * active schedule paying it, a payment staging could not split, or one due by the day the loan
+   * was opened.
    */
   LOAN_INTEREST_MANUAL,
   SCHEDULE,
