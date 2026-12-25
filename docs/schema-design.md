@@ -1471,6 +1471,10 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   written counts as an update. A schedule gone from Money goes even while transactions link to
   it: their `schedule_id` is cleared and `schedule_occurrence_on` kept (`ON DELETE SET NULL`). A schedule's
   `amount_method` and `estimate_count` are Money's, like the rest of the schedule.
+- Bills entered in the app since the last import (issue #130): the schedule's next date goes back to Money's. An entry in
+  an account from Money goes with the other entries made in the app, so its occurrence is rightly due again. One that
+  stays, in an account made in the app, still names its occurrence, and the bills list, the forecast and entering pass
+  over it, so no occurrence is in the book twice.
 - "Hidden instead of deleted" applies to payees, categories, securities and classification values (the tables with
   `is_hidden`). A row of any other table gone from Money that rows made in the app still use stops the re-import
   (`DELETED_ROW_IN_USE`, with its Money id), and nothing changes. A user's forecast choice (`user_forecast_account`) is
@@ -2493,7 +2497,8 @@ How a payment is worked out, in Java and exactly, by `Occurrences`:
   bill in the same period does not pay again, and an extra payment or a refund is not paid twice.
 - **An occurrence with a changed amount** pays that amount: the user has said so.
 - **Entering the bill** uses booked transactions alone, like a loan payment (`Occurrences`): a charge that is only
-  projected has not happened.
+  projected has not happened. The bill's `version`, which says the user reviewed it as it is now (issue #130), is of the
+  bill as listed, projected movements included, so such a difference alone does not refuse it.
 
 **A finished statement's minimum (issue #538).** On an open card with no rule, or the `minimum` rule once it is allowed,
 the statement says what the next payment will be. When the card's latest finished statement (D22) has a

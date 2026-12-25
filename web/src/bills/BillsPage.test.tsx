@@ -26,6 +26,7 @@ const bill = (over: Record<string, unknown>) => ({
   intervalCount: 1,
   autoEnter: false,
   linesMatch: true,
+  version: 4242,
   lines: [],
   ...over,
 })
@@ -193,7 +194,7 @@ describe('bills list', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     expect(post).toHaveBeenCalledWith('/api/bills/{uid}/enter', {
       params: { path: { uid: 's-1' } },
-      body: { occurrenceOn: '2030-01-10' },
+      body: { occurrenceOn: '2030-01-10', version: 4242 },
     })
     await waitFor(() =>
       expect(get.mock.calls.filter(([p]) => p === '/api/bills').length).toBeGreaterThan(1),
@@ -207,6 +208,7 @@ describe('bills list', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     expect(post.mock.calls[0][0]).toBe('/api/bills/{uid}/skip')
     expect(post.mock.calls[0][1].params.path.uid).toBe('s-2')
+    expect(post.mock.calls[0][1].body).toEqual({ occurrenceOn: '2030-01-10' })
   })
 
   it('cannot enter a bill whose lines do not add up or that has no account', async () => {
@@ -237,6 +239,33 @@ describe('bills list', () => {
     renderPage()
     await userEvent.click(await screen.findByRole('button', { name: /Enter Canary Power/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent('no longer the next one')
+  })
+
+  it('says a bill has changed since it was shown, and shows and enters it as it is now', async () => {
+    let list = bills
+    const serve = get.getMockImplementation()!
+    get.mockImplementation((path: string) =>
+      path === '/api/bills'
+        ? Promise.resolve({ data: { bills: list }, error: undefined })
+        : serve(path),
+    )
+    post.mockImplementationOnce(() => {
+      list = [bill({ amountCents: -20000, version: 4343 }), ...bills.slice(1)]
+      return Promise.resolve({ data: undefined, error: { code: 'BILL_CHANGED', params: {} } })
+    })
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: /Enter Canary Power/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed since it was shown')
+    await waitFor(() => expect(screen.getAllByTestId('bill')[0]).toHaveTextContent('-$200.00'))
+    // The reason stays on the page with the new amount, and nothing is sent again by itself.
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(post).toHaveBeenCalledTimes(1)
+
+    post.mockResolvedValue({ data: { scheduleUid: 's-1', active: true }, error: undefined })
+    await userEvent.click(screen.getByRole('button', { name: /Enter Canary Power/ }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    expect(post.mock.calls[1][1].body).toEqual({ occurrenceOn: '2030-01-10', version: 4343 })
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })
 
   it('says when nothing is scheduled', async () => {

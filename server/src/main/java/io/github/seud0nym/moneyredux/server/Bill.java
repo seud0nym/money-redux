@@ -18,6 +18,8 @@ import java.util.List;
  *     monthly} or {@code yearly}, every {@code intervalCount}
  * @param linesMatch the lines add up to {@code amountCents}; when false the occurrence cannot be
  *     entered until its amount or lines are corrected
+ * @param version what entering this occurrence would write, as a number that changes when any of it
+ *     does (the date due, account, payee, number, memo, amount or a line): pass it to enter it
  * @param lines the split lines for this occurrence; a loan payment's principal and interest are
  *     worked out for it
  */
@@ -39,4 +41,5 @@ public record Bill(
     long intervalCount,
     boolean autoEnter,
     boolean linesMatch,
+    long version,
     List<BillLine> lines) {}

@@ -39,11 +39,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.ScheduleStore;
 import io.github.seud0nym.moneyredux.server.Tidying;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.db.tables.records.CategoryRecord;
 import io.github.seud0nym.moneyredux.server.db.tables.records.StatementRecord;
+import io.github.seud0nym.moneyredux.server.schedule.Occurrences;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -3319,6 +3321,82 @@ class ReimportTest {
     var t = bk.dsl().selectFrom(TXN).where(TXN.MNY_ID.eq(1001L)).fetchSingle();
     assertNull(t.getScheduleId());
     assertEquals("2024-01-15", t.getScheduleOccurrenceOn());
+  }
+
+  /** The next occurrence the schedule from Money 901 offers to enter. */
+  private String nextToEnter() {
+    String schedule = uid(SCHEDULE, 901);
+    ScheduleStore.Loaded loaded =
+        ScheduleStore.active(bk.dsl()).stream()
+            .filter(l -> l.uid().equals(schedule))
+            .findFirst()
+            .orElseThrow();
+    return Occurrences.advance(loaded.plan()).occurrenceOn().toString();
+  }
+
+  /** What entering schedule 901's 2024-02-15 occurrence in the app writes, in {@code account}. */
+  private long enterInApp(long account) {
+    long txn = appTxn(account, null, id(CATEGORY, 301), -20_000);
+    bk.dsl()
+        .update(TXN)
+        .set(TXN.POSTED_ON, "2024-02-15")
+        .set(TXN.SCHEDULE_ID, id(SCHEDULE, 901))
+        .set(TXN.SCHEDULE_OCCURRENCE_ON, "2024-02-15")
+        .where(TXN.ID.eq(txn))
+        .execute();
+    bk.dsl()
+        .update(SCHEDULE)
+        .set(SCHEDULE.NEXT_DUE_ON, "2024-03-15")
+        .set(SCHEDULE.OCCURRENCES_DONE, 1L)
+        .where(SCHEDULE.MNY_ID.eq(901L))
+        .execute();
+    return txn;
+  }
+
+  private int entriesOf901(String occurrenceOn) {
+    return bk.dsl()
+        .fetchCount(
+            TXN,
+            TXN.SCHEDULE_ID.eq(id(SCHEDULE, 901)).and(TXN.SCHEDULE_OCCURRENCE_ON.eq(occurrenceOn)));
+  }
+
+  @Test
+  void aBillEnteredInTheAppInMoneysAccountGoesAndItsDateComesBack() {
+    run(money());
+    long txn = enterInApp(id(ACCOUNT, 101));
+    assertEquals("2024-03-15", nextToEnter());
+
+    runConfirming(1, money());
+
+    assertEquals(0, count(TXN, txn));
+    assertEquals(0, entriesOf901("2024-02-15"));
+    var schedule = bk.dsl().selectFrom(SCHEDULE).where(SCHEDULE.MNY_ID.eq(901L)).fetchSingle();
+    assertEquals("2024-02-15", schedule.getNextDueOn());
+    assertEquals("2024-02-15", nextToEnter());
+  }
+
+  @Test
+  void anEntryKeptInAnAppAccountIsNotOfferedAgainWhenItsDateComesBack() {
+    run(money());
+    long own = appAccount("CANARY_APP_ACCOUNT", "bank");
+    bk.dsl()
+        .update(SCHEDULE)
+        .set(SCHEDULE.ACCOUNT_ID, own)
+        .where(SCHEDULE.MNY_ID.eq(901L))
+        .execute();
+    long txn = enterInApp(own);
+
+    run(money());
+
+    var schedule = bk.dsl().selectFrom(SCHEDULE).where(SCHEDULE.MNY_ID.eq(901L)).fetchSingle();
+    assertEquals(id(ACCOUNT, 101), schedule.getAccountId());
+    assertEquals("2024-02-15", schedule.getNextDueOn());
+    var t = bk.dsl().selectFrom(TXN).where(TXN.ID.eq(txn)).fetchSingle();
+    assertEquals(own, t.getAccountId());
+    assertEquals(id(SCHEDULE, 901), t.getScheduleId());
+    assertEquals("2024-02-15", t.getScheduleOccurrenceOn());
+    assertEquals(1, entriesOf901("2024-02-15"));
+    assertEquals("2024-03-15", nextToEnter());
   }
 
   // ---- refusals and failures ----

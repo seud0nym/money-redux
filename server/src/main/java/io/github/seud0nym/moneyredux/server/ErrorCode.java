@@ -44,6 +44,11 @@ public enum ErrorCode {
   BILL_ENDED,
   /** Bills: the occurrence named is not the schedule's next one (already entered or skipped). */
   BILL_NOT_DUE,
+  /**
+   * Bills: what entering the occurrence would write is not what the request's version names: it has
+   * changed since the bill was read, by an edit or a re-import. Nothing was written. HTTP 409.
+   */
+  BILL_CHANGED,
   /** Bills: the schedule has no account to enter the transaction in; it can only be skipped. */
   BILL_NO_ACCOUNT,
   /** Bills: the occurrence's split lines do not add up to its amount. */

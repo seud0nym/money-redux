@@ -135,7 +135,7 @@ class CardMinimumPaymentTest extends ScheduleApiTestBase {
   }
 
   private String enter(String scheduleUid, String on) throws Exception {
-    return post("/api/bills/" + scheduleUid + "/enter", body(on, null), 201).get("txnUid").asText();
+    return enter(scheduleUid, on, null, 201).get("txnUid").asText();
   }
 
   /** The sum of the account's transactions entered from the schedule. */
@@ -478,7 +478,7 @@ class CardMinimumPaymentTest extends ScheduleApiTestBase {
     String pay = weekly(bank(), card, "2025-01-08");
 
     // Due after the statement, but paid before it: the statement still asks for its minimum.
-    post("/api/bills/" + pay + "/enter", body("2025-01-08", "2025-01-03"), 201);
+    enter(pay, "2025-01-08", "2025-01-03", 201);
 
     assertEquals(List.of(-MINIMUM, -STORED), amounts(pay, "2025-01-22"));
   }
@@ -489,7 +489,7 @@ class CardMinimumPaymentTest extends ScheduleApiTestBase {
     String pay = weekly(bank(), card, "2025-01-04");
 
     // Due before the statement, so it is not the first payment after it, but it was paid since.
-    post("/api/bills/" + pay + "/enter", body("2025-01-04", "2025-01-09"), 201);
+    enter(pay, "2025-01-04", "2025-01-09", 201);
 
     assertEquals(List.of(-(MINIMUM - STORED), -STORED), amounts(pay, "2025-01-18"));
   }

@@ -14,6 +14,7 @@ import io.javalin.openapi.OpenApiContent;
 import io.javalin.openapi.OpenApiParam;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
+import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -31,7 +32,9 @@ import org.jooq.DSLContext;
  * <p>Occurrences come from {@link Occurrences}: rule dates from the stored {@code next_due_on},
  * one-off exceptions, and a loan payment's principal and interest worked out for each payment.
  * Entering or skipping names the occurrence, and must name the schedule's next one: a request
- * repeated after it succeeded is refused, so an occurrence is never entered twice.
+ * repeated after it succeeded is refused, so an occurrence is never entered twice. Entering also
+ * names the version of the bill the user reviewed ({@link #version}): one that has changed since,
+ * as a re-import can change it, is refused.
  */
 final class BillsHandler {
 
@@ -39,8 +42,11 @@ final class BillsHandler {
   static final String ENTER_PATH = "/api/bills/{uid}/enter";
   static final String SKIP_PATH = "/api/bills/{uid}/skip";
 
+  /** The properties of an {@link EnterBillRequest}: any other is refused. */
+  private static final Set<String> ENTER_FIELDS = Set.of("occurrenceOn", "version", "postedOn");
+
   /** The properties of a {@link BillRequest}: any other is refused. */
-  private static final Set<String> REQUEST_FIELDS = Set.of("occurrenceOn", "postedOn");
+  private static final Set<String> SKIP_FIELDS = Set.of("occurrenceOn", "postedOn");
 
   /** How far ahead {@code until} may reach: about ten years. */
   static final int MAX_DAYS_AHEAD = 3660;
@@ -131,7 +137,51 @@ final class BillsHandler {
         s.intervalCount(),
         s.autoEnter(),
         o.linesMatch(),
+        version(s, o),
         lines);
+  }
+
+  /**
+   * The version of a listed occurrence: a digest of all that entering it would write, so it moves
+   * when any of that changes, by any writer, and an amount worked out from other data (a loan or a
+   * card payment) included. What entering does not write, such as a name or how often the bill
+   * repeats, does not move it. As a digest of data values, it is never logged.
+   */
+  private static long version(ScheduleStore.Loaded s, Occurrences.Occurrence o) {
+    MessageDigest md = ScheduleWriter.sha256();
+    ScheduleWriter.digestValues(
+        md,
+        'b',
+        o.occurrenceOn(),
+        o.dueOn(),
+        s.accountUid(),
+        s.currency(),
+        s.payeeUid(),
+        s.number(),
+        s.memo(),
+        o.amountCents());
+    for (int i = 0; i < s.lines().size(); i++) {
+      ScheduleStore.LineInfo l = s.lines().get(i);
+      ScheduleWriter.digestValues(
+          md, 'l', o.lineAmounts().get(i), l.categoryUid(), l.transferAccountUid(), l.memo());
+    }
+    return ScheduleWriter.version(md);
+  }
+
+  /**
+   * The version of the schedule's next occurrence as {@code GET /api/bills} gives it now. Every
+   * schedule is read, as there: another bill can change what a loan or a card payment comes to.
+   */
+  private static long listedVersion(DSLContext dsl, long scheduleId, LocalDate today) {
+    List<ScheduleStore.Loaded> schedules = ScheduleStore.active(dsl);
+    List<List<Occurrences.Occurrence>> next =
+        Occurrences.project(ScheduleStore.plans(schedules), null, ScheduleStore.booked(dsl), today);
+    for (int i = 0; i < schedules.size(); i++) {
+      if (schedules.get(i).id() == scheduleId) {
+        return version(schedules.get(i), next.get(i).get(0));
+      }
+    }
+    throw new IllegalStateException("a schedule with a next occurrence is not listed");
   }
 
   @OpenApi(
@@ -141,7 +191,7 @@ final class BillsHandler {
       summary = "Enter a schedule's next occurrence as a transaction and advance the schedule",
       tags = {"Bills"},
       pathParams = {@OpenApiParam(name = "uid", required = true, description = "Schedule uid")},
-      requestBody = @OpenApiRequestBody(content = {@OpenApiContent(from = BillRequest.class)}),
+      requestBody = @OpenApiRequestBody(content = {@OpenApiContent(from = EnterBillRequest.class)}),
       responses = {
         @OpenApiResponse(
             status = "201",
@@ -160,15 +210,17 @@ final class BillsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void enter(Context ctx) {
-    RequestBody body = RequestBody.read(ctx, REQUEST_FIELDS);
+    RequestBody body = RequestBody.read(ctx, ENTER_FIELDS);
     LocalDate occurrenceOn = LocalDate.parse(body.requiredDate("occurrenceOn"));
     String posted = body.optionalString("postedOn");
     LocalDate postedOn = posted == null ? null : LocalDate.parse(body.requiredDate("postedOn"));
+    long version = body.requiredLong("version");
     String uid = ctx.pathParam("uid");
     LocalDate today = LocalDate.now(ctx.appData(ServerApp.CLOCK));
     BillResult result =
         ServerApp.dsl(ctx)
-            .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, true, postedOn, today));
+            .transactionResult(
+                tx -> advance(tx.dsl(), uid, occurrenceOn, version, postedOn, today));
     ServerApp.changed(ctx, ChangeMessage.SCHEDULE, uid, ChangeMessage.UPDATED);
     ctx.status(201).json(result);
   }
@@ -199,7 +251,7 @@ final class BillsHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void skip(Context ctx) {
-    RequestBody body = RequestBody.read(ctx, REQUEST_FIELDS);
+    RequestBody body = RequestBody.read(ctx, SKIP_FIELDS);
     LocalDate occurrenceOn = LocalDate.parse(body.requiredDate("occurrenceOn"));
     if (body.optionalString("postedOn") != null) {
       // Not used by a skip, but held to the same form as on enter.
@@ -209,7 +261,7 @@ final class BillsHandler {
     LocalDate today = LocalDate.now(ctx.appData(ServerApp.CLOCK));
     BillResult result =
         ServerApp.dsl(ctx)
-            .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, false, null, today));
+            .transactionResult(tx -> advance(tx.dsl(), uid, occurrenceOn, null, null, today));
     ServerApp.changed(ctx, ChangeMessage.SCHEDULE, uid, ChangeMessage.UPDATED);
     ctx.json(result);
   }
@@ -217,12 +269,14 @@ final class BillsHandler {
   /**
    * Enters or skips the schedule's next occurrence in one database transaction: every check comes
    * before the first write, so a refused request writes nothing.
+   *
+   * @param version the version to enter, or null to skip
    */
   private static BillResult advance(
       DSLContext dsl,
       String uid,
       LocalDate occurrenceOn,
-      boolean enter,
+      Long version,
       LocalDate postedOn,
       LocalDate today) {
     ScheduleStore.Loaded s = ScheduleStore.byUid(dsl, uid);
@@ -241,7 +295,10 @@ final class BillsHandler {
       throw conflict(ErrorCode.BILL_NOT_DUE);
     }
     String txnUid = null;
-    if (enter) {
+    if (version != null) {
+      if (listedVersion(dsl, s.id(), today) != version) {
+        throw conflict(ErrorCode.BILL_CHANGED);
+      }
       if (s.accountId() == null) {
         throw conflict(ErrorCode.BILL_NO_ACCOUNT);
       }

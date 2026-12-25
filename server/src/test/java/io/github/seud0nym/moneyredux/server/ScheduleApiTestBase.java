@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -351,10 +352,37 @@ abstract class ScheduleApiTestBase {
     return out;
   }
 
-  /** The JSON of a request body with the given occurrenceOn (and optional postedOn). */
+  /** The JSON of a skip request with the given occurrenceOn (and optional postedOn). */
   static String body(String occurrenceOn, String postedOn) {
     return postedOn == null
         ? "{\"occurrenceOn\":\"" + occurrenceOn + "\"}"
         : "{\"occurrenceOn\":\"" + occurrenceOn + "\",\"postedOn\":\"" + postedOn + "\"}";
+  }
+
+  /** The JSON of an enter request: {@code version} is that of the bill the user reviewed. */
+  static String enterBody(String occurrenceOn, String postedOn, long version) {
+    String skip = body(occurrenceOn, postedOn);
+    return skip.substring(0, skip.length() - 1) + ",\"version\":" + version + "}";
+  }
+
+  /** The version the bill list gives the schedule's next occurrence; 0 when it is not listed. */
+  long billVersion(String scheduleUid) throws Exception {
+    for (JsonNode b : get("/api/bills", 200).get("bills")) {
+      if (b.get("scheduleUid").asText().equals(scheduleUid)) {
+        JsonNode version = b.get("version");
+        assertNotNull(version, "a listed bill has a version");
+        return version.asLong();
+      }
+    }
+    return 0;
+  }
+
+  /** Reads the bill list, then enters the occurrence with the version listed for the schedule. */
+  JsonNode enter(String scheduleUid, String occurrenceOn, String postedOn, int expectedStatus)
+      throws Exception {
+    return post(
+        "/api/bills/" + scheduleUid + "/enter",
+        enterBody(occurrenceOn, postedOn, billVersion(scheduleUid)),
+        expectedStatus);
   }
 }

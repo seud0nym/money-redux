@@ -68,6 +68,7 @@ const bill = (n: number, payeeName: string, dueOn: string, over: object = {}) =>
   intervalCount: 1,
   autoEnter: false,
   linesMatch: true,
+  version: 1,
   lines: [],
   ...over,
 })
