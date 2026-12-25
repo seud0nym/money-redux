@@ -86,7 +86,8 @@ class OidcSettingsTest {
     OidcSettings o = load(all()).oidc();
     assertEquals(ISSUER, o.issuer());
     assertEquals(CLIENT, o.clientId());
-    assertEquals(Path.of("/run/canary-secret-file"), o.clientSecretFile());
+    // On Windows the path has no drive of its own, so the working folder gives one.
+    assertEquals(work.resolve("/run/canary-secret-file"), o.clientSecretFile());
     assertNull(o.allowedUsers(), "* admits any user of the provider");
   }
 
