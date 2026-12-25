@@ -1,4 +1,15 @@
-import { Alert, Button, Group, Loader, Paper, Stack, Text, TextInput, Title } from '@mantine/core'
+import {
+  Alert,
+  Button,
+  Group,
+  Loader,
+  Modal,
+  Paper,
+  Stack,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -19,9 +30,11 @@ import type { Draft, EntryContext, LineDraft, Target } from './draft'
 import classes from './Entry.module.css'
 import { PayeePicker, TargetPicker } from './pickers'
 import type { AccountSummary } from './pickers'
+import { ReconciledQuestion, reconciledChange } from './reconciled'
+import type { ReconciledChange } from './reconciled'
 import { SplitEditor } from './SplitEditor'
 import { isStale, readLast, useRefresh, useSaveTxn, useTxn } from './useEntry'
-import type { PayeeItem, TxnDetail } from './useEntry'
+import type { PayeeItem, Save, TxnDetail } from './useEntry'
 
 export interface EntryFormProps {
   initial: Draft
@@ -62,6 +75,8 @@ export function EntryForm({
   const [draft, setDraft] = useState(initial)
   const [error, setError] = useState<unknown>()
   const [splitOpen, setSplitOpen] = useState(false)
+  // The save refused because it changes reconciled transactions, while the user is asked.
+  const [asking, setAsking] = useState<{ request: Save; change: ReconciledChange }>()
   const save = useSaveTxn(live.accountUid)
   // An amount typed keeps the currency it was typed in, even once the account is in another: the
   // server then refuses it, rather than taking the number in the new currency.
@@ -128,10 +143,18 @@ export function EntryForm({
       setError(err)
       return
     }
+    send(request)
+  }
+
+  function send(request: Save) {
     setError(undefined)
     save.mutate(request, {
       onSuccess: (saved) => onSaved(saved, draft),
-      onError: setError,
+      onError: (err) => {
+        const change = reconciledChange(err)
+        setAsking(change && { request, change })
+        if (!change) setError(err)
+      },
     })
   }
 
@@ -290,6 +313,41 @@ export function EntryForm({
           setSplitOpen(false)
         }}
       />
+      <Modal
+        opened={asking !== undefined}
+        onClose={() => {
+          if (!save.isPending) setAsking(undefined)
+        }}
+        title={t('register.entry.reconciled.title')}
+        closeButtonProps={{ 'aria-label': t('register.entry.close') }}
+      >
+        {asking && (
+          <Stack>
+            <ReconciledQuestion change={asking.change} accounts={accounts} />
+            <Group justify="end">
+              {/* Each question takes focus, so that a second Enter does not answer the next one. */}
+              <Button
+                key={asking.change.confirm}
+                variant="default"
+                autoFocus
+                disabled={save.isPending}
+                onClick={() => setAsking(undefined)}
+                data-autofocus
+              >
+                {t('register.entry.cancel')}
+              </Button>
+              <Button
+                loading={save.isPending}
+                onClick={() =>
+                  send({ ...asking.request, confirmReconciled: asking.change.confirm })
+                }
+              >
+                {t('register.entry.reconciled.change')}
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
     </Paper>
   )
 }

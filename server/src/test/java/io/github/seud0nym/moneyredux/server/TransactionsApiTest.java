@@ -520,7 +520,7 @@ class TransactionsApiTest {
     String uid = create(a, simple("2024-01-31", -100)).get("uid").asText();
     ObjectNode in = simple("2024-02-01", -250);
     in.put("payeeUid", p).put("memo", "CANARY_MEMO").put("number", "CANARY_NUMBER");
-    in.put("clearedState", "reconciled").put("voided", true);
+    in.put("clearedState", "cleared").put("voided", true);
 
     JsonNode t = update(uid, in);
 
@@ -532,7 +532,7 @@ class TransactionsApiTest {
     assertEquals("CANARY_MEMO", t.get("memo").asText());
     assertEquals("CANARY_NUMBER", t.get("number").asText());
     assertEquals(-250, t.get("amountCents").asLong());
-    assertEquals("reconciled", t.get("clearedState").asText());
+    assertEquals("cleared", t.get("clearedState").asText());
     assertTrue(t.get("voided").asBoolean());
     assertEquals(t, detail(uid));
     assertEquals(1, txnCount());
@@ -692,7 +692,7 @@ class TransactionsApiTest {
     String b = account("CANARY_SAVINGS", "bank");
     String p = payee("CANARY_PAYEE");
     ObjectNode in = body("2024-03-01", -5_000, transfer(-5_000, b));
-    in.put("payeeUid", p).put("memo", "CANARY_MEMO").put("clearedState", "reconciled");
+    in.put("payeeUid", p).put("memo", "CANARY_MEMO").put("clearedState", "cleared");
 
     JsonNode t = create(a, in);
 

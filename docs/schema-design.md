@@ -2607,15 +2607,21 @@ account can be) and not accounts kept by valuation (`is_value_only`).
 
 **Changing a reconciled transaction.**
 
-- Payee, category, memo and classifications change freely.
+- Payee, category, memo and classifications change freely, and so do the date and number: none of them changes what the
+  statement adds up to.
 - Changing its amount, deleting it, voiding it or moving it to another account makes its statement unfinished again. The
-  app asks first, naming the statement, and the server refuses the change without that answer.
+  app asks first, naming the statement, and the server refuses the change without that answer. Bringing a void one back
+  and making it `cleared` or `uncleared` ask too, and so does each of these when it reaches the other side of a transfer.
+- The answer holds for the transactions and statements in the question only: if they have changed since, the app asks
+  again.
+- Only finishing a statement makes a transaction `reconciled`.
 - One moved to another account leaves the statement altogether: its `statement_id`, its `statement_cleared_before` row and
   any fee, interest or adjustment link to it go with the move (`v_chk_statement_links`).
 - The statement is then as if postponed: its other transactions are `cleared` and still ticked. Later finished statements
   are not touched. If another statement of the account is already unfinished, both are, and the older is opened first.
-- One that Money had reconciled is on no statement. The app still asks, nothing becomes unfinished, and the next
-  statement's opening balance shows the difference.
+- A statement unfinished again compares its opening balance with what is reconciled apart from later finished statements.
+- One that Money had reconciled is on no statement. The app still asks, nothing becomes unfinished, it stays
+  `reconciled`, and the next statement's opening balance shows the difference.
 
 **Paying a card.** After finishing a card's statement: pay now, or later, which does nothing. The amount is the closing balance for a card paid
 in full, else the minimum payment if one was entered, else what the user types, less payments made since the statement

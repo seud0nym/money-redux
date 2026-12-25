@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import io.javalin.openapi.OpenApiNullable;
 import java.util.List;
 
 /**
@@ -8,6 +9,9 @@ import java.util.List;
  * @param currency the account's currency
  * @param reconciledBalanceCents the account's reconciled balance: the opening balance to offer for
  *     the next statement
+ * @param unfinishedUid the unfinished statement to open, or null. There can be several, as changing
+ *     a reconciled transaction makes its statement unfinished again; this is the one with the
+ *     earliest date
  * @param statements every statement of the account, unfinished ones included, the latest statement
  *     date first
  */
@@ -15,4 +19,5 @@ public record StatementList(
     String accountUid,
     String currency,
     long reconciledBalanceCents,
+    @OpenApiNullable String unfinishedUid,
     List<StatementSummary> statements) {}

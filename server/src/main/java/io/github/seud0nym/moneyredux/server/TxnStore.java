@@ -4,6 +4,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.DELETED_ROW;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.STATEMENT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
 
@@ -14,14 +15,18 @@ import io.github.seud0nym.moneyredux.server.db.tables.Txn;
 import io.github.seud0nym.moneyredux.server.db.tables.TxnSplit;
 import io.github.seud0nym.moneyredux.server.db.tables.records.TxnRecord;
 import io.github.seud0nym.moneyredux.server.db.tables.records.TxnSplitRecord;
+import java.math.BigInteger;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
@@ -29,6 +34,7 @@ import org.jooq.Field;
 import org.jooq.Record;
 import org.jooq.Record1;
 import org.jooq.Record2;
+import org.jooq.Record4;
 import org.jooq.Select;
 import org.jooq.UpdatableRecord;
 import org.jooq.impl.DSL;
@@ -52,6 +58,13 @@ import org.jooq.impl.DSL;
  * <p>Investment activities and their cash legs are refused ({@link ErrorCode#INVESTMENT_TXN}):
  * their detail lives in {@code investment_txn} and is edited with the investment work.
  *
+ * <p>A {@code reconciled} transaction is what a statement or Money said (D22). A write that would
+ * change its amount or whether it is void, delete it or take it out of that state is refused
+ * ({@link ErrorCode#TXN_RECONCILED}) until the request confirms it, whether it is the transaction
+ * named or the other side of one of its transfers. Then the finished statements those transactions
+ * are on become unfinished in the same write ({@link StatementStore#makeUnfinished}). Every other
+ * field changes freely. Only finishing a statement makes a transaction {@code reconciled}.
+ *
  * <p>Concurrency is optimistic. A transaction's version is its {@code revision}, which the {@code
  * txn_updated} trigger moves on every update of the row's data. An update or delete names the
  * version its editor read, and a different one is refused ({@link ErrorCode#STALE}) before anything
@@ -66,8 +79,13 @@ public final class TxnStore {
   static final String STANDARD = "standard";
   static final String INVESTMENT = "investment";
 
+  static final String UNCLEARED = "uncleared";
+  static final String CLEARED = "cleared";
+  static final String RECONCILED = "reconciled";
+
   private final DSLContext dsl;
   private final Map<String, Acct> accountsByUid = new HashMap<>();
+  private final Set<String> madeUnfinished = new LinkedHashSet<>();
 
   TxnStore(DSLContext dsl) {
     this.dsl = dsl;
@@ -341,7 +359,7 @@ public final class TxnStore {
     t.setUid(in.uid() != null ? in.uid() : Uid.next());
     t.setAccountId(account.id());
     t.setKind(STANDARD);
-    header(t, in, payeeId);
+    header(t, in, payeeId, stateOf(in));
     t.insert();
     for (Line line : lines) {
       TxnSplitRecord s = insertLine(t.getId(), line);
@@ -374,7 +392,7 @@ public final class TxnStore {
             && Objects.equals(t.getNumber(), in.number())
             && Objects.equals(t.getMemo(), in.memo())
             && t.getAmountCents() == in.amountCents()
-            && Objects.equals(t.getClearedState(), in.clearedState())
+            && t.getClearedState().equals(stateOf(in))
             && t.getIsVoid() == flag(in.voided())
             && old.size() == lines.size();
     for (int i = 0; same && i < lines.size(); i++) {
@@ -423,12 +441,21 @@ public final class TxnStore {
 
   /**
    * Replaces the transaction's editable fields and lines, if it is still at the version given; see
-   * the class comment for transfers and versions.
+   * the class comment for transfers, versions and reconciled transactions.
+   *
+   * @param confirmed the question the user answered yes to ({@code confirm} of {@link
+   *     ErrorCode#TXN_RECONCILED}), or null
    */
-  TxnDetail update(String uid, long version, TxnInput in) {
+  TxnDetail update(String uid, long version, TxnInput in, Long confirmed) {
     lockForWrite();
     TxnRecord t = txn(uid);
     requireVersion(t, version);
+    boolean reconciled = isReconciled(t);
+    if (RECONCILED.equals(in.clearedState()) && !reconciled) {
+      throw TxnInputParser.badRequest("clearedState");
+    }
+    boolean keepsState =
+        reconciled && (in.clearedState() == null || RECONCILED.equals(in.clearedState()));
     TxnDetail before = detail(t.getId());
     List<TxnSplitRecord> old = linesOf(t);
     refuseInvestment(t, old);
@@ -455,6 +482,10 @@ public final class TxnStore {
     // Every check comes before the first write.
     Map<Long, OtherSide> staying = new HashMap<>();
     Set<Long> otherTxnsToDelete = new LinkedHashSet<>();
+    // The other sides that are reconciled, and by how much each one's amount changes.
+    Map<Long, TxnRecord> reconciledOthers = new LinkedHashMap<>();
+    // Wider than a long: two amounts that each fit one can differ by more.
+    Map<Long, BigInteger> otherChanges = new HashMap<>();
     for (TxnSplitRecord s : old) {
       if (s.getTransferSplitId() == null) {
         continue;
@@ -474,14 +505,39 @@ public final class TxnStore {
         // sides split, and then neither could be deleted, voided or unpaired from either side.
         throw conflict(ErrorCode.TRANSFER_IN_SPLIT);
       }
+      long otherId = o.txn().getId();
+      if (isReconciled(o.txn())) {
+        reconciledOthers.putIfAbsent(otherId, o.txn());
+      }
       if (stays) {
         staying.put(s.getId(), o);
+        otherChanges.merge(
+            otherId,
+            BigInteger.valueOf(line.transferAmount())
+                .subtract(BigInteger.valueOf(o.split().getAmountCents())),
+            BigInteger::add);
       } else {
-        otherTxnsToDelete.add(o.txn().getId());
+        otherTxnsToDelete.add(otherId);
       }
     }
+    List<TxnRecord> changed = new ArrayList<>();
+    if (reconciled && (!keepsState || voidChanged || t.getAmountCents() != in.amountCents())) {
+      changed.add(t);
+    }
+    reconciledOthers.forEach(
+        (id, o) -> {
+          if (voidChanged || otherTxnsToDelete.contains(id) || otherChanges.get(id).signum() != 0) {
+            changed.add(o);
+          }
+        });
+    changeReconciled(changed, confirmed);
+    if (!changed.isEmpty()) {
+      // Their statements have just changed their state.
+      t.refresh();
+      staying.values().forEach(o -> o.txn().refresh());
+    }
 
-    header(t, in, payeeId);
+    header(t, in, payeeId, keepsState ? t.getClearedState() : stateOf(in));
     boolean headerChanged = t.touched();
     if (headerChanged) {
       t.update();
@@ -557,30 +613,116 @@ public final class TxnStore {
   /**
    * Deletes the transaction and the other side of each of its transfers, if it is still at the
    * version given.
+   *
+   * @param confirmed as for {@link #update}
    */
-  void delete(String uid, long version) {
+  void delete(String uid, long version, Long confirmed) {
     lockForWrite();
     TxnRecord t = txn(uid);
     requireVersion(t, version);
-    List<TxnSplitRecord> lines = linesOf(t);
-    refuseInvestment(t, lines);
-    Set<Long> ids = new LinkedHashSet<>();
-    ids.add(t.getId());
-    for (TxnSplitRecord s : lines) {
-      if (s.getTransferSplitId() != null) {
-        OtherSide o = otherSide(s);
-        refuseInvestment(o.txn(), linesOf(o.txn()));
-        if (!o.oneLine()) {
-          throw conflict(ErrorCode.TRANSFER_IN_SPLIT);
+    delete(List.of(t), confirmed);
+  }
+
+  /**
+   * Deletes the transactions, and the other side of each of their transfers, as one change: what is
+   * confirmed counts them all. For a caller that holds the write lock and has checked its own
+   * version.
+   */
+  void deleteAll(List<String> uids, Long confirmed) {
+    delete(uids.stream().map(this::txn).toList(), confirmed);
+  }
+
+  private void delete(List<TxnRecord> txns, Long confirmed) {
+    Map<Long, TxnRecord> all = new LinkedHashMap<>();
+    for (TxnRecord t : txns) {
+      List<TxnSplitRecord> lines = linesOf(t);
+      refuseInvestment(t, lines);
+      all.put(t.getId(), t);
+      for (TxnSplitRecord s : lines) {
+        if (s.getTransferSplitId() != null) {
+          OtherSide o = otherSide(s);
+          refuseInvestment(o.txn(), linesOf(o.txn()));
+          if (!o.oneLine()) {
+            throw conflict(ErrorCode.TRANSFER_IN_SPLIT);
+          }
+          all.put(o.txn().getId(), o.txn());
         }
-        ids.add(o.txn().getId());
       }
     }
+    changeReconciled(all.values().stream().filter(TxnStore::isReconciled).toList(), confirmed);
     // One statement: the splits go by cascade, and the deferred transfer key holds at commit.
-    dsl.deleteFrom(TXN).where(TXN.ID.in(ids)).execute();
+    dsl.deleteFrom(TXN).where(TXN.ID.in(all.keySet())).execute();
+  }
+
+  /** The uids of the finished statements that this store's writes made unfinished. */
+  Set<String> madeUnfinished() {
+    return madeUnfinished;
   }
 
   // ---- helpers ---------------------------------------------------------------------------------
+
+  /**
+   * Lets a write change reconciled transactions, or refuses it until the request confirms it. What
+   * it confirms is these transactions on these statements: if one was reconciled since the user was
+   * asked, or is now on another statement, the user is asked again. Call it after every other check
+   * and before the first write; the statements the transactions are on become unfinished here, so
+   * their rows have changed when it returns.
+   */
+  private void changeReconciled(List<TxnRecord> changed, Long confirmed) {
+    if (changed.isEmpty()) {
+      return;
+    }
+    Set<Long> ids = new LinkedHashSet<>();
+    changed.stream().map(TxnRecord::getStatementId).filter(Objects::nonNull).forEach(ids::add);
+    Map<Long, Record4<Long, String, String, String>> found =
+        dsl.select(STATEMENT.ID, STATEMENT.UID, STATEMENT.STATEMENT_ON, ACCOUNT.UID)
+            .from(STATEMENT)
+            .join(ACCOUNT)
+            .on(ACCOUNT.ID.eq(STATEMENT.ACCOUNT_ID))
+            .where(STATEMENT.ID.in(ids))
+            .fetchMap(STATEMENT.ID);
+    long question = questionOf(changed);
+    if (confirmed == null || confirmed != question) {
+      Map<String, String> params = new HashMap<>();
+      params.put("confirm", String.valueOf(question));
+      params.put("count", String.valueOf(changed.size()));
+      params.put(
+          "withoutStatement",
+          String.valueOf(changed.stream().filter(t -> t.getStatementId() == null).count()));
+      if (!ids.isEmpty()) {
+        params.put("statementOn", joined(ids, found, STATEMENT.STATEMENT_ON));
+        params.put("accountUid", joined(ids, found, ACCOUNT.UID));
+      }
+      throw new ApiException(409, ErrorCode.TXN_RECONCILED, params);
+    }
+    for (Long id : ids) {
+      StatementStore.makeUnfinished(dsl, id);
+      madeUnfinished.add(found.get(id).get(STATEMENT.UID));
+    }
+  }
+
+  /** Tells one question from another: a digest of the transactions and the statement of each. */
+  private static long questionOf(List<TxnRecord> changed) {
+    MessageDigest md = ScheduleWriter.sha256();
+    for (TxnRecord t : changed) {
+      ScheduleWriter.digestValues(md, 'q', t.getId(), t.getStatementId());
+    }
+    return ScheduleWriter.version(md);
+  }
+
+  private static String joined(
+      Set<Long> ids, Map<Long, ? extends Record> found, Field<String> field) {
+    return ids.stream().map(id -> found.get(id).get(field)).collect(Collectors.joining(","));
+  }
+
+  private static boolean isReconciled(TxnRecord t) {
+    return RECONCILED.equals(t.getClearedState());
+  }
+
+  /** The cleared state a request gives a transaction that is not reconciled. */
+  private static String stateOf(TxnInput in) {
+    return in.clearedState() == null ? UNCLEARED : in.clearedState();
+  }
 
   /** Checks every line against the book, in request order, before anything is written. */
   private List<Line> resolve(
@@ -692,15 +834,15 @@ public final class TxnStore {
   }
 
   /** Sets the header fields a request carries. */
-  private static void header(TxnRecord t, TxnInput in, Long payeeId) {
+  private static void header(TxnRecord t, TxnInput in, Long payeeId, String clearedState) {
     put(t, TXN.POSTED_ON, in.postedOn());
     put(t, TXN.NUMBER, in.number());
     put(t, TXN.PAYEE_ID, payeeId);
     put(t, TXN.MEMO, in.memo());
     put(t, TXN.AMOUNT_CENTS, in.amountCents());
-    put(t, TXN.CLEARED_STATE, in.clearedState());
+    put(t, TXN.CLEARED_STATE, clearedState);
     put(t, TXN.IS_VOID, flag(in.voided()));
-    if (TxnInputParser.CLEARED_DEFAULT.equals(in.clearedState())) {
+    if (UNCLEARED.equals(clearedState)) {
       // Uncleared means off any statement (the table's CHECK requires it).
       put(t, TXN.STATEMENT_ID, null);
     }
@@ -728,7 +870,7 @@ public final class TxnStore {
     o.setPayeeId(t.getPayeeId());
     o.setMemo(t.getMemo());
     o.setAmountCents(line.transferAmount());
-    o.setClearedState(TxnInputParser.CLEARED_DEFAULT);
+    o.setClearedState(UNCLEARED);
     o.setIsVoid(t.getIsVoid());
     o.insert();
     TxnSplitRecord os = dsl.newRecord(TXN_SPLIT);

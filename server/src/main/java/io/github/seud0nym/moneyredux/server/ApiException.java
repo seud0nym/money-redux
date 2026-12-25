@@ -6,8 +6,9 @@ import java.util.Map;
  * Thrown by a handler to return an error response: an HTTP status, a code and parameters.
  *
  * <p>Parameters are for the web UI to fill into its translated text, so they may carry only
- * structural values: a field name, an id, a limit or a count. Never a payee, memo, amount, account
- * name or any other user content.
+ * structural values: a field name, an id, a limit or a count, and the date of a statement ({@link
+ * ErrorCode#TXN_RECONCILED}). Never a payee, memo, amount, account name or any other user content.
+ * They are never logged.
  */
 public final class ApiException extends RuntimeException {
 

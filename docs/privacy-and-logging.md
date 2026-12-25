@@ -21,6 +21,9 @@ Payee names, memos, categories or account names, amounts, balances, dates beyond
 paths (the Money file name contains personal names), passwords, raw exception messages, SQL with bound values, raw
 rows, and hashes of data values (amounts and dates are low-entropy, so such hashes can be reversed).
 
+An error's parameters go only to the client that sent the request and are never logged. They follow the same list, with
+one exception: `TXN_RECONCILED` carries the dates of the statements to name in its question.
+
 ## Sensitive columns
 
 These app database columns are never logged, never in an error parameter, an index, a view or a query predicate, and

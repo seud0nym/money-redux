@@ -1,5 +1,8 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static io.github.seud0nym.moneyredux.server.TxnStore.CLEARED;
+import static io.github.seud0nym.moneyredux.server.TxnStore.RECONCILED;
+import static io.github.seud0nym.moneyredux.server.TxnStore.UNCLEARED;
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.STATEMENT;
@@ -10,7 +13,6 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.V_ACCOUNT_BALANCE;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.db.tables.records.StatementRecord;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -54,10 +56,6 @@ public final class StatementStore {
 
   static final String OPEN = "open";
   static final String DONE = "done";
-
-  private static final String UNCLEARED = "uncleared";
-  private static final String CLEARED = "cleared";
-  private static final String RECONCILED = "reconciled";
 
   /** The most uids looked up in one query. */
   private static final int CHUNK = 500;
@@ -126,16 +124,23 @@ public final class StatementStore {
 
   StatementList list(String accountUid) {
     Acct a = account(ACCOUNT.UID.eq(accountUid));
-    return new StatementList(
-        a.uid(),
-        a.currency(),
-        reconciledBalance(a.id()),
+    List<StatementSummary> statements =
         summaries(
             a,
             dsl.selectFrom(STATEMENT)
                 .where(STATEMENT.ACCOUNT_ID.eq(a.id()))
                 .orderBy(STATEMENT.STATEMENT_ON.desc())
-                .fetch()));
+                .fetch());
+    return new StatementList(
+        a.uid(),
+        a.currency(),
+        reconciledBalance(a.id()),
+        statements.reversed().stream()
+            .filter(s -> OPEN.equals(s.status()))
+            .map(StatementSummary::uid)
+            .findFirst()
+            .orElse(null),
+        statements);
   }
 
   StatementDetail get(String uid) {
@@ -150,11 +155,32 @@ public final class StatementStore {
     return new StatementDetail(
         summary(a, s),
         a.currency(),
-        open ? Math.subtractExact(s.getOpeningBalanceCents(), reconciledBalance(a.id())) : null,
+        open ? openingDifference(s) : null,
         entryOf(s, Entered.FEE),
         entryOf(s, Entered.INTEREST),
         entryOf(s, Entered.ADJUSTMENT),
         rows(s, open));
+  }
+
+  /**
+   * The opening balance less what is reconciled before the statement. A later statement can be
+   * finished while this one is unfinished again, so what it reconciled is left out.
+   */
+  private long openingDifference(StatementRecord s) {
+    Condition later =
+        STATEMENT
+            .ACCOUNT_ID
+            .eq(s.getAccountId())
+            .and(STATEMENT.STATUS.eq(DONE))
+            .and(STATEMENT.STATEMENT_ON.gt(s.getStatementOn()));
+    long after = 0;
+    for (List<Ticked> t :
+        ticked(TXN.STATEMENT_ID.in(DSL.select(STATEMENT.ID).from(STATEMENT).where(later)))
+            .values()) {
+      after = Math.addExact(after, sum(t));
+    }
+    return Math.subtractExact(
+        s.getOpeningBalanceCents(), Math.subtractExact(reconciledBalance(s.getAccountId()), after));
   }
 
   private List<StatementRow> rows(StatementRecord s, boolean open) {
@@ -293,12 +319,7 @@ public final class StatementStore {
    * logged (docs/privacy-and-logging.md).
    */
   private static long version(StatementRecord s, List<Ticked> ticked, Map<Long, Long> revisions) {
-    MessageDigest md;
-    try {
-      md = MessageDigest.getInstance("SHA-256");
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 is missing", e);
-    }
+    MessageDigest md = ScheduleWriter.sha256();
     ScheduleWriter.digest(md, 's', s);
     for (Ticked t : ticked) {
       ScheduleWriter.digestValues(md, 't', t.id(), t.revision());
@@ -481,8 +502,12 @@ public final class StatementStore {
   /**
    * Removes the statement and undoes what it did: discards an unfinished one, or undoes the
    * account's latest finished one.
+   *
+   * @param confirmed as for {@link TxnStore#update}: what the statement entered may be a transfer
+   *     by now, whose other side is deleted with it and can be reconciled in its own account
+   * @return the uids of the other accounts' statements that this made unfinished
    */
-  void delete(String uid, long version) {
+  Set<String> delete(String uid, long version, Long confirmed) {
     lockForWrite();
     StatementRecord s = current(uid, version);
     if (DONE.equals(s.getStatus())
@@ -495,12 +520,20 @@ public final class StatementStore {
                 .and(STATEMENT.STATEMENT_ON.gt(s.getStatementOn())))) {
       throw conflict(ErrorCode.STATEMENT_NOT_LATEST);
     }
+    // Undoing changes the statement's own transactions, which needs no more confirming.
+    setState(TXN.STATEMENT_ID.eq(s.getId()), CLEARED, s.getId());
+    List<String> entered = new ArrayList<>();
     for (Entered which : Entered.values()) {
       Entry e = entry(s, which);
       // One that another statement has ticked by now is that statement's.
       if (e != null && !e.onAnother(s)) {
-        remove(s, which, e);
+        s.set(which.link, null);
+        entered.add(e.txn().uid());
       }
+    }
+    if (!entered.isEmpty()) {
+      s.update();
+      txns.deleteAll(entered, confirmed);
     }
     release(s, TXN.STATEMENT_ID.eq(s.getId()));
     // Those it had unticked again: also cleared before it, and now on no statement.
@@ -512,6 +545,7 @@ public final class StatementStore {
         CLEARED,
         null);
     dsl.deleteFrom(STATEMENT).where(STATEMENT.ID.eq(s.getId())).execute();
+    return txns.madeUnfinished();
   }
 
   // ---- transactions changed elsewhere ----------------------------------------------------------
@@ -577,11 +611,11 @@ public final class StatementStore {
   private void remove(StatementRecord s, Entered which, Entry e) {
     s.set(which.link, null);
     s.update();
-    txns.delete(e.txn().uid(), e.txn().version());
+    txns.delete(e.txn().uid(), e.txn().version(), null);
   }
 
   private void rewrite(Acct a, TxnDetail t, StatementEntryInput in) {
-    txns.update(t.uid(), t.version(), input(a, t, in));
+    txns.update(t.uid(), t.version(), input(a, t, in), null);
   }
 
   /** A one-line transaction as entered, keeping what the user has since added to {@code t}. */
