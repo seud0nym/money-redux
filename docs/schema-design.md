@@ -2021,7 +2021,9 @@ How it is used:
     someone removed since, or of a password replaced since. A copy of the data folder made by other means holds them, as
     do the key files of the books a restore keeps (D13) and those set aside (`.keys.unused`). It also holds
     `sign-in.json`, whose hashes can be guessed at in the same way.
-  - Logged as `book.sign_in_unlock_on` and `book.sign_in_unlock_off`, without saying whose.
+  - Logged as `book.sign_in_unlock_on` and `book.sign_in_unlock_off`, without saying whose. A sign-in never fails
+    because the book cannot be opened or served: the book stays locked and the reason is logged by type
+    (`book.sign_in_unlock_failed`, or the book's own event).
   - **Next (decided by the user on 2026-12-25, issue #586): one password each.** On a server the book is to have no
     password of its own: its key is wrapped only in the sign-in passwords of the people who may open it, which then need
     a minimum length, with the recovery key as the fallback. Until that is built the book keeps its own password, and

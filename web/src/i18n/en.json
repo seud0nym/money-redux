@@ -1061,7 +1061,7 @@
         "passwordChanged": "The password is changed."
       },
       "signInUnlockStopsTitle": "Sign-in passwords will stop unlocking the book",
-      "rotateSignInUnlock": "At least one person's sign-in password unlocks this book. Once you replace the recovery key, it no longer does, and someone has to unlock the book with its own password after each start of the server. Each person can turn it on again in Settings → People.",
+      "rotateSignInUnlock": "At least one person's sign-in password unlocks this book. Once you replace the recovery key, it no longer does. Each person can turn it on again in Settings → People.",
       "changeSignInUnlock": "Changing the password with the recovery key also stops everyone's sign-in password from unlocking the book. Each person can turn it on again in Settings → People."
     },
     "machineKey": {

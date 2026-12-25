@@ -21,6 +21,7 @@ import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import io.github.seud0nym.moneyredux.server.book.RecoveryKey;
+import io.github.seud0nym.moneyredux.server.book.Rekey;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
@@ -34,10 +35,12 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -390,6 +393,28 @@ class SignInUnlockTest {
   }
 
   @Test
+  void aBookThatCannotBeServedStaysLockedAndTheSignInStillSucceeds() throws Exception {
+    String[] c = twoUsers();
+    on(PW, c[0]);
+    lock(c[0]);
+    // A file where the import folder should be: the import service cannot be made for the book.
+    Path imports = data.resolve(ImportStarter.TEMP_DIR);
+    try (Stream<Path> inside = Files.walk(imports)) {
+      for (Path p : inside.sorted(Comparator.reverseOrder()).toList()) {
+        Files.delete(p);
+      }
+    }
+    Files.writeString(imports, "");
+
+    String alice = signIn(ALICE, PW);
+
+    assertEquals("LOCKED", state(alice));
+    assertTrue(logBuffer.toString(UTF_8).contains("book.sign_in_unlock_failed"));
+    Files.delete(imports);
+    assertEquals("UNLOCKED", state(signIn(ALICE, PW)));
+  }
+
+  @Test
   void aPlainBookSignsInAsBeforeAndRefusesTurningOn() throws Exception {
     Book.create(bookFile, log).close();
     restart();
@@ -623,6 +648,30 @@ class SignInUnlockTest {
     assertHolders("password");
     restart();
     assertEquals("LOCKED", state(signIn(ALICE, PW)));
+  }
+
+  @Test
+  void aRotationWhoseKeyFileIsPendingReportsNoUserWrap() throws Exception {
+    String[] c = twoUsers();
+    on(PW, c[0]);
+    Path keyFile = KeyFile.pathFor(bookFile);
+    Path pending = Rekey.newKeyFilePathFor(bookFile);
+    byte[] old = Files.readAllBytes(keyFile);
+    JsonNode begun = beginRotate(c[0]);
+    // Nothing can be renamed over a folder that holds something, on any system.
+    Files.delete(keyFile);
+    blockWrites(keyFile);
+    assertError(finishRotate(begun, c[0]), 500, "BOOK_REKEY_KEY_FILE_PENDING");
+    assertFalse(isOn(c[0]), "while the new key file cannot take its place");
+    assertTrue(Files.exists(pending));
+
+    Files.delete(keyFile.resolve("x"));
+    Files.delete(keyFile);
+    Files.write(keyFile, old);
+    assertFalse(isOn(c[0]), "the old key file's wrap no longer opens the book");
+
+    assertFalse(Files.exists(pending));
+    assertHolders("password");
   }
 
   @Test

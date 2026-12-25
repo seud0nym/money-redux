@@ -8,6 +8,7 @@ import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { markUnauthorized, resetUnauthorized } from '../api/session'
 import { App } from '../app/App'
+import { applyBookStatus } from '../book/useBook'
 import { createI18n } from '../i18n'
 import { FormatSettingsProvider, useFormatSettings } from '../settings/FormatSettings'
 import { useSaveSettings } from '../settings/useSettings'
@@ -445,6 +446,25 @@ describe('unlocking the book with your sign-in password', () => {
     expect(server.post).toHaveBeenLastCalledWith('/api/users/book-unlock/off', {
       ownPassword: 'CANARY_OWN',
     })
+  })
+
+  it('is asked again when another window changes the password, and on coming back', async () => {
+    server.bookUnlock = true
+    const client = renderApp('/settings')
+    const state = await screen.findByTestId('sign-in-unlock-state')
+    expect(state).not.toHaveTextContent('does not unlock')
+    // The recovery key was used in another window: every sign-in password's wrap is gone.
+    server.bookUnlock = false
+    act(() =>
+      applyBookStatus(client, { state: 'UNLOCKED', encrypted: true, passwordChanges: 1 } as never),
+    )
+    await waitFor(() => expect(state).toHaveTextContent('does not unlock'))
+
+    server.bookUnlock = true
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => expect(state).not.toHaveTextContent('does not unlock'))
   })
 
   it.each(['a book without a password', 'a window that may send no password'])(

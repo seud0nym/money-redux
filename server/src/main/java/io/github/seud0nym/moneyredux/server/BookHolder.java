@@ -543,8 +543,9 @@ public final class BookHolder implements AutoCloseable {
 
   /**
    * After a sign-in: unlocks a locked book with the password just used, if that user has a wrap in
-   * the key file (D18.5). Without one, or if it does not open the book (the reason is logged), the
-   * book stays locked, and the unlock screen asks for its own password.
+   * the key file (D18.5). Without one, or if the book cannot be opened or served (the reason is
+   * logged), the book stays locked, and the unlock screen asks for its own password. It never
+   * throws for that: the sign-in itself is good.
    *
    * @param holder the user's ({@link KeyFile#userHolder})
    * @param password as {@code PasswordKey.utf8Nfc}; not changed, the caller zeroes it
@@ -560,6 +561,9 @@ public final class BookHolder implements AutoCloseable {
           && keyFileWith(holder) != null) {
         openAs(holder, password);
       }
+    } catch (RuntimeException e) {
+      // Such as an import folder that cannot be written: no error handler sees it, so log it here.
+      log.event(Code.BOOK_SIGN_IN_UNLOCK_FAILED).with(Field.EXCEPTION, e).emit();
     } finally {
       attempts.unlock();
     }
@@ -1374,6 +1378,11 @@ public final class BookHolder implements AutoCloseable {
       requireOpen();
       if (!encrypted) {
         throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
+      }
+      if (!finishPendingKeyFile() && !KeyFile.MACHINE.equals(holder)) {
+        // The key file in place is the one before the re-key: no user's wrap in it opens the book,
+        // and the pending one has none.
+        return false;
       }
       try {
         return KeyFile.read(file, log).holders().contains(holder);

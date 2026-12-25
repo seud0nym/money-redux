@@ -139,6 +139,11 @@ public enum Code implements LogCode {
   /** Server mode: a sign-in password no longer unlocks the book, or its account was removed. */
   BOOK_SIGN_IN_UNLOCK_OFF("book.sign_in_unlock_off", Level.INFO, EnumSet.noneOf(Field.class)),
   /**
+   * Server mode: someone signed in, but the book their password unlocks could not be served, so it
+   * stays locked. By type only; a wrap that does not open the book is {@code book.unlock_failed}.
+   */
+  BOOK_SIGN_IN_UNLOCK_FAILED("book.sign_in_unlock_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
+  /**
    * Encrypting, removing encryption or rotating failed, at the step the reason names (D18.6). Up to
    * the book's rename the old book is in use, unchanged.
    */

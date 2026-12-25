@@ -113,8 +113,9 @@ const pushes = new WeakMap<QueryClient, number>()
 /**
  * Takes a new book state, from a mutation or the WebSocket. When the book closes, its data goes
  * ({@link forgetBookData}); when it opens, or a new book gets its base currency and starter data,
- * everything is fetched afresh. Whether secrets may be sent and someone is signed in are properties
- * of this window, not of the book, so they are kept.
+ * everything is fetched afresh. A password changed in any window may have stopped sign-in passwords
+ * from unlocking the book, so that is asked again. Whether secrets may be sent and someone is signed
+ * in are properties of this window, not of the book, so they are kept.
  */
 export function applyBookStatus(client: QueryClient, status: BookStatus) {
   pushes.set(client, (pushes.get(client) ?? 0) + 1)
@@ -128,6 +129,8 @@ export function applyBookStatus(client: QueryClient, status: BookStatus) {
   forgetBookData(client, before, view)
   if (!closed(view) && before && (closed(before) || (before.newBook && !view.newBook)))
     void client.invalidateQueries(BOOK_DATA)
+  else if (before && before.passwordChanges !== view.passwordChanges)
+    void client.invalidateQueries({ queryKey: SIGN_IN_UNLOCK_KEY })
 }
 
 /**

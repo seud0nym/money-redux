@@ -145,6 +145,8 @@ export function useSignInUnlock() {
   return useQuery({
     ...ALWAYS,
     queryKey: SIGN_IN_UNLOCK_KEY,
+    // Another window may have changed it meanwhile.
+    refetchOnWindowFocus: 'always',
     queryFn: async () => {
       const { data, error } = await api.GET('/api/users/book-unlock')
       if (error || !data) throw apiError(error)
@@ -173,8 +175,11 @@ export function useChangeSignInUnlock() {
       if (error || !data) throw apiError(error)
       return data.on
     },
-    // A read still on its way must not overwrite what this change sets.
+    // A read still on its way, or begun meanwhile, must not overwrite what this change sets.
     onMutate: () => client.cancelQueries({ queryKey: SIGN_IN_UNLOCK_KEY }),
-    onSuccess: (on) => client.setQueryData(SIGN_IN_UNLOCK_KEY, on),
+    onSuccess: (on) => {
+      void client.cancelQueries({ queryKey: SIGN_IN_UNLOCK_KEY })
+      client.setQueryData(SIGN_IN_UNLOCK_KEY, on)
+    },
   })
 }
