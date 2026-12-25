@@ -19,7 +19,12 @@ public enum ConfigKey {
       "allow-shared-data-dir", "--allow-shared-data-dir", "MONEYREDUX_ALLOW_SHARED_DATA_DIR"),
   ALLOW_PLAIN_SECRETS(
       "allow-plain-secrets", "--allow-plain-secrets", "MONEYREDUX_ALLOW_PLAIN_SECRETS"),
-  BOOK_KEY_FILE("book-key-file", "--book-key-file", "MONEYREDUX_BOOK_KEY_FILE");
+  BOOK_KEY_FILE("book-key-file", "--book-key-file", "MONEYREDUX_BOOK_KEY_FILE"),
+  OIDC_ISSUER("oidc-issuer", "--oidc-issuer", "MONEYREDUX_OIDC_ISSUER"),
+  OIDC_CLIENT_ID("oidc-client-id", "--oidc-client-id", "MONEYREDUX_OIDC_CLIENT_ID"),
+  OIDC_CLIENT_SECRET_FILE(
+      "oidc-client-secret-file", "--oidc-client-secret-file", "MONEYREDUX_OIDC_CLIENT_SECRET_FILE"),
+  OIDC_ALLOWED_USERS("oidc-allowed-users", "--oidc-allowed-users", "MONEYREDUX_OIDC_ALLOWED_USERS");
 
   private final String property;
   private final String flag;

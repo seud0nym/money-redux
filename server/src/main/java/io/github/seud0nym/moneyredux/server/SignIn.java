@@ -43,6 +43,10 @@ import org.jooq.DSLContext;
  * together are throttled too, and Argon2id's memory is needed once. Never logged: a name, a
  * password, the code, a token or a path.
  *
+ * <p>With an {@link Oidc} provider set, people can also sign in there. They get the same session,
+ * but have no account or password here, so they cannot do what needs their own password again: add
+ * or remove accounts, or let a sign-in password unlock the book.
+ *
  * <p>Someone's password can also unlock the book, through a wrap in its key file that they turned
  * on ({@link #unlockBook}); it follows each change to their account. This class's lock is always
  * taken before {@link BookHolder}'s, never after.
@@ -98,6 +102,9 @@ public final class SignIn {
   private final UnlockThrottle throttle;
   private final Sessions sessions;
 
+  /** The provider people may sign in through; null when the operator set none. */
+  private final Oidc oidc;
+
   // Guarded by this, as is what the accounts hold.
   private final UserAccounts accounts;
 
@@ -109,7 +116,9 @@ public final class SignIn {
       Log log,
       UnlockThrottle throttle,
       InstantSource clock,
-      PasswordKey.Params params) {
+      PasswordKey.Params params,
+      Oidc oidc) {
+    this.oidc = oidc;
     this.codeFile = folder.resolve(CODE_FILE);
     this.log = log;
     this.throttle = throttle;
@@ -133,8 +142,21 @@ public final class SignIn {
    * @throws UserAccounts.FileException a file could not be read or written: already logged
    */
   public static SignIn open(Path folder, Log log) {
+    return open(folder, log, null);
+  }
+
+  /**
+   * As above, with the provider people may also sign in through, or null. The code for a first
+   * account is written all the same: it is the way in when the provider is down.
+   */
+  static SignIn open(Path folder, Log log, Oidc oidc) {
     return open(
-        folder, log, new UnlockThrottle(), InstantSource.system(), PasswordKey.Params.DEFAULT);
+        folder,
+        log,
+        new UnlockThrottle(),
+        InstantSource.system(),
+        PasswordKey.Params.DEFAULT,
+        oidc);
   }
 
   static SignIn open(
@@ -143,7 +165,17 @@ public final class SignIn {
       UnlockThrottle throttle,
       InstantSource clock,
       PasswordKey.Params params) {
-    return new SignIn(folder, log, throttle, clock, params);
+    return open(folder, log, throttle, clock, params, null);
+  }
+
+  static SignIn open(
+      Path folder,
+      Log log,
+      UnlockThrottle throttle,
+      InstantSource clock,
+      PasswordKey.Params params,
+      Oidc oidc) {
+    return new SignIn(folder, log, throttle, clock, params, oidc);
   }
 
   // ---- the check --------------------------------------------------------------------------------
@@ -159,7 +191,8 @@ public final class SignIn {
     String path = ctx.path();
     if (!upgrade
         && (!path.startsWith(ServerApp.API_PREFIX)
-            || OPEN.contains(ctx.req().getMethod() + " " + path))) {
+            || OPEN.contains(ctx.req().getMethod() + " " + path)
+            || (oidc != null && Oidc.needsNoSession(ctx.req().getMethod(), path)))) {
       return;
     }
     // A window left open keeps asking for the server's health and connects its socket again by
@@ -263,6 +296,66 @@ public final class SignIn {
     User user = authenticate(ctx, CharBuffer.wrap(name), password);
     start(ctx, user);
     return user;
+  }
+
+  /** Whether people can also sign in through an OIDC provider. */
+  boolean hasOidc() {
+    return oidc != null;
+  }
+
+  /**
+   * Begins a sign-in at the OIDC provider. Not under the lock, nor is the end: either waits for the
+   * provider.
+   *
+   * @return the URL the browser goes to
+   * @throws ApiException 502 {@code OIDC_UNAVAILABLE}
+   */
+  String beginOidc(Context ctx) {
+    try {
+      return oidc.begin(ctx, sessions.find(token(ctx), false));
+    } catch (OidcException e) {
+      throw refused(e);
+    }
+  }
+
+  /**
+   * Signs in whoever the browser comes back from the provider as: a new session, as {@link #signIn}
+   * starts, whose cookie goes with the response.
+   *
+   * @throws ApiException 401 {@code OIDC_SIGN_IN_FAILED}, 403 {@code OIDC_USER_NOT_ALLOWED} or 502
+   *     {@code OIDC_UNAVAILABLE}
+   */
+  User finishOidc(Context ctx) {
+    Oidc.Arrival arrival;
+    try {
+      arrival = oidc.finish(ctx);
+    } catch (OidcException e) {
+      throw refused(e);
+    }
+    start(ctx, arrival.user());
+    if (arrival.before() != null) {
+      // The browser did not send that session's cookie now: it comes from another site.
+      sessions.end(arrival.before());
+    }
+    return arrival.user();
+  }
+
+  private ApiException refused(OidcException e) {
+    Log.Event event = log.event(Code.SIGN_IN_OIDC_FAILED).with(Field.OIDC_REASON, e.reason());
+    if (e.status() != null) {
+      event.with(Field.STATUS, e.status());
+    }
+    if (e.original() != null) {
+      event.with(Field.EXCEPTION, e);
+    }
+    event.emit();
+    return switch (e.reason()) {
+      case PROVIDER_UNREACHABLE, DISCOVERY_INVALID, ISSUER_MISMATCH ->
+          new ApiException(502, ErrorCode.OIDC_UNAVAILABLE, Map.of());
+      case USER_NOT_ALLOWED -> new ApiException(403, ErrorCode.OIDC_USER_NOT_ALLOWED, Map.of());
+      case STATE_MISMATCH, PROVIDER_REFUSED, TOKEN_REFUSED, TOKEN_INVALID ->
+          new ApiException(401, ErrorCode.OIDC_SIGN_IN_FAILED, Map.of());
+    };
   }
 
   /** Ends the request's session and takes the cookie back. */
@@ -408,9 +501,14 @@ public final class SignIn {
    * Counted for the user instead, from whatever address.
    *
    * @return the user as their account is now: it may have been made again since they signed in
+   * @throws ApiException 409 {@code NO_SIGN_IN_PASSWORD} for someone who has no account here: the
+   *     provider's name for them may be that of someone who has
    */
   private User confirm(Context ctx, byte[] ownPassword) {
     User user = session(ctx.attributeMap()).user();
+    if (!user.hasPassword()) {
+      throw new ApiException(409, ErrorCode.NO_SIGN_IN_PASSWORD, Map.of());
+    }
     return check("\n" + user.subject(), true, user.name(), ownPassword);
   }
 
@@ -476,9 +574,11 @@ public final class SignIn {
 
   private static void setCookie(Context ctx, String token, String more) {
     String secure = Boolean.TRUE.equals(ctx.attribute(ServerGuard.HTTPS_ATTR)) ? "; Secure" : "";
-    ctx.header(
-        "Set-Cookie",
-        cookieName(ctx) + "=" + token + "; Path=/; HttpOnly; SameSite=Strict" + secure + more);
+    // Added, not set: the end of an OIDC sign-in takes its own cookie back in the same response.
+    ctx.res()
+        .addHeader(
+            "Set-Cookie",
+            cookieName(ctx) + "=" + token + "; Path=/; HttpOnly; SameSite=Strict" + secure + more);
   }
 
   // ---- the first account's code -----------------------------------------------------------------

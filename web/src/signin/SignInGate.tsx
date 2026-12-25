@@ -48,7 +48,7 @@ function SignedOut({ ended }: { ended?: QueryClient }) {
     const Page = data.firstAccountNeeded ? FirstAccountPage : SignInPage
     return (
       <Frame>
-        <Page secretsAllowed={data.secretsAllowed} />
+        <Page secretsAllowed={data.secretsAllowed} oidc={data.oidc} />
       </Frame>
     )
   }

@@ -1,8 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { ApiError, apiError } from '../api/errors'
 import type { components } from '../api/schema'
 import { markUnauthorizedLater, resetUnauthorized } from '../api/session'
+import { leaveFor } from './leaveFor'
 import {
   ALWAYS,
   MACHINE_KEY_MUTATION,
@@ -61,6 +64,50 @@ export function useSignIn() {
   })
 }
 
+/**
+ * Takes this browser to the OIDC provider to sign in. It comes back to the server, which leads it to
+ * the app: signed in, or with why not in the address ({@link useOidcError}).
+ */
+export function useOidcSignIn() {
+  return useMutation({
+    ...ALWAYS,
+    mutationFn: async () => {
+      const { data, error } = await api.POST('/api/sign-in/oidc')
+      if (error || !data?.url) throw apiError(error)
+      leaveFor(data.url)
+    },
+  })
+}
+
+/** The parameter of the app's address that says why an OIDC sign-in failed (`SignInHandler`). */
+const OIDC_ERROR = 'signInError'
+/** The codes it may hold; anything else is not the server's, as anyone can write an address. */
+const OIDC_ERRORS = new Set([
+  'OIDC_SIGN_IN_FAILED',
+  'OIDC_USER_NOT_ALLOWED',
+  'OIDC_UNAVAILABLE',
+  'SECRET_NEEDS_TLS',
+])
+
+/** Why the OIDC sign-in this window comes back from failed, if it did; then takes it off the address. */
+export function useOidcError(): ApiError | undefined {
+  const [params, setParams] = useSearchParams()
+  const [code] = useState(() => params.get(OIDC_ERROR))
+  const shown = params.has(OIDC_ERROR)
+  useEffect(() => {
+    if (!shown) return
+    setParams(
+      (now) => {
+        const left = new URLSearchParams(now)
+        left.delete(OIDC_ERROR)
+        return left
+      },
+      { replace: true },
+    )
+  }, [shown, setParams])
+  return code !== null && OIDC_ERRORS.has(code) ? new ApiError(code) : undefined
+}
+
 /** Signs this browser out: every window of it turns to the sign-in screen. */
 export function useSignOut() {
   return useMutation({
@@ -74,14 +121,14 @@ export function useSignOut() {
   })
 }
 
-/** Everyone who can sign in. */
+/** Everyone with an account to sign in with, and whether others sign in through an OIDC provider. */
 export function useUsers() {
   return useQuery({
     queryKey: USERS_KEY,
     queryFn: async () => {
       const { data, error } = await api.GET('/api/users')
       if (error || !data) throw apiError(error)
-      return userItems(data)
+      return { users: userItems(data), oidc: data.oidc }
     },
   })
 }

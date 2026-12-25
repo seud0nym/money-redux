@@ -8,8 +8,8 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Who may use a server-mode server (docs/architecture.md, Server mode access). Server mode has no
- * login yet: it serves the household LAN and refuses everything else.
+ * Which clients a server-mode server serves (docs/architecture.md, Server mode access): it serves
+ * the household LAN and refuses everything else, before anyone may sign in.
  *
  * @param allowedNetworks the client addresses served
  * @param trustedProxies reverse proxies whose {@code X-Forwarded-For} names the client
@@ -79,7 +79,7 @@ public record NetworkAccess(
     return out;
   }
 
-  private static List<String> entries(String text) {
+  static List<String> entries(String text) {
     List<String> out = new ArrayList<>();
     for (String part : text.split(",", -1)) {
       String s = part.strip();

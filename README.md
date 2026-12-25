@@ -227,6 +227,10 @@ also change their own password. If you upgrade from a version without a sign-in,
 asks for this first account too. More, including forgotten passwords and monitoring:
 [Sign-in](server/README.md#sign-in).
 
+**Single sign-on.** If the household already signs in through an OpenID Connect provider, such as Authelia, Authentik or
+Keycloak, the app can use it too, beside its own accounts. It is off unless you set it up:
+[Single sign-on](server/README.md#single-sign-on-oidc).
+
 **Moving a book from your PC to a server.** The server must run the same version as the PC, or a newer one.
 
 1. In the app on the PC, choose *Settings → Backup* and make a backup. Then close the app.

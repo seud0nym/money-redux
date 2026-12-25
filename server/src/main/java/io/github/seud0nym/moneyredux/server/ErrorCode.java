@@ -234,6 +234,23 @@ public enum ErrorCode {
   /** Accounts to sign in with: the last one cannot be removed. HTTP 409. */
   LAST_USER,
   /**
+   * Accounts to sign in with: this needs the caller's own password typed again, and they have none
+   * here, as they signed in through the OIDC provider. HTTP 409.
+   */
+  NO_SIGN_IN_PASSWORD,
+  /**
+   * OIDC sign-in: it was not finished, took too long, was begun in another browser, or the
+   * provider's answer did not pass the checks; the log says which. Start again.
+   */
+  OIDC_SIGN_IN_FAILED,
+  /** OIDC sign-in: the provider knows this person, but {@code oidc-allowed-users} does not. */
+  OIDC_USER_NOT_ALLOWED,
+  /**
+   * OIDC sign-in: the provider could not be reached, or does not describe itself as it must; the
+   * log says which. HTTP 502.
+   */
+  OIDC_UNAVAILABLE,
+  /**
    * Too many failed unlocks or sign-ins: parameter {@code retryAfterSeconds} only (D18.8). HTTP
    * 429.
    */

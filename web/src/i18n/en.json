@@ -496,6 +496,10 @@
     "USER_EXISTS": "Someone already has that name.",
     "USER_GONE": "This account has been removed or replaced since you opened the list, so nothing was removed. Check the list again.",
     "LAST_USER": "The last account cannot be removed: nobody could sign in.",
+    "NO_SIGN_IN_PASSWORD": "You signed in with single sign-on, so you have no password on this server, which this needs.",
+    "OIDC_SIGN_IN_FAILED": "The sign-in was not completed. Try again. If it keeps failing, whoever runs the server can find the reason in its log.",
+    "OIDC_USER_NOT_ALLOWED": "You are signed in to the sign-on service, but this server does not let you in. Ask whoever runs it.",
+    "OIDC_UNAVAILABLE": "The sign-on service could not be reached, or is not set up correctly. Try again later. Whoever runs the server can find the reason in its log.",
     "ACCOUNT_NOT_RECONCILABLE": "This account is not reconciled against statements.",
     "STATEMENT_UNFINISHED": "The account has an unfinished statement: finish or discard it first.",
     "STATEMENT_FINISHED": "This statement is finished, so it can only be undone.",
@@ -960,6 +964,7 @@
     "unlock": {
       "title": "Unlock your book",
       "intro": "Your book is encrypted. Enter its password to open it.",
+      "oidc": "This is the book's own password, not the one you sign in with. The server can also open the book by itself, with a machine key.",
       "password": "Password",
       "submit": "Unlock",
       "forgot": "Forgot password?",
@@ -1216,16 +1221,24 @@
     "forgot": "Forgot your password? Changing it in Settings needs the one you have now. Someone else who can sign in can remove your account and add it again with the same name: your settings are kept. If nobody can sign in, see Sign-in in the server's README.",
     "newPassword": "New password",
     "again": "The same password again",
+    "oidc": {
+      "submit": "Sign in with single sign-on",
+      "or": "or with a name and password",
+      "hint": "This does not unlock the book. If the book is locked, someone still has to type its own password, unless the server opens it with a machine key."
+    },
     "first": {
       "title": "Make the first account",
       "intro": "Nobody can sign in to this server yet. Whoever runs it makes the first account, with a code only they can read; other people are added in Settings afterwards.",
       "code": "Code from the server",
       "codeHint": "It is in the file sign-in-code.txt in the server's data folder. A new one is written each time the server starts.",
-      "submit": "Make the account"
+      "submit": "Make the account",
+      "introOidc": "Nobody has a name and password on this server yet. Whoever runs it can make the first account, with a code only they can read. It is not needed for single sign-on, but it is a way in when that is not working."
     },
     "people": {
       "title": "People",
       "intro": "Everyone here can sign in and use the whole book. Each has their own language and date settings.",
+      "oidc": "People can also sign in with single sign-on. They are not in this list: the sign-on service and the server's settings decide who they are.",
+      "noPassword": "You signed in with single sign-on, so you have no password here. Adding or removing someone needs a password of this server, so someone with an account in this list has to do it. Signing in does not unlock the book for you: that takes the book's password, or a machine key on the server.",
       "self": "{{name}} (you)",
       "remove": "Remove",
       "removeLabel": "Remove {{name}}",

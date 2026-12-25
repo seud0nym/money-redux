@@ -77,9 +77,16 @@ final class UserAccounts {
    *     file: a restart gives new ones, but it ends every session too, so nobody still holds an old
    *     one
    * @param holder whose wrap it is in the book's key file, if they have one ({@link
-   *     KeyFile#userHolder}). Random too, but in the file, and never sent to a client
+   *     KeyFile#userHolder}). Random too, but in the file, and never sent to a client. Null for
+   *     someone who signed in through OIDC ({@link Oidc}): they have no account here
    */
-  record User(String subject, String name, String id, String holder) {}
+  record User(String subject, String name, String id, String holder) {
+
+    /** Whether they have an account here, and so a password this app can check. */
+    boolean hasPassword() {
+      return holder != null;
+    }
+  }
 
   private record Account(User user, PasswordKey.Params params, byte[] salt, byte[] hash) {}
 
@@ -266,7 +273,7 @@ final class UserAccounts {
   }
 
   /** Characters that do not show, by which two names could look the same. */
-  private static boolean unprintable(int c) {
+  static boolean unprintable(int c) {
     return switch (Character.getType(c)) {
       case Character.CONTROL,
           Character.FORMAT,

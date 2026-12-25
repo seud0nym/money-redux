@@ -214,7 +214,8 @@ final class BookHandler {
    * Response of {@code GET /api/book/state}: the book's status, and whether this client may send a
    * password or recovery key. When it may not ({@code SECRET_NEEDS_TLS}), the screens say so
    * instead of asking for one, so a secret never crosses the network only to be refused. Signed in:
-   * this window can sign out; false in standalone, which has no sign-in.
+   * this window can sign out; false in standalone, which has no sign-in. Has a sign-in password:
+   * who is signed in has an account here; false for someone who came through the OIDC provider.
    */
   public record BookStateView(
       BookState state,
@@ -226,7 +227,8 @@ final class BookHandler {
       boolean newBook,
       boolean plainCopyLeft,
       boolean secretsAllowed,
-      boolean signedIn) {}
+      boolean signedIn,
+      boolean hasSignInPassword) {}
 
   @OpenApi(
       path = STATE_PATH,
@@ -244,6 +246,7 @@ final class BookHandler {
   static void state(Context ctx) {
     noStore(ctx);
     BookStatus s = holder(ctx).status();
+    Sessions.Session session = SignIn.session(ctx.attributeMap());
     ctx.json(
         new BookStateView(
             s.state(),
@@ -255,7 +258,8 @@ final class BookHandler {
             s.newBook(),
             s.plainCopyLeft(),
             safeForSecrets(ctx),
-            SignIn.session(ctx.attributeMap()) != null));
+            session != null,
+            session != null && session.user().hasPassword()));
   }
 
   @OpenApi(

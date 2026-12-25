@@ -51,6 +51,11 @@
       <groupId>com.exceptionfactory.jagged</groupId>
       <artifactId>jagged-scrypt</artifactId>
     </dependency>
+    <!-- Checks the signature and claims of an OIDC provider's ID token (docs/architecture.md, Sign-in). -->
+    <dependency>
+      <groupId>com.nimbusds</groupId>
+      <artifactId>nimbus-jose-jwt</artifactId>
+    </dependency>
     <!-- jOOQ's classes carry JAXB annotations; without the API on the compile classpath javac warns about each. -->
     <dependency>
       <groupId>jakarta.xml.bind</groupId>

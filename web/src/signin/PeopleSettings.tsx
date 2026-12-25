@@ -22,7 +22,8 @@ import { isUserGone, useChangePassword, useChangeUsers, type UserItem, useUsers 
 /**
  * Settings → People, in server mode: who can sign in, adding someone, removing someone and changing
  * one's own password, each after the person signed in has typed their current password; and whether
- * that password unlocks the book.
+ * that password unlocks the book. Someone who signed in through the OIDC provider has no password
+ * here, so they see only who has.
  */
 export function PeopleSettings() {
   return useKnownBookState()?.signedIn ? <People /> : null
@@ -30,8 +31,11 @@ export function PeopleSettings() {
 
 function People() {
   const { t } = useTranslation()
-  const { data: users, error } = useUsers()
+  const { data, error } = useUsers()
+  const users = data?.users
   const blocked = useSecretsBlocked()
+  // Every change here needs one's own password typed again; the OIDC provider's never comes here.
+  const hasPassword = useKnownBookState()?.hasSignInPassword === true
   const [removing, setRemoving] = useState<UserItem | null>(null)
   const [changing, setChanging] = useState(false)
   const [changed, setChanged] = useState(false)
@@ -39,6 +43,7 @@ function People() {
     <Stack gap="md" maw={560}>
       <Title order={2}>{t('signIn.people.title')}</Title>
       <Text>{t('signIn.people.intro')}</Text>
+      {data?.oidc && <Text>{t('signIn.people.oidc')}</Text>}
       {error && (
         <Alert color="red" role="alert">
           {errorText(t, error)}
@@ -47,7 +52,7 @@ function People() {
       {users?.map((user) => (
         <Group key={user.id} justify="space-between" maw={420}>
           <Text>{user.self ? t('signIn.people.self', { name: user.name }) : user.name}</Text>
-          {!blocked && (
+          {hasPassword && !blocked && (
             <Group gap="xs">
               {user.self && (
                 <Button
@@ -76,8 +81,16 @@ function People() {
         </Group>
       ))}
       {changed && <Alert color="green">{t('signIn.people.changed')}</Alert>}
-      {!blocked && <SignInUnlockSettings />}
-      {blocked ? <SecretsBlockedNotice /> : <AddPerson />}
+      {!hasPassword ? (
+        <Text>{t('signIn.people.noPassword')}</Text>
+      ) : blocked ? (
+        <SecretsBlockedNotice />
+      ) : (
+        <>
+          <SignInUnlockSettings />
+          <AddPerson />
+        </>
+      )}
       {removing && <RemovePerson user={removing} onClose={() => setRemoving(null)} />}
       {changing && (
         <ChangePassword

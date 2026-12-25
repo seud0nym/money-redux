@@ -5,7 +5,7 @@ One Java application and one web UI run in two modes, with the same code, UI and
 | Mode | Runs on | Binds | Data |
 |---|---|---|---|
 | Standalone | One PC (Windows, Linux or macOS) | `127.0.0.1` only | SQLite file in the user's folder |
-| Server | Container or LXC on a home server | The household LAN only, with a sign-in (local accounts now, OIDC later: Sign-in, below) | SQLite file on the server's local disk |
+| Server | Container or LXC on a home server | The household LAN only, with a sign-in (local accounts, and optionally an OIDC provider: Sign-in, below) | SQLite file on the server's local disk |
 
 Moving from standalone to server is a backup restored on the server (`README.md`).
 
@@ -115,8 +115,8 @@ Decided in issue #81, for v0.1, which had no sign-in. The rules stay now that th
 
 ## Sign-in
 
-Decided in issue #126 (confirmed 2026-12-22). Local accounts are built (issue #437); OIDC is not. It adds to the
-network, `Host` and `Origin` rules above, which stay.
+Decided in issue #126 (confirmed 2026-12-22). Local accounts are built (issue #437), and so is OIDC (issue #438). It
+adds to the network, `Host` and `Origin` rules above, which stay.
 
 | Option | For | Against |
 |---|---|---|
@@ -160,8 +160,38 @@ network, `Host` and `Origin` rules above, which stay.
 - **The `local` user** (schema design D17) stays as it is, for standalone. Nobody is it in server mode. A new user's
   settings start as a copy of its settings, so a household that already used the server keeps what it had chosen, and
   each person changes only their own from then on.
-- **OIDC** comes second, as an option the operator configures. Its users are the provider's `sub`. A user name in a
-  proxy's header is never accepted as a sign-in.
+- **OIDC** is an option the operator configures (issue #438), beside local accounts; off unless it is. A user name in a
+  proxy's header is never accepted as a sign-in, with or without it.
+  - **The flow** is the authorization code flow with PKCE, for a client with a secret. `state`, `nonce` and the PKCE
+    verifier are kept in the server's memory, found by a random token in a cookie, so only the browser that began a
+    sign-in can finish it, once, within ten minutes. The ID token's signature, issuer, audience, expiry and nonce are
+    checked with `nimbus-jose-jwt`, a maintained library, rather than by code of our own. Only signatures made with the
+    provider's private key are accepted: not `HS256`, which the client secret makes, nor `none`. No token is kept.
+  - **The callback and `SameSite`.** The browser comes back from the provider's site, so it sends no `SameSite=Strict`
+    cookie then. The flow's own cookie is `Lax` for that reason, and is sent to the flow's own path only. The session's
+    cookie stays `Strict`: the callback sets it and leads to `/`, whose files need no session, and the requests that
+    page then makes are the app's own. The session the browser had when it began is ended, as at a sign-in with a
+    password.
+  - **Who may sign in** is a setting with no default, `oidc-allowed-users`: a list of `sub`s, or `*` for everyone the
+    provider lets use this client. A provider such as Google serves everyone, so leaving it out stops the start rather
+    than opening the books to all of them. Email addresses are not accepted in the list: a provider may let people
+    change theirs, and only `sub` is promised to stay the same person's.
+  - **Its users** are the provider's `sub`, with `OIDC:` before it in `app_user.subject`. Local accounts' subjects are
+    in lower case, so a `sub` can never be taken for a local account or for `local`. The issuer is not part of it: there
+    is one provider at a time, and moving it to another address keeps people's settings. They have no entry in the
+    accounts file and no password here, so they cannot do what needs one's own password again (409
+    `NO_SIGN_IN_PASSWORD`): add or remove accounts, or let a password unlock the book. They open a locked book with its
+    own password, or the server does with the machine key.
+  - **The session is the same** as a local account's, limits included. The app does not hear of a change at the
+    provider: someone removed there or from the list stays signed in until their session ends, at the latest at a
+    restart of the server.
+  - **The client secret** is only ever in a file, `oidc-client-secret-file`, never in a flag or the environment. Unlike
+    the machine key file, one that group or others can read is refused.
+  - **TLS.** Signing in this way follows the rule for secrets too, as the session it makes is worth as much. The
+    provider must be reached over `https`, or on the server's own loopback address.
+  - **The provider is first asked at a sign-in**, not at start, so the server starts while it is down. The code for a
+    first local account is still written, as a way in when the provider is not working, but the warning
+    `server.first_account_needed` is not logged.
 - **A session** is a random token in a cookie (`HttpOnly`, `SameSite`, and `Secure` over TLS), checked on every
   `/api/` request except those needed to sign in, else 401 `UNAUTHORIZED`. The server keeps the session, so signing out, an expiry or
   removing a user ends it at once. `SameSite` does not replace the Origin check: it ignores ports. So does the
@@ -180,8 +210,9 @@ network, `Host` and `Origin` rules above, which stay.
   *Lock now* are accepted from any window: they are for the whole browser and the whole book, and a refusal would
   leave open what someone meant to close. A request that names none, as a script's, goes by its cookie alone, and so
   does the WebSocket, whose upgrade cannot carry a header.
-- **Open without a session:** `GET /api/sign-in` (whether this browser is signed in, whether the first account is
-  still to be made, and whether a password may be sent), `POST /api/sign-in`, `POST /api/sign-in/first`, and the web
+- **Open without a session:** `GET /api/sign-in` (whether this browser is signed in, whether the first account is still
+  to be made, whether a password may be sent, and whether there is an OIDC provider), `POST /api/sign-in`,
+  `POST /api/sign-in/first`, with a provider also `POST /api/sign-in/oidc` and `GET /api/sign-in/oidc/callback`, and the web
   app's files, which hold no data. Everything else under `/api/`, `/api/health`, `/api/about` and the OpenAPI
   description included, needs one.
 - **Signing in and unlocking the book stay separate** (schema design D18.5). A signed-in user may use the book;
@@ -189,7 +220,7 @@ network, `Host` and `Origin` rules above, which stay.
   it too (issue #506): *Settings → People → Unlock the book when you sign in*. It is off until they turn it on, as
   it adds one more password that opens the book's file.
 - **Never logged, nor in an error parameter:** account names, passwords, session tokens, a provider's `sub` (it can be
-  an email address) and the OIDC client secret.
+  an email address) and the OIDC client secret, nor a code, a token or an error text from the provider.
 - **What `/api/ws` requires.** The upgrade passes the network, `Host` and `Origin` checks, and must also
   carry a valid session, else 401 `UNAUTHORIZED` before it opens. So a client that sends no `Origin` needs a session
   too. Nothing, the book's state included, is sent to a socket without one. A socket belongs to the session that
