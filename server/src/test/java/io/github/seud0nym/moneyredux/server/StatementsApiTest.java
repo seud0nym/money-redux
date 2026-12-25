@@ -1281,6 +1281,7 @@ class StatementsApiTest extends ScheduleApiTestBase {
             "/api/statements/{uid}", List.of("get", "put", "delete"),
             "/api/statements/{uid}/ticks", List.of("post"),
             "/api/statements/{uid}/adjustment", List.of("post"),
+            "/api/statements/{uid}/auto-balance", List.of("post"),
             "/api/statements/{uid}/finish", List.of("post"));
     for (Map.Entry<String, List<String>> e : expected.entrySet()) {
       assertNotNull(paths.get(e.getKey()), e.getKey());

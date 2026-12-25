@@ -13,6 +13,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.V_ACCOUNT_BALANCE;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.db.tables.records.StatementRecord;
 import java.security.MessageDigest;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -56,6 +57,12 @@ public final class StatementStore {
 
   static final String OPEN = "open";
   static final String DONE = "done";
+
+  /** The outcomes of {@link #autoBalance}. */
+  static final String TICKED = "ticked";
+
+  static final String CHOOSE = "choose";
+  static final String NONE = "none";
 
   /** The most uids looked up in one query. */
   private static final int CHUNK = 500;
@@ -161,7 +168,7 @@ public final class StatementStore {
         entryOf(s, Entered.FEE),
         entryOf(s, Entered.INTEREST),
         entryOf(s, Entered.ADJUSTMENT),
-        rows(s, open));
+        rows(s));
   }
 
   /**
@@ -185,14 +192,18 @@ public final class StatementStore {
         s.getOpeningBalanceCents(), Math.subtractExact(reconciledBalance(s.getAccountId()), after));
   }
 
-  private List<StatementRow> rows(StatementRecord s, boolean open) {
+  /** The transactions in the statement's list. */
+  private static Condition listed(StatementRecord s) {
     Condition listed = TXN.STATEMENT_ID.eq(s.getId());
-    if (open) {
+    if (OPEN.equals(s.getStatus())) {
       listed = listed.or(TXN.STATEMENT_ID.isNull().and(TXN.CLEARED_STATE.ne(RECONCILED)));
     }
-    Condition where = TXN.ACCOUNT_ID.eq(s.getAccountId()).and(TXN.IS_VOID.eq(0L)).and(listed);
+    return TXN.ACCOUNT_ID.eq(s.getAccountId()).and(TXN.IS_VOID.eq(0L)).and(listed);
+  }
+
+  private List<StatementRow> rows(StatementRecord s) {
     List<? extends Record> found =
-        RegisterHandler.rowsQuery(dsl, where, Integer.MAX_VALUE, false).fetch();
+        RegisterHandler.rowsQuery(dsl, listed(s), Integer.MAX_VALUE, false).fetch();
     Set<Long> ticked = new HashSet<>();
     ticked(TXN.STATEMENT_ID.eq(s.getId())).values().forEach(l -> l.forEach(t -> ticked.add(t.id)));
     List<StatementRow> out = new ArrayList<>(found.size());
@@ -446,6 +457,61 @@ public final class StatementStore {
       }
     }
     return new StatementTicks(summary(account(ACCOUNT.ID.eq(s.getAccountId())), s), changed);
+  }
+
+  /**
+   * Works out which transactions are on the statement ({@link AutoBalance}) and, when there is one
+   * answer, ticks those and no others. The fees and interest the statement entered are on it
+   * whatever their date, as the user read them there, so they are never left out. The adjustment
+   * can be: it stands for whatever did not match when it was entered.
+   */
+  StatementAutoBalance autoBalance(String uid, long version) {
+    lockForWrite();
+    StatementRecord s = unfinished(uid, version);
+    Set<Long> onIt = new HashSet<>();
+    Set<Long> ticked = new HashSet<>();
+    List<AutoBalance.Item> items = new ArrayList<>();
+    long needed = Math.subtractExact(s.getClosingBalanceCents(), s.getOpeningBalanceCents());
+    for (Record t :
+        dsl.select(TXN.ID, TXN.UID, TXN.POSTED_ON, TXN.AMOUNT_CENTS, TXN.STATEMENT_ID)
+            .from(TXN)
+            .where(listed(s))
+            .orderBy(TXN.POSTED_ON, TXN.ID)
+            .fetch()) {
+      Long id = t.get(TXN.ID);
+      if (t.get(TXN.STATEMENT_ID) != null) {
+        ticked.add(id);
+      }
+      if (id.equals(s.getFeeTxnId()) || id.equals(s.getInterestTxnId())) {
+        needed = Math.subtractExact(needed, t.get(TXN.AMOUNT_CENTS));
+        onIt.add(id);
+      } else if (t.get(TXN.POSTED_ON).compareTo(s.getStatementOn()) <= 0) {
+        items.add(
+            new AutoBalance.Item(
+                id, t.get(TXN.UID), t.get(TXN.POSTED_ON), t.get(TXN.AMOUNT_CENTS)));
+        onIt.add(id);
+      }
+    }
+    AutoBalance.Result found = AutoBalance.find(items, LocalDate.parse(s.getStatementOn()), needed);
+
+    String outcome = found.answers().isEmpty() ? NONE : CHOOSE;
+    if (found.answers().size() == 1 && found.complete()) {
+      outcome = TICKED;
+      found.answers().get(0).forEach(i -> onIt.remove(i.id()));
+      for (List<Long> ids : chunks(onIt.stream().filter(id -> !ticked.contains(id)).toList())) {
+        tick(s, TXN.ID.in(ids));
+      }
+      for (List<Long> ids : chunks(ticked.stream().filter(id -> !onIt.contains(id)).toList())) {
+        setState(TXN.ID.in(ids), UNCLEARED, null);
+      }
+    }
+    return new StatementAutoBalance(
+        outcome,
+        found.complete(),
+        found.answers().stream()
+            .map(a -> new StatementAnswer(a.stream().map(AutoBalance.Item::uid).toList()))
+            .toList(),
+        detail(s.getId()));
   }
 
   /**
