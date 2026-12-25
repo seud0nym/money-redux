@@ -530,7 +530,7 @@ public final class Occurrences {
   }
 
   /** The date the occurrence on a rule date is due: the rule date, or the date it was moved to. */
-  private static LocalDate dueOn(Plan p, LocalDate on) {
+  public static LocalDate dueOn(Plan p, LocalDate on) {
     Change c = p.changes().get(on);
     return c != null && c.movedToOn() != null ? c.movedToOn() : on;
   }

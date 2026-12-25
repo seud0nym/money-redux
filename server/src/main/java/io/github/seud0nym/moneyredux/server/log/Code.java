@@ -218,6 +218,12 @@ public enum Code implements LogCode {
       "book.argon2_timing_failed", Level.ERROR, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
   /** Argon2Timing was given an argument it does not take: at most one, a run count up to COUNT. */
   BOOK_ARGON2_TIMING_USAGE("book.argon2_timing_usage", Level.ERROR, EnumSet.of(COUNT)),
+  /** Occurrences of bills marked to be entered automatically were entered: how many. */
+  BILL_AUTO_ENTERED("bill.auto_entered", Level.INFO, EnumSet.of(COUNT)),
+  /** A bill could not be entered automatically, and stays listed as overdue: the code says why. */
+  BILL_AUTO_ENTER_REFUSED("bill.auto_enter_refused", Level.WARN, EnumSet.of(ERROR_CODE)),
+  /** Entering a bill automatically, or finding those due, failed; the request carries on. */
+  BILL_AUTO_ENTER_FAILED("bill.auto_enter_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
   IMPORT_STARTED("import.started", Level.INFO, EnumSet.noneOf(Field.class)),
   IMPORT_COUNTED("import.counted", Level.INFO, EnumSet.of(IMPORT_COUNT, COUNT)),
   IMPORT_CHECK_FAILED(

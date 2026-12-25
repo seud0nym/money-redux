@@ -876,6 +876,17 @@ class ImportApiTest {
     }
     assertTrue(spent.size() > 2, "one entry for each category");
     assertFalse(spent.contains("EXPENSE"));
+    // The first request after the import entered the automatic bills due: any left cannot be.
+    json("GET", "/api/bills", null, 200)
+        .get("bills")
+        .forEach(
+            b ->
+                assertFalse(
+                    b.get("autoEnter").asBoolean()
+                        && b.get("overdue").asBoolean()
+                        && b.get("linesMatch").asBoolean()
+                        && !b.get("accountUid").isNull(),
+                    "an automatic bill is overdue"));
     assertTempRootEmpty();
     assertNoCanaryInLog();
     // The importer's own log files carry no path or upload name either.
