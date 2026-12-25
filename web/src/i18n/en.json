@@ -1314,6 +1314,23 @@
       "transaction": "{{date}} {{payee}} {{amount}}",
       "separator": "; "
     },
+    "pay": {
+      "title": "Pay this card?",
+      "amountDue": "{{amount}} is left to pay on this statement.",
+      "nothing": "Nothing is left to pay on this statement.",
+      "now": "Pay now",
+      "later": "Pay later",
+      "record": "Record payment",
+      "recorded": "The payment is recorded.",
+      "bill": "Enters the scheduled bill due {{date}} with the date and amount below.",
+      "payee": "Payee: {{name}}",
+      "from": "From: {{account}}",
+      "otherLines": "The bill's other lines, {{amount}} in all, are entered with it.",
+      "fromAccount": "From account",
+      "changed": "The bills have changed since these details were shown. The payment may already be recorded: check again before recording it.",
+      "checkAgain": "Check again",
+      "pickAccount": "Choose an account"
+    },
     "discard": {
       "button": "Discard",
       "title": "Discard the unfinished statement",

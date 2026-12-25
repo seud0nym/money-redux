@@ -38,7 +38,7 @@ export function Ticking({
   accounts: AccountSummary[]
   onDetails: () => void
   onPostpone: () => void
-  onFinished: () => void
+  onFinished: (uid: string) => void
   onDiscarded: () => void
 }) {
   const { t } = useTranslation()
@@ -124,7 +124,9 @@ export function Ticking({
   function finish() {
     // Not mutate's callbacks: the finished statement's ticks are gone before they would run.
     // A failure shows from the mutation itself.
-    action.mutateAsync({ type: 'finish', uid, version: statement.version }).then(onFinished, noop)
+    action
+      .mutateAsync({ type: 'finish', uid, version: statement.version })
+      .then(() => onFinished(uid), noop)
   }
 
   const figures: [string, string][] = [

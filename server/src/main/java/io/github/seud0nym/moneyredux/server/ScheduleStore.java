@@ -215,14 +215,7 @@ public final class ScheduleStore {
       // Only a bill that can be entered moves money: one from an account, every transfer to
       // another account in that account's currency (entry refuses the whole bill otherwise).
       Long ownAccount = r.get(SCHEDULE.ACCOUNT_ID);
-      boolean enterable =
-          currency != null
-              && stored.stream()
-                  .allMatch(
-                      l ->
-                          l.transferAccountId() == null
-                              || (!l.transferAccountId().equals(ownAccount)
-                                  && currency.equals(l.transferCurrency())));
+      boolean enterable = enterable(ownAccount, currency, stored);
       List<CardLine> pays =
           enterable && loan == null ? cardLines(ownAccount, stored, paidCards) : List.of();
       cardLines.add(pays);
@@ -285,6 +278,40 @@ public final class ScheduleStore {
     }
     minimums.forEach((card, minimum) -> payMinimum(dsl, card, minimum, out, cardLines));
     return out;
+  }
+
+  private static boolean enterable(Long ownAccount, String currency, List<LineInfo> lines) {
+    return currency != null
+        && lines.stream()
+            .allMatch(
+                l ->
+                    l.transferAccountId() == null
+                        || (!l.transferAccountId().equals(ownAccount)
+                            && currency.equals(l.transferCurrency())));
+  }
+
+  /**
+   * The index of the line with which a schedule pays {@code card}, by the rule for which bills pay
+   * a card (docs/schema-design.md, D20), whatever the card's payment rule; -1 when it does not.
+   */
+  static int payingLine(Loaded s, long card) {
+    if (s.plan().loan() != null || !enterable(s.plan().accountId(), s.currency(), s.lines())) {
+      return -1;
+    }
+    List<CardLine> pays = cardLines(s.plan().accountId(), s.lines(), Set.of(card));
+    return pays.isEmpty() ? -1 : pays.get(0).line();
+  }
+
+  /**
+   * What has been paid to a card after a day, as a statement's minimum counts it ({@link
+   * #paymentsSince}).
+   */
+  static BigInteger paidSince(DSLContext dsl, long card, LocalDate after) {
+    BigInteger paid = BigInteger.ZERO;
+    for (BookedPayment b : paymentsSince(dsl, card, after)) {
+      paid = paid.add(BigInteger.valueOf(b.amountCents()));
+    }
+    return paid;
   }
 
   /** A line of a schedule that pays a card; {@code fromCard}: the schedule is the card's own. */

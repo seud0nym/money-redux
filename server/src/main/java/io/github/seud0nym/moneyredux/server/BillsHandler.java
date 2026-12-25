@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
@@ -43,7 +44,8 @@ final class BillsHandler {
   static final String SKIP_PATH = "/api/bills/{uid}/skip";
 
   /** The properties of a {@link BillRequest}: any other is refused. */
-  private static final Set<String> FIELDS = Set.of("occurrenceOn", "version", "postedOn");
+  private static final Set<String> FIELDS =
+      Set.of("occurrenceOn", "version", "postedOn", "cardAccountUid", "cardAmountCents");
 
   /** How far ahead {@code until} may reach: about ten years. */
   static final int MAX_DAYS_AHEAD = 3660;
@@ -98,6 +100,32 @@ final class BillsHandler {
             .thenComparingLong(Entry::scheduleId)
             .thenComparing(Entry::on));
     return new BillList(entries.stream().map(Entry::bill).toList());
+  }
+
+  /**
+   * The next occurrence of the schedule that pays {@code card} ({@link ScheduleStore#payingLine}),
+   * as {@code GET /api/bills} gives it: the one due first, then the older schedule. Null when no
+   * schedule pays it.
+   */
+  static Bill cardBill(DSLContext dsl, long card, LocalDate today) {
+    List<ScheduleStore.Loaded> schedules = ScheduleStore.active(dsl);
+    List<List<Occurrences.Occurrence>> next =
+        Occurrences.project(ScheduleStore.plans(schedules), null, ScheduleStore.booked(dsl), today);
+    String base = dsl.select(BOOK.BASE_CURRENCY_CODE).from(BOOK).fetchOne(BOOK.BASE_CURRENCY_CODE);
+    ScheduleStore.Loaded pays = null;
+    Occurrences.Occurrence first = null;
+    // In id order, so the older of two due the same day stays.
+    for (int i = 0; i < schedules.size(); i++) {
+      if (ScheduleStore.payingLine(schedules.get(i), card) < 0 || next.get(i).isEmpty()) {
+        continue;
+      }
+      Occurrences.Occurrence o = next.get(i).get(0);
+      if (first == null || o.dueOn().isBefore(first.dueOn())) {
+        pays = schedules.get(i);
+        first = o;
+      }
+    }
+    return pays == null ? null : bill(pays, first, today, base);
   }
 
   private static Bill bill(
@@ -212,12 +240,13 @@ final class BillsHandler {
     String posted = body.optionalString("postedOn");
     LocalDate postedOn = posted == null ? null : LocalDate.parse(body.requiredDate("postedOn"));
     long version = body.requiredLong("version");
+    CardAmount card = cardAmount(body);
     String uid = ctx.pathParam("uid");
     LocalDate today = LocalDate.now(ctx.appData(ServerApp.CLOCK));
     BillResult result =
         ServerApp.dsl(ctx)
             .transactionResult(
-                tx -> advance(tx.dsl(), uid, occurrenceOn, version, true, postedOn, today));
+                tx -> advance(tx.dsl(), uid, occurrenceOn, version, true, postedOn, card, today));
     ServerApp.changed(ctx, ChangeMessage.SCHEDULE, uid, ChangeMessage.UPDATED);
     ctx.status(201).json(result);
   }
@@ -254,15 +283,62 @@ final class BillsHandler {
       // Not used by a skip, but held to the same form as on enter.
       body.requiredDate("postedOn");
     }
+    for (String field : List.of("cardAccountUid", "cardAmountCents")) {
+      // A skip writes no transaction, so there is nothing to pay.
+      if (body.given(field)) {
+        throw badRequest(field);
+      }
+    }
     long version = body.requiredLong("version");
     String uid = ctx.pathParam("uid");
     LocalDate today = LocalDate.now(ctx.appData(ServerApp.CLOCK));
     BillResult result =
         ServerApp.dsl(ctx)
             .transactionResult(
-                tx -> advance(tx.dsl(), uid, occurrenceOn, version, false, null, today));
+                tx -> advance(tx.dsl(), uid, occurrenceOn, version, false, null, null, today));
     ServerApp.changed(ctx, ChangeMessage.SCHEDULE, uid, ChangeMessage.UPDATED);
     ctx.json(result);
+  }
+
+  /** What the user reviewed to pay a card with the bill, in place of its line's amount. */
+  private record CardAmount(String accountUid, long cents) {}
+
+  /** {@code cardAccountUid} and {@code cardAmountCents}: both or neither. */
+  private static CardAmount cardAmount(RequestBody body) {
+    if (!body.given("cardAccountUid") && !body.given("cardAmountCents")) {
+      return null;
+    }
+    String uid = body.requiredString("cardAccountUid");
+    long cents = body.requiredLong("cardAmountCents");
+    if (cents <= 0 || cents > StatementsHandler.MAX_CENTS) {
+      throw badRequest("cardAmountCents");
+    }
+    return new CardAmount(uid, cents);
+  }
+
+  /**
+   * The occurrence with the line that pays the card paying {@code card}'s amount: the total moves
+   * by the same difference.
+   */
+  private static Occurrences.Occurrence paying(
+      DSLContext dsl, ScheduleStore.Loaded s, Occurrences.Occurrence o, CardAmount card) {
+    Long id =
+        dsl.select(ACCOUNT.ID)
+            .from(ACCOUNT)
+            .where(ACCOUNT.UID.eq(card.accountUid()))
+            .and(ACCOUNT.KIND.eq("credit_card"))
+            .fetchOne(ACCOUNT.ID);
+    int line = id == null ? -1 : ScheduleStore.payingLine(s, id);
+    if (line < 0) {
+      throw badRequest("cardAccountUid");
+    }
+    // The card's own schedule takes money into itself; any other takes it out of its account.
+    long signed = id.equals(s.accountId()) ? card.cents() : -card.cents();
+    List<Long> amounts = new ArrayList<>(o.lineAmounts());
+    long total = Math.addExact(Math.subtractExact(o.amountCents(), amounts.get(line)), signed);
+    amounts.set(line, signed);
+    return new Occurrences.Occurrence(
+        o.occurrenceOn(), o.dueOn(), total, List.copyOf(amounts), o.linesMatch());
   }
 
   /**
@@ -279,6 +355,7 @@ final class BillsHandler {
       long version,
       boolean enter,
       LocalDate postedOn,
+      CardAmount card,
       LocalDate today) {
     ScheduleStore.Loaded s = ScheduleStore.byUid(dsl, uid);
     if (s == null) {
@@ -306,6 +383,9 @@ final class BillsHandler {
       // An entered loan or card payment is worked out from booked money only.
       Occurrences.Occurrence o =
           Occurrences.entry(s.plan(), a.occurrenceOn(), ScheduleStore.booked(dsl), today);
+      if (card != null) {
+        o = paying(dsl, s, o, card);
+      }
       if (!o.linesMatch()) {
         throw conflict(ErrorCode.BILL_SPLITS_MISMATCH);
       }

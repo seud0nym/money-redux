@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
@@ -43,6 +44,15 @@ export function useForecast(accountUids: string[] | null, until: string, enabled
   })
 }
 
+/** Reads afresh what entering or skipping a bill changes. */
+export function refreshAfterBill(client: QueryClient) {
+  void client.invalidateQueries({ queryKey: ['bills'] })
+  void client.invalidateQueries({ queryKey: ['forecast'] })
+  void client.invalidateQueries({ queryKey: ['accounts'] })
+  void client.invalidateQueries({ queryKey: ['account'] })
+  void client.invalidateQueries({ queryKey: ['register'] })
+}
+
 /** Enters or skips the schedule's next occurrence, then reads bills, forecasts and balances afresh. */
 export function useAdvanceBill(action: 'enter' | 'skip') {
   const client = useQueryClient()
@@ -56,12 +66,6 @@ export function useAdvanceBill(action: 'enter' | 'skip') {
       return data
     },
     // A refused request (the bill changed or moved on elsewhere) is also worth a fresh read.
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: ['bills'] })
-      void client.invalidateQueries({ queryKey: ['forecast'] })
-      void client.invalidateQueries({ queryKey: ['accounts'] })
-      void client.invalidateQueries({ queryKey: ['account'] })
-      void client.invalidateQueries({ queryKey: ['register'] })
-    },
+    onSettled: () => refreshAfterBill(client),
   })
 }

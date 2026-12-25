@@ -2702,6 +2702,15 @@ in full, else the minimum payment if one was entered, else what the user types, 
 date. The bill used is the one D20 finds; without one, a transfer to the card is opened, already filled in. For a card not paid in full, the forecast uses the statement's minimum for the
 next payment (D20).
 
+- "Less payments since the statement date" is counted as D20 counts it: for a card paid in full, every credit (a refund
+  included); for a minimum, payments only. Booked transactions of any later date count.
+- A closed card's payment rule is not used (D20), so it is offered its statement's minimum, if any.
+- When several bills pay the card, the one whose next occurrence is due first is offered, then the older schedule.
+- Entering the bill names the card and the amount (`cardAccountUid`, `cardAmountCents`): the line that pays the card
+  pays that, and the total moves with it. The bill's other lines keep their amounts.
+- The transfer offered without a bill is from an open account in the card's currency, not an investment account or one
+  kept by valuation.
+
 **Re-importing from Money.** Money wins, as D15 says.
 
 What the schema needs for this:

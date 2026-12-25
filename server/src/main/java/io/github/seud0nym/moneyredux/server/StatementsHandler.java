@@ -7,6 +7,7 @@ import io.javalin.openapi.OpenApiContent;
 import io.javalin.openapi.OpenApiParam;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
+import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -29,6 +30,7 @@ final class StatementsHandler {
   static final String AUTO_BALANCE_PATH = "/api/statements/{uid}/auto-balance";
   static final String ADJUSTMENT_PATH = "/api/statements/{uid}/adjustment";
   static final String FINISH_PATH = "/api/statements/{uid}/finish";
+  static final String PAYMENT_PATH = "/api/statements/{uid}/payment";
 
   /** The most transactions one request ticks, and the most it unticks. */
   static final int MAX_TICKS = 10_000;
@@ -402,6 +404,27 @@ final class StatementsHandler {
             .transactionResult(tx -> new StatementStore(tx.dsl()).finish(uid, version, nowMs));
     updated(ctx, version, out.statement());
     ctx.json(out);
+  }
+
+  @OpenApi(
+      path = PAYMENT_PATH,
+      methods = HttpMethod.GET,
+      operationId = "getCardPayment",
+      summary = "What to offer to pay after a credit card's statement is finished",
+      tags = {"Statements"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = CardPaymentOffer.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void payment(Context ctx) {
+    String uid = ctx.pathParam("uid");
+    LocalDate today = LocalDate.now(ctx.appData(ServerApp.CLOCK));
+    ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> CardPaymentOffer.of(tx.dsl(), uid, today)));
   }
 
   /** Tells the windows of an update, unless it changed nothing (the version did not move). */
