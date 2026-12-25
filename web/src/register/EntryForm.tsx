@@ -1,6 +1,7 @@
 import {
   Alert,
   Button,
+  Checkbox,
   Group,
   Loader,
   Modal,
@@ -273,9 +274,25 @@ export function EntryForm({
             </Alert>
           )}
           <Group justify="space-between">
-            <Text size="xs" c="dimmed">
-              {t('register.entry.hint')}
-            </Text>
+            <Group gap="md">
+              {/* Only reconciling reconciles, and a reconciled one is left to it. */}
+              <Checkbox
+                label={t(
+                  draft.clearedState === 'reconciled'
+                    ? 'register.state.reconciled.name'
+                    : 'register.state.cleared.name',
+                )}
+                checked={draft.clearedState !== 'uncleared'}
+                disabled={draft.clearedState === 'reconciled'}
+                onChange={(e) => {
+                  const clearedState = e.currentTarget.checked ? 'cleared' : 'uncleared'
+                  setDraft((d) => ({ ...d, clearedState }))
+                }}
+              />
+              <Text size="xs" c="dimmed">
+                {t('register.entry.hint')}
+              </Text>
+            </Group>
             <Group gap="xs">
               {save.isPending && <Loader size="xs" aria-label={t('register.entry.saving')} />}
               <Button variant="default" onClick={() => setSplitOpen(true)}>

@@ -1139,6 +1139,61 @@ describe('editing and deleting rows', () => {
   })
 })
 
+describe('cleared state', () => {
+  const box = (form: HTMLElement, name = 'Cleared') => within(form).getByRole('checkbox', { name })
+
+  async function openRow(user: ReturnType<typeof userEvent.setup>) {
+    const grid = await screen.findByRole('grid', { name: 'Register' })
+    await within(grid).findByText('Canary Shop')
+    grid.focus()
+    await user.keyboard('{Enter}')
+    const form = await entryForm('Edit transaction')
+    await waitFor(() =>
+      expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-12.34'),
+    )
+    return form
+  }
+
+  it('marks a new entry cleared from the keyboard', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    const amount = within(form).getByLabelText('Amount', { selector: 'input' })
+    await user.type(amount, '-5')
+    expect(box(form)).not.toBeChecked()
+    await user.tab()
+    expect(box(form)).toHaveFocus()
+    await user.keyboard(' ')
+    expect(box(form)).toBeChecked()
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
+    expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).clearedState).toBe('cleared')
+  })
+
+  it('unticks a cleared transaction being edited', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const form = await openRow(user)
+    expect(box(form)).toBeChecked()
+    await user.click(box(form))
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(1))
+    expect(bodyOf(sent('PUT', '/api/transactions/{uid}')[0]).clearedState).toBe('uncleared')
+  })
+
+  it('shows a reconciled transaction as reconciled and does not let it be changed', async () => {
+    const user = userEvent.setup()
+    handler = (c) =>
+      c.method === 'GET' && c.path === '/api/transactions/{uid}'
+        ? { data: detail({ clearedState: 'reconciled' }) }
+        : undefined
+    renderPage()
+    const form = await openRow(user)
+    expect(box(form, 'Reconciled')).toBeChecked()
+    expect(box(form, 'Reconciled')).toBeDisabled()
+  })
+})
+
 describe('changing a reconciled transaction', () => {
   const TITLE = 'Change a reconciled transaction'
 
