@@ -2,6 +2,7 @@ import {
   Alert,
   Anchor,
   Button,
+  Flex,
   Group,
   Loader,
   Modal,
@@ -387,33 +388,39 @@ function AccountGroup({
       })}
     </Text>
   )
-  if (collapsed)
-    return (
-      <Table.Tbody aria-label={a.name}>
-        <Table.Tr data-testid="account-total">
-          <Table.Th scope="row">
-            {heading}
-            {value}
-          </Table.Th>
-          <Table.Th />
-          <Table.Th />
-          {a.valueOnly ? <Table.Th colSpan={4} /> : totals}
-          <Table.Th />
-        </Table.Tr>
-      </Table.Tbody>
-    )
+  // The heading keeps its place in the first row, open or collapsed: its button keeps the focus.
   return (
     <Table.Tbody aria-label={a.name}>
-      <Table.Tr>
-        <Table.Th colSpan={COLUMNS} scope="rowgroup" className={classes.groupHeading}>
-          <Group justify="space-between" className={classes.across}>
+      <Table.Tr data-testid={collapsed ? 'account-total' : undefined}>
+        <Table.Th
+          colSpan={collapsed ? 1 : COLUMNS}
+          scope={collapsed ? 'row' : 'rowgroup'}
+          className={collapsed ? undefined : classes.groupHeading}
+        >
+          <Flex
+            direction={collapsed ? 'column' : 'row'}
+            justify={collapsed ? undefined : 'space-between'}
+            align={collapsed ? 'flex-start' : 'center'}
+            wrap={collapsed ? 'nowrap' : 'wrap'}
+            gap={collapsed ? 0 : 'md'}
+            className={collapsed ? undefined : classes.across}
+          >
             {heading}
             {value}
-          </Group>
+          </Flex>
         </Table.Th>
+        {collapsed && (
+          <>
+            <Table.Th />
+            <Table.Th />
+            {a.valueOnly ? <Table.Th colSpan={4} /> : totals}
+            <Table.Th />
+          </>
+        )}
       </Table.Tr>
       {a.valueOnly ? (
-        <Table.Tr>
+        // Hidden rather than removed: the form holds what was typed, and the uid of a failed attempt.
+        <Table.Tr display={collapsed ? 'none' : undefined}>
           <Table.Td colSpan={COLUMNS}>
             <Stack gap="xs" className={classes.across}>
               <Text c="dimmed">
@@ -425,7 +432,7 @@ function AccountGroup({
             </Stack>
           </Table.Td>
         </Table.Tr>
-      ) : (
+      ) : collapsed ? null : (
         <>
           {a.holdings.map((h) => (
             <HoldingRow key={h.securityUid} holding={h} account={a} units={units} locale={locale} />

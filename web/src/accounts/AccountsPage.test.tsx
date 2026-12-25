@@ -685,7 +685,7 @@ describe('collapsing groups', () => {
     await tabTo(await found('Collapse Everyday'))
     await userEvent.keyboard(key)
     expect(button('Expand Everyday')).toHaveAttribute('aria-expanded', 'false')
-    button('Expand Everyday').focus()
+    expect(button('Expand Everyday')).toHaveFocus()
     await userEvent.keyboard(key)
     expect(button('Collapse Everyday')).toHaveAttribute('aria-expanded', 'true')
   })

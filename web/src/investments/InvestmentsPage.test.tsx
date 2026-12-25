@@ -440,7 +440,9 @@ describe('collapsing accounts', () => {
   const region = (name: string) => screen.getByRole('rowgroup', { name })
   const button = (name: string) => screen.getByRole('button', { name })
   const found = (name: string) => screen.findByRole('button', { name })
-  const rows = (name: string) => [...region(name).querySelectorAll('tr')]
+  // The rows on screen: a collapsed valuation form stays mounted in a hidden one.
+  const rows = (name: string) =>
+    [...region(name).querySelectorAll('tr')].filter((row) => row.style.display !== 'none')
   // The text of each cell of a collapsed row, by the column it starts in.
   const columns = (name: string) => {
     const cells: (string | null)[] = []
@@ -548,9 +550,19 @@ describe('collapsing accounts', () => {
     await tabTo(await found('Collapse Canary Brokerage'))
     await userEvent.keyboard(key)
     expect(button('Expand Canary Brokerage')).toHaveAttribute('aria-expanded', 'false')
-    button('Expand Canary Brokerage').focus()
+    expect(button('Expand Canary Brokerage')).toHaveFocus()
     await userEvent.keyboard(key)
     expect(button('Collapse Canary Brokerage')).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('keeps what was typed in a valuation form over collapsing and expanding', async () => {
+    renderPage()
+    const typed = () => within(region('Canary Pension')).getByLabelText('Value (USD)')
+    await found('Collapse all')
+    await userEvent.type(typed(), '12.34')
+    await userEvent.click(button('Collapse all'))
+    await userEvent.click(button('Expand all'))
+    expect(typed()).toHaveValue('12.34')
   })
 
   it.each([

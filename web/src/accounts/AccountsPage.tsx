@@ -124,34 +124,41 @@ function AccountGroup({
       </Text>
     )
   const sums = totals(section.accounts, all)
-  if (collapsed)
-    return (
-      <Table.Tbody aria-label={section.title}>
-        {sums.map(([currency, sum], i) => (
-          <Table.Tr key={currency} data-testid="group-total">
-            <Table.Th scope="row">
-              {i === 0 && heading}
-              {unknownNote(sum.unknown)}
-            </Table.Th>
-            <Table.Th ta="right" className={classes.amount}>
-              {money(sum.balance, currency)}
-            </Table.Th>
-            <Table.Th ta="right" className={classes.amount}>
-              {money(sum.available, currency)}
-            </Table.Th>
-            <Table.Th />
-          </Table.Tr>
-        ))}
-      </Table.Tbody>
-    )
+  /** A total's cells after its name. */
+  const figures = (currency: string, sum: (typeof sums)[number][1]) => (
+    <>
+      <Table.Th ta="right" className={classes.amount}>
+        {money(sum.balance, currency)}
+      </Table.Th>
+      <Table.Th ta="right" className={classes.amount}>
+        {money(sum.available, currency)}
+      </Table.Th>
+      <Table.Th />
+    </>
+  )
+  // The heading keeps its place in the first row, open or collapsed: its button keeps the focus.
+  const [first] = sums
   return (
     <Table.Tbody aria-label={section.title}>
-      <Table.Tr>
-        <Table.Th colSpan={4} scope="rowgroup" className={classes.groupHeading}>
+      <Table.Tr data-testid={collapsed ? 'group-total' : undefined}>
+        <Table.Th
+          colSpan={collapsed ? 1 : 4}
+          scope={collapsed ? 'row' : 'rowgroup'}
+          className={collapsed ? undefined : classes.groupHeading}
+        >
           {heading}
+          {collapsed && unknownNote(first[1].unknown)}
         </Table.Th>
+        {collapsed && figures(...first)}
       </Table.Tr>
-      {section.accounts.map((a) => (
+      {collapsed &&
+        sums.slice(1).map(([currency, sum]) => (
+          <Table.Tr key={currency} data-testid="group-total">
+            <Table.Th scope="row">{unknownNote(sum.unknown)}</Table.Th>
+            {figures(currency, sum)}
+          </Table.Tr>
+        ))}
+      {(collapsed ? [] : section.accounts).map((a) => (
         <Table.Tr key={a.uid}>
           <Table.Td>
             <div className={classes.name}>
@@ -182,19 +189,13 @@ function AccountGroup({
           </Table.Td>
         </Table.Tr>
       ))}
-      {sums.map(([currency, sum]) => (
+      {(collapsed ? [] : sums).map(([currency, sum]) => (
         <Table.Tr key={currency} data-testid="group-total">
           <Table.Th scope="row">
             {t('accounts.total')}
             {unknownNote(sum.unknown)}
           </Table.Th>
-          <Table.Th ta="right" className={classes.amount}>
-            {money(sum.balance, currency)}
-          </Table.Th>
-          <Table.Th ta="right" className={classes.amount}>
-            {money(sum.available, currency)}
-          </Table.Th>
-          <Table.Th />
+          {figures(currency, sum)}
         </Table.Tr>
       ))}
     </Table.Tbody>
