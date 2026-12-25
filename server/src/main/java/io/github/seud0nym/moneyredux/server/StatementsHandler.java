@@ -15,17 +15,18 @@ import java.util.Set;
 /**
  * Reconciling an account against a bank or card statement: {@code GET} and {@code POST
  * /api/accounts/{uid}/statements}, {@code GET}, {@code PUT} and {@code DELETE} on {@code
- * /api/statements/{uid}}, and {@code POST} to its {@code ticks}, {@code adjustment} and {@code
- * finish}. Each request is one database transaction, so a refused request writes nothing. The rules
- * are in {@link StatementStore}. Every write to a statement takes the version read ({@link
- * StatementSummary#version()}) in the {@code version} query parameter, refuses a stale one, and
- * tells every window ({@link ChangeMessage}) when it changes something.
+ * /api/statements/{uid}}, and {@code POST} to its {@code ticks}, {@code auto-balance}, {@code
+ * adjustment} and {@code finish}. Each request is one database transaction, so a refused request
+ * writes nothing. The rules are in {@link StatementStore}. Every write to a statement takes the
+ * version read ({@link StatementSummary#version()}) in the {@code version} query parameter, refuses
+ * a stale one, and tells every window ({@link ChangeMessage}) when it changes something.
  */
 final class StatementsHandler {
 
   static final String LIST_PATH = "/api/accounts/{uid}/statements";
   static final String ITEM_PATH = "/api/statements/{uid}";
   static final String TICKS_PATH = "/api/statements/{uid}/ticks";
+  static final String AUTO_BALANCE_PATH = "/api/statements/{uid}/auto-balance";
   static final String ADJUSTMENT_PATH = "/api/statements/{uid}/adjustment";
   static final String FINISH_PATH = "/api/statements/{uid}/finish";
 
@@ -272,6 +273,46 @@ final class StatementsHandler {
         ServerApp.dsl(ctx)
             .transactionResult(tx -> new StatementStore(tx.dsl()).tick(uid, version, tick, untick));
     updated(ctx, version, out.statement());
+    ctx.json(out);
+  }
+
+  @OpenApi(
+      path = AUTO_BALANCE_PATH,
+      methods = HttpMethod.POST,
+      operationId = "autoBalanceStatement",
+      summary =
+          "Work out which transactions are on an unfinished statement, and tick them when there is"
+              + " one answer",
+      tags = {"Statements"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      queryParams = {
+        @OpenApiParam(
+            name = TransactionsHandler.VERSION,
+            type = Long.class,
+            required = true,
+            description = VERSION_DESCRIPTION)
+      },
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = StatementAutoBalance.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void autoBalance(Context ctx) {
+    long version = TransactionsHandler.version(ctx);
+    String uid = ctx.pathParam("uid");
+    StatementAutoBalance out =
+        ServerApp.dsl(ctx)
+            .transactionResult(tx -> new StatementStore(tx.dsl()).autoBalance(uid, version));
+    updated(ctx, version, out.detail().statement());
     ctx.json(out);
   }
 
