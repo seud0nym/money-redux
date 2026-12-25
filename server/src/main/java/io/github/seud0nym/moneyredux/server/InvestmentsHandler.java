@@ -205,7 +205,8 @@ final class InvestmentsHandler {
             ACCOUNT.NAME,
             ACCOUNT.KIND,
             ACCOUNT.CURRENCY_CODE,
-            ACCOUNT.RELATED_ACCOUNT_ID)
+            ACCOUNT.RELATED_ACCOUNT_ID,
+            ACCOUNT.CLOSED_ON)
         .from(ACCOUNT)
         .orderBy(ACCOUNT.SORT_ORDER, ACCOUNT.NAME, ACCOUNT.ID)
         .forEach(
@@ -222,7 +223,8 @@ final class InvestmentsHandler {
                       r.get(ACCOUNT.UID),
                       r.get(ACCOUNT.NAME),
                       r.get(ACCOUNT.CURRENCY_CODE),
-                      balances.getOrDefault(id, 0L)));
+                      balances.getOrDefault(id, 0L),
+                      r.get(ACCOUNT.CLOSED_ON) != null));
             });
     Map<Long, Set<Long>> linkedIds = Holdings.linkedCash(kinds, related);
 

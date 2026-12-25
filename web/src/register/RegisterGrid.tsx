@@ -7,6 +7,7 @@ import type { KeyboardEvent, Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import { dateFormatter } from '../lib/date'
 import { formatMoney } from '../lib/money'
+import { Amount } from '../app/Amount'
 import classes from './RegisterGrid.module.css'
 import type { RegisterRow } from './useRegister'
 
@@ -118,7 +119,9 @@ export function RegisterGrid({
 
   const columns = useMemo(() => {
     const date = dateFormatter(locale)
-    const money = (cents: number) => formatMoney(cents, currency, digits, locale)
+    const money = (cents: number) => (
+      <Amount cents={cents} currency={currency} units={() => digits} locale={locale} />
+    )
     const separator = t('register.pathSeparator')
     const all = helper.columns([
       helper.accessor('postedOn', {

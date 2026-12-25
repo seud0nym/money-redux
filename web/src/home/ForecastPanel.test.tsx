@@ -134,6 +134,11 @@ function renderPanel({ lng = 'en-US', withCurrencies = true } = {}) {
 
 const summary = 'Total: $1,234.56 today, $7,777.77 at the end.'
 
+/** The summary's paragraph: its amounts are elements of their own, so no one text node holds it. */
+const paragraph = (text: string | RegExp) => (_: string, el: Element | null) =>
+  el?.tagName === 'P' &&
+  (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''))
+
 beforeEach(() => {
   localStorage.clear()
   get.mockReset()
@@ -150,7 +155,7 @@ describe('loading the chart', () => {
     expect(chartLoadedOnImport).toBe(false)
     chartModule.held = true
     renderPanel()
-    expect(await screen.findByText(summary)).toBeInTheDocument()
+    expect(await screen.findByText(paragraph(summary))).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Full forecast' })).toBeInTheDocument()
     expect(screen.queryByTestId('chart')).not.toBeInTheDocument()
     chartModule.release()
@@ -197,7 +202,7 @@ describe('forecast panel', () => {
       body: forecast({ currency, startBalanceCents: start, endBalanceCents: end }),
     })
     renderPanel()
-    expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(await screen.findByText(paragraph(text))).toBeInTheDocument()
   })
 
   it('links to the full forecast and has no picker of its own', async () => {
@@ -237,7 +242,7 @@ describe('accounts picked on the Bills page', () => {
     ).toBeInTheDocument()
     expect(forecastCalls()).toHaveLength(0)
     expect(screen.queryByTestId('chart')).not.toBeInTheDocument()
-    expect(screen.queryByText(/^Total:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(paragraph(/^Total:/))).not.toBeInTheDocument()
   })
 
   it('says when the picked accounts could not be read, and uses the default set', async () => {
@@ -322,7 +327,7 @@ describe('loading and failure', () => {
     renderPanel({ withCurrencies: false })
     await waitFor(() => expect(forecastCalls()).toHaveLength(1))
     expect(screen.getByLabelText('Loading')).toBeInTheDocument()
-    expect(screen.queryByText(/^Total:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(paragraph(/^Total:/))).not.toBeInTheDocument()
     expect(screen.queryByTestId('chart')).not.toBeInTheDocument()
   })
 

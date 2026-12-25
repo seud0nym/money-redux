@@ -1,4 +1,4 @@
-import { Loader, MantineProvider, createTheme } from '@mantine/core'
+import { Loader, MantineProvider } from '@mantine/core'
 import '@mantine/core/styles.css'
 import { Suspense, lazy, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -20,30 +20,12 @@ import { AwaitFormatSettings, FormatSettingsProvider } from '../settings/FormatS
 import { SettingsPage } from '../settings/SettingsPage'
 import { SignInGate } from '../signin/SignInGate'
 import { NotFoundPage } from './pages'
+import { cssVariables, theme } from './theme'
 
 // The forecast chart brings in ECharts, so the bills page loads when it is first opened.
 const BillsPage = lazy(() => import('../bills/BillsPage').then((m) => ({ default: m.BillsPage })))
 
 const BillScreen = lazy(() => import('../bills/BillForm').then((m) => ({ default: m.BillScreen })))
-
-// The brand's stamp red (docs/brand/README.md) is the primary colour.
-const theme = createTheme({
-  primaryColor: 'stamp',
-  colors: {
-    stamp: [
-      '#ffeceb',
-      '#fdd8d5',
-      '#f7b0ab',
-      '#f2867e',
-      '#ee625a',
-      '#ec4a41',
-      '#e2443a',
-      '#d93a2f',
-      '#c03026',
-      '#a8271e',
-    ],
-  },
-})
 
 export function App({ stillUnlocked }: { stillUnlocked?: boolean }) {
   const { t } = useTranslation()
@@ -54,7 +36,7 @@ export function App({ stillUnlocked }: { stillUnlocked?: boolean }) {
   }, [t])
 
   return (
-    <MantineProvider theme={theme} defaultColorScheme="auto">
+    <MantineProvider theme={theme} cssVariablesResolver={cssVariables} defaultColorScheme="auto">
       <SignInGate>
         <BookGate stillUnlocked={stillUnlocked}>
           {/* Inside the gate: the user's settings are book data, fetched afresh at each unlock. */}

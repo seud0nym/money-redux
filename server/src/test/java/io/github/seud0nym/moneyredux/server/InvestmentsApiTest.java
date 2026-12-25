@@ -1019,6 +1019,15 @@ class InvestmentsApiTest {
   // ---- 5. account totals -----------------------------------------------------------------------
 
   @Test
+  void aClosedLinkedCashAccountSaysSo() throws Exception {
+    String bank = account("CANARY_OLD_CASH", "bank");
+    String a = account("CANARY_SHARES", "investment", "AUD", false, 0, null, bank);
+    exec("update account set closed_on = '2024-06-01' where uid = ?", bank);
+
+    assertTrue(accountOf(a).get("linkedCash").get(0).get("closed").asBoolean());
+  }
+
+  @Test
   void accountTotalsSumTheHoldingsAndAddCashAndLinkedCash() throws Exception {
     String bank = account("CANARY_CASH", "bank");
     cash(bank, "2024-01-01", 10_000);
@@ -1064,6 +1073,7 @@ class InvestmentsApiTest {
     assertEquals("CANARY_CASH", linked.get("name").asText());
     assertEquals("AUD", linked.get("currency").asText());
     assertEquals(7_000, linked.get("balanceCents").asLong()); // 10,000 - 3,000
+    assertFalse(linked.get("closed").asBoolean());
     assertCents(68_340, account, "valueCents"); // 13,340 + 48,000 + 7,000
   }
 

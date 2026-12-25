@@ -237,9 +237,20 @@ function CashRows({
           key={l.accountUid}
           testId="account-cash"
           label={
-            <Anchor component={Link} to={`/accounts/${l.accountUid}`}>
-              {l.name}
-            </Anchor>
+            <>
+              <Anchor
+                component={Link}
+                to={`/accounts/${l.accountUid}`}
+                c={l.closed ? 'dimmed' : undefined}
+              >
+                {l.name}
+              </Anchor>
+              {l.closed && (
+                <Text span c="dimmed" ml="xs">
+                  {t('accounts.closedTag')}
+                </Text>
+              )}
+            </>
           }
           amount={money(l.balanceCents, l.currency, units, locale)}
         />
@@ -372,7 +383,9 @@ function AccountGroup({
     <Group gap="xs" wrap="nowrap">
       <CollapseButton name={a.name} collapsed={collapsed} onToggle={onToggle} />
       <Title order={2} size="h4" className={classes.name}>
-        {a.name}
+        <Text span inherit c={a.closed ? 'dimmed' : undefined}>
+          {a.name}
+        </Text>
         {a.closed && (
           <Text span c="dimmed" ml="xs">
             {t('accounts.closedTag')}

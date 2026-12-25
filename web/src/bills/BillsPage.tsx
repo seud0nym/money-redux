@@ -6,9 +6,9 @@ import { Link, useLocation } from 'react-router-dom'
 import { errorText } from '../api/errors'
 import { RowAction } from '../app/RowAction'
 import { dateFormatter } from '../lib/date'
+import { Amount } from '../app/Amount'
 import { useMinorUnits } from '../api/useCurrencies'
 import type { MinorUnits } from '../lib/currency'
-import { formatMoney } from '../lib/money'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { OccurrenceModal } from './OccurrenceModal'
 import { AccountsForecast } from './AccountsForecast'
@@ -52,9 +52,9 @@ function BillRow({
       </Table.Td>
       <Table.Td>{bill.accountName ?? t('bills.noAccount')}</Table.Td>
       <Table.Td ta="right">
-        {bill.currency
-          ? formatMoney(bill.amountCents, bill.currency, units(bill.currency), locale)
-          : null}
+        {bill.currency ? (
+          <Amount cents={bill.amountCents} currency={bill.currency} units={units} locale={locale} />
+        ) : null}
       </Table.Td>
       <Table.Td>
         <Group gap="xs" wrap="nowrap" justify="flex-end">

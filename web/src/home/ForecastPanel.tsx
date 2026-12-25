@@ -3,6 +3,7 @@ import { Suspense, lazy } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { ForecastNotices, ForecastStatus } from '../bills/ForecastNotices'
+import { ForecastSummary } from '../bills/ForecastSummary'
 import { useForecastChoice } from '../bills/useForecastChoice'
 import { useForecastView } from '../bills/useForecastView'
 import { dateFormatter } from '../lib/date'
@@ -18,7 +19,7 @@ const DAYS = 90
 export function ForecastPanel() {
   const { t } = useTranslation()
   const view = useForecastView(useForecastChoice(), DAYS)
-  const { f, names, digits, money, locale } = view
+  const { f, names, digits, locale } = view
   const date = dateFormatter(locale)
 
   return (
@@ -32,12 +33,7 @@ export function ForecastPanel() {
               to: date(f.untilOn ?? ''),
             })}
           </Text>
-          <Text>
-            {t('bills.forecast.summary', {
-              start: money(f.startBalanceCents),
-              end: money(f.endBalanceCents),
-            })}
-          </Text>
+          <ForecastSummary view={view} />
           <ForecastNotices forecast={f} names={names} />
           <Suspense fallback={<Loader aria-label={t('bills.loading')} />}>
             <ForecastChart forecast={f} names={names} digits={digits} />
