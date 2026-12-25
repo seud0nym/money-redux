@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 
 /**
  * {@code GET /api/bills}: the coming occurrences of active schedules. {@code POST
@@ -357,6 +358,7 @@ final class BillsHandler {
       LocalDate postedOn,
       CardAmount card,
       LocalDate today) {
+    lockForWrite(dsl);
     ScheduleStore.Loaded s = ScheduleStore.byUid(dsl, uid);
     if (s == null) {
       throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
@@ -375,6 +377,45 @@ final class BillsHandler {
     if (listedVersion(dsl, s.id(), today) != version) {
       throw conflict(ErrorCode.BILL_CHANGED);
     }
+    return move(dsl, s, a, enter, postedOn, card, today);
+  }
+
+  /**
+   * Takes the database's write lock before anything is read, as {@link TxnStore} does: a write
+   * committed between the reads and this transaction's own would otherwise make it fail.
+   */
+  static void lockForWrite(DSLContext dsl) {
+    dsl.update(SCHEDULE).set(SCHEDULE.ID, SCHEDULE.ID).where(DSL.falseCondition()).execute();
+  }
+
+  /**
+   * Enters the schedule's next occurrence on its due date, as {@link #enter} does, with no review
+   * by the user: for a bill entered automatically. Call it in a transaction, which a refusal rolls
+   * back.
+   *
+   * @throws ApiException 409 when there is no occurrence to come or it cannot be entered
+   */
+  static void enterNext(DSLContext dsl, String uid, LocalDate today) {
+    ScheduleStore.Loaded s = ScheduleStore.byUid(dsl, uid);
+    if (s == null || s.plan().nextDueOn() == null) {
+      throw conflict(ErrorCode.BILL_ENDED);
+    }
+    Occurrences.Advance a = Occurrences.advance(s.plan());
+    if (a.occurrenceOn() == null) {
+      throw conflict(ErrorCode.BILL_ENDED);
+    }
+    move(dsl, s, a, true, null, null, today);
+  }
+
+  /** Enters or skips the occurrence that {@code a} passes, and moves the schedule on. */
+  private static BillResult move(
+      DSLContext dsl,
+      ScheduleStore.Loaded s,
+      Occurrences.Advance a,
+      boolean enter,
+      LocalDate postedOn,
+      CardAmount card,
+      LocalDate today) {
     String txnUid = null;
     if (enter) {
       if (s.accountId() == null) {

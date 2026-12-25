@@ -220,6 +220,38 @@ describe('the window WebSocket', () => {
     ])
   })
 
+  it('refetches bills, the forecast, registers and balances when a schedule changes', () => {
+    const client = createQueryClient()
+    render(
+      <I18nextProvider i18n={createI18n('en')}>
+        <QueryClientProvider client={client}>
+          <Probe />
+        </QueryClientProvider>
+      </I18nextProvider>,
+    )
+    const refreshed = [
+      'bills',
+      'forecast',
+      'accounts',
+      'account',
+      'register',
+      'spending',
+      'card-payment',
+      'statement',
+      'statements',
+      'investments',
+      'portfolio',
+    ]
+    const keys = [...refreshed, 'schedule', 'securities']
+    for (const key of keys) client.setQueryData([key], [])
+    const message = { type: 'change', entity: 'schedule', uid: 'CANARY-uid', action: 'updated' }
+
+    act(() => FakeSocket.all[0].onmessage?.({ data: JSON.stringify(message) }))
+
+    // Not the schedule itself: an editor open on it keeps what the user typed.
+    expect(keys.filter((k) => client.getQueryState([k])?.isInvalidated)).toEqual(refreshed)
+  })
+
   it('stops reconnecting when the window goes away', async () => {
     const view = mount()
     view.unmount()

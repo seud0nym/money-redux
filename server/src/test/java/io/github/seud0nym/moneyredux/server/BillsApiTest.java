@@ -121,7 +121,7 @@ class BillsApiTest extends ScheduleApiTestBase {
   void aBillCarriesItsAccountPayeeMemoNumberMethodAndFrequency() throws Exception {
     String a = account("CANARY_CHEQUE", "bank");
     String p = payee("CANARY_PAYEE");
-    String s = schedule(a, -12_345, "monthly", 3, "2025-01-05", "2025-01-05");
+    String s = schedule(a, -12_345, "monthly", 3, "2025-01-15", "2025-01-15");
     setSchedule(s, "payee_id", id("payee", p));
     setSchedule(s, "memo", "CANARY_MEMO");
     setSchedule(s, "number", "CANARY_NUMBER_1");

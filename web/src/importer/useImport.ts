@@ -10,6 +10,7 @@ import {
   sessionHeaders,
 } from '../api/session'
 import { BUILD_HEADER, webBuild } from '../api/webBuild'
+import { refreshAfterBill } from '../bills/useBills'
 import {
   applyBookStatus,
   forgetUnreachableBook,
@@ -314,6 +315,21 @@ export function useImportEvents(): boolean {
         // Another window, or this one, changed a security: read what shows securities again.
         if (message.type === 'change' && message.entity === 'security') {
           for (const key of ['securities', 'investments', 'portfolio']) {
+            void client.invalidateQueries({ queryKey: [key] })
+          }
+          return
+        }
+        // A schedule changed, or one of its bills was entered: by a window, or by the server when due.
+        if (message.type === 'change' && message.entity === 'schedule') {
+          refreshAfterBill(client)
+          for (const key of [
+            'spending',
+            'card-payment',
+            'statement',
+            'statements',
+            'investments',
+            'portfolio',
+          ]) {
             void client.invalidateQueries({ queryKey: [key] })
           }
           return

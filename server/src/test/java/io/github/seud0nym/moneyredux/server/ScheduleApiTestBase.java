@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -25,6 +26,7 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
@@ -60,6 +62,38 @@ abstract class ScheduleApiTestBase {
     "CANARY_WALLET"
   };
 
+  /** The server's clock: noon on {@link #TODAY} until {@link #setToday}. */
+  private static final class DayClock extends Clock {
+    private volatile Instant now = Instant.parse(TODAY + "T12:00:00Z");
+
+    @Override
+    public ZoneId getZone() {
+      return ZoneOffset.UTC;
+    }
+
+    @Override
+    public Clock withZone(ZoneId zone) {
+      return Clock.fixed(now, zone);
+    }
+
+    @Override
+    public Instant instant() {
+      return now;
+    }
+  }
+
+  private final DayClock clock = new DayClock();
+
+  /** Moves the server's clock to noon on another day. */
+  void setToday(String day) {
+    clock.now = Instant.parse(day + "T12:00:00Z");
+  }
+
+  /** The import service served with the book; null, for no import routes, unless overridden. */
+  ImportService importService(Log log) {
+    return null;
+  }
+
   @TempDir Path tmp;
 
   final ByteArrayOutputStream logBuffer = new ByteArrayOutputStream();
@@ -85,8 +119,7 @@ abstract class ScheduleApiTestBase {
             true,
             Path.of("canary-data-dir").resolve("logs"),
             Duration.ofSeconds(15));
-    Clock clock = Clock.fixed(Instant.parse(TODAY + "T12:00:00Z"), ZoneOffset.UTC);
-    app = SignedInServer.create(c, log, tracker, null, book, clock, null);
+    app = SignedInServer.create(c, log, tracker, null, book, clock, importService(log), null);
     app.start(c.host(), c.port());
   }
 
