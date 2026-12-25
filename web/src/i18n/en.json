@@ -102,6 +102,15 @@
       "unknownCost_other": "{{number}} held securities could not be ranked because their cost is not known."
     }
   },
+  "collapse": {
+    "collapse": "Collapse",
+    "expand": "Expand",
+    "collapseNamed": "Collapse {{name}}",
+    "expandNamed": "Expand {{name}}",
+    "all": "Collapse all",
+    "expandAll": "Expand all",
+    "notRemembered": "This browser would not keep or return what you collapsed, so it applies to this visit only or not at all."
+  },
   "theme": {
     "toggle": "Switch between light and dark theme"
   },

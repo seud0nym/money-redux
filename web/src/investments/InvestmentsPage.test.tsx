@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
@@ -90,6 +90,9 @@ function renderPage() {
   )
   return client
 }
+
+beforeEach(() => localStorage.clear())
+afterEach(() => vi.restoreAllMocks())
 
 describe('investments page', () => {
   beforeEach(() => {
@@ -416,5 +419,267 @@ describe('investments page', () => {
     get.mockResolvedValue({ data: undefined, error: { code: 'INTERNAL_ERROR', params: {} } })
     renderPage()
     expect(await screen.findByText('The investments could not be loaded.')).toBeInTheDocument()
+  })
+})
+
+// Issue 561: an account collapses to its name, value and totals.
+describe('collapsing accounts', () => {
+  const KEY = 'money-redux.investments.collapsed'
+  const NOT_KEPT =
+    'This browser would not keep or return what you collapsed, so it applies to this visit only or not at all.'
+
+  const stored = () => JSON.parse(localStorage.getItem(KEY) ?? 'null') as string[] | null
+  const store = (ids: string[]) => localStorage.setItem(KEY, JSON.stringify(ids))
+
+  function serve(...accounts: unknown[]) {
+    get.mockReset()
+    get.mockResolvedValue({ data: { accounts }, error: undefined })
+  }
+  beforeEach(() => serve(account(), valueOnly, closed))
+
+  const region = (name: string) => screen.getByRole('rowgroup', { name })
+  const button = (name: string) => screen.getByRole('button', { name })
+  const found = (name: string) => screen.findByRole('button', { name })
+  // The rows on screen: a collapsed valuation form stays mounted in a hidden one.
+  const rows = (name: string) =>
+    [...region(name).querySelectorAll('tr')].filter((row) => row.style.display !== 'none')
+  // The text of each cell of a collapsed row, by the column it starts in.
+  const columns = (name: string) => {
+    const cells: (string | null)[] = []
+    let at = 0
+    for (const cell of rows(name)[0].cells) {
+      cells[at] = cell.textContent
+      at += cell.colSpan
+    }
+    return cells
+  }
+  const grand = () => screen.getByRole('region', { name: 'All accounts' }).textContent
+  const toggleClosed = () =>
+    userEvent.click(screen.getByRole('switch', { name: 'Show closed accounts' }))
+  const tabTo = async (target: HTMLElement) => {
+    for (let i = 0; i < 80 && document.activeElement !== target; i++) await userEvent.tab()
+    expect(target).toHaveFocus()
+  }
+
+  it('has an open collapse button beside each account', async () => {
+    renderPage()
+    expect(await found('Collapse Canary Brokerage')).toHaveAttribute('aria-expanded', 'true')
+    expect(button('Collapse Canary Pension')).toHaveAttribute('aria-expanded', 'true')
+    expect(region('Canary Brokerage')).toContainElement(button('Collapse Canary Brokerage'))
+  })
+
+  it('collapses an account to one row of name, value and totals under their columns', async () => {
+    serve(
+      account({
+        linkedCash: [
+          { accountUid: 'c-1', name: 'Canary Cash', currency: 'USD', balanceCents: 7000 },
+        ],
+        valueCents: 17500,
+      }),
+    )
+    renderPage()
+    await userEvent.click(await found('Collapse Canary Brokerage'))
+    const section = region('Canary Brokerage')
+    expect(rows('Canary Brokerage')).toHaveLength(1)
+    expect(within(section).getByTestId('account-total')).toBe(rows('Canary Brokerage')[0])
+    const cells = columns('Canary Brokerage')
+    expect(cells[0]).toContain('Canary Brokerage')
+    expect(cells[0]).toContain('Value: $175.00')
+    expect(cells.slice(3, 7)).toEqual(['$100.00', '$90.00', '$10.00', '$2.50'])
+    expect(within(section).getByTestId('account-value')).toHaveTextContent('Value: $175.00')
+    expect(within(section).queryByText('Canary Fund')).not.toBeInTheDocument()
+    expect(within(section).queryByTestId('account-cash')).not.toBeInTheDocument()
+    expect(within(section).queryByTestId('account-sum')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Enter price for Canary Fund' }),
+    ).not.toBeInTheDocument()
+    expect(button('Expand Canary Brokerage')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('shows unknown, zero and negative figures in a collapsed row', async () => {
+    serve(
+      account({
+        marketValueCents: null,
+        costBasisCents: 0,
+        unrealisedGainCents: -501,
+        realisedGainCents: -999999999999,
+        valueCents: null,
+      }),
+    )
+    renderPage()
+    await userEvent.click(await found('Collapse Canary Brokerage'))
+    expect(columns('Canary Brokerage').slice(3, 7)).toEqual([
+      '—',
+      '$0.00',
+      '-$5.01',
+      '-$9,999,999,999.99',
+    ])
+    expect(within(region('Canary Brokerage')).getByTestId('account-value')).toHaveTextContent(
+      'Value: —',
+    )
+  })
+
+  it('collapses an account kept by valuation to its name and value', async () => {
+    renderPage()
+    await userEvent.click(await found('Collapse Canary Pension'))
+    const section = region('Canary Pension')
+    expect(rows('Canary Pension')).toHaveLength(1)
+    expect(within(section).getByTestId('account-total')).toBe(rows('Canary Pension')[0])
+    expect(columns('Canary Pension')[0]).toContain('Canary Pension')
+    expect(within(section).getByTestId('account-value')).toHaveTextContent('Value: $2,000.00')
+    expect(columns('Canary Pension').slice(1).join('')).toBe('')
+    expect(within(section).getByLabelText('Value (USD)')).not.toBeVisible()
+    expect(
+      within(section).queryByRole('button', { name: 'Record valuation' }),
+    ).not.toBeInTheDocument()
+    expect(within(section).getByText(/Last valued on/)).not.toBeVisible()
+  })
+
+  it('expands a collapsed account back to its holdings and cash', async () => {
+    renderPage()
+    await userEvent.click(await found('Collapse Canary Brokerage'))
+    await userEvent.click(button('Expand Canary Brokerage'))
+    const section = region('Canary Brokerage')
+    expect(within(section).getByText('Canary Fund')).toBeInTheDocument()
+    expect(within(section).getByTestId('account-sum')).toHaveTextContent('$105.00')
+    expect(button('Collapse Canary Brokerage')).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it.each(['{Enter}', ' '])('collapses and expands from the keyboard with %j', async (key) => {
+    renderPage()
+    await tabTo(await found('Collapse Canary Brokerage'))
+    await userEvent.keyboard(key)
+    expect(button('Expand Canary Brokerage')).toHaveAttribute('aria-expanded', 'false')
+    expect(button('Expand Canary Brokerage')).toHaveFocus()
+    await userEvent.keyboard(key)
+    expect(button('Collapse Canary Brokerage')).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('keeps what was typed in a valuation form over collapsing and expanding', async () => {
+    renderPage()
+    const typed = () => within(region('Canary Pension')).getByLabelText('Value (USD)')
+    await found('Collapse all')
+    await userEvent.type(typed(), '12.34')
+    await userEvent.click(button('Collapse all'))
+    await userEvent.click(button('Expand all'))
+    expect(typed()).toHaveValue('12.34')
+  })
+
+  it.each([
+    ['Collapse Canary Brokerage', 'Collapse', []],
+    ['Expand Canary Brokerage', 'Expand', ['a-1']],
+    ['Collapse all', 'Collapse all', []],
+    ['Expand all', 'Expand all', ['a-1', 'a-2']],
+  ])('names the %s button in a tooltip on keyboard focus', async (name, words, ids) => {
+    store(ids)
+    renderPage()
+    await tabTo(await found(name))
+    // Waited for: the tooltip of a button passed on the way here may still be closing.
+    await waitFor(() =>
+      expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe(words),
+    )
+  })
+
+  it('collapses and expands everything, changing no grand total', async () => {
+    renderPage()
+    await found('Collapse all')
+    const before = grand()
+    await userEvent.click(button('Collapse all'))
+    expect(button('Expand all')).toHaveAttribute('aria-expanded', 'false')
+    expect(button('Expand Canary Brokerage')).toBeInTheDocument()
+    expect(button('Expand Canary Pension')).toBeInTheDocument()
+    expect(grand()).toBe(before)
+    await userEvent.click(button('Expand all'))
+    expect(button('Collapse all')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Canary Fund')).toBeInTheDocument()
+    expect(grand()).toBe(before)
+    expect(stored()).toEqual([])
+  })
+
+  it('offers Collapse all while any account shown is open, and Expand all once none is', async () => {
+    renderPage()
+    await userEvent.click(await found('Collapse Canary Brokerage'))
+    expect(button('Collapse all')).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(button('Collapse Canary Pension'))
+    expect(button('Expand all')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('collapses and expands closed accounts that are hidden, too', async () => {
+    renderPage()
+    await userEvent.click(await found('Collapse all'))
+    expect(stored()).toEqual(expect.arrayContaining(['a-1', 'a-2', 'a-3']))
+    await toggleClosed()
+    expect(button('Expand Canary Old')).toBeInTheDocument()
+    await toggleClosed()
+    expect(screen.queryByRole('rowgroup', { name: 'Canary Old' })).not.toBeInTheDocument()
+    await userEvent.click(button('Expand all'))
+    await toggleClosed()
+    expect(button('Collapse Canary Old')).toBeInTheDocument()
+  })
+
+  it('looks only at the accounts shown to name the button for everything', async () => {
+    store(['a-1', 'a-2'])
+    renderPage()
+    expect(await found('Expand all')).toBeInTheDocument()
+    await toggleClosed()
+    expect(button('Collapse all')).toBeInTheDocument()
+  })
+
+  it('remembers the choice between visits, by uid and never by name', async () => {
+    renderPage()
+    await userEvent.click(await found('Collapse Canary Brokerage'))
+    expect(stored()).toEqual(['a-1'])
+    cleanup()
+    renderPage()
+    expect(await found('Expand Canary Brokerage')).toHaveAttribute('aria-expanded', 'false')
+    expect(button('Collapse Canary Pension')).toBeInTheDocument()
+    await userEvent.click(button('Expand Canary Brokerage'))
+    expect(stored()).toEqual([])
+  })
+
+  it.each([[[]], [['a-gone', 'Canary Brokerage']]])(
+    'shows everything open for a stored choice of %j',
+    async (ids) => {
+      store(ids)
+      renderPage()
+      expect(await found('Collapse Canary Brokerage')).toBeInTheDocument()
+      expect(button('Collapse Canary Pension')).toBeInTheDocument()
+      expect(screen.queryByText(NOT_KEPT)).not.toBeInTheDocument()
+    },
+  )
+
+  it.each(['CANARY not json', '{"a-1":true}', '[1]', 'null'])(
+    'shows everything open and says so for the unreadable stored value %s',
+    async (raw) => {
+      localStorage.setItem(KEY, raw)
+      renderPage()
+      expect(await found('Collapse Canary Brokerage')).toBeInTheDocument()
+      expect(screen.getByText('Canary Fund')).toBeInTheDocument()
+      expect(screen.getByText(NOT_KEPT)).toBeInTheDocument()
+    },
+  )
+
+  it('shows everything open and says so when storage cannot be read', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('CANARY denied')
+    })
+    renderPage()
+    expect(await found('Collapse Canary Brokerage')).toBeInTheDocument()
+    expect(screen.getByText(NOT_KEPT)).toBeInTheDocument()
+    expect(screen.queryByText(/CANARY denied/)).not.toBeInTheDocument()
+  })
+
+  it('still collapses, and says so, when the choice cannot be saved', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('CANARY full')
+    })
+    renderPage()
+    await found('Collapse Canary Brokerage')
+    expect(screen.queryByText(NOT_KEPT)).not.toBeInTheDocument()
+    await userEvent.click(button('Collapse Canary Brokerage'))
+    expect(screen.getByText(NOT_KEPT)).toBeInTheDocument()
+    expect(screen.queryByText('Canary Fund')).not.toBeInTheDocument()
+    await userEvent.click(button('Expand Canary Brokerage'))
+    expect(screen.getByText('Canary Fund')).toBeInTheDocument()
   })
 })

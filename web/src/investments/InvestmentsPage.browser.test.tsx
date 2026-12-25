@@ -89,11 +89,25 @@ const rightEdges = () =>
     .filter((row) => row.children.length === 8)
     .map((row) => [...row.children].map((c) => Math.round(c.getBoundingClientRect().right)))
 
+/** The right edges of the four totals' columns, for every row with a cell of its own in each. */
+const totalEdges = () =>
+  [...list().querySelectorAll('tr')].flatMap((row) => {
+    const edges = new Map<number, number>()
+    let at = 0
+    for (const cell of row.cells) {
+      edges.set(at, Math.round(cell.getBoundingClientRect().right))
+      at += cell.colSpan
+    }
+    const totals = [3, 4, 5, 6].map((column) => edges.get(column))
+    return totals.includes(undefined) ? [] : [totals]
+  })
+
 const overflowing = () =>
   [...list().querySelectorAll<HTMLElement>('th, td')]
     .filter((cell) => cell.scrollWidth > cell.clientWidth + SLACK)
     .map((cell) => cell.textContent)
 
+beforeEach(() => localStorage.clear())
 afterEach(cleanup)
 
 describe('investment accounts layout', () => {
@@ -124,5 +138,29 @@ describe('investment accounts layout', () => {
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
       width > 1000 ? document.documentElement.clientWidth : PHONE_WIDTH_BEFORE,
     )
+  })
+
+  it.each([1400, 375])('lines up the columns with an account collapsed at %i px', async (width) => {
+    await page.viewport(width, 800)
+    localStorage.setItem('money-redux.investments.collapsed', JSON.stringify(['a-2']))
+    const client = createQueryClient()
+    seedCurrencies(client)
+    const screen = render(
+      <MantineProvider>
+        <I18nextProvider i18n={createI18n('en-US')}>
+          <QueryClientProvider client={client}>
+            <MemoryRouter>
+              <InvestmentsPage />
+            </MemoryRouter>
+          </QueryClientProvider>
+        </I18nextProvider>
+      </MantineProvider>,
+    )
+    await screen.findByRole('button', { name: `Expand ${'Canary two'.repeat(10)}` })
+    const edges = totalEdges()
+    // The headings, the open account's holding and total, and the collapsed account's row.
+    expect(edges).toHaveLength(4)
+    for (const row of edges) expect(row).toEqual(edges[0])
+    expect(overflowing()).toEqual([])
   })
 })

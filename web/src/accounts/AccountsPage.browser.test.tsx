@@ -78,6 +78,7 @@ const overflowing = () =>
     .filter((cell) => cell.scrollWidth > cell.clientWidth + SLACK)
     .map((cell) => cell.textContent)
 
+beforeEach(() => localStorage.clear())
 afterEach(cleanup)
 
 function renderPage() {
@@ -121,6 +122,19 @@ describe('accounts list layout', () => {
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
         document.documentElement.clientWidth,
       )
+  })
+
+  it.each([1200, 375])('lines up the columns with a group collapsed at %i px', async (width) => {
+    await page.viewport(width, 800)
+    accounts = EXTREME
+    localStorage.setItem('money-redux.accounts.collapsed', JSON.stringify(['g-2']))
+    const screen = renderPage()
+    await screen.findByRole('button', { name: 'Expand Canary long' })
+    const edges = rightEdges()
+    // The open group's account and total, and the collapsed group's total.
+    expect(edges).toHaveLength(3)
+    for (const row of edges) expect(row).toEqual(edges[0])
+    expect(overflowing()).toEqual([])
   })
 
   it('is no wider than a phone screen', async () => {

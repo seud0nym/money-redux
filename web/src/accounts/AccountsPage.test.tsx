@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
@@ -86,6 +86,9 @@ function renderPage({ seeded = true } = {}) {
   )
 }
 
+beforeEach(() => localStorage.clear())
+afterEach(() => vi.restoreAllMocks())
+
 describe('account list', () => {
   beforeEach(() => get.mockResolvedValue({ data: body, error: undefined }))
 
@@ -124,7 +127,10 @@ describe('account list', () => {
     expect(target).not.toBeNull()
     for (let i = 0; i < 50 && document.activeElement !== target; i++) await userEvent.tab()
     expect(target).toHaveFocus()
-    expect(await screen.findByRole('tooltip', { hidden: true })).toHaveTextContent(explanation)
+    // Waited for: the tooltip of a button passed on the way here may still be closing.
+    await waitFor(() =>
+      expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent(explanation),
+    )
   })
 
   it('shows ungrouped accounts under a heading for their kind and hides empty groups', async () => {
@@ -520,5 +526,312 @@ describe('favourite star', () => {
       'aria-pressed',
       'false',
     )
+  })
+})
+
+// Issue 561: a group collapses to its name and totals.
+describe('collapsing groups', () => {
+  const KEY = 'money-redux.accounts.collapsed'
+  const NOT_KEPT =
+    'This browser would not keep or return what you collapsed, so it applies to this visit only or not at all.'
+  const DASH = '\u2014'
+
+  const stored = () => JSON.parse(localStorage.getItem(KEY) ?? 'null') as string[] | null
+  const store = (ids: string[]) => localStorage.setItem(KEY, JSON.stringify(ids))
+
+  function serve(data: unknown = body) {
+    get.mockReset()
+    get.mockResolvedValue({ data, error: undefined })
+  }
+  beforeEach(() => serve())
+
+  const region = (name: string) => screen.getByRole('rowgroup', { name })
+  const button = (name: string) => screen.getByRole('button', { name })
+  const found = (name: string) => screen.findByRole('button', { name })
+  const rows = (name: string) => [...region(name).querySelectorAll('tr')]
+  // Balance and Available: the two cells before the actions column, in each total row.
+  const figures = (name: string) =>
+    within(region(name))
+      .getAllByTestId('group-total')
+      .map((r) => [...r.children].slice(-3, -1).map((c) => c.textContent))
+  const link = (name: string) => screen.queryByRole('link', { name })
+  const toggleClosed = () =>
+    userEvent.click(screen.getByRole('switch', { name: 'Show closed accounts' }))
+  const tabTo = async (target: HTMLElement) => {
+    for (let i = 0; i < 80 && document.activeElement !== target; i++) await userEvent.tab()
+    expect(target).toHaveFocus()
+  }
+
+  it('has an open collapse button beside each group and kind heading', async () => {
+    renderPage()
+    expect(await found('Collapse Everyday')).toHaveAttribute('aria-expanded', 'true')
+    expect(button('Collapse Credit cards')).toHaveAttribute('aria-expanded', 'true')
+    expect(region('Everyday')).toContainElement(button('Collapse Everyday'))
+    expect(region('Credit cards')).toContainElement(button('Collapse Credit cards'))
+  })
+
+  it('collapses a group to one row per currency with the name and the same totals', async () => {
+    renderPage()
+    await found('Collapse Everyday')
+    const open = figures('Everyday')
+    await userEvent.click(button('Collapse Everyday'))
+    expect(rows('Everyday')).toHaveLength(2)
+    expect(within(region('Everyday')).getAllByTestId('group-total')).toEqual(rows('Everyday'))
+    expect(rows('Everyday')[0]).toHaveTextContent('Everyday')
+    expect(figures('Everyday')).toEqual(open)
+    expect(figures('Everyday')).toEqual([
+      ['$1,234.61', '$1,111.16'],
+      ['-€2.50', '-€2.50'],
+    ])
+    expect(link('Canary Cheque')).not.toBeInTheDocument()
+    expect(link('Canary Euro')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Favourite Canary Cheque' }),
+    ).not.toBeInTheDocument()
+    expect(link('Canary Card')).toBeInTheDocument()
+    expect(button('Expand Everyday')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('collapses an ungrouped kind section to its name and total', async () => {
+    renderPage()
+    await userEvent.click(await found('Collapse Credit cards'))
+    expect(rows('Credit cards')).toHaveLength(1)
+    expect(rows('Credit cards')[0]).toHaveTextContent('Credit cards')
+    expect(figures('Credit cards')).toEqual([['-$99.00', '-$99.00']])
+    expect(link('Canary Card')).not.toBeInTheDocument()
+    expect(link('Canary Cheque')).toBeInTheDocument()
+  })
+
+  it('expands a collapsed group back to its accounts and totals', async () => {
+    renderPage()
+    await userEvent.click(await found('Collapse Everyday'))
+    await userEvent.click(button('Expand Everyday'))
+    expect(link('Canary Cheque')).toBeInTheDocument()
+    // The heading, three open accounts and two currencies.
+    expect(rows('Everyday')).toHaveLength(6)
+    expect(button('Collapse Everyday')).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('keeps the unknown-value note, dash, zero and negative totals when collapsed', async () => {
+    const valued = (uid: string, currency: string, valueCents: number | null) =>
+      acct(uid, `Canary ${uid}`, 'investment', 'g-1', currency, 100, 100, false, { valueCents })
+    serve({
+      groups: body.groups,
+      accounts: [
+        valued('v-1', 'USD', 501),
+        valued('v-2', 'USD', -501),
+        valued('v-3', 'USD', null),
+        valued('v-4', 'USD', null),
+        valued('v-5', 'EUR', null),
+        valued('v-6', 'GBP', -999999999999),
+      ],
+    })
+    renderPage()
+    await userEvent.click(await found('Collapse Everyday'))
+    expect(rows('Everyday')).toHaveLength(3)
+    expect(figures('Everyday')).toEqual([
+      ['$0.00', '$0.00'],
+      [DASH, DASH],
+      ['-£9,999,999,999.99', '-£9,999,999,999.99'],
+    ])
+    const [usd, eur, gbp] = rows('Everyday')
+    expect(usd).toHaveTextContent('Without 2 accounts whose value is unknown')
+    expect(eur).toHaveTextContent('Without 1 account whose value is unknown')
+    expect(gbp).not.toHaveTextContent('whose value is unknown')
+  })
+
+  it('counts shared cash once in a collapsed total, as in the expanded one', async () => {
+    const holder = (uid: string, valueCents: number) =>
+      acct(uid, `Canary ${uid}`, 'investment', 'g-1', 'USD', 0, 0, false, { valueCents })
+    serve({
+      groups: body.groups,
+      accounts: [
+        holder('i-1', 877700),
+        holder('i-2', 777800),
+        acct('c-1', 'Canary Linked Cash', 'bank', 'g-1', 'USD', 777700, 0, false, {
+          linkedCashOf: ['i-1', 'i-2'],
+        }),
+      ],
+    })
+    renderPage()
+    await found('Collapse Everyday')
+    const open = figures('Everyday')
+    await userEvent.click(button('Collapse Everyday'))
+    expect(figures('Everyday')).toEqual(open)
+    expect(figures('Everyday')).toEqual([['$8,778.00', '$8,778.00']])
+  })
+
+  it('still adds closed accounts to a collapsed total when they are shown', async () => {
+    serve({
+      groups: body.groups,
+      accounts: [
+        acct('a-1', 'Canary Cheque', 'bank', 'g-1', 'USD', 1001, 0, false),
+        acct('a-4', 'Canary Old', 'bank', 'g-1', 'USD', 2002, 0, true),
+      ],
+    })
+    renderPage()
+    await userEvent.click(await found('Collapse Everyday'))
+    expect(figures('Everyday')).toEqual([['$10.01', '$10.01']])
+    await toggleClosed()
+    expect(figures('Everyday')).toEqual([['$30.03', '$30.03']])
+    expect(rows('Everyday')).toHaveLength(1)
+    expect(link('Canary Old')).not.toBeInTheDocument()
+    await toggleClosed()
+    expect(figures('Everyday')).toEqual([['$10.01', '$10.01']])
+  })
+
+  it.each(['{Enter}', ' '])('collapses and expands from the keyboard with %j', async (key) => {
+    renderPage()
+    await tabTo(await found('Collapse Everyday'))
+    await userEvent.keyboard(key)
+    expect(button('Expand Everyday')).toHaveAttribute('aria-expanded', 'false')
+    expect(button('Expand Everyday')).toHaveFocus()
+    await userEvent.keyboard(key)
+    expect(button('Collapse Everyday')).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it.each([
+    ['Collapse Everyday', 'Collapse', []],
+    ['Expand Everyday', 'Expand', ['g-1']],
+    ['Collapse all', 'Collapse all', []],
+    ['Expand all', 'Expand all', ['g-1', 'kind:credit_card']],
+  ])('names the %s button in a tooltip on keyboard focus', async (name, words, ids) => {
+    store(ids)
+    renderPage()
+    await tabTo(await found(name))
+    // Waited for: the tooltip of a button passed on the way here may still be closing.
+    await waitFor(() =>
+      expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe(words),
+    )
+  })
+
+  it('collapses everything, then expands everything, from one button', async () => {
+    renderPage()
+    const all = await found('Collapse all')
+    expect(all).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(all)
+    expect(button('Expand all')).toHaveAttribute('aria-expanded', 'false')
+    expect(button('Expand Everyday')).toBeInTheDocument()
+    expect(button('Expand Credit cards')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /^Canary/ })).not.toBeInTheDocument()
+    expect(stored()).toEqual(expect.arrayContaining(['g-1', 'kind:credit_card']))
+    await userEvent.click(button('Expand all'))
+    expect(button('Collapse all')).toHaveAttribute('aria-expanded', 'true')
+    expect(link('Canary Cheque')).toBeInTheDocument()
+    expect(link('Canary Card')).toBeInTheDocument()
+    expect(stored()).toEqual([])
+  })
+
+  it('offers Collapse all while any group shown is open, and Expand all once none is', async () => {
+    renderPage()
+    await userEvent.click(await found('Collapse Everyday'))
+    expect(button('Collapse all')).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(button('Collapse Credit cards'))
+    expect(button('Expand all')).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(button('Expand Everyday'))
+    expect(button('Collapse all')).toBeInTheDocument()
+  })
+
+  it('collapses and expands groups hidden because all their accounts are closed', async () => {
+    serve({
+      groups: body.groups,
+      accounts: [body.accounts[0], acct('a-9', 'Canary Shut', 'bank', 'g-2', 'USD', 4242, 0, true)],
+    })
+    renderPage()
+    await userEvent.click(await found('Collapse all'))
+    expect(stored()).toEqual(expect.arrayContaining(['g-1', 'g-2']))
+    await toggleClosed()
+    expect(button('Expand Empty group')).toBeInTheDocument()
+    expect(link('Canary Shut')).not.toBeInTheDocument()
+    await toggleClosed()
+    await userEvent.click(button('Expand all'))
+    await toggleClosed()
+    expect(button('Collapse Empty group')).toBeInTheDocument()
+    expect(link('Canary Shut')).toBeInTheDocument()
+  })
+
+  it('looks only at the groups shown to name the button for everything', async () => {
+    serve({
+      groups: body.groups,
+      accounts: [body.accounts[0], acct('a-9', 'Canary Shut', 'bank', 'g-2', 'USD', 4242, 0, true)],
+    })
+    store(['g-1'])
+    renderPage()
+    expect(await found('Expand all')).toBeInTheDocument()
+    await toggleClosed()
+    expect(button('Collapse all')).toBeInTheDocument()
+  })
+
+  it('remembers the choice between visits, by id and never by name', async () => {
+    renderPage()
+    await userEvent.click(await found('Collapse Everyday'))
+    await userEvent.click(button('Collapse Credit cards'))
+    expect(stored()?.sort()).toEqual(['g-1', 'kind:credit_card'])
+    cleanup()
+    renderPage()
+    expect(await found('Expand Everyday')).toHaveAttribute('aria-expanded', 'false')
+    expect(button('Expand Credit cards')).toBeInTheDocument()
+    await userEvent.click(button('Expand Everyday'))
+    expect(stored()).toEqual(['kind:credit_card'])
+  })
+
+  it('tells apart two groups with the same name', async () => {
+    serve({
+      groups: [
+        { uid: 'g-1', name: 'Canary Twin', sortOrder: 1 },
+        { uid: 'g-2', name: 'Canary Twin', sortOrder: 2 },
+      ],
+      accounts: [body.accounts[0], acct('a-2', 'Canary Saver', 'bank', 'g-2', 'USD', 5, 5, false)],
+    })
+    store(['g-2'])
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'Canary Cheque' })).toBeInTheDocument()
+    expect(link('Canary Saver')).not.toBeInTheDocument()
+  })
+
+  it.each([[[]], [['g-gone', 'kind:canary', 'Everyday']]])(
+    'shows everything open for a stored choice of %j',
+    async (ids) => {
+      store(ids)
+      renderPage()
+      expect(await found('Collapse Everyday')).toBeInTheDocument()
+      expect(button('Collapse Credit cards')).toBeInTheDocument()
+      expect(screen.queryByText(NOT_KEPT)).not.toBeInTheDocument()
+    },
+  )
+
+  it.each(['CANARY not json', '{"g-1":true}', '[1]', 'null'])(
+    'shows everything open and says so for the unreadable stored value %s',
+    async (raw) => {
+      localStorage.setItem(KEY, raw)
+      renderPage()
+      expect(await found('Collapse Everyday')).toBeInTheDocument()
+      expect(link('Canary Card')).toBeInTheDocument()
+      expect(screen.getByText(NOT_KEPT)).toBeInTheDocument()
+    },
+  )
+
+  it('shows everything open and says so when storage cannot be read', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('CANARY denied')
+    })
+    renderPage()
+    expect(await found('Collapse Everyday')).toBeInTheDocument()
+    expect(screen.getByText(NOT_KEPT)).toBeInTheDocument()
+    expect(screen.queryByText(/CANARY denied/)).not.toBeInTheDocument()
+  })
+
+  it('still collapses, and says so, when the choice cannot be saved', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('CANARY full')
+    })
+    renderPage()
+    await found('Collapse Everyday')
+    expect(screen.queryByText(NOT_KEPT)).not.toBeInTheDocument()
+    await userEvent.click(button('Collapse Everyday'))
+    expect(screen.getByText(NOT_KEPT)).toBeInTheDocument()
+    expect(link('Canary Cheque')).not.toBeInTheDocument()
+    await userEvent.click(button('Expand Everyday'))
+    expect(link('Canary Cheque')).toBeInTheDocument()
   })
 })
