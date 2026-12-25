@@ -5,7 +5,9 @@ import {
   noteSessionLater,
   SESSION_HEADER,
   sessionHeaders,
+  signedInAgainLater,
 } from './session'
+import { ApiError } from './errors'
 import type { paths } from './schema'
 import { BUILD_HEADER, webBuild } from './webBuild'
 
@@ -34,11 +36,16 @@ const WRONG_PASSWORD = new Set([
   'SIGN_IN_FAILED',
 ])
 
-/** By request: what to do when it is answered with a 401, and with the sign-in an answer names. */
-const pending = new WeakMap<
-  Request,
-  { refused: () => void; answered: ReturnType<typeof noteSessionLater> }
->()
+/** What an answer is handled with, noted as its request started. */
+const startNow = () => ({
+  /** For a 401. */
+  refused: markUnauthorizedLater(),
+  /** For the sign-in the answer names. */
+  answered: noteSessionLater(),
+  /** Whether the window has signed in again meanwhile. */
+  tooLate: signedInAgainLater(),
+})
+const pending = new WeakMap<Request, ReturnType<typeof startNow>>()
 
 /**
  * Ties every request to the sign-in this window shows, and checks every response for a lost session,
@@ -46,17 +53,21 @@ const pending = new WeakMap<
  */
 export const sessionMiddleware: Middleware = {
   onRequest({ request }) {
-    pending.set(request, { refused: markUnauthorizedLater(), answered: noteSessionLater() })
+    pending.set(request, startNow())
     for (const [name, value] of Object.entries(sessionHeaders())) request.headers.set(name, value)
     return request
   },
   async onResponse({ request, response }) {
+    const started = pending.get(request)
+    // Whoever asked was on the last sign-in's screens. Given the answer, a save that reads before it
+    // writes would go on, and its write would go out as the new sign-in's.
+    if (started?.tooLate()) throw new ApiError('UNAUTHORIZED')
     // A 401 means the window's token or session is no longer accepted, except a wrong password, which is an
     // answer to the request.
     if (response.status === 401 && !WRONG_PASSWORD.has((await codeOf(response)) ?? '')) {
-      pending.get(request)?.refused()
+      started?.refused()
     }
-    pending.get(request)?.answered(response.headers.get(SESSION_HEADER))
+    started?.answered(response.headers.get(SESSION_HEADER))
     // The book was locked from another window, or the server restarted locked: show the unlock screen.
     if (response.status === 423) markBookLocked()
   },

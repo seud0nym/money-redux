@@ -39,6 +39,12 @@ export function noteSessionLater(): (answered: string | null) => void {
   }
 }
 
+/** For a request that starts now: whether the window has signed in again since. */
+export function signedInAgainLater(): () => boolean {
+  const now = signIns
+  return () => signIns !== now
+}
+
 export function markUnauthorized() {
   if (unauthorized) return
   unauthorized = true

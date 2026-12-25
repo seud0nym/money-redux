@@ -175,7 +175,8 @@ network, `Host` and `Origin` rules above, which stay.
   sign in as someone else while another still shows the first person's form. Each answer names its sign-in in
   `X-MoneyRedux-Session`, by a random id that is not the token and signs nobody in. The web app sends back the first one
   it was given with every later request, and a request that names another than the cookie's is refused with 401
-  `UNAUTHORIZED` before any route runs; the window then starts afresh as whoever is signed in now. Signing out and
+  `UNAUTHORIZED` before any route runs; the window then starts afresh as whoever is signed in now. An answer that
+  arrives after that is dropped, so a save that was still reading does not go on to write. Signing out and
   *Lock now* are accepted from any window: they are for the whole browser and the whole book, and a refusal would
   leave open what someone meant to close. A request that names none, as a script's, goes by its cookie alone, and so
   does the WebSocket, whose upgrade cannot carry a header.
