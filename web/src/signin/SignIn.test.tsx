@@ -32,7 +32,11 @@ const server = vi.hoisted(() => ({
   settings: {},
   bookUnlock: false,
   encrypted: true,
+  oidc: false,
+  hasSignInPassword: true,
 }))
+const leaveFor = vi.hoisted(() => vi.fn())
+vi.mock('./leaveFor', () => ({ leaveFor }))
 
 vi.mock('../api/client', () => ({
   api: {
@@ -40,7 +44,7 @@ vi.mock('../api/client', () => ({
       if (path === '/api/sign-in') return { data: server.signIn, error: server.signInError }
       if (path === '/api/settings') return { data: server.settings }
       if (path === '/api/users/book-unlock') return { data: { on: server.bookUnlock } }
-      if (path === '/api/users') return { data: { users: server.users } }
+      if (path === '/api/users') return { data: { users: server.users, oidc: server.oidc } }
       if (path === '/api/book/state')
         return {
           data: {
@@ -48,6 +52,7 @@ vi.mock('../api/client', () => ({
             encrypted: server.encrypted,
             secretsAllowed: server.secretsAllowed,
             signedIn: server.signedIn,
+            hasSignInPassword: server.hasSignInPassword,
           },
         }
       if (path === '/api/accounts') return { data: { groups: [], accounts: [] } }
@@ -74,7 +79,12 @@ function renderApp(path = '/accounts') {
   return client
 }
 
-const signedOut = { signedIn: false, firstAccountNeeded: false, secretsAllowed: true }
+const signedOut = {
+  signedIn: false,
+  firstAccountNeeded: false,
+  secretsAllowed: true,
+  oidc: false,
+}
 const refuse = (code: string) => ({ error: { code, params: {} } })
 
 beforeEach(() => {
@@ -85,6 +95,9 @@ beforeEach(() => {
   server.bookState = 'UNLOCKED'
   server.bookUnlock = false
   server.encrypted = true
+  server.oidc = false
+  server.hasSignInPassword = true
+  leaveFor.mockClear()
   server.users = [
     { id: 'u-1', name: NAME, self: true },
     { id: 'u-2', name: 'CANARY_Other', self: false },
@@ -499,4 +512,100 @@ describe('unlocking the book with your sign-in password', () => {
       ).not.toBeInTheDocument()
     },
   )
+})
+
+describe('signing in through an OIDC provider', () => {
+  const URL = 'https://id.example.invalid/authorize?state=CANARY_STATE'
+  const BUTTON = 'Sign in with single sign-on'
+
+  beforeEach(() => {
+    server.signIn = { ...signedOut, oidc: true }
+    server.post = vi.fn(async () => ({ data: { url: URL } }))
+  })
+
+  it('is offered only where the server has a provider', async () => {
+    server.signIn = signedOut
+    renderApp()
+    act(markUnauthorized)
+    expect(await screen.findByLabelText('Password')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: BUTTON })).not.toBeInTheDocument()
+  })
+
+  it('goes to the provider, and says that it does not unlock the book', async () => {
+    renderApp()
+    act(markUnauthorized)
+    expect(await screen.findByText(/does not unlock the book/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Password')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: BUTTON }))
+    await waitFor(() => expect(leaveFor).toHaveBeenCalledExactlyOnceWith(URL))
+    expect(server.post).toHaveBeenCalledExactlyOnceWith('/api/sign-in/oidc', undefined)
+  })
+
+  it('says so when the provider cannot be reached', async () => {
+    server.post = vi.fn(async () => refuse('OIDC_UNAVAILABLE'))
+    renderApp()
+    act(markUnauthorized)
+    await userEvent.click(await screen.findByRole('button', { name: BUTTON }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be reached')
+    expect(leaveFor).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['OIDC_USER_NOT_ALLOWED', 'does not let you in'],
+    ['OIDC_SIGN_IN_FAILED', 'was not completed'],
+  ])('says why a sign-in failed when it comes back with %s', async (code, text) => {
+    renderApp(`/?signInError=${code}`)
+    act(markUnauthorized)
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
+  })
+
+  it('shows nothing for a code the server does not send', async () => {
+    renderApp('/?signInError=CANARY_CODE')
+    act(markUnauthorized)
+    expect(await screen.findByRole('button', { name: BUTTON })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('is offered before there is an account, which it does not need', async () => {
+    server.signIn = { ...signedOut, oidc: true, firstAccountNeeded: true }
+    renderApp()
+    act(markUnauthorized)
+    expect(await screen.findByRole('button', { name: BUTTON })).toBeInTheDocument()
+    expect(screen.getByLabelText('Code from the server')).toBeInTheDocument()
+  })
+
+  it('is not offered where the session would cross the network in clear', async () => {
+    server.signIn = { ...signedOut, oidc: true, secretsAllowed: false }
+    renderApp()
+    act(markUnauthorized)
+    expect(await screen.findByTestId('secrets-blocked')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: BUTTON })).not.toBeInTheDocument()
+  })
+
+  it('leaves the people as they are for someone without a password here', async () => {
+    server.oidc = true
+    server.hasSignInPassword = false
+    server.users = server.users.map((u) => ({ ...u, self: false }))
+    renderApp('/settings')
+    expect(await screen.findByText(NAME)).toBeInTheDocument()
+    expect(screen.getByText(/you have no password here/)).toBeInTheDocument()
+    expect(screen.getByText(/They are not in this list/)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Add someone' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('sign-in-unlock-state')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: `Remove ${NAME}` })).not.toBeInTheDocument()
+  })
+
+  it("asks for the book's own password on the unlock screen, and says which it is", async () => {
+    server.bookState = 'LOCKED'
+    server.hasSignInPassword = false
+    renderApp()
+    expect(await screen.findByText(/not the one you sign in with/)).toBeInTheDocument()
+  })
+
+  it('does not say so to someone who signed in with a password here', async () => {
+    server.bookState = 'LOCKED'
+    renderApp()
+    expect(await screen.findByRole('heading', { name: 'Unlock your book' })).toBeInTheDocument()
+    expect(screen.queryByText(/not the one you sign in with/)).not.toBeInTheDocument()
+  })
 })

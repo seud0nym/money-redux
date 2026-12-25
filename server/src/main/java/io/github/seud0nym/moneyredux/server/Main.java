@@ -14,6 +14,7 @@ import io.javalin.Javalin;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.InstantSource;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
@@ -115,15 +116,23 @@ public final class Main {
     if (config.allowPlainSecrets()) {
       log.event(Code.SERVER_PLAIN_SECRETS_ALLOWED).emit();
     }
+    Oidc oidc;
     try {
       // Before the book starts, which reads the machine key file if the book is encrypted.
       MachineKeyFile.check(config, log);
+      // Reads the client secret; the provider is asked for nothing until someone signs in.
+      oidc = config.oidc() == null ? null : Oidc.open(config.oidc(), InstantSource.system());
     } catch (ConfigException e) {
       log.event(Code.CONFIG_INVALID)
           .with(Field.CONFIG_REASON, e.reason())
           .with(Field.CONFIG_KEY, e.key())
           .emit();
       System.exit(2); // lint-allow-console
+      return;
+    } catch (RuntimeException e) {
+      // Such as a trust store of the operator's that Java cannot read, for the provider's TLS.
+      log.event(Code.SERVER_START_FAILED).with(Field.EXCEPTION, e).emit();
+      System.exit(1); // lint-allow-console
       return;
     }
     // Read before the book opens and the listener starts, so that unreadable metadata stops the
@@ -167,7 +176,7 @@ public final class Main {
     ServerShutdown shutdown;
     CountDownLatch stop;
     try {
-      SignIn signIn = SignIn.open(config.dataDir(), log);
+      SignIn signIn = SignIn.open(config.dataDir(), log, oidc);
       WindowTracker windows = WindowTracker.counting();
       Javalin app =
           ServerApp.create(
@@ -190,7 +199,7 @@ public final class Main {
           .with(Field.VERSION, Ident.of(build.version(), 1))
           .with(Field.COMMIT_SHORT, Ident.of(build.commitShort(), 2))
           .emit();
-      if (signIn.firstAccountNeeded()) {
+      if (signIn.firstAccountNeeded() && oidc == null) {
         log.event(Code.SERVER_FIRST_ACCOUNT_NEEDED).emit();
       }
     } catch (RuntimeException e) {

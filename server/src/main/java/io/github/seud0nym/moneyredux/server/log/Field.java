@@ -6,6 +6,7 @@ import io.github.seud0nym.moneyredux.server.ConfigException;
 import io.github.seud0nym.moneyredux.server.ConfigKey;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
 import io.github.seud0nym.moneyredux.server.Mode;
+import io.github.seud0nym.moneyredux.server.OidcException;
 import io.github.seud0nym.moneyredux.server.book.Argon2Timing;
 import io.github.seud0nym.moneyredux.server.book.BackupException;
 import io.github.seud0nym.moneyredux.server.book.BookException;
@@ -33,6 +34,8 @@ public enum Field implements LogField {
   ERROR_CODE(ErrorCode.class),
   CONFIG_KEY(ConfigKey.class),
   CONFIG_REASON(ConfigException.Reason.class),
+  /** Why an OIDC sign-in failed. */
+  OIDC_REASON(OidcException.Reason.class),
   BOOK_REASON(BookException.Reason.class),
   BOOK_KEY_REASON(BookKeyException.Reason.class),
   REKEY_REASON(RekeyException.Reason.class),

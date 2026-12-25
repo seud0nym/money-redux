@@ -4,7 +4,13 @@ import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
 import { RestoreBackup } from './BackupSettings'
 import { SecretsBlockedNotice } from './SecretsBlockedNotice'
-import { type RecoveryAnswered, Secret, useSecretsBlocked, useUnlock } from './useBook'
+import {
+  type RecoveryAnswered,
+  Secret,
+  useKnownBookState,
+  useSecretsBlocked,
+  useUnlock,
+} from './useBook'
 
 /** Errors that mean the password cannot work: only the recovery key can open the book. */
 const NEEDS_RECOVERY_KEY = new Set(['BOOK_KEY_FILE_MISSING', 'BOOK_KEY_FILE_INVALID'])
@@ -23,6 +29,8 @@ export function UnlockPage({
   const { t } = useTranslation()
   const unlock = useUnlock()
   const blocked = useSecretsBlocked()
+  const book = useKnownBookState()
+  const viaOidc = book?.signedIn === true && book.hasSignInPassword === false
   const [password, setPassword] = useState('')
   const [recoveryKey, setRecoveryKey] = useState('')
   const [useRecovery, setUseRecovery] = useState(false)
@@ -87,6 +95,7 @@ export function UnlockPage({
           {recovery ? t('book.unlock.recoveryTitle') : t('book.unlock.title')}
         </Title>
         <Text>{recovery ? t('book.unlock.recoveryIntro') : t('book.unlock.intro')}</Text>
+        {viaOidc && !recovery && <Text>{t('book.unlock.oidc')}</Text>}
         {err && (
           <Alert color="red" role="alert">
             {errorText(t, err)}

@@ -420,7 +420,7 @@ leaves its row and settings, so the same name added again finds them.
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | std | | | |
-| `subject` | TEXT UNIQUE | no | `local` in standalone; the local account's name in lower case, or later the OIDC `sub`, in server mode |
+| `subject` | TEXT UNIQUE | no | `local` in standalone; in server mode the local account's name in lower case, or `OIDC:` and the provider's `sub` exactly as sent (#438) |
 | `display_name` | TEXT | no | |
 
 #### `user_setting`
@@ -1994,7 +1994,8 @@ How it is used:
   first, then OIDC as an option (`docs/architecture.md`, Sign-in). Each local user can get their own wrap of the data
   key, from their own password (the D11 "several users" row), so that the first sign-in after a restart also unlocks
   the book. Users who sign in with OIDC never give the app a password, so they unlock with the book password or rely
-  on the machine key. Credentials stay in their separate server file (open question 4); the wraps stay in the key file.
+  on the machine key (built, #438; the sign-in, unlock and People screens say so). Credentials stay in
+  their separate server file (open question 4); the wraps stay in the key file.
 - *Built (#506): a user's own wrap.*
   - **Offered, never made by itself.** *Settings → People → Unlock the book when you sign in* takes the user's own
     password and the book's (`POST /api/users/book-unlock`; `GET` says whether it is on). Made without asking, at a

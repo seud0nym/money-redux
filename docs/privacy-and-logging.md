@@ -61,9 +61,9 @@ never exported in clear (`docs/schema-design.md`, D11):
      (`reason=PRIVATE_DIR_PERMISSIONS`). The report is written to a temporary file created 0600 and opened in one call
      that refuses an existing file or symlink, then renamed into place.
 6. **Secrets.** The Money password comes from an environment variable or a prompt, never from an argument or a file in
-   the repo, and is never logged. Nor are the names, passwords and session tokens of the people who sign in to a
-   server, or the first account's code (`docs/architecture.md`, Sign-in): none is in a log, or in an error's
-   parameters.
+   the repo, and is never logged. Nor are the names, passwords and session tokens of the people who sign in to a server,
+   the first account's code, or anything an OIDC provider sends (the `sub`, a code, a token, an error text) and the
+   client secret (`docs/architecture.md`, Sign-in): none is in a log, or in an error's parameters.
 
 ## Enforcement
 

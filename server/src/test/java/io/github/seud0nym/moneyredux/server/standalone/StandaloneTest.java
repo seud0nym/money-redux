@@ -791,7 +791,8 @@ class StandaloneTest {
             c.allowSharedDataDir(),
             c.allowPlainSecrets(),
             c.bookKeyFile(),
-            newWindow);
+            newWindow,
+            null);
     return Standalone.launch(asked, log(), opener, TIMING, code -> {}, null);
   }
 

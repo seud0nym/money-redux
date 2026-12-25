@@ -41,6 +41,10 @@ Order: flags (`--key=value`), then `MONEYREDUX_*` environment variables, then `m
 | Allow a shared data folder | `--allow-shared-data-dir` | `MONEYREDUX_ALLOW_SHARED_DATA_DIR` | | `false`; `true` accepts a configured data folder that group or others can write to; server only, and never read from the properties file |
 | Allow plain secrets | `--allow-plain-secrets` | `MONEYREDUX_ALLOW_PLAIN_SECRETS` | | `false`; `true` lets any admitted client send and receive passwords and keys over plain HTTP; server only, and never read from the properties file |
 | Machine key file | `--book-key-file` | `MONEYREDUX_BOOK_KEY_FILE` | `book-key-file` | none; the file holding the machine key that unlocks an encrypted book at start; a relative path is taken from the working folder; server only |
+| OIDC issuer | `--oidc-issuer` | `MONEYREDUX_OIDC_ISSUER` | `oidc-issuer` | none; the provider people can sign in through ([Single sign-on](#single-sign-on-oidc), below); server only, as are the next three, and all four are needed or none |
+| OIDC client id | `--oidc-client-id` | `MONEYREDUX_OIDC_CLIENT_ID` | `oidc-client-id` | none |
+| OIDC client secret file | `--oidc-client-secret-file` | `MONEYREDUX_OIDC_CLIENT_SECRET_FILE` | `oidc-client-secret-file` | none; the file holding the client secret; a relative path is taken from the working folder |
+| OIDC allowed users | `--oidc-allowed-users` | `MONEYREDUX_OIDC_ALLOWED_USERS` | `oidc-allowed-users` | none; the `sub`s that may sign in, separated by commas, or `*` for everyone the provider lets in |
 
 A bad setting stops the server with a reason code and the setting's name, never its value.
 
@@ -164,7 +168,8 @@ example `0.0.0.0/0`) lets whoever can reach the port try to sign in.
 
 ## Sign-in
 
-Decision: `docs/architecture.md`, Sign-in. Server mode only: each person signs in with a name and a password. Code:
+Decision: `docs/architecture.md`, Sign-in. Server mode only: each person signs in with a name and a password, or through
+an OIDC provider if one is set (Single sign-on, below). Code:
 `SignIn`, `UserAccounts`, `Sessions`, `SignInHandler`.
 
 - **The first account.** While there is no account, each start writes a one-time code to `sign-in-code.txt` in the data
@@ -207,14 +212,70 @@ Decision: `docs/architecture.md`, Sign-in. Server mode only: each person signs i
 - **Several tabs, one cookie.** The web app sends the `X-MoneyRedux-Session` of the first answer it got with every request,
   and one that is not the cookie's gives 401: another tab has signed in since. A script can leave it out.
 
+### Single sign-on (OIDC)
+
+Optional, and off by default: people can also sign in through an OpenID Connect provider, such as Authelia, Authentik,
+Keycloak, Pocket ID or Google. Local accounts go on working beside it. Code: `Oidc`, `OidcProvider`, `OidcSettings`.
+
+1. **At the provider**, register a client (an application) for the app: confidential (with a client secret), with the
+   authorization code flow and PKCE (`S256`), the scopes `openid` and `profile`, and ID tokens signed with an `RS`, `PS`
+   or `ES` algorithm. `HS256` is refused: in Authentik, choose a signing key. The redirect URL is the address people
+   open the app at, followed by `/api/sign-in/oidc/callback`, for example
+   `https://money.example.lan/api/sign-in/oidc/callback`; register one for each address in use.
+2. **Save the client secret** to a file, alone, that only the server's user can read (`chmod 600`; in the container,
+   owned by uid 10001), in a folder nobody else can change: the server checks the file, not the folder. The server stops
+   with `OIDC_SECRET_FILE_NOT_PRIVATE` if group or others can read or write it, and with `OIDC_SECRET_FILE_UNUSABLE` if
+   it is missing, empty or over 4 KB. On Windows the permissions are not checked. The secret itself is in no flag or
+   variable, as those show up in `docker inspect` and process listings.
+3. **Set the four settings.** `oidc-issuer` is the provider's issuer exactly as its `/.well-known/openid-configuration`
+   says, a final `/` included. It must be `https`, unless it is on the server's own loopback address. If one of the four
+   is missing the server stops with `OIDC_INCOMPLETE` and names it.
+4. **Decide who may sign in**, with `oidc-allowed-users`. List the people's `sub`s, or give `*` for everyone the
+   provider lets use this client. A `sub` is the id the provider gives a person, often not their name or email address;
+   the provider's administration pages show it, or say what it is made from. Use `*` only if the provider is the
+   household's own, or limits by itself who may use the client: with Google, `*` is everyone with a Google account who
+   can reach the server. Everyone who signs in can use everything.
+
+What to know:
+
+- **It does not unlock the book.** The app never sees the password typed at the provider. An encrypted book that is
+  locked needs its own password, or a machine key (below) for a server that opens it with nobody there.
+- **No password here.** Someone who signs in this way is not in the list of *Settings → People*, and cannot add or
+  remove people there, as that asks for one's own password. They have their own language and date settings.
+- **A proxy's access log** records the address the browser comes back to, with a one-time code in it. The code is of no
+  use without the client secret and what this server keeps in memory.
+- **It needs TLS or loopback**, as signing in with a password does (Secrets over TLS, below).
+- **Taking someone's access away.** Remove them at the provider or from the list, then restart the server: the app does
+  not hear of a change at the provider, and a session lasts up to 30 days. Signing out here does not sign out of the
+  provider.
+- **When the provider is down** nobody can sign in through it, but local accounts still can. If there is none, make the
+  first one with `sign-in-code.txt` (above), which is written until there is.
+- **A provider with a certificate of its own** (a private CA): Java must trust the CA. Add it to a trust store and name
+  that with `-Djavax.net.ssl.trustStore=<file>`, in the container through `JAVA_TOOL_OPTIONS`.
+- **What the app keeps** is the `sub` and the name the provider gives, in the book beside the person's settings, so also
+  in its backups. No token is kept. The issuer is not kept, so with another provider, someone there who has the same
+  `sub` gets those settings.
+- **When it fails**, the screen says so in general and the log says why, as `sign_in.oidc_failed` with `oidc_reason`:
+
+| `oidc_reason` | What to look at |
+|---|---|
+| `PROVIDER_UNREACHABLE` | The provider is down, slow, or its name or certificate is not known to the server; `status` is its answer, if there was one |
+| `DISCOVERY_INVALID` | `oidc-issuer` is not the issuer (`status=404`), or an address the provider gives is not `https` |
+| `ISSUER_MISMATCH` | `oidc-issuer` differs from the issuer the provider names, often by a final `/` |
+| `STATE_MISMATCH` | It took over ten minutes, was finished in another browser or tab, or the server restarted meanwhile |
+| `PROVIDER_REFUSED` | The provider sent the browser back without a sign-in: cancelled, or not allowed there |
+| `TOKEN_REFUSED` | The client id, the client secret or the redirect URL is not what the provider has |
+| `TOKEN_INVALID` | The ID token did not pass the checks: an `HS256` signature, or clocks more than a minute apart |
+| `USER_NOT_ALLOWED` | The person's `sub` is not in `oidc-allowed-users` |
+
 ## Secrets over TLS
 
-Decision: `docs/schema-design.md` D18.5. In server mode a password or a key must not cross the network in clear,
-in a request or in a response. Every route that carries one (signing in, the first
-account, adding and removing accounts, letting a sign-in password unlock the book, unlock, setup, encrypt, remove encryption, change
-password, replace the recovery key, *Show recovery key*, the machine key, every import of a Money
-file, with a password or without, the claim and
-confirmation of its recovery key, backup and restore, and *Lock now*, which only a window that could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:
+Decision: `docs/schema-design.md` D18.5. In server mode a password or a key must not cross the network in clear, in a
+request or in a response. Every route that carries one (signing in, with a password or through an OIDC provider, the
+first account, adding and removing accounts, letting a sign-in password unlock the book, unlock, setup, encrypt, remove
+encryption, change password, replace the recovery key, *Show recovery key*, the machine key, every import of a Money
+file, with a password or without, the claim and confirmation of its recovery key, backup and restore, and *Lock now*,
+which only a window that could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:
 
 - the client is loopback (the app on the server itself), or
 - the request came through a proxy listed in `trusted-proxies` that sent exactly one `X-Forwarded-Proto`, `https`.

@@ -11,8 +11,8 @@ public enum Code implements LogCode {
   SERVER_STARTED(
       "server.started", Level.INFO, EnumSet.of(MODE, PORT), EnumSet.of(VERSION, COMMIT_SHORT)),
   /**
-   * Server mode has no account yet, so nobody can use it: the first is made in the browser, with
-   * the code in {@code sign-in-code.txt} in the data folder.
+   * Server mode has no account yet and no OIDC provider, so nobody can use it: the first account is
+   * made in the browser, with the code in {@code sign-in-code.txt} in the data folder.
    */
   SERVER_FIRST_ACCOUNT_NEEDED(
       "server.first_account_needed", Level.WARN, EnumSet.noneOf(Field.class)),
@@ -23,6 +23,12 @@ public enum Code implements LogCode {
   SIGN_IN_FAILED("sign_in.failed", Level.WARN, EnumSet.of(FAILURES)),
   /** A sign-in was refused unheard: the client, or every client, must wait. */
   SIGN_IN_THROTTLED("sign_in.throttled", Level.WARN, EnumSet.of(SECONDS)),
+  /**
+   * A sign-in through the OIDC provider did not succeed: the reason, and the HTTP status if it was
+   * the provider's answer that ended it. Never who, nor anything the provider sent.
+   */
+  SIGN_IN_OIDC_FAILED(
+      "sign_in.oidc_failed", Level.WARN, EnumSet.of(OIDC_REASON), EnumSet.of(STATUS, EXCEPTION)),
   SIGN_IN_USER_ADDED("sign_in.user_added", Level.INFO, EnumSet.noneOf(Field.class)),
   SIGN_IN_USER_REMOVED("sign_in.user_removed", Level.INFO, EnumSet.noneOf(Field.class)),
   SIGN_IN_PASSWORD_CHANGED("sign_in.password_changed", Level.INFO, EnumSet.noneOf(Field.class)),

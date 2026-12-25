@@ -28,7 +28,13 @@ public final class ConfigException extends Exception implements FailureWrapper {
     /** Group or others can write to the machine key file. */
     BOOK_KEY_FILE_NOT_PRIVATE,
     /** The machine key file is missing, is not a regular file, or cannot be checked. */
-    BOOK_KEY_FILE_UNUSABLE
+    BOOK_KEY_FILE_UNUSABLE,
+    /** Some of the OIDC settings are given, but not this one: all are needed, or none. */
+    OIDC_INCOMPLETE,
+    /** Group or others can read or write the file with the OIDC client secret. */
+    OIDC_SECRET_FILE_NOT_PRIVATE,
+    /** The file with the OIDC client secret is missing, not a regular file, empty or too large. */
+    OIDC_SECRET_FILE_UNUSABLE
   }
 
   private final Reason reason;

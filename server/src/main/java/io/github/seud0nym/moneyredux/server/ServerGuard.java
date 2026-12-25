@@ -57,6 +57,13 @@ public final class ServerGuard {
    */
   static final String HTTPS_ATTR = "moneyredux.https";
 
+  /**
+   * The request attribute holding this server's origin as the browser sees it ({@code
+   * https://money.home.arpa}), by the same rules as the {@code Origin} check; absent when a proxy's
+   * headers do not say.
+   */
+  static final String ORIGIN_ATTR = "moneyredux.origin";
+
   private final NetworkAccess access;
 
   ServerGuard(NetworkAccess access) {
@@ -106,6 +113,7 @@ public final class ServerGuard {
       }
     }
     ctx.attribute(HTTPS_ATTR, https);
+    ctx.attribute(ORIGIN_ATTR, ownOrigin(scheme, authority));
     checkOrigin(ctx, upgrade, scheme, authority);
   }
 
@@ -162,16 +170,19 @@ public final class ServerGuard {
     if (origin.equals("null")) {
       return "same-origin".equals(fetchSite);
     }
+    return origin.toLowerCase(Locale.ROOT).equals(ownOrigin(scheme, authority));
+  }
+
+  /** This server's own origin in lower case, or null if it cannot be known. */
+  private static String ownOrigin(String scheme, String authority) {
     if (scheme == null || authority == null || authority.isBlank()) {
-      return false;
+      return null;
     }
     String own = scheme.strip().toLowerCase(Locale.ROOT);
     if (!own.equals("http") && !own.equals("https")) {
-      return false;
+      return null;
     }
-    return origin
-        .toLowerCase(Locale.ROOT)
-        .equals(own + "://" + authority.strip().toLowerCase(Locale.ROOT));
+    return own + "://" + authority.strip().toLowerCase(Locale.ROOT);
   }
 
   /** The client's address, or null if it cannot be known. */

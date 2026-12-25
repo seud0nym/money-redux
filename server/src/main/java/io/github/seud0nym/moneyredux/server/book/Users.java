@@ -37,7 +37,8 @@ public final class Users {
    * user or settings row is never changed: the display name and locale are used only for rows this
    * call makes.
    *
-   * @param subject {@link #LOCAL}, or a local account's name in lower case
+   * @param subject {@link #LOCAL}, a local account's name in lower case, or an OIDC user's prefixed
+   *     {@code sub}
    * @param displayName the name for a new user
    * @param locale a BCP 47 tag the new settings' defaults come from; null or not a language means
    *     {@code en}
@@ -81,8 +82,8 @@ public final class Users {
    * change when a household starts to sign in, or the defaults if the book has no such user.
    * Existing rows are never changed, the {@link #LOCAL} user's included.
    *
-   * @param subject the account's name in lower case
-   * @param displayName the account's name
+   * @param subject the account's name in lower case, or an OIDC user's prefixed {@code sub}
+   * @param displayName the account's name, or the provider's for the user
    * @throws BookException {@code USER_SETUP_FAILED} on a database error; nothing is kept
    */
   public static void ensureSignedIn(DSLContext dsl, String subject, String displayName) {

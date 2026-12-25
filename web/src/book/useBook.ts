@@ -28,12 +28,13 @@ type Defaulted =
 
 /**
  * The state as the window holds it: {@link BookStatus}, plus whether this window may send a password
- * or key and whether it is signed in, as only server mode asks (from `GET /api/book/state`; unknown
+ * or key, whether it is signed in and whether with a password of the app's, as only server mode asks (from `GET /api/book/state`; unknown
  * until that has answered).
  */
 export type BookView = BookStatus & {
   secretsAllowed?: components['schemas']['BookStateView']['secretsAllowed']
   signedIn?: components['schemas']['BookStateView']['signedIn']
+  hasSignInPassword?: components['schemas']['BookStateView']['hasSignInPassword']
 }
 
 /** The query key of the book's state. Every other query holds book data. */
@@ -124,6 +125,7 @@ export function applyBookStatus(client: QueryClient, status: BookStatus) {
     ...status,
     secretsAllowed: before?.secretsAllowed,
     signedIn: before?.signedIn,
+    hasSignInPassword: before?.hasSignInPassword,
   }
   client.setQueryData(BOOK_STATE_KEY, view)
   forgetBookData(client, before, view)
@@ -151,7 +153,12 @@ export function useBookState() {
       if ((pushes.get(client) ?? 0) !== sent && current) {
         // A newer state arrived meanwhile (a lock over the socket): keep it, with what only this
         // answer says.
-        return { ...current, secretsAllowed: data.secretsAllowed, signedIn: data.signedIn }
+        return {
+          ...current,
+          secretsAllowed: data.secretsAllowed,
+          signedIn: data.signedIn,
+          hasSignInPassword: data.hasSignInPassword,
+        }
       }
       forgetBookData(client, current, data)
       return data

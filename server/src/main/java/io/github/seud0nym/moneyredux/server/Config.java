@@ -39,6 +39,8 @@ import java.util.Set;
  *     standalone
  * @param newWindow standalone: whether a launch that finds a window open opens another one instead
  *     of bringing the open one forward; always false in server mode
+ * @param oidc server mode: the provider people may sign in through beside local accounts, or null;
+ *     always null in standalone
  */
 public record Config(
     Mode mode,
@@ -54,12 +56,13 @@ public record Config(
     boolean allowSharedDataDir,
     boolean allowPlainSecrets,
     Path bookKeyFile,
-    boolean newWindow) {
+    boolean newWindow,
+    OidcSettings oidc) {
 
   static final String DEFAULT_BOOK_FILE = "book.sqlite";
   private static final String DEFAULT_LOG_DIR = "logs";
 
-  /** Bringing an open window forward rather than opening another. */
+  /** Bringing an open window forward rather than opening another, and without OIDC. */
   public Config(
       Mode mode,
       String host,
@@ -88,7 +91,8 @@ public record Config(
         allowSharedDataDir,
         allowPlainSecrets,
         bookKeyFile,
-        false);
+        false,
+        null);
   }
 
   /** Without plain secrets or a machine key file. */
@@ -320,7 +324,22 @@ public record Config(
             && parseBoolean(plainText, ConfigKey.ALLOW_PLAIN_SECRETS),
         bookKeyFile,
         // Standalone only, as for open-window.
-        mode == Mode.STANDALONE && newText != null && parseBoolean(newText, ConfigKey.NEW_WINDOW));
+        mode == Mode.STANDALONE && newText != null && parseBoolean(newText, ConfigKey.NEW_WINDOW),
+        // Server mode only: standalone has no sign-in, so values there are ignored.
+        mode == Mode.SERVER ? oidc(flags, fromEnv, props, workDir) : null);
+  }
+
+  private static OidcSettings oidc(
+      Map<ConfigKey, String> flags, Map<ConfigKey, String> env, Properties props, Path workDir)
+      throws ConfigException {
+    String secretFile = pick(ConfigKey.OIDC_CLIENT_SECRET_FILE, flags, env, props);
+    return OidcSettings.parse(
+        pick(ConfigKey.OIDC_ISSUER, flags, env, props),
+        pick(ConfigKey.OIDC_CLIENT_ID, flags, env, props),
+        secretFile == null
+            ? null
+            : workDir.resolve(path(secretFile, ConfigKey.OIDC_CLIENT_SECRET_FILE)),
+        pick(ConfigKey.OIDC_ALLOWED_USERS, flags, env, props));
   }
 
   /**

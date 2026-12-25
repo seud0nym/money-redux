@@ -21,9 +21,10 @@ import java.util.Set;
 
 /**
  * The routes of server mode's sign-in ({@link SignIn}): signing in and out, the first account, the
- * accounts, one's own password, and whether it unlocks the book. Not registered in standalone.
- * Those that carry a password follow the secrets rule (403 {@code SECRET_NEEDS_TLS}) and read their
- * body with {@link SecretBody}. Names travel in bodies, never in a URL, which a proxy may log.
+ * accounts, one's own password, whether it unlocks the book, and signing in through an OIDC
+ * provider when the operator set one. Not registered in standalone. Those that carry a password
+ * follow the secrets rule (403 {@code SECRET_NEEDS_TLS}) and read their body with {@link
+ * SecretBody}. Names travel in bodies, never in a URL, which a proxy may log.
  */
 final class SignInHandler {
 
@@ -71,6 +72,10 @@ final class SignInHandler {
     cfg.routes.get(BOOK_UNLOCK_PATH, BookHandler.masked(h::bookUnlock));
     cfg.routes.post(BOOK_UNLOCK_PATH, BookHandler.masked(h::turnOnBookUnlock));
     cfg.routes.post(BOOK_UNLOCK_OFF_PATH, h::turnOffBookUnlock);
+    if (signIn.hasOidc()) {
+      cfg.routes.post(Oidc.PATH, h::beginOidc);
+      cfg.routes.get(Oidc.CALLBACK_PATH, h::finishOidc);
+    }
   }
 
   /**
@@ -79,9 +84,14 @@ final class SignInHandler {
    *
    * @param signedIn the request carried a session
    * @param firstAccountNeeded there is no account yet: the first is made with the server's code
-   * @param secretsAllowed this client may send a password
+   * @param secretsAllowed this client may send a password, or sign in through the OIDC provider
+   * @param oidc people can also sign in through an OIDC provider
    */
-  public record SignInState(boolean signedIn, boolean firstAccountNeeded, boolean secretsAllowed) {}
+  public record SignInState(
+      boolean signedIn, boolean firstAccountNeeded, boolean secretsAllowed, boolean oidc) {}
+
+  /** Where the browser goes to sign in at the OIDC provider. */
+  public record OidcSignIn(String url) {}
 
   /** Request of {@code POST /api/sign-in}. */
   public record SignInRequest(String name, String password) {}
@@ -115,8 +125,13 @@ final class SignInHandler {
    */
   public record UserItem(String id, String name, boolean self) {}
 
-  /** Everyone who can sign in, in the order their accounts were made. */
-  public record UserList(List<UserItem> users) {}
+  /**
+   * Everyone with an account here, in the order they were made.
+   *
+   * @param oidc people can also sign in through an OIDC provider: they have no account here, so
+   *     they are not in the list
+   */
+  public record UserList(List<UserItem> users, boolean oidc) {}
 
   @OpenApi(
       path = PATH,
@@ -182,6 +197,55 @@ final class SignInHandler {
       }
     }
     answer(ctx, true);
+  }
+
+  @OpenApi(
+      path = Oidc.PATH,
+      methods = HttpMethod.POST,
+      operationId = "beginOidcSignIn",
+      summary = "Server mode: begin to sign in through the OIDC provider",
+      description =
+          "Answers with the provider's URL, for the browser to go to, and a cookie that only this"
+              + " browser can finish with. The provider sends it back to"
+              + " /api/sign-in/oidc/callback, which answers with the session's cookie and goes on to"
+              + " the app, at / or, if it failed, at /?signInError= and OIDC_SIGN_IN_FAILED,"
+              + " OIDC_USER_NOT_ALLOWED, OIDC_UNAVAILABLE or SECRET_NEEDS_TLS. Errors: 401"
+              + " UNAUTHORIZED (no provider is set), 403 SECRET_NEEDS_TLS, 502 OIDC_UNAVAILABLE.",
+      tags = {"Sign-in"},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = OidcSignIn.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "502",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void beginOidc(Context ctx) {
+    // The session it leads to must not cross the network in clear, no more than a password's.
+    BookHandler.requireSafeForSecrets(ctx);
+    ctx.json(new OidcSignIn(signIn.beginOidc(ctx)));
+  }
+
+  /**
+   * Where the provider sends the browser back to. The browser shows this answer, so it always leads
+   * to the app, which says what went wrong. The app's own requests then carry the session's {@code
+   * SameSite=Strict} cookie: its page is this site's, whichever site led to it.
+   */
+  private void finishOidc(Context ctx) throws Exception {
+    String to = "/";
+    try {
+      BookHandler.requireSafeForSecrets(ctx);
+      ensureInBook(ctx, signIn.finishOidc(ctx));
+    } catch (ApiException e) {
+      to = "/?signInError=" + e.code();
+    }
+    ctx.status(303).header("Location", to);
   }
 
   @OpenApi(
@@ -254,7 +318,7 @@ final class SignInHandler {
       path = USERS_PATH,
       methods = HttpMethod.GET,
       operationId = "listUsers",
-      summary = "Server mode: everyone who can sign in",
+      summary = "Server mode: everyone with an account to sign in with",
       tags = {"Sign-in"},
       responses = {
         @OpenApiResponse(
@@ -270,7 +334,8 @@ final class SignInHandler {
         new UserList(
             signIn.users().stream()
                 .map(u -> new UserItem(u.id(), u.name(), u.subject().equals(self)))
-                .toList()));
+                .toList(),
+            signIn.hasOidc()));
   }
 
   @OpenApi(
@@ -280,7 +345,7 @@ final class SignInHandler {
       summary = "Server mode: add an account, after your own password is typed again",
       description =
           "Errors: 400 INVALID_REQUEST or USER_NAME_INVALID, 401 SIGN_IN_FAILED (your own"
-              + " password), 403 SECRET_NEEDS_TLS, 409 USER_EXISTS, 429 UNLOCK_THROTTLED"
+              + " password), 403 SECRET_NEEDS_TLS, 409 USER_EXISTS or NO_SIGN_IN_PASSWORD, 429 UNLOCK_THROTTLED"
               + " (retryAfterSeconds).",
       tags = {"Sign-in"},
       requestBody =
@@ -334,7 +399,7 @@ final class SignInHandler {
       description =
           "Ends the account's sessions; its settings stay in the book, for an account made again"
               + " with the name. Errors: 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (your own"
-              + " password), 403 SECRET_NEEDS_TLS, 409 USER_GONE, LAST_USER or BOOK_BUSY, 429"
+              + " password), 403 SECRET_NEEDS_TLS, 409 USER_GONE, LAST_USER, NO_SIGN_IN_PASSWORD or BOOK_BUSY, 429"
               + " UNLOCK_THROTTLED (retryAfterSeconds).",
       tags = {"Sign-in"},
       requestBody =
@@ -383,7 +448,7 @@ final class SignInHandler {
       description =
           "Ends your other sessions; this one goes on, with a new cookie. If the password unlocked"
               + " the book, the new one does instead. Errors: 400 INVALID_REQUEST, 401"
-              + " SIGN_IN_FAILED (the current password), 403 SECRET_NEEDS_TLS, 409 BOOK_BUSY, 429"
+              + " SIGN_IN_FAILED (the current password), 403 SECRET_NEEDS_TLS, 409 BOOK_BUSY or NO_SIGN_IN_PASSWORD, 429"
               + " UNLOCK_THROTTLED (retryAfterSeconds).",
       tags = {"Sign-in"},
       requestBody =
@@ -453,8 +518,8 @@ final class SignInHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   private void bookUnlock(Context ctx) {
-    String holder = SignIn.session(ctx.attributeMap()).user().holder();
-    ctx.json(new SignInUnlock(book().hasUserWrap(holder)));
+    UserAccounts.User user = SignIn.session(ctx.attributeMap()).user();
+    ctx.json(new SignInUnlock(user.hasPassword() && book().hasUserWrap(user.holder())));
   }
 
   @OpenApi(
@@ -465,7 +530,7 @@ final class SignInHandler {
       description =
           "Needs your own password and the book's. From then on, signing in unlocks a locked book"
               + " for everyone. Errors: 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (your own password) or"
-              + " UNLOCK_FAILED (the book's), 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED, NO_BOOK,"
+              + " UNLOCK_FAILED (the book's), 403 SECRET_NEEDS_TLS, 409 NO_SIGN_IN_PASSWORD, BOOK_NOT_ENCRYPTED, NO_BOOK,"
               + " BOOK_BUSY, BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED or"
               + " BOOK_DAMAGED, 429 UNLOCK_THROTTLED (retryAfterSeconds).",
       tags = {"Sign-in"},
@@ -521,7 +586,7 @@ final class SignInHandler {
       summary = "Server mode: your sign-in password no longer unlocks the book",
       description =
           "Nothing changes if it did not. Errors: 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (your own"
-              + " password), 403 SECRET_NEEDS_TLS, 409 NO_BOOK or BOOK_BUSY, 429 UNLOCK_THROTTLED"
+              + " password), 403 SECRET_NEEDS_TLS, 409 NO_SIGN_IN_PASSWORD, NO_BOOK or BOOK_BUSY, 429 UNLOCK_THROTTLED"
               + " (retryAfterSeconds), 500 INTERNAL_ERROR (it could not be turned off).",
       tags = {"Sign-in"},
       requestBody =
@@ -570,7 +635,11 @@ final class SignInHandler {
 
   private void answer(Context ctx, boolean signedIn) {
     ctx.json(
-        new SignInState(signedIn, signIn.firstAccountNeeded(), BookHandler.safeForSecrets(ctx)));
+        new SignInState(
+            signedIn,
+            signIn.firstAccountNeeded(),
+            BookHandler.safeForSecrets(ctx),
+            signIn.hasOidc()));
   }
 
   /**
