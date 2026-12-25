@@ -12,5 +12,14 @@ import io.javalin.openapi.OpenApiNullable;
  *     refused
  * @param postedOn the entered transaction's date, {@code YYYY-MM-DD}; null for the date it is due.
  *     Not used by a skip
+ * @param cardAccountUid with {@code cardAmountCents}: a credit card the bill pays; the line that
+ *     pays it pays that amount instead of the bill's, and the transaction's total moves with it.
+ *     Both or neither; refused by a skip
+ * @param cardAmountCents what to pay into the card, above zero
  */
-public record BillRequest(String occurrenceOn, long version, @OpenApiNullable String postedOn) {}
+public record BillRequest(
+    String occurrenceOn,
+    long version,
+    @OpenApiNullable String postedOn,
+    @OpenApiNullable String cardAccountUid,
+    @OpenApiNullable Long cardAmountCents) {}

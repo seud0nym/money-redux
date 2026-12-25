@@ -336,6 +336,7 @@ public final class ServerApp {
             cfg.routes.post(
                 StatementsHandler.ADJUSTMENT_PATH, open(books, StatementsHandler::adjust));
             cfg.routes.post(StatementsHandler.FINISH_PATH, open(books, StatementsHandler::finish));
+            cfg.routes.get(StatementsHandler.PAYMENT_PATH, open(books, StatementsHandler::payment));
             cfg.routes.get(BillsHandler.LIST_PATH, open(books, BillsHandler::list));
             cfg.routes.post(BillsHandler.ENTER_PATH, open(books, BillsHandler::enter));
             cfg.routes.post(BillsHandler.SKIP_PATH, open(books, BillsHandler::skip));

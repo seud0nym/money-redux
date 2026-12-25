@@ -44,6 +44,8 @@ let fromMoney = false
 let reconciled = 10000
 let statements: ReturnType<typeof statement>[] = []
 let ticked = new Set<string>()
+/** What is offered to pay after a card's statement. */
+let offer: { amountCents: number | null; paidCents: number; bill: unknown }
 let override: (c: Call) => Answer | Promise<Answer> | undefined = () => undefined
 /** What auto-balance finds: the transactions each answer leaves out. */
 let auto = { outcome: 'none', complete: true, leftOut: [] as string[][] }
@@ -172,6 +174,8 @@ async function answer(c: Call): Promise<Answer> {
   }
   const s = statements.find((x) => x.uid === params?.path?.uid)!
   switch (key) {
+    case 'GET /api/statements/{uid}/payment':
+      return { data: offer }
     case 'GET /api/statements/{uid}':
       return s ? { data: detail(s) } : { error: { code: 'NOT_FOUND' }, status: 404 }
     case 'PUT /api/statements/{uid}':
@@ -258,6 +262,7 @@ beforeEach(() => {
   statements = []
   ticked = new Set()
   override = () => undefined
+  offer = { amountCents: 8750, paidCents: 0, bill: null }
   auto = { outcome: 'none', complete: true, leftOut: [] }
   TXNS.length = 3
 })
@@ -867,5 +872,132 @@ describe('auto-balance', () => {
     await user.click(button())
     expect(await screen.findByText(/was changed elsewhere/)).toBeInTheDocument()
     await waitFor(() => expect(sent('GET', '/api/statements/{uid}').length).toBeGreaterThan(reads))
+  })
+})
+
+describe('paying a card', () => {
+  const BILL = {
+    scheduleUid: 'sch-1',
+    occurrenceOn: '2024-04-20',
+    dueOn: '2024-04-20',
+    overdue: false,
+    accountUid: 'a-2',
+    accountName: 'Canary Savings',
+    currency: 'USD',
+    payeeName: 'Canary Card Co',
+    amountCents: -99,
+    linesMatch: true,
+    version: 7,
+    lines: [{ lineNo: 0, amountCents: -99, transferAccountUid: ACCOUNT }],
+  }
+
+  /** Finishes a statement of a card. */
+  async function finish(user: ReturnType<typeof userEvent.setup>) {
+    kind = 'credit_card'
+    reconciled = -10000
+    override = (c) =>
+      c.method === 'GET' && c.path === '/api/accounts'
+        ? {
+            data: {
+              accounts: [
+                { uid: ACCOUNT, name: 'Canary Card', kind, currency: 'USD', closed: false },
+                {
+                  uid: 'a-2',
+                  name: 'Canary Savings',
+                  kind: 'bank',
+                  currency: 'USD',
+                  closed: false,
+                },
+              ],
+              groups: [],
+            },
+          }
+        : undefined
+    statements = [statement({ openingBalanceCents: -10000, closingBalanceCents: -10750 })]
+    ticked = new Set(['t-1', 't-2', 't-3'])
+    show()
+    await toTicks(user)
+    await user.click(screen.getByRole('button', { name: 'Finish' }))
+    await screen.findByText('The statement is finished.')
+  }
+
+  it('is not offered for an account that is not a card', async () => {
+    const user = userEvent.setup()
+    statements = [statement()]
+    show()
+    await toTicks(user)
+    await user.click(box('Canary Rent'))
+    await user.click(box('Canary Shop'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Finish' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Finish' }))
+    await screen.findByText('The statement is finished.')
+    expect(screen.queryByText('Pay this card?')).toBeNull()
+    expect(sent('GET', '/api/statements/{uid}/payment')).toHaveLength(0)
+  })
+
+  it('does nothing when paid later', async () => {
+    const user = userEvent.setup()
+    await finish(user)
+    await user.click(await screen.findByRole('button', { name: 'Pay later' }))
+    expect(screen.queryByRole('button', { name: 'Pay now' })).toBeNull()
+    expect(sent('POST', '/api/bills/{uid}/enter')).toHaveLength(0)
+    expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(0)
+  })
+
+  it('says when nothing is left to pay', async () => {
+    offer.amountCents = 0
+    const user = userEvent.setup()
+    await finish(user)
+    expect(await screen.findByText(/Nothing is left to pay/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pay now' })).toBeNull()
+  })
+
+  it('enters the bill that pays the card with what was reviewed', async () => {
+    offer.bill = BILL
+    const user = userEvent.setup()
+    await finish(user)
+    await user.click(await screen.findByRole('button', { name: 'Pay now' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Pay this card?' })
+    expect(within(dialog).getByText('From: Canary Savings')).toBeInTheDocument()
+    const amount = within(dialog).getByLabelText('Amount', { selector: 'input' })
+    expect(amount).toHaveValue('87.50')
+    expect(sent('POST', '/api/bills/{uid}/enter')).toHaveLength(0)
+    await user.clear(amount)
+    await user.type(amount, '50')
+    await user.click(within(dialog).getByRole('button', { name: 'Record payment' }))
+    expect(await screen.findByText('The payment is recorded.')).toBeInTheDocument()
+    expect(sent('POST', '/api/bills/{uid}/enter')[0].init.body).toEqual({
+      occurrenceOn: '2024-04-20',
+      version: 7,
+      postedOn: '2024-04-20',
+      cardAccountUid: ACCOUNT,
+      cardAmountCents: 5000,
+    })
+  })
+
+  it('opens a filled in transfer when no bill pays the card, the amount left to type', async () => {
+    offer.amountCents = null
+    const user = userEvent.setup()
+    await finish(user)
+    await user.click(await screen.findByRole('button', { name: 'Pay now' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Pay this card?' })
+    const amount = within(dialog).getByLabelText('Amount', { selector: 'input' })
+    expect(amount).toHaveValue('')
+    const record = within(dialog).getByRole('button', { name: 'Record payment' })
+    expect(record).toBeDisabled()
+    await user.selectOptions(within(dialog).getByLabelText('From account'), 'a-2')
+    await user.click(record)
+    expect(within(dialog).getByRole('alert')).toBeInTheDocument()
+    await user.type(amount, '12.34')
+    await user.click(record)
+    expect(await screen.findByText('The payment is recorded.')).toBeInTheDocument()
+    const post = sent('POST', '/api/accounts/{uid}/transactions')[0]
+    expect(post.init).toMatchObject({
+      params: { path: { uid: 'a-2' } },
+      body: {
+        amountCents: -1234,
+        splits: [{ amountCents: -1234, transferAccountUid: ACCOUNT }],
+      },
+    })
   })
 })

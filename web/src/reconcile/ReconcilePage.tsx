@@ -11,6 +11,7 @@ import { useFormatLocale } from '../settings/FormatSettings'
 import { DetailsForm } from './DetailsForm'
 import { statementError } from './errors'
 import { History } from './History'
+import { PayCard } from './PayCard'
 import classes from './Reconcile.module.css'
 import { RemoveStatement } from './RemoveStatement'
 import { canReconcile, isCard } from './statement'
@@ -40,7 +41,8 @@ function Reconcile({ uid }: { uid: string }) {
   const statement = useStatement(unfinishedUid)
 
   const [ticking, setTicking] = useState(false)
-  const [finished, setFinished] = useState(false)
+  // The statement just finished, until another is started or it is undone.
+  const [finished, setFinished] = useState<string>()
   // Counts the forms started, so each starts afresh.
   const [forms, setForms] = useState(0)
 
@@ -115,6 +117,9 @@ function Reconcile({ uid }: { uid: string }) {
       {loaded && canReconcile(summary) && (
         <>
           {finished && !ticking && <Alert color="green">{t('reconcile.finished')}</Alert>}
+          {finished && !ticking && isCard(account.data.kind) && (
+            <PayCard key={finished} statementUid={finished} accounts={accountList} ctx={ctx} />
+          )}
           {ticking && detail && detail.statement?.status === 'open' ? (
             <Ticking
               accountUid={uid}
@@ -124,8 +129,8 @@ function Reconcile({ uid }: { uid: string }) {
               accounts={accountList}
               onDetails={startAgain}
               onPostpone={() => void navigate(register)}
-              onFinished={() => {
-                setFinished(true)
+              onFinished={(finishedUid) => {
+                setFinished(finishedUid)
                 startAgain()
               }}
               onDiscarded={startAgain}
@@ -140,7 +145,7 @@ function Reconcile({ uid }: { uid: string }) {
                 detail={detail}
                 ctx={ctx}
                 onSaved={() => {
-                  setFinished(false)
+                  setFinished(undefined)
                   setTicking(true)
                 }}
                 // The form is made once, so only after the fresh read has arrived.
@@ -159,7 +164,10 @@ function Reconcile({ uid }: { uid: string }) {
                 card={isCard(account.data.kind)}
                 ctx={ctx}
                 accounts={accountList}
-                onUndone={startAgain}
+                onUndone={() => {
+                  setFinished(undefined)
+                  startAgain()
+                }}
               />
             </>
           )}
