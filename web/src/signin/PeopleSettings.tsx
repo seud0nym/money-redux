@@ -16,11 +16,13 @@ import { markUnauthorized } from '../api/session'
 import { SecretsBlockedNotice } from '../book/SecretsBlockedNotice'
 import { Secret, useKnownBookState, useSecretsBlocked } from '../book/useBook'
 import { NewPasswordFields, useNewPassword } from './NewPasswordFields'
+import { SignInUnlockSettings } from './SignInUnlockSettings'
 import { isUserGone, useChangePassword, useChangeUsers, type UserItem, useUsers } from './useSignIn'
 
 /**
  * Settings → People, in server mode: who can sign in, adding someone, removing someone and changing
- * one's own password, each after the person signed in has typed their current password.
+ * one's own password, each after the person signed in has typed their current password; and whether
+ * that password unlocks the book.
  */
 export function PeopleSettings() {
   return useKnownBookState()?.signedIn ? <People /> : null
@@ -74,6 +76,7 @@ function People() {
         </Group>
       ))}
       {changed && <Alert color="green">{t('signIn.people.changed')}</Alert>}
+      {!blocked && <SignInUnlockSettings />}
       {blocked ? <SecretsBlockedNotice /> : <AddPerson />}
       {removing && <RemovePerson user={removing} onClose={() => setRemoving(null)} />}
       {changing && (

@@ -16,13 +16,14 @@ import io.javalin.openapi.OpenApiResponse;
 import java.nio.CharBuffer;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * The routes of server mode's sign-in ({@link SignIn}): signing in and out, the first account, the
- * accounts, and one's own password. Not registered in standalone. Those that carry a password
- * follow the secrets rule (403 {@code SECRET_NEEDS_TLS}) and read their body with {@link
- * SecretBody}. Names travel in bodies, never in a URL, which a proxy may log.
+ * accounts, one's own password, and whether it unlocks the book. Not registered in standalone.
+ * Those that carry a password follow the secrets rule (403 {@code SECRET_NEEDS_TLS}) and read their
+ * body with {@link SecretBody}. Names travel in bodies, never in a URL, which a proxy may log.
  */
 final class SignInHandler {
 
@@ -32,12 +33,15 @@ final class SignInHandler {
   static final String USERS_PATH = "/api/users";
   static final String REMOVE_USER_PATH = "/api/users/remove";
   static final String PASSWORD_PATH = "/api/users/password";
+  static final String BOOK_UNLOCK_PATH = "/api/users/book-unlock";
+  static final String BOOK_UNLOCK_OFF_PATH = "/api/users/book-unlock/off";
 
   private static final String CODE = "code";
   private static final String ID = "id";
   private static final String NAME = "name";
   private static final String PASSWORD = "password";
   private static final String OWN_PASSWORD = "ownPassword";
+  private static final String BOOK_PASSWORD = "bookPassword";
 
   private final SignIn signIn;
   private final BookHolder books;
@@ -52,7 +56,7 @@ final class SignInHandler {
   /**
    * Registers the routes.
    *
-   * @param books the book its users' rows are made in; may be null
+   * @param books the book its users' rows are made in, and which a sign-in may unlock; may be null
    */
   static void install(JavalinConfig cfg, SignIn signIn, BookHolder books, Log log) {
     SignInHandler h = new SignInHandler(signIn, books, log);
@@ -64,6 +68,9 @@ final class SignInHandler {
     cfg.routes.post(USERS_PATH, h::addUser);
     cfg.routes.post(REMOVE_USER_PATH, h::removeUser);
     cfg.routes.post(PASSWORD_PATH, h::changePassword);
+    cfg.routes.get(BOOK_UNLOCK_PATH, BookHandler.masked(h::bookUnlock));
+    cfg.routes.post(BOOK_UNLOCK_PATH, BookHandler.masked(h::turnOnBookUnlock));
+    cfg.routes.post(BOOK_UNLOCK_OFF_PATH, h::turnOffBookUnlock);
   }
 
   /**
@@ -92,6 +99,15 @@ final class SignInHandler {
    * Request of {@code POST /api/users/password}: the caller's new password, and the current one.
    */
   public record NewOwnPassword(String password, String ownPassword) {}
+
+  /** Request of {@code POST /api/users/book-unlock}: the caller's own password, and the book's. */
+  public record TurnOnSignInUnlock(String ownPassword, String bookPassword) {}
+
+  /** Request of {@code POST /api/users/book-unlock/off}. */
+  public record OwnPassword(String ownPassword) {}
+
+  /** Whether the caller's sign-in password also unlocks the book. */
+  public record SignInUnlock(boolean on) {}
 
   /**
    * @param id of this account, not of a later one with its name; until the server restarts
@@ -124,9 +140,10 @@ final class SignInHandler {
       operationId = "signIn",
       summary = "Server mode: sign in with a local account",
       description =
-          "Answers with the session's cookie. Errors: 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (the"
-              + " name or the password: not said which), 403 SECRET_NEEDS_TLS, 429 UNLOCK_THROTTLED"
-              + " (retryAfterSeconds).",
+          "Answers with the session's cookie. Also unlocks a locked book, for someone who turned"
+              + " that on; if it cannot, the book stays locked and the answer is the same. Errors:"
+              + " 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (the name or the password: not said which),"
+              + " 403 SECRET_NEEDS_TLS, 429 UNLOCK_THROTTLED (retryAfterSeconds).",
       tags = {"Sign-in"},
       requestBody =
           @OpenApiRequestBody(
@@ -155,7 +172,11 @@ final class SignInHandler {
       char[] name = body.requiredString(NAME);
       byte[] password = bytes(body, PASSWORD);
       try {
-        ensureInBook(ctx, signIn.signIn(ctx, name, password));
+        UserAccounts.User user = signIn.signIn(ctx, name, password);
+        if (books != null) {
+          books.unlockWithUserPassword(user.holder(), password);
+        }
+        ensureInBook(ctx, user);
       } finally {
         Arrays.fill(password, (byte) 0);
       }
@@ -313,7 +334,7 @@ final class SignInHandler {
       description =
           "Ends the account's sessions; its settings stay in the book, for an account made again"
               + " with the name. Errors: 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (your own"
-              + " password), 403 SECRET_NEEDS_TLS, 409 USER_GONE or LAST_USER, 429"
+              + " password), 403 SECRET_NEEDS_TLS, 409 USER_GONE, LAST_USER or BOOK_BUSY, 429"
               + " UNLOCK_THROTTLED (retryAfterSeconds).",
       tags = {"Sign-in"},
       requestBody =
@@ -346,7 +367,7 @@ final class SignInHandler {
       String id = new String(body.requiredString(ID));
       byte[] own = bytes(body, OWN_PASSWORD);
       try {
-        signIn.removeUser(ctx, own, id);
+        signIn.removeUser(ctx, own, id, books);
       } finally {
         Arrays.fill(own, (byte) 0);
       }
@@ -360,9 +381,9 @@ final class SignInHandler {
       operationId = "changePassword",
       summary = "Server mode: change your own password, after the current one is typed",
       description =
-          "Ends your other sessions; this one goes on, with a new cookie. Errors: 400"
-              + " INVALID_REQUEST, 401"
-              + " SIGN_IN_FAILED (the current password), 403 SECRET_NEEDS_TLS, 429"
+          "Ends your other sessions; this one goes on, with a new cookie. If the password unlocked"
+              + " the book, the new one does instead. Errors: 400 INVALID_REQUEST, 401"
+              + " SIGN_IN_FAILED (the current password), 403 SECRET_NEEDS_TLS, 409 BOOK_BUSY, 429"
               + " UNLOCK_THROTTLED (retryAfterSeconds).",
       tags = {"Sign-in"},
       requestBody =
@@ -383,6 +404,9 @@ final class SignInHandler {
             status = "403",
             content = {@OpenApiContent(from = ErrorBody.class)}),
         @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
             status = "429",
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
@@ -393,7 +417,7 @@ final class SignInHandler {
       byte[] own = null;
       try {
         own = bytes(body, OWN_PASSWORD);
-        signIn.changePassword(ctx, own, password);
+        signIn.changePassword(ctx, own, password, books);
       } finally {
         Arrays.fill(password, (byte) 0);
         if (own != null) {
@@ -402,6 +426,146 @@ final class SignInHandler {
       }
     }
     answer(ctx, true);
+  }
+
+  @OpenApi(
+      path = BOOK_UNLOCK_PATH,
+      methods = HttpMethod.GET,
+      operationId = "getSignInUnlock",
+      summary = "Server mode: whether your sign-in password also unlocks the book",
+      description =
+          "Errors: 409 BOOK_NOT_ENCRYPTED, NO_BOOK, BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID"
+              + " (401 UNLOCK_FAILED for a client that is not loopback), 423 BOOK_LOCKED or"
+              + " BOOK_DAMAGED.",
+      tags = {"Sign-in"},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = SignInUnlock.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void bookUnlock(Context ctx) {
+    String holder = SignIn.session(ctx.attributeMap()).user().holder();
+    ctx.json(new SignInUnlock(book().hasUserWrap(holder)));
+  }
+
+  @OpenApi(
+      path = BOOK_UNLOCK_PATH,
+      methods = HttpMethod.POST,
+      operationId = "turnOnSignInUnlock",
+      summary = "Server mode: let your sign-in password unlock the book too",
+      description =
+          "Needs your own password and the book's. From then on, signing in unlocks a locked book"
+              + " for everyone. Errors: 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (your own password) or"
+              + " UNLOCK_FAILED (the book's), 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED, NO_BOOK,"
+              + " BOOK_BUSY, BOOK_KEY_FILE_MISSING or BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED or"
+              + " BOOK_DAMAGED, 429 UNLOCK_THROTTLED (retryAfterSeconds).",
+      tags = {"Sign-in"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = TurnOnSignInUnlock.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = SignInUnlock.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void turnOnBookUnlock(Context ctx) {
+    BookHandler.requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(OWN_PASSWORD, BOOK_PASSWORD))) {
+      byte[] own = bytes(body, OWN_PASSWORD);
+      byte[] password = null;
+      try {
+        password = bytes(body, BOOK_PASSWORD);
+        signIn.unlockBook(ctx, own, password, book());
+      } finally {
+        Arrays.fill(own, (byte) 0);
+        if (password != null) {
+          Arrays.fill(password, (byte) 0);
+        }
+      }
+    }
+    ctx.json(new SignInUnlock(true));
+  }
+
+  @OpenApi(
+      path = BOOK_UNLOCK_OFF_PATH,
+      methods = HttpMethod.POST,
+      operationId = "turnOffSignInUnlock",
+      summary = "Server mode: your sign-in password no longer unlocks the book",
+      description =
+          "Nothing changes if it did not. Errors: 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (your own"
+              + " password), 403 SECRET_NEEDS_TLS, 409 NO_BOOK or BOOK_BUSY, 429 UNLOCK_THROTTLED"
+              + " (retryAfterSeconds), 500 INTERNAL_ERROR (it could not be turned off).",
+      tags = {"Sign-in"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = OwnPassword.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = SignInUnlock.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  private void turnOffBookUnlock(Context ctx) {
+    BookHandler.requireSafeForSecrets(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(OWN_PASSWORD))) {
+      byte[] own = bytes(body, OWN_PASSWORD);
+      try {
+        signIn.stopUnlockingBook(ctx, own, book());
+      } finally {
+        Arrays.fill(own, (byte) 0);
+      }
+    }
+    ctx.json(new SignInUnlock(false));
+  }
+
+  private BookHolder book() {
+    if (books == null) {
+      throw new ApiException(409, ErrorCode.NO_BOOK, Map.of());
+    }
+    return books;
   }
 
   private void answer(Context ctx, boolean signedIn) {

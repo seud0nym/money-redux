@@ -721,6 +721,27 @@ describe('SecuritySettings: machine key (D18.5)', () => {
     expect(post).toHaveBeenLastCalledWith('/api/book/rotate', { body: { lastGroup: 'Z9Y8' } })
   })
 
+  it.each([true, false])(
+    'before the recovery key is replaced, says if sign-in passwords stop unlocking (%s)',
+    async (signInUnlockDropped) => {
+      get.mockResolvedValue({ data: { present: false } })
+      post.mockResolvedValueOnce({ data: { recoveryKey: KEY, signInUnlockDropped } })
+      const client = renderWith(<SecuritySettings />, allowedClient('UNLOCKED', true))
+      await userEvent.click(screen.getByRole('button', { name: 'Replace recovery key' }))
+      await userEvent.type(screen.getByLabelText('Current password'), PASSWORD)
+      await userEvent.click(screen.getByRole('button', { name: 'Get a new recovery key' }))
+      expect(await screen.findByTestId('recovery-key')).toHaveTextContent(KEY)
+      expect(screen.queryAllByTestId('sign-in-unlock-stops')).toHaveLength(
+        signInUnlockDropped ? 1 : 0,
+      )
+      client.setQueryData(['sign-in-unlock'], signInUnlockDropped)
+      post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
+      await userEvent.type(screen.getByLabelText(/last group of four/), 'Z9Y8')
+      await userEvent.click(screen.getByRole('button', { name: 'Replace the key' }))
+      await waitFor(() => expect(client.getQueryData(['sign-in-unlock'])).toBe(false))
+    },
+  )
+
   it.each([
     ['has a machine key', { data: { present: true } }],
     // Another window may have made one since this answer.

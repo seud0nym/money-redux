@@ -115,7 +115,7 @@ final class BookHandler {
    * that is not loopback, in server mode, as 401 {@code UNLOCK_FAILED} (D18.8): what is wrong with
    * the server's files is the operator's to know, and the log says it.
    */
-  private static Handler masked(Handler handler) {
+  static Handler masked(Handler handler) {
     return ctx -> {
       try {
         handler.handle(ctx);
@@ -191,10 +191,12 @@ final class BookHandler {
   public record NewRecoveryKey(String recoveryKey) {}
 
   /**
-   * Response of {@code POST /api/book/rotate/key}: the new recovery key, grouped, and whether the
-   * book has a machine key that stops working once the recovery key is replaced.
+   * Response of {@code POST /api/book/rotate/key}: the new recovery key, grouped, whether the book
+   * has a machine key that stops working once the recovery key is replaced, and whether anyone's
+   * sign-in password then stops unlocking the book.
    */
-  public record ReplacementRecoveryKey(String recoveryKey, boolean machineKeyDropped) {}
+  public record ReplacementRecoveryKey(
+      String recoveryKey, boolean machineKeyDropped, boolean signInUnlockDropped) {}
 
   /** Response of {@code POST /api/book/recovery-key}: grouped, and as 64 hex digits. */
   public record RecoveryKeyShown(String recoveryKey, String hex) {}
@@ -717,7 +719,8 @@ final class BookHandler {
       description =
           "The book stays as it is until step 2. machineKeyDropped: the book has a machine key that"
               + " step 2 will stop from unlocking it, because the server's machine key file does not"
-              + " hold it. Errors: 400 INVALID_REQUEST, 401 UNLOCK_FAILED,"
+              + " hold it. signInUnlockDropped: step 2 also stops the sign-in passwords that unlock"
+              + " the book from doing so. Errors: 400 INVALID_REQUEST, 401 UNLOCK_FAILED,"
               + " 403 SECRET_NEEDS_TLS, 409 BOOK_NOT_ENCRYPTED, NO_BOOK, BOOK_KEY_FILE_MISSING or"
               + " BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED or BOOK_DAMAGED, 429 UNLOCK_THROTTLED.",
       tags = {"Book"},
@@ -765,7 +768,10 @@ final class BookHandler {
             ctx,
             new String[] {RECOVERY_KEY},
             new char[][] {key},
-            ",\"machineKeyDropped\":" + begun.machineKeyDropped());
+            ",\"machineKeyDropped\":"
+                + begun.machineKeyDropped()
+                + ",\"signInUnlockDropped\":"
+                + begun.signInUnlockDropped());
       } finally {
         Arrays.fill(key, '\0');
       }

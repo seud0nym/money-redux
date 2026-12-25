@@ -8,6 +8,7 @@ import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { markUnauthorized, resetUnauthorized } from '../api/session'
 import { App } from '../app/App'
+import { applyBookStatus } from '../book/useBook'
 import { createI18n } from '../i18n'
 import { FormatSettingsProvider, useFormatSettings } from '../settings/FormatSettings'
 import { useSaveSettings } from '../settings/useSettings'
@@ -29,6 +30,8 @@ const server = vi.hoisted(() => ({
   post: vi.fn(),
   put: vi.fn(),
   settings: {},
+  bookUnlock: false,
+  encrypted: true,
 }))
 
 vi.mock('../api/client', () => ({
@@ -36,12 +39,13 @@ vi.mock('../api/client', () => ({
     GET: vi.fn(async (path: string) => {
       if (path === '/api/sign-in') return { data: server.signIn, error: server.signInError }
       if (path === '/api/settings') return { data: server.settings }
+      if (path === '/api/users/book-unlock') return { data: { on: server.bookUnlock } }
       if (path === '/api/users') return { data: { users: server.users } }
       if (path === '/api/book/state')
         return {
           data: {
             state: server.bookState,
-            encrypted: true,
+            encrypted: server.encrypted,
             secretsAllowed: server.secretsAllowed,
             signedIn: server.signedIn,
           },
@@ -79,6 +83,8 @@ beforeEach(() => {
   server.signedIn = true
   server.secretsAllowed = true
   server.bookState = 'UNLOCKED'
+  server.bookUnlock = false
+  server.encrypted = true
   server.users = [
     { id: 'u-1', name: NAME, self: true },
     { id: 'u-2', name: 'CANARY_Other', self: false },
@@ -400,4 +406,97 @@ describe('people in Settings', () => {
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'People' })).not.toBeInTheDocument()
   })
+})
+
+describe('unlocking the book with your sign-in password', () => {
+  it("is turned on with your own password and the book's, and off with your own", async () => {
+    server.post.mockResolvedValueOnce(refuse('UNLOCK_FAILED'))
+    server.post.mockResolvedValueOnce({ data: { on: true } })
+    server.post.mockResolvedValueOnce({ data: { on: false } })
+    renderApp('/settings')
+    expect(await screen.findByTestId('sign-in-unlock-state')).toHaveTextContent('does not unlock')
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    const own = screen.getByLabelText('Your sign-in password')
+    const book = screen.getByLabelText("The book's password")
+    await userEvent.type(own, 'CANARY_OWN')
+    expect(screen.getByRole('button', { name: 'Turn on' })).toBeDisabled()
+    await userEvent.type(book, 'wrong')
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent("not the book's password")
+    expect(own).toHaveValue('')
+    expect(book).toHaveValue('')
+    await userEvent.type(own, 'CANARY_OWN')
+    await userEvent.type(book, PASSWORD)
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('sign-in-unlock-state')).toHaveTextContent('unlocks the book'),
+    )
+    expect(server.post).toHaveBeenLastCalledWith('/api/users/book-unlock', {
+      ownPassword: 'CANARY_OWN',
+      bookPassword: PASSWORD,
+    })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Turn off' }))
+    expect(screen.queryByLabelText("The book's password")).not.toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Your sign-in password'), 'CANARY_OWN')
+    await userEvent.click(screen.getByRole('button', { name: 'Turn off' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('sign-in-unlock-state')).toHaveTextContent('does not unlock'),
+    )
+    expect(server.post).toHaveBeenLastCalledWith('/api/users/book-unlock/off', {
+      ownPassword: 'CANARY_OWN',
+    })
+  })
+
+  it('does what the form was opened for, though another window has turned it on meanwhile', async () => {
+    server.post.mockResolvedValueOnce({ data: { on: true } })
+    renderApp('/settings')
+    await userEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
+    await userEvent.type(screen.getByLabelText('Your sign-in password'), 'CANARY_OWN')
+    await userEvent.type(screen.getByLabelText("The book's password"), PASSWORD)
+    server.bookUnlock = true
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('sign-in-unlock-state')).not.toHaveTextContent('does not unlock'),
+    )
+    await userEvent.type(screen.getByLabelText("The book's password"), '{Enter}')
+    expect(server.post).toHaveBeenLastCalledWith('/api/users/book-unlock', {
+      ownPassword: 'CANARY_OWN',
+      bookPassword: PASSWORD,
+    })
+  })
+
+  it('is asked again when another window changes the password, and on coming back', async () => {
+    server.bookUnlock = true
+    const client = renderApp('/settings')
+    const state = await screen.findByTestId('sign-in-unlock-state')
+    expect(state).not.toHaveTextContent('does not unlock')
+    // The recovery key was used in another window: every sign-in password's wrap is gone.
+    server.bookUnlock = false
+    act(() =>
+      applyBookStatus(client, { state: 'UNLOCKED', encrypted: true, passwordChanges: 1 } as never),
+    )
+    await waitFor(() => expect(state).toHaveTextContent('does not unlock'))
+
+    server.bookUnlock = true
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => expect(state).not.toHaveTextContent('does not unlock'))
+  })
+
+  it.each(['a book without a password', 'a window that may send no password'])(
+    'is not offered for %s',
+    async (why) => {
+      if (why.startsWith('a book')) server.encrypted = false
+      else server.secretsAllowed = false
+      renderApp('/settings')
+      expect(await screen.findByText(`${NAME} (you)`)).toBeInTheDocument()
+      expect(
+        screen.queryByRole('heading', { name: 'Unlock the book when you sign in' }),
+      ).not.toBeInTheDocument()
+    },
+  )
 })

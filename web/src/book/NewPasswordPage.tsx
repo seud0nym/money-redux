@@ -3,7 +3,7 @@ import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import { NewPassword } from './EncryptionSettings'
-import { Secret, useChangePassword } from './useBook'
+import { Secret, useChangePassword, useKnownBookState } from './useBook'
 
 /**
  * *Set a new password*, after an unlock with the recovery key (docs/schema-design.md D18.3): the
@@ -19,6 +19,7 @@ export function NewPasswordPage({
 }) {
   const { t } = useTranslation()
   const change = useChangePassword()
+  const signedIn = useKnownBookState()?.signedIn === true
   const [password, setPassword] = useState('')
   const [again, setAgain] = useState('')
   const [tried, setTried] = useState(false)
@@ -44,6 +45,7 @@ export function NewPasswordPage({
       <Stack gap="md" maw={480}>
         <Title order={1}>{t('book.newPassword.title')}</Title>
         <Text>{t('book.newPassword.intro')}</Text>
+        {signedIn && <Text>{t('book.security.changeSignInUnlock')}</Text>}
         {change.error && (
           <Alert color="red" role="alert">
             {errorText(t, change.error)}

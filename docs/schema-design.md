@@ -1738,9 +1738,11 @@ How it is used:
   Telling the two apart is not possible without the right key, and the next step is the same either way: the
   recovery key, which then shows whether the book itself is readable. Build issue 2 tests both cases. It is written owner-only, to a temporary name,
   then fsynced and renamed over the old one, so it is never half-written.
-- **Holders:** one `password` wrap in v0.2, then one per user once sign-in exists (D18.5), and optionally one
-  `machine` wrap (D18.5). The recovery key needs no wrap (D18.3). A user's holder is written as their `app_user.uid`,
-  an opaque string, because the book cannot be read while it is locked. The key file never refers to an integer id.
+- **Holders:** one `password` wrap in v0.2, then one for each user who turns it on in server mode (D18.5), and
+  optionally one `machine` wrap (D18.5). The recovery key needs no wrap (D18.3). A user's holder is a uid of their
+  account's own, an opaque string kept in `sign-in.json` (`holder`), so the key file does not say whose wrap it is. It
+  is not their `app_user.uid`: the book cannot be read while it is locked, and an account made again with the same name
+  keeps that row but must not match the wrap of the one before. The key file never refers to an integer id.
 - *Built (#271)* in `server/.../book`: `PasswordKey` (Argon2id), `KeyFile` (the wraps and the file), `RecoveryKey`
   (D18.3's text forms) and `BookUnlock` (password, machine key or recovery key to an open `Book`). Library code
   only: the routes and screens are build issues 3 and 4.
@@ -1989,10 +1991,44 @@ How it is used:
   can read it. Contents that cannot be read or do not unwrap (`MACHINE_KEY_INVALID`, `UNLOCK_FAILED`) log
   `book.unlock_failed`, and the server starts locked.
 - **How this fits with sign-in (#126).** Unlocking the book and signing in are separate. #126 chose local accounts
-  first, then OIDC as an option (`docs/architecture.md`, Sign-in). Local accounts are built (#437), without the next step: each such user can get
-  their own wrap of the data key, from their own password (the D11 "several users" row), so the first sign-in after a restart also unlocks the book. Users who sign in
-  with OIDC never give the app a password, so they unlock with the book password or rely on the machine key.
-  Credentials stay in their separate server file (open question 4); the wraps stay in the key file.
+  first, then OIDC as an option (`docs/architecture.md`, Sign-in). Each local user can get their own wrap of the data
+  key, from their own password (the D11 "several users" row), so that the first sign-in after a restart also unlocks
+  the book. Users who sign in with OIDC never give the app a password, so they unlock with the book password or rely
+  on the machine key. Credentials stay in their separate server file (open question 4); the wraps stay in the key file.
+- *Built (#506): a user's own wrap.*
+  - **Offered, never made by itself.** *Settings → People → Unlock the book when you sign in* takes the user's own
+    password and the book's (`POST /api/users/book-unlock`; `GET` says whether it is on). Made without asking, at a
+    sign-in with the book open, a wrap would let everyone with an account unlock the book although nobody gave them its
+    password, and the book's file would be only as strong as the weakest sign-in password.
+  - **A sign-in with a wrap unlocks a locked book**, for everyone, as any unlock does: after a restart, and after
+    *Lock now* too. If the wrap does not open the book, the reason is logged (`book.unlock_failed`), the sign-in still
+    succeeds and the unlock screen asks for the book's password. Without a wrap nothing is tried. A wrong sign-in
+    password never reaches the key file, and is throttled as a sign-in.
+  - **The wrap follows the account.** Removing the account removes it; changing the password makes it again from the new
+    one, with the book open or locked, as the old password gives the data key; turning it off
+    (`POST /api/users/book-unlock/off`) needs the user's own password. The key file is written first: if that fails,
+    the account stays as it was (500), and if the account's file then cannot be written, the key file is put back. A
+    wrap that the user's password does not open goes at the next change of password. A key file that cannot be read
+    does not stop a change to an account, so that someone can still be removed; turning it off then answers 500,
+    as the wrap may still be there; the log says why. While a restore or a re-key holds the book for over 10
+    seconds these answer 409 `BOOK_BUSY`. Turning it on also removes the wraps of accounts that no longer exist, which
+    deleting `sign-in.json` leaves behind.
+  - **The book's own changes.** Changing the book's password with the current one keeps the wraps. Changing it with the
+    recovery key, replacing the recovery key (D18.6) and removing encryption drop them all, and each user turns it on
+    again; the screens for the first two say so first.
+  - **Offline guessing.** Whoever has the book and its key file can guess at a user's sign-in password as at the book's,
+    with Argon2id at the same cost, and the screen says so before it is turned on. A backup leaves the users' wraps out
+    of its copy of the key file, so a restore turns it off: a backup is kept for years, and would keep the wrap of
+    someone removed since, or of a password replaced since. A copy of the data folder made by other means holds them, as
+    do the key files of the books a restore keeps (D13) and those set aside (`.keys.unused`). It also holds
+    `sign-in.json`, whose hashes can be guessed at in the same way.
+  - Logged as `book.sign_in_unlock_on` and `book.sign_in_unlock_off`, without saying whose. A sign-in never fails
+    because the book cannot be opened or served: the book stays locked and the reason is logged by type
+    (`book.sign_in_unlock_failed`, or the book's own event).
+  - **Next (decided by the user on 2026-12-25, issue #586): one password each.** On a server the book is to have no
+    password of its own: its key is wrapped only in the sign-in passwords of the people who may open it, which then need
+    a minimum length, with the recovery key as the fallback. Until that is built the book keeps its own password, and
+    this is how a sign-in password is added beside it.
 
 #### D18.6 Encrypting an existing book, removing encryption, rotating the key
 
@@ -2140,6 +2176,10 @@ the routes), with Settings → Security in the web:
   start stops the start (D18.5) until it is put right or `book-key-file` is removed. Changing the password with the
   current password keeps the machine wrap. Changing it with the recovery key makes the key file afresh, with the
   password's wrap only, since the old one may be missing or another book's; the screens always say so first.
+  The users' own wraps (D18.5) can be made only from their passwords, so a rotation drops them all: step 1 answers
+  `signInUnlockDropped: true` if there is any, and the screen says before step 2 that sign-in passwords will no longer
+  unlock the book until each user turns that on again. Turning it on between the two steps cancels the rotation, as
+  making a machine key does.
 - **Crash recovery** is `Rekey.recover`, the first thing `BookStarter` does, with the four cases above
   (`book.rekey_recovered` with what it did). A key file set aside goes to `<book>.keys.unused`, or
   `.keys.unused.<n>` if that name is taken. `RekeyTest` simulates a crash after each step of each change, and
@@ -2161,7 +2201,7 @@ the routes), with Settings → Security in the web:
 | Importer's `raw.sqlite` and `staging.sqlite` (open question 17) | The whole Money file in plain form, for the minutes an import runs; after deletion its bytes stay on an SSD, in a copy-on-write file system, or in a local snapshot (APFS Time Machine, btrfs, ZFS) | Deleting them is **not enough**. On every server import, whatever the book's state or the user's choice for a new book, the importer writes both with a random key made for that run and held only in memory, so the protection is decided before the first write, without depending on a book that may not exist yet. The server calls the importer in-process (`MnyExtractor` → the importer's `Main.run`), so the key is passed through that in-process API as a byte array, never through the process's environment, arguments or a file. The server uses it to read staging, and zeroes it when the run ends, so the bytes left on the disk are unreadable. The importer's command line, run by hand, keeps writing plain files unless given a key. *Built (#275):* the format is the book's (SQLCipher 4, raw key), so the importer uses sqlite-jdbc-crypt too. The key has no command line option. As in D18.1, the driver holds the key's text as a `String` while a connection is open. On xerial's driver, the fallback, a server import fails instead of writing plain files |
 | The importer's private report (`report.txt`, exact differences and names) | When the server runs the import, the report goes into the run folder | The server never reads it. The importer has an option to write no report, `--no-report`, and the server uses it (*built, #275*) |
 | Attachments (section 8, later) | Files outside the database | Not built. When attachments are built, each file is encrypted with the book's data key (AES-256-GCM, a random nonce per file) whenever the book is encrypted. That is recorded here so it is not forgotten |
-| The key file and full backups | A backup carries the encrypted book and its wraps together | Only the password's strength and Argon2id protect a backup against offline guessing; the export password (D13) adds a second layer. Stated in the backup screen's text (built, #277). A backup also carries the wrap of a machine key, if the book has one, never the machine key. In server mode a backup needs the book's password (#375) |
+| The key file and full backups | A backup carries the encrypted book and its wraps together | Only the password's strength and Argon2id protect a backup against offline guessing; the export password (D13) adds a second layer. Stated in the backup screen's text (built, #277). A backup also carries the wrap of a machine key, if the book has one, never the machine key. It leaves out the users' own wraps (D18.5). In server mode a backup needs the book's password (#375) |
 | Books kept by a restore (D13) | A whole book beside the one in use, as it was: encrypted with its own key file, or plain | Owner-only like the book, whose file it is. The restore's screen says that it is kept and that a plain one stays plain, and so does the screen that encrypts a book |
 | Exports the user downloads (D13), and later CSV or QIF output | Files the user takes out of the app | D13 exports are encrypted with their own password. A plain export the user asks for (CSV, later) is their choice; its screen says it is not encrypted |
 | JVM crash files (`hs_err_pid*`) and core dumps | `hs_err` files hold the arguments, environment, loaded paths and some memory; a core dump holds everything, the key included | Crash files go to an owner-only `crash/` folder in the data folder, never to the log folder: logs are made to be safe to read and share, and crash files are not. The docs say nothing in `crash/` is ever to be pasted or attached to an issue. The server's own arguments and environment hold no secret (D18.5). The Money password reaches the importer in-process, as a value in a map, never in the process's environment. The container keeps core dumps off (its entry point sets `ulimit -c 0`, since Docker often sets no limit, and Java is told not to ask for a dump), and the docs say the same for the jar. Build issue 10 (#278) set `-XX:ErrorFile` in the container, and the server makes the folder; the Windows installer sets it when it is built (#361) |

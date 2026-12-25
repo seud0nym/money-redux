@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.github.seud0nym.moneyredux.server.standalone.Guard;
 import io.javalin.Javalin;
@@ -79,7 +80,7 @@ public final class SignedInServer {
       return ServerApp.create(config, log, windows, guard, books, clock, extra);
     }
     SignIn signIn = signIn(log);
-    String token = signIn.sessions().start(new UserAccounts.User(SUBJECT, NAME, "id"));
+    String token = signIn.sessions().start(new UserAccounts.User(SUBJECT, NAME, "id", Uid.next()));
     return ServerApp.create(
         config,
         log,

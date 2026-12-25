@@ -49,9 +49,9 @@ import javax.crypto.spec.GCMParameterSpec;
  * big endian), the holder (UTF-8) and the data key's {@code file_key_id} (16 bytes), so a wrap
  * cannot be moved to another holder or another key.
  *
- * <p>Holders: {@link #PASSWORD} (the book password, through Argon2id), a user's {@code
- * app_user.uid} (their own password, the same way), and {@link #MACHINE} (a 32-byte machine key,
- * used directly as the AES key). The recovery key needs no wrap: it is the data key (D18.3).
+ * <p>Holders: {@link #PASSWORD} (the book password, through Argon2id), a user's (their sign-in
+ * password, the same way: {@link #userHolder}), and {@link #MACHINE} (a 32-byte machine key, used
+ * directly as the AES key). The recovery key needs no wrap: it is the data key (D18.3).
  *
  * <p>The file is JSON:
  *
@@ -127,8 +127,8 @@ public final class KeyFile {
   }
 
   /**
-   * A user's holder: their {@code app_user.uid}, an opaque string, since the book cannot be read
-   * while it is locked.
+   * A user's holder: a uid made for their account in server mode's accounts file, so that the key
+   * file does not say whose it is, and an account made later with the same name is another holder.
    *
    * @throws IllegalArgumentException if it is not a uid
    */
@@ -212,6 +212,22 @@ public final class KeyFile {
     List<Wrap> kept = new ArrayList<>(wraps);
     kept.removeIf(w -> w.holder().equals(holder));
     return new KeyFile(fileKeyId, kept);
+  }
+
+  /** This key file without the wraps of users other than these holders. */
+  public KeyFile keepingUsers(Set<String> holders) {
+    List<Wrap> kept = new ArrayList<>(wraps);
+    kept.removeIf(w -> isUser(w.holder()) && !holders.contains(w.holder()));
+    return new KeyFile(fileKeyId, kept);
+  }
+
+  /** Whether any user has a wrap. */
+  public boolean hasUsers() {
+    return wraps.stream().anyMatch(w -> isUser(w.holder()));
+  }
+
+  private static boolean isUser(String holder) {
+    return !PASSWORD.equals(holder) && !MACHINE.equals(holder);
   }
 
   /** The holders that have a wrap, in the file's order. */

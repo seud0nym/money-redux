@@ -40,6 +40,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
@@ -83,6 +84,12 @@ public final class BookHolder implements AutoCloseable {
 
   /** How long {@link #lock} waits for book requests in flight (an upload, say) to end. */
   static final long LOCK_WAIT_SECONDS = 30;
+
+  /**
+   * How long a sign-in, or a change to an account, waits for a restore, a re-key or an unlock to
+   * end: not longer, as no one else can sign in meanwhile.
+   */
+  private static final long SIGN_IN_WAIT_SECONDS = 10;
 
   private final Path file;
   private final Log log;
@@ -174,9 +181,10 @@ public final class BookHolder implements AutoCloseable {
 
   /**
    * The first step of a rotation: the new recovery key in its grouped form, which the caller
-   * zeroes, and whether the book's machine key stops working once it is finished.
+   * zeroes, whether the book's machine key stops working once it is finished, and whether anyone's
+   * sign-in password then stops unlocking the book.
    */
-  record Rotation(char[] recoveryKey, boolean machineKeyDropped) {}
+  record Rotation(char[] recoveryKey, boolean machineKeyDropped, boolean signInUnlockDropped) {}
 
   /** See {@link #machineKeyFrom}. Set once, before the holder is served. */
   private volatile Supplier<byte[]> machineKeySource = () -> null;
@@ -527,25 +535,62 @@ public final class BookHolder implements AutoCloseable {
       if (!Rekey.settleKept(file, log)) {
         return false;
       }
-      Book opened;
-      try {
-        opened = BookUnlock.withSecret(file, KeyFile.MACHINE, machineKey, log);
-      } catch (BookException | BookKeyException e) {
-        // Logged with its reason by BookUnlock or Book.
-        return false;
-      }
-      try {
-        publish(opened, true);
-        keyFileUnchecked = false;
-      } catch (ApiException e) {
-        // Logged by publish; the book was closed again.
-        return false;
-      }
-      log.event(Code.BOOK_UNLOCKED).emit();
-      return true;
+      return openAs(KeyFile.MACHINE, machineKey);
     } finally {
       attempts.unlock();
     }
+  }
+
+  /**
+   * After a sign-in: unlocks a locked book with the password just used, if that user has a wrap in
+   * the key file (D18.5). Without one, or if the book cannot be opened or served (the reason is
+   * logged), the book stays locked, and the unlock screen asks for its own password. It never
+   * throws for that: the sign-in itself is good.
+   *
+   * @param holder the user's ({@link KeyFile#userHolder})
+   * @param password as {@code PasswordKey.utf8Nfc}; not changed, the caller zeroes it
+   */
+  void unlockWithUserPassword(String holder, byte[] password) {
+    if (state != BookState.LOCKED || !attemptsInTime()) {
+      return;
+    }
+    try {
+      if (state == BookState.LOCKED
+          && Rekey.settleKept(file, log)
+          && finishPendingKeyFile()
+          && keyFileWith(holder) != null) {
+        openAs(holder, password);
+      }
+    } catch (RuntimeException e) {
+      // Such as an import folder that cannot be written: no error handler sees it, so log it here.
+      log.event(Code.BOOK_SIGN_IN_UNLOCK_FAILED).with(Field.EXCEPTION, e).emit();
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
+   * Under attempts, with a locked book: opens it with a holder's secret, and serves it.
+   *
+   * @return false if it stays locked; the reason is logged
+   */
+  private boolean openAs(String holder, byte[] secret) {
+    Book opened;
+    try {
+      opened = BookUnlock.withSecret(file, holder, secret, log);
+    } catch (BookException | BookKeyException e) {
+      // Logged with its reason by BookUnlock or Book.
+      return false;
+    }
+    try {
+      publish(opened, true);
+      keyFileUnchecked = false;
+    } catch (ApiException e) {
+      // Logged by publish; the book was closed again.
+      return false;
+    }
+    log.event(Code.BOOK_UNLOCKED).emit();
+    return true;
   }
 
   /**
@@ -1137,7 +1182,9 @@ public final class BookHolder implements AutoCloseable {
    * data key is made and wrapped with the same password, and held with the current one until {@link
    * #finishRotate}. A machine key's wrap (D18.5) is made again too, if the server's machine key
    * file holds the key that opens the current one; if not, the answer says that the machine key
-   * will stop working, so the user knows before step 2. Throttled like an unlock.
+   * will stop working, so the user knows before step 2. So it does if anyone's sign-in password
+   * unlocks the book: their wraps can be made only from their passwords, so they go. Throttled like
+   * an unlock.
    *
    * @throws ApiException 401 {@code UNLOCK_FAILED}, 409 {@code BOOK_NOT_ENCRYPTED}, {@code
    *     NO_BOOK}, {@code BOOK_KEY_FILE_MISSING} or {@code BOOK_KEY_FILE_INVALID}, 423 {@code
@@ -1165,7 +1212,8 @@ public final class BookHolder implements AutoCloseable {
           dropped = withMachine == null;
           keys = dropped ? keys : withMachine;
         }
-        return new Rotation(pendRekey(true, oldKey, newKey, keys), dropped);
+        return new Rotation(
+            pendRekey(true, oldKey, newKey, keys), dropped, found.keys().hasUsers());
       } catch (RuntimeException e) {
         Arrays.fill(oldKey, (byte) 0);
         if (newKey != null) {
@@ -1321,14 +1369,23 @@ public final class BookHolder implements AutoCloseable {
    *     BOOK_KEY_FILE_MISSING} or {@code BOOK_KEY_FILE_INVALID}, 423 {@code BOOK_LOCKED}
    */
   boolean hasMachineKey() {
+    return hasWrap(KeyFile.MACHINE);
+  }
+
+  private boolean hasWrap(String holder) {
     attempts.lock();
     try {
       requireOpen();
       if (!encrypted) {
         throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
       }
+      if (!finishPendingKeyFile() && !KeyFile.MACHINE.equals(holder)) {
+        // The key file in place is the one before the re-key: no user's wrap in it opens the book,
+        // and the pending one has none.
+        return false;
+      }
       try {
-        return KeyFile.read(file, log).holders().contains(KeyFile.MACHINE);
+        return KeyFile.read(file, log).holders().contains(holder);
       } catch (BookKeyException e) {
         // Logged by KeyFile with its reason; no secret was tried, so nothing is counted.
         throw keyFileError(e.reason());
@@ -1392,6 +1449,191 @@ public final class BookHolder implements AutoCloseable {
       return status();
     } finally {
       attempts.unlock();
+    }
+  }
+
+  // ---- a user's own password (D18.5) -----------------------------------------------------------
+
+  /**
+   * Whether the unlocked book's key file has this user's wrap.
+   *
+   * @throws ApiException as {@link #hasMachineKey}
+   */
+  boolean hasUserWrap(String holder) {
+    return hasWrap(holder);
+  }
+
+  /**
+   * Adds a user's wrap, after the book's password is typed too: their sign-in password then unlocks
+   * the book. It replaces any they had, and the wraps of accounts that are gone are dropped.
+   * Throttled like an unlock.
+   *
+   * @param holder the user's ({@link KeyFile#userHolder})
+   * @param userPassword their sign-in password, already checked
+   * @param holders every account's holder
+   * @param password the book's password; the caller zeroes both
+   * @throws ApiException as {@link #makeMachineKey}, and 409 {@code BOOK_BUSY}
+   */
+  void addUserWrap(
+      String holder,
+      byte[] userPassword,
+      Set<String> holders,
+      byte[] password,
+      String client,
+      boolean exempt) {
+    requireAttemptsInTime();
+    try {
+      Unwrapped found = beginKeyFileChange(password, client, exempt);
+      try {
+        replaceKeyFile(
+            found.keys(),
+            found
+                .keys()
+                .keepingUsers(holders)
+                .withPasswordWrap(holder, userPassword, found.dataKey()));
+        // As for a machine key: a rotation's pending wraps would not carry this one.
+        dropRekeyPending();
+        log.event(Code.BOOK_SIGN_IN_UNLOCK_ON).emit();
+      } finally {
+        Arrays.fill(found.dataKey(), (byte) 0);
+      }
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
+   * Removes a user's wrap, if they have one: their password no longer unlocks the book. Works
+   * whatever the state of the book. Unlike {@link #changeUserWrap}, it fails if the key file cannot
+   * be read, as the wrap may then still be there.
+   *
+   * @throws ApiException 409 {@code BOOK_BUSY} or 500 {@code INTERNAL_ERROR}: nothing is changed
+   */
+  void removeUserWrap(String holder) {
+    requireAttemptsInTime();
+    try {
+      if (state == BookState.NO_BOOK
+          || file == null
+          || !finishPendingKeyFile()
+          || Files.notExists(KeyFile.pathFor(file), LinkOption.NOFOLLOW_LINKS)) {
+        // As in changeUserWrap, no wrap that opens the book is left while a key file is pending.
+        return;
+      }
+      KeyFile keys;
+      try {
+        keys = KeyFile.read(file, log);
+      } catch (BookKeyException e) {
+        // Logged by KeyFile with its reason, which is not told: the user typed nothing wrong, and
+        // what is wrong with the server's files is the operator's to know (D18.8).
+        throw internal();
+      }
+      if (keys.holders().contains(holder)) {
+        replaceKeyFile(keys, keys.without(holder));
+        log.event(Code.BOOK_SIGN_IN_UNLOCK_OFF).emit();
+      }
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
+   * Makes a change to a user's account together with the one it needs to their wrap, if they have
+   * one: the wrap is removed, or made again for a new password. The key file is written first, so a
+   * failure there leaves the account as it was; if the account's change fails, the key file is put
+   * back. Works whatever the state of the book: the wrap itself gives the key.
+   *
+   * @param password the user's current password, already checked; null to remove the wrap
+   * @param newPassword their new one; null to remove the wrap
+   * @throws ApiException 409 {@code BOOK_BUSY} or 500 {@code INTERNAL_ERROR}: nothing is changed;
+   *     or whatever {@code accountChange} throws
+   */
+  void changeUserWrap(String holder, byte[] password, byte[] newPassword, Runnable accountChange) {
+    requireAttemptsInTime();
+    try {
+      // A key file that still waits to take its place has no user's wraps, whether a rotation or a
+      // restore made it, and the one it replaces no longer opens the book.
+      KeyFile before =
+          state != BookState.NO_BOOK && finishPendingKeyFile() ? keyFileWith(holder) : null;
+      if (before == null) {
+        accountChange.run();
+        return;
+      }
+      KeyFile after =
+          newPassword == null
+              ? before.without(holder)
+              : rewrapUser(before, holder, password, newPassword);
+      replaceKeyFile(before, after);
+      try {
+        accountChange.run();
+      } catch (RuntimeException e) {
+        try {
+          replaceKeyFile(after, before);
+        } catch (ApiException again) {
+          // Logged by KeyFile. The user's password does not unlock the book until they turn that
+          // on again.
+          e.addSuppressed(again);
+        }
+        throw e;
+      }
+      if (!after.holders().contains(holder)) {
+        log.event(Code.BOOK_SIGN_IN_UNLOCK_OFF).emit();
+      }
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /**
+   * {@code keys} with the user's wrap made again for their new password. A wrap that their password
+   * does not open is an old one (a key file copied back by hand, say), and goes.
+   */
+  private KeyFile rewrapUser(KeyFile keys, String holder, byte[] password, byte[] newPassword) {
+    byte[] dataKey;
+    try {
+      dataKey = keys.unwrap(holder, password);
+    } catch (BookKeyException e) {
+      log.event(Code.BOOK_UNLOCK_FAILED)
+          .with(Field.BOOK_KEY_REASON, e.reason())
+          .with(Field.EXCEPTION, e)
+          .emit();
+      return keys.without(holder);
+    }
+    try {
+      return keys.withPasswordWrap(holder, newPassword, dataKey);
+    } finally {
+      Arrays.fill(dataKey, (byte) 0);
+    }
+  }
+
+  /**
+   * Under attempts: the book's key file, if it has this holder's wrap; else null. One that cannot
+   * be read is logged by {@link KeyFile}, and holds nobody up: it opens nothing.
+   */
+  private KeyFile keyFileWith(String holder) {
+    if (file == null || Files.notExists(KeyFile.pathFor(file), LinkOption.NOFOLLOW_LINKS)) {
+      return null;
+    }
+    try {
+      KeyFile keys = KeyFile.read(file, log);
+      return keys.holders().contains(holder) ? keys : null;
+    } catch (BookKeyException e) {
+      return null;
+    }
+  }
+
+  /** Takes attempts, which the caller unlocks, unless it is held too long: then false. */
+  private boolean attemptsInTime() {
+    try {
+      return attempts.tryLock(SIGN_IN_WAIT_SECONDS, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  private void requireAttemptsInTime() {
+    if (!attemptsInTime()) {
+      throw conflict(ErrorCode.BOOK_BUSY);
     }
   }
 

@@ -11,6 +11,7 @@ import io.github.seud0nym.moneyredux.common.log.FailureWrapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.PasswordKey;
+import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
@@ -27,10 +28,13 @@ import java.security.SecureRandom;
 import java.text.Normalizer;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Server mode's local accounts (docs/architecture.md, Sign-in), in one owner-only JSON file in the
@@ -38,8 +42,8 @@ import java.util.Map;
  * credential. Of a password it keeps only a random salt and the Argon2id hash made with it:
  *
  * <pre>{@code
- * {"format":1,"accounts":[{"name":"...","memoryKib":65536,"iterations":3,"parallelism":4,
- *   "salt":"<base64>","hash":"<base64>"}]}
+ * {"format":1,"accounts":[{"name":"...","holder":"<uid>","memoryKib":65536,"iterations":3,
+ *   "parallelism":4,"salt":"<base64>","hash":"<base64>"}]}
  * }</pre>
  *
  * <p>Names are matched ignoring case. Nothing here logs or throws a name, a password, a hash or a
@@ -72,8 +76,10 @@ final class UserAccounts {
    * @param id tells the account from one made later with the same name. Random, and not in the
    *     file: a restart gives new ones, but it ends every session too, so nobody still holds an old
    *     one
+   * @param holder whose wrap it is in the book's key file, if they have one ({@link
+   *     KeyFile#userHolder}). Random too, but in the file, and never sent to a client
    */
-  record User(String subject, String name, String id) {}
+  record User(String subject, String name, String id, String holder) {}
 
   private record Account(User user, PasswordKey.Params params, byte[] salt, byte[] hash) {}
 
@@ -118,7 +124,7 @@ final class UserAccounts {
     this.log = log;
     this.nobody =
         new Account(
-            new User("", "", ""),
+            new User("", "", "", ""),
             params,
             random(PasswordKey.SALT_BYTES),
             random(PasswordKey.KEY_BYTES));
@@ -130,6 +136,21 @@ final class UserAccounts {
 
   boolean isEmpty() {
     return accounts.isEmpty();
+  }
+
+  /** Every account's {@link User#holder}. */
+  Set<String> holders() {
+    return accounts.values().stream().map(a -> a.user().holder()).collect(Collectors.toSet());
+  }
+
+  /**
+   * Writes the accounts as they are: one from before accounts had a {@link User#holder} was given
+   * one when it was read, which must be in the file before a wrap is made for it.
+   *
+   * @throws FileException the file could not be written
+   */
+  void keepHolders() {
+    save(accounts);
   }
 
   /** Everyone with an account, in the order made. */
@@ -170,7 +191,7 @@ final class UserAccounts {
       throw new ApiException(409, ErrorCode.USER_EXISTS, Map.of());
     }
     byte[] salt = random(PasswordKey.SALT_BYTES);
-    User user = new User(subject, name, newId());
+    User user = new User(subject, name, newId(), Uid.next());
     Map<String, Account> changed = new LinkedHashMap<>(accounts);
     changed.put(
         subject, new Account(user, params, salt, PasswordKey.derive(password, salt, params)));
@@ -179,15 +200,13 @@ final class UserAccounts {
   }
 
   /**
-   * Removes an account, once the file no longer has it.
+   * The user to be removed, if they may be.
    *
    * @param id the {@link User#id} of the account, so that one made since with its name stays
-   * @return the user removed
    * @throws ApiException 409 {@code USER_GONE}, or {@code LAST_USER}: without an account nobody
    *     could sign in
-   * @throws FileException the file could not be written; the account is still there
    */
-  User remove(String id) {
+  User removable(String id) {
     Account account =
         accounts.values().stream()
             .filter(a -> a.user().id().equals(id))
@@ -196,10 +215,18 @@ final class UserAccounts {
     if (accounts.size() == 1) {
       throw new ApiException(409, ErrorCode.LAST_USER, Map.of());
     }
-    Map<String, Account> changed = new LinkedHashMap<>(accounts);
-    changed.remove(account.user().subject());
-    save(changed);
     return account.user();
+  }
+
+  /**
+   * Removes the account of a {@link #removable} user, once the file no longer has it.
+   *
+   * @throws FileException the file could not be written; the account is still there
+   */
+  void remove(User user) {
+    Map<String, Account> changed = new LinkedHashMap<>(accounts);
+    changed.remove(user.subject());
+    save(changed);
   }
 
   /**
@@ -281,9 +308,13 @@ final class UserAccounts {
         throw new FileException(null);
       }
       Map<String, Account> out = new LinkedHashMap<>();
+      Set<String> holders = new HashSet<>();
       for (JsonNode node : list) {
         String name = node.path("name").asText();
-        User user = new User(subject(name), name, newId());
+        // Not there: the file is from before accounts had one.
+        String holder =
+            node.has("holder") ? KeyFile.userHolder(node.path("holder").asText()) : Uid.next();
+        User user = new User(subject(name), name, newId(), holder);
         PasswordKey.Params params =
             new PasswordKey.Params(
                 node.path("memoryKib").asInt(),
@@ -292,6 +323,7 @@ final class UserAccounts {
         byte[] salt = Base64.getDecoder().decode(node.path("salt").asText());
         byte[] hash = Base64.getDecoder().decode(node.path("hash").asText());
         if (name.isEmpty()
+            || !holders.add(holder)
             || !params.affordable(maxHeapBytes)
             || salt.length != PasswordKey.SALT_BYTES
             || hash.length != PasswordKey.KEY_BYTES
@@ -315,6 +347,7 @@ final class UserAccounts {
     for (Account a : changed.values()) {
       list.addObject()
           .put("name", a.user().name())
+          .put("holder", a.user().holder())
           .put("memoryKib", a.params().memoryKib())
           .put("iterations", a.params().iterations())
           .put("parallelism", a.params().parallelism())
