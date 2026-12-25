@@ -190,6 +190,11 @@ occurrence), `BILL_LINK_OCCURRENCE_UNKNOWN`, `BILL_LINK_SCHEDULE_NOT_STAGED`, `B
 `entity=SCHEDULE`: `SCHEDULE_EDIT_ON_RULE` and `SCHEDULE_EDIT_MOVED` (later BILL rows, not staged as exceptions) and
 `SCHEDULE_SKIP_RECORDED`.
 
+Schema `0013_schedule_line_transfer.sql`: `schedule_split.transfer_account_id`, the account a line of a bill transfers
+to, from the `TRN_XFER` partner of the template's split child. It ties a loan payment to its loan. Counted under
+`entity=SCHEDULE`: `SCHEDULE_LINE_TRANSFER` per line, and `TRANSFER_SIDE_NOT_STAGED` for one whose other account is not
+staged or is the bill's own.
+
 ### Classifications, split transfers, loyalty (step 3b, schema `0002_classifications_loyalty.sql`)
 
 | Staging | Rule |

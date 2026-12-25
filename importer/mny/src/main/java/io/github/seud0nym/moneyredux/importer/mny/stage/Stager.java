@@ -67,8 +67,9 @@ public final class Stager {
           "/schema/0009_bill_links.sql",
           "/schema/0010_holding_values.sql",
           "/schema/0011_card_payment.sql",
-          "/schema/0012_category_grouping.sql");
-  static final String SCHEMA_VERSION = "12";
+          "/schema/0012_category_grouping.sql",
+          "/schema/0013_schedule_line_transfer.sql");
+  static final String SCHEMA_VERSION = "13";
   private static final int MAX_CHECK_IDS = 20;
 
   /** Columns the transform reads. Names are Money's (see docs/money-notes.md). */
@@ -1519,13 +1520,15 @@ public final class Stager {
     try (PreparedStatement ps =
         conn.prepareStatement(
             "INSERT INTO schedule_split (schedule_id, split_no,"
-                + " category_id, amount_cents, memo) VALUES (?, ?, ?, ?, ?)")) {
+                + " category_id, amount_cents, memo, transfer_account_id)"
+                + " VALUES (?, ?, ?, ?, ?, ?)")) {
       for (Schedules.Split x : t.schedules().splits()) {
         ps.setLong(1, x.scheduleId());
         ps.setInt(2, x.splitNo());
         setLong(ps, 3, x.categoryId());
         ps.setLong(4, x.amountCents());
         setText(ps, 5, x.memo());
+        setLong(ps, 6, x.transferAccountId());
         ps.addBatch();
       }
       ps.executeBatch();

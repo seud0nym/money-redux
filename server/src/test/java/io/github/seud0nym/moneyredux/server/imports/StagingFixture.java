@@ -35,7 +35,8 @@ final class StagingFixture implements AutoCloseable {
           "0009_bill_links.sql",
           "0010_holding_values.sql",
           "0011_card_payment.sql",
-          "0012_category_grouping.sql");
+          "0012_category_grouping.sql",
+          "0013_schedule_line_transfer.sql");
 
   /** The fixture's {@code meta.source_identity}: one synthetic Money file. */
   static final String IDENTITY = "0123456789abcdef".repeat(4);
@@ -66,7 +67,7 @@ final class StagingFixture implements AutoCloseable {
       for (String script : SCRIPTS) {
         apply(script);
       }
-      exec("insert into meta (key, value) values ('schema_version', '12')");
+      exec("insert into meta (key, value) values ('schema_version', '13')");
       exec("insert into meta (key, value) values ('source_identity', '" + IDENTITY + "')");
       exec("insert into meta (key, value) values ('extractor_version', 'test')");
       exec("insert into meta (key, value) values ('source_mtime', '" + SAVED_AT + "')");
@@ -393,6 +394,18 @@ final class StagingFixture implements AutoCloseable {
         splitNo,
         categoryId,
         amountCents);
+  }
+
+  /** An uncategorised line of a schedule that transfers to an account. */
+  StagingFixture scheduleTransferLine(
+      long scheduleId, int splitNo, long transferAccountId, long amountCents) {
+    return scheduleSplit(scheduleId, splitNo, null, amountCents)
+        .exec(
+            "update schedule_split set transfer_account_id = ? where schedule_id = ?"
+                + " and split_no = ?",
+            transferAccountId,
+            scheduleId,
+            splitNo);
   }
 
   StagingFixture budget(long id, boolean live, String startsOn) {

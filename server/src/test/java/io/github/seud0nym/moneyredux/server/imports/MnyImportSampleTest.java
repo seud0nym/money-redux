@@ -14,6 +14,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE_ALIAS;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SAVINGS_GOAL;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
+import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE_SPLIT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SECURITY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
@@ -258,17 +259,53 @@ class MnyImportSampleTest {
               .fetchCount(
                   TXN, TXN.SCHEDULE_ID.isNotNull(), TXN.SCHEDULE_OCCURRENCE_ON.eq(TXN.POSTED_ON)));
       assertEquals(14L, r.count(ImportCount.SCHEDULE_LINK));
-      // Amount methods: no schedule keeps 'loan' while every sample loan's interest rule is manual.
+      // Each loan's interest rule comes from its payment schedule: monthly or every n weeks. The
+      // other four (yearly, quarterly, four-monthly, twice-monthly) have no rule in the app, so
+      // their schedules keep staging's lines (issue 101).
+      Map<String, String> rules = new java.util.TreeMap<>();
+      bk.dsl()
+          .select(ACCOUNT.NAME, LOAN.INTEREST_RULE)
+          .from(LOAN)
+          .join(ACCOUNT)
+          .on(ACCOUNT.ID.eq(LOAN.ACCOUNT_ID))
+          .fetch()
+          .forEach(l -> rules.put(l.value1(), l.value2()));
+      assertEquals(
+          Map.of(
+              "Car Loan", "monthly_rate",
+              "Mortgage", "monthly_rate",
+              "Loan - Weekly Payments", "daily_365",
+              "Loan - Fortnightly Payments", "daily_365",
+              "Loan - Annual Payments", "manual",
+              "Loan - Four Monthly Payments", "manual",
+              "Loan - Quarterly Payments", "manual",
+              "Loan - Twice Monthly Payments", "manual"),
+          rules);
+      assertEquals(4L, r.count(ImportCount.LOAN_INTEREST_MANUAL));
+      assertEquals(4L, r.count(ImportCount.SCHEDULE_LOAN_PAYMENT));
+      // Every loan's schedule transfers its principal to the loan; the four worked out say so.
+      assertEquals(
+          8,
+          bk.dsl()
+              .fetchCount(
+                  SCHEDULE_SPLIT
+                      .join(LOAN)
+                      .on(LOAN.ACCOUNT_ID.eq(SCHEDULE_SPLIT.TRANSFER_ACCOUNT_ID))));
+      for (String part : new String[] {"principal", "interest"}) {
+        assertEquals(
+            4, bk.dsl().fetchCount(SCHEDULE_SPLIT, SCHEDULE_SPLIT.LOAN_PART.eq(part)), part);
+      }
+      // Amount methods.
       assertEquals(
           1,
           bk.dsl()
               .fetchCount(
                   SCHEDULE, SCHEDULE.AMOUNT_METHOD.eq("average"), SCHEDULE.ESTIMATE_COUNT.eq(3L)));
       assertEquals(1, bk.dsl().fetchCount(SCHEDULE, SCHEDULE.AMOUNT_METHOD.eq("average")));
-      assertEquals(0, bk.dsl().fetchCount(SCHEDULE, SCHEDULE.AMOUNT_METHOD.eq("loan")));
-      assertEquals(14, bk.dsl().fetchCount(SCHEDULE, SCHEDULE.AMOUNT_METHOD.eq("fixed")));
+      assertEquals(4, bk.dsl().fetchCount(SCHEDULE, SCHEDULE.AMOUNT_METHOD.eq("loan")));
+      assertEquals(10, bk.dsl().fetchCount(SCHEDULE, SCHEDULE.AMOUNT_METHOD.eq("fixed")));
       assertEquals(0, bk.dsl().fetchCount(SCHEDULE, SCHEDULE.AMOUNT_METHOD.eq("card_spending")));
-      assertEquals(8L, r.count(ImportCount.SCHEDULE_LOAN_METHOD_FIXED));
+      assertEquals(4L, r.count(ImportCount.SCHEDULE_LOAN_METHOD_FIXED));
 
       assertTrue(bk.dsl().fetchCount(BUDGET_LINE) > 0);
       // The book started with no budget groups, so every one came from Money.

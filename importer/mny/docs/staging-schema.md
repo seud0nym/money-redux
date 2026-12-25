@@ -2,7 +2,7 @@
 
 `staging.sqlite` is the extractor's output and its contract with any consumer: a loader for a budgeting app, a
 report, an export. This page explains what each table means, the units and signs it uses, and what can be null. The
-DDL in `schema/0001_staging.sql` to `schema/0012_category_grouping.sql` is the authority. Where this page and the DDL disagree,
+DDL in `schema/0001_staging.sql` to `schema/0013_schedule_line_transfer.sql` is the authority. Where this page and the DDL disagree,
 the DDL wins and this page is wrong.
 
 Staging is target-neutral. It drops nothing Money holds that the extractor understands. A consumer filters what it
@@ -15,7 +15,7 @@ cannot use; the extractor never filters for a target.
 - **Only published when it passes.** The extractor builds staging in a temp file and moves it into place only when
   every count reconciles with the raw archive and every integrity check passes. A failed run leaves the previous file
   untouched, so a `staging.sqlite` that exists has passed.
-- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `12`. The schema files are applied in order,
+- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `13`. The schema files are applied in order,
   and each later file only adds tables and columns. A consumer should check the version and refuse one it does not
   know.
 - **SQLite 3.37 or later.** All tables are `STRICT`. Open the file read-only, with `PRAGMA foreign_keys = ON` if you
@@ -52,7 +52,7 @@ Key and value pairs about the run. It holds no financial data and never the sour
 
 | Key | Value |
 |---|---|
-| `schema_version` | `12` |
+| `schema_version` | `13` |
 | `extractor_version` | the extractor's version |
 | `extracted_at` | when the raw archive was made, UTC ISO-8601 |
 | `source_size_bytes` | size of the Money file |
@@ -299,7 +299,7 @@ current state). Account, payee, amount, memo and categories come from the bill's
 |---|---|---|
 | `id` | no | `hbill` of the bill's head row |
 | `account_id` | yes | null: a bill with no "pay from" account |
-| `transfer_account_id` | yes | set for a scheduled transfer |
+| `transfer_account_id` | yes | Set for a bill that is a transfer as a whole, which has no `schedule_split` lines. A transfer among a bill's lines is on the line. |
 | `payee_id`, `memo` | yes | |
 | `amount_cents` | no | The next payment, signed for `account_id`. An estimated bill uses Money's estimate. |
 | `frequency`, `interval_count` | no | Every `interval_count` × `frequency`: fortnightly is `weekly` 2, quarterly `monthly` 3, twice a year `monthly` 6. `semi_monthly` is twice a month. |
@@ -309,7 +309,7 @@ current state). Account, payee, amount, memo and categories come from the bill's
 | `end_on` | yes | |
 | `max_occurrences`, `occurrences_done` | | a bill with a fixed number of payments |
 | `auto_enter` | no | Money enters it automatically |
-| `is_active` | no | 0 once ended, abandoned (long overdue), or on a closed account |
+| `is_active` | no | 0 once ended, abandoned (long overdue), or on or transferring as a whole to a closed account. A line that transfers to one does not end the schedule. |
 | `src_frq`, `src_frq_inst` | yes | raw `frq` and `cFrqInst` |
 | `amount_method` | no | Version 9. How the amount is worked out: `fixed` (as Money holds it); `average` (Money's average of the last `estimate_count` payments; `amount_cents` is the current figure); `card_spending` (a credit card payment taking the card planner's estimated spending); `loan` (principal and interest worked out from the loan's terms for each payment; `schedule_split` holds the next one). A card payment with an amount of its own is `fixed`. |
 | `estimate_count` | yes | Version 9. Payments averaged, for `average` only |
@@ -325,9 +325,13 @@ them. `next_due_on` already allows for them.
 
 ### `schedule_split`
 
-The schedule's category lines, summing to `amount_cents`. For a loan payment, the principal and interest lines are
-worked out for the next due date from the loan's terms and the rule under `loan`. A loan with no rate, or paid daily,
-keeps Money's template lines.
+The schedule's lines, summing to `amount_cents`: `schedule_id`, `split_no` (from 0), `category_id`, `amount_cents`,
+`memo` and `transfer_account_id` (version 13), the account a transfer line's other side is in, null for any other line.
+A transfer line to an account that was not staged has none, and is counted.
+
+For a loan payment, the principal line transfers to the loan account, which ties the schedule to its loan. The
+principal and interest lines are worked out for the next due date from the loan's terms and the rule under `loan`; the
+schedule's `amount_method` is then `loan`. A loan with no rate, or paid daily, keeps Money's template lines.
 
 ## Budgets
 
@@ -443,6 +447,7 @@ staging if any returns rows. A consumer can rerun them.
 | `v_chk_classification_slots` | a value of a known classification is used only in that classification's slot; a sub-value is in its parent's classification |
 | `v_chk_schedule_amount_method` | a schedule has `estimate_count` exactly when its `amount_method` is `average` |
 | `v_chk_txn_schedule` | a transaction with an occurrence date has a schedule |
+| `v_chk_schedule_line_transfers` | a schedule's line does not transfer to the schedule's own account, and a schedule whose `amount_method` is `loan` has a line that transfers to a loan |
 | `v_chk_holding_value` | a holding's `price_as_of` is its security's latest price date (null when it has none) |
 
 The run also checks that every staged table's row count reconciles with the raw archive, counting the rows left out

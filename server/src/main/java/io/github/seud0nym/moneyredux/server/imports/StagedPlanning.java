@@ -54,7 +54,12 @@ record StagedPlanning(
       Long estimateCount) {}
 
   record ScheduleSplit(
-      long scheduleId, long splitNo, Long categoryId, long amountCents, String memo) {}
+      long scheduleId,
+      long splitNo,
+      Long categoryId,
+      long amountCents,
+      String memo,
+      Long transferAccountId) {}
 
   record Budget(long id, boolean live, String startsOn) {}
 
@@ -126,9 +131,9 @@ record StagedPlanning(
                         opt(r, 18))),
         rows(
                 db,
-                "LLLLS",
-                "select schedule_id, split_no, category_id, amount_cents, memo from schedule_split"
-                    + " order by schedule_id, split_no")
+                "LLLLSL",
+                "select schedule_id, split_no, category_id, amount_cents, memo, transfer_account_id"
+                    + " from schedule_split order by schedule_id, split_no")
             .map(
                 r ->
                     new ScheduleSplit(
@@ -136,7 +141,8 @@ record StagedPlanning(
                         lng(r, 1),
                         groupings.drop(opt(r, 2), ImportCount.SCHEDULE_SPLIT_CATEGORY_GROUPING),
                         lng(r, 3),
-                        str(r, 4))),
+                        str(r, 4),
+                        opt(r, 5))),
         rows(db, "LLS", "select id, is_live, starts_on from budget order by id")
             .map(r -> new Budget(lng(r, 0), bool(r, 1), str(r, 2))),
         rows(db, "LLSS", "select id, budget_id, kind, name from budget_group order by id")

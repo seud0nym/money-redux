@@ -136,7 +136,10 @@ public final class ImportException extends RuntimeException implements FailureWr
     ACCOUNT_VALUE_MISMATCH,
     /** A schedule with a negative count of occurrences done. */
     SCHEDULE_OCCURRENCES_NEGATIVE,
-    /** A scheduled transfer whose lines have not exactly one uncategorised line to carry it. */
+    /**
+     * A scheduled transfer whose lines have not exactly one uncategorised line to carry it, or a
+     * line with both a transfer account and a category.
+     */
     SCHEDULE_TRANSFER_LINE,
     /** After the import, a schedule's next date, amount or lines differ from staging's. */
     SCHEDULE_MISMATCH,

@@ -487,9 +487,16 @@ class MnyImportExtrasTest {
         .set("schedule", 601, "month_day", 15L);
   }
 
+  /**
+   * As {@link #withLoan}, the schedule's lines worked out from the loan's terms by staging; the
+   * test adds them.
+   */
+  private StagingFixture withLoanPayment() {
+    return withLoan().set("schedule", 601, "amount_method", "loan");
+  }
+
   @Test
   void loanWithoutALinkedPaymentScheduleIsManualAndKeepsStagingsLines() {
-    // Staging 7's shape: the payment's principal line is uncategorised and names no loan.
     ImportResult r =
         run(withLoan().scheduleSplit(601, 0, null, -15_000).scheduleSplit(601, 1, 302L, -5_000));
     var loan = bk.dsl().selectFrom(LOAN).fetchSingle();
@@ -532,9 +539,8 @@ class MnyImportExtrasTest {
     // Interest on 10,000.00 at 6% for a month: 50.00; principal 150.00.
     ImportResult r =
         run(
-            withLoan()
-                .set("schedule", 601, "transfer_account_id", 103L)
-                .scheduleSplit(601, 0, null, -15_000)
+            withLoanPayment()
+                .scheduleTransferLine(601, 0, 103, -15_000)
                 .scheduleSplit(601, 1, 302L, -5_000));
     assertEquals("monthly_rate", bk.dsl().selectFrom(LOAN).fetchSingle().getInterestRule());
     assertEquals("loan", schedule(601).getAmountMethod());
@@ -551,21 +557,18 @@ class MnyImportExtrasTest {
   void loanPaymentWhoseStagedSplitTheAppWorksOutDifferentlyStops() {
     assertStops(
         ImportException.Reason.SCHEDULE_MISMATCH,
-        withLoan()
-            .set("schedule", 601, "transfer_account_id", 103L)
-            .scheduleSplit(601, 0, null, -14_000)
+        withLoanPayment()
+            .scheduleTransferLine(601, 0, 103, -14_000)
             .scheduleSplit(601, 1, 302L, -6_000));
   }
 
   @Test
-  void weeklyLoanPaymentIsDaily365AndQuarterlyIsManual() {
+  void weeklyLoanPaymentIsDaily365() {
     // Weekly interest on 10,000.00 at 6%: 10,000 x 6% x 7 / 365 = 11.51.
     run(
-        withLoan()
-            .exec(
-                "update schedule set frequency = 'weekly', month_day = null,"
-                    + " transfer_account_id = 103 where id = 601")
-            .scheduleSplit(601, 0, null, -18_849)
+        withLoanPayment()
+            .exec("update schedule set frequency = 'weekly', month_day = null where id = 601")
+            .scheduleTransferLine(601, 0, 103, -18_849)
             .scheduleSplit(601, 1, 302L, -1_151));
     assertEquals("daily_365", bk.dsl().selectFrom(LOAN).fetchSingle().getInterestRule());
   }
@@ -573,14 +576,108 @@ class MnyImportExtrasTest {
   @Test
   void quarterlyLoanPaymentIsManualAndKeepsItsLines() {
     run(
-        withLoan()
-            .exec(
-                "update schedule set interval_count = 3, transfer_account_id = 103 where id = 601")
-            .scheduleSplit(601, 0, null, -5_000)
+        withLoanPayment()
+            .set("schedule", 601, "interval_count", 3)
+            .scheduleTransferLine(601, 0, 103, -5_000)
             .scheduleSplit(601, 1, 302L, -15_000));
     assertEquals("manual", bk.dsl().selectFrom(LOAN).fetchSingle().getInterestRule());
     assertEquals("fixed", schedule(601).getAmountMethod());
-    assertEquals(-5_000L, lines(601).get(0).getAmountCents());
+    ScheduleSplitRecord principal = lines(601).get(0);
+    assertEquals(-5_000L, principal.getAmountCents());
+    assertEquals(id(ACCOUNT, 103), principal.getTransferAccountId());
+    assertNull(principal.getLoanPart());
+  }
+
+  @Test
+  void loanPaymentStagingCouldNotWorkOutIsManualAndKeepsItsLines() {
+    // Money's own template lines: a rule for the loan would give other figures and stop the import.
+    ImportResult r =
+        run(withLoan().scheduleTransferLine(601, 0, 103, -20_000).scheduleSplit(601, 1, 302L, 0));
+    assertEquals("manual", bk.dsl().selectFrom(LOAN).fetchSingle().getInterestRule());
+    assertEquals("fixed", schedule(601).getAmountMethod());
+    assertEquals(id(ACCOUNT, 103), lines(601).get(0).getTransferAccountId());
+    assertEquals(1L, r.count(ImportCount.LOAN_INTEREST_MANUAL));
+  }
+
+  @Test
+  void loanWhoseNextPaymentIsDueOnTheDayItOpenedIsManualAndKeepsItsLines() {
+    // Staging counts the opening debt before that day; the app's balance before it is nothing.
+    ImportResult r =
+        run(
+            withLoanPayment()
+                .set("account", 103, "opened_on", "2024-02-15")
+                .scheduleTransferLine(601, 0, 103, -15_000)
+                .scheduleSplit(601, 1, 302L, -5_000));
+    assertEquals("manual", bk.dsl().selectFrom(LOAN).fetchSingle().getInterestRule());
+    assertEquals("fixed", schedule(601).getAmountMethod());
+    assertEquals(-5_000L, lines(601).get(1).getAmountCents());
+    assertEquals(1L, r.count(ImportCount.LOAN_INTEREST_MANUAL));
+  }
+
+  @Test
+  void loanWhoseNextPaymentIsDueTheDayAfterItOpenedIsWorkedOut() {
+    run(
+        withLoanPayment()
+            .set("account", 103, "opened_on", "2024-02-14")
+            .scheduleTransferLine(601, 0, 103, -15_000)
+            .scheduleSplit(601, 1, 302L, -5_000));
+    assertEquals("monthly_rate", bk.dsl().selectFrom(LOAN).fetchSingle().getInterestRule());
+  }
+
+  @Test
+  void twoLoansWithTheSameInterestCategoryEachHaveTheirOwnPaymentSchedule() {
+    ImportResult r =
+        run(
+            withLoanPayment()
+                .scheduleTransferLine(601, 0, 103, -15_000)
+                .scheduleSplit(601, 1, 302L, -5_000)
+                .account(104, "CANARY_LOAN_2", "loan", "2024-01-01", -500_000)
+                .loan(104, 12_000_000L, 10_000L, 302L)
+                .schedule(602, 101L, -10_000, "monthly", 1, "2024-02-20", "2024-02-20")
+                .set("schedule", 602, "month_day", 20L)
+                .set("schedule", 602, "amount_method", "loan")
+                .scheduleTransferLine(602, 0, 104, -5_000)
+                .scheduleSplit(602, 1, 302L, -5_000));
+    assertEquals(2, bk.dsl().fetchCount(LOAN, LOAN.INTEREST_RULE.eq("monthly_rate")));
+    assertEquals(id(ACCOUNT, 103), lines(601).get(0).getTransferAccountId());
+    assertEquals(id(ACCOUNT, 104), lines(602).get(0).getTransferAccountId());
+    assertEquals(2L, r.count(ImportCount.SCHEDULE_LOAN_PAYMENT));
+  }
+
+  @Test
+  void scheduleThatPaysTwoLoansIsThePaymentOfNeither() {
+    run(
+        withLoanPayment()
+            .account(104, "CANARY_LOAN_2", "loan", "2024-01-01", -500_000)
+            .loan(104, 12_000_000L, 10_000L, 302L)
+            .scheduleTransferLine(601, 0, 103, -10_000)
+            .scheduleSplit(601, 1, 302L, -5_000)
+            .scheduleTransferLine(601, 2, 104, -5_000));
+    assertEquals(2, bk.dsl().fetchCount(LOAN, LOAN.INTEREST_RULE.eq("manual")));
+    assertEquals("fixed", schedule(601).getAmountMethod());
+    assertEquals(id(ACCOUNT, 104), lines(601).get(2).getTransferAccountId());
+  }
+
+  @Test
+  void transferAmongTheLinesOfAnyScheduleKeepsItsAccount() {
+    run(
+        withLoan()
+            .account(104, "CANARY_SAVINGS", "bank", "2024-01-01", 0)
+            .scheduleTransferLine(601, 0, 104, -5_000)
+            .scheduleSplit(601, 1, 302L, -15_000));
+    List<ScheduleSplitRecord> lines = lines(601);
+    assertEquals(id(ACCOUNT, 104), lines.get(0).getTransferAccountId());
+    assertNull(lines.get(0).getLoanPart());
+    assertNull(lines.get(1).getTransferAccountId());
+  }
+
+  @Test
+  void transferLineWithACategoryStops() {
+    assertStops(
+        ImportException.Reason.SCHEDULE_TRANSFER_LINE,
+        withLoanPayment()
+            .scheduleTransferLine(601, 0, 103, -20_000)
+            .exec("update schedule_split set category_id = 302"));
   }
 
   @Test
@@ -728,10 +825,8 @@ class MnyImportExtrasTest {
   void loanMethodOnAMonthlyRateLoanStaysLoan() {
     ImportResult r =
         run(
-            withLoan()
-                .set("schedule", 601, "amount_method", "loan")
-                .set("schedule", 601, "transfer_account_id", 103L)
-                .scheduleSplit(601, 0, null, -15_000)
+            withLoanPayment()
+                .scheduleTransferLine(601, 0, 103, -15_000)
                 .scheduleSplit(601, 1, 302L, -5_000));
     assertEquals("monthly_rate", bk.dsl().selectFrom(LOAN).fetchSingle().getInterestRule());
     assertEquals("loan", schedule(601).getAmountMethod());

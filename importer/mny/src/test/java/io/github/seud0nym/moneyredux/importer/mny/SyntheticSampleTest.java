@@ -458,6 +458,37 @@ class SyntheticSampleTest {
           strings(c, "SELECT id FROM category WHERE is_grouping = 0 AND parent_id IS NULL"),
           "every other category is under one of them");
 
+      // Each loan's payment schedule names the loan on its principal line, and only there: no
+      // schedule is worked out from a loan without one.
+      assertEquals(
+          List.of(
+              "Car Loan|monthly|1|0",
+              "Loan - Annual Payments|yearly|1|0",
+              "Loan - Fortnightly Payments|weekly|2|0",
+              "Loan - Four Monthly Payments|monthly|4|0",
+              "Loan - Quarterly Payments|monthly|3|0",
+              "Loan - Twice Monthly Payments|semi_monthly|1|0",
+              "Loan - Weekly Payments|weekly|1|0",
+              "Mortgage|monthly|1|0"),
+          strings(
+              c,
+              "SELECT a.name || '|' || sc.frequency || '|' || sc.interval_count || '|'"
+                  + " || s.split_no FROM schedule_split s"
+                  + " JOIN schedule sc ON sc.id = s.schedule_id"
+                  + " JOIN loan l ON l.account_id = s.transfer_account_id"
+                  + " JOIN account a ON a.id = l.account_id"
+                  + " WHERE sc.amount_method = 'loan' AND s.category_id IS NULL ORDER BY a.name"),
+          "loan payment schedules and their loans");
+      assertEquals(
+          List.of("Company Superannuation (Contributions)|2026-12-31|0"),
+          strings(
+              c,
+              "SELECT a.name || '|' || sc.next_due_on || '|' || s.amount_cents"
+                  + " FROM schedule_split s JOIN schedule sc ON sc.id = s.schedule_id"
+                  + " JOIN account a ON a.id = s.transfer_account_id"
+                  + " WHERE a.kind <> 'loan'"),
+          "the pay deposit's transfer line");
+
       // Loans: every loan account has terms.
       List<String> loansWithoutTerms =
           strings(

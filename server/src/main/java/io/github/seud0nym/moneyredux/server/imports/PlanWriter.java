@@ -16,10 +16,12 @@ import io.github.seud0nym.moneyredux.server.schedule.Occurrences;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Loans and their rates, then schedules and their lines, then the links from entered bill payments
@@ -30,12 +32,6 @@ import java.util.Objects;
  */
 final class PlanWriter {
 
-  /**
-   * A loan's interest rule and the one schedule that pays it, or null when no payment is worked
-   * out.
-   */
-  private record LoanPlan(String rule, Long paymentScheduleId) {}
-
   private final Ctx c;
   private final Staged s;
   private final StagedPlanning p;
@@ -44,7 +40,9 @@ final class PlanWriter {
   private final Map<Long, Long> categories;
   private final Map<Long, Long> txns;
 
-  private final Map<Long, LoanPlan> loanPlans = new HashMap<>();
+  /** The loan each worked-out payment schedule pays, by staged schedule id. */
+  private final Map<Long, StagedPlanning.Loan> loanPayments = new HashMap<>();
+
   private final Map<Long, Long> schedules = new HashMap<>();
   private long loanRates;
 
@@ -74,12 +72,13 @@ final class PlanWriter {
 
   /**
    * One loan row per staged loan, and one rate from the account's opening date. The interest rule
-   * comes from the loan's payment schedule: the one active schedule that transfers into the loan
-   * and has a line in its interest category. Monthly x 1 is {@code monthly_rate}, weekly x n {@code
-   * daily_365}; anything else, no such schedule, more than one, or no rate is {@code manual}, and
-   * the schedule's lines are kept as staged. Staging 7 does not say which loan a loan payment's
-   * principal line pays (the line has no transfer account), so on its files every loan is {@code
-   * manual} and keeps staging's worked-out lines.
+   * comes from the loan's payment schedule: the one active schedule with a line that transfers to
+   * the loan and a line in its interest category. Monthly x 1 is {@code monthly_rate}, weekly x n
+   * {@code daily_365}; anything else, no such schedule, more than one, or no rate is {@code
+   * manual}, and the schedule's lines are kept as staged. So is a payment that staging did not work
+   * out itself (its amount method is not {@code loan}): its lines are Money's own, which the app's
+   * figures would not match. And so is a loan whose next payment is due by the day it was opened:
+   * staging counts the opening debt in the balance before that day, and the app does not.
    */
   private void loans() {
     Map<Long, List<ScheduleSplit>> lines = linesBySchedule();
@@ -87,32 +86,33 @@ final class PlanWriter {
     for (Staged.Account a : s.accounts()) {
       openedOn.put(a.id(), a.openedOn());
     }
+    Set<Long> loanAccounts = new HashSet<>();
+    p.loans().forEach(l -> loanAccounts.add(l.accountId()));
     for (StagedPlanning.Loan loan : p.loans()) {
       List<Schedule> payments = new ArrayList<>();
       for (Schedule sc : p.schedules()) {
-        if (sc.active()
-            && Objects.equals(sc.transferAccountId(), loan.accountId())
-            && loan.interestCategoryId() != null
-            && lines.getOrDefault(sc.id(), List.of()).stream()
-                .anyMatch(l -> loan.interestCategoryId().equals(l.categoryId()))) {
+        if (sc.active() && pays(lines.getOrDefault(sc.id(), List.of()), loan, loanAccounts)) {
           payments.add(sc);
         }
       }
       String rule = "manual";
-      Long payment = null;
-      if (payments.size() == 1 && loan.annualRateE6() != null) {
+      if (payments.size() == 1
+          && loan.annualRateE6() != null
+          && "loan".equals(payments.get(0).amountMethod())
+          && payments.get(0).nextDueOn().compareTo(openedOn.get(loan.accountId())) > 0) {
         Schedule sc = payments.get(0);
         if ("monthly".equals(sc.frequency()) && sc.intervalCount() == 1) {
           rule = "monthly_rate";
         } else if ("weekly".equals(sc.frequency())) {
           rule = "daily_365";
         }
-        payment = "manual".equals(rule) ? null : sc.id();
+        if (!"manual".equals(rule)) {
+          loanPayments.put(sc.id(), loan);
+        }
       }
-      if (payment == null) {
+      if ("manual".equals(rule)) {
         c.add(ImportCount.LOAN_INTEREST_MANUAL);
       }
-      loanPlans.put(loan.accountId(), new LoanPlan(rule, payment));
       long account = accounts.get(loan.accountId());
       c.db
           .insertInto(LOAN)
@@ -135,6 +135,25 @@ final class PlanWriter {
         c.add(ImportCount.LOAN_RATE);
       }
     }
+  }
+
+  /**
+   * The lines are a payment of the loan: they transfer to it and to no other loan, and exactly one
+   * is in its interest category (with two, which one holds the interest is not known).
+   */
+  private static boolean pays(
+      List<ScheduleSplit> lines, StagedPlanning.Loan loan, Set<Long> loanAccounts) {
+    Set<Long> paid = new HashSet<>();
+    long interest = 0;
+    for (ScheduleSplit l : lines) {
+      if (l.transferAccountId() != null && loanAccounts.contains(l.transferAccountId())) {
+        paid.add(l.transferAccountId());
+      }
+      if (l.categoryId() != null && l.categoryId().equals(loan.interestCategoryId())) {
+        interest++;
+      }
+    }
+    return paid.equals(Set.of(loan.accountId())) && interest == 1;
   }
 
   /** The app category of a staged one; a staged category that was not imported stops. */
@@ -173,9 +192,8 @@ final class PlanWriter {
           throw Ctx.stop(Reason.PAYEE_ALIAS_IN_USE, sc.id());
         }
       }
-      LoanPlan loan = sc.transferAccountId() == null ? null : loanPlans.get(sc.transferAccountId());
-      boolean loanPayment = loan != null && Objects.equals(loan.paymentScheduleId(), sc.id());
-      String method = amountMethod(sc, loanPayment);
+      StagedPlanning.Loan loan = loanPayments.get(sc.id());
+      String method = amountMethod(sc, loan != null);
       long id =
           c.db
               .insertInto(SCHEDULE)
@@ -203,10 +221,10 @@ final class PlanWriter {
               .fetchOne(SCHEDULE.ID);
       schedules.put(sc.id(), id);
       c.add(ImportCount.SCHEDULE);
-      if (loanPayment) {
+      if (loan != null) {
         c.add(ImportCount.SCHEDULE_LOAN_PAYMENT);
       }
-      scheduleLines(sc, id, lines.getOrDefault(sc.id(), List.of()), loanPayment);
+      scheduleLines(sc, id, lines.getOrDefault(sc.id(), List.of()), loan);
     }
   }
 
@@ -257,25 +275,24 @@ final class PlanWriter {
   }
 
   /**
-   * The staged lines; a scheduled transfer's other account goes on its one uncategorised line, or
-   * on a line synthesised for the whole amount when there are none. A loan payment's transfer line
-   * is its principal, and its line in the loan's interest category its interest.
+   * The staged lines, each with the account it transfers to. The other account of a schedule that
+   * is a transfer as a whole goes on its one uncategorised line, or on a line synthesised for the
+   * whole amount when there are none.
+   *
+   * @param loan the loan the schedule is the worked-out payment of, or null: the first line that
+   *     transfers to it is the principal, and the line in its interest category the interest
    */
   private void scheduleLines(
-      Schedule sc, long scheduleId, List<ScheduleSplit> staged, boolean loanPayment) {
+      Schedule sc, long scheduleId, List<ScheduleSplit> staged, StagedPlanning.Loan loan) {
     Long transferTo = sc.transferAccountId() == null ? null : accounts.get(sc.transferAccountId());
     Long transferLine = null;
     if (transferTo != null) {
-      List<ScheduleSplit> open = staged.stream().filter(l -> l.categoryId() == null).toList();
+      List<ScheduleSplit> open =
+          staged.stream()
+              .filter(l -> l.categoryId() == null && l.transferAccountId() == null)
+              .toList();
       if (staged.isEmpty()) {
-        insertLine(
-            scheduleId,
-            0,
-            sc.amountCents(),
-            null,
-            transferTo,
-            loanPayment ? "principal" : null,
-            null);
+        insertLine(scheduleId, 0, sc.amountCents(), null, transferTo, null, null);
         c.add(ImportCount.SCHEDULE_TRANSFER_SPLIT_SYNTHESISED);
         c.add(ImportCount.SCHEDULE_SPLIT);
         return;
@@ -285,22 +302,22 @@ final class PlanWriter {
       }
       transferLine = open.get(0).splitNo();
     }
-    Long interestCategory = null;
-    if (loanPayment) {
-      for (StagedPlanning.Loan loan : p.loans()) {
-        if (loan.accountId() == sc.transferAccountId()) {
-          interestCategory = loan.interestCategoryId();
-        }
-      }
-    }
+    boolean principal = false;
     for (ScheduleSplit line : staged) {
-      boolean transfer = transferLine != null && transferLine == line.splitNo();
+      if (line.transferAccountId() != null && line.categoryId() != null) {
+        throw Ctx.stop(Reason.SCHEDULE_TRANSFER_LINE, sc.id());
+      }
+      Long to = line.transferAccountId() == null ? null : accounts.get(line.transferAccountId());
+      if (transferLine != null && transferLine == line.splitNo()) {
+        to = transferTo;
+      }
       String part = null;
-      if (loanPayment && transfer) {
+      if (loan != null
+          && !principal
+          && Objects.equals(line.transferAccountId(), loan.accountId())) {
         part = "principal";
-      } else if (loanPayment
-          && interestCategory != null
-          && interestCategory.equals(line.categoryId())) {
+        principal = true;
+      } else if (loan != null && Objects.equals(line.categoryId(), loan.interestCategoryId())) {
         part = "interest";
       }
       insertLine(
@@ -308,7 +325,7 @@ final class PlanWriter {
           line.splitNo(),
           line.amountCents(),
           category(line.categoryId(), sc.id()),
-          transfer ? transferTo : null,
+          to,
           part,
           line.memo());
       c.add(ImportCount.SCHEDULE_SPLIT);

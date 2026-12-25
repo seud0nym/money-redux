@@ -34,7 +34,8 @@ import java.util.TreeMap;
  *
  * Account, payee, amount, memo and category come from the template transaction ({@code lHtrn}, an
  * excluded TRN row); its split children become schedule splits; a TRN_XFER partner gives the
- * transfer account.
+ * transfer account, of the schedule or of the split line it is the partner of (a loan payment's
+ * principal).
  */
 public final class Schedules {
 
@@ -69,8 +70,16 @@ public final class Schedules {
       Long srcEstInst,
       Long srcCcPmt) {}
 
+  /**
+   * @param transferAccountId the account a transfer line's other side is in, or null
+   */
   public record Split(
-      long scheduleId, int splitNo, Long categoryId, long amountCents, String memo) {}
+      long scheduleId,
+      int splitNo,
+      Long categoryId,
+      long amountCents,
+      String memo,
+      Long transferAccountId) {}
 
   public record Result(
       List<Schedule> schedules,
@@ -401,6 +410,7 @@ public final class Schedules {
         int no = 0;
         List<Long> cents = new ArrayList<>();
         List<Transactions.Row> rows = new ArrayList<>();
+        List<Long> transfers = new ArrayList<>();
         int principal = -1;
         Loans.Loan loan = null;
         for (Transactions.SplitLink l : kids) {
@@ -410,14 +420,22 @@ public final class Schedules {
           }
           Long cp = partner.get(c.htrn());
           Transactions.Row cpr = cp == null ? null : trnById.get(cp);
+          Long to = null;
           if (cpr != null
               && cpr.hacct() != null
-              && loans.containsKey(cpr.hacct())
-              && loan == null) {
-            loan = loans.get(cpr.hacct());
+              && accountIds.contains(cpr.hacct())
+              && !cpr.hacct().equals(t.hacct())) {
+            to = cpr.hacct();
+            tally.add(Adjustment.SCHEDULE_LINE_TRANSFER);
+          } else if (cp != null) {
+            tally.add(Adjustment.TRANSFER_SIDE_NOT_STAGED);
+          }
+          if (to != null && loans.containsKey(to) && loan == null) {
+            loan = loans.get(to);
             principal = rows.size();
           }
           rows.add(c);
+          transfers.add(to);
           cents.add(expectedCents(c.amt(), head.hbill(), tally));
         }
         int interest = -1;
@@ -451,13 +469,19 @@ public final class Schedules {
           Transactions.Row c = rows.get(i);
           splits.add(
               new Split(
-                  head.hbill(), no++, category(c.hcat(), categoryIds), cents.get(i), c.memo()));
+                  head.hbill(),
+                  no++,
+                  category(c.hcat(), categoryIds),
+                  cents.get(i),
+                  c.memo(),
+                  transfers.get(i)));
           sum += cents.get(i);
         }
         if (no == 0) {
-          splits.add(new Split(head.hbill(), 0, category(t.hcat(), categoryIds), amount, null));
+          splits.add(
+              new Split(head.hbill(), 0, category(t.hcat(), categoryIds), amount, null, null));
         } else if (sum != amount) {
-          splits.add(new Split(head.hbill(), no, null, amount - sum, null));
+          splits.add(new Split(head.hbill(), no, null, amount - sum, null, null));
           tally.add(Adjustment.SPLIT_REMAINDER_ADDED);
         }
       }
