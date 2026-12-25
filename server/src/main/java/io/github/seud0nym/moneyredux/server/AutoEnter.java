@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 
 /**
  * Enters the bills marked to be entered automatically ({@code schedule.auto_enter}) once they fall
@@ -152,6 +153,9 @@ final class AutoEnter {
    *     #NOT_ENTERED}
    */
   private static LocalDate enterIfStill(DSLContext dsl, Due due, LocalDate today) {
+    // The database's write lock before anything is read, as TxnStore takes it: a transaction saved
+    // between these reads and the insert would otherwise make the insert fail.
+    dsl.update(SCHEDULE).set(SCHEDULE.ID, SCHEDULE.ID).where(DSL.falseCondition()).execute();
     Set<Long> closed = closedAccounts(dsl);
     if (!due.on().equals(nextDue(ScheduleStore.byUid(dsl, due.uid()), closed))) {
       return NOT_ENTERED;

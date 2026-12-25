@@ -330,6 +330,26 @@ class AutoEnterTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void aWriteCommittedMeanwhileDoesNotStopABillFromBeingEntered() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    automatic(a, -100, "monthly", TODAY);
+    exec("begin immediate");
+    txn(a, "2025-01-02", -5);
+
+    CompletableFuture<HttpResponse<String>> request =
+        http.sendAsync(
+            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + "/api/bills"))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    // Long enough for the pass to reach the bill, and to wait for this write.
+    Thread.sleep(700);
+    exec("commit");
+    assertEquals(200, request.get(20, TimeUnit.SECONDS).statusCode());
+
+    assertEquals(List.of("2025-01-02 -5", "2025-01-10 -100"), written());
+  }
+
+  @Test
   void nothingIsEnteredWhileAnImportRuns() throws Exception {
     automatic(account("CANARY_CHEQUE", "bank"), -100, "monthly", TODAY);
     imports.start(new ByteArrayInputStream(new byte[1]), 1, null, MnyImport.Confirmed.NONE);
