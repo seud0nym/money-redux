@@ -521,9 +521,8 @@ final class SignInHandler {
       summary = "Server mode: your sign-in password no longer unlocks the book",
       description =
           "Nothing changes if it did not. Errors: 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (your own"
-              + " password), 403 SECRET_NEEDS_TLS, 409 NO_BOOK, BOOK_BUSY or BOOK_KEY_FILE_INVALID"
-              + " (it cannot be read, so your password may still unlock the book), 429"
-              + " UNLOCK_THROTTLED (retryAfterSeconds).",
+              + " password), 403 SECRET_NEEDS_TLS, 409 NO_BOOK or BOOK_BUSY, 429 UNLOCK_THROTTLED"
+              + " (retryAfterSeconds), 500 INTERNAL_ERROR (it could not be turned off).",
       tags = {"Sign-in"},
       requestBody =
           @OpenApiRequestBody(

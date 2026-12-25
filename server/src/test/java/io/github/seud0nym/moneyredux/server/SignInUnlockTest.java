@@ -478,7 +478,7 @@ class SignInUnlockTest {
     byte[] whole = Files.readAllBytes(keyFile);
     Files.writeString(keyFile, "{");
 
-    assertError(post(OFF_ROUTE, json("ownPassword", PW), c[0]), 409, "BOOK_KEY_FILE_INVALID");
+    assertError(post(OFF_ROUTE, json("ownPassword", PW), c[0]), 500, "INTERNAL_ERROR");
 
     Files.write(keyFile, whole);
     assertTrue(isOn(c[0]), "it did not say it was off while the wrap was still there");

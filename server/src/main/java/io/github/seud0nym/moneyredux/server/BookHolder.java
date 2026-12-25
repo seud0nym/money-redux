@@ -1507,8 +1507,7 @@ public final class BookHolder implements AutoCloseable {
    * whatever the state of the book. Unlike {@link #changeUserWrap}, it fails if the key file cannot
    * be read, as the wrap may then still be there.
    *
-   * @throws ApiException 409 {@code BOOK_BUSY} or {@code BOOK_KEY_FILE_INVALID}, or 500 {@code
-   *     INTERNAL_ERROR}: nothing is changed
+   * @throws ApiException 409 {@code BOOK_BUSY} or 500 {@code INTERNAL_ERROR}: nothing is changed
    */
   void removeUserWrap(String holder) {
     requireAttemptsInTime();
@@ -1524,8 +1523,9 @@ public final class BookHolder implements AutoCloseable {
       try {
         keys = KeyFile.read(file, log);
       } catch (BookKeyException e) {
-        // Logged by KeyFile with its reason.
-        throw keyFileError(e.reason());
+        // Logged by KeyFile with its reason, which is not told: the user typed nothing wrong, and
+        // what is wrong with the server's files is the operator's to know (D18.8).
+        throw internal();
       }
       if (keys.holders().contains(holder)) {
         replaceKeyFile(keys, keys.without(holder));
