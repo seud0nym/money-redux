@@ -130,6 +130,9 @@ function refresh(client: QueryClient) {
   void client.invalidateQueries({ queryKey: ['register'] })
   void client.invalidateQueries({ queryKey: ['accounts'] })
   void client.invalidateQueries({ queryKey: ['account'] })
+  // A transaction changed can be on a statement being reconciled.
+  void client.invalidateQueries({ queryKey: ['statement'] })
+  void client.invalidateQueries({ queryKey: ['statements'] })
 }
 
 /**

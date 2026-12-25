@@ -438,7 +438,14 @@
       "autoEnter": "Enter automatically",
       "lines": "The split lines",
       "action": "Action",
-      "movedToOn": "Due date"
+      "movedToOn": "Due date",
+      "statementOn": "Statement date",
+      "openingBalanceCents": "Opening balance",
+      "closingBalanceCents": "Closing balance",
+      "paymentDueOn": "Payment due date",
+      "fee": "Fees",
+      "interest": "Interest",
+      "adjustment": "Adjustment"
     },
     "BOOK_LOCKED": "The book is locked. Unlock it to continue.",
     "BOOK_DAMAGED": "The book file is damaged, or it is not a book made with this app.",
@@ -482,7 +489,14 @@
     "SIGN_IN_ACCOUNT_EXISTS": "The first account has been made already. Sign in with it.",
     "USER_NAME_INVALID": "That name cannot be used. Use up to 64 visible characters; \"local\" is taken by the app.",
     "USER_EXISTS": "Someone already has that name.",
-    "LAST_USER": "The last account cannot be removed: nobody could sign in."
+    "LAST_USER": "The last account cannot be removed: nobody could sign in.",
+    "ACCOUNT_NOT_RECONCILABLE": "This account is not reconciled against statements.",
+    "STATEMENT_UNFINISHED": "The account has an unfinished statement: finish or discard it first.",
+    "STATEMENT_FINISHED": "This statement is finished, so it can only be undone.",
+    "STATEMENT_NOT_BALANCED": "The difference is not zero.",
+    "STATEMENT_NOT_LATEST": "Only the latest finished statement can be undone.",
+    "STATEMENT_TXN_NOT_LISTED": "That transaction can no longer be ticked for this statement.",
+    "STATEMENT_ENTRY_LOCKED": "{{field}} was changed in the register since it was entered, so change it there."
   },
   "settings": {
     "title": "Settings",
@@ -1220,6 +1234,66 @@
       "changed": "Your password has been changed.",
       "currentPassword": "Current password",
       "cancel": "Cancel"
+    }
+  },
+  "reconcile": {
+    "start": "Reconcile",
+    "title": "Reconcile {{account}}",
+    "back": "Back to the register",
+    "loading": "Loading the statement",
+    "opening": "Opening balance",
+    "closing": "Closing balance",
+    "difference": "Difference",
+    "openingDiffers": "The opening balance differs from the reconciled balance of {{reconciled}} by {{difference}}. Something already reconciled is missing or has changed.",
+    "details": {
+      "title": "Statement details",
+      "statementOn": "Statement date",
+      "fromMoney": "This account is from Microsoft Money. Importing the Money file again removes what is reconciled here.",
+      "unfinished": "This statement is unfinished. Continue to see the ticks as you left them.",
+      "cardHint": "Type the balances as the statement prints them: an amount owed is positive.",
+      "minimum": "Minimum payment",
+      "dueOn": "Payment due date",
+      "fee": "Fees charged",
+      "interestCharged": "Interest charged",
+      "interestEarned": "Interest earned",
+      "amount": "Amount",
+      "date": "Date",
+      "category": "Category",
+      "continue": "Continue"
+    },
+    "tick": "Tick {{date}} {{payee}} {{amount}}",
+    "ticked_one": "{{number}} ticked",
+    "ticked_other": "{{number}} ticked",
+    "hint": "Click C, or press Space on the selected row, to tick it. Enter edits the row and Delete deletes it.",
+    "nothing": "Nothing is left to reconcile.",
+    "finish": "Finish",
+    "finished": "The statement is finished.",
+    "changeDetails": "Change details",
+    "postpone": "Postpone",
+    "stale": "The statement or a transaction on it was changed elsewhere. What is shown may be out of date: reload, or try again.",
+    "adjust": {
+      "button": "Enter adjustment",
+      "title": "Enter an adjustment",
+      "body": "Enters a transaction of {{amount}} on {{date}} and ticks it.",
+      "change": "Changes the adjustment entered before to {{amount}} on {{date}} and ticks it.",
+      "remove": "Deletes the adjustment entered before: the difference is zero without it.",
+      "enter": "Enter"
+    },
+    "discard": {
+      "button": "Discard",
+      "title": "Discard the unfinished statement",
+      "body": "Discard the statement of {{date}}? What it ticked is no longer ticked, except what was cleared before. The fees, interest and adjustment it entered are deleted. Other changes stay.",
+      "confirm": "Discard statement"
+    },
+    "undo": {
+      "button": "Undo",
+      "title": "Undo the finished statement",
+      "body": "Undo the statement of {{date}}? Its transactions are no longer reconciled, and only those cleared before it stay cleared. The fees, interest and adjustment it entered are deleted.",
+      "confirm": "Undo statement"
+    },
+    "history": {
+      "title": "Finished statements",
+      "none": "No statements have been finished in this app."
     }
   }
 }

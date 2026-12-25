@@ -93,7 +93,8 @@ public final class StatementStore {
   }
 
   /** The account as reconciling needs it. */
-  private record Acct(long id, String uid, String kind, String currency, boolean valueOnly) {}
+  private record Acct(
+      long id, String uid, String kind, String currency, boolean valueOnly, boolean fromMoney) {}
 
   /** A transaction ticked for a statement, as its figures and version need it. */
   private record Ticked(long id, long amountCents, boolean voided, long revision) {}
@@ -110,6 +111,10 @@ public final class StatementStore {
 
     String categoryUid() {
       return plain() ? txn.splits().get(0).categoryUid() : null;
+    }
+
+    List<String> categoryPath() {
+      return categoryUid() == null ? null : txn.splits().get(0).categoryPath();
     }
 
     boolean on(StatementRecord s) {
@@ -141,6 +146,7 @@ public final class StatementStore {
     return new StatementList(
         a.uid(),
         a.currency(),
+        a.fromMoney(),
         reconciledBalance(a.id()),
         statements.reversed().stream()
             .filter(s -> OPEN.equals(s.status()))
@@ -227,6 +233,7 @@ public final class StatementStore {
             e.txn().amountCents(),
             e.txn().postedOn(),
             e.categoryUid(),
+            e.categoryPath(),
             e.on(s) && !e.txn().voided());
   }
 
@@ -821,11 +828,23 @@ public final class StatementStore {
   private Acct account(Condition which) {
     Acct a =
         dsl.select(
-                ACCOUNT.ID, ACCOUNT.UID, ACCOUNT.KIND, ACCOUNT.CURRENCY_CODE, ACCOUNT.IS_VALUE_ONLY)
+                ACCOUNT.ID,
+                ACCOUNT.UID,
+                ACCOUNT.KIND,
+                ACCOUNT.CURRENCY_CODE,
+                ACCOUNT.IS_VALUE_ONLY,
+                ACCOUNT.MNY_ID)
             .from(ACCOUNT)
             .where(which)
             .fetchOne(
-                r -> new Acct(r.value1(), r.value2(), r.value3(), r.value4(), r.value5() == 1));
+                r ->
+                    new Acct(
+                        r.value1(),
+                        r.value2(),
+                        r.value3(),
+                        r.value4(),
+                        r.value5() == 1,
+                        r.value6() != null));
     if (a == null) {
       throw notFound();
     }

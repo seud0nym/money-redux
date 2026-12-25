@@ -23,6 +23,7 @@ backups.
 - **Accounts and transactions:** a register with keyboard entry; add, edit and close accounts; tidy payees and
   categories.
 - **Bills and deposits,** and a cash-flow forecast over several accounts.
+- **Reconciliation** of an account against a bank or card statement.
 - **Investments:** holdings, gains and market value, with prices you type in.
 - **A Home page** with favourite accounts, coming bills, the forecast, spending and investments.
 - **An encrypted book,** opened with a password or a recovery key, and encrypted backups you make and restore in the
@@ -31,7 +32,6 @@ backups.
 
 ## Still to come (v1)
 
-- Reconciliation against statements.
 - A screen for a simple monthly budget. Budgets are imported from Money, but not shown yet.
 - Adjustable reports.
 - Several currencies. For now the import treats every account as being in the book's base currency, so a Money file with
