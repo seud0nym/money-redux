@@ -6,6 +6,9 @@ import { withTicks } from './statement'
 import type { StatementDetail } from './statement'
 import { detailKey, listKey } from './useStatements'
 
+/** The most transactions the server takes in one request's list. */
+const MAX_TICKS = 10_000
+
 /**
  * Ticks and unticks. Each request takes the statement's version from the last answer, so one is
  * sent at a time: clicks made meanwhile wait, and go together in the next.
@@ -27,8 +30,8 @@ export function useTicks(accountUid: string, uid: string) {
     const key = detailKey(uid)
     try {
       while (queue.current.size > 0) {
-        const batch = new Map(queue.current)
-        queue.current.clear()
+        const batch = new Map([...queue.current].slice(0, MAX_TICKS))
+        for (const txnUid of batch.keys()) queue.current.delete(txnUid)
         const detail = client.getQueryData<StatementDetail>(key)
         const uids = (ticked: boolean) => [...batch].filter(([, v]) => v === ticked).map(([k]) => k)
         const { data, error } = await api.POST('/api/statements/{uid}/ticks', {

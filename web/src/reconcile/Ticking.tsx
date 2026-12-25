@@ -51,7 +51,7 @@ export function Ticking({
   const ticks = useTicks(accountUid, uid)
   const action = useStatementAction(accountUid)
   const auto = useAutoBalance(accountUid)
-  // The last auto-balance answer, for the transactions it was made of; and the answer ticked.
+  // The last auto-balance answer, for the statement and transactions it was made of; and the answer ticked.
   const [suggestion, setSuggestion] = useState<Suggestion>()
   const [goTo, setGoTo] = useState<{ uid: string }>()
   const [adjusting, setAdjusting] = useState(false)
@@ -72,7 +72,7 @@ export function Ticking({
   const shown = (cents: number) => money(printed(cents, card))
   // Ticks sent meanwhile would be refused: auto-balance moves the statement's version on.
   const waiting = ticks.pending.size > 0 || auto.isPending
-  // An answer is of the transactions there were: one added, changed or deleted makes it old.
+  // An answer is of the figures and transactions there were: a change to either makes it old.
   const current = suggestion?.basis === basisOf(detail) ? suggestion : undefined
   const picked = current?.picked
   const leftOut = new Set(picked === undefined ? [] : current?.result.answers?.[picked]?.leftOut)
@@ -317,10 +317,18 @@ interface Suggestion {
 
 /** What an auto-balance answer depends on, and ticking does not change. */
 function basisOf(detail: StatementDetail): string {
-  return (detail.transactions ?? [])
+  const s = detail.statement!
+  const transactions = (detail.transactions ?? [])
     .map((r) => r.transaction!)
     .map((x) => `${x.uid} ${x.postedOn} ${x.amountCents}`)
-    .join()
+  return [
+    s.statementOn,
+    s.openingBalanceCents,
+    s.closingBalanceCents,
+    detail.fee?.transactionUid,
+    detail.interest?.transactionUid,
+    ...transactions,
+  ].join()
 }
 
 /** For reads there are none of (the whole list is read at once), and errors shown elsewhere. */

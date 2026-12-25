@@ -838,6 +838,23 @@ describe('auto-balance', () => {
     },
   )
 
+  it('drops the answers once the statement’s figures have changed', async () => {
+    auto = { outcome: 'choose', complete: true, leftOut: [['t-3'], ['t-2']] }
+    const user = await run()
+    await screen.findByText('Several answers fit. Pick one to tick it.')
+    // Changed in another window: the next write is refused and the statement read again.
+    statements[0].closingBalanceCents = 9999
+    override = (c) =>
+      c.path === '/api/statements/{uid}/ticks'
+        ? { error: { code: 'STALE' }, status: 409 }
+        : undefined
+    await user.click(box('Canary Rent'))
+    await waitFor(() =>
+      expect(screen.queryByText('Several answers fit. Pick one to tick it.')).toBeNull(),
+    )
+    expect(screen.queryByRole('button', { name: /^Leave out/ })).toBeNull()
+  })
+
   it('reads the statement again when it is refused as stale', async () => {
     override = (c) =>
       c.path === '/api/statements/{uid}/auto-balance'
