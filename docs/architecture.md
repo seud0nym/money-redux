@@ -36,6 +36,7 @@ Moving from standalone to server is a backup restored on the server (`README.md`
 | Tooling | Spotless with google-java-format; npm with `.nvmrc`; Prettier and ESLint; Vitest with Testing Library; shared privacy-safe logging in `common/` | One style and one logging API across modules |
 | Test data | Synthetic `.mny` samples may be committed, only under `importer/mny/src/test/resources/synthetic/`, each listed in its README; CI fails on a `.mny` anywhere else | Real end-to-end import tests in CI without any risk to real data |
 | Book encryption | The book file encrypted with SQLCipher 4 through sqlite-jdbc-crypt, by default for new books; its data key is wrapped by an Argon2id password key in a key file beside the book, and the recovery key is the data key itself. The server starts locked and unlocks in the app window or browser, or in server mode from an optional machine key file (schema design D18; built: the driver and the key at open, #270; the key file and recovery key, #271; standalone unlock and setup, #272; encrypt, remove, rotate and change password, #274; server-mode unlock over TLS and the machine key file, #273; a new book protected with the Money file's password, #266) | Importing a password-protected Money file must not leave the history less protected than it was in Money; owner-only permissions do not protect a backup or a stolen disk |
+| Several books | A list of books, kept outside them. Standalone has one open at a time, from anywhere on the PC. A server has several open, only from its data folder, and each lists who may open it (Several books, below; decided in issue #494, not built yet) | Private and shared books on one household server, and more than one set of books on a PC |
 | Re-import | Re-importing the Money file applies only changes and puts the accounts that came from it back to what it says: Money wins for its rows, and entries and statements made in the app in those accounts are removed once the user confirms (schema design D15) | Lets a user keep using Money while trying money-redux |
 | Licence | MIT | Simple for users and contributors |
 
@@ -251,6 +252,105 @@ Decided in issue #164.
 - **A shared location is logged, not refused.** The book may be deliberately placed in a shared folder (#79), so
   startup is not stopped and an existing folder or file is never changed. If group or others can write to the
   book's folder (the real one, if the book is a symbolic link), or read the book file, the app logs the typed event `book.location_shared` (warn), without a path.
+
+## Several books
+
+Decided in issue #494 (2026-12-25). **Not built yet**: until it is, the app has the one book that `book-file` names, and
+the rest of this document describes that. In standalone one book is open at a time, as in Money. A server has several
+open at once: each person picks their own, and each book lists who may open it.
+
+| Option for a server | For | Against |
+|---|---|---|
+| A. One open book, switched for everyone | The least to change | One person's switch takes the book away from everyone else |
+| **B. Several open books, each with a list of people** | Private and shared books on one server | Every request and socket must say which book it is for |
+| C. One server for each book | Nothing to build | A container, a port, a host name and a set of accounts for each |
+
+**Decision: B.**
+
+**The list**
+
+- **`books.json`, in the data folder, lists the books**: for each a random id the app makes, its name, where its file
+  is, and on a server the people who may open it. It also holds the book each person used last, and the name and `sub`
+  of the people who have signed in through OIDC, so that a book can be shared with them. It is owner-only and written
+  as `sign-in.json` is (a new file, synced, then renamed over the old one). If it cannot be read, the app does not
+  start: guessing could show a book to someone who may not open it.
+- **Names are stored there unencrypted**, so that the list can show them while the books are locked. The screens where a
+  name is typed say so. The book holds its name too, and corrects the list each time it is opened (after a restore, say).
+  Names, ids and paths are never logged or put in an error.
+- **A new book has a folder of its own**, `books/<id>/book.sqlite` in the data folder. Its key file, lock file and kept
+  books are beside it, and two books never share a file name.
+- **A server opens only books in its data folder**, plus the one its own `book-file` setting names. No client ever
+  sends or receives a path.
+- **In standalone a book can be anywhere on the PC.** The server runs there as the user, so it can show the system's own
+  file dialog and keep the path to itself; a browser's dialog gives the page a copy, not the place. The app warns when it can
+  tell that the folder is on a network drive or is synced by a cloud service, which can damage a book in use, and points
+  to backups instead. A book can be taken off the list, which leaves its files alone.
+- **The first start with this feature** makes `books.json` with the existing book in it, where it is. On a server
+  everyone with an account may open it. OIDC sign-ins already in the book are added when it is first open, as the server
+  cannot read them before. With no account yet, the first one gets it.
+- **If `books.json` is missing**, the start makes it again in the same way, from the book `book-file` names and those
+  under `books/`. An encrypted book has a placeholder for a name until it is opened. Whoever can delete that file can
+  already read the data folder, so this gives nothing away.
+
+**Which book a request is for**
+
+- **Every request for a book names it**, by id, in `X-MoneyRedux-Book`; `/api/ws` takes it in its query, as an upgrade
+  cannot carry the header. A window keeps its book until the user picks another, so two tabs can show two books.
+  A request that names none is accepted only while there is exactly one book it could mean, so that existing scripts go
+  on working; otherwise it is refused with an error of its own. The server never guesses.
+- **A book the person may not open is answered exactly as one that does not exist**: 404.
+- **Everything that goes with a book is per book**: its state, its lock, imports and their working files, the number of
+  attempts at its password, pushed changes and what the browser stores. A socket gets news of its own book only.
+- **Heavy work is not multiplied.** One import and one password derivation run at a time in the whole server, whatever the
+  number of books. Each open book has its own connections and page caches, so memory grows with the books that are open.
+
+**Who may open a book (server)**
+
+- **Anyone who can open a book can share it, or remove someone from it**, after typing their own password, as for
+  accounts. There is no owner and no role. Someone with no password here (OIDC) can use a shared book but not change its people.
+- **Whoever makes a book is the only one on its list.** A new account can open nothing until someone shares a book with
+  it; the form that adds the account offers to share the book in use.
+- **A book is never left with nobody.** The last person cannot be removed from it, nor can an account be removed that is
+  the last on some book: share or delete the book first. Removing an account takes it off every list.
+- **Removing someone** closes their windows on that book at once and removes the wrap that lets their sign-in password unlock it.
+  If they know the book's own password and have a copy of its files, only replacing the recovery key
+  and the password protects what is entered later.
+- **Being on the list does not unlock an encrypted book.** It still needs its password, a sign-in password that unlocks it
+  (schema design D18.5) or a machine key. Once unlocked, it is open to everyone on its list and nobody else. For a book
+  that is not encrypted the list is the only barrier, and it does not guard the files.
+- **The first account made with the server's code can open every book**, so that a server whose `sign-in.json` was
+  deleted (forgotten passwords) does not lose its books. Encrypted ones still need their password.
+
+**Opening, closing and starting**
+
+- **Closing in standalone** closes the book in every window and shows the list. It is refused while an import or a re-key
+  runs (`BOOK_BUSY`). Opening another book closes the first in the same way.
+- **Closing on a server** only takes that person back to the list. The book stays open for the others, and for the
+  server's own work, until *Lock now* or a stop. *Lock now* still locks it for everyone.
+- **An entry not saved** is warned about first, in the window where the book is closed.
+- **The app opens the book used last**, per person on a server. After a book was closed on purpose, the next start, or
+  sign-in, shows the list. With no book at all, setup is shown, as now.
+- **A server opens every plain book at start, and every encrypted one that has a machine key.** The rest start locked.
+  A book that cannot be opened no longer stops the server: the list shows it with its problem, and the others work.
+- **Signing in unlocks one locked book at most**, the one the person used last, if their sign-in password opens it
+  (D18.5). Trying them all would make a sign-in slower with every book. For the others the password is asked for when
+  the book is opened.
+- **`book-key-file` may hold several machine keys**, one on each line, tried against each book in turn; a file with
+  one key works as before. A machine key belongs to one book, so one book can open at start while another waits.
+
+**Making, renaming and deleting**
+
+- **A new book** has the choices of the first setup: blank, from a Money file, or from a backup. It never replaces a
+  file that exists. On a server anyone signed in can make one.
+- **Renaming** is for anyone who can open the book, while it is open.
+- **Deleting** asks for the book's name, typed, and for the book's password if it is encrypted (or, on a server, a
+  sign-in password that unlocks it). It is refused while an import or a re-key runs, and on a server while the book is
+  still shared with anyone else, so that nobody loses a book through someone else's click.
+  - It removes the book, its logs, its key file, unfinished copies, and the replaced copy a restore kept. Backups stay.
+    Books set aside by a restore stay as well, as the app never deletes those (schema design D13); the screen says how
+    many there are.
+  - The list first marks the book as being deleted. If the app stops halfway, the next start finishes the job.
+  - The files are removed, not overwritten, so a plain book's contents may be recoverable from the disk. The screen says so.
 
 ## Data folder
 

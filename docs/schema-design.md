@@ -1927,6 +1927,10 @@ How it is used:
 
 #### D18.4 Standalone unlock
 
+> **With several books** (`docs/architecture.md`, Several books; decided in issue #494, not built yet), everything here is per book: each has its own state, `stateNumber` and lock, and a
+> window hears only of its own. Standalone has one book open at a time. *Lock now* keeps the book and asks for its password;
+> closing it leaves the book and shows the list. A closed book has no data key in memory.
+
 - **The server starts locked.** At launch it takes the instance lock, binds loopback and opens the window as today,
   but does not open the book. While locked, the server serves the static UI and only `GET /api/book/state`,
   `POST /api/book/unlock` and the setup endpoints (D18.9). Every other route answers 423
@@ -1994,6 +1998,9 @@ How it is used:
   and a state answer that a newer pushed state overtook is not applied.
 
 #### D18.5 Server mode unlock (Confirmed: unlock in the browser, plus an optional machine key file)
+
+> **With several books** (`docs/architecture.md`, Several books; decided in issue #494, not built yet), "everyone who signs in" becomes everyone on the book's list. A sign-in unlocks
+> at most the book that person used last, and `book-key-file` may hold a machine key for each of several books.
 
 - **Browser unlock (always available).** The server starts locked, exactly as standalone. Anyone who signs in sees the unlock screen; whoever knows the password unlocks the book for the household until the server
   stops. An unlocked book is open to everyone who signs in (#437). Encryption
@@ -2329,6 +2336,9 @@ the routes), with Settings → Security in the web:
   the book was opened.
 
 #### D18.9 Default for new books (Confirmed: encrypted, with a confirmed opt-out)
+
+> **With several books** (`docs/architecture.md`, Several books; decided in issue #494, not built yet), setup is also how each further book is made, in a folder of its own.
+> `NO_BOOK` then means that the list is empty, or that a new book is being set up.
 
 - **The book file is made at setup, not at start.** Today `BookStarter` creates an empty file on the first start.
   An encrypted file cannot be made before there is a key, so with no book the server starts in state `NO_BOOK`
