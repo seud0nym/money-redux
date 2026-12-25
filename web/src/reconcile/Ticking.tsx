@@ -12,10 +12,11 @@ import { RegisterGrid } from '../register/RegisterGrid'
 import { useEntryPanel } from '../register/useEntryPanel'
 import { statementError } from './errors'
 import classes from './Reconcile.module.css'
+import { AutoBalanceResult } from './AutoBalanceResult'
 import { RemoveStatement } from './RemoveStatement'
 import { isCard, printed } from './statement'
-import type { StatementDetail } from './statement'
-import { useStatementAction } from './useStatements'
+import type { StatementAutoBalance, StatementDetail } from './statement'
+import { useAutoBalance, useStatementAction } from './useStatements'
 import { useTicks } from './useTicks'
 
 /** The second screen: tick off what is on the statement until the difference is zero. */
@@ -49,6 +50,10 @@ export function Ticking({
   const panel = useEntryPanel(accountUid, gridRef, statement.statementOn)
   const ticks = useTicks(accountUid, uid)
   const action = useStatementAction(accountUid)
+  const auto = useAutoBalance(accountUid)
+  // The last auto-balance answer, for the transactions it was made of; and the answer ticked.
+  const [suggestion, setSuggestion] = useState<Suggestion>()
+  const [goTo, setGoTo] = useState<{ uid: string }>()
   const [adjusting, setAdjusting] = useState(false)
   const [discarding, setDiscarding] = useState(false)
   // Reached from below the first screen's fields: show the figures and the list from the top.
@@ -65,7 +70,12 @@ export function Ticking({
 
   const money = (cents: number) => formatMoney(cents, ctx.currency, digits, ctx.locale)
   const shown = (cents: number) => money(printed(cents, card))
-  const waiting = ticks.pending.size > 0
+  // Ticks sent meanwhile would be refused: auto-balance moves the statement's version on.
+  const waiting = ticks.pending.size > 0 || auto.isPending
+  // An answer is of the transactions there were: one added, changed or deleted makes it old.
+  const current = suggestion?.basis === basisOf(detail) ? suggestion : undefined
+  const picked = current?.picked
+  const leftOut = new Set(picked === undefined ? [] : current?.result.answers?.[picked]?.leftOut)
   const balanced = statement.differenceCents === 0
   const openingOff = detail.openingDifferenceCents ?? 0
   // An adjustment entered before is changed, not added to: what it becomes counts its own amount.
@@ -73,6 +83,43 @@ export function Ticking({
   const adjustmentCents =
     statement.differenceCents +
     (adjustment && isTicked(adjustment.transactionUid ?? '') ? adjustment.amountCents : 0)
+
+  /** The first transaction left out, in the list's order, is brought into view. */
+  function show(uids: string[]) {
+    const first = rows.find((r) => uids.includes(r.uid ?? ''))
+    if (first?.uid) setGoTo({ uid: first.uid })
+  }
+
+  function autoBalance() {
+    setSuggestion(undefined)
+    // Not mutate's callbacks, as for finishing. A failure shows from the mutation itself.
+    auto.mutateAsync({ uid, version: statement.version }).then((result) => {
+      const picked = result.outcome === 'ticked' ? 0 : undefined
+      setSuggestion({ result, basis: basisOf(result.detail!), picked })
+      if (picked !== undefined) {
+        show(result.answers?.[picked]?.leftOut ?? [])
+        // The button goes away once the difference is zero: the list takes the focus.
+        gridRef.current?.focus()
+      }
+    }, noop)
+  }
+
+  /** Ticks everything up to the statement date, and the fees and interest, but what is left out. */
+  function pick(index: number) {
+    const out = current?.result.answers?.[index]?.leftOut ?? []
+    const entered = [detail.fee?.transactionUid, detail.interest?.transactionUid]
+    const changes = new Map<string, boolean>()
+    for (const r of rows) {
+      const rowUid = r.uid ?? ''
+      const wanted =
+        !out.includes(rowUid) &&
+        ((r.postedOn ?? '') <= (statement.statementOn ?? '') || entered.includes(rowUid))
+      if (wanted !== isTicked(rowUid)) changes.set(rowUid, wanted)
+    }
+    ticks.setTicks(changes)
+    setSuggestion((s) => s && { ...s, picked: index })
+    show(out)
+  }
 
   function finish() {
     // Not mutate's callbacks: the finished statement's ticks are gone before they would run.
@@ -138,6 +185,17 @@ export function Ticking({
               <Button
                 size="xs"
                 variant="default"
+                disabled={ticks.pending.size > 0}
+                loading={auto.isPending}
+                onClick={autoBalance}
+              >
+                {t('reconcile.auto.button')}
+              </Button>
+            )}
+            {!balanced && (
+              <Button
+                size="xs"
+                variant="default"
                 disabled={waiting}
                 onClick={() => setAdjusting(true)}
               >
@@ -147,7 +205,7 @@ export function Ticking({
             <Button size="xs" variant="default" onClick={onDetails} disabled={waiting}>
               {t('reconcile.changeDetails')}
             </Button>
-            <Button size="xs" variant="default" onClick={onPostpone}>
+            <Button size="xs" variant="default" onClick={onPostpone} disabled={auto.isPending}>
               {t('reconcile.postpone')}
             </Button>
             <Button
@@ -160,6 +218,18 @@ export function Ticking({
               {t('reconcile.discard.button')}
             </Button>
           </Group>
+          {current && (
+            <AutoBalanceResult
+              result={current.result}
+              picked={current.picked}
+              rows={rows}
+              money={money}
+              locale={ctx.locale}
+              disabled={waiting}
+              onPick={pick}
+            />
+          )}
+          {auto.isError && <Alert color="red">{statementError(t, auto.error)}</Alert>}
           {ticks.error !== undefined && <Alert color="red">{statementError(t, ticks.error)}</Alert>}
           {action.isError && action.variables?.type === 'finish' && (
             <Alert color="red">{statementError(t, action.error)}</Alert>
@@ -182,9 +252,13 @@ export function Ticking({
           onEdit={panel.edit}
           onDelete={panel.remove}
           gridRef={gridRef}
+          goTo={goTo}
           tick={{
             isTicked: (r) => isTicked(r.uid ?? ''),
-            toggle: (r) => ticks.setTick(r.uid ?? '', !isTicked(r.uid ?? '')),
+            toggle: (r) => {
+              if (!auto.isPending) ticks.setTick(r.uid ?? '', !isTicked(r.uid ?? ''))
+            },
+            isLeftOut: (r) => leftOut.has(r.uid ?? '') && !isTicked(r.uid ?? ''),
           }}
         />
         {rows.length === 0 && <Text c="dimmed">{t('reconcile.nothing')}</Text>}
@@ -233,6 +307,20 @@ export function Ticking({
       )}
     </div>
   )
+}
+
+interface Suggestion {
+  result: StatementAutoBalance
+  basis: string
+  picked: number | undefined
+}
+
+/** What an auto-balance answer depends on, and ticking does not change. */
+function basisOf(detail: StatementDetail): string {
+  return (detail.transactions ?? [])
+    .map((r) => r.transaction!)
+    .map((x) => `${x.uid} ${x.postedOn} ${x.amountCents}`)
+    .join()
 }
 
 /** For reads there are none of (the whole list is read at once), and errors shown elsewhere. */

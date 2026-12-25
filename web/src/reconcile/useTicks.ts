@@ -59,12 +59,15 @@ export function useTicks(accountUid: string, uid: string) {
     }
   }
 
-  function setTick(txnUid: string, ticked: boolean) {
+  function setTicks(wanted: ReadonlyMap<string, boolean>) {
+    if (wanted.size === 0) return
     setError(undefined)
-    queue.current.set(txnUid, ticked)
-    setPending((p) => new Map(p).set(txnUid, ticked))
+    for (const [txnUid, ticked] of wanted) queue.current.set(txnUid, ticked)
+    setPending((p) => new Map([...p, ...wanted]))
     void flush()
   }
 
-  return { pending, error, setTick }
+  const setTick = (txnUid: string, ticked: boolean) => setTicks(new Map([[txnUid, ticked]]))
+
+  return { pending, error, setTick, setTicks }
 }

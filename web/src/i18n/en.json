@@ -1265,6 +1265,7 @@
       "continue": "Continue"
     },
     "tick": "Tick {{date}} {{payee}} {{amount}}",
+    "tickLeftOut": "Tick {{date}} {{payee}} {{amount}}, left out by auto-balance",
     "ticked_one": "{{number}} ticked",
     "ticked_other": "{{number}} ticked",
     "hint": "Click C, or press Space on the selected row, to tick it. Enter edits the row and Delete deletes it.",
@@ -1281,6 +1282,21 @@
       "change": "Changes the adjustment entered before to {{amount}} on {{date}} and ticks it.",
       "remove": "Deletes the adjustment entered before: the difference is zero without it.",
       "enter": "Enter"
+    },
+    "auto": {
+      "button": "Auto-balance",
+      "all": "Ticked everything up to the statement date.",
+      "leftOut_one": "Left {{number}} transaction unticked and highlighted in the list.",
+      "leftOut_other": "Left {{number}} transactions unticked and highlighted in the list.",
+      "choose": "Several answers fit. Pick one to tick it.",
+      "chooseOne": "One answer was found. Pick it to tick it.",
+      "incomplete": "The search was cut short, so there may be other answers.",
+      "none": "Nothing fits, so no tick was changed. Tick by hand.",
+      "noneIncomplete": "The search was cut short without finding an answer, so no tick was changed. Tick by hand.",
+      "answer": "Leave out {{transactions}}",
+      "answerNothing": "Leave nothing out",
+      "transaction": "{{date}} {{payee}} {{amount}}",
+      "separator": "; "
     },
     "discard": {
       "button": "Discard",

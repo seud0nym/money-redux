@@ -92,3 +92,15 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+/* An answer names the transactions it leaves out: it wraps rather than cuts them off. */
+.answer {
+  height: auto;
+  padding-block: 0.25rem;
+  text-align: left;
+  white-space: normal;
+}
+
+.answer span {
+  white-space: normal;
+}

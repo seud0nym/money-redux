@@ -10,6 +10,7 @@ export type StatementDetail = components['schemas']['StatementDetail']
 export type StatementEntry = components['schemas']['StatementEntry']
 export type StatementInput = components['schemas']['StatementInput']
 export type StatementTicks = components['schemas']['StatementTicks']
+export type StatementAutoBalance = components['schemas']['StatementAutoBalance']
 
 const RECONCILABLE = new Set(['bank', 'credit_card', 'cash', 'asset', 'liability', 'loan'])
 
