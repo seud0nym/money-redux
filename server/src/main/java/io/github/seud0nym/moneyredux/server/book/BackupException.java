@@ -14,7 +14,10 @@ public final class BackupException extends RuntimeException implements FailureWr
   public enum Reason {
     /** The backup password does not open the backup. */
     PASSWORD_WRONG,
-    /** Not a backup of ours, or damaged: the container, the manifest, a file's size or its hash. */
+    /**
+     * Not a backup of ours, or damaged: the container, the manifest, a file's size or its hash, or
+     * the rows of an export.
+     */
     INVALID,
     /** Made by a later version of the app: its format or its book's schema is unknown here. */
     TOO_NEW,
@@ -30,12 +33,15 @@ public final class BackupException extends RuntimeException implements FailureWr
     TOO_LARGE,
     /**
      * The book fails {@code integrity_check}, or (when restoring) its id, schema version or {@code
-     * v_chk_*} views do not agree with the manifest.
+     * v_chk_*} views do not agree with the manifest; or its schema refuses the rows of an export.
      */
     CHECK_FAILED,
     /** The book in the backup could not be brought up to the current schema. */
     MIGRATION_FAILED,
-    /** A file could not be made or written, for example because the disk is full. */
+    /**
+     * A file could not be made or written, for example because the disk is full, or the backup's
+     * own file could not be read.
+     */
     WRITE_FAILED
   }
 

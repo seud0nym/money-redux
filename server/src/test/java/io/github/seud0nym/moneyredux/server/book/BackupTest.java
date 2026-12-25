@@ -180,7 +180,12 @@ class BackupTest {
 
   private Backup.Staged stage(byte[] container, byte[] password, char[] recoveryKey, Path book) {
     return Backup.stage(
-        new ByteArrayInputStream(container), BACKUP_PASSWORD, password, recoveryKey, book, log);
+        () -> new ByteArrayInputStream(container),
+        BACKUP_PASSWORD,
+        password,
+        recoveryKey,
+        book,
+        log);
   }
 
   /** The restore must fail for this reason, leaving nothing beside the book's place. */
@@ -1166,7 +1171,7 @@ class BackupTest {
   }
 
   @Test
-  void theCallersStreamIsLeftOpen() throws Exception {
+  void theBackupsStreamIsClosed() throws Exception {
     byte[] container = backup(false);
     Path to = folder("to").resolve("book.db");
     boolean[] closed = new boolean[1];
@@ -1178,16 +1183,16 @@ class BackupTest {
           }
         };
 
-    Backup.stage(in, BACKUP_PASSWORD, null, null, to, log);
+    Backup.stage(() -> in, BACKUP_PASSWORD, null, null, to, log);
 
-    assertFalse(closed[0]);
+    assertTrue(closed[0]);
   }
 
   // ---- the smallest heap -----------------------------------------------------------------------
 
   /** As {@link DefaultUnlockHeapTest}: the container and the key file both at their own cost. */
   @Test
-  void aBackupIsMadeAndRestoredInTheSmallestSupportedHeap() throws Exception {
+  void aBackupAndAnExportAreMadeAndRestoredInTheSmallestSupportedHeap() throws Exception {
     assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     Path output = tmp.resolve("child.txt");
     Process p =
@@ -1221,16 +1226,22 @@ class BackupTest {
       Path from = folder.resolve("from.db");
       byte[] key = BookUnlock.newDataKey();
       KeyFile keys = KeyFile.create(key, PASSWORD);
-      Path made;
+      List<Path> made;
       try (Book b = Book.create(from, key, log)) {
-        made = Backup.make(b, keys, BACKUP_PASSWORD, NO_LIMIT, folder, log);
+        BookSetup.create(b.dsl(), CANARY_BACKED_UP, "AUD", "en");
+        made =
+            List.of(
+                Backup.make(b, keys, BACKUP_PASSWORD, NO_LIMIT, folder, log),
+                Backup.export(b, keys, BACKUP_PASSWORD, NO_LIMIT, folder, log));
       }
-      Path to = folder.resolve("to.db");
-      try (var in = Files.newInputStream(made)) {
-        Rekey.publish(to, Backup.stage(in, BACKUP_PASSWORD, PASSWORD, null, to, log).keys(), log);
-      }
-      if (!Book.keyOpens(to, key)) {
-        System.exit(2);
+      for (Path file : made) {
+        Path to = folder.resolve("to-" + file.getFileName());
+        Backup.Source source = () -> Files.newInputStream(file);
+        Rekey.publish(
+            to, Backup.stage(source, BACKUP_PASSWORD, PASSWORD, null, to, log).keys(), log);
+        if (!Book.keyOpens(to, key)) {
+          System.exit(2);
+        }
       }
       System.out.println(OK);
     }

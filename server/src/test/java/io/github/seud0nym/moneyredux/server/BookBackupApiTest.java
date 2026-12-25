@@ -849,7 +849,7 @@ class BookBackupApiTest {
             ApiException.class,
             () ->
                 holder.restore(
-                    in,
+                    () -> in,
                     PasswordKey.utf8Nfc(BACKUP_PASSWORD),
                     PasswordKey.utf8Nfc(PASSWORD),
                     null,
@@ -887,7 +887,7 @@ class BookBackupApiTest {
             ApiException.class,
             () ->
                 holder.restore(
-                    in,
+                    () -> in,
                     PasswordKey.utf8Nfc(BACKUP_PASSWORD),
                     PasswordKey.utf8Nfc(PASSWORD),
                     null,
@@ -1117,26 +1117,27 @@ class BookBackupApiTest {
   }
 
   @Test
-  void aRefusedRestoreClosesTheUpload() throws Exception {
+  void aRefusedRestoreDoesNotOpenTheUpload() throws Exception {
     start(plainBook(bookPath()));
-    AtomicBoolean closed = new AtomicBoolean();
-    InputStream in =
-        new ByteArrayInputStream(new byte[0]) {
-          @Override
-          public void close() {
-            closed.set(true);
-          }
-        };
+    AtomicBoolean opened = new AtomicBoolean();
 
     ApiException e =
         assertThrows(
             ApiException.class,
             () ->
                 holder.restore(
-                    in, PasswordKey.utf8Nfc(BACKUP_PASSWORD), null, null, null, NOT_ASKED));
+                    () -> {
+                      opened.set(true);
+                      return InputStream.nullInputStream();
+                    },
+                    PasswordKey.utf8Nfc(BACKUP_PASSWORD),
+                    null,
+                    null,
+                    null,
+                    NOT_ASKED));
 
     assertEquals(ErrorCode.BOOK_EXISTS, e.code());
-    assertTrue(closed.get());
+    assertFalse(opened.get());
     assertNothingLogged();
   }
 
@@ -1266,7 +1267,7 @@ class BookBackupApiTest {
     byte[] backup = Files.readAllBytes(made);
     holder.discardBackup(made);
     holder.restore(
-        new ByteArrayInputStream(backup),
+        () -> new ByteArrayInputStream(backup),
         PasswordKey.utf8Nfc(BACKUP_PASSWORD),
         PasswordKey.utf8Nfc(PASSWORD),
         null,
@@ -1353,7 +1354,7 @@ class BookBackupApiTest {
             ApiException.class,
             () ->
                 holder.restore(
-                    new ByteArrayInputStream(backup),
+                    () -> new ByteArrayInputStream(backup),
                     PasswordKey.utf8Nfc(BACKUP_PASSWORD),
                     PasswordKey.utf8Nfc(PASSWORD),
                     null,

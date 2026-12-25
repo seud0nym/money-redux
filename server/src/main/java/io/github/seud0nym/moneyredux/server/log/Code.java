@@ -159,10 +159,12 @@ public enum Code implements LogCode {
       "book.rekey_failed", Level.ERROR, EnumSet.of(REKEY_REASON), EnumSet.of(EXCEPTION)),
   /** A full backup of the book was made (D13). */
   BOOK_BACKED_UP("book.backed_up", Level.INFO, EnumSet.noneOf(Field.class)),
-  /** A backup could not be made; no file is left. */
+  /** A portable export of the book was made (D13). */
+  BOOK_EXPORTED("book.exported", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** A backup or an export could not be made; no file is left. */
   BOOK_BACKUP_FAILED(
       "book.backup_failed", Level.ERROR, EnumSet.of(BACKUP_REASON), EnumSet.of(EXCEPTION)),
-  /** The book in a backup was checked and put in place (D13). */
+  /** The book in a backup or an export was checked and put in place (D13). */
   BOOK_RESTORED("book.restored", Level.INFO, EnumSet.noneOf(Field.class)),
   /**
    * The book a restore took the place of was kept beside the new one, with its key file (D13): the
@@ -171,7 +173,10 @@ public enum Code implements LogCode {
   BOOK_KEPT("book.kept", Level.INFO, EnumSet.noneOf(Field.class)),
   /** The open books that earlier restores replaced, and kept until this one, were deleted (D13). */
   BOOK_KEPT_DELETED("book.kept_deleted", Level.INFO, EnumSet.of(COUNT)),
-  /** A backup was not restored, for the reason given; the live book, if any, was not touched. */
+  /**
+   * A backup or an export was not restored, for the reason given; the live book, if any, was not
+   * touched.
+   */
   BOOK_RESTORE_FAILED(
       "book.restore_failed", Level.WARN, EnumSet.of(BACKUP_REASON), EnumSet.of(EXCEPTION)),
   /**

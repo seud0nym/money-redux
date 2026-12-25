@@ -24,12 +24,13 @@ import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 
 /**
  * The book's state, unlock, lock and setup, and encrypting, re-keying, removing the encryption of
  * and changing the password of the book (docs/schema-design.md D18.3, D18.4, D18.6, D18.8, D18.9);
- * and its full backup and restore (D13). These routes are served in every state; every other book
- * route waits for {@code UNLOCKED}.
+ * and its full backup, its portable export and the restore of either (D13). These routes are served
+ * in every state; every other book route waits for {@code UNLOCKED}.
  *
  * <p>The routes that carry a password or a key read their body with {@link SecretBody}: any failure
  * is 400 {@code INVALID_REQUEST} with no detail, and nothing of it is logged. In server mode they
@@ -63,8 +64,13 @@ final class BookHandler {
   static final String BACKUP_PATH = "/api/book/backup";
   static final String RESTORE_PATH = "/api/book/restore";
 
+  static final String EXPORT_PATH = "/api/book/export";
+
   /** The name a backup is downloaded as: never the book's own name. */
   static final String BACKUP_FILE = "money-redux-backup.age";
+
+  /** The name an export is downloaded as. */
+  static final String EXPORT_FILE = "money-redux-export.age";
 
   /** Every route of this handler starts with it. */
   static final String PREFIX = "/api/book/";
@@ -81,6 +87,7 @@ final class BookHandler {
   private static final String MACHINE_KEY = "machineKey";
 
   private static final String BACKUP_PASSWORD = "backupPassword";
+  private static final String EXPORT_PASSWORD = "exportPassword";
   private static final String CONFIRM_REPLACE = "confirmReplace";
   private static final String CURRENT_PASSWORD = "currentPassword";
 
@@ -107,6 +114,7 @@ final class BookHandler {
     cfg.routes.post(MACHINE_KEY_PATH, masked(BookHandler::makeMachineKey));
     cfg.routes.post(MACHINE_KEY_REVOKE_PATH, masked(BookHandler::revokeMachineKey));
     cfg.routes.post(BACKUP_PATH, masked(BookHandler::backup));
+    cfg.routes.post(EXPORT_PATH, masked(BookHandler::export));
     cfg.routes.post(RESTORE_PATH, BookHandler::restore);
   }
 
@@ -186,6 +194,12 @@ final class BookHandler {
    * book's own, which server mode asks for when the book is encrypted.
    */
   public record BackupRequest(String backupPassword, @OpenApiNullable String password) {}
+
+  /**
+   * Request of {@code POST /api/book/export}: the password the export is to be opened with, and the
+   * book's own, as for a backup.
+   */
+  public record ExportRequest(String exportPassword, @OpenApiNullable String password) {}
 
   /** Response of {@code POST /api/book/setup/key}: in 14 groups of four joined by {@code -}. */
   public record NewRecoveryKey(String recoveryKey) {}
@@ -1168,18 +1182,80 @@ final class BookHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void backup(Context ctx) {
+    download(ctx, BACKUP_PASSWORD, holder(ctx)::backup, BACKUP_FILE);
+  }
+
+  @OpenApi(
+      path = EXPORT_PATH,
+      methods = HttpMethod.POST,
+      operationId = "exportBook",
+      summary = "Export the book as JSON, with its key file, and download it",
+      description =
+          "An age file (age-encryption.org) with the export password, holding a zip of a manifest,"
+              + " for an encrypted book its key file, and one JSON file for each table. The export"
+              + " password alone protects the rows. Restoring it, with POST /api/book/restore, also"
+              + " needs the book's password or recovery key, if the book is encrypted. Errors: as"
+              + " POST /api/book/backup.",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = ExportRequest.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {
+              @OpenApiContent(
+                  mimeType = "application/octet-stream",
+                  type = "string",
+                  format = "binary")
+            }),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "500",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void export(Context ctx) {
+    download(ctx, EXPORT_PASSWORD, holder(ctx)::export, EXPORT_FILE);
+  }
+
+  /**
+   * Makes a backup or an export and sends it.
+   *
+   * @param outer the request's field for the password the file is to be opened with
+   * @param name what the file is downloaded as
+   */
+  private static void download(
+      Context ctx, String outer, BiFunction<byte[], BookHolder.Retyped, Path> make, String name) {
     noStore(ctx);
     requireSafeForSecrets(ctx);
-    try (SecretBody body = SecretBody.read(ctx, Set.of(BACKUP_PASSWORD, PASSWORD))) {
+    try (SecretBody body = SecretBody.read(ctx, Set.of(outer, PASSWORD))) {
       char[] password = body.string(PASSWORD);
       if ((password == null && body.has(PASSWORD)) || (password != null && password.length == 0)) {
         throw SecretBody.invalid();
       }
-      byte[] bytes = PasswordKey.utf8Nfc(CharBuffer.wrap(body.requiredString(BACKUP_PASSWORD)));
+      byte[] bytes = PasswordKey.utf8Nfc(CharBuffer.wrap(body.requiredString(outer)));
       byte[] own = password == null ? null : PasswordKey.utf8Nfc(CharBuffer.wrap(password));
       Path file;
       try {
-        file = holder(ctx).backup(bytes, retyped(ctx, own));
+        file = make.apply(bytes, retyped(ctx, own));
       } finally {
         Arrays.fill(bytes, (byte) 0);
         if (own != null) {
@@ -1200,7 +1276,7 @@ final class BookHandler {
       }
       ctx.disableCompression();
       ctx.contentType("application/octet-stream");
-      ctx.header("Content-Disposition", "attachment; filename=\"" + BACKUP_FILE + "\"");
+      ctx.header("Content-Disposition", "attachment; filename=\"" + name + "\"");
       ctx.header("Content-Length", Long.toString(size));
       ctx.result(in);
     }
@@ -1210,9 +1286,11 @@ final class BookHandler {
       path = RESTORE_PATH,
       methods = HttpMethod.POST,
       operationId = "restoreBook",
-      summary = "Restore a backup: check all of it, then put its book in place and open it",
+      summary =
+          "Restore a backup or an export: check all of it, then put its book in place and open it",
       description =
-          "Multipart: part file (the backup); part backupPassword; for a backup of an encrypted"
+          "Multipart: part file (the backup or export); part backupPassword (an export's own"
+              + " password, for one); for a backup of an encrypted"
               + " book, one of parts password (the book's, as it was when the backup was made) and"
               + " recoveryKey; when a book is open, part confirmReplace (true), or when it is"
               + " locked, confirmReplace (locked), or damaged, confirmReplace (damaged): it is"
@@ -1304,7 +1382,7 @@ final class BookHandler {
       ctx.json(
           holder(ctx)
               .restore(
-                  upload.content(),
+                  upload::content,
                   outer,
                   inner,
                   typedKey,

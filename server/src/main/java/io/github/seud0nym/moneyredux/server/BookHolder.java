@@ -26,7 +26,6 @@ import io.github.seud0nym.moneyredux.server.log.Field;
 import io.javalin.http.Context;
 import io.javalin.http.Handler;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
@@ -1796,6 +1795,24 @@ public final class BookHolder implements AutoCloseable {
 
   /** As above, with another limit on the backup's size, for the tests. */
   Path backup(byte[] password, Retyped typed, long maxBytes) {
+    return make(Backup::make, password, typed, maxBytes);
+  }
+
+  /**
+   * Makes a portable export of the open book, its rows as JSON, in the temp folder: as {@link
+   * #backup}, with the export password. It carries the key file too, so what stops a backup stops
+   * it as well.
+   */
+  Path export(byte[] password, Retyped typed) {
+    return make(Backup::export, password, typed, ServerApp.MAX_BACKUP_BYTES);
+  }
+
+  /** {@link Backup#make} or {@link Backup#export}. */
+  private interface Maker {
+    Path make(Book book, KeyFile keys, byte[] password, long maxBytes, Path folder, Log log);
+  }
+
+  private Path make(Maker maker, byte[] password, Retyped typed, long maxBytes) {
     // attempts: at most one key derivation runs, and the book and its key file, which only change
     // under it, are a pair.
     attempts.lock();
@@ -1826,7 +1843,7 @@ public final class BookHolder implements AutoCloseable {
             throw conflict(ErrorCode.BACKUP_PASSWORD_UNCHECKED);
           }
         }
-        return Backup.make(book, keys, password, maxBytes, spoolDir, log);
+        return maker.make(book, keys, password, maxBytes, spoolDir, log);
       } catch (BackupException e) {
         // Logged by Backup with its reason.
         if (e.reason() == BackupException.Reason.TOO_LARGE) {
@@ -1841,23 +1858,23 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
-  /** Deletes a backup {@link #backup} made that could not be sent; a failure is logged. */
+  /** Deletes a backup or an export made here that could not be sent; a failure is logged. */
   void discardBackup(Path backup) {
     Backup.discard(backup, log);
   }
 
   /**
-   * Restores a backup: opens and checks all of it beside the live book, and only then closes the
-   * live book, if there is one, puts the backup's book and key file in its place, and opens it. The
-   * live book is kept beside it ({@link Rekey#replaceOpen}, {@link Rekey#replaceUnopened}). What
-   * the backup is opened with is not throttled: what is guessed at is the caller's own file, not
-   * this book.
+   * Restores a backup or an export: opens and checks all of it beside the live book, and only then
+   * closes the live book, if there is one, puts the backup's book and key file in its place, and
+   * opens it. The live book is kept beside it ({@link Rekey#replaceOpen}, {@link
+   * Rekey#replaceUnopened}). What the backup is opened with is not throttled: what is guessed at is
+   * the caller's own file, not this book.
    *
    * <p>A locked book is replaced without its password, which may be what was lost: nothing of it
    * is, since it is kept for good. So is a damaged one, or whatever else is at the book's place.
    *
-   * @param in the backup, read to its end; closed here before the book is replaced, or when the
-   *     restore is refused
+   * @param source the backup; not opened when the restore is refused, and closed before the book is
+   *     replaced
    * @param backupPassword as {@code PasswordKey.utf8Nfc}, as is {@code bookPassword}; the caller
    *     zeroes both, and the recovery key
    * @param bookPassword the password the book had when it was backed up, or null
@@ -1877,7 +1894,7 @@ public final class BookHolder implements AutoCloseable {
    *     and the next unlock or start finishes its key file
    */
   BookStatus restore(
-      InputStream in,
+      Backup.Source source,
       byte[] backupPassword,
       byte[] bookPassword,
       char[] recoveryKey,
@@ -1886,27 +1903,14 @@ public final class BookHolder implements AutoCloseable {
     attempts.lock();
     try {
       BookState was = state;
-      try {
-        requireRestorable(was, confirmed, typed);
-      } catch (RuntimeException e) {
-        try {
-          in.close();
-        } catch (IOException closing) {
-          log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, closing).emit();
-        }
-        throw e;
-      }
+      requireRestorable(was, confirmed, typed);
       Backup.Staged staged = null;
       try {
-        try (in) {
-          staged = Backup.stage(in, backupPassword, bookPassword, recoveryKey, file, log);
+        try {
+          staged = Backup.stage(source, backupPassword, bookPassword, recoveryKey, file, log);
         } catch (BackupException e) {
           // Logged by Backup with its reason.
           throw notRestored(e.reason());
-        } catch (IOException e) {
-          // Closing the upload, which was read to its end.
-          Backup.unstage(file, log);
-          throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
         }
         return putInPlace(staged, was, recoveryKey != null);
       } finally {

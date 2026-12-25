@@ -101,16 +101,20 @@ final class ConnectionFactory {
    * book {@code like} is open on. Its own copy of the key is the caller's to {@link #forget}.
    */
   static DataSource checkOf(Path copy, DataSource like) {
-    DataSource source = like instanceof PooledDataSource pool ? pool.source() : like;
-    if (!(source instanceof KeyedDataSource keyed)) {
-      return checkOf(copy, (byte[]) null);
-    }
-    byte[] key = keyed.key();
+    byte[] key = keyOf(like);
     try {
       return checkOf(copy, key);
     } finally {
-      Arrays.fill(key, (byte) 0);
+      if (key != null) {
+        Arrays.fill(key, (byte) 0);
+      }
     }
+  }
+
+  /** A copy of the data key a data source from this class holds, the caller's to zero, or null. */
+  static byte[] keyOf(DataSource dataSource) {
+    DataSource source = dataSource instanceof PooledDataSource pool ? pool.source() : dataSource;
+    return source instanceof KeyedDataSource keyed ? keyed.key() : null;
   }
 
   /**
@@ -123,6 +127,29 @@ final class ConnectionFactory {
   static Connection forCheck(Path file, byte[] dataKey) throws SQLException {
     SQLiteConfig config = new SQLiteConfig();
     config.setJournalMode(SQLiteConfig.JournalMode.DELETE);
+    config.setTempStore(SQLiteConfig.TempStore.MEMORY);
+    config.resetOpenMode(SQLiteOpenMode.CREATE);
+    DataSource ds = source(file, config, dataKey);
+    try {
+      return ds.getConnection();
+    } finally {
+      // The connection is open: the key is needed by no other.
+      forget(ds);
+    }
+  }
+
+  /**
+   * One connection to a restore's new book, to load the rows of an export into it: with a book's
+   * settings, but in journal mode {@code DELETE}. All rows go in with one transaction, and a
+   * write-ahead log would hold every one of them a second time. The caller closes it.
+   *
+   * @param dataKey the book's key, or null for a plain one; only read
+   */
+  static Connection forLoading(Path file, byte[] dataKey) throws SQLException {
+    SQLiteConfig config = new SQLiteConfig();
+    config.setCacheSize(-BOOK_CACHE_KIB);
+    config.setJournalMode(SQLiteConfig.JournalMode.DELETE);
+    config.enforceForeignKeys(true);
     config.setTempStore(SQLiteConfig.TempStore.MEMORY);
     config.resetOpenMode(SQLiteOpenMode.CREATE);
     DataSource ds = source(file, config, dataKey);
