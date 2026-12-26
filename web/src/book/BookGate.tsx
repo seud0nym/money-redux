@@ -47,10 +47,16 @@ export function BookGate({
     setShownTurn(turn)
     setClients({ now: createQueryClient(), last: clients.now })
   }
-  const { last } = clients
+  const { now, last } = clients
   useEffect(() => last?.clear(), [last])
+  // The client this began with is its owner's to clear. The others go with the gate, as the session
+  // ends, so that no save still waiting its turn is sent as the next person's.
+  useEffect(() => {
+    if (now === first) return
+    return () => now.clear()
+  }, [now, first])
   return (
-    <QueryClientProvider client={clients.now}>
+    <QueryClientProvider client={now}>
       <ShownBook
         key={shownTurn.count}
         // Of the book the app was launched onto, not of one picked since.

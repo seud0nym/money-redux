@@ -662,7 +662,8 @@ function reportRekey(
   return data
 }
 
-let rekeyDone: RekeyDone | null = null
+/** By the book it was done to ({@link bookKey}): another book shown since has nothing to report. */
+const rekeysDone = new Map<string, RekeyDone>()
 /** Counts the changes after which a recovery key shown earlier no longer opens the book. */
 let keyGeneration = 0
 const rekeyDoneListeners = new Set<() => void>()
@@ -682,13 +683,14 @@ export function setRekeyDone(done: RekeyDone | null) {
     done === 'restorePending'
   )
     keyGeneration++
-  rekeyDone = done
+  if (done) rekeysDone.set(bookKey('rekey'), done)
+  else rekeysDone.delete(bookKey('rekey'))
   rekeyDoneListeners.forEach((l) => l())
 }
 
-/** The change {@link setRekeyDone} last recorded, or null. */
+/** The change {@link setRekeyDone} last recorded for the book shown, or null. */
 export function useRekeyDone(): RekeyDone | null {
-  return useSyncExternalStore(subscribeRekeyDone, () => rekeyDone)
+  return useSyncExternalStore(subscribeRekeyDone, () => rekeysDone.get(bookKey('rekey')) ?? null)
 }
 
 /**

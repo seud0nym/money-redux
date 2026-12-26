@@ -72,7 +72,7 @@ export function turnToBook(id: string | null | undefined, chosen = false) {
   listeners.forEach((l) => l())
 }
 
-/** The user signs out: whoever signs in next in this window starts with their own book. */
+/** The session has ended: whoever signs in next in this window starts with their own book. */
 export function forgetShownBook() {
   show(undefined)
 }

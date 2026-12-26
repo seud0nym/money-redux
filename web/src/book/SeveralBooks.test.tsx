@@ -6,10 +6,13 @@ import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { api } from '../api/client'
 import { createQueryClient } from '../api/queryClient'
-import { bookKey, turnToBook } from '../api/whichBook'
+import { markUnauthorized, resetUnauthorized } from '../api/session'
+import { bookKey, shownBook, turnToBook } from '../api/whichBook'
 import { useCollapsed } from '../app/useCollapsed'
 import { createI18n } from '../i18n'
+import { SignInGate } from '../signin/SignInGate'
 import { BookGate } from './BookGate'
+import { setRekeyDone, useRekeyDone } from './useBook'
 
 /** A server with several books, as the requests of the typed client reach it. */
 const server = vi.hoisted(() => {
@@ -105,6 +108,7 @@ function Page() {
     <>
       <p>{data?.accounts[0].name ?? WAITING}</p>
       <p>{useLocation().pathname}</p>
+      <p>{useRekeyDone()}</p>
       <button onClick={() => collapse.toggle('group')}>
         {collapse.isCollapsed('group') ? COLLAPSED : EXPANDED}
       </button>
@@ -118,9 +122,11 @@ function mount() {
       <I18nextProvider i18n={createI18n('en')}>
         <QueryClientProvider client={createQueryClient()}>
           <MemoryRouter initialEntries={['/accounts/canary']}>
-            <BookGate>
-              <Page />
-            </BookGate>
+            <SignInGate>
+              <BookGate>
+                <Page />
+              </BookGate>
+            </SignInGate>
           </MemoryRouter>
         </QueryClientProvider>
       </I18nextProvider>
@@ -245,6 +251,31 @@ describe('a window with several books on the server', () => {
     mount()
     await screen.findByText('CANARY_ACCOUNT_OF_b')
     expect(server.requests[0]).toEqual(['GET /api/book/state', 'gone'])
+  })
+
+  it('says nothing in one book of a change of keys made in another', async () => {
+    turnToBook('a')
+    mount()
+    await screen.findByText('CANARY_ACCOUNT_OF_a')
+    act(() => setRekeyDone('passwordChanged'))
+    expect(screen.getByText('passwordChanged')).toBeInTheDocument()
+    act(() => turnToBook('b', true))
+    await screen.findByText('CANARY_ACCOUNT_OF_b')
+    expect(screen.queryByText('passwordChanged')).not.toBeInTheDocument()
+    act(() => turnToBook('a', true))
+    expect(await screen.findByText('passwordChanged')).toBeInTheDocument()
+  })
+
+  it('forgets its book when the session ends, for whoever signs in next', async () => {
+    turnToBook('a')
+    mount()
+    await screen.findByText('CANARY_ACCOUNT_OF_a')
+    server.current = 'b'
+    act(markUnauthorized)
+    expect(shownBook()).toBeUndefined()
+    expect(sessionStorage.getItem('moneyredux.book')).toBeNull()
+    act(resetUnauthorized)
+    await screen.findByText('CANARY_ACCOUNT_OF_b')
   })
 
   it('keeps what the browser stores for one book apart from another’s', async () => {

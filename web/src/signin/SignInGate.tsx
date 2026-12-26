@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
 import { createQueryClient } from '../api/queryClient'
 import { resetUnauthorized, useUnauthorized } from '../api/session'
+import { forgetShownBook } from '../api/whichBook'
 import { Frame } from '../app/Frame'
 import { FirstAccountPage, SignInPage } from './SignInPage'
 import { useSignInState } from './useSignIn'
@@ -38,6 +39,8 @@ function SignedOut({ ended }: { ended?: QueryClient }) {
   const { data, error, refetch } = useSignInState()
   // The app's screens have gone, and with them all use of what they held.
   useEffect(() => ended?.clear(), [ended])
+  // Whoever signs in next starts with the book they used last, not with this one's.
+  useEffect(forgetShownBook, [])
   // Another tab of this browser has signed in, and its session is this window's too.
   const signedIn = data?.signedIn === true
   useEffect(() => {

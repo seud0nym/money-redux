@@ -300,10 +300,14 @@ class SeveralBooksApiTest {
     return r.json();
   }
 
-  private static void assertError(Resp r, int status, String code) throws Exception {
+  private void assertError(Resp r, int status, String code) throws Exception {
     assertEquals(status, r.status(), r.body());
     assertEquals(code, r.json().required("code").asText());
     assertFalse(r.body().contains("CANARY"), "a canary in an error");
+    assertFalse(r.body().contains(tmp.getFileName().toString()), "a path in an error");
+    for (String id : List.of(ID_A, ID_B, ID_C, ID_D, UNKNOWN_ID)) {
+      assertFalse(r.body().contains(id), "a book's id in an error");
+    }
   }
 
   private String state(String id) throws Exception {
@@ -313,7 +317,9 @@ class SeveralBooksApiTest {
   }
 
   private JsonNode apiBooks() throws Exception {
-    return ok(get("/api/books", null));
+    Resp r = get("/api/books", null);
+    assertFalse(r.body().contains(tmp.getFileName().toString()), "a path in the list");
+    return ok(r);
   }
 
   private String listed(String id) throws Exception {
@@ -970,12 +976,12 @@ class SeveralBooksApiTest {
     assertEquals(202, upload(ID_A, NAME_A).status());
     assertError(upload(ID_B, NAME_B), 409, "IMPORT_ELSEWHERE");
     assertError(upload(ID_A, NAME_A), 409, "CONFLICT");
-    assertTrue(ok(get("/api/import", ID_B)).path("status").isNull(), "B has had no import");
+    assertEquals("IDLE", ok(get("/api/import", ID_B)).at("/status/state").asText());
     gate.countDown();
     awaitImported(windowA);
 
     assertEquals(NAME_A, nameOf(ID_A));
-    assertTrue(ok(get("/api/import", ID_B)).path("status").isNull());
+    assertEquals("IDLE", ok(get("/api/import", ID_B)).at("/status/state").asText());
     // The next import may start as soon as the last one's end is told.
     assertEquals(202, upload(ID_B, NAME_B).status());
     awaitImported(windowB);
@@ -996,6 +1002,23 @@ class SeveralBooksApiTest {
       }
     }
     throw new AssertionError("the book is not listed");
+  }
+
+  @Test
+  void aBookListThatCannotBeWrittenStopsNoBookAndSaysNothingOfThem() throws Exception {
+    mode = Mode.STANDALONE;
+    twoPlainBooks(localUsed(ID_A));
+    serve();
+    Files.createDirectories(data.resolve("books.json.tmp").resolve("CANARY_IN_THE_WAY"));
+
+    ok(post("/api/books/" + ID_B + "/open", null, null));
+    ok(get("/api/accounts", ID_B));
+    ok(post("/api/books/" + ID_B + "/close", null, null));
+
+    assertNull(current());
+    String logged = logBuffer.toString(StandardCharsets.UTF_8);
+    assertTrue(logged.contains("event=books.file_failed"));
+    assertTrue(logged.contains("WRITE_FAILED"));
   }
 
   @Test

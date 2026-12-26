@@ -5,7 +5,6 @@ import { api } from '../api/client'
 import { ApiError, apiError } from '../api/errors'
 import type { components } from '../api/schema'
 import { markUnauthorizedLater, resetUnauthorized } from '../api/session'
-import { forgetShownBook } from '../api/whichBook'
 import { leaveFor } from './leaveFor'
 import {
   ALWAYS,
@@ -117,7 +116,6 @@ export function useSignOut() {
       const signedOut = markUnauthorizedLater()
       const { error } = await api.POST('/api/sign-out')
       if (error) throw apiError(error)
-      forgetShownBook()
       signedOut()
     },
   })
