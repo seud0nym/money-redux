@@ -84,21 +84,39 @@ class OwnerOnlyTest {
       assumeTrue(acl(dir), "needs POSIX permissions or ACLs");
       OwnerOnly.restrict(dir);
       assertTrue(OwnerOnly.isPrivateDirectory(dir));
-      AclFileAttributeView view = Files.getFileAttributeView(dir, AclFileAttributeView.class);
-      AclEntry everyone =
-          AclEntry.newBuilder()
-              .setType(AclEntryType.ALLOW)
-              .setPrincipal(
-                  dir.getFileSystem()
-                      .getUserPrincipalLookupService()
-                      .lookupPrincipalByName("Everyone"))
-              .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA))
-              .build();
-      List<AclEntry> widened = new ArrayList<>(view.getAcl());
-      widened.add(everyone);
-      view.setAcl(widened);
+      letEveryoneRead(dir);
       assertFalse(OwnerOnly.isPrivateDirectory(dir));
     }
+  }
+
+  @Test
+  void aFileOthersCanReadIsNotPrivateUntilRestricted() throws Exception {
+    Path file = tmp.resolve("canary-file.txt");
+    OwnerOnly.createFile(file);
+    assertTrue(OwnerOnly.isPrivateFile(file));
+    if (posix(file)) {
+      Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw----r--"));
+    } else {
+      assumeTrue(acl(file), "needs POSIX permissions or ACLs");
+      letEveryoneRead(file);
+    }
+    assertFalse(OwnerOnly.isPrivateFile(file));
+    OwnerOnly.restrict(file);
+    assertTrue(OwnerOnly.isPrivateFile(file));
+  }
+
+  private static void letEveryoneRead(Path p) throws Exception {
+    AclFileAttributeView view = Files.getFileAttributeView(p, AclFileAttributeView.class);
+    AclEntry everyone =
+        AclEntry.newBuilder()
+            .setType(AclEntryType.ALLOW)
+            .setPrincipal(
+                p.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName("Everyone"))
+            .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA))
+            .build();
+    List<AclEntry> widened = new ArrayList<>(view.getAcl());
+    widened.add(everyone);
+    view.setAcl(widened);
   }
 
   @Test

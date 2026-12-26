@@ -544,6 +544,7 @@ public final class ServerApp {
             ctx,
             c -> {
               if (books.list() != null) {
+                books.refreshList();
                 books.list().usedBy(SignIn.subject(c));
               }
               autoEnter.beforeRequest(

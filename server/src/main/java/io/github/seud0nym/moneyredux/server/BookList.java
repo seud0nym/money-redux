@@ -29,7 +29,6 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.PosixFilePermission;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -120,7 +119,10 @@ final class BookList {
 
   private String servedId;
 
-  /** The last write failed or might not survive a power cut, or others can read the file. */
+  /** Someone else could read the file found at start, put back from a copy, say. */
+  private boolean exposed;
+
+  /** The last write failed, or might not survive a power cut. */
   private boolean unsaved;
 
   private BookList(Path dataDir, Log log, Content content) {
@@ -146,58 +148,49 @@ final class BookList {
         return new BookList(dataDir, log, null);
       }
       BookList list = new BookList(dataDir, log, content(file));
-      // Put back from a copy, say: written again, which makes it owner-only.
-      list.unsaved = shared(file);
+      list.exposed = !OwnerOnly.isPrivateFile(file);
       return list;
+    } catch (IOException e) {
+      throw failed(log, new BookListException(BookListException.Reason.UNREADABLE, e));
     } catch (BookListException e) {
       throw failed(log, e);
-    }
-  }
-
-  /** Whether group or others have any access to the file; not checked without POSIX permissions. */
-  private static boolean shared(Path file) {
-    if (!file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-      return false;
-    }
-    try {
-      Set<PosixFilePermission> all = Files.getPosixFilePermissions(file);
-      return all.stream()
-          .anyMatch(p -> p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_"));
-    } catch (IOException e) {
-      throw new BookListException(BookListException.Reason.UNREADABLE, e);
     }
   }
 
   /**
    * Takes in the book the app serves and, if there was no file, makes it, with every book found:
    * the served one, and those in {@link #FOLDER} if that is there, which means that the file was
-   * lost. Makes that folder if it is missing.
+   * lost. Makes that folder if it is missing, and a file that others could read owner-only.
    *
    * @param bookFile the served book's file, whether or not it exists
    * @param now the served book as it is now
-   * @throws BookListException the file or the folder could not be made, or the folder not be read:
-   *     already logged
+   * @throws BookListException the file or the folder could not be made, the folder not be read, or
+   *     the file not be made owner-only: already logged
    */
   synchronized void follow(Path bookFile, BookHolder.Listed now) {
     served = bookFile.toAbsolutePath();
     Path folder = dataDir.resolve(FOLDER);
     try {
+      // Before anything is written: a list made without the books in it would stay without them.
+      boolean hasFolder = isThere(folder);
       if (missing) {
-        boolean lost = Files.isDirectory(folder);
         take(now);
-        if (lost) {
+        if (hasFolder) {
           addFound(folder);
         }
         // Before the folder: with only the folder there, the next start would take the list for
         // lost.
         write();
-        if (lost) {
+        if (hasFolder) {
           log.event(Code.BOOKS_LIST_REMADE).with(Field.COUNT, books.size()).emit();
         }
+      } else if (exposed) {
+        take(now);
+        write();
       } else {
         update(now);
       }
-      if (!Files.isDirectory(folder)) {
+      if (!hasFolder) {
         makeFolder(folder);
       }
     } catch (BookListException e) {
@@ -232,9 +225,6 @@ final class BookList {
 
   /** Whether the list changed. */
   private boolean take(BookHolder.Listed now) {
-    if (now == null) {
-      return false;
-    }
     Entry known = find(served);
     if (now.state() == BookState.NO_BOOK) {
       // Listed once it is made. One listed before is missing: it keeps its place in the list.
@@ -247,7 +237,7 @@ final class BookList {
       return true;
     }
     servedId = known.id();
-    if (now.state() != BookState.UNLOCKED || Objects.equals(known.name(), now.name())) {
+    if (!now.nameKnown() || Objects.equals(known.name(), now.name())) {
       return false;
     }
     books.put(known.id(), new Entry(known.id(), now.name(), known.place()));
@@ -285,16 +275,47 @@ final class BookList {
 
   /** Not normalized: removing ".." before following a link can name another folder. */
   private String placeOf(Path bookFile) {
-    if (!bookFile.startsWith(dataDir)) {
+    Path inside = insideDataDir(bookFile);
+    if (inside == null) {
       return bookFile.toString();
     }
-    Path inside = dataDir.relativize(bookFile);
     for (Path part : inside) {
       if (part.toString().equals("..")) {
         return bookFile.toString();
       }
     }
     return inside.toString().replace(inside.getFileSystem().getSeparator(), "/");
+  }
+
+  /** The file's path from the data folder, whichever way each is spelled; null if it is outside. */
+  private Path insideDataDir(Path bookFile) {
+    if (bookFile.startsWith(dataDir)) {
+      return dataDir.relativize(bookFile);
+    }
+    try {
+      Path parent = bookFile.getParent().toRealPath();
+      Path real = dataDir.toRealPath();
+      return parent.startsWith(real)
+          ? real.relativize(parent.resolve(bookFile.getFileName()))
+          : null;
+    } catch (IOException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Whether there is a folder for books.
+   *
+   * @throws BookListException {@code UNREADABLE} if that cannot be told, or something else is there
+   */
+  private static boolean isThere(Path folder) {
+    if (Files.notExists(folder, LinkOption.NOFOLLOW_LINKS)) {
+      return false;
+    }
+    if (!Files.isDirectory(folder)) {
+      throw new BookListException(BookListException.Reason.UNREADABLE, null);
+    }
+    return true;
   }
 
   /** Adds each book in a folder of its own; links, files and other folders are passed over. */

@@ -99,8 +99,8 @@ Decision: `docs/architecture.md`, Several books. Code: `BookList`, `BooksHandler
   of the data folder, or delete it: the next start makes it again from the `book-file` book and those in `books/`. It logs
   the warning `books.list_remade` with how many it found, and `books.name_not_read` for each whose name it could not
   read. The books themselves are not touched. A book that is somewhere else is listed again when `book-file` names it.
-- `books.file_failed` with `WRITE_FAILED` stops only the start that first makes the file. Later the app goes on, and
-  writes the file again with the next change.
+- `books.file_failed` with `WRITE_FAILED` stops only a start that has to make the file, or that finds one others can read
+  and cannot make it private again. Later the app goes on, and writes the file again with the next change.
 - `GET /api/books` gives each book's id, name and state (`OPEN`, `REKEYING`, `LOCKED`, `CLOSED`, `DAMAGED`, `MISSING` or
   `UNREADABLE`), never where it is.
 

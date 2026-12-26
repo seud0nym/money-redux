@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookLock;
@@ -26,6 +27,7 @@ import io.github.seud0nym.moneyredux.server.standalone.Guard;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -34,14 +36,23 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -640,16 +651,136 @@ class BookListTest {
   }
 
   @Test
+  void somethingElseWhereTheBooksFolderBelongsStopsTheStartBeforeAListIsMade() throws Exception {
+    plainBook(bookFile, NAME);
+    Files.createFile(data.resolve("books"));
+    BookListException e =
+        assertThrows(BookListException.class, () -> BookStarter.start(config(), log).close());
+    assertEquals("UNREADABLE", e.reason().name());
+    assertFalse(Files.exists(listFile()));
+  }
+
+  /** Lets everyone read the list, as a file put back from a copy may. */
+  private void shareTheList() throws Exception {
+    if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+      Files.setPosixFilePermissions(listFile(), PosixFilePermissions.fromString("rw-r--r--"));
+    } else {
+      AclFileAttributeView view =
+          Files.getFileAttributeView(listFile(), AclFileAttributeView.class);
+      List<AclEntry> widened = new ArrayList<>(view.getAcl());
+      widened.add(
+          AclEntry.newBuilder()
+              .setType(AclEntryType.ALLOW)
+              .setPrincipal(
+                  FileSystems.getDefault()
+                      .getUserPrincipalLookupService()
+                      .lookupPrincipalByName("Everyone"))
+              .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA))
+              .build());
+      view.setAcl(widened);
+    }
+    assertFalse(OwnerOnly.isPrivateFile(listFile()));
+  }
+
+  @Test
   void aListOthersCanReadIsMadeOwnerOnlyAtTheStart() throws Exception {
-    assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
     plainBook(bookFile, NAME);
     startOnce();
+    assertTrue(OwnerOnly.isPrivateFile(listFile()));
     JsonNode before = list();
-    Files.setPosixFilePermissions(listFile(), PosixFilePermissions.fromString("rw-r--r--"));
+    shareTheList();
     startOnce();
-    assertEquals(
-        "rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(listFile())));
+    assertTrue(OwnerOnly.isPrivateFile(listFile()));
     assertEquals(before, list());
+  }
+
+  @Test
+  void aListOthersCanReadThatCannotBeMadeOwnerOnlyStopsTheStart() throws Exception {
+    plainBook(bookFile, NAME);
+    startOnce();
+    shareTheList();
+    Files.createDirectories(data.resolve("books.json.tmp").resolve("CANARY_IN_THE_WAY"));
+    assertStartRefused("WRITE_FAILED");
+  }
+
+  @Test
+  void aBookWhoseNameCannotBeReadIsListedAndKeepsTheNameItHad() throws Exception {
+    plainBook(bookFile, NAME);
+    execute(bookFile, "alter table book rename column name to renamed");
+    startOnce();
+    String id = onlyEntry().required("id").asText();
+    assertFalse(onlyEntry().has("name"));
+    assertTrue(logged().contains("event=books.name_not_read"));
+
+    execute(bookFile, "alter table book rename column renamed to name");
+    startOnce();
+    assertEquals(NAME, onlyEntry().required("name").asText());
+    execute(bookFile, "alter table book rename column name to renamed");
+    startOnce();
+    assertEquals(id, onlyEntry().required("id").asText());
+    assertEquals(NAME, onlyEntry().required("name").asText());
+    assertFalse(logged().contains("CANARY"));
+  }
+
+  private void execute(Path file, String sql) {
+    try (Book book = Book.open(file, log)) {
+      book.dsl().execute(sql);
+    }
+  }
+
+  @Test
+  void aChangeMissedWhileTheBookWasBusyIsMadeUpForBeforeTheListIsShown() throws Exception {
+    plainBook(bookFile, NAME);
+    serve();
+    rename(bookFile, OTHER_NAME);
+    Field locks = BookHolder.class.getDeclaredField("rw");
+    locks.setAccessible(true);
+    Lock write = ((ReentrantReadWriteLock) locks.get(holder)).writeLock();
+    write.lock();
+    try {
+      // From another thread, as an import's news comes; it must not wait for the lock.
+      CompletableFuture.runAsync(holder::updateList).get(30, TimeUnit.SECONDS);
+    } finally {
+      write.unlock();
+    }
+    assertEquals(NAME, onlyEntry().required("name").asText());
+    assertOnlyBook(OTHER_NAME, "OPEN");
+    assertEquals(OTHER_NAME, onlyEntry().required("name").asText());
+  }
+
+  @Test
+  void aBookInTheDataFolderSpelledAnotherWayIsListedRelativeToIt() throws Exception {
+    plainBook(bookFile, NAME);
+    data = data.resolve(".");
+    startOnce();
+    assertEquals("book.sqlite", onlyEntry().required("place").asText());
+  }
+
+  @Test
+  void aBookThatMayNotBeLookedAtIsUnreadableNotMissing() throws Exception {
+    assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+    plainBook(bookFile, NAME);
+    Path folder = plainBook(inBooks(ID_1), OTHER_NAME).getParent();
+    serve();
+    Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("---------"));
+    try {
+      assumeFalse(Files.isExecutable(folder), "root can search any folder");
+      assertBook(apiBooks().get(ID_1), OTHER_NAME, "UNREADABLE");
+    } finally {
+      Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwx------"));
+    }
+  }
+
+  @Test
+  void aDamagedBookBehindALinkIsDamaged() throws Exception {
+    assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+    plainBook(bookFile, NAME);
+    Path target = damagedFile(tmp.resolve(BOOK_DIR).resolve(BOOK_FILE));
+    Files.createSymbolicLink(data.resolve("linked.sqlite"), target);
+    Files.createDirectory(data.resolve("books"));
+    Files.writeString(listFile(), listOf(entry(ID_1, "linked.sqlite")));
+    serve();
+    assertBook(apiBooks().get(ID_1), NAME, "DAMAGED");
   }
 
   @Test

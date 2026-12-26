@@ -192,6 +192,12 @@ public final class BookHolder implements AutoCloseable {
   /** See {@link #listIn}. Set once, before the holder is served. */
   private volatile BookList list;
 
+  /** Held while the list is told of a change; whoever holds it never waits for the book's locks. */
+  private final Object listing = new Object();
+
+  /** The list was not told of a change, as another one was going on; see {@link #refreshList}. */
+  private volatile boolean listBehind;
+
   /** Guarded by attempts: the import that is making the book; setup waits until it ends. */
   private ImportedBook importing;
 
@@ -287,24 +293,37 @@ public final class BookHolder implements AutoCloseable {
     return list;
   }
 
-  private void updateList() {
-    Listed now = listed();
-    if (now != null) {
-      list.update(now);
+  /** Tells the list of a change it has missed, if any: before it is shown, or a book route runs. */
+  void refreshList() {
+    if (listBehind) {
+      updateList();
+    }
+  }
+
+  /** One at a time, so that what was read first is not written last. */
+  void updateList() {
+    synchronized (listing) {
+      listBehind = false;
+      Listed now = listed();
+      if (now == null) {
+        listBehind = true;
+      } else {
+        list.update(now);
+      }
     }
   }
 
   /**
    * What the list of books shows of this one.
    *
-   * @param name the open book's own name; null if it has none yet or is not open
+   * @param nameKnown whether the book is open and its name was read
+   * @param name the open book's own name; null if it has none yet, or is not known
    */
-  record Listed(BookState state, String name) {}
+  record Listed(BookState state, boolean nameKnown, String name) {}
 
   /**
-   * Null if the book is just being opened or closed, or its name cannot be read: another change
-   * follows, or the next opening tells the list. Never waits: a lock or a stop may hold the write
-   * lock while it waits for the import whose thread asks here.
+   * Null if the book is just being opened, closed or changed. Never waits: a lock or a stop may
+   * hold the write lock while it waits for the import whose thread asks here.
    */
   private Listed listed() {
     Lock read = rw.readLock();
@@ -312,11 +331,15 @@ public final class BookHolder implements AutoCloseable {
       return null;
     }
     try {
-      boolean open = state == BookState.UNLOCKED && book != null;
-      return new Listed(state, open ? book.dsl().fetchValue(BOOK.NAME) : null);
-    } catch (DataAccessException e) {
-      log.event(Code.BOOKS_NAME_NOT_READ).with(Field.EXCEPTION, e).emit();
-      return null;
+      if (state != BookState.UNLOCKED || book == null) {
+        return new Listed(state, false, null);
+      }
+      try {
+        return new Listed(state, true, book.dsl().fetchValue(BOOK.NAME));
+      } catch (DataAccessException e) {
+        log.event(Code.BOOKS_NAME_NOT_READ).with(Field.EXCEPTION, e).emit();
+        return new Listed(state, false, null);
+      }
     } finally {
       read.unlock();
     }
