@@ -146,8 +146,8 @@ places: an account that is the only one on a book cannot be removed, and the app
   Someone signed in sends it to `POST /api/books/code` as `{"code": …}`, and may then open every book that has nobody. In
   a container: `docker exec money-redux cat /data/books-code.txt`. The file is deleted once the code is used, and each start
   writes a new one until then. The same happens to a book that a changed `book-file` adds to the list, if the accounts
-  file is replaced by an older copy without the people on a book, and if single sign-on is turned off when only people who
-  used it are on one. With no account and no OIDC provider there is no
+  file is replaced by an older copy without the people on a book, and if single sign-on is turned off, or
+  no longer lets them in, when only people who used it are on one. With no account and no OIDC provider there is no
   code: the first account gets every book. The list counts as lost only if the folder `books/` is there, so copy that folder
   too, even if it is empty: without both, the start takes the server for one from before the lists.
 

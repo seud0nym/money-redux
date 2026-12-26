@@ -163,11 +163,22 @@ final class Oidc {
     }
     OidcProvider.Person person =
         provider.exchange(code, flow.redirectUri(), flow.verifier(), flow.nonce());
-    if (allowedUsers != null && !allowedUsers.contains(person.subject())) {
+    String subject = SUBJECT_PREFIX + person.subject();
+    if (!allows(subject)) {
       throw new OidcException(Reason.USER_NOT_ALLOWED);
     }
-    User user = new User(SUBJECT_PREFIX + person.subject(), displayName(person), "", null);
+    User user = new User(subject, displayName(person), "", null);
     return new Arrival(user, flow.before());
+  }
+
+  /**
+   * Whether the settings let someone sign in; whether the provider still has them is not known.
+   *
+   * @param subject as {@link User#subject}, with the prefix
+   */
+  boolean allows(String subject) {
+    return allowedUsers == null
+        || allowedUsers.contains(subject.substring(SUBJECT_PREFIX.length()));
   }
 
   /** The provider's name for the person as the app would take one typed, or else their subject. */

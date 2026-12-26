@@ -323,7 +323,8 @@ open at once: each person picks their own, and each book lists who may open it.
   otherwise never be shared.
 - **The list names a person** by the random id their account has in `sign-in.json` (which also names their wrap in a key
   file), or by `OIDC:` and their `sub`; not by name, so an account made again with the same name is on no list. Someone on a list whose account
-  is gone, as the accounts file was deleted or replaced by an older copy, counts as nobody.
+  is gone, as the accounts file was deleted or replaced by an older copy, counts as nobody, and so does
+  someone from OIDC whom the settings no longer let in. An account cannot be removed while an import it started makes a book (`BOOK_BUSY`).
 - **The list is checked again where it matters**, not only when a request arrives: under the book's lock before its data
   is read, copied or replaced, and before each message to its windows. A book made or restored while another person's
   request was on its way is so never shown to them. A change of a password or a key that was let in just before its

@@ -1117,6 +1117,40 @@ class BookPeopleApiTest {
     assertEquals(List.of(id), listedIds(bob), "it made no book, so anyone may");
   }
 
+  @Test
+  void anAccountWhoseImportIsMakingTheBookCannotBeRemovedAndARemovedOneMakesNone()
+      throws Exception {
+    serve();
+    String alice = firstAccount(ALICE, ALICE_PW);
+    String bob = addAccount(alice, BOB, BOB_PW);
+    unlogged.add(listedIds(alice).get(0));
+    String bobs = holderOf(BOB);
+    BookHolder holder = books.configured().holder();
+    BookHolder.ImportedBook making = holder.runFor(bobs, () -> holder.beginImport(null));
+
+    assertError(removeAccount(alice, BOB), 409, "BOOK_BUSY");
+    ok(get(bob, "/api/users", null));
+    making.close();
+    ok(removeAccount(alice, BOB));
+
+    // A request of theirs that was on its way.
+    ApiException refused =
+        assertThrows(ApiException.class, () -> holder.runFor(bobs, holder::setupPlain));
+    assertEquals(ErrorCode.NOT_FOUND, refused.code());
+    ok(post(alice, "/api/book/setup/plain", null, "{\"confirmNotEncrypted\":true}"));
+  }
+
+  @Test
+  void anAccountThatJustMadeTheBookIsTheLastOnIt() throws Exception {
+    serve();
+    String alice = firstAccount(ALICE, ALICE_PW);
+    String bob = addAccount(alice, BOB, BOB_PW);
+    unlogged.add(listedIds(bob).get(0));
+    ok(post(bob, "/api/book/setup/plain", null, "{\"confirmNotEncrypted\":true}"));
+
+    assertError(removeAccount(alice, BOB), 409, "USER_LAST_ON_BOOK");
+  }
+
   // ---- the file ---------------------------------------------------------------------------------
 
   @Test

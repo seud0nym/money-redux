@@ -318,7 +318,7 @@ public final class SignIn {
     drop(code);
     if (books != null) {
       // Otherwise a server whose accounts file was deleted would lose its books.
-      // People from OIDC stay on the lists while it is off.
+      // People from OIDC stay on the lists while the settings do not let them in.
       books.list().openAllTo(user.person(), p -> User.isFromOidc(p) || isThere(p));
       dropBooksCode();
     }
@@ -453,11 +453,18 @@ public final class SignIn {
     confirm(ctx, ownPassword);
     User removed = accounts.removable(id);
     BookList list = list();
-    if (list != null && list.isLastOnSome(removed.person(), this::isThere)) {
-      throw new ApiException(409, ErrorCode.USER_LAST_ON_BOOK, Map.of());
-    }
+    requireNotLastOnSome(removed);
     try {
-      withWrap(books, removed, null, null, () -> accounts.remove(removed));
+      withWrap(
+          books,
+          removed,
+          null,
+          null,
+          () -> {
+            // Again, now that they can make no book meanwhile.
+            requireNotLastOnSome(removed);
+            accounts.remove(removed);
+          });
     } catch (FileException e) {
       throw internal(e);
     }
@@ -695,13 +702,19 @@ public final class SignIn {
 
   /**
    * Whether a person on a book's list can still sign in: an account can be gone if the accounts
-   * file was deleted, or replaced by an earlier copy, and nobody comes from OIDC while it is off.
-   * Whether the provider still has someone is not known here.
+   * file was deleted, or replaced by an earlier copy, and only those whom the settings let in come
+   * from OIDC. Whether the provider still has someone is not known here.
    */
   private boolean isThere(String person) {
     return User.isFromOidc(person)
-        ? oidc != null
+        ? oidc != null && oidc.allows(person)
         : accounts.users().stream().anyMatch(u -> u.person().equals(person));
+  }
+
+  private void requireNotLastOnSome(User user) {
+    if (list() != null && list().isLastOnSome(user.person(), this::isThere)) {
+      throw new ApiException(409, ErrorCode.USER_LAST_ON_BOOK, Map.of());
+    }
   }
 
   private void requireListed(Context ctx, String bookId) {

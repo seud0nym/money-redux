@@ -163,6 +163,13 @@ class BookPeopleOidcTest extends OidcTestBase {
     return post("/api/books/" + bookId() + "/people" + what, body.toString(), cookie);
   }
 
+  private String signInAlice() throws Exception {
+    return post("/api/sign-in", "{\"name\":\"" + ALICE + "\",\"password\":\"" + PW + "\"}", null)
+        .cookies("mr_session_")
+        .get(0)
+        .split(";", 2)[0];
+  }
+
   // ---- tests ------------------------------------------------------------------------------------
 
   @Test
@@ -205,17 +212,55 @@ class BookPeopleOidcTest extends OidcTestBase {
     // Still to be added after a restart, until the book is first open.
     startServer();
     assertTrue(entry().required("addSignIns").asBoolean());
-    alice =
-        post("/api/sign-in", "{\"name\":\"" + ALICE + "\",\"password\":\"" + PW + "\"}", null)
-            .cookies("mr_session_")
-            .get(0)
-            .split(";", 2)[0];
+    alice = signInAlice();
 
     ok(post("/api/book/unlock", "{\"password\":\"" + BOOK_PW + "\"}", alice));
 
     assertEquals(Set.of(OIDC_A, holder()), Set.copyOf(peopleInFile()));
     assertFalse(entry().has("addSignIns"));
     assertEquals(1, booksSeen(signInAs(SUB)));
+  }
+
+  @Test
+  void someoneTakenOffALockedBookIsNotAddedAgainWhenItIsUnlocked() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    byte[] key = BookUnlock.newDataKey();
+    try (Book book = Book.create(bookFile, key, log)) {
+      addSignIn(book);
+    }
+    KeyFile.create(key, BOOK_PW.getBytes(UTF_8)).writeFirst(bookFile, log);
+    startServer();
+    String alice = localAccount();
+    provider.claims = b -> b.claim("name", NAME);
+    signInAs(SUB);
+    ok(change("", NAME, PW, alice));
+    ok(change("/remove", NAME, PW, alice));
+    startServer();
+    alice = signInAlice();
+
+    ok(post("/api/book/unlock", "{\"password\":\"" + BOOK_PW + "\"}", alice));
+
+    assertEquals(List.of(holder()), peopleInFile());
+    assertFalse(entry().has("addSignIns"));
+    assertFalse(entry().has("takenOff"));
+    assertEquals(0, booksSeen(signInAs(SUB)));
+  }
+
+  @Test
+  void aBookWhoseOidcPeopleMayNoLongerSignInGetsACode() throws Exception {
+    bookWithASignIn();
+    startServer();
+    localAccount();
+    provider.claims = b -> b.claim("name", NAME);
+    ok(change("/remove", ALICE, null, signInAs(SUB)));
+    allowedUsers = Set.of(SUB);
+    startServer();
+    assertFalse(Files.exists(data.resolve("books-code.txt")));
+    allowedUsers = Set.of(SUB_2);
+
+    startServer();
+
+    unlogged.add(Files.readString(data.resolve("books-code.txt")).strip());
   }
 
   @Test
@@ -226,11 +271,7 @@ class BookPeopleOidcTest extends OidcTestBase {
     assertEquals(0, booksSeen(signInAs(SUB)));
     startServer();
     assertEquals(NAME, listFile().required("oidcPeople").required(OIDC_A).asText());
-    alice =
-        post("/api/sign-in", "{\"name\":\"" + ALICE + "\",\"password\":\"" + PW + "\"}", null)
-            .cookies("mr_session_")
-            .get(0)
-            .split(";", 2)[0];
+    alice = signInAlice();
     assertTrue(person(alice, NAME).required("oidc").asBoolean());
     assertEquals(NAME, people(alice).required("others").get(0).required("name").asText());
 
@@ -289,11 +330,7 @@ class BookPeopleOidcTest extends OidcTestBase {
 
     String code = Files.readString(data.resolve("books-code.txt")).strip();
     unlogged.add(code);
-    String alice =
-        post("/api/sign-in", "{\"name\":\"" + ALICE + "\",\"password\":\"" + PW + "\"}", null)
-            .cookies("mr_session_")
-            .get(0)
-            .split(";", 2)[0];
+    String alice = signInAlice();
     assertEquals(0, booksSeen(alice));
     ok(post("/api/books/code", "{\"code\":\"" + code + "\"}", alice));
     assertEquals(1, booksSeen(alice));

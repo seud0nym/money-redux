@@ -64,7 +64,8 @@ import org.jooq.impl.DSL;
  * UserAccounts.User#person}. They, and {@code oidcPeople} (everyone who has signed in through OIDC,
  * by name), are left out until a server has first kept the list ({@link #keepPeople}): the books
  * are then from before there were lists of people, or from standalone. {@code addSignIns} is there
- * while the people who signed in to such a book through OIDC are still to be read from it.
+ * while the people who signed in to such a book through OIDC are still to be read from it, and
+ * {@code takenOff} then has those of them who were taken off its list meanwhile.
  *
  * <p>A book's name is left out until it is known: an encrypted book's is read when it is opened. A
  * place inside the data folder is relative to it, so that the folder can be moved; any other is
@@ -117,6 +118,7 @@ final class BookList {
 
   /**
    * @param people null exactly while the list keeps none
+   * @param takenOff whom {@code addSignIns} is not to add; null if there is nobody
    */
   @JsonInclude(JsonInclude.Include.NON_NULL)
   private record Entry(
@@ -124,14 +126,22 @@ final class BookList {
       String name,
       String place,
       List<String> people,
-      @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean addSignIns) {
+      @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean addSignIns,
+      List<String> takenOff) {
 
     Entry named(String now) {
-      return new Entry(id, now, place, people, addSignIns);
+      return new Entry(id, now, place, people, addSignIns, takenOff);
     }
 
     Entry openTo(List<String> now) {
-      return new Entry(id, name, place, List.copyOf(now), addSignIns);
+      Set<String> off = new LinkedHashSet<>();
+      if (addSignIns) {
+        off.addAll(takenOff == null ? List.of() : takenOff);
+        people.stream().filter(UserAccounts.User::isFromOidc).forEach(off::add);
+        now.forEach(off::remove);
+      }
+      return new Entry(
+          id, name, place, List.copyOf(now), addSignIns, off.isEmpty() ? null : List.copyOf(off));
     }
   }
 
@@ -339,7 +349,8 @@ final class BookList {
   synchronized void keepPeople(List<String> accounts) {
     Map<String, Entry> before = Map.copyOf(books);
     oidcPeople = new LinkedHashMap<>();
-    books.replaceAll((_, b) -> new Entry(b.id(), b.name(), b.place(), List.copyOf(accounts), true));
+    books.replaceAll(
+        (_, b) -> new Entry(b.id(), b.name(), b.place(), List.copyOf(accounts), true, null));
     try {
       write();
     } catch (BookListException e) {
@@ -510,9 +521,13 @@ final class BookList {
   private void addSignIns(Entry known, Map<String, String> signIns) {
     Set<String> people = new LinkedHashSet<>(known.people());
     people.addAll(signIns.keySet());
+    if (known.takenOff() != null) {
+      known.takenOff().forEach(people::remove);
+    }
     signIns.forEach(oidcPeople::putIfAbsent);
     books.put(
-        known.id(), new Entry(known.id(), known.name(), known.place(), List.copyOf(people), false));
+        known.id(),
+        new Entry(known.id(), known.name(), known.place(), List.copyOf(people), false, null));
   }
 
   /**
@@ -523,7 +538,7 @@ final class BookList {
     if (keepsPeople()) {
       people = maker == null ? List.of() : List.of(maker);
     }
-    Entry entry = new Entry(id, name, placeOf(bookFile), people, false);
+    Entry entry = new Entry(id, name, placeOf(bookFile), people, false, null);
     books.put(id, entry);
     return entry;
   }
@@ -721,6 +736,16 @@ final class BookList {
     }
     for (Entry b : content.books()) {
       if ((b.people() == null) != (oidc == null) || (b.addSignIns() && oidc == null)) {
+        throw invalid(null);
+      }
+      if (b.takenOff() != null
+          && (!b.addSignIns()
+              || b.takenOff().stream()
+                  .anyMatch(
+                      p ->
+                          p == null
+                              || !UserAccounts.User.isFromOidc(p)
+                              || b.people().contains(p)))) {
         throw invalid(null);
       }
       if (oidc != null) {

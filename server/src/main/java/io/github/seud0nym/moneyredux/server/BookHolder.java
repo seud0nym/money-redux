@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
@@ -202,6 +203,12 @@ public final class BookHolder implements AutoCloseable {
    * there is none, and so is on its list once it is made. Null in standalone.
    */
   private volatile String maker;
+
+  /**
+   * Written under attempts: whose accounts were removed since the start. A request that one of them
+   * sent just before must not make a book that nobody could open.
+   */
+  private final Set<String> gone = ConcurrentHashMap.newKeySet();
 
   /** Held while the list is told of a change; whoever holds it never waits for the book's locks. */
   private final Object listing = new Object();
@@ -393,7 +400,7 @@ public final class BookHolder implements AutoCloseable {
     }
     if (!list.isListed(id)) {
       if (state == BookState.NO_BOOK) {
-        return importing == null || person.equals(maker);
+        return !gone.contains(person) && (importing == null || person.equals(maker));
       }
       // Made just now, by this person or by someone else while the first was asking.
       refreshList();
@@ -1730,20 +1737,34 @@ public final class BookHolder implements AutoCloseable {
    * failure there leaves the account as it was; if the account's change fails, the key file is put
    * back. Works whatever the state of the book: the wrap itself gives the key.
    *
+   * <p>Someone whose wrap is removed can make no book here any more; a book they have just made is
+   * in the list by the time {@code accountChange} runs.
+   *
    * @param password the user's current password, already checked; null to remove the wrap
    * @param newPassword their new one; null to remove the wrap
-   * @throws ApiException 409 {@code BOOK_BUSY} or 500 {@code INTERNAL_ERROR}: nothing is changed;
-   *     or whatever {@code accountChange} throws
+   * @throws ApiException 409 {@code BOOK_BUSY}, also while an import they started makes the book,
+   *     or 500 {@code INTERNAL_ERROR}: nothing is changed; or whatever {@code accountChange} throws
    */
   void changeUserWrap(String holder, byte[] password, byte[] newPassword, Runnable accountChange) {
     requireAttemptsInTime();
     try {
+      if (newPassword == null) {
+        if (importing != null && holder.equals(maker)) {
+          throw conflict(ErrorCode.BOOK_BUSY);
+        }
+        if (list != null && state != BookState.NO_BOOK && !list.isListed(id)) {
+          updateList();
+        }
+      }
       // A key file that still waits to take its place has no user's wraps, whether a rotation or a
       // restore made it, and the one it replaces no longer opens the book.
       KeyFile before =
           state != BookState.NO_BOOK && finishPendingKeyFile() ? keyFileWith(holder) : null;
       if (before == null) {
         accountChange.run();
+        if (newPassword == null) {
+          gone.add(holder);
+        }
         return;
       }
       KeyFile after =
@@ -1762,6 +1783,9 @@ public final class BookHolder implements AutoCloseable {
           e.addSuppressed(again);
         }
         throw e;
+      }
+      if (newPassword == null) {
+        gone.add(holder);
       }
       if (!after.holders().contains(holder)) {
         log.event(Code.BOOK_SIGN_IN_UNLOCK_OFF).emit();
