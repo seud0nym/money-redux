@@ -382,7 +382,11 @@ describe('payees page', () => {
       await letter('Payees starting with M')
       await userEvent.type(screen.getByLabelText('Search'), 'Mo')
       expect(screen.queryByRole('group', { name: 'Jump to letter' })).not.toBeInTheDocument()
-      await waitFor(() => expect(listQueries().at(-1)).toMatchObject({ q: 'Mo', offset: 0 }))
+      // The search is sent after a 200 ms pause, and with 200 rows to redraw on a busy machine that and the
+      // redraw can take longer than the default wait of a second.
+      await waitFor(() => expect(listQueries().at(-1)).toMatchObject({ q: 'Mo', offset: 0 }), {
+        timeout: 10_000,
+      })
     }, 30_000)
   })
 })
