@@ -1052,7 +1052,10 @@ describe('paying a card', () => {
     override = (c) =>
       c.path === '/api/statements/{uid}/payment' ? { error: { code: 'UNKNOWN' } } : before(c)
     await user.click(screen.getByRole('button', { name: 'Pay now' }))
-    expect(await screen.findByText('Something went wrong. Try again.')).toBeInTheDocument()
+    // A failed read is tried once more after a second, so the default wait of a second is too short.
+    expect(
+      await screen.findByText('Something went wrong. Try again.', {}, { timeout: 4000 }),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

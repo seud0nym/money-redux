@@ -19,6 +19,7 @@ import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.ReadOnlyFile;
 import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
@@ -51,12 +52,15 @@ import org.jooq.impl.DSL;
  *  "lastUsed":{"<app_user.subject>":"<a book's id>"}}
  * }</pre>
  *
+ * <p>In standalone the subject is {@link Users#LOCAL}, and null in place of an id means that the
+ * book was closed on purpose, so the next start opens none.
+ *
  * <p>A book's name is left out until it is known: an encrypted book's is read when it is opened. A
  * place inside the data folder is relative to it, so that the folder can be moved; any other is
  * absolute. A file with anything else in it is refused, as writing it again would lose that.
  *
- * <p>The app opens one book so far, the one {@code book-file} names; the list follows it. Nothing
- * here logs or throws a name, an id, a subject or a path.
+ * <p>{@link Books} opens the books in it. Nothing here logs or throws a name, an id, a subject or a
+ * path.
  */
 final class BookList {
 
@@ -95,16 +99,11 @@ final class BookList {
   /** A book of the list, with its file, which no answer may hold. */
   record Listed(String id, String name, Path file) {}
 
-  /**
-   * @param servedId the id of the book the app serves; null while there is none
-   */
-  record Snapshot(List<Listed> books, String servedId) {}
-
   private final Path dataDir;
   private final Path file;
   private final Log log;
 
-  /** No file was found at start: {@link #follow} makes it. */
+  /** No file was found at start: {@link #settle} makes it. */
   private final boolean missing;
 
   // All below: guarded by this.
@@ -114,16 +113,17 @@ final class BookList {
 
   private final Map<String, String> lastUsed = new LinkedHashMap<>();
 
-  /** The book the app serves: its file, and its id once it is in the list. */
-  private Path served;
-
-  private String servedId;
+  /** The list was lost: it is made again from the books found ({@link #prepare}). */
+  private boolean remade;
 
   /** Someone else could read the file found at start, put back from a copy, say. */
   private boolean exposed;
 
-  /** The last write failed, or might not survive a power cut. */
+  /** Something is still to be written: the last write failed, or might not survive a power cut. */
   private boolean unsaved;
+
+  /** {@link #settle} has been reached; nothing is written before it. */
+  private boolean settled;
 
   private BookList(Path dataDir, Log log, Content content) {
     this.dataDir = dataDir.toAbsolutePath();
@@ -137,7 +137,7 @@ final class BookList {
   }
 
   /**
-   * Reads the list; nothing is written before {@link #follow}.
+   * Reads the list; nothing is written before {@link #settle}.
    *
    * @throws BookListException the file is there but cannot be read as a list: already logged
    */
@@ -158,39 +158,56 @@ final class BookList {
   }
 
   /**
-   * Takes in the book the app serves and, if there was no file, makes it, with every book found:
-   * the served one, and those in {@link #FOLDER} if that is there, which means that the file was
-   * lost. Makes that folder if it is missing, and a file that others could read owner-only.
+   * At start, before any book is opened: takes in the book that {@code book-file} names, if it is
+   * there, and, if there was no file, every book in {@link #FOLDER}: that folder's being there
+   * means that the file was lost. Nothing is written yet.
    *
-   * @param bookFile the served book's file, whether or not it exists
-   * @param now the served book as it is now
-   * @throws BookListException the file or the folder could not be made, the folder not be read, or
-   *     the file not be made owner-only: already logged
+   * @param bookFile the file that {@code book-file} names, whether or not it exists
+   * @return its book's id; null if it is not in the list, as it is not made yet
+   * @throws BookListException the folder could not be read: already logged
    */
-  synchronized void follow(Path bookFile, BookHolder.Listed now) {
-    served = bookFile.toAbsolutePath();
+  synchronized String prepare(Path bookFile) {
     Path folder = dataDir.resolve(FOLDER);
     try {
-      // Before anything is written: a list made without the books in it would stay without them.
       boolean hasFolder = isThere(folder);
-      if (missing) {
-        take(now);
-        if (hasFolder) {
-          addFound(folder);
-        }
+      Entry named = find(bookFile.toAbsolutePath());
+      // Not following a link, as BookStarter: one whose target is missing is no vacant place.
+      if (named == null && Files.exists(bookFile, LinkOption.NOFOLLOW_LINKS)) {
+        named = add(Uid.next(), null, bookFile.toAbsolutePath());
+        unsaved = true;
+      }
+      if (missing && hasFolder) {
+        addFound(folder);
+        remade = true;
+      }
+      return named == null ? null : named.id();
+    } catch (BookListException e) {
+      throw failed(log, e);
+    }
+  }
+
+  /**
+   * At start, once the books are open, and so their names known: makes the file if it was missing,
+   * and one that others could read owner-only, and the folder for further books.
+   *
+   * @throws BookListException the file or the folder could not be made, or the file not be made
+   *     owner-only: already logged
+   */
+  synchronized void settle() {
+    Path folder = dataDir.resolve(FOLDER);
+    try {
+      settled = true;
+      if (missing || exposed) {
         // Before the folder: with only the folder there, the next start would take the list for
         // lost.
         write();
-        if (hasFolder) {
+        if (remade) {
           log.event(Code.BOOKS_LIST_REMADE).with(Field.COUNT, books.size()).emit();
         }
-      } else if (exposed) {
-        take(now);
-        write();
-      } else {
-        update(now);
+      } else if (unsaved) {
+        save();
       }
-      if (!hasFolder) {
+      if (!isThere(folder)) {
         makeFolder(folder);
       }
     } catch (BookListException e) {
@@ -199,48 +216,78 @@ final class BookList {
   }
 
   /**
-   * The served book has changed: it is added if it is new, and its name corrected if it is open. A
-   * failed write is logged; the list in use has the change, and the next change writes it.
+   * A book the app opened has changed: it is added if it is new, and its name corrected if it is
+   * open. A failed write is logged; the list in use has the change, and the next change writes it.
    */
-  synchronized void update(BookHolder.Listed now) {
-    if (take(now) || unsaved) {
+  synchronized void update(String id, Path bookFile, BookHolder.Listed now) {
+    if (take(id, bookFile.toAbsolutePath(), now) || unsaved) {
       save();
     }
   }
 
-  /** Notes that someone uses the served book; written only when it was not their last already. */
-  synchronized void usedBy(String subject) {
-    if (servedId != null && !servedId.equals(lastUsed.put(subject, servedId))) {
+  /** Notes the book someone uses; written only when it was not their last already. */
+  synchronized void usedBy(String subject, String id) {
+    // One that is still to be made has no place in the list.
+    if (books.containsKey(id) && !id.equals(lastUsed.put(subject, id))) {
       save();
     }
   }
 
-  synchronized Snapshot snapshot() {
-    return new Snapshot(
-        books.values().stream().map(b -> new Listed(b.id(), b.name(), fileOf(b))).toList(),
-        servedId);
+  /** Notes that someone closed the book they used, so that the next start opens none. */
+  synchronized void closedBy(String subject) {
+    if (!isClosedBy(subject)) {
+      lastUsed.put(subject, null);
+      save();
+    }
+  }
+
+  /** The id of the book someone used last; null if there is none, or they closed it. */
+  synchronized String lastUsedBy(String subject) {
+    return lastUsed.get(subject);
+  }
+
+  /** Whether someone closed the book they used last. */
+  synchronized boolean isClosedBy(String subject) {
+    return lastUsed.containsKey(subject) && lastUsed.get(subject) == null;
+  }
+
+  /** Every book, in the order added. */
+  synchronized List<Listed> books() {
+    return books.values().stream().map(b -> new Listed(b.id(), b.name(), fileOf(b))).toList();
+  }
+
+  /** Whether the file is in the data folder, wherever the links on its path lead. */
+  boolean isInDataFolder(Path bookFile) {
+    try {
+      Path real = dataDir.toRealPath();
+      Path target =
+          Files.exists(bookFile)
+              ? bookFile.toRealPath()
+              : bookFile.getParent().toRealPath().resolve(bookFile.getFileName());
+      return target.startsWith(real);
+    } catch (IOException | RuntimeException e) {
+      // Its folder is gone. Nothing can be opened there; which side it is on decides what is shown.
+      return bookFile.normalize().startsWith(dataDir.normalize());
+    }
   }
 
   // ---- what is in the list ----------------------------------------------------------------------
 
   /** Whether the list changed. */
-  private boolean take(BookHolder.Listed now) {
-    Entry known = find(served);
-    if (now.state() == BookState.NO_BOOK) {
-      // Listed once it is made. One listed before is missing: it keeps its place in the list.
-      servedId = known == null ? null : known.id();
-      return false;
-    }
+  private boolean take(String id, Path bookFile, BookHolder.Listed now) {
+    Entry known = books.get(id);
     if (known == null) {
-      known = add(Uid.next(), now.name(), served);
-      servedId = known.id();
+      if (now.state() == BookState.NO_BOOK) {
+        // Listed once it is made. One listed before is missing: it keeps its place in the list.
+        return false;
+      }
+      add(id, now.name(), bookFile);
       return true;
     }
-    servedId = known.id();
     if (!now.nameKnown() || Objects.equals(known.name(), now.name())) {
       return false;
     }
-    books.put(known.id(), new Entry(known.id(), now.name(), known.place()));
+    books.put(id, new Entry(id, now.name(), known.place()));
     return true;
   }
 
@@ -422,8 +469,10 @@ final class BookList {
         throw invalid(null);
       }
     }
-    if (!ids.containsAll(content.lastUsed().values())) {
-      throw invalid(null);
+    for (String last : content.lastUsed().values()) {
+      if (last != null && !ids.contains(last)) {
+        throw invalid(null);
+      }
     }
   }
 
@@ -431,8 +480,15 @@ final class BookList {
     return new BookListException(BookListException.Reason.INVALID, e);
   }
 
-  /** {@link #write}, with a failure logged and tried again at the next change. */
+  /**
+   * {@link #write}, with a failure logged and tried again at the next change. Until the start has
+   * settled, it only notes that there is something to write.
+   */
   private void save() {
+    if (!settled) {
+      unsaved = true;
+      return;
+    }
     try {
       write();
     } catch (BookListException e) {

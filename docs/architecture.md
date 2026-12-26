@@ -36,7 +36,7 @@ Moving from standalone to server is a backup restored on the server (`README.md`
 | Tooling | Spotless with google-java-format; npm with `.nvmrc`; Prettier and ESLint; Vitest with Testing Library; shared privacy-safe logging in `common/` | One style and one logging API across modules |
 | Test data | Synthetic `.mny` samples may be committed, only under `importer/mny/src/test/resources/synthetic/`, each listed in its README; CI fails on a `.mny` anywhere else | Real end-to-end import tests in CI without any risk to real data |
 | Book encryption | The book file encrypted with SQLCipher 4 through sqlite-jdbc-crypt, by default for new books; its data key is wrapped by an Argon2id password key in a key file beside the book, and the recovery key is the data key itself. The server starts locked and unlocks in the app window or browser, or in server mode from an optional machine key file (schema design D18; built: the driver and the key at open, #270; the key file and recovery key, #271; standalone unlock and setup, #272; encrypt, remove, rotate and change password, #274; server-mode unlock over TLS and the machine key file, #273; a new book protected with the Money file's password, #266) | Importing a password-protected Money file must not leave the history less protected than it was in Money; owner-only permissions do not protect a backup or a stolen disk |
-| Several books | A list of books, kept outside them. Standalone has one open at a time, from anywhere on the PC. A server has several open, only from its data folder and the place `book-file` names, and each lists who may open it (Several books, below; decided in issue #494, only the list is built) | Private and shared books on one household server, and more than one set of books on a PC |
+| Several books | A list of books, kept outside them. Standalone has one open at a time, from anywhere on the PC. A server has several open, only from its data folder and the place `book-file` names, and each lists who may open it (Several books, below; decided in issue #494, partly built) | Private and shared books on one household server, and more than one set of books on a PC |
 | Re-import | Re-importing the Money file applies only changes and puts the accounts that came from it back to what it says: Money wins for its rows, and entries and statements made in the app in those accounts are removed once the user confirms (schema design D15) | Lets a user keep using Money while trying money-redux |
 | Licence | MIT | Simple for users and contributors |
 
@@ -239,8 +239,9 @@ Decided in issue #164.
   `<book file name>.in-use` beside the book (for a book that is a link, beside the file it leads to as well), and
   holds it until the book is closed (issue #288); if an import will not stop, or the book does not close, it is
   held until the process ends. A second process
-  on the same book, in either mode, logs `book.failed` with `IN_USE` and exits without touching the first one's
-  files; a lock file that cannot be opened or locked stops the start too (`LOCK_FAILED`). The empty file stays,
+  on the same book logs `book.failed` with `IN_USE` and does not touch the first one's files: a server goes on
+  without that book, and standalone exits if it is its only one. A lock file that cannot be opened or locked does the
+  same (`LOCK_FAILED`). The empty file stays,
   and a process that dies holds no lock. If the book's folder does not exist yet, start makes nothing and takes
   no lock; setup or restore takes it when it makes the folder, and answers `BOOK_BUSY` if another app has it. This
   lock is per book; the data folder has its own.
@@ -255,9 +256,11 @@ Decided in issue #164.
 
 ## Several books
 
-Decided in issue #494 (2026-12-25). **Only the list is built** (issue #611: `BookList`, `GET /api/books`), without the
-people who may open a book: until the rest is, the app has the one book that `book-file` names, the list follows it, and
-the rest of this document describes that. In standalone one book is open at a time, as in Money. A server has several
+Decided in issue #494 (2026-12-25). **Built so far**: the list (issue #611: `BookList`, `GET /api/books`), and several
+books in it, with requests and windows that name theirs (issue #612: `Books`, `ServedBook`, `BookWindows`; in the web app
+`src/api/whichBook.ts`). Not built yet: the people who may open a book (until then everyone with an account may open
+every one), making, renaming, deleting and sharing a book in the app, several machine keys, and the screen for the list,
+which for now appears only when no book is open. In standalone one book is open at a time, as in Money. A server has several
 open at once: each person picks their own, and each book lists who may open it.
 
 | Option for a server | For | Against |
@@ -302,12 +305,13 @@ open at once: each person picks their own, and each book lists who may open it.
 - **Every request for a book names it**, by id, in `X-MoneyRedux-Book`; `/api/ws` takes it in its query, as an upgrade
   cannot carry the header. A window keeps its book until the user picks another, so two tabs can show two books.
   A request that names none is accepted only while there is exactly one book it could mean, so that existing scripts go
-  on working; otherwise it is refused with an error of its own. The server never guesses.
+  on working; otherwise it is refused with an error of its own (`BOOK_NOT_NAMED`). The server never guesses. A window
+  that shows the list connects with `/api/ws?book=none`: it hears of no book, but it keeps a standalone server running.
 - **A book the person may not open is answered exactly as one that does not exist**: 404.
 - **Everything that goes with a book is per book**: its state, its lock, imports and their working files, the number of
   attempts at its password, pushed changes and what the browser stores. A socket gets news of its own book only.
 - **Heavy work is not multiplied.** One import and one password derivation run at a time in the whole server, whatever the
-  number of books. Each open book has its own connections and page caches, so memory grows with the books that are open.
+  number of books. A second import is refused (`IMPORT_ELSEWHERE`); a second password waits its turn. Each open book has its own connections and page caches, so memory grows with the books that are open.
 
 **Who may open a book (server)**
 
@@ -331,12 +335,14 @@ open at once: each person picks their own, and each book lists who may open it.
 **Opening, closing and starting**
 
 - **Closing in standalone** closes the book in every window and shows the list. It is refused while an import or a re-key
-  runs (`BOOK_BUSY`). Opening another book closes the first in the same way.
+  runs (`BOOK_BUSY`). Opening another book closes the first in the same way, once the other is open: if that fails
+  (`BOOK_OPEN_FAILED`), the first stays as it is. A request for a book that is not open answers 423 `BOOK_CLOSED`.
 - **Closing on a server** only takes that person back to the list. The book stays open for the others, and for the
   server's own work, until *Lock now* or a stop. *Lock now* still locks it for everyone.
 - **An entry not saved** is warned about first, in the window where the book is closed.
 - **The app opens the book used last**, per person on a server. After a book was closed on purpose, the next start, or
-  sign-in, shows the list. With no book at all, setup is shown, as now.
+  sign-in, shows the list. With no book at all, setup is shown, as now. In standalone a `book-file` setting comes first:
+  whoever sets it asked for that book.
 - **A server opens every plain book at start, and every encrypted one that has a machine key.** The rest start locked.
   A book that cannot be opened no longer stops the server: the list shows it with its problem, and the others work.
 - **Signing in unlocks one locked book at most**, the one the person used last, if their sign-in password opens it

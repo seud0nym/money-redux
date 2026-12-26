@@ -88,8 +88,23 @@ setting.
 
 ### The list of books
 
-Decision: `docs/architecture.md`, Several books. Code: `BookList`, `BooksHandler`. The app still opens one book, the one
-`book-file` names; the list is there for the rest of that design.
+Decision: `docs/architecture.md`, Several books. Code: `BookList`, `Books`, `BooksHandler`. The app cannot make a second
+book yet, or share one: a book is in the list because it was the one `book-file` named at some start, or was found in
+`books/` when the list was made again.
+
+- **A server opens every book in the list at start**, if it is in the data folder or `book-file` names it. The encrypted
+  ones start locked, unless the machine key opens them. One that cannot be opened is listed with its problem
+  (`book.failed` has the reason) and does not stop the others, or the server. For now, everyone with an account can open
+  every one of them.
+- **Standalone has one open at a time**: the one `book-file` names if it is set, else the one used last, else the list if
+  that one was closed on purpose. `POST /api/books/{id}/open` opens another in its place, and `POST /api/books/{id}/close`
+  closes it in every window; a server does not have these two. Its only book still stops the start if it cannot be opened.
+- **A request names its book** by id in the header `X-MoneyRedux-Book`, and a WebSocket in its address
+  (`/api/ws?book=<id>`). With a single book neither is needed, so scripts written for one go on working. With more, a
+  request that names none answers 400 `BOOK_NOT_NAMED`. `/api/books`, `/api/health`, `/api/about` and the sign-in are for no
+  book and ignore it.
+- **An import's working files** are in `import-tmp/<id>/` in the data folder, and one import runs at a time in the whole
+  server (409 `IMPORT_ELSEWHERE`).
 
 - **`books.json`** in the data folder lists the books, each with an id the app makes, its name and where its file is, and
   holds the book each person used last. Only the app's user can read it. **The names are not encrypted**, so that they can be shown while
@@ -101,8 +116,9 @@ Decision: `docs/architecture.md`, Several books. Code: `BookList`, `BooksHandler
   read. The books themselves are not touched. A book that is somewhere else is listed again when `book-file` names it.
 - `books.file_failed` with `WRITE_FAILED` stops only a start that has to make the file, or that finds one others can read
   and cannot make it private again. Later the app goes on, and writes the file again with the next change.
-- `GET /api/books` gives each book's id, name and state (`OPEN`, `REKEYING`, `LOCKED`, `CLOSED`, `DAMAGED`, `MISSING` or
-  `UNREADABLE`), never where it is.
+- `GET /api/books` gives each book's id, name and state, never where it is, and which one a new window shows
+  (`current`). The states are `OPEN`, `REKEYING`, `LOCKED`, `CLOSED`, `DAMAGED`, `MISSING`, `UNREADABLE`, `IN_USE` (another
+  app has it), `NOT_SERVED` (on a server: outside the data folder) and `NOT_MADE` (setup makes it).
 
 ### Crash files
 
@@ -361,14 +377,14 @@ with a backup password. It holds the whole book and, for an encrypted book, its 
 - **Over a plain book that is damaged, or a file that is no book:** the server starts and says so (`BOOK_DAMAGED`), and
   the only screen offers *Restore from a backup*. The file is set aside in the same way. The log says `book.failed`
   with the reason. If `book-file` names the wrong file, stop the server and correct it instead.
-- **A book that cannot be opened for another reason** still stops the start, and is not offered for replacement: it is
-  in use, it may not be read, a migration failed, a newer SQLite than the app's wrote it (start the newer version of
+- **A book that cannot be opened for another reason** is not offered for replacement. A server starts without it and
+  lists it with its problem; standalone does not start if it has no other book. It is in use, it may not be read, a migration failed, a newer SQLite than the app's wrote it (start the newer version of
   the app), or it is damaged but `book-file` is a symbolic link, which a restore does not replace (set `book-file` to
   the file itself). `book.failed` has the reason.
 - **To go back to a kept book:** stop the server, move the book in use and its `.keys` away, and rename the kept book,
-  and the files that begin with its name, to the book's name. Or start the server with `book-file` set to the kept
-  file. A kept book that was not encrypted can be read by anyone who can read the folder: delete it when it is no
-  longer wanted.
+  and the files that begin with its name, to the book's name. Do not set `book-file` to the kept file instead: that
+  lists it as one more book, and the one in use stays open for people to go on working in. A kept book that was not
+  encrypted can be read by anyone who can read the folder: delete it when it is no longer wanted.
 - **In server mode, an encrypted book's password** is asked for by a backup (`password`) and by a restore over the open
   book (`currentPassword`), and wrong ones count as failed unlocks. Without it they answer `BOOK_PASSWORD_NEEDED`, so a
   script that makes backups must send it. A restore over a locked book does not ask.

@@ -49,7 +49,7 @@ public final class BookException extends RuntimeException implements FailureWrap
   private final Reason reason;
   private final transient Throwable original;
 
-  BookException(Reason reason, Throwable original) {
+  public BookException(Reason reason, Throwable original) {
     super(null, null, false, false);
     this.reason = reason;
     this.original = original;

@@ -9,10 +9,10 @@ import static org.junit.jupiter.api.Assumptions.abort;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.BookHolder;
-import io.github.seud0nym.moneyredux.server.BookStarter;
 import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.Main;
 import io.github.seud0nym.moneyredux.server.Mode;
+import io.github.seud0nym.moneyredux.server.OneBook;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -68,14 +68,14 @@ class BookLockTest {
     byte[] dataKey = BookUnlock.newDataKey();
     KeyFile keys = KeyFile.create(dataKey, PasswordKey.utf8Nfc("CANARY_PASSWORD_9a1c"), CHEAP);
 
-    try (BookHolder _ = BookStarter.start(config(book), log)) {
+    try (BookHolder _ = OneBook.start(config(book), log)) {
       keys.writeFirst(
           book,
           log,
           () -> {
             // Its own data folder: only the book is shared.
             String second = runSecondServer(book);
-            assertTrue(second.startsWith("exit=1\n"), second);
+            assertTrue(second.contains("event=server.started"), "it runs without the book");
             assertTrue(second.contains("event=book.failed"), second);
             assertTrue(second.contains("IN_USE"), second);
             assertFalse(second.contains(CANARY_BOOK_DIR), "no path in the output");
@@ -93,11 +93,10 @@ class BookLockTest {
   @Test
   void aSecondStartOnAHeldBookIsRefusedBeforeItCleansUp() throws Exception {
     Path book = plainBook();
-    try (BookHolder _ = BookStarter.start(config(book), log)) {
+    try (BookHolder _ = OneBook.start(config(book), log)) {
       Files.write(KeyFile.tempPathFor(book), new byte[] {1});
 
-      BookException e =
-          assertThrows(BookException.class, () -> BookStarter.start(config(book), log));
+      BookException e = assertThrows(BookException.class, () -> OneBook.start(config(book), log));
 
       assertEquals(BookException.Reason.IN_USE, e.reason());
       assertTrue(Files.exists(KeyFile.tempPathFor(book)));
@@ -107,10 +106,10 @@ class BookLockTest {
   @Test
   void closingTheHolderLetsTheNextStartTakeTheBookAndSweepTheLeftover() throws Exception {
     Path book = plainBook();
-    BookStarter.start(config(book), log).close();
+    OneBook.start(config(book), log).close();
     Files.write(KeyFile.tempPathFor(book), new byte[] {1});
 
-    try (BookHolder _ = BookStarter.start(config(book), log)) {
+    try (BookHolder _ = OneBook.start(config(book), log)) {
       assertFalse(Files.exists(KeyFile.tempPathFor(book)));
     }
     assertTrue(Files.exists(BookLock.pathFor(book)), "the lock file stays");
@@ -121,7 +120,7 @@ class BookLockTest {
     Path book = plainBook();
     Files.createDirectory(BookLock.pathFor(book));
 
-    BookException e = assertThrows(BookException.class, () -> BookStarter.start(config(book), log));
+    BookException e = assertThrows(BookException.class, () -> OneBook.start(config(book), log));
 
     assertEquals(BookException.Reason.LOCK_FAILED, e.reason());
     assertFalse(logged().contains(CANARY_BOOK_DIR), "no path in the log");
@@ -138,14 +137,14 @@ class BookLockTest {
       abort("links cannot be made here");
     }
     for (Path[] pair : new Path[][] {{book, link}, {link, book}}) {
-      try (BookHolder _ = BookStarter.start(config(pair[0]), log)) {
+      try (BookHolder _ = OneBook.start(config(pair[0]), log)) {
         BookException e =
-            assertThrows(BookException.class, () -> BookStarter.start(config(pair[1]), log));
+            assertThrows(BookException.class, () -> OneBook.start(config(pair[1]), log));
 
         assertEquals(BookException.Reason.IN_USE, e.reason());
       }
     }
-    BookStarter.start(config(link), log).close();
+    OneBook.start(config(link), log).close();
     for (String canary :
         new String[] {CANARY_BOOK_DIR, CANARY_BOOK_NAME, "CANARY_LOCK_LINK_71de"}) {
       assertFalse(logged().contains(canary), "no path in the log");
@@ -155,13 +154,13 @@ class BookLockTest {
   @Test
   void aStartWithNoFolderMakesNoneAndTakesNoLock() {
     Path book = tmp.resolve(CANARY_BOOK_DIR).resolve(CANARY_BOOK_NAME);
-    try (BookHolder _ = BookStarter.start(config(book), log);
-        BookHolder _ = BookStarter.start(config(book), log)) {
+    try (BookHolder _ = OneBook.start(config(book), log);
+        BookHolder _ = OneBook.start(config(book), log)) {
       assertFalse(Files.exists(book.getParent()));
     }
   }
 
-  /** A server-mode process on the book, run to its end: its exit status, then its output. */
+  /** A server-mode process on the book, stopped once it has started: its output. */
   private String runSecondServer(Path book) {
     try {
       Path output = tmp.resolve("second.out");
@@ -180,11 +179,18 @@ class BookLockTest {
       pb.environment().put("CLASSPATH", System.getProperty("java.class.path"));
       pb.environment().keySet().removeIf(k -> k.startsWith("MONEYREDUX_"));
       Process child = pb.start();
-      if (!child.waitFor(WAIT_SECONDS, TimeUnit.SECONDS)) {
-        child.destroyForcibly();
-        throw new AssertionError("the second server did not exit");
+      try {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+        while (child.isAlive() && !Files.readString(output).contains("event=server.started")) {
+          if (System.nanoTime() > deadline) {
+            throw new AssertionError("the second server did not start");
+          }
+          Thread.sleep(50);
+        }
+      } finally {
+        child.destroyForcibly().waitFor(WAIT_SECONDS, TimeUnit.SECONDS);
       }
-      return "exit=" + child.exitValue() + "\n" + Files.readString(output);
+      return Files.readString(output);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     } catch (InterruptedException e) {

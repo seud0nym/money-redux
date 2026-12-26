@@ -37,6 +37,20 @@ public enum ErrorCode {
   SHUTTING_DOWN,
   NOT_FOUND,
   /**
+   * A request that needs a book named none ({@link Books#HEADER}), and there is more than one it
+   * could mean. HTTP 400.
+   */
+  BOOK_NOT_NAMED,
+  /** The book named is in the list, but the app does not have it open. HTTP 423. */
+  BOOK_CLOSED,
+  /**
+   * Standalone: the book could not be opened, and the one that was open still is. Parameter {@code
+   * problem}: {@code MISSING}, {@code IN_USE} or {@code UNREADABLE}, as in the list. HTTP 409.
+   */
+  BOOK_OPEN_FAILED,
+  /** Import: one into another book is running, and only one runs at a time. HTTP 409. */
+  IMPORT_ELSEWHERE,
+  /**
    * Forecast, spending and portfolio: the book has no base currency, as a new book has not until it
    * is named or filled by an import, so there is nothing to add up. HTTP 409.
    */

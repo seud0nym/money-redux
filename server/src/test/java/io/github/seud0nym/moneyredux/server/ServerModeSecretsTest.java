@@ -158,7 +158,7 @@ class ServerModeSecretsTest {
             false,
             allowPlainSecrets,
             bookKeyFile);
-    holder = BookStarter.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> FROZEN_NANOS));
+    holder = OneBook.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> FROZEN_NANOS));
     tracker = WindowTracker.counting();
     app =
         SignedInServer.create(c, log, tracker, null, holder, Clock.systemDefaultZone(), cfg -> {});

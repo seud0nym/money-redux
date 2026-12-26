@@ -2,8 +2,9 @@ package io.github.seud0nym.moneyredux.server;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.imports.Extractor;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
-import io.github.seud0nym.moneyredux.server.imports.MnyExtractor;
+import io.github.seud0nym.moneyredux.server.imports.ImportTurn;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -12,8 +13,8 @@ import java.nio.file.Path;
 /**
  * Makes the import service for the running app. Both modes use it, so they cannot differ.
  *
- * <p>The importer's own logs go to the log folder. Its working folders go under the data folder
- * (local disk), never the system temp folder; the service makes that folder owner-only.
+ * <p>Its working folders go under the data folder (local disk), never the system temp folder, in
+ * one folder for each book; the service makes that folder owner-only.
  */
 public final class ImportStarter {
 
@@ -24,17 +25,28 @@ public final class ImportStarter {
 
   /**
    * Makes the service for an open book. A service is made each time a book is opened (at start or
-   * at unlock), and each one empties the temp folder: nothing in it outlives the book it was for.
+   * at unlock), and each one empties its book's own folder in the temp folder: nothing in it
+   * outlives the opening it was for, and no other book's is touched.
    *
+   * @param bookFile the book's file
+   * @param bookId the book's id in the list, which its working folder is named by
    * @param book the open book, or null when there is none yet: the service's first run makes it
-   * @throws IllegalStateException if the book file is inside the temp folder: the service empties
-   *     that folder at start, so it would delete the book
+   * @param turn shared by the books, so that one import runs at a time
+   * @throws IllegalStateException if the book file is inside the temp folder, which every start
+   *     empties, so it would delete the book
    * @throws UncheckedIOException if the folders cannot be resolved
    */
-  public static ImportService open(Config config, Book book, Log log) {
-    check(config);
+  static ImportService open(
+      Path dataDir,
+      Path bookFile,
+      String bookId,
+      Book book,
+      Extractor extractor,
+      ImportTurn turn,
+      Log log) {
+    check(dataDir, bookFile);
     try {
-      return new ImportService(book, new MnyExtractor(config.logDir()), tempRoot(config), log);
+      return new ImportService(book, extractor, tempRoot(dataDir).resolve(bookId), log, turn);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -48,12 +60,12 @@ public final class ImportStarter {
    * @throws IllegalStateException if the book file is inside the temp folder
    * @throws UncheckedIOException if the folders cannot be resolved
    */
-  static void check(Config config) {
+  static void check(Path dataDir, Path bookFile) {
     try {
       // The service empties the resolved temp folder, deleting a link in it without following it.
-      Path given = config.dataDir().resolve(TEMP_DIR);
-      Path temp = tempRoot(config);
-      Path configured = config.bookFile().toAbsolutePath();
+      Path given = dataDir.resolve(TEMP_DIR);
+      Path temp = tempRoot(dataDir);
+      Path configured = bookFile.toAbsolutePath();
       Path parent = configured.getParent();
       boolean inside =
           // Not normalized: removing ".." before following a link can name another folder. The
@@ -71,21 +83,30 @@ public final class ImportStarter {
   }
 
   /**
-   * Empties the temp folder of what a killed run left (a Money file, staging), whether or not a
-   * book opens now, and returns the folder an upload too big for memory is spooled to, made so the
-   * HTTP server can be pointed at it before any book is open. Call after {@link #check}.
+   * At start, before any book is opened: empties the temp folder of what a killed run left (a Money
+   * file, staging), and returns the folder an upload too big for memory is spooled to, whichever
+   * book it is for. Call after {@link #check} of every book that may be opened.
    *
    * @throws UncheckedIOException if it cannot be made
    */
-  static Path spoolDir(Config config, Log log) {
+  static Path prepare(Path dataDir, Log log) {
     try {
-      return ImportService.prepareRoot(tempRoot(config), log);
+      return ImportService.prepareRoot(tempRoot(dataDir), log);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
   }
 
-  private static Path tempRoot(Config config) throws IOException {
-    return Files.createDirectories(config.dataDir().resolve(TEMP_DIR)).toRealPath();
+  /** Where the backups of a book are made: the spool folder of its {@link ImportService}. */
+  static Path spoolDir(Path dataDir, String bookId) {
+    try {
+      return ImportService.spoolDir(tempRoot(dataDir).resolve(bookId));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  private static Path tempRoot(Path dataDir) throws IOException {
+    return Files.createDirectories(dataDir.resolve(TEMP_DIR)).toRealPath();
   }
 }

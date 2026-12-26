@@ -15,7 +15,8 @@ their own.
 A production build embeds the commit Maven recorded (`server/target/classes/git.properties`), which the About page
 compares with the server's. The API client also sends it with every request, and the server refuses a write from another
 build (`server/README.md`, Web app version). A raw `fetch` that changes data must send it too (`src/api/webBuild.ts`), and
-the sign-in the window shows (`sessionHeaders` in `src/api/session.ts`).
+the sign-in and the book the window shows (`sessionHeaders` in `src/api/session.ts`, `bookHeaders` in
+`src/api/whichBook.ts`). What the browser stores for a book goes under a name of its own (`bookKey`).
 
 | Script                 | What                                                                                                                                                                                                                                                                                   |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

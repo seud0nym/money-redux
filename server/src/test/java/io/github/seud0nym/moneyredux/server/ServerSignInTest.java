@@ -194,7 +194,7 @@ class ServerSignInTest {
     stopServer();
     Config c = config(Mode.SERVER);
     SignIn signIn = openSignIn();
-    holder = BookStarter.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> 0L));
+    holder = OneBook.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> 0L));
     tracker = WindowTracker.counting();
     app =
         ServerApp.create(
@@ -1189,24 +1189,25 @@ class ServerSignInTest {
   void serverModeNeedsASignInAndStandaloneRefusesOne() {
     tracker = WindowTracker.counting();
     Clock day = Clock.systemDefaultZone();
+    Books none = null;
     assertThrows(
         IllegalArgumentException.class,
         () ->
-            ServerApp.create(config(Mode.SERVER), log, tracker, null, null, null, day, cfg -> {}));
+            ServerApp.create(config(Mode.SERVER), log, tracker, null, null, none, day, cfg -> {}));
     Guard guard = Guard.create(() -> {});
     SignIn signIn = openSignIn();
     assertThrows(
         IllegalArgumentException.class,
         () ->
             ServerApp.create(
-                config(Mode.STANDALONE), log, tracker, guard, signIn, null, day, cfg -> {}));
+                config(Mode.STANDALONE), log, tracker, guard, signIn, none, day, cfg -> {}));
   }
 
   @Test
   void standaloneServesItsWindowWithoutAnySignIn() throws Exception {
     Book.create(bookFile, log).close();
     Config c = config(Mode.STANDALONE);
-    holder = BookStarter.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> 0L));
+    holder = OneBook.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> 0L));
     tracker = WindowTracker.counting();
     Guard guard = Guard.create(() -> {});
     app =

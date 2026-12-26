@@ -12,6 +12,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Cipher;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.Rekey;
+import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.imports.ExtractFailed;
 import io.github.seud0nym.moneyredux.server.imports.Extraction;
 import io.github.seud0nym.moneyredux.server.imports.Extractor;
@@ -199,7 +200,7 @@ class ImportProtectedBookApiTest {
             BookState.NO_BOOK,
             false,
             null);
-    holder.listIn(BookList.read(tmp, log));
+    holder.listIn(BookList.read(tmp, log), Uid.next());
     serve();
   }
 
@@ -228,7 +229,7 @@ class ImportProtectedBookApiTest {
   /** Stops the server and the book, and starts again over the same file, as a new process would. */
   private void restart() {
     stopServer();
-    holder = BookStarter.start(config(), log, Locale.forLanguageTag("en-AU"));
+    holder = OneBook.start(config(), log, Locale.forLanguageTag("en-AU"));
     serve();
   }
 
@@ -539,7 +540,9 @@ class ImportProtectedBookApiTest {
   @Test
   void aBookAnImportMakesIsListedByItsName() throws Exception {
     start();
-    assertEquals(0, get("/api/books").json().get("books").size());
+    JsonNode before = get("/api/books").json().get("books");
+    assertEquals(1, before.size());
+    assertEquals("NOT_MADE", before.get(0).get("state").asText());
     importDone(same());
     awaitListedByName();
   }

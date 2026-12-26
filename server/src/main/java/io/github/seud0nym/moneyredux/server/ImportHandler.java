@@ -160,7 +160,7 @@ final class ImportHandler {
   /** The locale of a book with no {@code book} row: its user's, or before that, the server's. */
   private static String newBookLocale(Context ctx) {
     return makesBookFile(ctx)
-        ? ctx.appData(ServerApp.BOOKS).locale().toLanguageTag()
+        ? ServerApp.book(ctx).holder().locale().toLanguageTag()
         : SettingsHandler.currentLocale(ctx, ServerApp.dsl(ctx));
   }
 
@@ -291,7 +291,8 @@ final class ImportHandler {
               + " then claimed with claimToken. If the import fails, no book is left. A book file"
               + " that exists keeps its own password: none of these may be sent (409 BOOK_EXISTS)."
               + " Header X-MoneyRedux-Request is required. Further errors: 403 SECRET_NEEDS_TLS"
-              + " (with or without a password), 409 BOOK_BUSY or CONFLICT (an import is running),"
+              + " (with or without a password), 409 BOOK_BUSY, CONFLICT (an import is running)"
+              + " or IMPORT_ELSEWHERE (one into another book is),"
               + " 423 BOOK_LOCKED or BOOK_DAMAGED.",
       tags = {"Import"},
       requestBody =
@@ -402,7 +403,7 @@ final class ImportHandler {
   private static BookHolder.ImportedBook beginBook(Context ctx, String moneyPassword) {
     byte[] bookPassword = bookPassword(ctx, moneyPassword);
     try {
-      return ctx.appData(ServerApp.BOOKS).beginImport(bookPassword);
+      return ServerApp.book(ctx).holder().beginImport(bookPassword);
     } finally {
       if (bookPassword != null) {
         Arrays.fill(bookPassword, (byte) 0);

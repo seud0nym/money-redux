@@ -6,21 +6,29 @@ import io.javalin.http.Context;
 import io.javalin.openapi.HttpMethod;
 import io.javalin.openapi.OpenApi;
 import io.javalin.openapi.OpenApiContent;
+import io.javalin.openapi.OpenApiParam;
 import io.javalin.openapi.OpenApiResponse;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * {@code GET /api/books}: the list of books (docs/architecture.md, Several books), in whatever
- * state the open one is. Never a path or a file name.
+ * state they are, and standalone's opening and closing of one. Never a path or a file name.
  */
 final class BooksHandler {
 
   static final String PATH = "/api/books";
+  static final String OPEN_PATH = "/api/books/{id}/open";
+  static final String CLOSE_PATH = "/api/books/{id}/close";
+
+  private static final String ID = "id";
 
   private BooksHandler() {}
 
@@ -28,7 +36,7 @@ final class BooksHandler {
       path = PATH,
       methods = HttpMethod.GET,
       operationId = "listBooks",
-      summary = "Every book in the list, with its name if it is known and whether it is open",
+      summary = "Every book in the list, and which one a new window shows",
       tags = {"Book"},
       responses = {
         @OpenApiResponse(
@@ -36,20 +44,101 @@ final class BooksHandler {
             content = {@OpenApiContent(from = ListedBooks.class)})
       })
   static void list(Context ctx) {
-    BookHolder holder = ctx.appData(ServerApp.BOOKS);
-    holder.refreshList();
-    BookList.Snapshot list = holder.list().snapshot();
-    BookState served = holder.status().state();
-    List<ListedBook> out =
-        list.books().stream()
-            .map(
-                b ->
-                    new ListedBook(
-                        b.id(),
-                        b.name(),
-                        b.id().equals(list.servedId()) ? stateOf(served) : onDisk(b.file())))
-            .toList();
-    ctx.json(new ListedBooks(out));
+    Books books = ctx.appData(ServerApp.BOOKS);
+    Map<String, ServedBook> unlisted = new LinkedHashMap<>();
+    for (ServedBook b : books.all()) {
+      unlisted.put(b.id(), b);
+      if (b.holderOrNull() instanceof BookHolder open) {
+        open.refreshList();
+      }
+    }
+    List<ListedBook> out = new ArrayList<>();
+    for (BookList.Listed b : books.list().books()) {
+      out.add(new ListedBook(b.id(), b.name(), stateOf(unlisted.remove(b.id()))));
+    }
+    // What is left has no book yet.
+    unlisted.keySet().forEach(id -> out.add(new ListedBook(id, null, ListedBookState.NOT_MADE)));
+    ctx.json(new ListedBooks(out, books.current(ctx), books.isStandalone()));
+  }
+
+  @OpenApi(
+      path = OPEN_PATH,
+      methods = HttpMethod.POST,
+      operationId = "openBook",
+      summary = "Standalone: open a book from the list, and close the one that is open",
+      description =
+          "Every window on the other book is told that it is closed. An encrypted book is then"
+              + " locked, and is unlocked as at a start. Open already: answers its state. Errors: 404"
+              + " NOT_FOUND, 409 BOOK_OPEN_FAILED (problem) or BOOK_BUSY (an import, a re-key or a"
+              + " restore runs in the open one): the open book stays open.",
+      tags = {"Book"},
+      pathParams = {@OpenApiParam(name = ID, required = true)},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = BookStatus.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void open(Context ctx) {
+    ctx.json(ctx.appData(ServerApp.BOOKS).open(ctx.pathParam(ID)));
+  }
+
+  @OpenApi(
+      path = CLOSE_PATH,
+      methods = HttpMethod.POST,
+      operationId = "closeBook",
+      summary = "Standalone: close a book, in every window",
+      description =
+          "The next start then opens no book. Closed already: answers its state. Errors: 404"
+              + " NOT_FOUND, 409 NO_BOOK (it is still to be made) or BOOK_BUSY (an import, a re-key"
+              + " or a restore runs): the book stays open.",
+      tags = {"Book"},
+      pathParams = {@OpenApiParam(name = ID, required = true)},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = BookStatus.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void close(Context ctx) {
+    ctx.json(ctx.appData(ServerApp.BOOKS).close(ctx.pathParam(ID)));
+  }
+
+  /**
+   * @param served null for a book this app does not serve
+   */
+  private static ListedBookState stateOf(ServedBook served) {
+    if (served == null) {
+      return ListedBookState.NOT_SERVED;
+    }
+    // The state alone: the rest would wait for a change that is going on in the book.
+    BookHolder open = served.holderOrNull();
+    if (open != null && open.state() != BookState.CLOSED) {
+      return stateOf(open.state());
+    }
+    return served.failure() == null
+        ? onDisk(served.file())
+        : problem(served.failure(), served.file());
+  }
+
+  /** Why the book with this file did not open, as the list shows it. */
+  static ListedBookState problem(BookException e, Path file) {
+    return switch (e.reason()) {
+      // Also said of something there that is not a file.
+      case NOT_FOUND -> onDisk(file);
+      case IN_USE -> ListedBookState.IN_USE;
+      default -> ListedBookState.UNREADABLE;
+    };
   }
 
   private static ListedBookState stateOf(BookState served) {
@@ -59,6 +148,7 @@ final class BooksHandler {
       case DAMAGED -> ListedBookState.DAMAGED;
       case UNLOCKED -> ListedBookState.OPEN;
       case REKEYING -> ListedBookState.REKEYING;
+      case CLOSED -> ListedBookState.CLOSED;
     };
   }
 

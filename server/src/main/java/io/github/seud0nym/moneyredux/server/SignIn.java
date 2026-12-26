@@ -415,11 +415,11 @@ public final class SignIn {
    * again. Its {@code app_user} row and settings stay in the book; its wrap in the key file goes.
    *
    * @param id the account's {@link User#id}
-   * @param books the book whose key file may have the account's wrap; may be null
+   * @param books those whose key files may have the account's wrap
    * @throws ApiException as {@link #signIn} for their own password, and 409 {@code USER_GONE},
    *     {@code LAST_USER} or {@code BOOK_BUSY}, or 500 {@code INTERNAL_ERROR}: nothing is changed
    */
-  synchronized void removeUser(Context ctx, byte[] ownPassword, String id, BookHolder books) {
+  synchronized void removeUser(Context ctx, byte[] ownPassword, String id, List<BookHolder> books) {
     confirm(ctx, ownPassword);
     User removed = accounts.removable(id);
     try {
@@ -434,15 +434,15 @@ public final class SignIn {
   /**
    * Changes the password of the user signed in, once they have typed the current one, and ends
    * their other sessions. The one that made the change goes on, under a new cookie, so a copy of
-   * the old one is soon of no more use ({@link Sessions#RENEWED_GRACE}). If the password unlocked
-   * the book, the new one does instead.
+   * the old one is soon of no more use ({@link Sessions#RENEWED_GRACE}). If the password unlocked a
+   * book, the new one does instead.
    *
-   * @param books the book whose key file may have the user's wrap; may be null
+   * @param books those whose key files may have the user's wrap
    * @throws ApiException as {@link #signIn} for the current password, and 409 {@code BOOK_BUSY} or
    *     500 {@code INTERNAL_ERROR}: nothing is changed
    */
   synchronized void changePassword(
-      Context ctx, byte[] ownPassword, byte[] password, BookHolder books) {
+      Context ctx, byte[] ownPassword, byte[] password, List<BookHolder> books) {
     User user = confirm(ctx, ownPassword);
     Sessions.Session current = session(ctx.attributeMap());
     try {
@@ -497,12 +497,28 @@ public final class SignIn {
 
   // ---- inside; callers hold the lock ------------------------------------------------------------
 
+  /**
+   * Makes a change to an account together with the one to its wrap in each book. Each book's key
+   * file is put back if the next one's, or the account's own, cannot be changed.
+   */
   private static void withWrap(
-      BookHolder books, User user, byte[] password, byte[] newPassword, Runnable accountChange) {
-    if (books == null) {
+      List<BookHolder> books,
+      User user,
+      byte[] password,
+      byte[] newPassword,
+      Runnable accountChange) {
+    if (books.isEmpty()) {
       accountChange.run();
     } else {
-      books.changeUserWrap(user.holder(), password, newPassword, accountChange);
+      books
+          .getFirst()
+          .changeUserWrap(
+              user.holder(),
+              password,
+              newPassword,
+              () ->
+                  withWrap(
+                      books.subList(1, books.size()), user, password, newPassword, accountChange));
     }
   }
 

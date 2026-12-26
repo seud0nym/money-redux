@@ -141,6 +141,7 @@ final class BookHandler {
   /** What goes over the WebSocket when the state changes, and when a window connects. */
   public record BookMessage(
       String type,
+      String id,
       BookState state,
       boolean encrypted,
       boolean recoveryKeyPending,
@@ -149,9 +150,10 @@ final class BookHandler {
       int passwordChanges,
       boolean newBook,
       boolean plainCopyLeft) {
-    static BookMessage of(BookStatus status) {
+    static BookMessage of(String id, BookStatus status) {
       return new BookMessage(
           WS_TYPE,
+          id,
           status.state(),
           status.encrypted(),
           status.recoveryKeyPending(),
@@ -225,13 +227,15 @@ final class BookHandler {
   public record MachineKeyState(boolean present) {}
 
   /**
-   * Response of {@code GET /api/book/state}: the book's status, and whether this client may send a
-   * password or recovery key. When it may not ({@code SECRET_NEEDS_TLS}), the screens say so
-   * instead of asking for one, so a secret never crosses the network only to be refused. Signed in:
-   * this window can sign out; false in standalone, which has no sign-in. Has a sign-in password:
-   * who is signed in has an account here; false for someone who came through the OIDC provider.
+   * Response of {@code GET /api/book/state}: the book's id in the list, its status ({@code CLOSED}
+   * if the app does not have it open), and whether this client may send a password or recovery key.
+   * When it may not ({@code SECRET_NEEDS_TLS}), the screens say so instead of asking for one, so a
+   * secret never crosses the network only to be refused. Signed in: this window can sign out; false
+   * in standalone, which has no sign-in. Has a sign-in password: who is signed in has an account
+   * here; false for someone who came through the OIDC provider.
    */
   public record BookStateView(
+      String id,
       BookState state,
       boolean encrypted,
       boolean recoveryKeyPending,
@@ -259,10 +263,12 @@ final class BookHandler {
       })
   static void state(Context ctx) {
     noStore(ctx);
-    BookStatus s = holder(ctx).status();
+    ServedBook book = ServerApp.book(ctx);
+    BookStatus s = book.status();
     Sessions.Session session = SignIn.session(ctx.attributeMap());
     ctx.json(
         new BookStateView(
+            book.id(),
             s.state(),
             s.encrypted(),
             s.recoveryKeyPending(),
@@ -1434,7 +1440,7 @@ final class BookHandler {
   }
 
   private static BookHolder holder(Context ctx) {
-    return ctx.appData(ServerApp.BOOKS);
+    return ServerApp.book(ctx).holder();
   }
 
   /** Every response of these routes; also set before an error is thrown, so errors carry it. */

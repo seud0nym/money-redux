@@ -161,7 +161,7 @@ class SignInUnlockTest {
             false,
             null);
     SignIn signIn = openSignIn();
-    holder = BookStarter.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> 0L));
+    holder = OneBook.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> 0L));
     tracker = WindowTracker.counting();
     app =
         ServerApp.create(

@@ -3,7 +3,6 @@ package io.github.seud0nym.moneyredux.server;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
-import io.github.seud0nym.moneyredux.server.imports.ImportStatus;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.github.seud0nym.moneyredux.server.standalone.Guard;
@@ -28,7 +27,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
+import java.util.function.Function;
 import org.jooq.DSLContext;
 
 /** Builds the Javalin app: API routes, OpenAPI description, error mapping and the web UI. */
@@ -36,20 +35,18 @@ public final class ServerApp {
 
   static final Key<Mode> MODE = new Key<>("moneyredux.mode");
 
-  /** The book the server serves, in whatever state it is; set only when one is given. */
-  static final Key<BookHolder> BOOKS = new Key<>("moneyredux.books");
+  /** The books the server serves, in whatever state they are; set only when any are given. */
+  static final Key<Books> BOOKS = new Key<>("moneyredux.books");
 
   /** Server mode's {@code allow-plain-secrets} (docs/schema-design.md D18.5). */
   static final Key<Boolean> PLAIN_SECRETS = new Key<>("moneyredux.plainSecrets");
 
-  static final Key<Supplier<Integer>> ABOUT_SCHEMA_VERSION =
+  /** The schema version of the book a request names; null if there is none, or it is not open. */
+  static final Key<Function<Context, Integer>> ABOUT_SCHEMA_VERSION =
       new Key<>("moneyredux.aboutSchemaVersion");
 
   /** The clock "today" is read from: the system clock, or a fixed one in tests. */
   static final Key<Clock> CLOCK = new Key<>("moneyredux.clock");
-
-  /** Sends a {@link ChangeMessage} to every window while the book is open. */
-  static final Key<Consumer<ChangeMessage>> CHANGES = new Key<>("moneyredux.changes");
 
   /** Where the built web UI sits on the classpath. */
   static final String WEB_ROOT = "/web";
@@ -189,12 +186,39 @@ public final class ServerApp {
     return create(config, log, windows, guard, null, books, clock, extra);
   }
 
+  /** As above, with every book the app serves. */
+  public static Javalin create(
+      Config config,
+      Log log,
+      WindowTracker windows,
+      Guard guard,
+      Books books,
+      Clock clock,
+      Consumer<JavalinConfig> extra) {
+    return create(config, log, windows, guard, null, books, clock, extra);
+  }
+
+  /** As below, over one book that the caller has opened. */
+  public static Javalin create(
+      Config config,
+      Log log,
+      WindowTracker windows,
+      Guard guard,
+      SignIn signIn,
+      BookHolder book,
+      Clock clock,
+      Consumer<JavalinConfig> extra) {
+    return create(
+        config, log, windows, guard, signIn, book == null ? null : Books.of(book), clock, extra);
+  }
+
   /**
-   * As above, with the book in whatever state it starts in (docs/schema-design.md D18.4): its own
-   * routes ({@link BookHandler}) are served in every state, every other book route only while it is
-   * unlocked (423 {@code BOOK_LOCKED} otherwise). Each change of state, and each import's progress,
-   * is sent to every window connected to {@link #WS_PATH}; a window that connects is sent the
-   * current state. With no holder, no book route is registered.
+   * As above, with every book in whatever state it starts in (docs/schema-design.md D18.4): a
+   * book's own routes ({@link BookHandler}) are served in every state, every other book route only
+   * while it is unlocked (423 {@code BOOK_LOCKED} otherwise). A request says which book it is for
+   * ({@link Books#HEADER}), and so does a window that connects to {@link #WS_PATH}: it is sent that
+   * book's current state, then each change of state and each import's progress. With no books, no
+   * book route is registered.
    *
    * @param signIn server mode's sign-in, which it cannot be served without; null in standalone
    */
@@ -204,7 +228,7 @@ public final class ServerApp {
       WindowTracker windows,
       Guard guard,
       SignIn signIn,
-      BookHolder books,
+      Books books,
       Clock clock,
       Consumer<JavalinConfig> extra) {
     if ((config.mode() == Mode.STANDALONE) != (guard != null)) {
@@ -219,77 +243,18 @@ public final class ServerApp {
       WarmUp.start(log);
     }
     byte[] index = readIndex();
+    // Every window, whichever book it shows, or none: each is told that its connection is alive.
     Set<WsContext> sockets = ConcurrentHashMap.newKeySet();
-    Object bookMessages = new Object();
-    // The book state last sent, under bookMessages: what a new window is sent first, and whether an
-    // import's news may go out. Those two read it here, never from the holder: an import's news
-    // comes from its worker, which a lock waits for while it holds the book's write lock.
-    BookStatus[] shown = {books == null ? null : books.status()};
-    // A data change goes out only while the book is open, as an import's news does: a window that
-    // shows the unlock screen holds no book data to refresh.
-    Consumer<ChangeMessage> tell =
-        message -> {
-          synchronized (bookMessages) {
-            if (shown[0] != null && shown[0].state() == BookState.UNLOCKED) {
-              broadcast(sockets, message, log, Code.CHANGE_BROADCAST_FAILED);
-            }
-          }
-        };
-    AutoEnter autoEnter = new AutoEnter(clock, log, tell);
     if (books != null) {
-      // Each book message is the state as it is when sent, under one monitor with a new window's
-      // first message: whichever order they race in, the last a window gets is the current state.
-      books.onChange(
-          status -> {
-            synchronized (bookMessages) {
-              shown[0] = books.status();
-              broadcast(sockets, BookHandler.BookMessage.of(shown[0]), log);
-            }
-          });
-      if (books.importsEnabled()) {
-        // The import brought Money's bills. Before the windows are told, as they then read again.
-        books.onImportChange(
-            status -> {
-              if (ImportStatus.DONE.equals(status.state())) {
-                autoEnter.askAgain();
-              }
-            });
-        // Only while the book is open, or while an import is making it (its news is then states and
-        // codes only): news of an import that ends as the book locks would put
-        // book data in windows that show the unlock screen.
-        books.onImportChange(
-            status -> {
-              synchronized (bookMessages) {
-                BookState now = shown[0].state();
-                if (now == BookState.UNLOCKED || now == BookState.NO_BOOK) {
-                  broadcast(sockets, ImportHandler.ImportMessage.of(status), log);
-                  if (shown[0].newBook() && ImportStatus.DONE.equals(status.state())) {
-                    // The import made the book row. Not from the holder: see above.
-                    shown[0] = shown[0].named();
-                    broadcast(sockets, BookHandler.BookMessage.of(shown[0]), log);
-                  }
-                }
-              }
-            });
-      }
+      books.connect(clock, log);
     }
-    Consumer<ChangeMessage> changes =
-        message -> {
-          // A bill made automatic or due, or an account opened again, may now be entered.
-          if (ChangeMessage.SCHEDULE.equals(message.entity())
-              || ChangeMessage.ACCOUNT.equals(message.entity())) {
-            autoEnter.askAgain();
-          }
-          tell.accept(message);
-        };
     return Javalin.create(
         cfg -> {
           cfg.startup.showJavalinBanner = false;
           cfg.appData(MODE, config.mode());
           cfg.appData(PLAIN_SECRETS, config.allowPlainSecrets());
           cfg.appData(CLOCK, clock);
-          cfg.appData(CHANGES, changes);
-          cfg.appData(ABOUT_SCHEMA_VERSION, () -> books == null ? null : books.schemaVersion());
+          cfg.appData(ABOUT_SCHEMA_VERSION, ctx -> books == null ? null : books.schemaVersion(ctx));
 
           keepTelling(cfg, sockets, signIn, log);
 
@@ -318,6 +283,16 @@ public final class ServerApp {
             cfg.events.serverStopped(signIn::syncAccounts);
           }
           new WebBuildGuard(BuildInfo.current().commit()).install(cfg);
+          if (books != null) {
+            // Here, where a book that is not there can still be answered with an error; and after
+            // the checks, so that only who may ask learns it.
+            cfg.routes.wsBeforeUpgrade(
+                ctx -> {
+                  if (ctx.path().equals(WS_PATH)) {
+                    ctx.attribute(SERVED_ATTR, books.ofSocket(ctx));
+                  }
+                });
+          }
           if (signIn != null) {
             SignInHandler.install(cfg, signIn, books, log);
           }
@@ -328,127 +303,89 @@ public final class ServerApp {
             BookHandler.install(cfg);
             if (books.list() != null) {
               cfg.routes.get(BooksHandler.PATH, BooksHandler::list);
+              if (books.isStandalone()) {
+                // On a server every book is open, to whoever may use it.
+                cfg.routes.post(BooksHandler.OPEN_PATH, BooksHandler::open);
+                cfg.routes.post(BooksHandler.CLOSE_PATH, BooksHandler::close);
+              }
             }
-            cfg.routes.get(NewBookHandler.PATH, open(books, autoEnter, NewBookHandler::info));
+            cfg.routes.get(NewBookHandler.PATH, open(NewBookHandler::info));
             // Not under the book's read lock: it takes the write lock.
             cfg.routes.post(NewBookHandler.PATH, NewBookHandler::create);
             // Every route below reads the book: served only while it is unlocked. The import is
             // also served while there is no book, which it then makes (D18.10).
             if (books.importsEnabled()) {
               cfg.routes.get(
-                  ImportHandler.PATH, ctx -> books.serveImport(ctx, ImportHandler::info));
+                  ImportHandler.PATH,
+                  ctx -> book(ctx).holder().serveImport(ctx, ImportHandler::info));
               cfg.routes.post(
-                  ImportHandler.PATH, ctx -> books.serveImport(ctx, ImportHandler::start));
+                  ImportHandler.PATH,
+                  ctx -> book(ctx).holder().serveImport(ctx, ImportHandler::start));
             }
-            cfg.routes.get(
-                AccountsHandler.LIST_PATH, open(books, autoEnter, AccountsHandler::list));
+            cfg.routes.get(AccountsHandler.LIST_PATH, open(AccountsHandler::list));
+            cfg.routes.post(AccountsHandler.LIST_PATH, open(AccountsHandler::create));
+            cfg.routes.get(AccountsHandler.ITEM_PATH, open(AccountsHandler::get));
+            cfg.routes.put(AccountsHandler.ITEM_PATH, open(AccountsHandler::update));
+            cfg.routes.get(SettingsHandler.PATH, open(SettingsHandler::get));
+            cfg.routes.put(SettingsHandler.PATH, open(SettingsHandler::put));
+            cfg.routes.get(RegisterHandler.PATH, open(RegisterHandler::get));
+            cfg.routes.get(StatementsHandler.LIST_PATH, open(StatementsHandler::list));
+            cfg.routes.post(StatementsHandler.LIST_PATH, open(StatementsHandler::start));
+            cfg.routes.get(StatementsHandler.ITEM_PATH, open(StatementsHandler::get));
+            cfg.routes.put(StatementsHandler.ITEM_PATH, open(StatementsHandler::update));
+            cfg.routes.delete(StatementsHandler.ITEM_PATH, open(StatementsHandler::delete));
+            cfg.routes.post(StatementsHandler.TICKS_PATH, open(StatementsHandler::ticks));
             cfg.routes.post(
-                AccountsHandler.LIST_PATH, open(books, autoEnter, AccountsHandler::create));
-            cfg.routes.get(AccountsHandler.ITEM_PATH, open(books, autoEnter, AccountsHandler::get));
-            cfg.routes.put(
-                AccountsHandler.ITEM_PATH, open(books, autoEnter, AccountsHandler::update));
-            cfg.routes.get(SettingsHandler.PATH, open(books, autoEnter, SettingsHandler::get));
-            cfg.routes.put(SettingsHandler.PATH, open(books, autoEnter, SettingsHandler::put));
-            cfg.routes.get(RegisterHandler.PATH, open(books, autoEnter, RegisterHandler::get));
-            cfg.routes.get(
-                StatementsHandler.LIST_PATH, open(books, autoEnter, StatementsHandler::list));
-            cfg.routes.post(
-                StatementsHandler.LIST_PATH, open(books, autoEnter, StatementsHandler::start));
-            cfg.routes.get(
-                StatementsHandler.ITEM_PATH, open(books, autoEnter, StatementsHandler::get));
-            cfg.routes.put(
-                StatementsHandler.ITEM_PATH, open(books, autoEnter, StatementsHandler::update));
+                StatementsHandler.AUTO_BALANCE_PATH, open(StatementsHandler::autoBalance));
+            cfg.routes.post(StatementsHandler.ADJUSTMENT_PATH, open(StatementsHandler::adjust));
+            cfg.routes.post(StatementsHandler.FINISH_PATH, open(StatementsHandler::finish));
+            cfg.routes.get(StatementsHandler.PAYMENT_PATH, open(StatementsHandler::payment));
+            cfg.routes.get(BillsHandler.LIST_PATH, open(BillsHandler::list));
+            cfg.routes.post(BillsHandler.ENTER_PATH, open(BillsHandler::enter));
+            cfg.routes.post(BillsHandler.SKIP_PATH, open(BillsHandler::skip));
+            cfg.routes.post(SchedulesHandler.LIST_PATH, open(SchedulesHandler::create));
+            cfg.routes.get(SchedulesHandler.ITEM_PATH, open(SchedulesHandler::get));
+            cfg.routes.put(SchedulesHandler.ITEM_PATH, open(SchedulesHandler::update));
+            cfg.routes.delete(SchedulesHandler.ITEM_PATH, open(SchedulesHandler::delete));
+            cfg.routes.post(SchedulesHandler.END_PATH, open(SchedulesHandler::end));
+            cfg.routes.put(SchedulesHandler.EXCEPTION_PATH, open(SchedulesHandler::putException));
             cfg.routes.delete(
-                StatementsHandler.ITEM_PATH, open(books, autoEnter, StatementsHandler::delete));
+                SchedulesHandler.EXCEPTION_PATH, open(SchedulesHandler::deleteException));
+            cfg.routes.get(ScheduleDatesHandler.PATH, open(ScheduleDatesHandler::get));
+            cfg.routes.get(ForecastHandler.PATH, open(ForecastHandler::get));
+            cfg.routes.get(SpendingHandler.PATH, open(SpendingHandler::get));
+            cfg.routes.get(InvestmentsHandler.LIST_PATH, open(InvestmentsHandler::list));
+            cfg.routes.get(PortfolioHandler.PATH, open(PortfolioHandler::get));
+            cfg.routes.post(InvestmentsHandler.PRICES_PATH, open(InvestmentsHandler::putPrice));
             cfg.routes.post(
-                StatementsHandler.TICKS_PATH, open(books, autoEnter, StatementsHandler::ticks));
-            cfg.routes.post(
-                StatementsHandler.AUTO_BALANCE_PATH,
-                open(books, autoEnter, StatementsHandler::autoBalance));
-            cfg.routes.post(
-                StatementsHandler.ADJUSTMENT_PATH,
-                open(books, autoEnter, StatementsHandler::adjust));
-            cfg.routes.post(
-                StatementsHandler.FINISH_PATH, open(books, autoEnter, StatementsHandler::finish));
-            cfg.routes.get(
-                StatementsHandler.PAYMENT_PATH, open(books, autoEnter, StatementsHandler::payment));
-            cfg.routes.get(BillsHandler.LIST_PATH, open(books, autoEnter, BillsHandler::list));
-            cfg.routes.post(BillsHandler.ENTER_PATH, open(books, autoEnter, BillsHandler::enter));
-            cfg.routes.post(BillsHandler.SKIP_PATH, open(books, autoEnter, BillsHandler::skip));
-            cfg.routes.post(
-                SchedulesHandler.LIST_PATH, open(books, autoEnter, SchedulesHandler::create));
-            cfg.routes.get(
-                SchedulesHandler.ITEM_PATH, open(books, autoEnter, SchedulesHandler::get));
-            cfg.routes.put(
-                SchedulesHandler.ITEM_PATH, open(books, autoEnter, SchedulesHandler::update));
-            cfg.routes.delete(
-                SchedulesHandler.ITEM_PATH, open(books, autoEnter, SchedulesHandler::delete));
-            cfg.routes.post(
-                SchedulesHandler.END_PATH, open(books, autoEnter, SchedulesHandler::end));
-            cfg.routes.put(
-                SchedulesHandler.EXCEPTION_PATH,
-                open(books, autoEnter, SchedulesHandler::putException));
-            cfg.routes.delete(
-                SchedulesHandler.EXCEPTION_PATH,
-                open(books, autoEnter, SchedulesHandler::deleteException));
-            cfg.routes.get(
-                ScheduleDatesHandler.PATH, open(books, autoEnter, ScheduleDatesHandler::get));
-            cfg.routes.get(ForecastHandler.PATH, open(books, autoEnter, ForecastHandler::get));
-            cfg.routes.get(SpendingHandler.PATH, open(books, autoEnter, SpendingHandler::get));
-            cfg.routes.get(
-                InvestmentsHandler.LIST_PATH, open(books, autoEnter, InvestmentsHandler::list));
-            cfg.routes.get(PortfolioHandler.PATH, open(books, autoEnter, PortfolioHandler::get));
-            cfg.routes.post(
-                InvestmentsHandler.PRICES_PATH,
-                open(books, autoEnter, InvestmentsHandler::putPrice));
-            cfg.routes.post(
-                InvestmentsHandler.VALUATIONS_PATH,
-                open(books, autoEnter, InvestmentsHandler::createValuation));
-            cfg.routes.get(
-                SecuritiesHandler.LIST_PATH, open(books, autoEnter, SecuritiesHandler::list));
-            cfg.routes.post(
-                SecuritiesHandler.LIST_PATH, open(books, autoEnter, SecuritiesHandler::create));
-            cfg.routes.get(
-                SecuritiesHandler.ITEM_PATH, open(books, autoEnter, SecuritiesHandler::get));
-            cfg.routes.put(
-                SecuritiesHandler.ITEM_PATH, open(books, autoEnter, SecuritiesHandler::update));
-            cfg.routes.delete(
-                SecuritiesHandler.ITEM_PATH, open(books, autoEnter, SecuritiesHandler::delete));
-            cfg.routes.get(PayeesHandler.PATH, open(books, autoEnter, PayeesHandler::list));
-            cfg.routes.post(PayeesHandler.PATH, open(books, autoEnter, PayeesHandler::create));
+                InvestmentsHandler.VALUATIONS_PATH, open(InvestmentsHandler::createValuation));
+            cfg.routes.get(SecuritiesHandler.LIST_PATH, open(SecuritiesHandler::list));
+            cfg.routes.post(SecuritiesHandler.LIST_PATH, open(SecuritiesHandler::create));
+            cfg.routes.get(SecuritiesHandler.ITEM_PATH, open(SecuritiesHandler::get));
+            cfg.routes.put(SecuritiesHandler.ITEM_PATH, open(SecuritiesHandler::update));
+            cfg.routes.delete(SecuritiesHandler.ITEM_PATH, open(SecuritiesHandler::delete));
+            cfg.routes.get(PayeesHandler.PATH, open(PayeesHandler::list));
+            cfg.routes.post(PayeesHandler.PATH, open(PayeesHandler::create));
             // Before ITEM_PATH, which would otherwise take "letters" for a uid.
-            cfg.routes.get(
-                PayeesHandler.LETTERS_PATH, open(books, autoEnter, PayeesHandler::letters));
-            cfg.routes.get(PayeesHandler.LAST_PATH, open(books, autoEnter, PayeesHandler::last));
-            cfg.routes.get(PayeesHandler.ITEM_PATH, open(books, autoEnter, PayeesHandler::get));
-            cfg.routes.put(PayeesHandler.ITEM_PATH, open(books, autoEnter, PayeesHandler::update));
-            cfg.routes.post(PayeesHandler.MERGE_PATH, open(books, autoEnter, PayeesHandler::merge));
-            cfg.routes.get(
-                CategoriesHandler.ITEM_PATH, open(books, autoEnter, CategoriesHandler::get));
-            cfg.routes.put(
-                CategoriesHandler.ITEM_PATH, open(books, autoEnter, CategoriesHandler::update));
+            cfg.routes.get(PayeesHandler.LETTERS_PATH, open(PayeesHandler::letters));
+            cfg.routes.get(PayeesHandler.LAST_PATH, open(PayeesHandler::last));
+            cfg.routes.get(PayeesHandler.ITEM_PATH, open(PayeesHandler::get));
+            cfg.routes.put(PayeesHandler.ITEM_PATH, open(PayeesHandler::update));
+            cfg.routes.post(PayeesHandler.MERGE_PATH, open(PayeesHandler::merge));
+            cfg.routes.get(CategoriesHandler.ITEM_PATH, open(CategoriesHandler::get));
+            cfg.routes.put(CategoriesHandler.ITEM_PATH, open(CategoriesHandler::update));
+            cfg.routes.post(CategoriesHandler.MOVE_PATH, open(CategoriesHandler::move));
+            cfg.routes.post(CategoriesHandler.MERGE_PATH, open(CategoriesHandler::merge));
+            cfg.routes.get(CategoriesHandler.PATH, open(CategoriesHandler::list));
+            cfg.routes.post(CategoriesHandler.PATH, open(CategoriesHandler::create));
+            cfg.routes.get(ClassificationsHandler.PATH, open(ClassificationsHandler::list));
             cfg.routes.post(
-                CategoriesHandler.MOVE_PATH, open(books, autoEnter, CategoriesHandler::move));
-            cfg.routes.post(
-                CategoriesHandler.MERGE_PATH, open(books, autoEnter, CategoriesHandler::merge));
-            cfg.routes.get(CategoriesHandler.PATH, open(books, autoEnter, CategoriesHandler::list));
-            cfg.routes.post(
-                CategoriesHandler.PATH, open(books, autoEnter, CategoriesHandler::create));
-            cfg.routes.get(
-                ClassificationsHandler.PATH, open(books, autoEnter, ClassificationsHandler::list));
-            cfg.routes.post(
-                ClassificationsHandler.VALUES_PATH,
-                open(books, autoEnter, ClassificationsHandler::createValue));
-            cfg.routes.get(CurrenciesHandler.PATH, open(books, autoEnter, CurrenciesHandler::list));
-            cfg.routes.post(
-                TransactionsHandler.CREATE_PATH,
-                open(books, autoEnter, TransactionsHandler::create));
-            cfg.routes.get(
-                TransactionsHandler.ITEM_PATH, open(books, autoEnter, TransactionsHandler::get));
-            cfg.routes.put(
-                TransactionsHandler.ITEM_PATH, open(books, autoEnter, TransactionsHandler::update));
-            cfg.routes.delete(
-                TransactionsHandler.ITEM_PATH, open(books, autoEnter, TransactionsHandler::delete));
+                ClassificationsHandler.VALUES_PATH, open(ClassificationsHandler::createValue));
+            cfg.routes.get(CurrenciesHandler.PATH, open(CurrenciesHandler::list));
+            cfg.routes.post(TransactionsHandler.CREATE_PATH, open(TransactionsHandler::create));
+            cfg.routes.get(TransactionsHandler.ITEM_PATH, open(TransactionsHandler::get));
+            cfg.routes.put(TransactionsHandler.ITEM_PATH, open(TransactionsHandler::update));
+            cfg.routes.delete(TransactionsHandler.ITEM_PATH, open(TransactionsHandler::delete));
           }
           cfg.routes.ws(
               WS_PATH,
@@ -461,24 +398,15 @@ public final class ServerApp {
                         // The session ended as the socket opened: it is sent nothing.
                         return;
                       }
-                      if (books == null) {
-                        sockets.add(ctx);
-                        return;
+                      ServedBook book = ctx.attribute(SERVED_ATTR);
+                      if (book != null) {
+                        book.windows().add(ctx);
                       }
-                      synchronized (bookMessages) {
-                        // The state only: while locked, no book data goes over the socket. Before
-                        // the window is one of those told anything else, so it comes first.
-                        try {
-                          ctx.send(BookHandler.BookMessage.of(shown[0]));
-                        } catch (RuntimeException e) {
-                          log.event(Code.IMPORT_PROGRESS_FAILED).with(Field.EXCEPTION, e).emit();
-                        }
-                        sockets.add(ctx);
-                      }
+                      sockets.add(ctx);
                     });
                 ws.onClose(
                     ctx -> {
-                      sockets.remove(ctx);
+                      dropSocket(ctx, sockets);
                       if (signIn != null) {
                         releaseSocket(ctx, signIn);
                       }
@@ -538,19 +466,40 @@ public final class ServerApp {
    * A book route: run only while the book is unlocked, with the book held open throughout, and once
    * the automatic bills that are due have been entered. The list of books notes who used it.
    */
-  private static Handler open(BookHolder books, AutoEnter autoEnter, Handler handler) {
-    return ctx ->
-        books.serve(
-            ctx,
-            c -> {
-              if (books.list() != null) {
-                books.refreshList();
-                books.list().usedBy(SignIn.subject(c));
-              }
-              autoEnter.beforeRequest(
-                  c.attribute(BookHolder.BOOK_ATTR), c.attribute(BookHolder.IMPORTS_ATTR));
-              handler.handle(c);
-            });
+  private static Handler open(Handler handler) {
+    return ctx -> {
+      ServedBook book = book(ctx);
+      BookHolder holder = book.holder();
+      holder.serve(
+          ctx,
+          c -> {
+            if (holder.list() != null) {
+              holder.refreshList();
+              holder.list().usedBy(SignIn.subject(c), book.id());
+            }
+            book.windows()
+                .beforeRequest(
+                    c.attribute(BookHolder.BOOK_ATTR), c.attribute(BookHolder.IMPORTS_ATTR));
+            handler.handle(c);
+          });
+    };
+  }
+
+  /** The context attribute that holds the {@link ServedBook} a request or a socket is for. */
+  private static final String SERVED_ATTR = "moneyredux.served";
+
+  /**
+   * The book a request is for, whether or not it is open.
+   *
+   * @throws ApiException 404 {@code NOT_FOUND} or 400 {@code BOOK_NOT_NAMED}, as {@link Books#of}
+   */
+  static ServedBook book(Context ctx) {
+    ServedBook book = ctx.attribute(SERVED_ATTR);
+    if (book == null) {
+      book = ctx.appData(BOOKS).of(ctx);
+      ctx.attribute(SERVED_ATTR, book);
+    }
+    return book;
   }
 
   /** The open book's jOOQ context, inside a book route. */
@@ -562,9 +511,9 @@ public final class ServerApp {
     return book.dsl();
   }
 
-  /** Tells every window that a request changed a row; call once the change is committed. */
+  /** Tells the book's windows that a request changed a row; call once the change is committed. */
   static void changed(Context ctx, String entity, String uid, String action) {
-    ctx.appData(CHANGES).accept(ChangeMessage.of(entity, uid, action));
+    book(ctx).windows().changed(ChangeMessage.of(entity, uid, action));
   }
 
   /** The open book's import service, inside an import route. */
@@ -599,7 +548,8 @@ public final class ServerApp {
                   if (signIn != null) {
                     signIn.sessions().sweep();
                   }
-                  broadcast(sockets, AliveMessage.ALIVE, log, Code.CHANGE_BROADCAST_FAILED);
+                  BookWindows.broadcast(
+                      sockets, AliveMessage.ALIVE, log, Code.CHANGE_BROADCAST_FAILED);
                 },
                 every,
                 every,
@@ -620,7 +570,7 @@ public final class ServerApp {
   private static boolean holdSocket(WsContext ctx, SignIn signIn, Set<WsContext> sockets, Log log) {
     Runnable closer =
         () -> {
-          sockets.remove(ctx);
+          dropSocket(ctx, sockets);
           try {
             ctx.closeSession(SignIn.SOCKET_SESSION_ENDED, "");
           } catch (RuntimeException e) {
@@ -642,20 +592,12 @@ public final class ServerApp {
     }
   }
 
-  /** Sends {@code message} to every connected window; one that cannot be reached is dropped. */
-  private static void broadcast(Set<WsContext> sockets, Object message, Log log) {
-    broadcast(sockets, message, log, Code.IMPORT_PROGRESS_FAILED);
-  }
-
-  /** As above, logging a window that cannot be reached under {@code failed}. */
-  private static void broadcast(Set<WsContext> sockets, Object message, Log log, Code failed) {
-    for (WsContext ctx : sockets) {
-      try {
-        ctx.send(message);
-      } catch (RuntimeException e) {
-        sockets.remove(ctx);
-        log.event(failed).with(Field.EXCEPTION, e).emit();
-      }
+  /** Sends the window nothing more. */
+  private static void dropSocket(WsContext ctx, Set<WsContext> sockets) {
+    sockets.remove(ctx);
+    ServedBook book = ctx.attribute(SERVED_ATTR);
+    if (book != null) {
+      book.windows().remove(ctx);
     }
   }
 

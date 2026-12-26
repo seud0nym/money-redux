@@ -45,10 +45,10 @@ final class SignInHandler {
   private static final String BOOK_PASSWORD = "bookPassword";
 
   private final SignIn signIn;
-  private final BookHolder books;
+  private final Books books;
   private final Log log;
 
-  private SignInHandler(SignIn signIn, BookHolder books, Log log) {
+  private SignInHandler(SignIn signIn, Books books, Log log) {
     this.signIn = signIn;
     this.books = books;
     this.log = log;
@@ -57,9 +57,10 @@ final class SignInHandler {
   /**
    * Registers the routes.
    *
-   * @param books the book its users' rows are made in, and which a sign-in may unlock; may be null
+   * @param books the books its users' rows are made in, and which their passwords may unlock; may
+   *     be null
    */
-  static void install(JavalinConfig cfg, SignIn signIn, BookHolder books, Log log) {
+  static void install(JavalinConfig cfg, SignIn signIn, Books books, Log log) {
     SignInHandler h = new SignInHandler(signIn, books, log);
     cfg.routes.get(PATH, h::state);
     cfg.routes.post(PATH, h::signIn);
@@ -163,8 +164,8 @@ final class SignInHandler {
       operationId = "signIn",
       summary = "Server mode: sign in with a local account",
       description =
-          "Answers with the session's cookie. Also unlocks a locked book, for someone who turned"
-              + " that on; if it cannot, the book stays locked and the answer is the same. Errors:"
+          "Answers with the session's cookie. Also unlocks the book this person used last, if it is"
+              + " locked and they turned that on; if it cannot, the book stays locked and the answer is the same. Errors:"
               + " 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (the name or the password: not said which),"
               + " 403 SECRET_NEEDS_TLS, 429 UNLOCK_THROTTLED (retryAfterSeconds).",
       tags = {"Sign-in"},
@@ -196,8 +197,10 @@ final class SignInHandler {
       byte[] password = bytes(body, PASSWORD);
       try {
         UserAccounts.User user = signIn.signIn(ctx, name, password);
-        if (books != null) {
-          books.unlockWithUserPassword(user.holder(), password);
+        // One at most: trying them all would make a sign-in slower with every book.
+        BookHolder book = books == null ? null : books.forSignIn(user.subject());
+        if (book != null) {
+          book.unlockWithUserPassword(user.holder(), password);
         }
         ensureInBook(ctx, user);
       } finally {
@@ -441,7 +444,7 @@ final class SignInHandler {
       String id = new String(body.requiredString(ID));
       byte[] own = bytes(body, OWN_PASSWORD);
       try {
-        signIn.removeUser(ctx, own, id, books);
+        signIn.removeUser(ctx, own, id, holders());
       } finally {
         Arrays.fill(own, (byte) 0);
       }
@@ -491,7 +494,7 @@ final class SignInHandler {
       byte[] own = null;
       try {
         own = bytes(body, OWN_PASSWORD);
-        signIn.changePassword(ctx, own, password, books);
+        signIn.changePassword(ctx, own, password, holders());
       } finally {
         Arrays.fill(password, (byte) 0);
         if (own != null) {
@@ -528,7 +531,9 @@ final class SignInHandler {
       })
   private void bookUnlock(Context ctx) {
     UserAccounts.User user = SignIn.session(ctx.attributeMap()).user();
-    ctx.json(new SignInUnlock(user.hasPassword() && book().hasUserWrap(user.holder())));
+    // First, so that a book that is not there is said to be so to anyone.
+    BookHolder book = book(ctx);
+    ctx.json(new SignInUnlock(user.hasPassword() && book.hasUserWrap(user.holder())));
   }
 
   @OpenApi(
@@ -577,7 +582,7 @@ final class SignInHandler {
       byte[] password = null;
       try {
         password = bytes(body, BOOK_PASSWORD);
-        signIn.unlockBook(ctx, own, password, book());
+        signIn.unlockBook(ctx, own, password, book(ctx));
       } finally {
         Arrays.fill(own, (byte) 0);
         if (password != null) {
@@ -627,7 +632,7 @@ final class SignInHandler {
     try (SecretBody body = SecretBody.read(ctx, Set.of(OWN_PASSWORD))) {
       byte[] own = bytes(body, OWN_PASSWORD);
       try {
-        signIn.stopUnlockingBook(ctx, own, book());
+        signIn.stopUnlockingBook(ctx, own, book(ctx));
       } finally {
         Arrays.fill(own, (byte) 0);
       }
@@ -635,11 +640,15 @@ final class SignInHandler {
     ctx.json(new SignInUnlock(false));
   }
 
-  private BookHolder book() {
+  private BookHolder book(Context ctx) {
     if (books == null) {
       throw new ApiException(409, ErrorCode.NO_BOOK, Map.of());
     }
-    return books;
+    return ServerApp.book(ctx).holder();
+  }
+
+  private List<BookHolder> holders() {
+    return books == null ? List.of() : books.holders();
   }
 
   private void answer(Context ctx, boolean signedIn) {
@@ -668,15 +677,17 @@ final class SignInHandler {
   }
 
   /**
-   * Makes the user's row in the open book, if it is their first sign-in (D17). With no open book,
-   * or if it fails, their first request for their settings makes it ({@link SignIn#subject}).
+   * Makes the user's row in the book they used last, if they have none (D17). In any other book, or
+   * if that one is not open or it fails, their first request for their settings makes it ({@link
+   * SignIn#subject}).
    */
   private void ensureInBook(Context ctx, UserAccounts.User user) throws Exception {
-    if (books == null || books.status().state() != BookState.UNLOCKED) {
+    BookHolder book = books == null ? null : books.forSignIn(user.subject());
+    if (book == null || book.state() != BookState.UNLOCKED) {
       return;
     }
     try {
-      books.serve(ctx, c -> Users.ensureSignedIn(ServerApp.dsl(c), user.subject(), user.name()));
+      book.serve(ctx, c -> Users.ensureSignedIn(ServerApp.dsl(c), user.subject(), user.name()));
     } catch (BookException e) {
       log.event(Code.BOOK_FAILED)
           .with(Field.BOOK_REASON, e.reason())

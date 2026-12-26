@@ -88,7 +88,7 @@ class BookListTest {
   private Path data;
   private Path bookFile;
   private Guard guard;
-  private BookHolder holder;
+  private Books books;
   private WindowTracker tracker;
   private Javalin app;
 
@@ -108,9 +108,9 @@ class BookListTest {
       tracker.close();
       tracker = null;
     }
-    if (holder != null) {
-      holder.close();
-      holder = null;
+    if (books != null) {
+      books.close();
+      books = null;
     }
   }
 
@@ -119,22 +119,22 @@ class BookListTest {
         mode, "127.0.0.1", 0, data, true, tmp.resolve("logs"), bookFile, Duration.ofSeconds(15));
   }
 
-  /** Starts the book and the server over it, stopping any already running. */
+  /** Starts the books and the server over them, stopping any already running. */
   private void serve() {
     stop();
     Config c = config();
-    holder = BookStarter.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> 0L));
+    books = Books.start(c, log, Locale.getDefault(), () -> new UnlockThrottle(() -> 0L));
     tracker = WindowTracker.counting();
     guard = mode == Mode.STANDALONE ? Guard.create(() -> {}) : null;
     app =
-        SignedInServer.create(c, log, tracker, guard, holder, Clock.systemDefaultZone(), cfg -> {});
+        SignedInServer.create(c, log, tracker, guard, books, Clock.systemDefaultZone(), cfg -> {});
     app.start(c.host(), 0);
   }
 
   /** A start and a stop, with no server. */
   private void startOnce() {
     stop();
-    BookStarter.start(config(), log).close();
+    Books.start(config(), log).close();
   }
 
   private String logged() {
@@ -336,7 +336,7 @@ class BookListTest {
     assertTrue(list().required("books").isEmpty());
     assertTrue(Files.isDirectory(data.resolve("books")));
     assertFalse(Files.exists(bookFile));
-    assertTrue(apiBooks().isEmpty());
+    assertOnlyBook(null, "NOT_MADE");
 
     post("/api/book/setup/plain", "{\"confirmNotEncrypted\":true}");
     assertEquals("book.sqlite", onlyEntry().required("place").asText());
@@ -363,6 +363,7 @@ class BookListTest {
 
   @Test
   void anotherBookFileIsAddedAndTheBookNotOpenIsClosed() throws Exception {
+    mode = Mode.STANDALONE;
     plainBook(bookFile, NAME);
     startOnce();
     String first = onlyEntry().required("id").asText();
@@ -541,11 +542,11 @@ class BookListTest {
 
     Map<String, JsonNode> books = apiBooks();
     assertEquals(3, books.size());
-    assertBook(books.get(ID_1), NAME, "CLOSED");
+    assertBook(books.get(ID_1), NAME, "OPEN");
     assertTrue(books.get(ID_2).required("name").isNull());
     String renamed = idAt("books/CANARY_FOLDER_611/book.sqlite");
     assertTrue(Uid.isValid(renamed));
-    assertBook(books.get(renamed), OTHER_NAME, "CLOSED");
+    assertBook(books.get(renamed), OTHER_NAME, "OPEN");
     assertArrayEquals(book, Files.readAllBytes(inBooks(ID_1)));
     assertTrue(logged().contains("event=books.list_remade"));
     assertTrue(logged().contains("count=3"));
@@ -576,7 +577,7 @@ class BookListTest {
     byte[] book = Files.readAllBytes(bookFile);
     logBuffer.reset();
     BookListException e =
-        assertThrows(BookListException.class, () -> BookStarter.start(config(), log).close());
+        assertThrows(BookListException.class, () -> Books.start(config(), log).close());
     assertEquals(reason, e.reason().name());
     assertNull(e.getMessage());
     assertNull(e.getCause());
@@ -642,7 +643,7 @@ class BookListTest {
       assumeFalse(Files.isExecutable(books), "root can search any folder");
       logBuffer.reset();
       BookListException e =
-          assertThrows(BookListException.class, () -> BookStarter.start(config(), log).close());
+          assertThrows(BookListException.class, () -> Books.start(config(), log).close());
       assertEquals("UNREADABLE", e.reason().name());
       assertFalse(Files.exists(listFile()));
     } finally {
@@ -655,7 +656,7 @@ class BookListTest {
     plainBook(bookFile, NAME);
     Files.createFile(data.resolve("books"));
     BookListException e =
-        assertThrows(BookListException.class, () -> BookStarter.start(config(), log).close());
+        assertThrows(BookListException.class, () -> Books.start(config(), log).close());
     assertEquals("UNREADABLE", e.reason().name());
     assertFalse(Files.exists(listFile()));
   }
@@ -735,6 +736,7 @@ class BookListTest {
     rename(bookFile, OTHER_NAME);
     Field locks = BookHolder.class.getDeclaredField("rw");
     locks.setAccessible(true);
+    BookHolder holder = books.configured().holder();
     Lock write = ((ReentrantReadWriteLock) locks.get(holder)).writeLock();
     write.lock();
     try {
@@ -757,14 +759,26 @@ class BookListTest {
   }
 
   @Test
-  void aBookThatMayNotBeLookedAtIsUnreadableNotMissing() throws Exception {
+  void aBookThatMayNotBeLookedAtAtTheStartIsUnreadableNotMissing() throws Exception {
+    assertUnreadableOnceItsFolderIsShut();
+  }
+
+  @Test
+  void aClosedBookThatMayNotBeLookedAtIsUnreadableNotMissing() throws Exception {
+    mode = Mode.STANDALONE;
+    assertUnreadableOnceItsFolderIsShut();
+  }
+
+  private void assertUnreadableOnceItsFolderIsShut() throws Exception {
     assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
     plainBook(bookFile, NAME);
     Path folder = plainBook(inBooks(ID_1), OTHER_NAME).getParent();
-    serve();
+    // Notes its name while it can still be read.
+    startOnce();
     Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("---------"));
     try {
       assumeFalse(Files.isExecutable(folder), "root can search any folder");
+      serve();
       assertBook(apiBooks().get(ID_1), OTHER_NAME, "UNREADABLE");
     } finally {
       Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwx------"));
@@ -773,6 +787,7 @@ class BookListTest {
 
   @Test
   void aDamagedBookBehindALinkIsDamaged() throws Exception {
+    mode = Mode.STANDALONE;
     assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
     plainBook(bookFile, NAME);
     Path target = damagedFile(tmp.resolve(BOOK_DIR).resolve(BOOK_FILE));

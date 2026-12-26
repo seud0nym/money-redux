@@ -53,10 +53,11 @@ import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 
 /**
- * The book the server serves, and its state (docs/schema-design.md D18.4, D18.9): no book yet,
- * locked, damaged, unlocked or being re-keyed. Only an unlocked book's routes are served ({@link
- * #serve}); every other state answers them 423 {@code BOOK_LOCKED}, or {@code BOOK_DAMAGED}, which
- * only a restore ends.
+ * One book the server serves, and its state (docs/schema-design.md D18.4, D18.9): no book yet,
+ * locked, damaged, unlocked, being re-keyed or, at its end, closed ({@link #closeBook}). Only an
+ * unlocked book's routes are served ({@link #serve}); every other state answers them 423 {@code
+ * BOOK_LOCKED}, {@code BOOK_CLOSED}, or {@code BOOK_DAMAGED}, which only a restore ends. {@link
+ * Books} has one for each book it opens.
  *
  * <p>Unlocking opens the book with its data key, runs Flyway's migrate and {@link Users#ensure},
  * and only then lets a book route in. Locking closes the book, which zeroes the data key held in
@@ -70,9 +71,11 @@ import org.jooq.impl.DSL;
  * confirms it, the book is locked, or the server stops. Nothing secret is logged: reasons and
  * counts only.
  *
- * <p>Unlock attempts, setup and showing the recovery key run one at a time ({@link #attempts}), so
- * at most one Argon2id runs. Book requests hold a read lock for their whole run; a state change
- * takes the write lock, so the book is never closed under a request.
+ * <p>Unlock attempts, setup and showing the recovery key run one at a time ({@link #attempts}).
+ * Whatever the number of books, one Argon2id runs at a time ({@link
+ * io.github.seud0nym.moneyredux.server.book.PasswordKey#derive}). Book requests hold a read lock
+ * for their whole run; a state change takes the write lock, so the book is never closed under a
+ * request.
  */
 public final class BookHolder implements AutoCloseable {
 
@@ -189,8 +192,10 @@ public final class BookHolder implements AutoCloseable {
   /** See {@link #machineKeyFrom}. Set once, before the holder is served. */
   private volatile Supplier<byte[]> machineKeySource = () -> null;
 
-  /** See {@link #listIn}. Set once, before the holder is served. */
+  /** See {@link #listIn}. Set once, before the holder is served, as is the book's id in it. */
   private volatile BookList list;
+
+  private volatile String id;
 
   /** Held while the list is told of a change; whoever holds it never waits for the book's locks. */
   private final Object listing = new Object();
@@ -269,14 +274,15 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
-   * Has the list of books follow this book: made if it is missing, and told of its name from now
-   * on. Called once, before the holder is served.
+   * Has the list of books follow this book: told of its name from now on, and of the book itself
+   * once it is made. Called once, before the holder is served.
    *
-   * @throws BookListException the list was missing and could not be made
+   * @param bookId the book's id there, or the one it will have
    */
-  void listIn(BookList books) {
-    books.follow(file, listed());
+  void listIn(BookList books, String bookId) {
+    id = bookId;
     list = books;
+    updateList();
     // Before the app's own listeners, which answer windows that then read the list.
     onChange(_ -> updateList());
     onImportChange(
@@ -293,9 +299,19 @@ public final class BookHolder implements AutoCloseable {
     return list;
   }
 
+  /** The book's id in the list; null without one. */
+  String id() {
+    return id;
+  }
+
+  /** Where the book's file is; null for {@link #of}'s. */
+  Path file() {
+    return file;
+  }
+
   /** Tells the list of a change it has missed, if any: before it is shown, or a book route runs. */
   void refreshList() {
-    if (listBehind) {
+    if (listBehind && list != null) {
       updateList();
     }
   }
@@ -308,7 +324,7 @@ public final class BookHolder implements AutoCloseable {
       if (now == null) {
         listBehind = true;
       } else {
-        list.update(now);
+        list.update(id, file, now);
       }
     }
   }
@@ -426,6 +442,11 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
+  /** The state alone. Read without the lock, so it never waits. */
+  BookState state() {
+    return state;
+  }
+
   /** Whether an encrypted book is open now. Read without the lock, so it never waits. */
   public boolean isUnlockedEncrypted() {
     return state == BookState.UNLOCKED && encrypted;
@@ -500,14 +521,18 @@ public final class BookHolder implements AutoCloseable {
    * #IMPORTS_ATTR}), holding the read lock throughout, so the book cannot be closed under it.
    *
    * @throws ApiException 423 {@code BOOK_LOCKED} unless the book is unlocked, or {@code
-   *     BOOK_DAMAGED}
+   *     BOOK_DAMAGED} or {@code BOOK_CLOSED}
    */
   void serve(Context ctx, Handler handler) throws Exception {
     Lock read = rw.readLock();
     read.lock();
     try {
       if (state != BookState.UNLOCKED || book == null) {
-        throw state == BookState.DAMAGED ? damaged() : locked();
+        throw switch (state) {
+          case DAMAGED -> damaged();
+          case CLOSED -> notOpen();
+          default -> locked();
+        };
       }
       ctx.attribute(BOOK_ATTR, book);
       ctx.attribute(IMPORTS_ATTR, imports);
@@ -567,6 +592,7 @@ public final class BookHolder implements AutoCloseable {
         case NO_BOOK -> throw conflict(ErrorCode.NO_BOOK);
         case REKEYING -> throw locked();
         case DAMAGED -> throw damaged();
+        case CLOSED -> throw notOpen();
         case LOCKED -> {}
       }
       throttle(client, exempt);
@@ -695,6 +721,9 @@ public final class BookHolder implements AutoCloseable {
       }
       if (now == BookState.DAMAGED) {
         throw damaged();
+      }
+      if (now == BookState.CLOSED) {
+        throw notOpen();
       }
       if (!encrypted) {
         throw conflict(ErrorCode.BOOK_NOT_ENCRYPTED);
@@ -2476,6 +2505,7 @@ public final class BookHolder implements AutoCloseable {
       case NO_BOOK -> throw conflict(ErrorCode.NO_BOOK);
       case LOCKED, REKEYING -> throw locked();
       case DAMAGED -> throw damaged();
+      case CLOSED -> throw notOpen();
       case UNLOCKED -> {}
     }
   }
@@ -2489,6 +2519,64 @@ public final class BookHolder implements AutoCloseable {
   }
 
   // ---- close -----------------------------------------------------------------------------------
+
+  /**
+   * Closes the book while the app runs on, and lets its file go: a secret held here is zeroed, the
+   * data key with the book, and every window is told. For good: a book opened again has a new
+   * holder. Closed already: nothing changes. If its write-ahead log cannot be put in the main file,
+   * it stays beside it for the next open, which must not find the file still held here.
+   *
+   * @throws ApiException 409 {@code BOOK_BUSY} while an import, a re-key or a restore runs, or book
+   *     requests do not end in time: nothing has changed
+   */
+  void closeBook() {
+    if (state == BookState.REKEYING) {
+      throw conflict(ErrorCode.BOOK_BUSY);
+    }
+    requireAttemptsInTime();
+    try {
+      if (importing != null) {
+        throw conflict(ErrorCode.BOOK_BUSY);
+      }
+      boolean mayHoldCopy = mayHoldCopy();
+      Lock write = writeLockInTime();
+      boolean done = false;
+      try {
+        if (closed) {
+          return;
+        }
+        requireNoImport();
+        closed = true;
+        enter(BookState.CLOSED);
+        done = true;
+        dropPending();
+        dropRekeyPending();
+        dropClaim();
+        ImportService making = newBookImports;
+        newBookImports = null;
+        try {
+          if (making != null) {
+            making.close();
+          }
+        } finally {
+          closeOpenBook(Book::closeForGood);
+        }
+      } finally {
+        write.unlock();
+        if (done) {
+          // As in lock(): even when closing reported an error, the book is gone from this holder.
+          notifyListeners(status());
+        }
+      }
+      if (mayHoldCopy) {
+        Rekey.removeLeftCopy(file, log);
+      }
+      // Reached unless an import would not stop, as in close().
+      releaseLock();
+    } finally {
+      attempts.unlock();
+    }
+  }
 
   /**
    * Closes the book and its import service (which waits for a run in progress), and drops a pending
@@ -2623,6 +2711,10 @@ public final class BookHolder implements AutoCloseable {
 
   /** Under the write lock. The service first (it waits for a run), then the book, always both. */
   private void closeOpenBook() {
+    closeOpenBook(Book::close);
+  }
+
+  private void closeOpenBook(Consumer<Book> how) {
     ImportService service = imports;
     Book open = book;
     imports = null;
@@ -2633,7 +2725,7 @@ public final class BookHolder implements AutoCloseable {
       }
     } finally {
       if (open != null && file != null) {
-        open.close();
+        how.accept(open);
       }
     }
   }
@@ -2710,6 +2802,9 @@ public final class BookHolder implements AutoCloseable {
   }
 
   private void requireNoBookState() {
+    if (state == BookState.CLOSED) {
+      throw notOpen();
+    }
     if (state != BookState.NO_BOOK || closed) {
       throw conflict(ErrorCode.BOOK_EXISTS);
     }
@@ -2796,6 +2891,10 @@ public final class BookHolder implements AutoCloseable {
 
   private static ApiException locked() {
     return new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+  }
+
+  private static ApiException notOpen() {
+    return new ApiException(423, ErrorCode.BOOK_CLOSED, Map.of());
   }
 
   private static ApiException damaged() {

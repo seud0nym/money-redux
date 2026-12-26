@@ -52,7 +52,7 @@ class BookStarterRekeyTest {
   }
 
   private BookHolder start(Path file) {
-    return BookStarter.start(
+    return OneBook.start(
         config(file), log, Locale.getDefault(), new UnlockThrottle(() -> FROZEN_NANOS));
   }
 

@@ -94,7 +94,7 @@ class StandaloneOriginTest {
             tmp.resolve("logs"),
             bookFile,
             Duration.ofSeconds(15));
-    holder = books == null ? BookStarter.start(c, log, Locale.ROOT, new UnlockThrottle()) : books;
+    holder = books == null ? OneBook.start(c, log, Locale.ROOT, new UnlockThrottle()) : books;
     tracker = WindowTracker.counting();
     guard = Guard.create(codesIssued::incrementAndGet);
     app = ServerApp.create(c, log, tracker, guard, holder, Clock.systemUTC(), null);

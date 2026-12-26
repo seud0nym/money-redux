@@ -2,14 +2,15 @@ import { Alert, Button, Group, Text } from '@mantine/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
+import { bookKey } from '../api/whichBook'
 import { useKnownBookState } from './useBook'
 
-/** Session storage: hidden until the app is next opened, never for good (D18.9). */
+/** Session storage, for each book: hidden until the app is next opened, never for good (D18.9). */
 export const PLAIN_NOTICE_DISMISSED = 'moneyredux.plainBookNoticeDismissed'
 
 function dismissedThisSession() {
   try {
-    return sessionStorage.getItem(PLAIN_NOTICE_DISMISSED) === '1'
+    return sessionStorage.getItem(bookKey(PLAIN_NOTICE_DISMISSED)) === '1'
   } catch {
     return false
   }
@@ -29,7 +30,7 @@ export function PlainBookNotice() {
 
   const dismiss = () => {
     try {
-      sessionStorage.setItem(PLAIN_NOTICE_DISMISSED, '1')
+      sessionStorage.setItem(bookKey(PLAIN_NOTICE_DISMISSED), '1')
     } catch {
       // Storage refused: hidden for this page only.
     }

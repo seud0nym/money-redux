@@ -785,6 +785,7 @@ class StandaloneTest {
             c.dataDirConfigured(),
             c.logDir(),
             c.bookFile(),
+            c.bookFileConfigured(),
             c.shutdownGrace(),
             c.access(),
             c.openWindow(),

@@ -1,7 +1,12 @@
 import { useState } from 'react'
+import { bookKey } from '../api/whichBook'
 
-/** What is collapsed on a list page: the ids of its groups. Anything else is shown open. */
-export function useCollapsed(key: string) {
+/**
+ * What is collapsed on a list page: the ids of its groups. Anything else is shown open. Kept for
+ * each book apart.
+ */
+export function useCollapsed(name: string) {
+  const [key] = useState(() => bookKey(name))
   const [read] = useState(() => readIds(key))
   const [ids, setIds] = useState(read.ids)
   const [notKept, setNotKept] = useState(read.failed)

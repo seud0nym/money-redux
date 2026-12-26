@@ -115,7 +115,7 @@ class NewBookApiTest {
             tmp.resolve("logs"),
             bookFile,
             Duration.ofSeconds(15));
-    holder = BookStarter.start(c, log, locale, new UnlockThrottle(() -> 1_000_000_000_000L));
+    holder = OneBook.start(c, log, locale, new UnlockThrottle(() -> 1_000_000_000_000L));
     tracker = WindowTracker.counting();
     app =
         SignedInServer.create(
@@ -531,7 +531,8 @@ class NewBookApiTest {
         .map(m -> m.replaceAll("\\s", ""))
         .anyMatch(
             m ->
-                m.startsWith("{\"type\":\"book\",\"state\":\"UNLOCKED\"")
+                m.startsWith("{\"type\":\"book\",\"id\":\"")
+                    && m.contains(",\"state\":\"UNLOCKED\"")
                     && m.contains(",\"newBook\":" + newBook + ","));
   }
 
