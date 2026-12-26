@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
@@ -832,6 +833,33 @@ class BookListTest {
     assertEquals(
         onlyEntry().required("id"), list().required("lastUsed").required(SignedInServer.SUBJECT));
     assertFalse(logged().contains("CANARY"), "no name or path in the log");
+  }
+
+  @Test
+  void onlySoManyOidcPeopleAreRememberedAndNoneOnABooksListIsForgotten() throws Exception {
+    plainBook(bookFile, NAME);
+    startOnce();
+    BookList list = BookList.read(data, log);
+    list.keepPeople(List.of());
+    list.settle();
+    String id = list.books().get(0).id();
+    ObjectNode root = (ObjectNode) list();
+    ObjectNode names = root.putObject("oidcPeople");
+    for (int i = 0; i < BookList.MAX_OIDC_PEOPLE; i++) {
+      names.put("OIDC:CANARY_SUB_" + i, "CANARY_PERSON_" + i);
+    }
+    Files.write(listFile(), JSON.writeValueAsBytes(root));
+    list = BookList.read(data, log);
+    list.settle();
+    list.add(List.of(id), "OIDC:CANARY_SUB_0");
+
+    list.remember("OIDC:CANARY_SUB_NEW", "CANARY_PERSON_NEW");
+
+    assertEquals(BookList.MAX_OIDC_PEOPLE, list.oidcPeople().size());
+    assertTrue(list.oidcPeople().containsKey("OIDC:CANARY_SUB_0"));
+    assertFalse(list.oidcPeople().containsKey("OIDC:CANARY_SUB_1"));
+    assertTrue(list.oidcPeople().containsKey("OIDC:CANARY_SUB_NEW"));
+    assertFalse(logged().contains("CANARY"));
   }
 
   // ---- canaries ----

@@ -223,6 +223,13 @@ abstract class OidcTestBase {
     startServer();
   }
 
+  /** Puts these {@code sub}s on the list of who may open the book, as someone sharing it does. */
+  void openBookTo(String... subs) {
+    for (String sub : subs) {
+      holder.list().add(List.of(holder.id()), Oidc.SUBJECT_PREFIX + sub);
+    }
+  }
+
   Resp send(String method, String path, String body, String cookie) throws Exception {
     HttpRequest.Builder b =
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + path));

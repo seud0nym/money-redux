@@ -262,9 +262,18 @@ class ServerSignInTest {
     return session(post("/api/sign-in", creds(name, password), null));
   }
 
+  /** Bob gets an account, and may open the book if there is one. */
   private String addBob(String aliceCookie) throws Exception {
     Resp r = post("/api/users", newUser(BOB, BOB_PW, PW), aliceCookie);
     assertEquals(200, r.status(), r.body());
+    for (JsonNode book : get("/api/books", aliceCookie).json().get("books")) {
+      if (!book.get("state").asText().equals("NOT_MADE")) {
+        String people = "/api/books/" + book.get("id").asText() + "/people";
+        String id = get(people, aliceCookie).json().get("others").get(0).get("id").asText();
+        Resp shared = post(people, removal(id, PW), aliceCookie);
+        assertEquals(200, shared.status(), shared.body());
+      }
+    }
     return signIn(BOB, BOB_PW);
   }
 

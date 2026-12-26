@@ -191,7 +191,7 @@ class SignInUnlockTest {
     String alice =
         session(
             post("/api/sign-in/first", json("code", code, "name", ALICE, "password", PW), null));
-    ok(post("/api/users", json("name", BOB, "password", BOB_PW, "ownPassword", PW), alice));
+    addBob(alice);
     String bob = signIn(BOB, BOB_PW);
     unlockBook(alice);
     return new String[] {alice, bob};
@@ -269,6 +269,18 @@ class SignInUnlockTest {
 
   private String signIn(String name, String password) throws Exception {
     return session(post("/api/sign-in", json("name", name, "password", password), null));
+  }
+
+  /** Bob gets an account, and may open the book. */
+  private void addBob(String cookie) throws Exception {
+    ok(post("/api/users", json("name", BOB, "password", BOB_PW, "ownPassword", PW), cookie));
+    String people =
+        "/api/books/"
+            + ok(get("/api/books", cookie)).get("books").get(0).get("id").asText()
+            + "/people";
+    JsonNode others = ok(get(people, cookie)).get("others");
+    assertEquals(1, others.size());
+    ok(post(people, json("id", others.get(0).get("id").asText(), "ownPassword", PW), cookie));
   }
 
   private void unlockBook(String cookie) throws Exception {
@@ -513,7 +525,7 @@ class SignInUnlockTest {
     ok(remove(BOB, c[0]));
 
     assertHolders("password", holderOf(ALICE));
-    ok(post("/api/users", json("name", BOB, "password", BOB_PW, "ownPassword", PW), c[0]));
+    addBob(c[0]);
     assertNotEquals(old, holderOf(BOB));
     lock(c[0]);
     assertEquals("LOCKED", state(signIn(BOB, BOB_PW)));
@@ -772,6 +784,9 @@ class SignInUnlockTest {
     ObjectNode root = accountsFile();
     root.get("accounts").forEach(a -> ((ObjectNode) a).remove("holder"));
     stopServer();
+    // From a version that had no list of books either.
+    Files.delete(data.resolve(BookList.FILE));
+    Files.delete(data.resolve(BookList.FOLDER));
     writeAccounts(root);
     restart();
     String alice = signIn(ALICE, PW);

@@ -7,7 +7,8 @@ import { type BookItem, useBooks, useShowBook } from './useBook'
 const NOT_OPENED = new Set<BookItem['state']>(['IN_USE', 'UNREADABLE'])
 
 /**
- * The list of books, while this window shows none: each with its state, and a button to open it. A
+ * The list of books, while this window shows none; on a server, those that whoever is signed in may
+ * open. Each is shown with its state, and a button to open it. A
  * book without a name yet is one that is locked and has not been unlocked since the list was made,
  * or one that is still to be made.
  */
@@ -23,7 +24,11 @@ export function BooksPage() {
   return (
     <Stack gap="md">
       <Title order={1}>{t('book.list.title')}</Title>
-      <Text>{t('book.list.intro')}</Text>
+      {data?.books.length === 0 ? (
+        <Text>{t('book.list.none')}</Text>
+      ) : (
+        <Text>{t('book.list.intro')}</Text>
+      )}
       {failure && (
         <Alert color="red" role="alert">
           {errorText(t, failure)}

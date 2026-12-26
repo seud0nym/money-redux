@@ -37,8 +37,8 @@ public enum ErrorCode {
   SHUTTING_DOWN,
   NOT_FOUND,
   /**
-   * A request that needs a book named none ({@link Books#HEADER}), and there is more than one it
-   * could mean. HTTP 400.
+   * A request that needs a book named none ({@link Books#HEADER}), and there is not exactly one
+   * that whoever is signed in may open. HTTP 400.
    */
   BOOK_NOT_NAMED,
   /** The book named is in the list, but the app does not have it open. HTTP 423. */
@@ -246,12 +246,25 @@ public enum ErrorCode {
   /** Accounts to sign in with: the name is taken, whatever its case. HTTP 409. */
   USER_EXISTS,
   /**
-   * Accounts to sign in with: the one shown has been removed since, or replaced by another with its
-   * name. Nothing was removed; read the list again. HTTP 409.
+   * Accounts to sign in with, and a book's people: the one shown has been removed since, or
+   * replaced by another with its name. Nothing was changed; read the list again. HTTP 409.
    */
   USER_GONE,
   /** Accounts to sign in with: the last one cannot be removed. HTTP 409. */
   LAST_USER,
+  /**
+   * Accounts to sign in with: nobody else may open one of this account's books, so it cannot be
+   * removed. Share the book first, or delete it. HTTP 409.
+   */
+  USER_LAST_ON_BOOK,
+  /** A book's people: the last one cannot be taken off it. HTTP 409. */
+  BOOK_LAST_PERSON,
+  /**
+   * The code for books that nobody may open is not the one in the server's data folder. HTTP 403.
+   */
+  BOOKS_CODE_WRONG,
+  /** Every book has someone who may open it, so there is no code. HTTP 409. */
+  BOOKS_CODE_NOT_NEEDED,
   /**
    * Accounts to sign in with: this needs the caller's own password typed again, and they have none
    * here, as they signed in through the OIDC provider. HTTP 409.

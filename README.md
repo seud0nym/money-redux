@@ -233,8 +233,9 @@ docker exec money-redux cat /data/sign-in-code.txt
 ```
 
 Type it with a name and a password. Add the rest of the household in *Settings → People*, where each person can
-also change their own password. If you upgrade from a version without a sign-in, your books are kept, and the first start
-asks for this first account too. More, including forgotten passwords and monitoring:
+also change their own password. A person you add can open no book until someone shares one with them, which has no screen
+yet: [Who may open a book](server/README.md#who-may-open-a-book). If you upgrade from a version without a sign-in, your books are kept, and the first start
+asks for this first account too. If you upgrade from one with a sign-in, everyone who has an account can still open your book. More, including forgotten passwords and monitoring:
 [Sign-in](server/README.md#sign-in).
 
 **Single sign-on.** If the household already signs in through an OpenID Connect provider, such as Authelia, Authentik or
@@ -251,8 +252,10 @@ Keycloak, the app can use it too, beside its own accounts. It is off unless you 
 From then on, use one of the two: the PC's book stays where it was, and the copies do not follow each other. To move
 back, do the same the other way round; on the PC, restore under *Settings → Backup*, over the book that is there.
 
-**What is exposed.** Everyone who signs in can read and change all your books; there are no roles. The sign-in is one
-layer, not a reason to put the app on the internet. It listens on
+**What is exposed.** Each book lists the people who may open it. Each of them can read and change all of it, share it
+with others and take people off it; there are no roles. To anyone else who signs in, the book does not exist. The list
+does not guard the files: whoever runs the server can read a book that is not encrypted, and can give themselves the
+first account. The sign-in is one layer, not a reason to put the app on the internet. It listens on
 every address of the container (`0.0.0.0:8080`) and serves only clients on private and local networks (loopback,
 10/8, 172.16/12, 192.168/16, link-local, IPv6 unique-local), refusing everyone else with 403. That default checks
 the kind of address, not whose it is: a guest, IoT or neighbouring private network that can reach the server is

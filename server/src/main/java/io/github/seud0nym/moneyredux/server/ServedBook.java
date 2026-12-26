@@ -5,6 +5,7 @@ import io.github.seud0nym.moneyredux.server.book.BookException;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /**
  * A book that requests can name: its id, its windows and, while the app has it open (locked and
@@ -86,9 +87,13 @@ final class ServedBook {
     holder = null;
   }
 
-  /** Has the windows of the running app told of the book from now on. */
-  void connect(Clock clock, Log log) {
-    windows = new BookWindows(id, notOpen(), clock, log);
+  /**
+   * Has the windows of the running app told of the book from now on.
+   *
+   * @param isOpenTo as {@link BookWindows}
+   */
+  void connect(Clock clock, Log log, Predicate<String> isOpenTo) {
+    windows = new BookWindows(id, notOpen(), clock, log, isOpenTo);
     if (holder != null) {
       windows.follow(holder);
     }

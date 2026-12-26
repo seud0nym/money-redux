@@ -17,6 +17,7 @@
       "Read(//**/.money-redux-new-book-*)",
       "Read(//**/books.json)",
       "Read(//**/books.json.tmp)",
+      "Read(//**/books-code.txt)",
       "Read(//**/sign-in.json)",
       "Read(//**/sign-in.json.tmp)",
       "Read(//**/sign-in-code.txt)",

@@ -6,6 +6,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.USER_HOME_PANEL;
 import static io.github.seud0nym.moneyredux.server.db.Tables.USER_SETTING;
 
 import java.time.temporal.WeekFields;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import org.jooq.DSLContext;
@@ -203,6 +204,20 @@ public final class Users {
           }
           return id;
         });
+  }
+
+  /**
+   * The names of the users whose subject starts with {@code prefix}, by subject, in the order made.
+   */
+  public static Map<String, String> withSubjectsLike(DSLContext dsl, String prefix) {
+    Map<String, String> out = new LinkedHashMap<>();
+    dsl.select(APP_USER.SUBJECT, APP_USER.DISPLAY_NAME)
+        .from(APP_USER)
+        // Not LIKE, which ignores case.
+        .where(DSL.substring(APP_USER.SUBJECT, 1, prefix.length()).eq(prefix))
+        .orderBy(APP_USER.ID)
+        .forEach(r -> out.put(r.value1(), r.value2()));
+    return out;
   }
 
   /** The tag's language, script and region only; {@code en} when it names no language. */

@@ -49,6 +49,7 @@ CASES = [
     ("Bash", {"command": "cat /home/u/MoneyRedux/sign?in.json"}, 2),
     ("Bash", {"command": "cat /home/u/MoneyRedux/sign-in*.txt"}, 2),
     ("Bash", {"command": "cat /home/u/MoneyRedux/{sign-in-code,x}.txt"}, 2),
+    ("Bash", {"command": "cat /home/u/MoneyRedux/{books-code,x}.txt"}, 2),
     ("Grep", {"pattern": "x", "path": "/home/u/MoneyRedux", "glob": "sign-in*.json"}, 2),
     ("Bash", {"command": "cat docs/*.txt"}, 0),
 ]
@@ -65,8 +66,8 @@ TEMP = ".money-redux-new-book-01234567-89ab-cdef-0123-456789abcdef.tmp"
 BOOK_FILES += [TEMP + end for end in ("", "-wal", "-shm", "-journal")]
 # An encrypted backup.
 BOOK_FILES += ["money-redux-backup.age"]
-# The list of books.
-BOOK_FILES += ["books.json", "books.json.tmp"]
+# The list of books, and the code for those that nobody may open.
+BOOK_FILES += ["books.json", "books.json.tmp", "books-code.txt"]
 # The server's accounts, and the code for the first one.
 BOOK_FILES += ["sign-in.json", "sign-in.json.tmp", "sign-in-code.txt"]
 for name in BOOK_FILES:

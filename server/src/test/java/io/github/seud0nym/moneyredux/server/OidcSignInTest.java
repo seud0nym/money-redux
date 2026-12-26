@@ -162,6 +162,7 @@ class OidcSignInTest extends OidcTestBase {
   @Test
   void aSignInMakesTheUsersRowAndTheSameSessionAsALocalAccounts() throws Exception {
     startWithPlainBook();
+    openBookTo(SUB);
     provider.claims = b -> b.claim("name", NAME);
     Flow flow = startFlow();
     unsent.add(SUB);
@@ -212,6 +213,7 @@ class OidcSignInTest extends OidcTestBase {
   @Test
   void anOidcSessionExpiresAfter12IdleHoursAsALocalOneDoes() throws Exception {
     startWithPlainBook();
+    openBookTo(SUB);
     String cookie = signInAs(SUB);
     millis += 11 * 60 * MINUTE;
     assertEquals(200, get("/api/settings", cookie).status());
@@ -225,13 +227,14 @@ class OidcSignInTest extends OidcTestBase {
     String preferred = "CanaryPreferred_13cd";
     provider.claims = b -> b.claim("name", NAME).claim("preferred_username", preferred);
     unlogged.add(preferred);
+    String third = "canary.oidc.third@example.invalid";
+    openBookTo(SUB, SUB_2, third);
     signInAs(SUB);
     assertEquals(NAME, displayName(SUB));
     provider.claims = b -> b.claim("preferred_username", preferred);
     signInAs(SUB_2);
     assertEquals(preferred, displayName(SUB_2));
     provider.claims = b -> {};
-    String third = "canary.oidc.third@example.invalid";
     signInAs(third);
     assertEquals(third, displayName(third));
   }
@@ -239,6 +242,7 @@ class OidcSignInTest extends OidcTestBase {
   @Test
   void aUserIsKnownByTheSubExactlyAsSent() throws Exception {
     startWithPlainBook();
+    openBookTo("CanarySubCase_Ab12", "canarysubcase_ab12");
     signInAs("CanarySubCase_Ab12");
     signInAs("canarysubcase_ab12");
     assertEquals("2", oidcRows());
@@ -481,6 +485,7 @@ class OidcSignInTest extends OidcTestBase {
   void onlyTheListedSubsMaySignInAndTheirCaseCounts() throws Exception {
     allowedUsers = Set.of(SUB);
     startWithPlainBook();
+    openBookTo(SUB, SUB_2);
     for (String other : List.of(SUB_2, SUB.toUpperCase(Locale.ROOT))) {
       unsent.add(other);
       assertFailed(finish(startFlow(), other), "OIDC_USER_NOT_ALLOWED", "USER_NOT_ALLOWED");
@@ -498,6 +503,7 @@ class OidcSignInTest extends OidcTestBase {
     String alice = localAccount();
     String aliceSubject = ALICE.toLowerCase(Locale.ROOT);
     provider.claims = b -> b.claim("name", ALICE);
+    openBookTo(aliceSubject, "local");
     // The sub is the local account's subject, which the list of users may hold as a name.
     String cookie = session(finish(startFlow(), aliceSubject));
     String local = session(finish(startFlow(), "local"));
@@ -519,6 +525,7 @@ class OidcSignInTest extends OidcTestBase {
   @Test
   void theBookStateSaysWhetherTheUserHasASignInPassword() throws Exception {
     startWithPlainBook();
+    openBookTo(SUB);
     String alice = localAccount();
     String oidc = signInAs(SUB);
     JsonNode local = get("/api/book/state", alice).json();
@@ -556,6 +563,7 @@ class OidcSignInTest extends OidcTestBase {
   @Test
   void anOidcUserCannotUseAPasswordRouteEvenWithALocalAccountsNameAndPassword() throws Exception {
     startWithPlainBook();
+    openBookTo(SUB);
     String alice = localAccount();
     provider.claims = b -> b.claim("name", ALICE);
     String oidc = signInAs(SUB);
@@ -597,6 +605,7 @@ class OidcSignInTest extends OidcTestBase {
     Book.create(bookFile, dataKey, log).close();
     KeyFile.create(dataKey, PasswordKey.utf8Nfc(BOOK_PW)).writeFirst(bookFile, log);
     startServer();
+    openBookTo(SUB);
     String cookie = signInAs(SUB);
     JsonNode locked = get("/api/book/state", cookie).json();
     assertEquals("LOCKED", locked.get("state").asText());

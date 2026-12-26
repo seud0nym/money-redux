@@ -73,8 +73,8 @@ const server = vi.hoisted(() => {
       return answer(200, stateOf(book))
     }
     const named = id === null ? fake.books : fake.books.filter((b) => b.id === id)
+    if (id === null && named.length !== 1) return error(400, 'BOOK_NOT_NAMED')
     if (named.length === 0) return error(404, 'NOT_FOUND')
-    if (named.length > 1) return error(400, 'BOOK_NOT_NAMED')
     if (path === '/api/book/state') return answer(200, stateOf(named[0]))
     await fake.held.get(named[0].id)
     return answer(200, { accounts: [{ name: `CANARY_ACCOUNT_OF_${named[0].id}` }] })
@@ -185,6 +185,14 @@ describe('a window with several books on the server', () => {
     expect(screen.getByText('/accounts/canary')).toBeInTheDocument()
     expect(FakeSocket.query).toBe('?book=b')
     expect(FakeSocket.all.slice(0, -1).every((s) => s.closed)).toBe(true)
+  })
+
+  it('says why the list is empty for someone no book is shared with', async () => {
+    server.books = []
+    mount()
+    expect(await screen.findByText(/There is no book you can open/)).toBeInTheDocument()
+    expect(screen.queryByText('Choose the book to open.')).not.toBeInTheDocument()
+    expect(FakeSocket.query).toBe('?book=none')
   })
 
   it('shows the list when it cannot tell, and then the book picked, on its first page', async () => {

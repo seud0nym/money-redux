@@ -403,7 +403,8 @@ final class ImportHandler {
   private static BookHolder.ImportedBook beginBook(Context ctx, String moneyPassword) {
     byte[] bookPassword = bookPassword(ctx, moneyPassword);
     try {
-      return ServerApp.book(ctx).holder().beginImport(bookPassword);
+      BookHolder book = ServerApp.book(ctx).holder();
+      return book.runFor(SignIn.person(ctx), () -> book.beginImport(bookPassword));
     } finally {
       if (bookPassword != null) {
         Arrays.fill(bookPassword, (byte) 0);

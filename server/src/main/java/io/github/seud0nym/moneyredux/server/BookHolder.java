@@ -197,14 +197,23 @@ public final class BookHolder implements AutoCloseable {
 
   private volatile String id;
 
+  /**
+   * Written under attempts: who was the last to ask for something that may make the book while
+   * there is none, and so is on its list once it is made. Null in standalone.
+   */
+  private volatile String maker;
+
   /** Held while the list is told of a change; whoever holds it never waits for the book's locks. */
   private final Object listing = new Object();
 
   /** The list was not told of a change, as another one was going on; see {@link #refreshList}. */
   private volatile boolean listBehind;
 
-  /** Guarded by attempts: the import that is making the book; setup waits until it ends. */
-  private ImportedBook importing;
+  /**
+   * Written under attempts: the import that is making the book; setup waits until it ends. Read
+   * without it by {@link #isOpenTo}, which never waits.
+   */
+  private volatile ImportedBook importing;
 
   /** Guarded by attempts: the recovery key the window that ran the import may claim. */
   private PendingClaim claim;
@@ -334,8 +343,13 @@ public final class BookHolder implements AutoCloseable {
    *
    * @param nameKnown whether the book is open and its name was read
    * @param name the open book's own name; null if it has none yet, or is not known
+   * @param maker who made the book, if this app did since its start ({@link
+   *     UserAccounts.User#person})
+   * @param signIns everyone who has signed in to this book through OIDC, names by subject, if the
+   *     list wants them ({@link BookList#wantsSignIns}) and the book is open; else null
    */
-  record Listed(BookState state, boolean nameKnown, String name) {}
+  record Listed(
+      BookState state, boolean nameKnown, String name, String maker, Map<String, String> signIns) {}
 
   /**
    * Null if the book is just being opened, closed or changed. Never waits: a lock or a stop may
@@ -348,16 +362,72 @@ public final class BookHolder implements AutoCloseable {
     }
     try {
       if (state != BookState.UNLOCKED || book == null) {
-        return new Listed(state, false, null);
+        return new Listed(state, false, null, maker, null);
       }
       try {
-        return new Listed(state, true, book.dsl().fetchValue(BOOK.NAME));
+        return new Listed(
+            state,
+            true,
+            book.dsl().fetchValue(BOOK.NAME),
+            maker,
+            list.wantsSignIns(id) ? Users.withSubjectsLike(book.dsl(), Oidc.SUBJECT_PREFIX) : null);
       } catch (DataAccessException e) {
         log.event(Code.BOOKS_NAME_NOT_READ).with(Field.EXCEPTION, e).emit();
-        return new Listed(state, false, null);
+        return new Listed(state, false, null, maker, null);
       }
     } finally {
       read.unlock();
+    }
+  }
+
+  /**
+   * Whether this person may use the book: they are on its list. Before there is a book, anyone may
+   * make it; while an import makes it, only whoever started that. Never waits, as windows are told
+   * of the book under this check.
+   *
+   * @param person as {@link UserAccounts.User#person}; null in standalone, which has no people
+   */
+  boolean isOpenTo(String person) {
+    if (person == null || list == null) {
+      return true;
+    }
+    if (!list.isListed(id)) {
+      if (state == BookState.NO_BOOK) {
+        return importing == null || person.equals(maker);
+      }
+      // Made just now, by this person or by someone else while the first was asking.
+      refreshList();
+      if (!list.isListed(id)) {
+        return person.equals(maker);
+      }
+    }
+    return list.mayOpen(id, person);
+  }
+
+  /**
+   * Runs what makes, replaces or copies the book, with attempts held, so that whether this person
+   * may use it is still true when it runs: the book may have been made, or they been taken off its
+   * list, while their request arrived. If it makes the book, they are the one person on its list.
+   *
+   * @throws ApiException 404 {@code NOT_FOUND}, or what {@code action} throws
+   */
+  <T> T runFor(String person, Supplier<T> action) {
+    attempts.lock();
+    try {
+      requireOpenTo(person);
+      if (state == BookState.NO_BOOK && importing == null) {
+        maker = person;
+      }
+      return action.get();
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  /** As for a book that does not exist. */
+  private void requireOpenTo(String person) {
+    if (!isOpenTo(person)) {
+      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
     }
   }
 
@@ -521,12 +591,15 @@ public final class BookHolder implements AutoCloseable {
    * #IMPORTS_ATTR}), holding the read lock throughout, so the book cannot be closed under it.
    *
    * @throws ApiException 423 {@code BOOK_LOCKED} unless the book is unlocked, or {@code
-   *     BOOK_DAMAGED} or {@code BOOK_CLOSED}
+   *     BOOK_DAMAGED} or {@code BOOK_CLOSED}; 404 {@code NOT_FOUND} if whoever is signed in may not
+   *     open it
    */
   void serve(Context ctx, Handler handler) throws Exception {
     Lock read = rw.readLock();
     read.lock();
     try {
+      // Here, where the book cannot be made any more by someone else meanwhile.
+      requireOpenTo(SignIn.person(ctx));
       if (state != BookState.UNLOCKED || book == null) {
         throw switch (state) {
           case DAMAGED -> damaged();
