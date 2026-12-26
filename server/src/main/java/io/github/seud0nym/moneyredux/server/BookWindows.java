@@ -1,0 +1,153 @@
+package io.github.seud0nym.moneyredux.server;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.imports.ImportService;
+import io.github.seud0nym.moneyredux.server.imports.ImportStatus;
+import io.github.seud0nym.moneyredux.server.log.Code;
+import io.github.seud0nym.moneyredux.server.log.Field;
+import io.javalin.websocket.WsContext;
+import java.time.Clock;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * The windows that show one book, by their WebSockets, and all that is pushed to them: the book's
+ * state, its import's progress and the changes to its data. No other book's windows are here, so
+ * none gets news of it.
+ */
+final class BookWindows {
+
+  private final String id;
+  private final Log log;
+  private final AutoEnter autoEnter;
+  private final Set<WsContext> sockets = ConcurrentHashMap.newKeySet();
+  private final Object messages = new Object();
+
+  /**
+   * The state last sent, under {@code messages}: what a new window is sent first, and whether an
+   * import's news may go out. Those two read it here, never from the holder: an import's news comes
+   * from its worker, which a lock waits for while it holds the book's write lock.
+   */
+  private BookStatus shown;
+
+  /**
+   * @param id the book's
+   * @param shown its state before {@link #follow}
+   */
+  BookWindows(String id, BookStatus shown, Clock clock, Log log) {
+    this.id = id;
+    this.shown = shown;
+    this.log = log;
+    this.autoEnter = new AutoEnter(clock, log, this::tell);
+  }
+
+  /**
+   * Tells the windows of the book's state now, and of what happens to it from now on. A holder that
+   * is closed says so as its last word, so the next one can be followed after it.
+   */
+  void follow(BookHolder holder) {
+    // Each book message is the state as it is when sent, under one monitor with a new window's
+    // first message: whichever order they race in, the last a window gets is the current state.
+    holder.onChange(_ -> sendState(holder));
+    if (holder.importsEnabled()) {
+      holder.onImportChange(this::importChanged);
+    }
+    sendState(holder);
+  }
+
+  private void sendState(BookHolder holder) {
+    synchronized (messages) {
+      shown = holder.status();
+      broadcast(sockets, BookHandler.BookMessage.of(id, shown), log, Code.IMPORT_PROGRESS_FAILED);
+    }
+  }
+
+  private void importChanged(ImportStatus status) {
+    boolean done = ImportStatus.DONE.equals(status.state());
+    if (done) {
+      // The import brought Money's bills. Before the windows are told, as they then read again.
+      autoEnter.askAgain();
+    }
+    // Only while the book is open, or while an import is making it (its news is then states and
+    // codes only): news of an import that ends as the book locks would put book data in windows
+    // that show the unlock screen.
+    synchronized (messages) {
+      if (shown.state() != BookState.UNLOCKED && shown.state() != BookState.NO_BOOK) {
+        return;
+      }
+      broadcast(sockets, ImportHandler.ImportMessage.of(status), log, Code.IMPORT_PROGRESS_FAILED);
+      if (shown.newBook() && done) {
+        // The import made the book row. Not from the holder: see above.
+        shown = shown.named();
+        broadcast(sockets, BookHandler.BookMessage.of(id, shown), log, Code.IMPORT_PROGRESS_FAILED);
+      }
+    }
+  }
+
+  /** A request changed the book's data, and has committed it. */
+  void changed(ChangeMessage message) {
+    // A bill made automatic or due, or an account opened again, may now be entered.
+    if (ChangeMessage.SCHEDULE.equals(message.entity())
+        || ChangeMessage.ACCOUNT.equals(message.entity())) {
+      autoEnter.askAgain();
+    }
+    tell(message);
+  }
+
+  /**
+   * A data change goes out only while the book is open, as an import's news does: a window that
+   * shows the unlock screen holds no book data to refresh.
+   */
+  private void tell(ChangeMessage message) {
+    synchronized (messages) {
+      if (shown.state() == BookState.UNLOCKED) {
+        broadcast(sockets, message, log, Code.CHANGE_BROADCAST_FAILED);
+      }
+    }
+  }
+
+  /** Before a book route runs, with the book held open: enters the automatic bills that are due. */
+  void beforeRequest(Book book, ImportService imports) {
+    autoEnter.beforeRequest(book, imports);
+  }
+
+  /** The state the windows were last told. */
+  BookStatus shown() {
+    synchronized (messages) {
+      return shown;
+    }
+  }
+
+  void add(WsContext ctx) {
+    synchronized (messages) {
+      // The state only: while locked, no book data goes over the socket. Before the window is one
+      // of those told anything else, so it comes first.
+      try {
+        ctx.send(BookHandler.BookMessage.of(id, shown));
+      } catch (RuntimeException e) {
+        log.event(Code.IMPORT_PROGRESS_FAILED).with(Field.EXCEPTION, e).emit();
+      }
+      sockets.add(ctx);
+    }
+  }
+
+  void remove(WsContext ctx) {
+    sockets.remove(ctx);
+  }
+
+  /**
+   * Sends {@code message} to every one of {@code sockets}; one that cannot be reached is dropped,
+   * and logged under {@code failed}.
+   */
+  static void broadcast(Set<WsContext> sockets, Object message, Log log, Code failed) {
+    for (WsContext ctx : sockets) {
+      try {
+        ctx.send(message);
+      } catch (RuntimeException e) {
+        sockets.remove(ctx);
+        log.event(failed).with(Field.EXCEPTION, e).emit();
+      }
+    }
+  }
+}

@@ -73,7 +73,19 @@ public final class SignedInServer {
       Log log,
       WindowTracker windows,
       Guard guard,
-      BookHolder books,
+      BookHolder book,
+      Clock clock,
+      Consumer<JavalinConfig> extra) {
+    Books books = book == null ? null : Books.of(book);
+    return create(config, log, windows, guard, books, clock, extra);
+  }
+
+  static Javalin create(
+      Config config,
+      Log log,
+      WindowTracker windows,
+      Guard guard,
+      Books books,
       Clock clock,
       Consumer<JavalinConfig> extra) {
     if (config.mode() == Mode.STANDALONE) {

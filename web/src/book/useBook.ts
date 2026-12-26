@@ -6,9 +6,11 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { useEffect, useSyncExternalStore } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import { apiError } from '../api/errors'
 import type { components } from '../api/schema'
+import { bookKey, noteShownBook, shownBook, turnToBook } from '../api/whichBook'
 
 /**
  * The state as unlock, lock, setup and the WebSocket give it. Without `recoveryKeyPending` there is
@@ -78,9 +80,9 @@ function dropBookData(client: QueryClient) {
 }
 
 /**
- * When the book is closed (locked, damaged, re-keying, or none), drops every cached query of book data, so a
+ * When the book is closed (locked, damaged, re-keying, not open at all, or none), drops every cached query of book data, so a
  * locked window keeps none of it. While there was no book there is none to drop: what is cached then
- * is the setup screen's import, which stays. As it closes, it also drops the mutations, which keep what they
+ * is the setup screen's import, which stays; so does the list of books, shown while none is open. As it closes, it also drops the mutations, which keep what they
  * sent and what came back (an entry saved, a payee named). A mutation still running is then in no
  * cache, and nothing shows it once the window turns to the unlock screen. An open book that a restore
  * replaced, or that was locked and unlocked again, while this window heard nothing is forgotten in
@@ -91,7 +93,11 @@ function forgetBookData(client: QueryClient, before: BookStatus | undefined, now
     if (replaced(before, now) || missedClose(before, now)) dropBookData(client)
     return
   }
-  if (now.state === 'NO_BOOK' && (!before || before.state === 'NO_BOOK')) return
+  if (
+    (now.state === 'NO_BOOK' || now.state === 'CLOSED') &&
+    (!before || before.state === now.state)
+  )
+    return
   client.removeQueries(BOOK_DATA)
   if (before && !closed(before)) client.getMutationCache().clear()
 }
@@ -135,6 +141,86 @@ export function applyBookStatus(client: QueryClient, status: BookStatus) {
     void client.invalidateQueries({ queryKey: SIGN_IN_UNLOCK_KEY })
 }
 
+/** What a window that shows the list of books has for a state. */
+function noBookShown(books: BookList): BookView {
+  // Only server mode has several books open, and it is used signed in.
+  return {
+    state: 'CLOSED',
+    encrypted: false,
+    secretsAllowed: false,
+    signedIn: !books.oneAtATime,
+  }
+}
+
+/**
+ * Asks for the state of the book this window shows. If it does not know which, the server answers for
+ * the only one there is; if there are more, the window turns to the one used last, or to the list. If
+ * the server no longer has the book it knew, it starts as a new window does.
+ */
+async function fetchBookState() {
+  const { data, error } = await api.GET('/api/book/state')
+  if (data) {
+    noteShownBook(data.id)
+    return data
+  }
+  const failure = apiError(error)
+  if (failure.code === 'NOT_FOUND' && shownBook()) turnToBook(undefined)
+  else if (failure.code === 'BOOK_NOT_NAMED') turnToBook((await fetchBooks()).current ?? null)
+  // Where the window has turned, the gate starts afresh and asks again.
+  throw failure
+}
+
+type BookList = {
+  books: BookItem[]
+  /** The book a new window shows; none if it shows the list. */
+  current?: string | null
+  /** Whether opening a book closes the one that is open: standalone. */
+  oneAtATime: boolean
+}
+export type BookItem = {
+  id: string
+  name?: string | null
+  state: NonNullable<components['schemas']['ListedBook']['state']>
+}
+
+async function fetchBooks(): Promise<BookList> {
+  const { data, error } = await api.GET('/api/books')
+  if (error || !data) throw apiError(error)
+  return data as BookList
+}
+
+/** How often the list is read again while it is shown: no message tells of the other books. */
+const BOOKS_REFRESH_MS = 5_000
+
+/** Every book the server lists. */
+export function useBooks() {
+  return useQuery({
+    ...ALWAYS,
+    queryKey: ['books'],
+    refetchInterval: BOOKS_REFRESH_MS,
+    queryFn: fetchBooks,
+  })
+}
+
+/** Shows a book in this window; in standalone it is opened first, in place of the one that is open. */
+export function useShowBook() {
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  return useMutation({
+    ...ALWAYS,
+    mutationFn: async ({ id, open }: { id: string; open: boolean }) => {
+      if (open) {
+        const { error } = await api.POST('/api/books/{id}/open', { params: { path: { id } } })
+        if (error) throw apiError(error)
+      }
+      // The address may be of something in the last book.
+      if (id !== shownBook()) void navigate('/', { replace: true })
+      turnToBook(id, true)
+    },
+    onError: () => client.invalidateQueries({ queryKey: ['books'] }),
+  })
+}
+
 /**
  * Where the book stands: which screen the window shows. Kept current by the WebSocket; fetched
  * again when a book route answers 423, which drops the book data as the socket would.
@@ -147,8 +233,8 @@ export function useBookState() {
     networkMode: 'always',
     queryFn: async (): Promise<BookView> => {
       const sent = pushes.get(client) ?? 0
-      const { data, error } = await api.GET('/api/book/state')
-      if (error || !data) throw apiError(error)
+      if (shownBook() === null) return noBookShown(await fetchBooks())
+      const data = await fetchBookState()
       const current = client.getQueryData<BookView>(BOOK_STATE_KEY)
       if ((pushes.get(client) ?? 0) !== sent && current) {
         // A newer state arrived meanwhile (a lock over the socket): keep it, with what only this
@@ -761,7 +847,7 @@ export function downloadMachineKey(text: string) {
   saveText(text, MACHINE_KEY_FILE)
 }
 
-/** Session storage: which opening of the book left the old password in place. Not a secret. */
+/** Session storage, for each book: which opening of it left the old password in place. Not a secret. */
 const OLD_PASSWORD_KEPT = 'moneyredux.oldPasswordKept'
 
 /** The book was opened with its recovery key, and no new password has been set since. */
@@ -775,22 +861,25 @@ export type OldPassword = {
 }
 
 // Held here as well, for a browser that refuses session storage.
-let oldPassword: string | null = null
+const oldPasswords = new Map<string, string>()
 const oldPasswordListeners = new Set<() => void>()
 
 function readOldPassword(): string | null {
+  const key = bookKey(OLD_PASSWORD_KEPT)
   try {
-    return sessionStorage.getItem(OLD_PASSWORD_KEPT)
+    return sessionStorage.getItem(key)
   } catch {
-    return oldPassword
+    return oldPasswords.get(key) ?? null
   }
 }
 
 function writeOldPassword(value: string | null) {
-  oldPassword = value
+  const key = bookKey(OLD_PASSWORD_KEPT)
+  if (value === null) oldPasswords.delete(key)
+  else oldPasswords.set(key, value)
   try {
-    if (value === null) sessionStorage.removeItem(OLD_PASSWORD_KEPT)
-    else sessionStorage.setItem(OLD_PASSWORD_KEPT, value)
+    if (value === null) sessionStorage.removeItem(key)
+    else sessionStorage.setItem(key, value)
   } catch {
     // Storage refused: kept for this page only.
   }

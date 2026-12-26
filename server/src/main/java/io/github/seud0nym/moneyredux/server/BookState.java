@@ -14,5 +14,10 @@ public enum BookState {
   /** The book is open and its routes are served. */
   UNLOCKED,
   /** The book is being copied under a new key (D18.6): its routes wait. */
-  REKEYING
+  REKEYING,
+  /**
+   * The app does not have the book open (docs/architecture.md, Several books): in standalone it was
+   * closed or another is open, and a server could not open it. The screen shows the list of books.
+   */
+  CLOSED
 }

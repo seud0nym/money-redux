@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
-import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -22,7 +21,7 @@ import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The service the running app is given: server mode builds it as {@code Main} does. */
+/** Where the running app keeps an import's working files, and what it does not touch there. */
 class ImportStarterTest {
 
   @TempDir Path tmp;
@@ -46,13 +45,8 @@ class ImportStarterTest {
     Path book =
         Files.createDirectories(data.resolve(ImportStarter.TEMP_DIR)).resolve("book.sqlite");
     Files.writeString(book, "CANARY_BOOK_CONTENT");
-    Book b = Book.create(tmp.resolve("other.sqlite"), log);
-    try {
-      assertThrows(IllegalStateException.class, () -> ImportStarter.open(c, b, log));
-      assertTrue(Files.exists(book), "the book file is left alone");
-    } finally {
-      b.close();
-    }
+    assertThrows(IllegalStateException.class, () -> Books.start(c, log));
+    assertTrue(Files.exists(book), "the book file is left alone");
   }
 
   @Test
@@ -72,26 +66,21 @@ class ImportStarterTest {
     } catch (UnsupportedOperationException | java.io.IOException e) {
       org.junit.jupiter.api.Assumptions.assumeTrue(false, "no symbolic links here");
     }
-    Book b = Book.create(tmp.resolve("other.sqlite"), log);
-    try {
-      for (Path configured : new Path[] {linkedFile, linkedDir.resolve("actual.sqlite")}) {
-        Config c =
-            new Config(
-                Mode.SERVER,
-                "127.0.0.1",
-                0,
-                data,
-                true,
-                data.resolve("logs"),
-                configured,
-                Duration.ofSeconds(15));
-        assertThrows(IllegalStateException.class, () -> ImportStarter.open(c, b, log));
-      }
-      assertTrue(Files.isSymbolicLink(linkedFile), "the link is left alone");
-      assertTrue(Files.exists(target));
-    } finally {
-      b.close();
+    for (Path configured : new Path[] {linkedFile, linkedDir.resolve("actual.sqlite")}) {
+      Config c =
+          new Config(
+              Mode.SERVER,
+              "127.0.0.1",
+              0,
+              data,
+              true,
+              data.resolve("logs"),
+              configured,
+              Duration.ofSeconds(15));
+      assertThrows(IllegalStateException.class, () -> Books.start(c, log));
     }
+    assertTrue(Files.isSymbolicLink(linkedFile), "the link is left alone");
+    assertTrue(Files.exists(target));
   }
 
   @Test
@@ -127,12 +116,11 @@ class ImportStarterTest {
             data.resolve("logs"),
             otherBook,
             Duration.ofSeconds(15));
-    Book b = Book.create(tmp.resolve("other.sqlite"), log);
-    try (ImportService imports = ImportStarter.open(c, b, log)) {
-      assertEquals(data.resolve(ImportStarter.TEMP_DIR).toRealPath(), imports.tempRoot());
+    try (Books books = Books.start(c, log)) {
+      assertTrue(
+          books.spoolDir().startsWith(data.resolve(ImportStarter.TEMP_DIR).toRealPath()),
+          "the temp folder is where the link leads");
       assertTrue(Files.exists(otherBook), "the other folder is left alone");
-    } finally {
-      b.close();
     }
   }
 
@@ -160,13 +148,8 @@ class ImportStarterTest {
             data.resolve("logs"),
             link,
             Duration.ofSeconds(15));
-    Book b = Book.create(tmp.resolve("other.sqlite"), log);
-    try {
-      assertThrows(IllegalStateException.class, () -> ImportStarter.open(c, b, log));
-      assertTrue(Files.exists(actual), "the book file is left alone");
-    } finally {
-      b.close();
-    }
+    assertThrows(IllegalStateException.class, () -> Books.start(c, log));
+    assertTrue(Files.exists(actual), "the book file is left alone");
   }
 
   @Test
@@ -192,13 +175,8 @@ class ImportStarterTest {
             data.resolve("logs"),
             book,
             Duration.ofSeconds(15));
-    Book b = Book.create(tmp.resolve("other.sqlite"), log);
-    try {
-      assertThrows(IllegalStateException.class, () -> ImportStarter.open(c, b, log));
-      assertTrue(Files.exists(book), "the book file is left alone");
-    } finally {
-      b.close();
-    }
+    assertThrows(IllegalStateException.class, () -> Books.start(c, log));
+    assertTrue(Files.exists(book), "the book file is left alone");
   }
 
   @Test
@@ -209,15 +187,17 @@ class ImportStarterTest {
     Config c =
         new Config(
             Mode.SERVER, "127.0.0.1", 0, data, true, data.resolve("logs"), Duration.ofSeconds(15));
-    Book book = Book.create(data.resolve("book.sqlite"), log);
+    Book.create(data.resolve("book.sqlite"), log).close();
     WindowTracker tracker = WindowTracker.counting();
-    try (ImportService imports = ImportStarter.open(c, book, log)) {
+    try (Books books = Books.start(c, log)) {
       Javalin app =
-          SignedInServer.create(c, log, tracker, null, book, Clock.systemUTC(), imports, null);
+          SignedInServer.create(c, log, tracker, null, books, Clock.systemUTC(), cfg -> {});
       app.start(c.host(), c.port());
       try {
-        assertEquals(data.resolve(ImportStarter.TEMP_DIR).toRealPath(), imports.tempRoot());
-        assertTrue(Files.isDirectory(imports.spoolDir()));
+        Path temp = data.resolve(ImportStarter.TEMP_DIR);
+        assertTrue(Files.isDirectory(temp.resolve(books.configured().id())), "the book's own");
+        assertTrue(Files.isDirectory(books.spoolDir()));
+        assertTrue(books.spoolDir().startsWith(temp.toRealPath()));
         URI uri = URI.create("http://127.0.0.1:" + app.port() + "/api/import");
         HttpResponse<String> r =
             HttpClient.newHttpClient()
@@ -229,8 +209,6 @@ class ImportStarterTest {
         app.stop();
         tracker.close();
       }
-    } finally {
-      book.close();
     }
   }
 }

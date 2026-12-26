@@ -3,8 +3,7 @@ package io.github.seud0nym.moneyredux.server.standalone;
 import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.ApiException;
-import io.github.seud0nym.moneyredux.server.BookHolder;
-import io.github.seud0nym.moneyredux.server.BookStarter;
+import io.github.seud0nym.moneyredux.server.Books;
 import io.github.seud0nym.moneyredux.server.BuildInfo;
 import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
@@ -340,9 +339,9 @@ public final class Standalone {
     // encrypted book starts locked and opens at unlock, under the window that asks for it; with no
     // book the window sets one up (D18.4, D18.9). The book closes (checkpoints) on shutdown, after
     // the HTTP server stops.
-    BookHolder books;
+    Books books;
     try {
-      books = BookStarter.start(config, log);
+      books = Books.start(config, log);
     } catch (RuntimeException e) {
       started.shutdown();
       throw fail(log, StandaloneException.Reason.START_FAILED, e);
@@ -369,7 +368,7 @@ public final class Standalone {
       Consumer<JavalinConfig> extra,
       InstanceLock lock,
       Started started,
-      BookHolder books,
+      Books books,
       BuildInfo build) {
     // The window tracker counts the unlock and setup screens' windows too: their sockets connect
     // while the book is locked, so a slow password does not stop the server.

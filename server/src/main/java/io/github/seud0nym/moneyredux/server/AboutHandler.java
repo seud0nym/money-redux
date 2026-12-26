@@ -29,7 +29,7 @@ final class AboutHandler {
       })
   static void get(Context ctx) throws SQLException {
     Mode mode = ctx.appData(ServerApp.MODE);
-    Integer schema = ctx.appData(ServerApp.ABOUT_SCHEMA_VERSION).get();
+    Integer schema = ctx.appData(ServerApp.ABOUT_SCHEMA_VERSION).apply(ctx);
     String sqliteVersion = io.github.seud0nym.moneyredux.server.book.Book.sqliteVersion();
     ctx.json(
         new About(

@@ -1,12 +1,15 @@
 import { Alert, Button, Center, Group, Loader, Stack, Text } from '@mantine/core'
-import { useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { errorText } from '../api/errors'
+import { createQueryClient } from '../api/queryClient'
 import { onBookLocked } from '../api/session'
+import { useBookTurn } from '../api/whichBook'
 import { Frame } from '../app/Frame'
 import { useImportEvents } from '../importer/useImport'
+import { BooksPage } from './BooksPage'
 import { ClaimRecoveryKeyPage } from './ClaimRecoveryKeyPage'
 import { DamagedBookPage } from './DamagedBookPage'
 import { PlainCopyLeftNotice } from './EncryptionSettings'
@@ -25,6 +28,41 @@ type Recovery = {
 }
 
 /**
+ * The gate of the book this window shows. Each time the window turns to another, everything starts
+ * afresh, with a query client of its own, as at a sign-in: nothing that the last book's screens held
+ * or left under way can reach the next one's.
+ */
+export function BookGate({
+  children,
+  stillUnlocked = false,
+}: {
+  children: ReactNode
+  stillUnlocked?: boolean
+}) {
+  const first = useQueryClient()
+  const turn = useBookTurn()
+  const [clients, setClients] = useState<{ now: QueryClient; last?: QueryClient }>({ now: first })
+  const [shownTurn, setShownTurn] = useState(turn)
+  if (turn !== shownTurn) {
+    setShownTurn(turn)
+    setClients({ now: createQueryClient(), last: clients.now })
+  }
+  const { last } = clients
+  useEffect(() => last?.clear(), [last])
+  return (
+    <QueryClientProvider client={clients.now}>
+      <ShownBook
+        key={shownTurn.count}
+        // Of the book the app was launched onto, not of one picked since.
+        stillUnlocked={stillUnlocked && !shownTurn.chosen}
+      >
+        {children}
+      </ShownBook>
+    </QueryClientProvider>
+  )
+}
+
+/**
  * Shows the screen the book's state calls for (docs/schema-design.md D18.4, D18.9): setup when there
  * is no book, the unlock screen while it is locked, a restore while it is too damaged to open (D13),
  * and the app only once it is unlocked. When this
@@ -35,15 +73,9 @@ type Recovery = {
  * locked, and shows none of it until it can. When this window opened the book with its recovery
  * key, a new password is asked for first (D18.3); the key is held in this component's state only.
  * A new book that has no name or base currency yet is asked for them before the app is shown.
- * A window the server marked as launched onto a book still unlocked says so, over the app (D18.4).
+ * A book that is not open is not shown at all, but the list of books is. A window the server marked as launched onto a book still unlocked says so, over the app (D18.4).
  */
-export function BookGate({
-  children,
-  stillUnlocked = false,
-}: {
-  children: ReactNode
-  stillUnlocked?: boolean
-}) {
+function ShownBook({ children, stillUnlocked }: { children: ReactNode; stillUnlocked: boolean }) {
   const { t } = useTranslation()
   const client = useQueryClient()
   const outOfReach = useImportEvents()
@@ -123,6 +155,12 @@ export function BookGate({
       return (
         <Frame>
           <SetupPage onImportUploading={setUploading} onImportStarted={importStarted} />
+        </Frame>
+      )
+    case 'CLOSED':
+      return (
+        <Frame>
+          <BooksPage />
         </Frame>
       )
     case 'LOCKED':

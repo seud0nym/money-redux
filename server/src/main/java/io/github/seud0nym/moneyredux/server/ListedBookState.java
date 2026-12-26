@@ -14,6 +14,12 @@ public enum ListedBookState {
   DAMAGED,
   /** There is no file where the book was. */
   MISSING,
-  /** There is a file, but the app could not read it. */
-  UNREADABLE
+  /** There is a file, but the app could not read or open it; the log says why. */
+  UNREADABLE,
+  /** Another app has it open. */
+  IN_USE,
+  /** On a server: it is outside the data folder and {@code book-file} does not name it. */
+  NOT_SERVED,
+  /** There is no book yet at the place {@code book-file} names: setup makes it. */
+  NOT_MADE
 }

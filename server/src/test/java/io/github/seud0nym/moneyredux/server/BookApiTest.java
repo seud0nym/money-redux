@@ -131,7 +131,7 @@ class BookApiTest {
     stopServer();
     Config c = config();
     // A clock that does not move: a slow test run cannot outwait a throttle it means to meet.
-    holder = BookStarter.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> FROZEN_NANOS));
+    holder = OneBook.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> FROZEN_NANOS));
     tracker = WindowTracker.counting();
     guard = mode == Mode.STANDALONE ? Guard.create(() -> {}) : null;
     app =
@@ -263,7 +263,7 @@ class BookApiTest {
 
   private static boolean hasBookMessage(List<String> messages, String state, boolean encrypted) {
     String exact =
-        "{\"type\":\"book\",\"state\":\""
+        "{\"type\":\"book\",\"id\":\"ID\",\"state\":\""
             + state
             + "\",\"encrypted\":"
             + encrypted
@@ -273,7 +273,11 @@ class BookApiTest {
             + state.equals("UNLOCKED")
             + ",\"plainCopyLeft\":false}";
     return messages.stream()
-        .map(m -> m.replaceAll("\\s", "").replaceAll("\"stateNumber\":\\d+", "\"stateNumber\":N"))
+        .map(
+            m ->
+                m.replaceAll("\\s", "")
+                    .replaceAll("\"stateNumber\":\\d+", "\"stateNumber\":N")
+                    .replaceAll("\"id\":\"[0-9a-f-]{36}\"", "\"id\":\"ID\""))
         .anyMatch(exact::equals);
   }
 

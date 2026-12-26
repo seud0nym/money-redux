@@ -1927,7 +1927,7 @@ How it is used:
 
 #### D18.4 Standalone unlock
 
-> **With several books** (`docs/architecture.md`, Several books; decided in issue #494, not built yet), everything here is per book: each has its own state, `stateNumber` and lock, and a
+> **With several books** (`docs/architecture.md`, Several books; built in issue #612), everything here is per book: each has its own state, `stateNumber` and lock, and a
 > window hears only of its own. Standalone has one book open at a time. *Lock now* keeps the book and asks for its password;
 > closing it leaves the book and shows the list. A closed book has no data key in memory.
 
@@ -1999,8 +1999,8 @@ How it is used:
 
 #### D18.5 Server mode unlock (Confirmed: unlock in the browser, plus an optional machine key file)
 
-> **With several books** (`docs/architecture.md`, Several books; decided in issue #494, not built yet), "everyone who signs in" becomes everyone on the book's list. A sign-in unlocks
-> at most the book that person used last, and `book-key-file` may hold a machine key for each of several books.
+> **With several books** (`docs/architecture.md`, Several books; decided in issue #494), "everyone who signs in" becomes everyone on the book's list. A sign-in unlocks
+> at most the book that person used last, and `book-key-file` may hold a machine key for each of several books. Only the sign-in is built (issue #612).
 
 - **Browser unlock (always available).** The server starts locked, exactly as standalone. Anyone who signs in sees the unlock screen; whoever knows the password unlocks the book for the household until the server
   stops. An unlocked book is open to everyone who signs in (#437). Encryption
@@ -2296,6 +2296,7 @@ the routes), with Settings → Security in the web:
   | Code | HTTP | When |
   |---|---|---|
   | `BOOK_LOCKED` | 423 | Any book route while locked or re-keying |
+  | `BOOK_CLOSED` | 423 | Any book route while the app does not have the book open (`docs/architecture.md`, Several books) |
   | `BOOK_DAMAGED` | 423 | Any route that needs the book, but a restore, while it is too damaged to open (D13) |
   | `UNLOCK_FAILED` | 401 | Wrong password or wrong recovery key. One code for both, and for a wrap that fails its check |
   | `UNLOCK_THROTTLED` | 429 | `retryAfterSeconds` |

@@ -71,7 +71,7 @@ class BookStarterMachineKeyTest {
   }
 
   private BookHolder start(Path keyFile) {
-    return BookStarter.start(
+    return OneBook.start(
         config(keyFile, Mode.SERVER), log, Locale.ROOT, new UnlockThrottle(() -> FROZEN_NANOS));
   }
 

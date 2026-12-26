@@ -10,30 +10,33 @@ import {
 import { ApiError } from './errors'
 import type { paths } from './schema'
 import { BUILD_HEADER, webBuild } from './webBuild'
+import { bookHeaders, bookTurnedLater } from './whichBook'
 
 const client = createClient<paths>({ baseUrl: '' })
 
 /**
- * A request whose answer is an error once the window has signed in again: whoever asked was on the
- * last sign-in's screens. Given the answer, a save that reads before it writes would go on, and its
- * write would go out as the new sign-in's. Checked here and not in a middleware, which runs before
+ * A request whose answer is an error once the window has signed in again, or turned to another book:
+ * whoever asked was on the screens of the last one. Given the answer, a save that reads before it writes would go on, and its
+ * write would go out as the new sign-in's, or to the new book. Checked here and not in a middleware, which runs before
  * the answer's body has arrived. It does not say that the server refused: a write may be done.
  */
-function forThisSignIn<F extends (...args: never[]) => Promise<unknown>>(send: F): F {
+function forTheseScreens<F extends (...args: never[]) => Promise<unknown>>(send: F): F {
   return (async (...args: Parameters<F>) => {
-    const tooLate = signedInAgainLater()
+    const signedInAgain = signedInAgainLater()
+    const bookTurned = bookTurnedLater()
     const answer = await send(...args)
-    if (tooLate()) throw new ApiError('UNAUTHORIZED')
+    if (signedInAgain()) throw new ApiError('UNAUTHORIZED')
+    if (bookTurned()) throw new ApiError('BOOK_CLOSED')
     return answer
   }) as F
 }
 
 /** Typed client for the server API; the types are generated from /api/openapi.json by `npm run generate:api`. */
 export const api = {
-  GET: forThisSignIn(client.GET),
-  POST: forThisSignIn(client.POST),
-  PUT: forThisSignIn(client.PUT),
-  DELETE: forThisSignIn(client.DELETE),
+  GET: forTheseScreens(client.GET),
+  POST: forTheseScreens(client.POST),
+  PUT: forTheseScreens(client.PUT),
+  DELETE: forTheseScreens(client.DELETE),
 }
 
 /** The error code of a failed response, read from a copy so the caller can still read the body. */
@@ -98,4 +101,12 @@ export const buildMiddleware: Middleware = {
   },
 }
 
-client.use(sessionMiddleware, buildMiddleware)
+/** Says which book this window shows. A route that is for no book ignores it. */
+export const bookMiddleware: Middleware = {
+  onRequest({ request }) {
+    for (const [name, value] of Object.entries(bookHeaders())) request.headers.set(name, value)
+    return request
+  },
+}
+
+client.use(sessionMiddleware, buildMiddleware, bookMiddleware)

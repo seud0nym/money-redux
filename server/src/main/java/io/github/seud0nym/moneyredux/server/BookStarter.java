@@ -10,7 +10,9 @@ import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.MachineKey;
 import io.github.seud0nym.moneyredux.server.book.Rekey;
 import io.github.seud0nym.moneyredux.server.book.Users;
+import io.github.seud0nym.moneyredux.server.imports.Extractor;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
+import io.github.seud0nym.moneyredux.server.imports.ImportTurn;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
@@ -25,79 +27,70 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * Finds the configured book at startup (docs/schema-design.md D18.4, D18.9) and returns the {@link
- * BookHolder} that serves it. It never makes a book: with no file the server starts in {@code
- * NO_BOOK}, and setup makes it, encrypted from its first byte or plain. A plain book is opened at
- * once and given its user; an encrypted one starts {@code LOCKED} and is opened at unlock, or at
- * once with the machine key in server mode when {@code book-key-file} is set (D18.5). A plain book
- * that is damaged, or a file that is no book, starts {@code DAMAGED}, so that there is a screen to
- * restore a backup from (D13); a book that cannot be opened for another reason stops the start.
+ * Opens a book at its place (docs/schema-design.md D18.4, D18.9) and returns the {@link BookHolder}
+ * that serves it. It never makes a book: with no file the holder is {@code NO_BOOK}, and setup
+ * makes it, encrypted from its first byte or plain. A plain book is opened at once and given its
+ * user; an encrypted one starts {@code LOCKED} and is opened at unlock, or at once with the machine
+ * key in server mode when {@code book-key-file} is set (D18.5). A plain book that is damaged, or a
+ * file that is no book, starts {@code DAMAGED}, so that there is a screen to restore a backup from
+ * (D13). {@link Books} says which books are opened.
  */
-public final class BookStarter {
+final class BookStarter {
 
   private BookStarter() {}
 
-  /** {@link #start(Config, Log, Locale)} with this machine's default locale. */
-  public static BookHolder start(Config config, Log log) {
-    return start(config, log, Locale.getDefault());
-  }
-
   /**
-   * Looks at {@link Config#bookFile()}: absent, the holder is {@code NO_BOOK}; encrypted, {@code
-   * LOCKED}, unless the machine key in {@link Config#bookKeyFile()} unlocks it (the caller first
-   * makes {@link MachineKeyFile#check}'s checks); plain, it is opened, migrated and given the
-   * {@link Users#LOCAL} user (decision D17), then {@code UNLOCKED}, or {@code DAMAGED} if that
-   * shows that it is ({@link Book#damaged}). Failures are logged with their reason, never a path or
-   * message.
+   * What a book is opened with.
    *
+   * @param id its id in the list of books, or the one it will have
    * @param locale the defaults for the user's settings when they are made (now, or at unlock or
    *     setup); an existing user's settings are left as they are
-   *     <p>The holder keeps the book's {@link BookLock} until it is closed.
+   * @param extractor reads a Money file, for an import
+   * @param turn shared by the books, so that one import runs at a time
+   */
+  record Place(
+      String id,
+      Path file,
+      Locale locale,
+      UnlockThrottle throttle,
+      Extractor extractor,
+      ImportTurn turn) {}
+
+  /**
+   * Looks at the book's file: absent, the holder is {@code NO_BOOK}; encrypted, {@code LOCKED},
+   * unless the machine key in {@link Config#bookKeyFile()} unlocks it (the caller first makes
+   * {@link MachineKeyFile#check}'s checks); plain, it is opened, migrated and given the {@link
+   * Users#LOCAL} user (decision D17), then {@code UNLOCKED}, or {@code DAMAGED} if that shows that
+   * it is ({@link Book#damaged}). Failures are logged with their reason, never a path or message.
+   * The holder keeps the book's {@link BookLock} until it is closed.
+   *
    * @throws BookException {@code IN_USE} if another app is running on the book, {@code LOCK_FAILED}
    *     if it cannot be locked, or, unless the book is damaged, the reason a plain book could not
    *     be opened or given its user, or the file could not be read
-   * @throws BookListException the list of books ({@link BookList}) could not be read, or could not
-   *     be made at the first start
    * @throws IllegalStateException if the book file would be inside the import temp folder
    */
-  public static BookHolder start(Config config, Log log, Locale locale) {
-    return start(config, log, locale, new UnlockThrottle());
-  }
-
-  /** {@link #start(Config, Log, Locale)} with the given unlock throttle: for tests with a clock. */
-  static BookHolder start(Config config, Log log, Locale locale, UnlockThrottle throttle) {
-    Path file = config.bookFile();
+  static BookHolder start(Config config, Place place, Log log) {
+    Path file = place.file();
     // Refused before anything is written beside the book.
-    ImportStarter.check(config);
+    ImportStarter.check(config.dataDir(), file);
     // Before any cleanup: what it would remove may be a running app's write in progress. With no
     // folder there is no book, and none is made: nothing beside it is touched, even if another app
     // makes it meanwhile, and the holder locks when it makes the folder.
     Path parent = file.toAbsolutePath().getParent();
     BookLock lock = parent != null && Files.isDirectory(parent) ? lock(file, log) : null;
-    BookHolder holder;
-    BookList list;
     try {
-      // Before the book is touched: a list that cannot be read stops the start.
-      list = BookList.read(config.dataDir(), log);
-      holder = start(config, log, locale, throttle, file, lock != null);
+      BookHolder holder = start(config, place, log, lock != null);
       holder.machineKeyFrom(() -> MachineKeyFile.checkAndRead(config, log));
       if (lock != null) {
         holder.holdUntilClosed(lock);
       }
+      return holder;
     } catch (Throwable e) {
       if (lock != null) {
         lock.close();
       }
       throw e;
     }
-    try {
-      holder.listIn(list);
-    } catch (Throwable e) {
-      // Closes the book, then lets its lock go.
-      holder.close();
-      throw e;
-    }
-    return holder;
   }
 
   /**
@@ -113,16 +106,21 @@ public final class BookStarter {
     }
   }
 
-  private static BookHolder start(
-      Config config, Log log, Locale locale, UnlockThrottle throttle, Path file, boolean haveLock) {
+  private static BookHolder start(Config config, Place place, Log log, boolean haveLock) {
+    Path file = place.file();
+    Locale locale = place.locale();
+    UnlockThrottle throttle = place.throttle();
     if (haveLock) {
       // What a re-key interrupted by a crash left: removed, or finished, so the book opens (D18.6).
       Rekey.recover(file, log);
       // A key file's temporary copy, left by a write that did not finish (D18.2).
       KeyFile.deleteLeftover(file, log);
     }
-    Path spool = ImportStarter.spoolDir(config, log);
-    Function<Book, ImportService> imports = b -> ImportStarter.open(config, b, log);
+    Path spool = ImportStarter.spoolDir(config.dataDir(), place.id());
+    Function<Book, ImportService> imports =
+        b ->
+            ImportStarter.open(
+                config.dataDir(), file, place.id(), b, place.extractor(), place.turn(), log);
     // Not following a link: a link whose target is missing is not a vacant path, and setup could
     // not make the book there. Reading it below reports it.
     if (!haveLock || !Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {

@@ -161,10 +161,10 @@ public final class Main {
       return;
     }
     // No book: the first window sets one up. Encrypted: it starts locked, and a window unlocks it
-    // (D18.4, D18.5). Plain: opened now, as before.
-    BookHolder books;
+    // (D18.4, D18.5). Plain: opened now. One that cannot be opened is listed with its problem.
+    Books books;
     try {
-      books = BookStarter.start(config, log);
+      books = Books.start(config, log);
     } catch (RuntimeException e) {
       // A failure of the book or of the list of books is already logged with its reason.
       if (!(e instanceof BookException || e instanceof BookListException)) {
@@ -182,8 +182,10 @@ public final class Main {
           ServerApp.create(
               config, log, windows, null, signIn, books, Clock.systemDefaultZone(), null);
       app.start(config.host(), config.port());
-      // In this order: no new requests, then no windows or imports, then the book's checkpoint.
-      // The data folder is let go only once the book is closed. If that fails, an import may still
+      // In this order: no new requests, then no windows or imports, then the books'
+      // checkpoints.
+      // The data folder is let go only once the books are closed. If that fails, an import may
+      // still
       // be at work there, and the process keeps the lock until it ends.
       ServerShutdown.Step closeBooks =
           () -> {

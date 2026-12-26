@@ -210,7 +210,7 @@ abstract class OidcTestBase {
     SignIn signIn =
         SignIn.open(
             data, log, new UnlockThrottle(() -> 0L), clock, new PasswordKey.Params(64, 1, 1), oidc);
-    holder = BookStarter.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> 0L));
+    holder = OneBook.start(c, log, Locale.getDefault(), new UnlockThrottle(() -> 0L));
     tracker = WindowTracker.counting();
     app =
         ServerApp.create(

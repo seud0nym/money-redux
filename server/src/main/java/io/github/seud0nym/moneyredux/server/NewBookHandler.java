@@ -110,7 +110,8 @@ final class NewBookHandler {
       throw RequestBody.badRequest(BASE_CURRENCY);
     }
     ctx.json(
-        ctx.appData(ServerApp.BOOKS)
+        ServerApp.book(ctx)
+            .holder()
             .setUpNewBook(name, currency, dsl -> SettingsHandler.currentLocale(ctx, dsl)));
   }
 }

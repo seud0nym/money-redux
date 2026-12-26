@@ -453,6 +453,10 @@
       "adjustment": "Adjustment"
     },
     "BOOK_LOCKED": "The book is locked. Unlock it to continue.",
+    "BOOK_CLOSED": "The book is not open. Open it from the list of books to continue.",
+    "BOOK_NOT_NAMED": "There are several books, and the app did not say which one this was for. Reload the page, then try again.",
+    "BOOK_OPEN_FAILED": "The book could not be opened. The list shows what is wrong with it.",
+    "IMPORT_ELSEWHERE": "An import into another book is running. Try again when it has finished.",
     "BOOK_DAMAGED": "The book file is damaged, or it is not a book made with this app.",
     "UNLOCK_FAILED": "That is not the book's password or recovery key.",
     "UNLOCK_THROTTLED": "Too many wrong attempts. Wait {{seconds}} seconds, then try again.",
@@ -944,6 +948,26 @@
     "stateFailed": "The app could not find out whether the book is open.",
     "retry": "Try again",
     "rekeying": "The book is being copied and put in place. This takes a few seconds.",
+    "list": {
+      "title": "Your books",
+      "intro": "Choose the book to open.",
+      "loading": "Loading the list of books",
+      "open": "Open",
+      "openNamed": "Open {{name}}",
+      "noName": "Book without a name yet",
+      "state": {
+        "OPEN": "Open",
+        "LOCKED": "Locked",
+        "CLOSED": "Closed",
+        "DAMAGED": "Damaged",
+        "REKEYING": "Being changed",
+        "MISSING": "Its file is missing",
+        "UNREADABLE": "Its file cannot be read",
+        "IN_USE": "In use by another app",
+        "NOT_SERVED": "Outside the server's data folder, so the server does not open it",
+        "NOT_MADE": "Not made yet"
+      }
+    },
     "newPassword": {
       "title": "Set a new password",
       "intro": "You opened the book with its recovery key. Choose a new password for the next time. If the book has a machine key, it stops working: make a new one in Settings → Security.",

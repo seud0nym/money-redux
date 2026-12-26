@@ -1,0 +1,470 @@
+package io.github.seud0nym.moneyredux.server;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.book.Users;
+import io.github.seud0nym.moneyredux.server.imports.Extractor;
+import io.github.seud0nym.moneyredux.server.imports.ImportTurn;
+import io.github.seud0nym.moneyredux.server.imports.MnyExtractor;
+import io.github.seud0nym.moneyredux.server.log.Code;
+import io.github.seud0nym.moneyredux.server.log.Field;
+import io.javalin.http.Context;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Supplier;
+
+/**
+ * The books the app serves (docs/architecture.md, Several books), each with a state, a lock, an
+ * import and windows of its own ({@link ServedBook}), and which of them a request is for.
+ *
+ * <p>A server opens at start every book of its list that is in its data folder or named by {@code
+ * book-file}; the encrypted ones stay locked, unless the machine key opens them. Standalone has one
+ * open at a time: the one used last, or the one {@code book-file} names if that is set, until it is
+ * closed or another opened.
+ */
+public final class Books implements AutoCloseable {
+
+  /** The request header that names the book a request is for, by its id in the list. */
+  static final String HEADER = "X-MoneyRedux-Book";
+
+  /** The WebSocket's query parameter that does, as a browser cannot give an upgrade a header. */
+  static final String SOCKET_PARAM = "book";
+
+  /** In place of an id there: the window shows the list, and gets no book's news. */
+  static final String SOCKET_NO_BOOK = "none";
+
+  private final Config config;
+  private final Log log;
+  private final Locale locale;
+  private final Extractor extractor;
+  private final Path spoolDir;
+  private final BookList list;
+  private final ImportTurn turn = new ImportTurn();
+
+  /** By id, in the list's order. Those that requests can name; it does not change while served. */
+  private final Map<String, ServedBook> books = new LinkedHashMap<>();
+
+  /** The one at the place {@code book-file} names; null if none is, or is to be made, there. */
+  private ServedBook configured;
+
+  /** Held while standalone opens or closes a book: one change at a time. */
+  private final Object changing = new Object();
+
+  private Books(
+      Config config, Log log, Locale locale, Extractor extractor, Path spoolDir, BookList list) {
+    this.config = config;
+    this.log = log;
+    this.locale = locale;
+    this.extractor = extractor;
+    this.spoolDir = spoolDir;
+    this.list = list;
+  }
+
+  /** {@link #start(Config, Log, Locale, Supplier)} with this machine's default locale. */
+  public static Books start(Config config, Log log) {
+    return start(config, log, Locale.getDefault(), UnlockThrottle::new);
+  }
+
+  /**
+   * Reads the list and opens what the mode calls for. The caller has checked the machine key file
+   * ({@link MachineKeyFile#check}) and holds the data folder's lock.
+   *
+   * @param locale see {@link BookStarter.Place}
+   * @param throttles gives each book its own
+   * @throws BookListException the list could not be read, or not be made at the first start
+   * @throws BookException standalone: its only book could not be opened, and is not missing
+   * @throws IllegalStateException if a book file is inside the import temp folder
+   */
+  static Books start(Config config, Log log, Locale locale, Supplier<UnlockThrottle> throttles) {
+    return start(config, log, locale, throttles, new MnyExtractor(config.logDir()));
+  }
+
+  /** As above, with another reader of Money files, for the tests. */
+  static Books start(
+      Config config,
+      Log log,
+      Locale locale,
+      Supplier<UnlockThrottle> throttles,
+      Extractor extractor) {
+    // Refused before anything is written.
+    ImportStarter.check(config.dataDir(), config.bookFile());
+    BookList list = BookList.read(config.dataDir(), log);
+    String named = list.prepare(config.bookFile());
+    boolean server = config.mode() == Mode.SERVER;
+    List<BookList.Listed> served =
+        list.books().stream()
+            .filter(b -> !server || b.id().equals(named) || list.isInDataFolder(b.file()))
+            .toList();
+    // Before the temp folder is emptied, which could delete a book in it.
+    served.forEach(b -> ImportStarter.check(config.dataDir(), b.file()));
+    Path spool = ImportStarter.prepare(config.dataDir(), log);
+    Books books = new Books(config, log, locale, extractor, spool, list);
+    for (BookList.Listed b : served) {
+      // By the path the operator gave now, where the list may have another to the same file.
+      Path file = b.id().equals(named) ? config.bookFile() : b.file();
+      books.books.put(b.id(), new ServedBook(b.id(), file, throttles.get()));
+    }
+    if (named != null) {
+      books.configured = books.books.get(named);
+    } else if (books.books.isEmpty() || isSet(config)) {
+      // Not made yet: the first book, or one the operator has named a new place for.
+      String id = Uid.next();
+      books.configured = new ServedBook(id, config.bookFile(), throttles.get());
+      books.books.put(id, books.configured);
+    }
+    try {
+      if (server) {
+        books.openAll();
+      } else {
+        books.openFirst();
+      }
+      list.settle();
+    } catch (Throwable e) {
+      // Closes what was opened, and lets its lock go.
+      books.close();
+      throw e;
+    }
+    return books;
+  }
+
+  /** Whether {@code book-file} is set, and not to where the first book is anyway. */
+  private static boolean isSet(Config config) {
+    return !config.bookFile().equals(config.dataDir().resolve(Config.DEFAULT_BOOK_FILE));
+  }
+
+  /**
+   * Over one book that is already open, for tests and callers that open the book themselves, which
+   * also close it.
+   */
+  public static Books of(BookHolder holder) {
+    Books books = new Books(null, null, null, null, holder.spoolDir(), holder.list());
+    String id = holder.id() == null ? Uid.next() : holder.id();
+    ServedBook only = new ServedBook(id, holder.file(), null);
+    only.opened(holder);
+    books.books.put(id, only);
+    books.configured = only;
+    return books;
+  }
+
+  // ---- opening and closing ----------------------------------------------------------------------
+
+  /** Server mode: a book that cannot be opened is listed with its problem, and stops nothing. */
+  private void openAll() {
+    for (ServedBook book : books.values()) {
+      try {
+        book.opened(holderOf(book));
+      } catch (BookException e) {
+        // Logged with its reason.
+        book.failed(e);
+      }
+    }
+  }
+
+  /**
+   * Standalone: the book to begin with. One that {@code book-file} names comes before the one used
+   * last: whoever started the app with it asked for that book. With none, or if the book cannot be
+   * opened and there are others, the window shows the list.
+   */
+  private void openFirst() {
+    ServedBook first;
+    if (isSet(config)) {
+      first = configured;
+    } else if (list.isClosedBy(Users.LOCAL)) {
+      first = null;
+    } else {
+      String last = list.lastUsedBy(Users.LOCAL);
+      first = last != null ? books.get(last) : configured;
+      if (first == null && books.size() == 1) {
+        first = books.values().iterator().next();
+      }
+    }
+    if (first == null) {
+      return;
+    }
+    try {
+      first.opened(holderOf(first));
+    } catch (BookException e) {
+      // Logged with its reason.
+      boolean gone = Files.notExists(first.file(), LinkOption.NOFOLLOW_LINKS);
+      if (books.size() == 1 && !gone) {
+        throw e;
+      }
+    }
+  }
+
+  /**
+   * @throws BookException as {@link BookStarter#start}, and {@code NOT_FOUND} for a book that is
+   *     gone: only the place {@code book-file} names is offered for a new one
+   */
+  private BookHolder holderOf(ServedBook book) {
+    if (book != configured && !Files.exists(book.file(), LinkOption.NOFOLLOW_LINKS)) {
+      // One that may not be looked at is not known to be gone.
+      boolean gone = Files.notExists(book.file(), LinkOption.NOFOLLOW_LINKS);
+      throw failed(gone ? BookException.Reason.NOT_FOUND : BookException.Reason.OPEN_FAILED, null);
+    }
+    BookHolder holder;
+    try {
+      holder =
+          BookStarter.start(
+              config,
+              new BookStarter.Place(
+                  book.id(), book.file(), locale, book.throttle(), extractor, turn),
+              log);
+    } catch (BookException e) {
+      // Logged by BookStarter or Book.
+      throw e;
+    } catch (RuntimeException e) {
+      // Such as a table that cannot be read, or an import folder that cannot be made.
+      throw failed(BookException.Reason.OPEN_FAILED, e);
+    }
+    holder.listIn(list, book.id());
+    return holder;
+  }
+
+  private BookException failed(BookException.Reason reason, Throwable cause) {
+    BookException e = new BookException(reason, cause);
+    log.event(Code.BOOK_FAILED).with(Field.BOOK_REASON, reason).with(Field.EXCEPTION, e).emit();
+    return e;
+  }
+
+  /**
+   * Standalone: opens a book, and closes the one that was open, in every window. If it cannot be
+   * opened, or the other not be closed, nothing changes. Open already: nothing changes either.
+   *
+   * @throws ApiException 404 {@code NOT_FOUND}, 409 {@code BOOK_OPEN_FAILED}, or {@code BOOK_BUSY}
+   *     as {@link BookHolder#closeBook}
+   */
+  BookStatus open(String id) {
+    ServedBook book = known(id);
+    synchronized (changing) {
+      if (book.holderOrNull() == null) {
+        ServedBook before = openOne();
+        BookHolder holder;
+        try {
+          // First, so that a book that does not open leaves the other as it is.
+          holder = holderOf(book);
+        } catch (BookException e) {
+          throw new ApiException(
+              409,
+              ErrorCode.BOOK_OPEN_FAILED,
+              Map.of("problem", BooksHandler.problem(e, book.file()).name()));
+        }
+        try {
+          if (before != null) {
+            close(before);
+          }
+        } catch (RuntimeException e) {
+          holder.close();
+          throw e;
+        }
+        book.opened(holder);
+      }
+      list.usedBy(Users.LOCAL, id);
+      return book.status();
+    }
+  }
+
+  /**
+   * Standalone: closes a book on purpose, in every window; the next start then opens none. Closed
+   * already: nothing changes.
+   *
+   * @throws ApiException 404 {@code NOT_FOUND}, 409 {@code NO_BOOK} if it is still to be made, or
+   *     {@code BOOK_BUSY} as {@link BookHolder#closeBook}
+   */
+  BookStatus close(String id) {
+    ServedBook book = known(id);
+    synchronized (changing) {
+      BookHolder holder = book.holderOrNull();
+      if (holder != null) {
+        if (holder.state() == BookState.NO_BOOK) {
+          throw new ApiException(409, ErrorCode.NO_BOOK, Map.of());
+        }
+        try {
+          close(book);
+        } finally {
+          if (book.holderOrNull() == null) {
+            // Also after a close that reported an error: the book is gone from every window.
+            list.closedBy(Users.LOCAL);
+          }
+        }
+      }
+      return book.status();
+    }
+  }
+
+  private static void close(ServedBook book) {
+    BookHolder holder = book.holder();
+    try {
+      holder.closeBook();
+    } finally {
+      if (holder.state() == BookState.CLOSED) {
+        book.closed();
+      }
+    }
+  }
+
+  private ServedBook openOne() {
+    return books.values().stream().filter(b -> b.holderOrNull() != null).findFirst().orElse(null);
+  }
+
+  // ---- which book -------------------------------------------------------------------------------
+
+  /**
+   * The book a request is for.
+   *
+   * @throws ApiException 404 {@code NOT_FOUND}: there is no such book; 400 {@code BOOK_NOT_NAMED}:
+   *     none is named, and there is more than one it could mean
+   */
+  ServedBook of(Context ctx) {
+    return named(ctx.header(HEADER));
+  }
+
+  /** As above for a WebSocket's upgrade; null for a window that shows the list. */
+  ServedBook ofSocket(Context ctx) {
+    String id = ctx.queryParam(SOCKET_PARAM);
+    return SOCKET_NO_BOOK.equals(id) ? null : named(id);
+  }
+
+  private ServedBook named(String id) {
+    if (id != null) {
+      return known(id);
+    }
+    ServedBook only = only();
+    if (only == null) {
+      throw new ApiException(400, ErrorCode.BOOK_NOT_NAMED, Map.of());
+    }
+    return only;
+  }
+
+  private ServedBook known(String id) {
+    ServedBook book = books.get(id);
+    if (book == null) {
+      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+    }
+    return book;
+  }
+
+  /** The one book there is; null if there are more. */
+  private ServedBook only() {
+    return books.size() == 1 ? books.values().iterator().next() : null;
+  }
+
+  /**
+   * The book a sign-in may unlock: the one this person used last. Whoever has used none yet, as
+   * before there was a list, has the only book there is.
+   *
+   * @return null if there is none, or it is not open
+   */
+  BookHolder forSignIn(String subject) {
+    String last = list == null ? null : list.lastUsedBy(subject);
+    ServedBook book = last == null ? only() : books.get(last);
+    return book == null ? null : book.holderOrNull();
+  }
+
+  /** The id of the book a new window shows ({@link ListedBooks}); null for the list. */
+  String current(Context ctx) {
+    if (isStandalone()) {
+      ServedBook open = openOne();
+      return open == null ? null : open.id();
+    }
+    String last = list.lastUsedBy(SignIn.subject(ctx));
+    return last != null && books.containsKey(last) ? last : null;
+  }
+
+  boolean isStandalone() {
+    return config != null && config.mode() == Mode.STANDALONE;
+  }
+
+  /**
+   * The schema version of the book the request names, or of the only one; null if there is no such
+   * book, or it is not open.
+   */
+  Integer schemaVersion(Context ctx) {
+    String id = ctx.header(HEADER);
+    ServedBook book = id == null ? only() : books.get(id);
+    BookHolder holder = book == null ? null : book.holderOrNull();
+    return holder == null ? null : holder.schemaVersion();
+  }
+
+  // ---- all of them ------------------------------------------------------------------------------
+
+  Collection<ServedBook> all() {
+    return books.values();
+  }
+
+  /** The one at the place {@code book-file} names, or null. */
+  ServedBook configured() {
+    return configured;
+  }
+
+  /** Those that are open: the ones whose key files a change to an account may need changed. */
+  List<BookHolder> holders() {
+    List<BookHolder> out = new ArrayList<>();
+    for (ServedBook b : books.values()) {
+      BookHolder holder = b.holderOrNull();
+      if (holder != null) {
+        out.add(holder);
+      }
+    }
+    return out;
+  }
+
+  /** Null for {@link #of}, if its book has none. */
+  BookList list() {
+    return list;
+  }
+
+  /** Whether an encrypted book is open and unlocked. */
+  public boolean isUnlockedEncrypted() {
+    return holders().stream().anyMatch(BookHolder::isUnlockedEncrypted);
+  }
+
+  /** Whether the import routes are served. */
+  boolean importsEnabled() {
+    return spoolDir != null;
+  }
+
+  /** Where an upload too big for memory is spooled, whichever book it is for. */
+  Path spoolDir() {
+    return spoolDir;
+  }
+
+  /** Has the running app's windows told of the books from now on. */
+  void connect(Clock clock, Log appLog) {
+    books.values().forEach(b -> b.connect(clock, appLog));
+  }
+
+  /**
+   * Closes every book ({@link BookHolder#close}), whether or not one fails; the first failure is
+   * thrown. Idempotent. Call after the HTTP server has stopped.
+   */
+  @Override
+  public void close() {
+    RuntimeException first = null;
+    synchronized (changing) {
+      for (BookHolder holder : holders()) {
+        try {
+          holder.close();
+        } catch (RuntimeException e) {
+          if (first == null) {
+            first = e;
+          } else {
+            first.addSuppressed(e);
+          }
+        }
+      }
+    }
+    if (first != null) {
+      throw first;
+    }
+  }
+}

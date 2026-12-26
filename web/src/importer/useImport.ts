@@ -10,9 +10,11 @@ import {
   sessionHeaders,
 } from '../api/session'
 import { BUILD_HEADER, webBuild } from '../api/webBuild'
+import { bookHeaders, bookQuery, noteShownBook, shownBook } from '../api/whichBook'
 import { refreshAfterBill } from '../bills/useBills'
 import {
   applyBookStatus,
+  BOOK_STATE_KEY,
   forgetUnreachableBook,
   type BookStatus,
   type Secret,
@@ -162,7 +164,12 @@ export function useStartImport({
       try {
         const response = await fetch('/api/import', {
           method: 'POST',
-          headers: { [REQUEST_HEADER]: 'web', [BUILD_HEADER]: webBuild(), ...sessionHeaders() },
+          headers: {
+            [REQUEST_HEADER]: 'web',
+            [BUILD_HEADER]: webBuild(),
+            ...sessionHeaders(),
+            ...bookHeaders(),
+          },
           body: form,
         })
         // As the typed client does: the book was locked, so the gate asks for its state again.
@@ -242,11 +249,12 @@ export function useImportEvents(): boolean {
       let opened = false
       let ended = false
       // Whether this socket has brought the book's state, which it should first: until then nothing
-      // else it brings says that the book is still open.
-      let told = false
+      // else it brings says that the book is still open. A window that shows the list of books has
+      // none, and is told only that the server is there.
+      let told = shownBook() === null
       let current: WebSocket
       try {
-        current = socket = new WebSocket(`${scheme}://${window.location.host}/api/ws`)
+        current = socket = new WebSocket(`${scheme}://${window.location.host}/api/ws${bookQuery()}`)
       } catch {
         return
       }
@@ -277,6 +285,8 @@ export function useImportEvents(): boolean {
         if (told) heard()
         let message: {
           type?: string
+          /** Of a book message: the book's id. */
+          id?: string
           entity?: string
           status?: ImportStatus
           state?: BookStatus['state']
@@ -295,6 +305,9 @@ export function useImportEvents(): boolean {
         }
         // The book's state: sent on connect and on each change; the only news while locked.
         if (message.type === 'book' && message.state && typeof message.encrypted === 'boolean') {
+          noteShownBook(message.id)
+          // The window learned meanwhile that it shows another: this socket is for the wrong one.
+          if (message.id !== undefined && message.id !== shownBook()) return current.close()
           socketMessages++
           bookMessages++
           applyBookStatus(client, {
@@ -371,8 +384,10 @@ export function useImportEvents(): boolean {
         fetch('/api/health', { signal: probe.signal }).then(
           (r) => {
             clearTimeout(timer)
-            if (r.status === 401) refused()
-            else again()
+            if (r.status === 401) return refused()
+            // The server is there but took no socket for this book: it may not have it any more.
+            if (r.ok) void client.invalidateQueries({ queryKey: BOOK_STATE_KEY })
+            again()
           },
           () => {
             clearTimeout(timer)
