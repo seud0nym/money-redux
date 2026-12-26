@@ -102,8 +102,8 @@ import org.jooq.impl.DSL;
  *       them as categories, and what is under them moves to the top level ({@link BookGroupings}).
  *   <li>A row updated or deleted that was edited in the app since the previous import ({@code
  *       updated_at_ms} later than that run's finish) is counted as a replaced app edit.
- *   <li>A transaction whose header or lines change moves on its revision, the version an editor
- *       holds: a header update by the {@code txn_updated} trigger, a change to its lines here
+ *   <li>A transaction whose header, lines or classifications change moves on its revision, the
+ *       version an editor holds: a header update by the {@code txn_updated} trigger, the rest here
  *       ({@link #moveRevisions}). Moving the revision alone stamps nothing.
  * </ul>
  *
@@ -1020,8 +1020,8 @@ final class Reimport {
     Map<Spec, Plan> plans = plans();
     Map<Long, String> expenseTypes = expenseTypes();
     // Before the writes, which take rows out of the plans.
-    Set<String> linesChanged = txnsWithChangedLines(plans.get(spec(TXN_SPLIT)));
-    linesChanged.removeAll(plans.get(spec(TXN)).inserts);
+    Set<String> partsChanged = txnsWithChangedParts(plans);
+    partsChanged.removeAll(plans.get(spec(TXN)).inserts);
     checkCategoryKinds(spec(CATEGORY), plans.get(spec(CATEGORY)));
     // Before the writes, which the names would clash with; merged once Money's rows are written.
     Map<Long, Long> categoriesInTheWay = setAsideCategories(plans.get(spec(CATEGORY)));
@@ -1092,7 +1092,7 @@ final class Reimport {
     }
     // Again: a category may have been in use only as the default of a payee that has just gone.
     app.removeUnused();
-    moveRevisions(linesChanged);
+    moveRevisions(partsChanged);
     db.update(BOOK)
         .set(BOOK.BUDGET_START_MONTH, startMonth)
         .where(BOOK.BUDGET_START_MONTH.ne(startMonth))
@@ -1745,24 +1745,37 @@ final class Reimport {
   }
 
   /**
-   * The keys of the transactions whose lines the plan inserts, updates (a transfer link included)
-   * or deletes.
+   * The keys of the transactions with a line, or a classification of theirs or of a line, that the
+   * plans insert, update (a transfer link included) or delete.
    */
-  private Set<String> txnsWithChangedLines(Plan p) {
+  private Set<String> txnsWithChangedParts(Map<Spec, Plan> plans) {
+    Set<String> keys = parentsOfChanged(TXN_SPLIT, plans);
+    keys.addAll(parentsOfChanged(TXN_CLASSIFICATION, plans));
+    for (String line : parentsOfChanged(SPLIT_CLASSIFICATION, plans)) {
+      // A line's key is its transaction's key and its place there.
+      keys.add(line.substring(0, line.lastIndexOf('#')));
+    }
+    return keys;
+  }
+
+  /** The keys of the parents of the table's rows that its plan inserts, updates or deletes. */
+  private Set<String> parentsOfChanged(Table<?> t, Map<Spec, Plan> plans) {
+    Spec s = spec(t);
+    Plan p = plans.get(s);
     Set<String> keys = new LinkedHashSet<>();
     p.updates.values().forEach(r -> keys.add(r.parentKey));
     p.gone.forEach(r -> keys.add(r.parentKey));
     p.late.forEach(f -> keys.add(f.parentKey));
-    LinkedHashMap<String, Row> lines = fresh.owned(spec(TXN_SPLIT));
-    p.inserts.forEach(k -> keys.add(lines.get(k).parentKey));
+    LinkedHashMap<String, Row> rows = fresh.owned(s);
+    p.inserts.forEach(k -> keys.add(rows.get(k).parentKey));
     return keys;
   }
 
   /**
-   * Moves on the revision of each transaction whose lines changed and that is still in the book, so
-   * an editor holding its old version is refused ({@code TxnStore}). A header update has moved it
-   * already; once more does no harm. Setting only the revision leaves {@code updated_at_ms}, so the
-   * next re-import does not take this for an edit made in the app.
+   * Moves on the revision of each of these transactions that is still in the book, so an editor
+   * holding its old version is refused ({@code TxnStore}). A header update has moved it already;
+   * once more does no harm. Setting only the revision leaves {@code updated_at_ms}, so the next
+   * re-import does not take this for an edit made in the app.
    */
   private void moveRevisions(Set<String> txnKeys) {
     List<Long> ids = new ArrayList<>();

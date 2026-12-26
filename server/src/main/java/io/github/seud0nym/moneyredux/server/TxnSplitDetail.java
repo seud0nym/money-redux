@@ -12,6 +12,8 @@ import java.util.List;
  * @param transferAmountCents the other side's amount, in its account's currency, else null
  * @param investmentCash whether the line is the cash of an investment activity; such a transaction
  *     cannot be edited here
+ * @param classifications the values the line itself has, each in place of the transaction's value
+ *     of that classification; the ones it takes from the transaction are not repeated
  */
 public record TxnSplitDetail(
     String uid,
@@ -22,4 +24,5 @@ public record TxnSplitDetail(
     @OpenApiNullable String transferAccountUid,
     @OpenApiNullable String transferTxnUid,
     @OpenApiNullable Long transferAmountCents,
-    boolean investmentCash) {}
+    boolean investmentCash,
+    List<AssignedClassification> classifications) {}

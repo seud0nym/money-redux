@@ -6,8 +6,9 @@ import java.util.List;
 
 /**
  * The body of {@code POST /api/accounts/{uid}/transactions} and {@code PUT
- * /api/transactions/{uid}}. A {@code PUT} replaces every field listed here; the kind, the account
- * and import references are kept.
+ * /api/transactions/{uid}}. A {@code PUT} replaces every field listed here, except that it keeps
+ * {@code classifications} when it leaves them out; the kind, the account and import references are
+ * kept.
  *
  * @param uid on {@code POST} only: the new transaction's uid, made by the client (a lowercase
  *     UUIDv7, as {@code Uid} makes), so that a retry is safe. A retry with the same uid that would
@@ -25,6 +26,9 @@ import java.util.List;
  *     accepted only on {@code PUT}, for a transaction that is reconciled already: only finishing a
  *     statement makes one so. Such a transaction stays reconciled when this is that or left out
  * @param voided a void transaction is kept and shown but counts nowhere; default false
+ * @param classifications the values the transaction has: at most one of each classification. They
+ *     replace the ones it had, so an empty list removes them all. Null or left out, a {@code PUT}
+ *     keeps the ones it had, so that a client that does not know them removes none
  * @param splits one or more lines, in display order
  */
 public record TxnInput(
@@ -38,4 +42,5 @@ public record TxnInput(
     @OpenApiRequired String currencyCode,
     @OpenApiNullable String clearedState,
     @OpenApiNullable Boolean voided,
+    @OpenApiNullable List<AssignedClassificationInput> classifications,
     @OpenApiRequired List<TxnSplitInput> splits) {}

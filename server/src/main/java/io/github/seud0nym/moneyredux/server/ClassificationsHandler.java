@@ -39,9 +39,6 @@ final class ClassificationsHandler {
 
   private static final Set<String> NEW_VALUE_FIELDS = Set.of("name", "parentUid");
 
-  /** Bounds the walk up a value's parents; the schema refuses cycles, so this is never reached. */
-  private static final int MAX_DEPTH = 64;
-
   private ClassificationsHandler() {}
 
   @OpenApi(
@@ -99,7 +96,7 @@ final class ClassificationsHandler {
       }
       List<String> path = new ArrayList<>();
       Record cur = v;
-      for (int i = 0; cur != null && i < MAX_DEPTH; i++) {
+      while (cur != null) { // The schema refuses cycles, so the walk up ends.
         path.add(0, cur.get(CLASSIFICATION_VALUE.NAME));
         Long parent = cur.get(CLASSIFICATION_VALUE.PARENT_ID);
         cur = parent == null ? null : byId.get(parent);
@@ -185,33 +182,19 @@ final class ClassificationsHandler {
     Long parentId = null;
     List<String> path = new ArrayList<>();
     if (parentUid != null) {
-      Record parent =
-          dsl.select(
-                  CLASSIFICATION_VALUE.ID,
-                  CLASSIFICATION_VALUE.PARENT_ID,
-                  CLASSIFICATION_VALUE.NAME)
+      parentId =
+          dsl.select(CLASSIFICATION_VALUE.ID)
               .from(CLASSIFICATION_VALUE)
               .where(
                   CLASSIFICATION_VALUE
                       .UID
                       .eq(parentUid)
                       .and(CLASSIFICATION_VALUE.CLASSIFICATION_ID.eq(classificationId)))
-              .fetchOne();
-      if (parent == null) {
+              .fetchOne(CLASSIFICATION_VALUE.ID);
+      if (parentId == null) {
         throw Lists.badRequest("parentUid");
       }
-      parentId = parent.get(CLASSIFICATION_VALUE.ID);
-      path.add(parent.get(CLASSIFICATION_VALUE.NAME));
-      Long id = parent.get(CLASSIFICATION_VALUE.PARENT_ID);
-      for (int i = 0; id != null && i < MAX_DEPTH; i++) {
-        Record p =
-            dsl.select(CLASSIFICATION_VALUE.PARENT_ID, CLASSIFICATION_VALUE.NAME)
-                .from(CLASSIFICATION_VALUE)
-                .where(CLASSIFICATION_VALUE.ID.eq(id))
-                .fetchOne();
-        path.add(0, p.get(CLASSIFICATION_VALUE.NAME));
-        id = p.get(CLASSIFICATION_VALUE.PARENT_ID);
-      }
+      path.addAll(new ClassificationStore(dsl).path(parentId));
     }
     path.add(name);
 

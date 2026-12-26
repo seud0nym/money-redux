@@ -705,12 +705,14 @@ public final class StatementStore {
         a.currency(),
         t == null ? CLEARED : t.clearedState(),
         t != null && t.voided(),
+        null,
         List.of(
             new TxnSplitInput(
                 line == null ? null : line.uid(),
                 in.amountCents(),
                 in.categoryUid(),
                 line == null ? null : line.memo(),
+                null,
                 null,
                 null,
                 null)));
