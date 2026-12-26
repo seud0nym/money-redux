@@ -27,17 +27,13 @@ import { useCollapsed } from '../app/useCollapsed'
 import type { MinorUnits } from '../lib/currency'
 import { formatScaled } from '../lib/scaled'
 import { useFormatLocale } from '../settings/FormatSettings'
+import { accountSections } from './accountSections'
+import type { Section } from './accountSections'
 import { FavouriteStar } from './FavouriteStar'
 import { repeatedCash, shownAvailableCents, shownCents, withoutCountedCash } from './accountValue'
 import { useAccounts } from './useAccounts'
 
 type Account = components['schemas']['AccountSummary']
-
-interface Section {
-  key: string
-  title: string
-  accounts: Account[]
-}
 
 /**
  * Per-currency totals as exact integers: a group can hold accounts in more than one currency. An
@@ -220,23 +216,9 @@ export function AccountsPage() {
   const groups = data.groups ?? []
   const all = data.accounts ?? []
   const visible = withoutCountedCash(all).filter((a) => showClosed || !a.closed)
-  const sections: Section[] = groups.map((g) => ({
-    key: g.uid ?? '',
-    title: g.name ?? '',
-    accounts: visible.filter((a) => a.groupUid === g.uid),
-  }))
-  // Accounts with no group sit under a heading for their kind.
-  const known = new Set(groups.map((g) => g.uid))
-  const ungrouped = visible.filter((a) => !a.groupUid || !known.has(a.groupUid))
-  for (const kind of new Set(ungrouped.map((a) => a.kind ?? ''))) {
-    sections.push({
-      key: `kind:${kind}`,
-      title: t(`accounts.kind.${kind}`, { defaultValue: kind }),
-      accounts: ungrouped.filter((a) => (a.kind ?? '') === kind),
-    })
-  }
-  const shown = sections.filter((s) => s.accounts.length > 0)
+  const shown = accountSections(groups, visible, t)
   const allCollapsed = shown.every((s) => collapse.isCollapsed(s.key))
+  const known = new Set(groups.map((g) => g.uid))
   // Every group there could be, those listed only with closed accounts shown included.
   const keys = [
     ...groups.map((g) => g.uid ?? ''),

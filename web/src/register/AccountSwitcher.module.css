@@ -1,0 +1,26 @@
+/* The heading's own text, made a button: it takes the heading's font and wraps like it. */
+.name {
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.icon {
+  vertical-align: middle;
+  margin-inline-start: var(--mantine-spacing-xs);
+}
+
+.dropdown {
+  max-width: calc(100vw - 2 * var(--mantine-spacing-md));
+}
+
+.options {
+  max-height: min(50dvh, 24rem);
+  overflow-y: auto;
+}
+
+/* The account on the page. */
+.options [data-combobox-active] {
+  font-weight: 700;
+}
