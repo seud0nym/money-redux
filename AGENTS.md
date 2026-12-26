@@ -10,8 +10,8 @@ Claude Code has hooks that block private files. You do not, so keep to these you
 
 - Never open, search, list, copy, print or commit a `.mny` or `.mbf` file, an app data file or database, a key file
   (`*.keys`), a backup (`*.age`), `books.json`, `sign-in.json`, `sign-in-code.txt`, a renamed copy of any of these, or
-  anything under `private/` or `data/`. Only the samples in `importer/mny/src/test/resources/synthetic/` are safe. Leave ignored
-  files out of searches.
+  anything under `private/` or `data/`. Only the samples in
+  `importer/mny/src/test/resources/synthetic/` are safe. Leave ignored files out of searches.
 - Log only through the typed event API in `common/`, and never a data value, file name or path. Never log a raw
   exception message or return one from the API (`docs/privacy-and-logging.md`).
 - Use only made-up data, with canary strings, in tests. If you need a real value, stop and ask the user.
@@ -69,7 +69,7 @@ before they run out of cores. Set the number of processes from the memory, not t
 
 - **One build at a time.** Two Maven runs in one checkout overwrite each other's `target/`. Agents working at the same
   time need a git worktree each, and should still take turns to run tests.
-- A few named test classes need no limits: one test process uses under 1 GB.
+- A few named Java test classes need no limits: Maven and its one test process use about 2 GB together.
 - Never use `-DforkCount=1C` (one process for each core), which CI uses on small machines.
 - Vitest starts nearly one worker for each core. When running more than a few files, add `--maxWorkers=6`.
 
