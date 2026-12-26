@@ -202,6 +202,23 @@ beforeEach(() => {
   get.mockReset()
 })
 
+describe('register heading', () => {
+  // Switching accounts moves the focus to the heading, which has to say which account it is.
+  it('names the account from the list while the account itself is still being read', async () => {
+    mockApi(() => page(rows(1, 3)))
+    const answer = get.getMockImplementation()!
+    get.mockImplementation(async (path: string, init: unknown) => {
+      if (path === '/api/accounts') return { data: { groups: [], accounts: [account] } }
+      if (path === '/api/accounts/{uid}') return new Promise(() => {})
+      return answer(path, init)
+    })
+    renderPage()
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Canary Cheque' }),
+    ).toBeInTheDocument()
+  })
+})
+
 // Issue 210: the register needs the book's minor units before it can show or take an amount.
 describe('register currencies', () => {
   it('hides the grid while the currencies fail, and Try again reads them afresh', async () => {

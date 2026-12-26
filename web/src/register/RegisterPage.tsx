@@ -114,7 +114,10 @@ function AccountRegister({ uid }: { uid: string }) {
     <Stack className={classes.page}>
       <Group justify="space-between">
         <Title order={1}>
-          <AccountSwitcher uid={uid} name={account.data?.name ?? t('register.title')} />
+          <AccountSwitcher
+            uid={uid}
+            name={account.data?.name ?? summary?.name ?? t('register.title')}
+          />
         </Title>
         <Group>
           {reconcilable && (
