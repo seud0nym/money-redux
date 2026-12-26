@@ -8,9 +8,9 @@ import {
 import { useEffect, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
-import { apiError } from '../api/errors'
+import { ApiError, apiError } from '../api/errors'
 import type { components } from '../api/schema'
-import { bookKey, noteShownBook, shownBook, turnToBook } from '../api/whichBook'
+import { bookForgottenLater, bookKey, noteShownBook, shownBook, turnToBook } from '../api/whichBook'
 
 /**
  * The state as unlock, lock, setup and the WebSocket give it. Without `recoveryKeyPending` there is
@@ -161,7 +161,9 @@ function noBookShown(books: BookList): BookView {
  *   that book
  */
 async function fetchBookState(onBookGone?: () => void) {
+  const sessionEnded = bookForgottenLater()
   const { data, error } = await api.GET('/api/book/state')
+  if (sessionEnded()) throw new ApiError('UNAUTHORIZED')
   if (data) {
     noteShownBook(data.id)
     return data
@@ -170,7 +172,11 @@ async function fetchBookState(onBookGone?: () => void) {
   if (failure.code === 'NOT_FOUND' && shownBook()) {
     onBookGone?.()
     turnToBook(undefined)
-  } else if (failure.code === 'BOOK_NOT_NAMED') turnToBook((await fetchBooks()).current ?? null)
+  } else if (failure.code === 'BOOK_NOT_NAMED') {
+    const { current } = await fetchBooks()
+    if (sessionEnded()) throw new ApiError('UNAUTHORIZED')
+    turnToBook(current ?? null)
+  }
   // Where the window has turned, the gate starts afresh and asks again.
   throw failure
 }

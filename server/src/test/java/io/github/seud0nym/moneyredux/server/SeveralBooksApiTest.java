@@ -40,7 +40,10 @@ import java.net.http.WebSocketHandshakeException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -1128,6 +1131,29 @@ class SeveralBooksApiTest {
           }
         });
     assertEquals(ID_B, current());
+  }
+
+  @Test
+  void aBookWhoseLogCannotBeEmptiedClosesAndOpensAgain() throws Exception {
+    mode = Mode.STANDALONE;
+    twoPlainBooks(localUsed(ID_A));
+    serve();
+    String made = newAccount(ID_A, "CANARY_ACCOUNT_ALPHA");
+    try (Connection reader = DriverManager.getConnection("jdbc:sqlite:" + fileA());
+        Statement st = reader.createStatement()) {
+      // An open read transaction on the log keeps the book's close from emptying it.
+      st.execute("begin");
+      st.executeQuery("select count(*) from account").close();
+
+      ok(post("/api/books/" + ID_B + "/open", null, null));
+      assertTrue(logBuffer.toString(StandardCharsets.UTF_8).contains("CHECKPOINT_FAILED"));
+      assertEquals("CLOSED", listed(ID_A));
+      assertEquals(ID_B, current());
+
+      ok(post("/api/books/" + ID_A + "/open", null, null));
+      assertEquals(ID_A, current());
+      assertTrue(ok(get("/api/accounts", ID_A)).toString().contains(made), "kept in the log");
+    }
   }
 
   @Test

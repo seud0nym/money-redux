@@ -575,6 +575,9 @@ class OidcSignInTest extends OidcTestBase {
     Resp unlock = get("/api/users/book-unlock", oidc);
     assertEquals(200, unlock.status(), unlock.body());
     assertFalse(unlock.json().get("on").asBoolean());
+    headers.put("X-MoneyRedux-Book", "01900000-0000-7000-8000-0000000000ff");
+    assertError(get("/api/users/book-unlock", oidc), 404, "NOT_FOUND");
+    headers.clear();
     Resp after = get("/api/users", alice);
     assertEquals(1, after.json().get("users").size());
     Resp still =

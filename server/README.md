@@ -382,9 +382,9 @@ with a backup password. It holds the whole book and, for an encrypted book, its 
   the app), or it is damaged but `book-file` is a symbolic link, which a restore does not replace (set `book-file` to
   the file itself). `book.failed` has the reason.
 - **To go back to a kept book:** stop the server, move the book in use and its `.keys` away, and rename the kept book,
-  and the files that begin with its name, to the book's name. Or start the server with `book-file` set to the kept
-  file. A kept book that was not encrypted can be read by anyone who can read the folder: delete it when it is no
-  longer wanted.
+  and the files that begin with its name, to the book's name. Do not set `book-file` to the kept file instead: that
+  lists it as one more book, and the one in use stays open for people to go on working in. A kept book that was not
+  encrypted can be read by anyone who can read the folder: delete it when it is no longer wanted.
 - **In server mode, an encrypted book's password** is asked for by a backup (`password`) and by a restore over the open
   book (`currentPassword`), and wrong ones count as failed unlocks. Without it they answer `BOOK_PASSWORD_NEEDED`, so a
   script that makes backups must send it. A restore over a locked book does not ask.

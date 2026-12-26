@@ -72,9 +72,22 @@ export function turnToBook(id: string | null | undefined, chosen = false) {
   listeners.forEach((l) => l())
 }
 
+/** How often {@link forgetShownBook} has been called. */
+let forgotten = 0
+
 /** The session has ended: whoever signs in next in this window starts with their own book. */
 export function forgetShownBook() {
+  forgotten++
   show(undefined)
+}
+
+/**
+ * For a request that starts now, and whose answer may say which book to show: whether the session
+ * has ended since, so that the answer is not for whoever signs in next.
+ */
+export function bookForgottenLater(): () => boolean {
+  const now = forgotten
+  return () => forgotten !== now
 }
 
 /** For a request that starts now: whether the window has turned to another book since. */

@@ -25,7 +25,7 @@ const server = vi.hoisted(() => {
     oneAtATime: false,
     /** Each request as `METHOD path`, with the book it names. */
     requests: [] as [string, string | null][],
-    /** Held back until it resolves: the answers of the accounts of this book, or of this address. */
+    /** Held back until it resolves: the answers of this address, or of the accounts of this book. */
     held: new Map<string, Promise<void>>(),
   }
   const answer = (status: number, body: unknown) =>
@@ -57,6 +57,7 @@ const server = vi.hoisted(() => {
     const path = new URL(input.url).pathname
     const id = input.headers.get('X-MoneyRedux-Book')
     fake.requests.push([`${input.method} ${path}`, id])
+    await fake.held.get(path)
     if (path === '/api/books') {
       const { books, current, oneAtATime } = fake
       return answer(200, { books, current, oneAtATime })
@@ -315,6 +316,25 @@ describe('a window with several books on the server', () => {
     act(markUnauthorized)
     expect(shownBook()).toBeUndefined()
     expect(sessionStorage.getItem('moneyredux.book')).toBeNull()
+    act(resetUnauthorized)
+    await screen.findByText('CANARY_ACCOUNT_OF_b')
+  })
+
+  it.each([
+    ['of its book', '/api/book/state', 'a'],
+    ['of the book used last', '/api/books', undefined],
+  ])('takes no late news %s once the session has ended', async (_, path, shown) => {
+    turnToBook(shown)
+    server.current = 'a'
+    let release = () => {}
+    server.held.set(path, new Promise((resolve) => (release = resolve)))
+    mount()
+    await waitFor(() => expect(server.requests.at(-1)![0]).toBe(`GET ${path}`))
+    act(markUnauthorized)
+    await act(async () => release())
+    expect(shownBook()).toBeUndefined()
+    server.held.clear()
+    server.current = 'b'
     act(resetUnauthorized)
     await screen.findByText('CANARY_ACCOUNT_OF_b')
   })

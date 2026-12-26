@@ -2523,7 +2523,8 @@ public final class BookHolder implements AutoCloseable {
   /**
    * Closes the book while the app runs on, and lets its file go: a secret held here is zeroed, the
    * data key with the book, and every window is told. For good: a book opened again has a new
-   * holder. Closed already: nothing changes.
+   * holder. Closed already: nothing changes. If its write-ahead log cannot be put in the main file,
+   * it stays beside it for the next open, which must not find the file still held here.
    *
    * @throws ApiException 409 {@code BOOK_BUSY} while an import, a re-key or a restore runs, or book
    *     requests do not end in time: nothing has changed
@@ -2558,7 +2559,7 @@ public final class BookHolder implements AutoCloseable {
             making.close();
           }
         } finally {
-          closeOpenBook();
+          closeOpenBook(Book::closeForGood);
         }
       } finally {
         write.unlock();
@@ -2570,7 +2571,7 @@ public final class BookHolder implements AutoCloseable {
       if (mayHoldCopy) {
         Rekey.removeLeftCopy(file, log);
       }
-      // Reached only if everything closed, as in close().
+      // Reached unless an import would not stop, as in close().
       releaseLock();
     } finally {
       attempts.unlock();
@@ -2710,6 +2711,10 @@ public final class BookHolder implements AutoCloseable {
 
   /** Under the write lock. The service first (it waits for a run), then the book, always both. */
   private void closeOpenBook() {
+    closeOpenBook(Book::close);
+  }
+
+  private void closeOpenBook(Consumer<Book> how) {
     ImportService service = imports;
     Book open = book;
     imports = null;
@@ -2720,7 +2725,7 @@ public final class BookHolder implements AutoCloseable {
       }
     } finally {
       if (open != null && file != null) {
-        open.close();
+        how.accept(open);
       }
     }
   }

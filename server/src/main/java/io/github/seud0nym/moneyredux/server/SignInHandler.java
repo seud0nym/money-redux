@@ -531,7 +531,9 @@ final class SignInHandler {
       })
   private void bookUnlock(Context ctx) {
     UserAccounts.User user = SignIn.session(ctx.attributeMap()).user();
-    ctx.json(new SignInUnlock(user.hasPassword() && book(ctx).hasUserWrap(user.holder())));
+    // First, so that a book that is not there is said to be so to anyone.
+    BookHolder book = book(ctx);
+    ctx.json(new SignInUnlock(user.hasPassword() && book.hasUserWrap(user.holder())));
   }
 
   @OpenApi(
