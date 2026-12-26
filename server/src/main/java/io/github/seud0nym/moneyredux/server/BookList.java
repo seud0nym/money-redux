@@ -35,10 +35,13 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import org.jooq.SQLDialect;
 import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
@@ -48,19 +51,28 @@ import org.jooq.impl.DSL;
  * folder, apart from the books, so that it can be shown while they are locked:
  *
  * <pre>{@code
- * {"format":1,"books":[{"id":"<uid>","name":"...","place":"book.sqlite"}],
- *  "lastUsed":{"<app_user.subject>":"<a book's id>"}}
+ * {"format":1,
+ *  "books":[{"id":"<uid>","name":"...","place":"book.sqlite","people":["<person>"],"addSignIns":true}],
+ *  "lastUsed":{"<app_user.subject>":"<a book's id>"},
+ *  "oidcPeople":{"OIDC:<sub>":"<name>"}}
  * }</pre>
  *
  * <p>In standalone the subject is {@link Users#LOCAL}, and null in place of an id means that the
  * book was closed on purpose, so the next start opens none.
+ *
+ * <p>Who may open a book on a server is in its {@code people}, each by {@link
+ * UserAccounts.User#person}. They, and {@code oidcPeople} (everyone who has signed in through OIDC,
+ * by name), are left out until a server has first kept the list ({@link #keepPeople}): the books
+ * are then from before there were lists of people, or from standalone. {@code addSignIns} is there
+ * while the people who signed in to such a book through OIDC are still to be read from it, and
+ * {@code takenOff} then has those of them who were taken off its list meanwhile.
  *
  * <p>A book's name is left out until it is known: an encrypted book's is read when it is opened. A
  * place inside the data folder is relative to it, so that the folder can be moved; any other is
  * absolute. A file with anything else in it is refused, as writing it again would lose that.
  *
  * <p>{@link Books} opens the books in it. Nothing here logs or throws a name, an id, a subject or a
- * path.
+ * path, and nothing here says whether a person's account is still there: {@link SignIn} knows.
  */
 final class BookList {
 
@@ -74,6 +86,12 @@ final class BookList {
 
   private static final int FORMAT = 1;
   private static final long MAX_FILE_BYTES = 1024 * 1024;
+
+  /**
+   * How many people from OIDC are remembered, those on a book's list aside: the operator may let
+   * everyone sign in whom the provider knows, and the file has a limit.
+   */
+  static final int MAX_OIDC_PEOPLE = 1000;
 
   private static final ObjectMapper JSON =
       JsonMapper.builder()
@@ -91,10 +109,41 @@ final class BookList {
                       .setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail))
           .build();
 
-  private record Content(int format, List<Entry> books, Map<String, String> lastUsed) {}
-
   @JsonInclude(JsonInclude.Include.NON_NULL)
-  private record Entry(String id, String name, String place) {}
+  private record Content(
+      int format,
+      List<Entry> books,
+      Map<String, String> lastUsed,
+      Map<String, String> oidcPeople) {}
+
+  /**
+   * @param people null exactly while the list keeps none
+   * @param takenOff whom {@code addSignIns} is not to add; null if there is nobody
+   */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  private record Entry(
+      String id,
+      String name,
+      String place,
+      List<String> people,
+      @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean addSignIns,
+      List<String> takenOff) {
+
+    Entry named(String now) {
+      return new Entry(id, now, place, people, addSignIns, takenOff);
+    }
+
+    Entry openTo(List<String> now) {
+      Set<String> off = new LinkedHashSet<>();
+      if (addSignIns) {
+        off.addAll(takenOff == null ? List.of() : takenOff);
+        people.stream().filter(UserAccounts.User::isFromOidc).forEach(off::add);
+        now.forEach(off::remove);
+      }
+      return new Entry(
+          id, name, place, List.copyOf(now), addSignIns, off.isEmpty() ? null : List.copyOf(off));
+    }
+  }
 
   /** A book of the list, with its file, which no answer may hold. */
   record Listed(String id, String name, Path file) {}
@@ -112,6 +161,11 @@ final class BookList {
   private final Map<String, Entry> books = new LinkedHashMap<>();
 
   private final Map<String, String> lastUsed = new LinkedHashMap<>();
+
+  /**
+   * Names by {@code app_user.subject}, the earliest sign-in first; null while no people are kept.
+   */
+  private Map<String, String> oidcPeople;
 
   /** The list was lost: it is made again from the books found ({@link #prepare}). */
   private boolean remade;
@@ -133,6 +187,7 @@ final class BookList {
     if (content != null) {
       content.books().forEach(b -> books.put(b.id(), b));
       lastUsed.putAll(content.lastUsed());
+      oidcPeople = content.oidcPeople() == null ? null : new LinkedHashMap<>(content.oidcPeople());
     }
   }
 
@@ -160,7 +215,9 @@ final class BookList {
   /**
    * At start, before any book is opened: takes in the book that {@code book-file} names, if it is
    * there, and, if there was no file, every book in {@link #FOLDER}: that folder's being there
-   * means that the file was lost. Nothing is written yet.
+   * means that the file was lost, and with it who might open them: nobody may until they are put on
+   * the lists again. Nor may anyone open a book added to a list that keeps people. Nothing is
+   * written yet.
    *
    * @param bookFile the file that {@code book-file} names, whether or not it exists
    * @return its book's id; null if it is not in the list, as it is not made yet
@@ -170,15 +227,19 @@ final class BookList {
     Path folder = dataDir.resolve(FOLDER);
     try {
       boolean hasFolder = isThere(folder);
+      if (missing && hasFolder) {
+        // Before a book is added, so that none is taken for one from before there were people.
+        remade = true;
+        oidcPeople = new LinkedHashMap<>();
+      }
       Entry named = find(bookFile.toAbsolutePath());
       // Not following a link, as BookStarter: one whose target is missing is no vacant place.
       if (named == null && Files.exists(bookFile, LinkOption.NOFOLLOW_LINKS)) {
-        named = add(Uid.next(), null, bookFile.toAbsolutePath());
+        named = add(Uid.next(), null, bookFile.toAbsolutePath(), null);
         unsaved = true;
       }
-      if (missing && hasFolder) {
+      if (remade) {
         addFound(folder);
-        remade = true;
       }
       return named == null ? null : named.id();
     } catch (BookListException e) {
@@ -271,6 +332,168 @@ final class BookList {
     }
   }
 
+  // ---- who may open them (server mode) ----------------------------------------------------------
+
+  /** Whether a server has kept this list, so that each book has its people. */
+  synchronized boolean keepsPeople() {
+    return oidcPeople != null;
+  }
+
+  /**
+   * The first time a server keeps the list: everyone with an account may open each book in it, as
+   * they could before. Those who signed in to one through OIDC are added once it is open ({@link
+   * #wantsSignIns}).
+   *
+   * @throws BookListException the file could not be written, and nothing is changed: already logged
+   */
+  synchronized void keepPeople(List<String> accounts) {
+    Map<String, Entry> before = Map.copyOf(books);
+    oidcPeople = new LinkedHashMap<>();
+    books.replaceAll(
+        (_, b) -> new Entry(b.id(), b.name(), b.place(), List.copyOf(accounts), true, null));
+    try {
+      write();
+    } catch (BookListException e) {
+      oidcPeople = null;
+      books.replaceAll((id, _) -> before.get(id));
+      throw failed(log, e);
+    }
+  }
+
+  /** Whether the OIDC sign-ins in this book are still to be read from it, once it is open. */
+  synchronized boolean wantsSignIns(String id) {
+    Entry b = books.get(id);
+    return b != null && b.addSignIns();
+  }
+
+  synchronized boolean isListed(String id) {
+    return books.containsKey(id);
+  }
+
+  /** Whether this person is on the book's list. */
+  synchronized boolean mayOpen(String id, String person) {
+    return peopleOf(id).contains(person);
+  }
+
+  /** Everyone on the book's list; none for a book that is not listed. */
+  synchronized List<String> peopleOf(String id) {
+    Entry b = books.get(id);
+    return b == null || b.people() == null ? List.of() : b.people();
+  }
+
+  /** Everyone who has signed in through OIDC, as far as they are remembered: names by subject. */
+  synchronized Map<String, String> oidcPeople() {
+    return oidcPeople == null ? Map.of() : new LinkedHashMap<>(oidcPeople);
+  }
+
+  /**
+   * The books that nobody may open.
+   *
+   * @param isThere whether a person can still sign in: someone whose account is gone cannot
+   */
+  synchronized List<String> withNobody(Predicate<String> isThere) {
+    return books.values().stream()
+        .filter(b -> peopleOf(b.id()).stream().noneMatch(isThere))
+        .map(Entry::id)
+        .toList();
+  }
+
+  /** Whether some book would be left with nobody without this person. */
+  synchronized boolean isLastOnSome(String person, Predicate<String> isThere) {
+    return books.keySet().stream().anyMatch(id -> isLastOn(id, person, isThere));
+  }
+
+  synchronized boolean isLastOn(String id, String person, Predicate<String> isThere) {
+    List<String> people = peopleOf(id);
+    return people.contains(person)
+        && people.stream().noneMatch(p -> !p.equals(person) && isThere.test(p));
+  }
+
+  /**
+   * Puts someone on these books' lists.
+   *
+   * @throws BookListException the file could not be written, and nothing is changed: already logged
+   */
+  void add(List<String> ids, String person) {
+    changePeople(
+        ids,
+        people -> {
+          Set<String> now = new LinkedHashSet<>(people);
+          now.add(person);
+          return List.copyOf(now);
+        });
+  }
+
+  /**
+   * Takes someone off a book's list.
+   *
+   * @throws BookListException as {@link #add}: a removal that a restart would undo is none
+   */
+  void remove(String id, String person) {
+    changePeople(List.of(id), people -> people.stream().filter(p -> !p.equals(person)).toList());
+  }
+
+  private synchronized void changePeople(List<String> ids, UnaryOperator<List<String>> change) {
+    Map<String, Entry> before = new LinkedHashMap<>(books);
+    for (String id : ids) {
+      books.computeIfPresent(id, (_, b) -> b.openTo(change.apply(b.people())));
+    }
+    if (books.equals(before)) {
+      return;
+    }
+    try {
+      write();
+    } catch (BookListException e) {
+      books.putAll(before);
+      throw failed(log, e);
+    }
+  }
+
+  /**
+   * Someone made the first account with the server's code: they may open every book. People who are
+   * not there any more, as the accounts before were deleted, are dropped. A failed write is logged,
+   * as for {@link #update}: the account is made, and a start that finds a book with nobody helps.
+   */
+  synchronized void openAllTo(String person, Predicate<String> isThere) {
+    books.replaceAll(
+        (_, b) -> {
+          Set<String> people = new LinkedHashSet<>(b.people());
+          people.removeIf(p -> !isThere.test(p));
+          people.add(person);
+          return b.openTo(List.copyOf(people));
+        });
+    save();
+  }
+
+  /**
+   * Takes someone whose account is gone off every list. A failed write is logged only: nobody can
+   * be that person again, as a later account has another {@link UserAccounts.User#person}.
+   */
+  synchronized void forget(String person, String subject) {
+    books.replaceAll(
+        (_, b) -> b.openTo(b.people().stream().filter(p -> !p.equals(person)).toList()));
+    lastUsed.remove(subject);
+    save();
+  }
+
+  /** Notes someone's sign-in through OIDC, and the name the provider has for them now. */
+  synchronized void remember(String subject, String name) {
+    if (oidcPeople == null || name.equals(oidcPeople.put(subject, name))) {
+      return;
+    }
+    Set<String> onAList = new HashSet<>();
+    books.values().forEach(b -> onAList.addAll(b.people()));
+    var others = oidcPeople.keySet().iterator();
+    for (int over = oidcPeople.size() - MAX_OIDC_PEOPLE; over > 0 && others.hasNext(); ) {
+      String other = others.next();
+      if (!other.equals(subject) && !onAList.contains(other)) {
+        others.remove();
+        over--;
+      }
+    }
+    save();
+  }
+
   // ---- what is in the list ----------------------------------------------------------------------
 
   /** Whether the list changed. */
@@ -281,18 +504,41 @@ final class BookList {
         // Listed once it is made. One listed before is missing: it keeps its place in the list.
         return false;
       }
-      add(id, now.name(), bookFile);
+      add(id, now.name(), bookFile, now.maker());
       return true;
     }
-    if (!now.nameKnown() || Objects.equals(known.name(), now.name())) {
-      return false;
+    boolean signInsRead = known.addSignIns() && now.signIns() != null;
+    if (signInsRead) {
+      addSignIns(known, now.signIns());
     }
-    books.put(id, new Entry(id, now.name(), known.place()));
+    if (!now.nameKnown() || Objects.equals(known.name(), now.name())) {
+      return signInsRead;
+    }
+    books.put(id, books.get(id).named(now.name()));
     return true;
   }
 
-  private Entry add(String id, String name, Path bookFile) {
-    Entry entry = new Entry(id, name, placeOf(bookFile));
+  private void addSignIns(Entry known, Map<String, String> signIns) {
+    Set<String> people = new LinkedHashSet<>(known.people());
+    people.addAll(signIns.keySet());
+    if (known.takenOff() != null) {
+      known.takenOff().forEach(people::remove);
+    }
+    signIns.forEach(oidcPeople::putIfAbsent);
+    books.put(
+        known.id(),
+        new Entry(known.id(), known.name(), known.place(), List.copyOf(people), false, null));
+  }
+
+  /**
+   * @param maker the only person on its list, if it keeps people; null for nobody
+   */
+  private Entry add(String id, String name, Path bookFile, String maker) {
+    List<String> people = null;
+    if (keepsPeople()) {
+      people = maker == null ? List.of() : List.of(maker);
+    }
+    Entry entry = new Entry(id, name, placeOf(bookFile), people, false, null);
     books.put(id, entry);
     return entry;
   }
@@ -383,7 +629,7 @@ final class BookList {
     for (Path book : own) {
       if (find(book) == null) {
         String id = book.getParent().getFileName().toString();
-        add(Uid.isValid(id) && !books.containsKey(id) ? id : Uid.next(), nameIn(book), book);
+        add(Uid.isValid(id) && !books.containsKey(id) ? id : Uid.next(), nameIn(book), book, null);
       }
     }
   }
@@ -474,6 +720,47 @@ final class BookList {
         throw invalid(null);
       }
     }
+    checkPeople(content);
+  }
+
+  /** Someone from OIDC who is on a list has a name; a list is kept for every book, or for none. */
+  private static void checkPeople(Content content) {
+    Map<String, String> oidc = content.oidcPeople();
+    if (oidc != null) {
+      oidc.forEach(
+          (subject, name) -> {
+            if (!UserAccounts.User.isFromOidc(subject) || name == null || name.isEmpty()) {
+              throw invalid(null);
+            }
+          });
+    }
+    for (Entry b : content.books()) {
+      if ((b.people() == null) != (oidc == null) || (b.addSignIns() && oidc == null)) {
+        throw invalid(null);
+      }
+      if (b.takenOff() != null
+          && (!b.addSignIns()
+              || b.takenOff().stream()
+                  .anyMatch(
+                      p ->
+                          p == null
+                              || !UserAccounts.User.isFromOidc(p)
+                              || b.people().contains(p)))) {
+        throw invalid(null);
+      }
+      if (oidc != null) {
+        Set<String> once = new HashSet<>();
+        for (String person : b.people()) {
+          if (person == null
+              || !once.add(person)
+              || !(UserAccounts.User.isFromOidc(person)
+                  ? oidc.containsKey(person)
+                  : Uid.isValid(person))) {
+            throw invalid(null);
+          }
+        }
+      }
+    }
   }
 
   private static BookListException invalid(Throwable e) {
@@ -503,7 +790,8 @@ final class BookList {
     try {
       byte[] json =
           JSON.writerWithDefaultPrettyPrinter()
-              .writeValueAsBytes(new Content(FORMAT, List.copyOf(books.values()), lastUsed));
+              .writeValueAsBytes(
+                  new Content(FORMAT, List.copyOf(books.values()), lastUsed, oidcPeople));
       if (json.length > MAX_FILE_BYTES) {
         // It could not be read again.
         throw new IOException();

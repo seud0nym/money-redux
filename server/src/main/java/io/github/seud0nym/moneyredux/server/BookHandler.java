@@ -24,7 +24,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.BiFunction;
+import java.util.function.Function;
 
 /**
  * The book's state, unlock, lock and setup, and encrypting, re-keying, removing the encryption of
@@ -95,27 +95,31 @@ final class BookHandler {
 
   /** Registers every route of this handler. */
   static void install(JavalinConfig cfg) {
-    cfg.routes.get(STATE_PATH, masked(BookHandler::state));
-    cfg.routes.post(UNLOCK_PATH, masked(BookHandler::unlock));
-    cfg.routes.post(LOCK_PATH, masked(BookHandler::lock));
-    cfg.routes.post(SETUP_KEY_PATH, masked(BookHandler::setupKey));
-    cfg.routes.post(SETUP_ENCRYPTED_PATH, masked(BookHandler::setupEncrypted));
-    cfg.routes.post(SETUP_PLAIN_PATH, masked(BookHandler::setupPlain));
-    cfg.routes.post(RECOVERY_KEY_PATH, masked(BookHandler::recoveryKey));
-    cfg.routes.post(CLAIM_PATH, masked(BookHandler::claimRecoveryKey));
-    cfg.routes.post(CONFIRM_PATH, masked(BookHandler::confirmRecoveryKey));
-    cfg.routes.post(ENCRYPT_KEY_PATH, masked(BookHandler::encryptKey));
-    cfg.routes.post(ENCRYPT_PATH, masked(BookHandler::encrypt));
-    cfg.routes.post(ROTATE_KEY_PATH, masked(BookHandler::rotateKey));
-    cfg.routes.post(ROTATE_PATH, masked(BookHandler::rotate));
-    cfg.routes.post(DECRYPT_PATH, masked(BookHandler::decrypt));
-    cfg.routes.post(PASSWORD_PATH, masked(BookHandler::changePassword));
-    cfg.routes.get(MACHINE_KEY_PATH, masked(BookHandler::machineKeyState));
-    cfg.routes.post(MACHINE_KEY_PATH, masked(BookHandler::makeMachineKey));
-    cfg.routes.post(MACHINE_KEY_REVOKE_PATH, masked(BookHandler::revokeMachineKey));
-    cfg.routes.post(BACKUP_PATH, masked(BookHandler::backup));
-    cfg.routes.post(EXPORT_PATH, masked(BookHandler::export));
-    cfg.routes.post(RESTORE_PATH, BookHandler::restore);
+    cfg.routes.get(STATE_PATH, route(BookHandler::state));
+    cfg.routes.post(UNLOCK_PATH, route(BookHandler::unlock));
+    cfg.routes.post(LOCK_PATH, route(BookHandler::lock));
+    cfg.routes.post(SETUP_KEY_PATH, route(BookHandler::setupKey));
+    cfg.routes.post(SETUP_ENCRYPTED_PATH, route(BookHandler::setupEncrypted));
+    cfg.routes.post(SETUP_PLAIN_PATH, route(BookHandler::setupPlain));
+    cfg.routes.post(RECOVERY_KEY_PATH, route(BookHandler::recoveryKey));
+    cfg.routes.post(CLAIM_PATH, route(BookHandler::claimRecoveryKey));
+    cfg.routes.post(CONFIRM_PATH, route(BookHandler::confirmRecoveryKey));
+    cfg.routes.post(ENCRYPT_KEY_PATH, route(BookHandler::encryptKey));
+    cfg.routes.post(ENCRYPT_PATH, route(BookHandler::encrypt));
+    cfg.routes.post(ROTATE_KEY_PATH, route(BookHandler::rotateKey));
+    cfg.routes.post(ROTATE_PATH, route(BookHandler::rotate));
+    cfg.routes.post(DECRYPT_PATH, route(BookHandler::decrypt));
+    cfg.routes.post(PASSWORD_PATH, route(BookHandler::changePassword));
+    cfg.routes.get(MACHINE_KEY_PATH, route(BookHandler::machineKeyState));
+    cfg.routes.post(MACHINE_KEY_PATH, route(BookHandler::makeMachineKey));
+    cfg.routes.post(MACHINE_KEY_REVOKE_PATH, route(BookHandler::revokeMachineKey));
+    cfg.routes.post(BACKUP_PATH, route(BookHandler::backup));
+    cfg.routes.post(EXPORT_PATH, route(BookHandler::export));
+    cfg.routes.post(RESTORE_PATH, ServerApp.forBook(BookHandler::restore));
+  }
+
+  private static Handler route(Handler handler) {
+    return masked(ServerApp.forBook(handler));
   }
 
   /**
@@ -461,7 +465,8 @@ final class BookHandler {
     noStore(ctx);
     requireSafeForSecrets(ctx);
     try (SecretBody body = SecretBody.read(ctx, Set.of(LAST_GROUP))) {
-      ctx.json(holder(ctx).finishEncryptedSetup(body.requiredString(LAST_GROUP)));
+      char[] typed = body.requiredString(LAST_GROUP);
+      ctx.json(runFor(ctx, book -> book.finishEncryptedSetup(typed)));
     }
   }
 
@@ -502,7 +507,7 @@ final class BookHandler {
       if (!Boolean.TRUE.equals(body.bool(CONFIRM_PLAIN))) {
         throw SecretBody.invalid();
       }
-      ctx.json(holder(ctx).setupPlain());
+      ctx.json(runFor(ctx, BookHolder::setupPlain));
     }
   }
 
@@ -1188,7 +1193,7 @@ final class BookHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void backup(Context ctx) {
-    download(ctx, BACKUP_PASSWORD, holder(ctx)::backup, BACKUP_FILE);
+    download(ctx, BACKUP_PASSWORD, BookHolder::backup, BACKUP_FILE);
   }
 
   @OpenApi(
@@ -1239,7 +1244,12 @@ final class BookHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void export(Context ctx) {
-    download(ctx, EXPORT_PASSWORD, holder(ctx)::export, EXPORT_FILE);
+    download(ctx, EXPORT_PASSWORD, BookHolder::export, EXPORT_FILE);
+  }
+
+  /** {@link BookHolder#backup} or {@link BookHolder#export}. */
+  private interface Maker {
+    Path make(BookHolder book, byte[] password, BookHolder.Retyped typed);
   }
 
   /**
@@ -1248,8 +1258,7 @@ final class BookHandler {
    * @param outer the request's field for the password the file is to be opened with
    * @param name what the file is downloaded as
    */
-  private static void download(
-      Context ctx, String outer, BiFunction<byte[], BookHolder.Retyped, Path> make, String name) {
+  private static void download(Context ctx, String outer, Maker make, String name) {
     noStore(ctx);
     requireSafeForSecrets(ctx);
     try (SecretBody body = SecretBody.read(ctx, Set.of(outer, PASSWORD))) {
@@ -1261,7 +1270,7 @@ final class BookHandler {
       byte[] own = password == null ? null : PasswordKey.utf8Nfc(CharBuffer.wrap(password));
       Path file;
       try {
-        file = make.apply(bytes, retyped(ctx, own));
+        file = runFor(ctx, book -> make.make(book, bytes, retyped(ctx, own)));
       } finally {
         Arrays.fill(bytes, (byte) 0);
         if (own != null) {
@@ -1384,16 +1393,14 @@ final class BookHandler {
     byte[] inner = password == null ? null : PasswordKey.utf8Nfc(password);
     char[] typedKey = recoveryKey == null ? null : recoveryKey.toCharArray();
     byte[] own = currentPassword == null ? null : PasswordKey.utf8Nfc(currentPassword);
+    BookState confirmed = confirmed(ctx.formParam(CONFIRM_REPLACE));
     try {
       ctx.json(
-          holder(ctx)
-              .restore(
-                  upload::content,
-                  outer,
-                  inner,
-                  typedKey,
-                  confirmed(ctx.formParam(CONFIRM_REPLACE)),
-                  retyped(ctx, own)));
+          runFor(
+              ctx,
+              book ->
+                  book.restore(
+                      upload::content, outer, inner, typedKey, confirmed, retyped(ctx, own))));
     } finally {
       Arrays.fill(outer, (byte) 0);
       if (inner != null) {
@@ -1441,6 +1448,12 @@ final class BookHandler {
 
   private static BookHolder holder(Context ctx) {
     return ServerApp.book(ctx).holder();
+  }
+
+  /** {@link BookHolder#runFor} whoever the request is from. */
+  private static <T> T runFor(Context ctx, Function<BookHolder, T> action) {
+    BookHolder book = holder(ctx);
+    return book.runFor(SignIn.person(ctx), () -> action.apply(book));
   }
 
   /** Every response of these routes; also set before an error is thrown, so errors carry it. */

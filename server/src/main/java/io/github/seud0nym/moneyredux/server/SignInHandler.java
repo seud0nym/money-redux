@@ -8,6 +8,7 @@ import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.javalin.config.JavalinConfig;
 import io.javalin.http.Context;
+import io.javalin.http.Handler;
 import io.javalin.openapi.HttpMethod;
 import io.javalin.openapi.OpenApi;
 import io.javalin.openapi.OpenApiContent;
@@ -71,8 +72,8 @@ final class SignInHandler {
     cfg.routes.post(REMOVE_USER_PATH, h::removeUser);
     cfg.routes.post(PASSWORD_PATH, h::changePassword);
     cfg.routes.get(BOOK_UNLOCK_PATH, BookHandler.masked(h::bookUnlock));
-    cfg.routes.post(BOOK_UNLOCK_PATH, BookHandler.masked(h::turnOnBookUnlock));
-    cfg.routes.post(BOOK_UNLOCK_OFF_PATH, h::turnOffBookUnlock);
+    cfg.routes.post(BOOK_UNLOCK_PATH, BookHandler.masked(h.forBook(h::turnOnBookUnlock)));
+    cfg.routes.post(BOOK_UNLOCK_OFF_PATH, h.forBook(h::turnOffBookUnlock));
     if (signIn.hasOidc()) {
       cfg.routes.post(Oidc.PATH, h::beginOidc);
       cfg.routes.get(Oidc.CALLBACK_PATH, h::finishOidc);
@@ -198,7 +199,7 @@ final class SignInHandler {
       try {
         UserAccounts.User user = signIn.signIn(ctx, name, password);
         // One at most: trying them all would make a sign-in slower with every book.
-        BookHolder book = books == null ? null : books.forSignIn(user.subject());
+        BookHolder book = books == null ? null : books.forSignIn(user);
         if (book != null) {
           book.unlockWithUserPassword(user.holder(), password);
         }
@@ -266,6 +267,7 @@ final class SignInHandler {
       summary = "Server mode: make the first account with the server's code, and sign in",
       description =
           "The code is in sign-in-code.txt in the server's data folder while there is no account."
+              + " This account may open every book."
               + " Errors: 400 INVALID_REQUEST or USER_NAME_INVALID, 403 SECRET_NEEDS_TLS or"
               + " SIGN_IN_CODE_WRONG, 409 SIGN_IN_ACCOUNT_EXISTS, 429 UNLOCK_THROTTLED"
               + " (retryAfterSeconds).",
@@ -356,7 +358,8 @@ final class SignInHandler {
       operationId = "addUser",
       summary = "Server mode: add an account, after your own password is typed again",
       description =
-          "Errors: 400 INVALID_REQUEST or USER_NAME_INVALID, 401 SIGN_IN_FAILED (your own"
+          "They may open no book until someone shares one with them."
+              + " Errors: 400 INVALID_REQUEST or USER_NAME_INVALID, 401 SIGN_IN_FAILED (your own"
               + " password), 403 SECRET_NEEDS_TLS, 409 USER_EXISTS or NO_SIGN_IN_PASSWORD, 429 UNLOCK_THROTTLED"
               + " (retryAfterSeconds).",
       tags = {"Sign-in"},
@@ -409,9 +412,10 @@ final class SignInHandler {
       operationId = "removeUser",
       summary = "Server mode: remove an account, after your own password is typed again",
       description =
-          "Ends the account's sessions; its settings stay in the book, for an account made again"
-              + " with the name. Errors: 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (your own"
-              + " password), 403 SECRET_NEEDS_TLS, 409 USER_GONE, LAST_USER, NO_SIGN_IN_PASSWORD or BOOK_BUSY, 429"
+          "Ends the account's sessions and takes it off every book; its settings stay in the books,"
+              + " for an account made again with the name. Errors: 400 INVALID_REQUEST, 401 SIGN_IN_FAILED (your own"
+              + " password), 403 SECRET_NEEDS_TLS, 409 USER_GONE, LAST_USER, USER_LAST_ON_BOOK"
+              + " (nobody else may open one of its books), NO_SIGN_IN_PASSWORD or BOOK_BUSY, 429"
               + " UNLOCK_THROTTLED (retryAfterSeconds).",
       tags = {"Sign-in"},
       requestBody =
@@ -640,6 +644,10 @@ final class SignInHandler {
     ctx.json(new SignInUnlock(false));
   }
 
+  private Handler forBook(Handler handler) {
+    return books == null ? handler : ServerApp.forBook(handler);
+  }
+
   private BookHolder book(Context ctx) {
     if (books == null) {
       throw new ApiException(409, ErrorCode.NO_BOOK, Map.of());
@@ -682,7 +690,7 @@ final class SignInHandler {
    * SignIn#subject}).
    */
   private void ensureInBook(Context ctx, UserAccounts.User user) throws Exception {
-    BookHolder book = books == null ? null : books.forSignIn(user.subject());
+    BookHolder book = books == null ? null : books.forSignIn(user);
     if (book == null || book.state() != BookState.UNLOCKED) {
       return;
     }

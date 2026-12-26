@@ -109,9 +109,11 @@ final class NewBookHandler {
     if (!Seed.currentCurrencyCodes().contains(currency)) {
       throw RequestBody.badRequest(BASE_CURRENCY);
     }
+    BookHolder book = ServerApp.book(ctx).holder();
     ctx.json(
-        ServerApp.book(ctx)
-            .holder()
-            .setUpNewBook(name, currency, dsl -> SettingsHandler.currentLocale(ctx, dsl)));
+        book.runFor(
+            SignIn.person(ctx),
+            () ->
+                book.setUpNewBook(name, currency, dsl -> SettingsHandler.currentLocale(ctx, dsl))));
   }
 }

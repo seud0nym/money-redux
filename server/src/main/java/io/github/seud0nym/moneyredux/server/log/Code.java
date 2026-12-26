@@ -35,8 +35,9 @@ public enum Code implements LogCode {
   SIGN_IN_USER_REMOVED("sign_in.user_removed", Level.INFO, EnumSet.noneOf(Field.class)),
   SIGN_IN_PASSWORD_CHANGED("sign_in.password_changed", Level.INFO, EnumSet.noneOf(Field.class)),
   /**
-   * The accounts file or the first account's code file could not be read, written or deleted. At
-   * start the server then stops: a damaged accounts file is never taken for no accounts.
+   * The accounts file, or a file with a code for the operator, could not be read, written or
+   * deleted. At start the server then stops: a damaged accounts file is never taken for no
+   * accounts.
    */
   SIGN_IN_FILE_FAILED("sign_in.file_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
   /** The new accounts file is in use, but a power cut could still bring the old one back. */
@@ -108,6 +109,16 @@ public enum Code implements LogCode {
   BOOKS_FILE_NOT_SYNCED("books.file_not_synced", Level.WARN, EnumSet.of(EXCEPTION)),
   /** The list of books was missing and made again from the books found: how many. */
   BOOKS_LIST_REMADE("books.list_remade", Level.WARN, EnumSet.of(COUNT)),
+  /**
+   * Server mode: nobody may open this many books, as after the list was lost. Someone signed in
+   * types the code in {@code books-code.txt} in the data folder.
+   */
+  BOOKS_NOBODY("books.nobody", Level.WARN, EnumSet.of(COUNT)),
+  /** Someone was put on a book's list, or on those of the books that had nobody; never who. */
+  BOOKS_PERSON_ADDED("books.person_added", Level.INFO, EnumSet.noneOf(Field.class)),
+  BOOKS_PERSON_REMOVED("books.person_removed", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** The connection of a window whose user may not open its book could not be closed. */
+  BOOKS_SOCKET_CLOSE_FAILED("books.socket_close_failed", Level.WARN, EnumSet.of(EXCEPTION)),
   /**
    * A book's name could not be read for the list of books: once for each. The list keeps the name
    * it had, or has none until the book is opened.

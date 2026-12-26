@@ -140,7 +140,8 @@ adds to the network, `Host` and `Origin` rules above, which stay.
   second start by mistake does not replace the one the running server waits for. A setting that holds a password was rejected, as it would stay in the environment and in
   `docker inspect`; so was a code in the log, because logs are shared.
 - **After that, people add each other.** Anyone signed in can add and remove accounts (*Settings → People*), after
-  typing their own password again. There are no roles, so no administrator. The last account cannot be removed.
+  typing their own password again. There are no roles, so no administrator. The last account cannot be removed, nor one
+  that is the last on some book's list (Several books, below).
   A removal names the account by a random id from the list, not by its name (issue #508), so one that was replaced
   while the confirmation was open stays: 409 `USER_GONE`. The ids are made at each start and are not in the accounts
   file, as a restart ends every session, and so every open confirmation.
@@ -258,8 +259,8 @@ Decided in issue #164.
 
 Decided in issue #494 (2026-12-25). **Built so far**: the list (issue #611: `BookList`, `GET /api/books`), and several
 books in it, with requests and windows that name theirs (issue #612: `Books`, `ServedBook`, `BookWindows`; in the web app
-`src/api/whichBook.ts`). Not built yet: the people who may open a book (until then everyone with an account may open
-every one), making, renaming, deleting and sharing a book in the app, several machine keys, and the screen for the list,
+`src/api/whichBook.ts`), and the people who may open each (issue #613: `BookList`, `SignIn`, `BookPeopleHandler`). Not
+built yet: making, renaming and deleting a book in the app, the screen to share one, several machine keys, and the screen for the list,
 which for now appears only when no book is open. In standalone one book is open at a time, as in Money. A server has several
 open at once: each person picks their own, and each book lists who may open it.
 
@@ -298,7 +299,8 @@ open at once: each person picks their own, and each book lists who may open it.
   again from the book `book-file` names and those under `books/`. An encrypted book has a placeholder for a name until it
   is opened; a plain one's is read from it. On a server nobody is on the lists it makes, since who was is not known, and a private book that is not
   encrypted has no other barrier. The start writes a one-time code to `books-code.txt`, as for the first account; someone
-  signed in who types it is put on every book that has nobody, and shares each from there.
+  signed in who types it is put on every book that has nobody, and shares each from there. The same code is written for a book
+  that has nobody for another reason, such as one that a changed `book-file` adds. While there is no account and no OIDC, there is no code: the first account gets every book.
 
 **Which book a request is for**
 
@@ -319,6 +321,15 @@ open at once: each person picks their own, and each book lists who may open it.
   one's own password again, as a change to an account does. Someone who signs in through OIDC has no password here, so
   they confirm without one: their session can already read and change the whole book, and a book they made could
   otherwise never be shared.
+- **The list names a person** by the random id their account has in `sign-in.json` (which also names their wrap in a key
+  file), or by `OIDC:` and their `sub`; not by name, so an account made again with the same name is on no list. Someone on a list whose account
+  is gone, as the accounts file was deleted or replaced by an older copy, counts as nobody, and so does
+  someone from OIDC whom the settings no longer let in. An account cannot be removed while an import it started makes a book (`BOOK_BUSY`).
+- **The list is checked again where it matters**, not only when a request arrives: under the book's lock before its data
+  is read, copied or replaced, and before each message to its windows. A book made or restored while another person's
+  request was on its way is so never shown to them. A change of a password or a key that was let in just before its
+  sender was taken off the list still finishes; it needs the book's password anyway. While an import makes a book, only whoever
+  started it can see it. Taking someone off is refused if it cannot be written, as a restart would undo it.
 - **Whoever makes a book is the only one on its list.** A new account can open nothing until someone shares a book with
   it; the form that adds the account offers to share the book in use.
 - **A book is never left with nobody.** The last person cannot be removed from it, nor can an account be removed that is

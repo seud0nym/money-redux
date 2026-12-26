@@ -20,7 +20,8 @@ import java.util.Map;
 
 /**
  * {@code GET /api/books}: the list of books (docs/architecture.md, Several books), in whatever
- * state they are, and standalone's opening and closing of one. Never a path or a file name.
+ * state they are, on a server only those that whoever is signed in may open; and standalone's
+ * opening and closing of one. Never a path or a file name.
  */
 final class BooksHandler {
 
@@ -32,21 +33,28 @@ final class BooksHandler {
 
   private BooksHandler() {}
 
+  /**
+   * @param signIn server mode's; null in standalone
+   */
   @OpenApi(
       path = PATH,
       methods = HttpMethod.GET,
       operationId = "listBooks",
-      summary = "Every book in the list, and which one a new window shows",
+      summary = "Every book you may open, and which one a new window shows",
       tags = {"Book"},
       responses = {
         @OpenApiResponse(
             status = "200",
             content = {@OpenApiContent(from = ListedBooks.class)})
       })
-  static void list(Context ctx) {
+  static void list(Context ctx, SignIn signIn) {
     Books books = ctx.appData(ServerApp.BOOKS);
+    String person = SignIn.person(ctx);
     Map<String, ServedBook> unlisted = new LinkedHashMap<>();
     for (ServedBook b : books.all()) {
+      if (!books.isOpenTo(b, person)) {
+        continue;
+      }
       unlisted.put(b.id(), b);
       if (b.holderOrNull() instanceof BookHolder open) {
         open.refreshList();
@@ -54,11 +62,19 @@ final class BooksHandler {
     }
     List<ListedBook> out = new ArrayList<>();
     for (BookList.Listed b : books.list().books()) {
+      if (person != null && !books.list().mayOpen(b.id(), person)) {
+        continue;
+      }
       out.add(new ListedBook(b.id(), b.name(), stateOf(unlisted.remove(b.id()))));
     }
     // What is left has no book yet.
     unlisted.keySet().forEach(id -> out.add(new ListedBook(id, null, ListedBookState.NOT_MADE)));
-    ctx.json(new ListedBooks(out, books.current(ctx), books.isStandalone()));
+    ctx.json(
+        new ListedBooks(
+            out,
+            books.current(ctx),
+            books.isStandalone(),
+            signIn != null && signIn.booksCodeNeeded()));
   }
 
   @OpenApi(

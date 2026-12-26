@@ -17,6 +17,8 @@
 # The list of books holds their names and places (docs/architecture.md, Several books).
 books.json
 books.json.tmp
+# The code for a server's books that nobody may open.
+books-code.txt
 # A server's accounts, with names and password hashes, and the code for the first one.
 sign-in.json
 sign-in.json.tmp

@@ -371,7 +371,7 @@ describe('people in Settings', () => {
     server.post.mockResolvedValueOnce(refuse('USER_GONE'))
     await userEvent.type(dialog.getByLabelText('Your own password'), 'CANARY_OWN')
     await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
-    expect(await dialog.findByRole('alert')).toHaveTextContent('nothing was removed')
+    expect(await dialog.findByRole('alert')).toHaveTextContent('nothing was changed')
     expect(server.post).toHaveBeenLastCalledWith('/api/users/remove', {
       id: 'u-2',
       ownPassword: 'CANARY_OWN',

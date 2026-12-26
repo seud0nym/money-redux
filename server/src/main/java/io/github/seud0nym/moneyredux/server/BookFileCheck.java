@@ -19,6 +19,7 @@ final class BookFileCheck {
           SignIn.ACCOUNTS_FILE,
           SignIn.ACCOUNTS_FILE + UserAccounts.TEMP_SUFFIX,
           SignIn.CODE_FILE,
+          SignIn.BOOKS_CODE_FILE,
           BookList.FILE,
           BookList.FILE + BookList.TEMP_SUFFIX,
           BookList.FOLDER);

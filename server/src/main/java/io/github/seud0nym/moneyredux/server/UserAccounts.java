@@ -86,6 +86,19 @@ final class UserAccounts {
     boolean hasPassword() {
       return holder != null;
     }
+
+    /**
+     * Who they are in a book's list of people ({@link BookList}): the account's holder, as an
+     * account made later with the same name is another person's; or else the provider's subject.
+     */
+    String person() {
+      return holder != null ? holder : subject;
+    }
+
+    /** Whether a person or a subject is of someone who signs in through OIDC. */
+    static boolean isFromOidc(String personOrSubject) {
+      return personOrSubject.startsWith(Oidc.SUBJECT_PREFIX);
+    }
   }
 
   private record Account(User user, PasswordKey.Params params, byte[] salt, byte[] hash) {}
@@ -310,7 +323,7 @@ final class UserAccounts {
     };
   }
 
-  private static String newId() {
+  static String newId() {
     return Base64.getUrlEncoder().withoutPadding().encodeToString(random(ID_BYTES));
   }
 

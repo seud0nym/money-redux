@@ -248,6 +248,9 @@ public final class ServerApp {
     if (books != null) {
       books.connect(clock, log);
     }
+    if (signIn != null) {
+      signIn.keepListsOf(books);
+    }
     return Javalin.create(
         cfg -> {
           cfg.startup.showJavalinBanner = false;
@@ -302,16 +305,19 @@ public final class ServerApp {
             cfg.appData(BOOKS, books);
             BookHandler.install(cfg);
             if (books.list() != null) {
-              cfg.routes.get(BooksHandler.PATH, BooksHandler::list);
+              cfg.routes.get(BooksHandler.PATH, ctx -> BooksHandler.list(ctx, signIn));
+              if (signIn != null) {
+                BookPeopleHandler.install(cfg, signIn);
+              }
               if (books.isStandalone()) {
-                // On a server every book is open, to whoever may use it.
+                // On a server every book is open, to whoever is on its list.
                 cfg.routes.post(BooksHandler.OPEN_PATH, BooksHandler::open);
                 cfg.routes.post(BooksHandler.CLOSE_PATH, BooksHandler::close);
               }
             }
             cfg.routes.get(NewBookHandler.PATH, open(NewBookHandler::info));
             // Not under the book's read lock: it takes the write lock.
-            cfg.routes.post(NewBookHandler.PATH, NewBookHandler::create);
+            cfg.routes.post(NewBookHandler.PATH, forBook(NewBookHandler::create));
             // Every route below reads the book: served only while it is unlocked. The import is
             // also served while there is no book, which it then makes (D18.10).
             if (books.importsEnabled()) {
@@ -485,11 +491,22 @@ public final class ServerApp {
     };
   }
 
+  /**
+   * A route of a book, in whatever state it is: refused before anything else if whoever is signed
+   * in may not open the book, so that it is answered as one that does not exist.
+   */
+  static Handler forBook(Handler handler) {
+    return ctx -> {
+      book(ctx);
+      handler.handle(ctx);
+    };
+  }
+
   /** The context attribute that holds the {@link ServedBook} a request or a socket is for. */
   private static final String SERVED_ATTR = "moneyredux.served";
 
   /**
-   * The book a request is for, whether or not it is open.
+   * The book a request is for, whether or not it is open; one that whoever is signed in may open.
    *
    * @throws ApiException 404 {@code NOT_FOUND} or 400 {@code BOOK_NOT_NAMED}, as {@link Books#of}
    */

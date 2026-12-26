@@ -1,8 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
-import static java.nio.charset.StandardCharsets.US_ASCII;
-
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.BookPeople.BookPerson;
 import io.github.seud0nym.moneyredux.server.UserAccounts.FileException;
 import io.github.seud0nym.moneyredux.server.UserAccounts.User;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
@@ -12,14 +11,13 @@ import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.javalin.config.JavalinConfig;
 import io.javalin.http.Context;
+import io.javalin.websocket.WsContext;
 import java.io.IOException;
 import java.nio.CharBuffer;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.time.InstantSource;
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -50,6 +48,10 @@ import org.jooq.DSLContext;
  * <p>Someone's password can also unlock the book, through a wrap in its key file that they turned
  * on ({@link #unlockBook}); it follows each change to their account. This class's lock is always
  * taken before {@link BookHolder}'s, never after.
+ *
+ * <p>Each book's list says who may open it ({@link #keepListsOf}, {@link BookList}). The lists are
+ * changed here, under this class's lock, so that they and the accounts agree: anyone on a list can
+ * put others on it and take them off, and no book is left with nobody.
  */
 public final class SignIn {
 
@@ -58,6 +60,9 @@ public final class SignIn {
 
   /** The code that proves who makes the first account, in the data folder. */
   static final String CODE_FILE = "sign-in-code.txt";
+
+  /** The code for the books that nobody may open, in the data folder. */
+  static final String BOOKS_CODE_FILE = "books-code.txt";
 
   /** The WebSocket's close code when its session has ended (from 4000 on, codes are the app's). */
   static final int SOCKET_SESSION_ENDED = 4401;
@@ -87,17 +92,6 @@ public final class SignIn {
   private static final Set<String> ANY_WINDOW =
       Set.of(SignInHandler.OUT_PATH, BookHandler.LOCK_PATH);
 
-  /** Without the letters that are taken for digits (I, L and O) and U, as in the recovery key. */
-  private static final String CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-  /** 20 characters of 5 bits: 100 bits. */
-  private static final int CODE_CHARS = 20;
-
-  private static final int CODE_GROUP = 5;
-
-  private static final SecureRandom RANDOM = new SecureRandom();
-
-  private final Path codeFile;
   private final Log log;
   private final UnlockThrottle throttle;
   private final Sessions sessions;
@@ -108,8 +102,20 @@ public final class SignIn {
   // Guarded by this, as is what the accounts hold.
   private final UserAccounts accounts;
 
-  /** The first account's code, without its hyphens; null once there is an account. */
-  private byte[] code;
+  /** The first account's; none once there is an account. */
+  private final OneTimeCode code;
+
+  /** The one for books that nobody may open; none if there is no such book. */
+  private final OneTimeCode booksCode;
+
+  /** Whether {@link #booksCode} is waiting; read without the lock. */
+  private volatile boolean booksCodeNeeded;
+
+  /** See {@link #keepListsOf}; null before it, and if the books have no list. */
+  private Books books;
+
+  /** Ids of the people from OIDC, by subject, for the clients: a subject is not shown to them. */
+  private final Map<String, String> oidcIds = new HashMap<>();
 
   private SignIn(
       Path folder,
@@ -120,17 +126,18 @@ public final class SignIn {
       Oidc oidc,
       UserAccounts.FolderSync folderSync) {
     this.oidc = oidc;
-    this.codeFile = folder.resolve(CODE_FILE);
+    this.code = new OneTimeCode(folder.resolve(CODE_FILE));
+    this.booksCode = new OneTimeCode(folder.resolve(BOOKS_CODE_FILE));
     this.log = log;
     this.throttle = throttle;
     this.sessions = new Sessions(clock);
     try {
       this.accounts = new UserAccounts(folder.resolve(ACCOUNTS_FILE), params, log, folderSync);
       if (accounts.isEmpty()) {
-        this.code = writeCode();
+        code.write();
       } else {
         // Left if the server stopped just after the first account was made.
-        Files.deleteIfExists(codeFile);
+        code.drop();
       }
     } catch (IOException | FileException e) {
       throw failed(e);
@@ -255,6 +262,24 @@ public final class SignIn {
     return session == null ? Users.LOCAL : session.user().subject();
   }
 
+  /**
+   * Who the request is from, as a book's list has them ({@link User#person}); null in standalone,
+   * which has no people.
+   */
+  static String person(Context ctx) {
+    return person(ctx.attributeMap());
+  }
+
+  /** As above, for who opened a socket. */
+  static String person(WsContext ctx) {
+    return person(ctx.attributeMap());
+  }
+
+  private static String person(Map<String, Object> attributes) {
+    Sessions.Session session = session(attributes);
+    return session == null ? null : session.user().person();
+  }
+
   Sessions sessions() {
     return sessions;
   }
@@ -272,7 +297,7 @@ public final class SignIn {
   }
 
   /**
-   * Makes the first account and signs in.
+   * Makes the first account and signs in. It may open every book.
    *
    * @param password as {@link PasswordKey#utf8Nfc}; the caller zeroes it, and the code
    * @throws ApiException 409 {@code SIGN_IN_ACCOUNT_EXISTS}, 403 {@code SIGN_IN_CODE_WRONG}, 429
@@ -285,20 +310,17 @@ public final class SignIn {
     String key = BookHandler.clientKey(ctx);
     boolean exempt = BookHandler.exempt(ctx);
     throttle(key, exempt);
-    byte[] typed = codeBytes(typedCode);
-    boolean right = MessageDigest.isEqual(code, typed);
-    Arrays.fill(typed, (byte) 0);
-    if (!right) {
+    if (!code.matches(typedCode)) {
       throw refused(key, exempt, 403, ErrorCode.SIGN_IN_CODE_WRONG);
     }
     throttle.succeeded(key);
     User user = add(name, password);
-    code = null;
-    try {
-      Files.deleteIfExists(codeFile);
-    } catch (IOException e) {
-      // Of no use any more, and deleted at the next start.
-      log.event(Code.SIGN_IN_FILE_FAILED).with(Field.EXCEPTION, e).emit();
+    drop(code);
+    if (books != null) {
+      // Otherwise a server whose accounts file was deleted would lose its books.
+      // People from OIDC stay on the lists while the settings do not let them in.
+      books.list().openAllTo(user.person(), p -> User.isFromOidc(p) || isThere(p));
+      dropBooksCode();
     }
     start(ctx, user);
     return user;
@@ -350,6 +372,11 @@ public final class SignIn {
     } catch (OidcException e) {
       throw refused(e);
     }
+    BookList list = list();
+    if (list != null) {
+      // So that a book can be shared with them.
+      list.remember(arrival.user().subject(), arrival.user().name());
+    }
     start(ctx, arrival.user());
     if (arrival.before() != null) {
       // The browser did not send that session's cookie now: it comes from another site.
@@ -400,7 +427,8 @@ public final class SignIn {
   }
 
   /**
-   * Adds an account, once the user signed in has typed their own password again.
+   * Adds an account, once the user signed in has typed their own password again. It may open no
+   * book until someone shares one with it.
    *
    * @throws ApiException as {@link #signIn} for their own password, and 400 {@code
    *     USER_NAME_INVALID}, 409 {@code USER_EXISTS} or 500 {@code INTERNAL_ERROR}
@@ -412,20 +440,36 @@ public final class SignIn {
 
   /**
    * Removes an account and ends its sessions, once the user signed in has typed their own password
-   * again. Its {@code app_user} row and settings stay in the book; its wrap in the key file goes.
+   * again. It goes off every book's list. Its {@code app_user} row and settings stay in the books;
+   * its wrap in their key files goes.
    *
    * @param id the account's {@link User#id}
    * @param books those whose key files may have the account's wrap
    * @throws ApiException as {@link #signIn} for their own password, and 409 {@code USER_GONE},
-   *     {@code LAST_USER} or {@code BOOK_BUSY}, or 500 {@code INTERNAL_ERROR}: nothing is changed
+   *     {@code LAST_USER}, {@code USER_LAST_ON_BOOK} or {@code BOOK_BUSY}, or 500 {@code
+   *     INTERNAL_ERROR}: nothing is changed
    */
   synchronized void removeUser(Context ctx, byte[] ownPassword, String id, List<BookHolder> books) {
     confirm(ctx, ownPassword);
     User removed = accounts.removable(id);
+    BookList list = list();
+    requireNotLastOnSome(removed);
     try {
-      withWrap(books, removed, null, null, () -> accounts.remove(removed));
+      withWrap(
+          books,
+          removed,
+          null,
+          null,
+          () -> {
+            // Again, now that they can make no book meanwhile.
+            requireNotLastOnSome(removed);
+            accounts.remove(removed);
+          });
     } catch (FileException e) {
       throw internal(e);
+    }
+    if (list != null) {
+      list.forget(removed.person(), removed.subject());
     }
     log.event(Code.SIGN_IN_USER_REMOVED).emit();
     sessions.endAllOf(removed);
@@ -468,14 +512,18 @@ public final class SignIn {
    *     BookHolder#addUserWrap}
    */
   synchronized void unlockBook(
-      Context ctx, byte[] ownPassword, byte[] bookPassword, BookHolder books) {
+      Context ctx, byte[] ownPassword, byte[] bookPassword, BookHolder book) {
     User user = confirm(ctx, ownPassword);
+    // Again, under the lock that keeps the lists as they are: a wrap is only for someone on them.
+    if (!book.isOpenTo(user.person())) {
+      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+    }
     try {
       accounts.keepHolders();
     } catch (FileException e) {
       throw internal(e);
     }
-    books.addUserWrap(
+    book.addUserWrap(
         user.holder(),
         ownPassword,
         accounts.holders(),
@@ -490,12 +538,261 @@ public final class SignIn {
    * @throws ApiException as {@link #signIn} for their own password, and as {@link
    *     BookHolder#removeUserWrap}: it still does
    */
-  synchronized void stopUnlockingBook(Context ctx, byte[] ownPassword, BookHolder books) {
+  synchronized void stopUnlockingBook(Context ctx, byte[] ownPassword, BookHolder book) {
     User user = confirm(ctx, ownPassword);
-    books.removeUserWrap(user.holder());
+    book.removeUserWrap(user.holder());
+  }
+
+  // ---- who may open each book -------------------------------------------------------------------
+
+  /**
+   * Before the app is served: has the lists of people follow the accounts from now on. If no server
+   * has kept the list of books yet, everyone with an account may open each of them. If some book
+   * then has nobody, as after the list was lost, writes the code that lets whoever types it open
+   * it; unless nobody can sign in yet: the first account may open every book.
+   *
+   * @throws FileException a file could not be written: already logged
+   * @throws BookListException as above
+   */
+  synchronized void keepListsOf(Books served) {
+    if (served == null || served.list() == null) {
+      return;
+    }
+    books = served;
+    BookList list = books.list();
+    if (!list.keepsPeople()) {
+      if (!accounts.isEmpty()) {
+        try {
+          // An account from before they had a holder has a new one, which the lists are to name.
+          accounts.keepHolders();
+        } catch (FileException e) {
+          throw failed(e);
+        }
+      }
+      list.keepPeople(accounts.users().stream().map(User::person).toList());
+      books.holders().forEach(BookHolder::updateList);
+    }
+    int nobody = list.withNobody(this::isThere).size();
+    try {
+      if (nobody > 0 && (!accounts.isEmpty() || oidc != null)) {
+        booksCode.write();
+        booksCodeNeeded = true;
+        log.event(Code.BOOKS_NOBODY).with(Field.COUNT, nobody).emit();
+      } else {
+        booksCode.drop();
+      }
+    } catch (IOException e) {
+      throw failed(e);
+    }
+  }
+
+  /** Whether some book has nobody, and the code for it is waiting to be typed. */
+  boolean booksCodeNeeded() {
+    return booksCodeNeeded;
+  }
+
+  /**
+   * Who may open a book, and who else could.
+   *
+   * @throws ApiException 404 {@code NOT_FOUND}: there is no such book, or the user signed in may
+   *     not open it; 409 {@code NO_BOOK}: it is still to be made
+   */
+  synchronized BookPeople bookPeople(Context ctx, String bookId) {
+    requireListed(ctx, bookId);
+    return people(ctx, bookId);
+  }
+
+  /**
+   * Lets someone open a book, once the user signed in, who may, has typed their own password again
+   * if they have one here.
+   *
+   * @param personId theirs in {@link BookPeople}
+   * @param ownPassword null if none was sent
+   * @throws ApiException as {@link #bookPeople}, as {@link #signIn} for their own password, and 400
+   *     {@code INVALID_REQUEST} if it is missing, 409 {@code USER_GONE} or 500 {@code
+   *     INTERNAL_ERROR}: nothing is changed
+   */
+  synchronized BookPeople addBookPerson(
+      Context ctx, String bookId, String personId, byte[] ownPassword) {
+    requireListed(ctx, bookId);
+    confirmIfPassword(ctx, ownPassword);
+    String person = personOf(personId);
+    if (!books.list().mayOpen(bookId, person)) {
+      try {
+        books.list().add(List.of(bookId), person);
+      } catch (BookListException e) {
+        throw internal();
+      }
+      log.event(Code.BOOKS_PERSON_ADDED).emit();
+    }
+    return people(ctx, bookId);
+  }
+
+  /**
+   * As above, takes someone off a book: closes their windows on it, and removes the wrap that lets
+   * their sign-in password unlock it.
+   *
+   * @throws ApiException as {@link #addBookPerson}, and 409 {@code BOOK_LAST_PERSON} or {@code
+   *     BOOK_BUSY}, or 423 {@code BOOK_CLOSED} if the app does not have the book open, so that its
+   *     key file may still have the wrap
+   */
+  synchronized BookPeople removeBookPerson(
+      Context ctx, String bookId, String personId, byte[] ownPassword) {
+    requireListed(ctx, bookId);
+    confirmIfPassword(ctx, ownPassword);
+    String person = personOf(personId);
+    BookList list = books.list();
+    if (list.mayOpen(bookId, person)) {
+      if (list.isLastOn(bookId, person, this::isThere)) {
+        throw new ApiException(409, ErrorCode.BOOK_LAST_PERSON, Map.of());
+      }
+      ServedBook book = books.served(bookId);
+      try {
+        if (User.isFromOidc(person)) {
+          list.remove(bookId, person);
+        } else if (book == null) {
+          throw new ApiException(423, ErrorCode.BOOK_CLOSED, Map.of());
+        } else {
+          book.holder().changeUserWrap(person, null, null, () -> list.remove(bookId, person));
+        }
+      } catch (BookListException e) {
+        throw internal();
+      }
+      log.event(Code.BOOKS_PERSON_REMOVED).emit();
+      if (book != null) {
+        book.windows().closeOthers();
+      }
+    }
+    return people(ctx, bookId);
+  }
+
+  /**
+   * Lets the user signed in open every book that nobody may, with the code that only the server's
+   * operator can read. It works once.
+   *
+   * @throws ApiException 409 {@code BOOKS_CODE_NOT_NEEDED}, 403 {@code BOOKS_CODE_WRONG}, 429
+   *     {@code UNLOCK_THROTTLED} or 500 {@code INTERNAL_ERROR}
+   */
+  synchronized void openBooksWithCode(Context ctx, char[] typedCode) {
+    if (!booksCode.isWaiting()) {
+      throw new ApiException(409, ErrorCode.BOOKS_CODE_NOT_NEEDED, Map.of());
+    }
+    User user = session(ctx.attributeMap()).user();
+    // Counted for the user, as their own password is, but apart from it.
+    String key = "\n\n" + user.subject();
+    throttle(key, true);
+    if (!booksCode.matches(typedCode)) {
+      throw refused(key, true, 403, ErrorCode.BOOKS_CODE_WRONG);
+    }
+    throttle.succeeded(key);
+    try {
+      books.list().add(books.list().withNobody(this::isThere), user.person());
+    } catch (BookListException e) {
+      throw internal();
+    }
+    log.event(Code.BOOKS_PERSON_ADDED).emit();
+    dropBooksCode();
   }
 
   // ---- inside; callers hold the lock ------------------------------------------------------------
+
+  private BookList list() {
+    return books == null ? null : books.list();
+  }
+
+  /**
+   * Whether a person on a book's list can still sign in: an account can be gone if the accounts
+   * file was deleted, or replaced by an earlier copy, and only those whom the settings let in come
+   * from OIDC. Whether the provider still has someone is not known here.
+   */
+  private boolean isThere(String person) {
+    return User.isFromOidc(person)
+        ? oidc != null && oidc.allows(person)
+        : accounts.users().stream().anyMatch(u -> u.person().equals(person));
+  }
+
+  private void requireNotLastOnSome(User user) {
+    if (list() != null && list().isLastOnSome(user.person(), this::isThere)) {
+      throw new ApiException(409, ErrorCode.USER_LAST_ON_BOOK, Map.of());
+    }
+  }
+
+  private void requireListed(Context ctx, String bookId) {
+    String person = person(ctx);
+    if (books.list().isListed(bookId)) {
+      if (!books.list().mayOpen(bookId, person)) {
+        throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+      }
+      return;
+    }
+    ServedBook book = books.served(bookId);
+    boolean toBeMade = book != null && books.isOpenTo(book, person);
+    throw toBeMade
+        ? new ApiException(409, ErrorCode.NO_BOOK, Map.of())
+        : new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+  }
+
+  private BookPeople people(Context ctx, String bookId) {
+    String self = person(ctx);
+    List<BookPerson> people = new ArrayList<>();
+    List<BookPerson> others = new ArrayList<>();
+    for (User u : accounts.users()) {
+      (books.list().mayOpen(bookId, u.person()) ? people : others)
+          .add(new BookPerson(u.id(), u.name(), u.person().equals(self), false));
+    }
+    books
+        .list()
+        .oidcPeople()
+        .forEach(
+            (subject, name) ->
+                (books.list().mayOpen(bookId, subject) ? people : others)
+                    .add(new BookPerson(oidcId(subject), name, subject.equals(self), true)));
+    return new BookPeople(people, others);
+  }
+
+  private String oidcId(String subject) {
+    return oidcIds.computeIfAbsent(subject, _ -> UserAccounts.newId());
+  }
+
+  /** The {@link User#person} with this id in {@link BookPeople}. */
+  private String personOf(String id) {
+    for (User u : accounts.users()) {
+      if (u.id().equals(id)) {
+        return u.person();
+      }
+    }
+    for (String subject : books.list().oidcPeople().keySet()) {
+      if (oidcId(subject).equals(id)) {
+        return subject;
+      }
+    }
+    throw new ApiException(409, ErrorCode.USER_GONE, Map.of());
+  }
+
+  /** {@link #confirm}, but for someone who has no password here, whose session has to do. */
+  private void confirmIfPassword(Context ctx, byte[] ownPassword) {
+    if (!session(ctx.attributeMap()).user().hasPassword()) {
+      return;
+    }
+    if (ownPassword == null) {
+      throw SecretBody.invalid();
+    }
+    confirm(ctx, ownPassword);
+  }
+
+  private void dropBooksCode() {
+    booksCodeNeeded = false;
+    drop(booksCode);
+  }
+
+  private void drop(OneTimeCode used) {
+    try {
+      used.drop();
+    } catch (IOException e) {
+      // Of no use any more, and deleted at the next start.
+      log.event(Code.SIGN_IN_FILE_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+  }
 
   /**
    * Makes a change to an account together with the one to its wrap in each book. Each book's key
@@ -599,6 +896,11 @@ public final class SignIn {
 
   private ApiException internal(FileException e) {
     failed(e);
+    return internal();
+  }
+
+  /** After a failure that is already logged. */
+  private static ApiException internal() {
     return new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
   }
 
@@ -623,34 +925,5 @@ public final class SignIn {
         .addHeader(
             "Set-Cookie",
             cookieName(ctx) + "=" + token + "; Path=/; HttpOnly; SameSite=Strict" + secure + more);
-  }
-
-  // ---- the first account's code -----------------------------------------------------------------
-
-  /** A new code, in its file for the operator; returned as it is compared. */
-  private byte[] writeCode() throws IOException {
-    byte[] made = new byte[CODE_CHARS];
-    StringBuilder shown = new StringBuilder();
-    for (int i = 0; i < CODE_CHARS; i++) {
-      char c = CODE_ALPHABET.charAt(RANDOM.nextInt(CODE_ALPHABET.length()));
-      made[i] = (byte) c;
-      shown.append(i > 0 && i % CODE_GROUP == 0 ? "-" : "").append(c);
-    }
-    UserAccounts.writeNew(codeFile, shown.append('\n').toString().getBytes(US_ASCII));
-    return made;
-  }
-
-  /** A typed code as it is compared: upper case, without hyphens and spaces. */
-  private static byte[] codeBytes(char[] typed) {
-    byte[] out = new byte[typed.length];
-    int n = 0;
-    for (char c : typed) {
-      if (c != '-' && !Character.isWhitespace(c)) {
-        // Anything that is not ASCII is in no code.
-        char upper = Character.toUpperCase(c);
-        out[n++] = upper < 128 ? (byte) upper : 0;
-      }
-    }
-    return Arrays.copyOf(out, n);
   }
 }

@@ -319,24 +319,27 @@ public final class Books implements AutoCloseable {
   /**
    * The book a request is for.
    *
-   * @throws ApiException 404 {@code NOT_FOUND}: there is no such book; 400 {@code BOOK_NOT_NAMED}:
-   *     none is named, and there is more than one it could mean
+   * @throws ApiException 404 {@code NOT_FOUND}: there is no such book, or whoever is signed in may
+   *     not open it; 400 {@code BOOK_NOT_NAMED}: none is named, and there is not exactly one they
+   *     may open
    */
   ServedBook of(Context ctx) {
-    return named(ctx.header(HEADER));
+    return named(ctx.header(HEADER), SignIn.person(ctx));
   }
 
   /** As above for a WebSocket's upgrade; null for a window that shows the list. */
   ServedBook ofSocket(Context ctx) {
     String id = ctx.queryParam(SOCKET_PARAM);
-    return SOCKET_NO_BOOK.equals(id) ? null : named(id);
+    return SOCKET_NO_BOOK.equals(id) ? null : named(id, SignIn.person(ctx));
   }
 
-  private ServedBook named(String id) {
+  private ServedBook named(String id, String person) {
     if (id != null) {
-      return known(id);
+      ServedBook book = known(id);
+      requireOpenTo(book, person);
+      return book;
     }
-    ServedBook only = only();
+    ServedBook only = only(person);
     if (only == null) {
       throw new ApiException(400, ErrorCode.BOOK_NOT_NAMED, Map.of());
     }
@@ -351,21 +354,47 @@ public final class Books implements AutoCloseable {
     return book;
   }
 
-  /** The one book there is; null if there are more. */
-  private ServedBook only() {
-    return books.size() == 1 ? books.values().iterator().next() : null;
+  /**
+   * Whether this person may use a book: always in standalone, where nobody signs in, and else if
+   * they are on its list ({@link BookHolder#isOpenTo}).
+   *
+   * @param person as {@link UserAccounts.User#person}, or null
+   */
+  boolean isOpenTo(ServedBook book, String person) {
+    BookHolder holder = book.holderOrNull();
+    if (holder != null) {
+      return holder.isOpenTo(person);
+    }
+    // One that is not listed and not open is still to be made.
+    return person == null
+        || list == null
+        || !list.isListed(book.id())
+        || list.mayOpen(book.id(), person);
+  }
+
+  /** Answered as a book that does not exist, so that nobody learns that it does. */
+  void requireOpenTo(ServedBook book, String person) {
+    if (!isOpenTo(book, person)) {
+      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+    }
+  }
+
+  /** The one book this person may open; null if there are more, or none. */
+  private ServedBook only(String person) {
+    List<ServedBook> open = books.values().stream().filter(b -> isOpenTo(b, person)).toList();
+    return open.size() == 1 ? open.getFirst() : null;
   }
 
   /**
    * The book a sign-in may unlock: the one this person used last. Whoever has used none yet, as
-   * before there was a list, has the only book there is.
+   * before there was a list, has the only book they may open.
    *
-   * @return null if there is none, or it is not open
+   * @return null if there is none, they may not open it any more, or the app does not have it open
    */
-  BookHolder forSignIn(String subject) {
-    String last = list == null ? null : list.lastUsedBy(subject);
-    ServedBook book = last == null ? only() : books.get(last);
-    return book == null ? null : book.holderOrNull();
+  BookHolder forSignIn(UserAccounts.User user) {
+    String last = list == null ? null : list.lastUsedBy(user.subject());
+    ServedBook book = last == null ? only(user.person()) : books.get(last);
+    return book == null || !isOpenTo(book, user.person()) ? null : book.holderOrNull();
   }
 
   /** The id of the book a new window shows ({@link ListedBooks}); null for the list. */
@@ -375,7 +404,8 @@ public final class Books implements AutoCloseable {
       return open == null ? null : open.id();
     }
     String last = list.lastUsedBy(SignIn.subject(ctx));
-    return last != null && books.containsKey(last) ? last : null;
+    ServedBook book = last == null ? null : books.get(last);
+    return book != null && isOpenTo(book, SignIn.person(ctx)) ? last : null;
   }
 
   boolean isStandalone() {
@@ -384,12 +414,13 @@ public final class Books implements AutoCloseable {
 
   /**
    * The schema version of the book the request names, or of the only one; null if there is no such
-   * book, or it is not open.
+   * book, whoever is signed in may not open it, or it is not open.
    */
   Integer schemaVersion(Context ctx) {
     String id = ctx.header(HEADER);
-    ServedBook book = id == null ? only() : books.get(id);
-    BookHolder holder = book == null ? null : book.holderOrNull();
+    String person = SignIn.person(ctx);
+    ServedBook book = id == null ? only(person) : books.get(id);
+    BookHolder holder = book == null || !isOpenTo(book, person) ? null : book.holderOrNull();
     return holder == null ? null : holder.schemaVersion();
   }
 
@@ -397,6 +428,11 @@ public final class Books implements AutoCloseable {
 
   Collection<ServedBook> all() {
     return books.values();
+  }
+
+  /** The one with this id; null if the server serves none, whether or not the list has one. */
+  ServedBook served(String id) {
+    return books.get(id);
   }
 
   /** The one at the place {@code book-file} names, or null. */
@@ -438,7 +474,7 @@ public final class Books implements AutoCloseable {
 
   /** Has the running app's windows told of the books from now on. */
   void connect(Clock clock, Log appLog) {
-    books.values().forEach(b -> b.connect(clock, appLog));
+    books.values().forEach(b -> b.connect(clock, appLog, person -> isOpenTo(b, person)));
   }
 
   /**

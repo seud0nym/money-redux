@@ -101,24 +101,55 @@ book yet, or share one: a book is in the list because it was the one `book-file`
   closes it in every window; a server does not have these two. Its only book still stops the start if it cannot be opened.
 - **A request names its book** by id in the header `X-MoneyRedux-Book`, and a WebSocket in its address
   (`/api/ws?book=<id>`). With a single book neither is needed, so scripts written for one go on working. With more, a
-  request that names none answers 400 `BOOK_NOT_NAMED`. `/api/books`, `/api/health`, `/api/about` and the sign-in are for no
+  request that names none answers 400 `BOOK_NOT_NAMED`. On a server only the books you may open count. `/api/books`, `/api/health`, `/api/about` and the sign-in are for no
   book and ignore it.
 - **An import's working files** are in `import-tmp/<id>/` in the data folder, and one import runs at a time in the whole
   server (409 `IMPORT_ELSEWHERE`).
 
 - **`books.json`** in the data folder lists the books, each with an id the app makes, its name and where its file is, and
-  holds the book each person used last. Only the app's user can read it. **The names are not encrypted**, so that they can be shown while
+  holds the book each person used last, and on a server who may open each (below). Only the app's user can read it. **The names are not encrypted**, so that they can be shown while
   a book is locked. An encrypted book's name is added when it is first opened.
 - The first start makes it, with the book already in use where it is, and the empty folder `books/` for further books.
 - **If it is damaged the app does not start** (`books.file_failed`, with `UNREADABLE` or `INVALID`). Put it back from a copy
   of the data folder, or delete it: the next start makes it again from the `book-file` book and those in `books/`. It logs
   the warning `books.list_remade` with how many it found, and `books.name_not_read` for each whose name it could not
   read. The books themselves are not touched. A book that is somewhere else is listed again when `book-file` names it.
+  On a server nobody may then open the books until someone types the code in `books-code.txt` (below).
 - `books.file_failed` with `WRITE_FAILED` stops only a start that has to make the file, or that finds one others can read
   and cannot make it private again. Later the app goes on, and writes the file again with the next change.
-- `GET /api/books` gives each book's id, name and state, never where it is, and which one a new window shows
-  (`current`). The states are `OPEN`, `REKEYING`, `LOCKED`, `CLOSED`, `DAMAGED`, `MISSING`, `UNREADABLE`, `IN_USE` (another
+- `GET /api/books` gives the id, name and state of each book, on a server of those you may open, never where it is, and
+  which one a new window shows (`current`). The states are `OPEN`, `REKEYING`, `LOCKED`, `CLOSED`, `DAMAGED`, `MISSING`, `UNREADABLE`, `IN_USE` (another
   app has it), `NOT_SERVED` (on a server: outside the data folder) and `NOT_MADE` (setup makes it).
+
+### Who may open a book
+
+Server mode only. Each book in `books.json` lists the people who may open it. For anyone else it does not exist: it is
+not in their list, and each of its routes and its live connection answer 404. Being on the list does not unlock an
+encrypted book, which still needs its password. That there is some book you may not open, though not which, shows in two
+places: an account that is the only one on a book cannot be removed, and the app asks for a code while a book has nobody.
+
+- **After an upgrade** from a version without these lists, everyone who has an account may open the books that are there.
+  People who signed in to a book through an OIDC provider are added when it is first open.
+- **A new account is on no list.** The first account, made with the server's code, is on every book's. Whoever makes a
+  book is the only one on its list.
+- **Anyone on a book's list can share it**, and take people off it, themselves included; not the last one
+  (409 `BOOK_LAST_PERSON`). An account that is the only one on some book cannot be removed (409 `USER_LAST_ON_BOOK`).
+  Taking someone off closes their windows on the book, and their sign-in password no longer unlocks it. Replace the
+  recovery key and the password too if they know the book's password and could have a copy of its files.
+- **There is no screen for it yet**, only these routes. `<id>` is the book's, from `GET /api/books`:
+  - `GET /api/books/<id>/people` gives the `people` on the list and the `others` it could be shared with, each with an `id` and a name. Someone whose OIDC
+    provider gives no name is shown by their `sub`, as nobody could tell who it is otherwise.
+  - `POST /api/books/<id>/people` with `{"id": …, "ownPassword": …}` adds someone, and `POST /api/books/<id>/people/remove` takes them
+    off. `ownPassword` is your own sign-in password; leave it out if you signed in through an OIDC provider.
+- **If the list was lost** and made again, nobody is on it. The start writes a one-time code to `books-code.txt` in the
+  data folder, readable by the server's user only, and logs the warning `books.nobody` with the number of books.
+  Someone signed in sends it to `POST /api/books/code` as `{"code": …}`, and may then open every book that has nobody. In
+  a container: `docker exec money-redux cat /data/books-code.txt`. The file is deleted once the code is used, and each start
+  writes a new one until then. The same happens to a book that a changed `book-file` adds to the list, if the accounts
+  file is replaced by an older copy without the people on a book, and if single sign-on is turned off, or
+  no longer lets them in, when only people who used it are on one. With no account and no OIDC provider there is no
+  code: the first account gets every book. The list counts as lost only if the folder `books/` is there, so copy that folder
+  too, even if it is empty: without both, the start takes the server for one from before the lists.
 
 ### Crash files
 
@@ -221,16 +252,16 @@ an OIDC provider if one is set (Single sign-on, below). Code:
   browser and type the code with a name and a password. In a container:
   `docker exec money-redux cat /data/sign-in-code.txt`. The file is deleted once the account is made.
 - **Other people.** *Settings → People* lists the accounts, and adds and removes them, after you type your own
-  password. Everyone who signs in can use everything; there are no roles. Removing an account signs that person out
-  everywhere. Their own settings stay in the book for if the name is added again.
+  password. There are no roles. A new account can open no book until someone shares one with it
+  ([Who may open a book](#who-may-open-a-book)). Removing an account signs that person out everywhere and takes them off every book. Their own settings stay in the books for if the name is added again.
 - **Your own password.** *Settings → People → Change your password*, on your own line, takes the password you have now and the
   new one twice. Your sessions elsewhere end; the browser that made the change stays signed in, with a new cookie (the old one stops working ten
   seconds later).
 - **Unlocking the book when you sign in.** After a restart an encrypted book is locked until someone types its password.
   *Settings → People → Unlock the book when you sign in* lets your own password do that too: turn it on with your
-  password and the book's. From then on, signing in opens a locked book for everyone, also after *Lock now*. It follows a change of
+  password and the book's. From then on, signing in opens a locked book for everyone on its list, also after *Lock now*. It follows a change of
   your password, and ends when your
-  account is removed, when the recovery key is replaced, when the book's password is changed with the recovery key, and
+  account is removed or taken off the book, when the recovery key is replaced, when the book's password is changed with the recovery key, and
   when a backup is restored; turn it on again afterwards. Whoever gets the book and its `.keys` file, from a copy of the data
   folder for example, can then guess at your sign-in password as well as the book's, so it must be a strong one. A
   backup made with *Settings → Backup* does not hold it. For a server that must open the book with nobody there, use a
@@ -239,8 +270,10 @@ an OIDC provider if one is set (Single sign-on, below). Code:
   in: put a proxy that adds TLS in front, or accept the risk with `allow-plain-secrets=true`. In a container even the
   host's own browser is another machine, because its requests arrive from the container network's gateway.
 - **Forgotten passwords.** A password cannot be changed without the current one, even where you are still signed in.
-  Someone else who can sign in removes the account and adds it again. If nobody can, stop the
-  server, delete `sign-in.json` from the data folder and start it: it writes a new code for a first account. The books
+  Someone else who can sign in removes the account, adds it again and shares their books with it. If nobody can, or the
+  account is the only one that may open some book, stop the
+  server, delete `sign-in.json` from the data folder and start it: it writes a new code for a first account, which may
+  open every book. Everyone else needs a new account too, and is on no list. The books
   are not touched, and an encrypted book still needs its own password.
 - **`sign-in.json`** holds the names and Argon2id hashes of the passwords, readable by the server's user only. It is not in the book or in
   a backup made with *Settings → Backup*, so a server restored on a new machine starts with a first account again. A
@@ -283,14 +316,15 @@ Keycloak, Pocket ID or Google. Local accounts go on working beside it. Code: `Oi
    provider lets use this client. A `sub` is the id the provider gives a person, often not their name or email address;
    the provider's administration pages show it, or say what it is made from. Use `*` only if the provider is the
    household's own, or limits by itself who may use the client: with Google, `*` is everyone with a Google account who
-   can reach the server. Everyone who signs in can use everything.
+   can reach the server. Whoever signs in can open no book until someone shares one with them.
 
 What to know:
 
 - **It does not unlock the book.** The app never sees the password typed at the provider. An encrypted book that is
   locked needs its own password, or a machine key (below) for a server that opens it with nobody there.
 - **No password here.** Someone who signs in this way is not in the list of *Settings → People*, and cannot add or
-  remove people there, as that asks for one's own password. They have their own language and date settings.
+  remove people there, as that asks for one's own password. A book can be shared with them once they have signed in, and
+  they can share the books they may open. They have their own language and date settings.
 - **A proxy's access log** records the address the browser comes back to, with a one-time code in it. The code is of no
   use without the client secret and what this server keeps in memory.
 - **It needs TLS or loopback**, as signing in with a password does (Secrets over TLS, below).
@@ -301,9 +335,9 @@ What to know:
   first one with `sign-in-code.txt` (above), which is written until there is.
 - **A provider with a certificate of its own** (a private CA): Java must trust the CA. Add it to a trust store and name
   that with `-Djavax.net.ssl.trustStore=<file>`, in the container through `JAVA_TOOL_OPTIONS`.
-- **What the app keeps** is the `sub` and the name the provider gives, in the book beside the person's settings, so also
-  in its backups. No token is kept. The issuer is not kept, so with another provider, someone there who has the same
-  `sub` gets those settings.
+- **What the app keeps** is the `sub` and the name the provider gives, in `books.json` and in the book beside the person's
+  settings, so also in its backups. No token is kept. The issuer is not kept, so with another provider, someone there who has the same
+  `sub` gets those settings and may open the same books.
 - **When it fails**, the screen says so in general and the log says why, as `sign_in.oidc_failed` with `oidc_reason`:
 
 | `oidc_reason` | What to look at |
@@ -321,7 +355,8 @@ What to know:
 
 Decision: `docs/schema-design.md` D18.5. In server mode a password or a key must not cross the network in clear, in a
 request or in a response. Every route that carries one (signing in, with a password or through an OIDC provider, the
-first account, adding and removing accounts, letting a sign-in password unlock the book, unlock, setup, encrypt, remove
+first account, adding and removing accounts, sharing a book and taking someone off it, the code for books that nobody
+may open, letting a sign-in password unlock the book, unlock, setup, encrypt, remove
 encryption, change password, replace the recovery key, *Show recovery key*, the machine key, every import of a Money
 file, with a password or without, the claim and confirmation of its recovery key, backup, export and restore, and *Lock now*,
 which only a window that could unlock again may use) answers 403 `SECRET_NEEDS_TLS` unless:

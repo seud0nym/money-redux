@@ -10,17 +10,23 @@ import io.javalin.websocket.WsContext;
 import java.time.Clock;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * The windows that show one book, by their WebSockets, and all that is pushed to them: the book's
  * state, its import's progress and the changes to its data. No other book's windows are here, so
- * none gets news of it.
+ * none gets news of it, nor does a window of someone who may no longer open the book, or who had it
+ * open to make it when someone else did: each is closed before anything is sent.
  */
 final class BookWindows {
+
+  /** The WebSocket's close code when whoever opened it may not open the book (any more). */
+  static final int SOCKET_BOOK_GONE = 4404;
 
   private final String id;
   private final Log log;
   private final AutoEnter autoEnter;
+  private final Predicate<String> isOpenTo;
   private final Set<WsContext> sockets = ConcurrentHashMap.newKeySet();
   private final Object messages = new Object();
 
@@ -37,8 +43,11 @@ final class BookWindows {
   /**
    * @param id the book's
    * @param shown its state before {@link #follow}
+   * @param isOpenTo whether a person ({@link UserAccounts.User#person}; null in standalone) may
+   *     open the book; asked under this class's lock, so it must not wait for the book
    */
-  BookWindows(String id, BookStatus shown, Clock clock, Log log) {
+  BookWindows(String id, BookStatus shown, Clock clock, Log log, Predicate<String> isOpenTo) {
+    this.isOpenTo = isOpenTo;
     this.id = id;
     this.shown = shown;
     this.log = log;
@@ -69,7 +78,7 @@ final class BookWindows {
         return;
       }
       shown = holder.status();
-      broadcast(sockets, BookHandler.BookMessage.of(id, shown), log, Code.IMPORT_PROGRESS_FAILED);
+      send(BookHandler.BookMessage.of(id, shown), Code.IMPORT_PROGRESS_FAILED);
     }
   }
 
@@ -87,11 +96,11 @@ final class BookWindows {
           || (shown.state() != BookState.UNLOCKED && shown.state() != BookState.NO_BOOK)) {
         return;
       }
-      broadcast(sockets, ImportHandler.ImportMessage.of(status), log, Code.IMPORT_PROGRESS_FAILED);
+      send(ImportHandler.ImportMessage.of(status), Code.IMPORT_PROGRESS_FAILED);
       if (shown.newBook() && done) {
         // The import made the book row. Not from the holder: see above.
         shown = shown.named();
-        broadcast(sockets, BookHandler.BookMessage.of(id, shown), log, Code.IMPORT_PROGRESS_FAILED);
+        send(BookHandler.BookMessage.of(id, shown), Code.IMPORT_PROGRESS_FAILED);
       }
     }
   }
@@ -113,7 +122,7 @@ final class BookWindows {
   private void tell(ChangeMessage message) {
     synchronized (messages) {
       if (shown.state() == BookState.UNLOCKED) {
-        broadcast(sockets, message, log, Code.CHANGE_BROADCAST_FAILED);
+        send(message, Code.CHANGE_BROADCAST_FAILED);
       }
     }
   }
@@ -132,6 +141,11 @@ final class BookWindows {
 
   void add(WsContext ctx) {
     synchronized (messages) {
+      if (!isOpenTo.test(SignIn.person(ctx))) {
+        // Taken off the book's list since the upgrade was let through.
+        closeGone(ctx);
+        return;
+      }
       // The state only: while locked, no book data goes over the socket. Before the window is one
       // of those told anything else, so it comes first.
       try {
@@ -145,6 +159,33 @@ final class BookWindows {
 
   void remove(WsContext ctx) {
     sockets.remove(ctx);
+  }
+
+  /** Closes the windows of whoever may not open the book any more. */
+  void closeOthers() {
+    // Under the monitor of add, so that no window that passed its check a moment ago is missed.
+    synchronized (messages) {
+      for (WsContext ctx : sockets) {
+        if (!isOpenTo.test(SignIn.person(ctx))) {
+          sockets.remove(ctx);
+          closeGone(ctx);
+        }
+      }
+    }
+  }
+
+  private void closeGone(WsContext ctx) {
+    try {
+      ctx.closeSession(SOCKET_BOOK_GONE, "");
+    } catch (RuntimeException e) {
+      log.event(Code.BOOKS_SOCKET_CLOSE_FAILED).with(Field.EXCEPTION, e).emit();
+    }
+  }
+
+  /** Under {@code messages}: to every window of someone who may still open the book. */
+  private void send(Object message, Code failed) {
+    closeOthers();
+    broadcast(sockets, message, log, failed);
   }
 
   /**

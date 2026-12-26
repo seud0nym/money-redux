@@ -10,6 +10,11 @@ import java.util.List;
  *     one this person used last. Null if there is none: the window shows the list
  * @param oneAtATime standalone: only one book is open at a time, and is opened and closed by
  *     request. A server has every book it can open open
+ * @param codeNeeded on a server: some book has nobody who may open it, as after the list of books
+ *     was lost, and waits for the code in the server's data folder ({@link BookPeopleHandler})
  */
 public record ListedBooks(
-    List<ListedBook> books, @OpenApiNullable String current, boolean oneAtATime) {}
+    List<ListedBook> books,
+    @OpenApiNullable String current,
+    boolean oneAtATime,
+    boolean codeNeeded) {}

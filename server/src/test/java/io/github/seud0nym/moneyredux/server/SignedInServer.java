@@ -20,7 +20,8 @@ import org.eclipse.jetty.server.Request;
 /**
  * The app as {@link ServerApp#create} makes it, for tests that are not about signing in. In server
  * mode someone is signed in: their session's cookie is added to every request as it arrives, the
- * WebSocket's upgrade included, so each still passes the real check. Standalone is left as it is.
+ * WebSocket's upgrade included, so each still passes the real check. They may open every book that
+ * is there at the start. Standalone is left as it is.
  */
 public final class SignedInServer {
 
@@ -92,22 +93,30 @@ public final class SignedInServer {
       return ServerApp.create(config, log, windows, guard, books, clock, extra);
     }
     SignIn signIn = signIn(log);
-    String token = signIn.sessions().start(new UserAccounts.User(SUBJECT, NAME, "id", Uid.next()));
-    return ServerApp.create(
-        config,
-        log,
-        windows,
-        guard,
-        signIn,
-        books,
-        clock,
-        cfg -> {
-          cfg.jetty.modifyHttpConfiguration(
-              http -> http.addCustomizer((request, response) -> withCookie(request, token)));
-          if (extra != null) {
-            extra.accept(cfg);
-          }
-        });
+    UserAccounts.User user = new UserAccounts.User(SUBJECT, NAME, "id", Uid.next());
+    String token = signIn.sessions().start(user);
+    Javalin app =
+        ServerApp.create(
+            config,
+            log,
+            windows,
+            guard,
+            signIn,
+            books,
+            clock,
+            cfg -> {
+              cfg.jetty.modifyHttpConfiguration(
+                  http -> http.addCustomizer((request, response) -> withCookie(request, token)));
+              if (extra != null) {
+                extra.accept(cfg);
+              }
+            });
+    if (books != null && books.list() != null) {
+      books
+          .list()
+          .add(books.list().books().stream().map(BookList.Listed::id).toList(), user.person());
+    }
+    return app;
   }
 
   /** A sign-in with no accounts, whose files are not kept. */

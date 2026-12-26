@@ -62,11 +62,14 @@ never exported in clear (`docs/schema-design.md`, D11):
      that refuses an existing file or symlink, then renamed into place.
 6. **Secrets.** The Money password comes from an environment variable or a prompt, never from an argument or a file in
    the repo, and is never logged. Nor are the names, passwords and session tokens of the people who sign in to a server,
-   the first account's code, or anything an OIDC provider sends (the `sub`, a code, a token, an error text) and the
+   the first account's code and the one for books that nobody may open, or anything an OIDC provider sends (the `sub`, a code, a token, an error text) and the
    client secret (`docs/architecture.md`, Sign-in): none is in a log, or in an error's parameters.
-7. **The list of books.** `books.json` in the data folder holds the books' names, ids and places and who used which last
-   (`docs/architecture.md`, Several books). None of it is in a log, or in an error's parameters; `GET /api/books` gives
-   the names and ids, never a place.
+7. **The list of books.** `books.json` in the data folder holds the books' names, ids and places, who may open each and
+   who used which last (by an account's random id, its name in lower case, or an OIDC `sub`), and the `sub` and name of
+   everyone who has signed in through OIDC (`docs/architecture.md`, Several books). None of it is in a log, or in an
+   error's parameters. `GET /api/books` gives the names and ids of the books one may open, never a place;
+   `GET /api/books/{id}/people` gives people's names, with ids made for it. The code in `books-code.txt` is in no log
+   either.
 
 ## Enforcement
 
