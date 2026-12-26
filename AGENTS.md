@@ -10,8 +10,9 @@ Claude Code has hooks that block private files. You do not, so keep to these you
 
 - Never open, search, list, copy, print or commit a `.mny` or `.mbf` file, an app data file or database, a key file
   (`*.keys`), a backup (`*.age`), `books.json`, `sign-in.json`, `sign-in-code.txt`, a renamed copy of any of these, or
-  anything under `private/` or `data/`. Only the samples in
-  `importer/mny/src/test/resources/synthetic/` are safe. Leave ignored files out of searches.
+  anything under `private/` or `data/`. The only `.mny`
+  files you may read are the samples in `importer/mny/src/test/resources/synthetic/` and synthetic samples the user
+  gives you, kept outside the repository in a directory named `synthetic/`. Leave ignored files out of searches.
 - Log only through the typed event API in `common/`, and never a data value, file name or path. Never log a raw
   exception message or return one from the API (`docs/privacy-and-logging.md`).
 - Use only made-up data, with canary strings, in tests. If you need a real value, stop and ask the user.
@@ -58,6 +59,9 @@ npx eslint src/path/Changed.tsx
 npx prettier --write src/path/Changed.tsx
 ```
 
+- Layout tests (`*.browser.test.tsx`) need a real browser, and `npx vitest run` skips them. After changing one, or the
+  layout it covers, run `npm run test:layout -- src/path/Changed.browser.test.tsx`. Install the browser once with
+  `npx playwright install chromium`. CI runs them all.
 - Run `npm ci` only if `node_modules` is missing or `package-lock.json` changed.
 - The type check generates the API types from the server's compiled OpenAPI description. If that is missing, or the API
   changed, first run `mvn -B -ntp process-classes -pl server -am -Dweb.skip=true` from the repository root.
