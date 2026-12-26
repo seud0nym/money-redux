@@ -85,3 +85,9 @@ This protects the logs, not the file. An assistant with shell access could still
 it chose to. The mitigations are: keep the file outside the repo, keep the deny rules in `.claude/settings.json`, leave
 permission prompts on, and read what is being run. A few bugs, such as odd text encodings, may need a redacted example
 from the user.
+
+It also does not cover a reverse proxy's access log. The app's own logging does not record search text, but a proxy
+normally writes the full request address by default. Searches put payee names and memo words in the `?q=` query string,
+so a proxy access log can hold them. Configure the proxy to omit the query string; the server setup notes show an nginx
+format that uses `$uri` instead of `$request_uri` ([README](../README.md), [server
+README](../server/README.md)).

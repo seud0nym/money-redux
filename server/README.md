@@ -161,6 +161,16 @@ does not come from the household network:
   addresses in `trusted-proxies`, never a range with clients in it: a client at a trusted address can claim any
   address. In a chain of proxies, list every one you control between the client and the app, each appending what it
   saw: an unlisted proxy inside an allowed network is taken for the client.
+- **Proxy access logs.** The app does not log search text, but a proxy's access log normally records the full request
+  address. Search queries put payee names and memo words in `?q=`, so the access log can hold them. To leave the query
+  string out in nginx, use `$uri` instead of `$request_uri` in the log format:
+
+  ```
+  log_format moneyredux '$remote_addr - $remote_user [$time_local] '
+                        '"$request_method $uri $server_protocol" $status $body_bytes_sent';
+  access_log /var/log/nginx/access.log moneyredux;
+  ```
+
 - **WebSocket through a proxy.** The proxy must pass the upgrade of `/api/ws` on (nginx: `proxy_http_version 1.1;`,
   `proxy_set_header Upgrade $http_upgrade;` and `proxy_set_header Connection "upgrade";` Caddy and Traefik do it by
   default). A window without its WebSocket cannot learn that the book was locked, so after 10 seconds it stops
