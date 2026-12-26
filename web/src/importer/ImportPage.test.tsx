@@ -12,6 +12,9 @@ import { createI18n } from '../i18n'
 import { ImportPage } from './ImportPage'
 import { useImportEvents } from './useImport'
 
+const formatLocale = vi.hoisted(() => ({ value: undefined as string | undefined }))
+vi.mock('../settings/FormatSettings', () => ({ useFormatLocale: () => formatLocale.value }))
+
 function WithEvents() {
   useImportEvents()
   return <ImportPage />
@@ -53,6 +56,7 @@ describe('ImportPage', () => {
   afterEach(() => {
     get.mockReset()
     vi.unstubAllGlobals()
+    formatLocale.value = undefined
   })
 
   it('shows the marker account and its number', async () => {
@@ -186,7 +190,8 @@ describe('ImportPage', () => {
     expect(screen.getByText('Your book was not changed.')).toBeInTheDocument()
   })
 
-  it('shows the counts, checks and replaced edits of a finished re-import', async () => {
+  it('formats re-import text with the stored locale while the UI language is English', async () => {
+    formatLocale.value = 'de-DE'
     info({
       ...idle,
       state: 'DONE',
@@ -195,11 +200,11 @@ describe('ImportPage', () => {
         reimport: true,
         identityAdopted: false,
         checksPassed: true,
-        counts: { ACCOUNT: 3, PAYEE: 0 },
-        replacedAppEdits: 2,
+        counts: { ACCOUNT: 1234, PAYEE: 0 },
+        replacedAppEdits: 1234,
         synced: {
-          txn: { INSERTED: 4, UPDATED: 0 },
-          statement: { APP_REMOVED: 2, MADE_UNFINISHED: 1 },
+          txn: { INSERTED: 1234, UPDATED: 0 },
+          statement: { APP_REMOVED: 1234, MADE_UNFINISHED: 1 },
         },
       },
     })
@@ -207,10 +212,14 @@ describe('ImportPage', () => {
     expect(await screen.findByText('All checks passed.')).toBeInTheDocument()
     expect(screen.getByText('Accounts')).toBeInTheDocument()
     expect(screen.queryByText('Payees')).not.toBeInTheDocument()
-    expect(screen.getByText(/2 changes made here were replaced/)).toBeInTheDocument()
     expect(
-      screen.getByRole('row', { name: 'Statements 2 made here removed, 1 unfinished again' }),
+      screen.getByText('1.234 changes made here were replaced by Money’s version.'),
     ).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: '1.234' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('row', { name: 'Statements 1.234 made here removed, 1 unfinished again' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('row', { name: 'Transactions 1.234 added' })).toBeInTheDocument()
   })
 
   describe('when a re-import would remove entries made here', () => {
