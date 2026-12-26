@@ -41,6 +41,16 @@ CASES = [
     ("Bash", {"command": "cat /home/u/MoneyRedux/books.j*"}, 2),
     ("Bash", {"command": "grep -n key web/src/i18n/*.json"}, 0),
     ("Read", {"file_path": "web/src/notebooks.json"}, 0),
+    # And for the sign-in files; other text files are not guarded.
+    ("Bash", {"command": "grep -rn 'sign-in\\.json' server/src"}, 0),
+    ("Bash", {"command": "grep -rn 'sign-in-code\\.txt' server/src"}, 0),
+    ("Grep", {"pattern": "sign-in\\.json", "path": "server/src"}, 0),
+    ("Bash", {"command": "cat /home/u/MoneyRedux/sign-in.j*"}, 2),
+    ("Bash", {"command": "cat /home/u/MoneyRedux/sign?in.json"}, 2),
+    ("Bash", {"command": "cat /home/u/MoneyRedux/sign-in*.txt"}, 2),
+    ("Bash", {"command": "cat /home/u/MoneyRedux/{sign-in-code,x}.txt"}, 2),
+    ("Grep", {"pattern": "x", "path": "/home/u/MoneyRedux", "glob": "sign-in*.json"}, 2),
+    ("Bash", {"command": "cat docs/*.txt"}, 0),
 ]
 
 # A book's files that hold its key or all of its data: blocked, except where synthetic ones are kept.
@@ -57,6 +67,8 @@ BOOK_FILES += [TEMP + end for end in ("", "-wal", "-shm", "-journal")]
 BOOK_FILES += ["money-redux-backup.age"]
 # The list of books.
 BOOK_FILES += ["books.json", "books.json.tmp"]
+# The server's accounts, and the code for the first one.
+BOOK_FILES += ["sign-in.json", "sign-in.json.tmp", "sign-in-code.txt"]
 for name in BOOK_FILES:
     CASES += [
         ("Read", {"file_path": f"/home/u/MoneyRedux/{name}"}, 2),

@@ -51,7 +51,8 @@ record StagedPlanning(
       boolean autoEnter,
       boolean active,
       String amountMethod,
-      Long estimateCount) {}
+      Long estimateCount,
+      long autoEnterDays) {}
 
   record ScheduleSplit(
       long scheduleId,
@@ -102,11 +103,11 @@ record StagedPlanning(
                         groupings.drop(opt(r, 5), ImportCount.LOAN_CATEGORY_GROUPING))),
         rows(
                 db,
-                "LLLLSLSLLLSSSLLLLSL",
+                "LLLLSLSLLLSSSLLLLSLL",
                 "select id, account_id, transfer_account_id, payee_id, memo, amount_cents,"
                     + " frequency, interval_count, month_day, month_day_2, start_on, next_due_on,"
                     + " end_on, max_occurrences, occurrences_done, auto_enter, is_active,"
-                    + " amount_method, estimate_count from schedule order by id")
+                    + " amount_method, estimate_count, auto_enter_days from schedule order by id")
             .map(
                 r ->
                     new Schedule(
@@ -128,7 +129,8 @@ record StagedPlanning(
                         bool(r, 15),
                         bool(r, 16),
                         str(r, 17),
-                        opt(r, 18))),
+                        opt(r, 18),
+                        lng(r, 19))),
         rows(
                 db,
                 "LLLLSL",

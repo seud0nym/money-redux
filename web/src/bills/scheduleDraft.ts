@@ -56,6 +56,8 @@ export interface ScheduleDraft {
   endOn: string
   maxOccurrences: string
   autoEnter: boolean
+  /** How many days before the due date; used only with `autoEnter`. */
+  autoEnterDays: string
 }
 
 export function newSchedule(startOn: string): ScheduleDraft {
@@ -80,6 +82,7 @@ export function newSchedule(startOn: string): ScheduleDraft {
     endOn: '',
     maxOccurrences: '',
     autoEnter: false,
+    autoEnterDays: '0',
   }
 }
 
@@ -148,6 +151,7 @@ export function draftFromSchedule(s: ScheduleDetail, ctx: EntryContext): Schedul
     endOn: s.endOn ?? '',
     maxOccurrences: s.maxOccurrences != null ? String(s.maxOccurrences) : '',
     autoEnter: s.autoEnter,
+    autoEnterDays: String(s.autoEnterDays),
   }
 }
 
@@ -160,6 +164,19 @@ export function wholeNumber(text: string): number | null {
   if (!/^\d{1,9}$/.test(s)) return null
   const n = Number(s)
   return n >= 1 ? n : null
+}
+
+/** The most days early the server enters a bill, as Money. */
+const MAX_DAYS_EARLY = 31
+
+/** Days early as typed, none when left empty. Throws as the server would when out of range. */
+function daysEarly(text: string): number {
+  const s = text.trim()
+  const n = Number(s)
+  if (!/^\d{0,9}$/.test(s) || n > MAX_DAYS_EARLY) {
+    throw new ApiError('BAD_REQUEST', { field: 'autoEnterDays' })
+  }
+  return n
 }
 
 /** The rule's days of the month as numbers; undefined where the start's day applies. */
@@ -257,6 +274,7 @@ export function toInput(
     endOn: d.endOn || null,
     maxOccurrences: d.maxOccurrences.trim() ? count(d.maxOccurrences, 'maxOccurrences') : null,
     autoEnter: d.autoEnter,
+    autoEnterDays: d.autoEnter ? daysEarly(d.autoEnterDays) : 0,
     lines,
   }
 }

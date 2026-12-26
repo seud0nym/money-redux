@@ -28,6 +28,8 @@ import java.util.TreeMap;
  *       remaining occurrences. Matches 32 of the real file's 33 bills (Money records a date change
  *       as a new row from that occurrence on);
  *   <li>ended: {@code cInstMax} set and reached, or {@code dtMax} before today;
+ *   <li>entered automatically: the latest row's {@code cDaysAutoEnter} is 0 or more, the number of
+ *       days before the due date;
  *   <li>active: not ended and next due no more than {@link #OVERDUE_DAYS} days ago (abandoned
  *       schedules are years overdue; live ones are in the future).
  * </ul>
@@ -62,6 +64,7 @@ public final class Schedules {
       Integer maxOccurrences,
       int occurrencesDone,
       boolean autoEnter,
+      int autoEnterDays,
       boolean active,
       Long srcFrq,
       Double srcFrqInst,
@@ -486,6 +489,14 @@ public final class Schedules {
         }
       }
 
+      // Null: the user enters it. Money holds -1 for that, else how many days before the due date
+      // it
+      // enters the bill, 0 on the date itself.
+      Integer autoEnterDays =
+          b.cDaysAutoEnter() == null || b.cDaysAutoEnter() < 0
+              ? null
+              : Math.toIntExact(b.cDaysAutoEnter());
+
       String method;
       Integer estimateCount = null;
       if (fromPlanner) {
@@ -520,7 +531,8 @@ public final class Schedules {
               end,
               max,
               (int) Math.max(0, nz(b.iinstNextUnpaid())),
-              nz(b.cDaysAutoEnter()) != -1,
+              autoEnterDays != null,
+              autoEnterDays == null ? 0 : autoEnterDays,
               isActive,
               b.frq(),
               b.cFrqInst(),

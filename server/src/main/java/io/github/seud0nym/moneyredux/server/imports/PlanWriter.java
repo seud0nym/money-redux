@@ -215,12 +215,18 @@ final class PlanWriter {
               .set(SCHEDULE.MAX_OCCURRENCES, sc.maxOccurrences())
               .set(SCHEDULE.OCCURRENCES_DONE, sc.occurrencesDone())
               .set(SCHEDULE.AUTO_ENTER, sc.autoEnter() ? 1L : 0L)
+              .set(
+                  SCHEDULE.AUTO_ENTER_DAYS,
+                  Math.min(sc.autoEnterDays(), ScheduleStore.MAX_AUTO_ENTER_DAYS))
               .set(SCHEDULE.IS_ACTIVE, sc.active() ? 1L : 0L)
               .set(SCHEDULE.MNY_ID, sc.id())
               .returning(SCHEDULE.ID)
               .fetchOne(SCHEDULE.ID);
       schedules.put(sc.id(), id);
       c.add(ImportCount.SCHEDULE);
+      if (sc.autoEnterDays() > ScheduleStore.MAX_AUTO_ENTER_DAYS) {
+        c.add(ImportCount.SCHEDULE_DAYS_EARLY_REDUCED);
+      }
       if (loan != null) {
         c.add(ImportCount.SCHEDULE_LOAN_PAYMENT);
       }

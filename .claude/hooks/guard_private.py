@@ -15,10 +15,12 @@ they sit under a synthetic/, samples/, fixtures/ or target/ directory:
   - a book's key file and its copies (*.keys, *.keys.tmp, ...; docs/schema-design.md D18.2);
   - whole books under another name: those a restore keeps (*.replaced-*, *.set-aside-*, *.kept.tmp; D13) and a
     re-key's copy (*.rekey; D18.6);
-  - the list of books, with their names and places (books.json; docs/architecture.md, Several books).
+  - the list of books, with their names and places (books.json; docs/architecture.md, Several books);
+  - a server's accounts, with names and password hashes, and the code for the first one (sign-in.json,
+    sign-in-code.txt).
 A shell wildcard is blocked if it could match one of these: it spells out a dot and fits a book's extension, or
-names sqlite, mny, mbf or the temporary name, or fits books.json by more than its extension. A bare "*" or "book*" is
-not caught, so that searches of the source run.
+names sqlite, mny, mbf or the temporary name, or fits books.json or a sign-in file by more than its extension. A bare
+"*" or "book*" is not caught, so that searches of the source run.
 
 Put outputs from synthetic sample files under a synthetic/ directory.
 
@@ -40,7 +42,9 @@ OTHER_BOOK = re.compile(
 BACKUP = re.compile(r"[^/\\]\.age$", re.IGNORECASE)
 NEW_BOOK = re.compile(r"\.money-redux-new-book-[^/\\]*\.tmp(-wal|-shm|-journal)?$", re.IGNORECASE)
 BOOK_LIST = re.compile(r"(^|[/\\])books\.json(\.tmp)?$", re.IGNORECASE)
-BOOK_LIST_NAMES = ("books.json", "books.json.tmp")
+SIGN_IN = re.compile(r"(^|[/\\])sign-in(\.json(\.tmp)?|-code\.txt)$", re.IGNORECASE)
+# Files guarded by their whole name.
+NAMED = ("books.json", "books.json.tmp", "sign-in.json", "sign-in.json.tmp", "sign-in-code.txt")
 # Endings a wildcard is tried against: every guarded one, with the sidecars a database has.
 SIDECARS = ("", "-wal", "-shm", "-journal")
 # Endings added to a book's name, alone or after its own extension.
@@ -91,7 +95,7 @@ def sensitive(path: str) -> bool:
         return True
     if PRIVATE_DIR.search(p) and not SOURCE_DIR.search(p):
         return True
-    book = any(kind.search(p) for kind in (DATABASE, KEY_FILE, OTHER_BOOK, BACKUP, NEW_BOOK, BOOK_LIST))
+    book = any(kind.search(p) for kind in (DATABASE, KEY_FILE, OTHER_BOOK, BACKUP, NEW_BOOK, BOOK_LIST, SIGN_IN))
     return book and not in_safe_dir(p)
 
 
@@ -113,9 +117,9 @@ def wildcard_sensitive(path: str) -> bool:
         return True
     if name.startswith(".") and any(fnmatch.fnmatchcase(temp, name) for temp in TEMP_NAMES):
         return True
-    # Not "*.json", which is every JSON file of the source.
+    # Not "*.json" or "*.txt", which is every such file of the source.
     if "." in name and name.split(".")[0].strip(WILDCARDS) and any(
-            fnmatch.fnmatchcase(own, name) for own in BOOK_LIST_NAMES):
+            fnmatch.fnmatchcase(own, name) for own in NAMED):
         return True
     # From each dot on, could the pattern be a book's ending, whatever its name?
     return any(

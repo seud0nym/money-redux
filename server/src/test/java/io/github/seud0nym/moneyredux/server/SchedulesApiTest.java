@@ -161,7 +161,8 @@ class SchedulesApiTest extends ScheduleApiTestBase {
             "startOn",
             "endOn",
             "maxOccurrences",
-            "autoEnter")) {
+            "autoEnter",
+            "autoEnterDays")) {
       n.set(f, d.get(f));
     }
     n.set("currencyCode", d.get("currency"));
@@ -485,6 +486,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     assertEquals(0, d.get("occurrencesDone").asInt());
     assertEquals(1, d.get("intervalCount").asInt());
     assertFalse(d.get("autoEnter").asBoolean());
+    assertEquals(0, d.get("autoEnterDays").asInt());
     assertFalse(d.get("imported").asBoolean());
     assertFalse(d.get("hasEntries").asBoolean());
     assertEquals("fixed", d.get("amountMethod").asText());
@@ -514,7 +516,8 @@ class SchedulesApiTest extends ScheduleApiTestBase {
         .put("nextDueOn", "2025-02-15")
         .put("endOn", "2026-12-31")
         .put("maxOccurrences", 12)
-        .put("autoEnter", true);
+        .put("autoEnter", true)
+        .put("autoEnterDays", 3);
     ArrayNode lines = in.putArray("lines");
     lines.add(lineNode(-10_000, power, null).put("memo", "CANARY_LINE"));
     lines.add(lineNode(-2_345, null, sav));
@@ -534,6 +537,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     assertEquals("2026-12-31", d.get("endOn").asText());
     assertEquals(12, d.get("maxOccurrences").asInt());
     assertTrue(d.get("autoEnter").asBoolean());
+    assertEquals(3, d.get("autoEnterDays").asInt());
     JsonNode l0 = d.get("lines").get(0);
     assertEquals(power, l0.get("categoryUid").asText());
     List<String> path = new ArrayList<>();
@@ -543,6 +547,34 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     JsonNode l1 = d.get("lines").get(1);
     assertEquals(sav, l1.get("transferAccountUid").asText());
     assertEquals("CANARY_SAVINGS", l1.get("transferAccountName").asText());
+  }
+
+  @Test
+  void theDaysToEnterEarlyMayBeFromZeroToThirtyOne() throws Exception {
+    // Far enough ahead that nothing is entered meanwhile.
+    ObjectNode in = input(chq, -100, "monthly", "2025-06-15").put("autoEnter", true);
+
+    for (int days : new int[] {0, 1, 31}) {
+      JsonNode d = create(in.deepCopy().put("autoEnterDays", days));
+      assertEquals(days, d.get("autoEnterDays").asInt());
+      assertEquals(d, detail(d.get("uid").asText()));
+    }
+    JsonNode none = create(in.deepCopy().putNull("autoEnterDays"));
+    assertEquals(0, none.get("autoEnterDays").asInt());
+  }
+
+  @Test
+  void daysOutOfRangeOrWithoutAutoEnterAreBadRequestOnCreate() throws Exception {
+    ObjectNode on = monthly(-100).put("autoEnter", true);
+    for (long days : new long[] {32, -1, 4_294_967_299L}) {
+      refuseCreate(on.deepCopy().put("autoEnterDays", days), 400, "BAD_REQUEST", "autoEnterDays");
+    }
+    refuseCreate(
+        monthly(-100).put("autoEnter", false).put("autoEnterDays", 3),
+        400,
+        "BAD_REQUEST",
+        "autoEnterDays");
+    refuseCreate(monthly(-100).put("autoEnterDays", 3), 400, "BAD_REQUEST", "autoEnterDays");
   }
 
   @Test
@@ -667,6 +699,9 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     refuseCreate(monthly(-100).put("amountCents", "-100"), 400, "BAD_REQUEST", "amountCents");
     refuseCreate(monthly(-100).put("amountCents", -100.5), 400, "BAD_REQUEST", "amountCents");
     refuseCreate(monthly(-100).put("autoEnter", "yes"), 400, "BAD_REQUEST", "autoEnter");
+    ObjectNode days = monthly(-100).put("autoEnter", true);
+    refuseCreate(days.deepCopy().put("autoEnterDays", "3"), 400, "BAD_REQUEST", "autoEnterDays");
+    refuseCreate(days.deepCopy().put("autoEnterDays", 1.5), 400, "BAD_REQUEST", "autoEnterDays");
     ObjectNode in = monthly(-300);
     in.putArray("lines").add(lineNode(-100, null, null)).add(lineNode(-200, null, null));
     ((ObjectNode) in.get("lines").get(1)).put("amountCents", "-200");
@@ -837,6 +872,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
         .put("memo", "CANARY_MEMO")
         .put("number", "CANARY_NUMBER_2")
         .put("autoEnter", true)
+        .put("autoEnterDays", 3)
         .put("endOn", "2026-01-31")
         .put("maxOccurrences", 20)
         .put("accountUid", sav);
@@ -850,6 +886,7 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     assertEquals("CANARY_MEMO", u.get("memo").asText());
     assertEquals("CANARY_NUMBER_2", u.get("number").asText());
     assertTrue(u.get("autoEnter").asBoolean());
+    assertEquals(3, u.get("autoEnterDays").asInt());
     assertEquals("2026-01-31", u.get("endOn").asText());
     assertEquals(20, u.get("maxOccurrences").asInt());
     assertEquals(sav, u.get("accountUid").asText());
@@ -1171,6 +1208,41 @@ class SchedulesApiTest extends ScheduleApiTestBase {
     ObjectNode same = inputOf(d, false);
     ((ObjectNode) same.get("lines").get(0)).put("transferAccountUid", chq);
     refuseUpdate(uid, same, 400, "TRANSFER_SAME_ACCOUNT", "lines[0].transferAccountUid");
+  }
+
+  @Test
+  void theDaysAreRefusedOnUpdateAsOnCreateAndGoWhenAutoEnterIsTurnedOff() throws Exception {
+    JsonNode d = create(monthly(-300).put("autoEnter", true).put("autoEnterDays", 3));
+    String uid = d.get("uid").asText();
+    for (int days : new int[] {32, -1}) {
+      refuseUpdate(
+          uid, inputOf(d, false).put("autoEnterDays", days), 400, "BAD_REQUEST", "autoEnterDays");
+    }
+    refuseUpdate(
+        uid, inputOf(d, false).put("autoEnter", false), 400, "BAD_REQUEST", "autoEnterDays");
+
+    JsonNode off =
+        put(
+            at(uid, version(d)),
+            inputOf(d, false).put("autoEnter", false).put("autoEnterDays", 0),
+            200);
+
+    assertFalse(off.get("autoEnter").asBoolean());
+    assertEquals(0, off.get("autoEnterDays").asInt());
+    assertNotEquals(version(d), version(off));
+    assertEquals(off, detail(uid));
+  }
+
+  @Test
+  void anUpdateOfOnlyTheDaysIsAChange() throws Exception {
+    JsonNode d = create(monthly(-300).put("autoEnter", true));
+    String uid = d.get("uid").asText();
+
+    JsonNode u = put(at(uid, version(d)), inputOf(d, false).put("autoEnterDays", 2), 200);
+
+    assertEquals(2, u.get("autoEnterDays").asInt());
+    assertNotEquals(version(d), version(u));
+    assertEquals(u, detail(uid));
   }
 
   @Test

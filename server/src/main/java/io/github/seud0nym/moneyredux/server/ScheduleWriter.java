@@ -485,6 +485,7 @@ final class ScheduleWriter {
     put(s, SCHEDULE.END_ON, in.endOn());
     put(s, SCHEDULE.MAX_OCCURRENCES, in.maxOccurrences());
     put(s, SCHEDULE.AUTO_ENTER, Boolean.TRUE.equals(in.autoEnter()) ? 1L : 0L);
+    put(s, SCHEDULE.AUTO_ENTER_DAYS, in.autoEnterDays());
   }
 
   /** Deletes the lines not kept, then writes the request's lines in order. */
@@ -725,6 +726,7 @@ final class ScheduleWriter {
         r.getMaxOccurrences(),
         r.getOccurrencesDone(),
         r.getAutoEnter() == 1L,
+        r.getAutoEnterDays(),
         List.copyOf(lines),
         exceptions);
   }
