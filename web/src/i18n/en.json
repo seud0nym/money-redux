@@ -747,7 +747,7 @@
     "empty": "No investment accounts.",
     "totals": "All accounts",
     "value": "Value",
-    "accountValue": "Value: {{value}}",
+    "accountValue": "Value: <0/>",
     "cash": "Cash",
     "ownCash": "Cash in this account",
     "keptByValuation": "Kept by valuation",
