@@ -21,7 +21,7 @@ final class ServedBook {
   /** Null while the book is closed, or could not be opened. */
   private volatile BookHolder holder;
 
-  /** Why a server could not open it at start; null if it could. */
+  /** Why it could not be opened when that was last tried; null if it could, or was not tried. */
   private volatile BookException failure;
 
   /** Set once, before the first request ({@link #connect}). */
@@ -74,6 +74,7 @@ final class ServedBook {
 
   /** Has the book served, and its windows told. */
   void opened(BookHolder by) {
+    failure = null;
     holder = by;
     if (windows != null) {
       windows.follow(by);

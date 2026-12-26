@@ -31,6 +31,9 @@ final class BookWindows {
    */
   private BookStatus shown;
 
+  /** Under {@code messages}: the holder whose news the windows are told. */
+  private BookHolder followed;
+
   /**
    * @param id the book's
    * @param shown its state before {@link #follow}
@@ -43,27 +46,34 @@ final class BookWindows {
   }
 
   /**
-   * Tells the windows of the book's state now, and of what happens to it from now on. A holder that
-   * is closed says so as its last word, so the next one can be followed after it.
+   * Tells the windows of the book's state now, and of what happens to it from now on. Nothing more
+   * is heard of the holder followed before: a request may still be about to tell of its change to
+   * it, which by now would say that the book is closed.
    */
   void follow(BookHolder holder) {
+    synchronized (messages) {
+      followed = holder;
+    }
     // Each book message is the state as it is when sent, under one monitor with a new window's
     // first message: whichever order they race in, the last a window gets is the current state.
     holder.onChange(_ -> sendState(holder));
     if (holder.importsEnabled()) {
-      holder.onImportChange(this::importChanged);
+      holder.onImportChange(status -> importChanged(holder, status));
     }
     sendState(holder);
   }
 
   private void sendState(BookHolder holder) {
     synchronized (messages) {
+      if (holder != followed) {
+        return;
+      }
       shown = holder.status();
       broadcast(sockets, BookHandler.BookMessage.of(id, shown), log, Code.IMPORT_PROGRESS_FAILED);
     }
   }
 
-  private void importChanged(ImportStatus status) {
+  private void importChanged(BookHolder holder, ImportStatus status) {
     boolean done = ImportStatus.DONE.equals(status.state());
     if (done) {
       // The import brought Money's bills. Before the windows are told, as they then read again.
@@ -73,7 +83,8 @@ final class BookWindows {
     // codes only): news of an import that ends as the book locks would put book data in windows
     // that show the unlock screen.
     synchronized (messages) {
-      if (shown.state() != BookState.UNLOCKED && shown.state() != BookState.NO_BOOK) {
+      if (holder != followed
+          || (shown.state() != BookState.UNLOCKED && shown.state() != BookState.NO_BOOK)) {
         return;
       }
       broadcast(sockets, ImportHandler.ImportMessage.of(status), log, Code.IMPORT_PROGRESS_FAILED);

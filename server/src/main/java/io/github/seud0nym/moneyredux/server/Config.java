@@ -23,6 +23,8 @@ import java.util.Set;
  *     default
  * @param bookFile the book's SQLite file: {@code book.sqlite} in the data folder unless set; a
  *     relative setting is taken from the data folder
+ * @param bookFileConfigured whether {@code bookFile} was given as a setting, even one that names
+ *     the default place
  * @param shutdownGrace standalone: how long the server waits after the last window closes before it
  *     shuts down, {@value #MIN_GRACE_SECONDS} to {@value #MAX_GRACE_SECONDS} seconds
  * @param access server mode: the networks, proxies and host names served
@@ -50,6 +52,7 @@ public record Config(
     boolean dataDirConfigured,
     Path logDir,
     Path bookFile,
+    boolean bookFileConfigured,
     Duration shutdownGrace,
     NetworkAccess access,
     boolean openWindow,
@@ -62,7 +65,10 @@ public record Config(
   static final String DEFAULT_BOOK_FILE = "book.sqlite";
   private static final String DEFAULT_LOG_DIR = "logs";
 
-  /** Bringing an open window forward rather than opening another, and without OIDC. */
+  /**
+   * With a book file that counts as a setting only if it is not at the default place, bringing an
+   * open window forward rather than opening another, and without OIDC.
+   */
   public Config(
       Mode mode,
       String host,
@@ -85,6 +91,7 @@ public record Config(
         dataDirConfigured,
         logDir,
         bookFile,
+        !bookFile.equals(dataDir.resolve(DEFAULT_BOOK_FILE)),
         shutdownGrace,
         access,
         openWindow,
@@ -308,6 +315,7 @@ public record Config(
         data != null,
         logDir,
         bookFile,
+        bookText != null,
         Duration.ofSeconds(grace),
         access,
         // Standalone only: a stray value must not stop a server-mode start.
@@ -344,15 +352,15 @@ public record Config(
 
   /**
    * The flags that open this book again whatever the environment, properties file and working
-   * folder are then: the folders and the book file that are not the defaults, as absolute paths.
-   * They are private data, never to be logged.
+   * folder are then: the folders that are not the defaults and the book file if it was given, as
+   * absolute paths. They are private data, never to be logged.
    */
   public List<String> bookFlags() {
     List<String> flags = new ArrayList<>();
     if (dataDirConfigured) {
       flags.add(ConfigKey.DATA_DIR.flag() + "=" + dataDir.toAbsolutePath().normalize());
     }
-    if (!bookFile.equals(dataDir.resolve(DEFAULT_BOOK_FILE))) {
+    if (bookFileConfigured) {
       flags.add(ConfigKey.BOOK_FILE.flag() + "=" + bookFile.toAbsolutePath().normalize());
     }
     if (!logDir.equals(dataDir.resolve(DEFAULT_LOG_DIR))) {

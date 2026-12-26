@@ -16,9 +16,14 @@ public final class OneBook {
     return start(config, log, locale, new UnlockThrottle());
   }
 
-  /** The caller closes the holder, which is all that this opens unless the list has other books. */
+  /**
+   * The caller closes the holder. A server also opens the other books on the list, such as one that
+   * the test started before: they are closed here, as Windows does not delete an open file.
+   */
   static BookHolder start(Config config, Log log, Locale locale, UnlockThrottle throttle) {
-    ServedBook book = Books.start(config, log, locale, () -> throttle).configured();
+    Books books = Books.start(config, log, locale, () -> throttle);
+    ServedBook book = books.configured();
+    books.holders().stream().filter(h -> h != book.holderOrNull()).forEach(BookHolder::close);
     if (book.failure() != null) {
       throw book.failure();
     }

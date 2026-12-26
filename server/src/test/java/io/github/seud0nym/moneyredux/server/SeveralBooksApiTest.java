@@ -1,11 +1,13 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -13,6 +15,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.BookKeyException;
 import io.github.seud0nym.moneyredux.server.book.BookLock;
 import io.github.seud0nym.moneyredux.server.book.BookSetup;
 import io.github.seud0nym.moneyredux.server.book.BookUnlock;
@@ -27,6 +30,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -70,6 +74,9 @@ class SeveralBooksApiTest {
   private static final String WRONG_PASSWORD = "CANARY_WRONG_PASSWORD_612";
   private static final String USER = "CanaryAlice_612";
   private static final String USER_PASSWORD = "CANARY_PW_ALICE_612";
+  private static final String NEW_PASSWORD = "CANARY_NEW_PW_ALICE_612";
+  private static final String OTHER_USER = "CanaryBob_612";
+  private static final String OTHER_PASSWORD = "CANARY_PW_BOB_612";
   private static final String ID_A = "01900000-0000-7000-8000-00000000000a";
   private static final String ID_B = "01900000-0000-7000-8000-00000000000b";
   private static final String ID_C = "01900000-0000-7000-8000-00000000000c";
@@ -162,8 +169,11 @@ class SeveralBooksApiTest {
 
   /** Starts the books and the server over them, stopping any already running. */
   private void serve() throws Exception {
+    serve(config());
+  }
+
+  private void serve(Config c) throws Exception {
     stop();
-    Config c = config();
     books = startBooks(c);
     tracker = WindowTracker.counting();
     guard = mode == Mode.STANDALONE ? Guard.create(() -> {}) : null;
@@ -829,6 +839,75 @@ class SeveralBooksApiTest {
   }
 
   @Test
+  void standaloneStartsWithTheBookFileThatWasGivenEvenAtTheDefaultPlace() throws Exception {
+    mode = Mode.STANDALONE;
+    twoPlainBooks(localUsed(ID_B));
+    Config c = config();
+    serve(
+        new Config(
+            c.mode(),
+            c.host(),
+            c.port(),
+            c.dataDir(),
+            c.dataDirConfigured(),
+            c.logDir(),
+            c.bookFile(),
+            true,
+            c.shutdownGrace(),
+            c.access(),
+            c.openWindow(),
+            c.allowSharedDataDir(),
+            c.allowPlainSecrets(),
+            c.bookKeyFile(),
+            c.newWindow(),
+            c.oidc()));
+    assertEquals(ID_A, current());
+    assertEquals("CLOSED", listed(ID_B));
+  }
+
+  @Test
+  void lateNewsOfABookAsItWasBeforeItWasOpenedAgainIsNotTold() throws Exception {
+    mode = Mode.STANDALONE;
+    twoPlainBooks(localUsed(ID_A));
+    serve();
+    BookHolder before = books.configured().holder();
+    ok(post("/api/books/" + ID_A + "/close", null, null));
+    ok(post("/api/books/" + ID_A + "/open", null, null));
+    List<String> window = connect(ID_A);
+    awaitFirstState(window, ID_A, "UNLOCKED");
+
+    // As from a request that made its change before the close, and tells of it only now.
+    Method tell = BookHolder.class.getDeclaredMethod("notifyListeners", BookStatus.class);
+    tell.setAccessible(true);
+    tell.invoke(before, before.status());
+
+    assertEquals(BookState.UNLOCKED, books.configured().windows().shown().state());
+    String change = newAccount(ID_A, "CANARY_ACCOUNT_ALPHA");
+    await("the change", () -> !changes(window).isEmpty());
+    assertEquals(List.of(change), changes(window));
+    assertFalse(toldState(window, ID_A, "CLOSED"));
+  }
+
+  @Test
+  void theListShowsWhyABookCouldNotBeOpenedUntilItIsOpened() throws Exception {
+    mode = Mode.STANDALONE;
+    twoPlainBooks(localUsed(ID_B));
+    try (BookLock _ = BookLock.acquire(inBooks(ID_B), log)) {
+      serve();
+      assertNull(current());
+      assertEquals("IN_USE", listed(ID_B));
+      ok(post("/api/books/" + ID_A + "/open", null, null));
+      assertError(post("/api/books/" + ID_B + "/open", null, null), 409, "BOOK_OPEN_FAILED");
+      assertEquals("IN_USE", listed(ID_B));
+    }
+
+    ok(post("/api/books/" + ID_B + "/open", null, null));
+    assertEquals("OPEN", listed(ID_B));
+    ok(post("/api/books/" + ID_B + "/close", null, null));
+    assertEquals("CLOSED", listed(ID_B));
+  }
+
+  @Test
   void aBookThatCannotBeOpenedLeavesTheOpenBookOpen() throws Exception {
     mode = Mode.STANDALONE;
     plainBook(fileA(), NAME_A);
@@ -1179,14 +1258,147 @@ class SeveralBooksApiTest {
             .get(0)
             .required("holder")
             .asText();
+    addWraps(dataKeys, holder, USER_PASSWORD);
+  }
+
+  private void addWraps(Map<Path, byte[]> dataKeys, String holder, String password)
+      throws Exception {
     for (var book : dataKeys.entrySet()) {
       Path file = book.getKey();
       KeyFile keys =
           KeyFile.read(file, log)
-              .withPasswordWrap(holder, PasswordKey.utf8Nfc(USER_PASSWORD), book.getValue());
+              .withPasswordWrap(holder, PasswordKey.utf8Nfc(password), book.getValue());
       Files.delete(KeyFile.pathFor(file));
       keys.writeFirst(file, log);
     }
+  }
+
+  /** The holder of the account's wraps in every book. */
+  private String holderOf(String name) throws Exception {
+    for (JsonNode a :
+        JSON.readTree(Files.readAllBytes(data.resolve(SignIn.ACCOUNTS_FILE)))
+            .required("accounts")) {
+      if (a.required("name").asText().equals(name)) {
+        return a.required("holder").asText();
+      }
+    }
+    return fail("no such account");
+  }
+
+  private Resp postAs(String cookie, String path, ObjectNode body) throws Exception {
+    HttpResponse<String> r =
+        http.send(
+            request(path)
+                .header("Cookie", cookie)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    return new Resp(r.statusCode(), r.body(), r.headers());
+  }
+
+  private Resp changePassword(String cookie) throws Exception {
+    return postAs(
+        cookie,
+        "/api/users/password",
+        JSON.createObjectNode().put("password", NEW_PASSWORD).put("ownPassword", USER_PASSWORD));
+  }
+
+  private Resp removeOther(String cookie) throws Exception {
+    HttpResponse<String> users =
+        http.send(
+            request("/api/users").header("Cookie", cookie).build(),
+            HttpResponse.BodyHandlers.ofString());
+    for (JsonNode u : JSON.readTree(users.body()).required("users")) {
+      if (u.required("name").asText().equals(OTHER_USER)) {
+        return postAs(
+            cookie,
+            "/api/users/remove",
+            JSON.createObjectNode()
+                .put("id", u.required("id").asText())
+                .put("ownPassword", USER_PASSWORD));
+      }
+    }
+    return fail("no such account");
+  }
+
+  private void assertUnwraps(Path file, String holder, String password, byte[] dataKey)
+      throws Exception {
+    assertArrayEquals(
+        dataKey, KeyFile.read(file, log).unwrap(holder, PasswordKey.utf8Nfc(password)));
+  }
+
+  private void assertDoesNotUnwrap(Path file, String holder, String password) {
+    KeyFile keys = KeyFile.read(file, log);
+    assertThrows(BookKeyException.class, () -> keys.unwrap(holder, PasswordKey.utf8Nfc(password)));
+  }
+
+  /** Two people, whose passwords both unlock both books, and the first of them signed in. */
+  private String twoPeopleWhoUnlock(Map<Path, byte[]> keys) throws Exception {
+    keys.put(fileA(), encryptedBook(fileA(), NAME_A));
+    keys.put(inBooks(ID_B), encryptedBook(inBooks(ID_B), NAME_B));
+    writeList(Map.of(), entryA(), inFolder(ID_B, NAME_B));
+    accountThatUnlocks(keys);
+    serveWithSignIn();
+    ok(
+        postAs(
+            session("/api/sign-in", credentials(null)),
+            "/api/users",
+            JSON.createObjectNode()
+                .put("name", OTHER_USER)
+                .put("password", OTHER_PASSWORD)
+                .put("ownPassword", USER_PASSWORD)));
+    stop();
+    addWraps(keys, holderOf(OTHER_USER), OTHER_PASSWORD);
+    serveWithSignIn();
+    return session("/api/sign-in", credentials(null));
+  }
+
+  @Test
+  void aChangeToAnAccountReachesItsWrapInEveryOpenBook() throws Exception {
+    Map<Path, byte[]> keys = new LinkedHashMap<>();
+    String cookie = twoPeopleWhoUnlock(keys);
+    String user = holderOf(USER);
+    String other = holderOf(OTHER_USER);
+
+    ok(removeOther(cookie));
+    ok(changePassword(cookie));
+
+    for (var book : keys.entrySet()) {
+      assertFalse(KeyFile.read(book.getKey(), log).holders().contains(other));
+      assertUnwraps(book.getKey(), user, NEW_PASSWORD, book.getValue());
+      assertDoesNotUnwrap(book.getKey(), user, USER_PASSWORD);
+    }
+  }
+
+  @Test
+  void aChangeToAnAccountThatFailsInOneBookIsUndoneInTheOther() throws Exception {
+    Map<Path, byte[]> keys = new LinkedHashMap<>();
+    String cookie = twoPeopleWhoUnlock(keys);
+    String user = holderOf(USER);
+    String other = holderOf(OTHER_USER);
+
+    // Each in turn, as one of them is the first to be changed.
+    for (Path blocked : keys.keySet()) {
+      Path at = Files.createDirectory(KeyFile.tempPathFor(blocked));
+      Path in = Files.createFile(at.resolve("x"));
+      assertError(changePassword(cookie), 500, "INTERNAL_ERROR");
+      assertError(removeOther(cookie), 500, "INTERNAL_ERROR");
+      Files.delete(in);
+      Files.delete(at);
+    }
+
+    for (var book : keys.entrySet()) {
+      assertUnwraps(book.getKey(), user, USER_PASSWORD, book.getValue());
+      assertDoesNotUnwrap(book.getKey(), user, NEW_PASSWORD);
+      assertUnwraps(book.getKey(), other, OTHER_PASSWORD, book.getValue());
+    }
+    session("/api/sign-in", credentials(null));
+    ok(
+        postAs(
+            cookie,
+            "/api/sign-in",
+            JSON.createObjectNode().put("name", OTHER_USER).put("password", OTHER_PASSWORD)));
   }
 
   @Test

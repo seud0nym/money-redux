@@ -330,7 +330,7 @@ class ConfigTest {
   // ---- the flags that open the same book again ----
 
   @Test
-  void theBookFlagsAreOnlyTheFoldersAndFileThatAreNotTheDefaults() throws Exception {
+  void theBookFlagsAreTheFoldersThatAreNotTheDefaultsAndTheFileIfItWasGiven() throws Exception {
     assertEquals(List.of(), load(NO_ARGS, Map.of()).bookFlags());
     assertEquals(List.of(), load(new String[] {"--new-window=true"}, Map.of()).bookFlags());
     String[] args = {"--data-dir=CANARY_BOOKS", "--book-file=other.sqlite"};
@@ -338,6 +338,11 @@ class ConfigTest {
     assertEquals(
         List.of("--data-dir=" + dir, "--book-file=" + dir.resolve("other.sqlite")),
         load(args, Map.of()).bookFlags());
+    // Given, so it comes before the book used last, wherever it is.
+    assertEquals(
+        List.of("--data-dir=" + dir, "--book-file=" + dir.resolve("book.sqlite")),
+        load(new String[] {"--data-dir=CANARY_BOOKS", "--book-file=book.sqlite"}, Map.of())
+            .bookFlags());
     Path logs = Path.of("CANARY_LOGS").toAbsolutePath();
     assertEquals(
         List.of("--data-dir=" + dir, "--log-dir=" + logs),

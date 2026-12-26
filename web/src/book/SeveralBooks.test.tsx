@@ -1,18 +1,20 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { api } from '../api/client'
+import type { ApiError } from '../api/errors'
 import { createQueryClient } from '../api/queryClient'
 import { markUnauthorized, resetUnauthorized } from '../api/session'
 import { bookKey, shownBook, turnToBook } from '../api/whichBook'
 import { useCollapsed } from '../app/useCollapsed'
 import { createI18n } from '../i18n'
+import { useStartImport } from '../importer/useImport'
 import { SignInGate } from '../signin/SignInGate'
 import { BookGate } from './BookGate'
-import { setRekeyDone, useRekeyDone } from './useBook'
+import { Secret, setRekeyDone, useRekeyDone } from './useBook'
 
 /** A server with several books, as the requests of the typed client reach it. */
 const server = vi.hoisted(() => {
@@ -23,7 +25,7 @@ const server = vi.hoisted(() => {
     oneAtATime: false,
     /** Each request as `METHOD path`, with the book it names. */
     requests: [] as [string, string | null][],
-    /** Held back until it resolves: the answers of the accounts of this book. */
+    /** Held back until it resolves: the answers of the accounts of this book, or of this address. */
     held: new Map<string, Promise<void>>(),
   }
   const answer = (status: number, body: unknown) =>
@@ -47,7 +49,11 @@ const server = vi.hoisted(() => {
     }
   } as typeof Request
   globalThis.fetch = (async (input: Request | string) => {
-    if (typeof input === 'string') return answer(200, {})
+    if (typeof input === 'string') {
+      // The upload is not one of the typed client's.
+      await fake.held.get(input)
+      return answer(200, { state: 'RUNNING', claimToken: 'CANARY_CLAIM' })
+    }
     const path = new URL(input.url).pathname
     const id = input.headers.get('X-MoneyRedux-Book')
     fake.requests.push([`${input.method} ${path}`, id])
@@ -174,6 +180,8 @@ describe('a window with several books on the server', () => {
     mount()
     await screen.findByText('CANARY_ACCOUNT_OF_b')
     expect(server.requests.at(-1)).toEqual(['GET /api/accounts', 'b'])
+    // The window was opened at this address, which may well be of this book.
+    expect(screen.getByText('/accounts/canary')).toBeInTheDocument()
     expect(FakeSocket.query).toBe('?book=b')
     expect(FakeSocket.all.slice(0, -1).every((s) => s.closed)).toBe(true)
   })
@@ -251,6 +259,39 @@ describe('a window with several books on the server', () => {
     mount()
     await screen.findByText('CANARY_ACCOUNT_OF_b')
     expect(server.requests[0]).toEqual(['GET /api/book/state', 'gone'])
+    expect(screen.getByText('/')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['stays in its book', false],
+    ['has turned to another', true],
+  ])('hears that its import started only if it %s', async (_, turns) => {
+    turnToBook('a')
+    let release = () => {}
+    server.held.set('/api/import', new Promise((resolve) => (release = resolve)))
+    const onStarted = vi.fn()
+    const onUploading = vi.fn()
+    const { result } = renderHook(() => useStartImport({ onStarted, onUploading }), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={createQueryClient()}>{children}</QueryClientProvider>
+      ),
+    })
+    const upload = result.current.mutateAsync({
+      file: new File(['CANARY'], 'canary.mny'),
+      password: new Secret(''),
+      confirmOwnFile: false,
+      confirmOlder: false,
+      confirmRemovals: null,
+    })
+    const answered = upload.then(
+      () => 'started',
+      (e: ApiError) => e.code,
+    )
+    await waitFor(() => expect(onUploading).toHaveBeenCalledWith(true))
+    if (turns) act(() => turnToBook('b', true))
+    await act(async () => release())
+    expect(await answered).toBe(turns ? 'BOOK_CLOSED' : 'started')
+    expect(onStarted).toHaveBeenCalledTimes(turns ? 0 : 1)
   })
 
   it('says nothing in one book of a change of keys made in another', async () => {

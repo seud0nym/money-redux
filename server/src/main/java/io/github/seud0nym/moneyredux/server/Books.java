@@ -115,7 +115,7 @@ public final class Books implements AutoCloseable {
     }
     if (named != null) {
       books.configured = books.books.get(named);
-    } else if (books.books.isEmpty() || isSet(config)) {
+    } else if (books.books.isEmpty() || config.bookFileConfigured()) {
       // Not made yet: the first book, or one the operator has named a new place for.
       String id = Uid.next();
       books.configured = new ServedBook(id, config.bookFile(), throttles.get());
@@ -134,11 +134,6 @@ public final class Books implements AutoCloseable {
       throw e;
     }
     return books;
-  }
-
-  /** Whether {@code book-file} is set, and not to where the first book is anyway. */
-  private static boolean isSet(Config config) {
-    return !config.bookFile().equals(config.dataDir().resolve(Config.DEFAULT_BOOK_FILE));
   }
 
   /**
@@ -176,7 +171,7 @@ public final class Books implements AutoCloseable {
    */
   private void openFirst() {
     ServedBook first;
-    if (isSet(config)) {
+    if (config.bookFileConfigured()) {
       first = configured;
     } else if (list.isClosedBy(Users.LOCAL)) {
       first = null;
@@ -198,6 +193,7 @@ public final class Books implements AutoCloseable {
       if (books.size() == 1 && !gone) {
         throw e;
       }
+      first.failed(e);
     }
   }
 
@@ -253,6 +249,8 @@ public final class Books implements AutoCloseable {
           // First, so that a book that does not open leaves the other as it is.
           holder = holderOf(book);
         } catch (BookException e) {
+          // The list shows why, until it is opened.
+          book.failed(e);
           throw new ApiException(
               409,
               ErrorCode.BOOK_OPEN_FAILED,

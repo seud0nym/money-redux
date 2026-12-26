@@ -1,16 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
-import { apiError } from '../api/errors'
+import { ApiError, apiError } from '../api/errors'
 import type { components } from '../api/schema'
 import {
   isUnauthorized,
   markBookLocked,
   markUnauthorizedLater,
   sessionHeaders,
+  signedInAgainLater,
 } from '../api/session'
 import { BUILD_HEADER, webBuild } from '../api/webBuild'
-import { bookHeaders, bookQuery, noteShownBook, shownBook } from '../api/whichBook'
+import { bookHeaders, bookQuery, bookTurnedLater, noteShownBook, shownBook } from '../api/whichBook'
 import { refreshAfterBill } from '../bills/useBills'
 import {
   applyBookStatus,
@@ -161,6 +162,8 @@ export function useStartImport({
       form.append('file', file)
       onUploading?.(true)
       const refused = markUnauthorizedLater()
+      const signedInAgain = signedInAgainLater()
+      const bookTurned = bookTurnedLater()
       try {
         const response = await fetch('/api/import', {
           method: 'POST',
@@ -180,6 +183,9 @@ export function useStartImport({
           if (failure.code === 'UNAUTHORIZED') refused()
           throw failure
         }
+        // As the typed client does: the run is not of the book, or the person, shown now.
+        if (signedInAgain()) throw new ApiError('UNAUTHORIZED')
+        if (bookTurned()) throw new ApiError('BOOK_CLOSED')
         const { claimToken, ...status } = body as components['schemas']['ImportStarted']
         onStarted?.(claimToken ?? null)
         return status as ImportStatus

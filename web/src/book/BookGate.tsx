@@ -89,8 +89,10 @@ function ShownBook({ children, stillUnlocked }: { children: ReactNode; stillUnlo
     () => onBookLocked(() => void client.invalidateQueries({ queryKey: BOOK_STATE_KEY })),
     [client],
   )
-  const { data, isPending, isFetching, error, refetch } = useBookState()
   const navigate = useNavigate()
+  const { data, isPending, isFetching, error, refetch } = useBookState(
+    () => void navigate('/', { replace: true }),
+  )
   const [claimToken, setClaimToken] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const claimed = useCallback(() => setClaimToken(null), [])

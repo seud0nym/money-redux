@@ -156,16 +156,21 @@ function noBookShown(books: BookList): BookView {
  * Asks for the state of the book this window shows. If it does not know which, the server answers for
  * the only one there is; if there are more, the window turns to the one used last, or to the list. If
  * the server no longer has the book it knew, it starts as a new window does.
+ *
+ * @param onBookGone called in that case, before the window turns: its address may be of something in
+ *   that book
  */
-async function fetchBookState() {
+async function fetchBookState(onBookGone?: () => void) {
   const { data, error } = await api.GET('/api/book/state')
   if (data) {
     noteShownBook(data.id)
     return data
   }
   const failure = apiError(error)
-  if (failure.code === 'NOT_FOUND' && shownBook()) turnToBook(undefined)
-  else if (failure.code === 'BOOK_NOT_NAMED') turnToBook((await fetchBooks()).current ?? null)
+  if (failure.code === 'NOT_FOUND' && shownBook()) {
+    onBookGone?.()
+    turnToBook(undefined)
+  } else if (failure.code === 'BOOK_NOT_NAMED') turnToBook((await fetchBooks()).current ?? null)
   // Where the window has turned, the gate starts afresh and asks again.
   throw failure
 }
@@ -224,8 +229,10 @@ export function useShowBook() {
 /**
  * Where the book stands: which screen the window shows. Kept current by the WebSocket; fetched
  * again when a book route answers 423, which drops the book data as the socket would.
+ *
+ * @param onBookGone see {@link fetchBookState}
  */
-export function useBookState() {
+export function useBookState(onBookGone?: () => void) {
   const client = useQueryClient()
   return useQuery({
     queryKey: BOOK_STATE_KEY,
@@ -234,7 +241,7 @@ export function useBookState() {
     queryFn: async (): Promise<BookView> => {
       const sent = pushes.get(client) ?? 0
       if (shownBook() === null) return noBookShown(await fetchBooks())
-      const data = await fetchBookState()
+      const data = await fetchBookState(onBookGone)
       const current = client.getQueryData<BookView>(BOOK_STATE_KEY)
       if ((pushes.get(client) ?? 0) !== sent && current) {
         // A newer state arrived meanwhile (a lock over the socket): keep it, with what only this
