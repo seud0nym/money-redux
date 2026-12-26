@@ -620,6 +620,29 @@ class ReimportTest {
   }
 
   @Test
+  void moreDaysEarlyThanTheAppAllowsAreReducedAndCounted() {
+    ImportResult r =
+        run(
+            money()
+                .set("schedule", 901, "auto_enter", 1L)
+                .set("schedule", 901, "auto_enter_days", 32L));
+    assertEquals(1L, r.count(ImportCount.SCHEDULE_DAYS_EARLY_REDUCED));
+    assertEquals(31L, bk.dsl().selectFrom(SCHEDULE).fetchSingle().getAutoEnterDays());
+  }
+
+  @Test
+  void theDaysABillIsEnteredEarlyFollowMoney() {
+    run(money());
+    ImportResult r =
+        run(
+            money()
+                .set("schedule", 901, "auto_enter", 1L)
+                .set("schedule", 901, "auto_enter_days", 3L));
+    assertEquals(1L, r.synced("schedule", SyncAction.UPDATED));
+    assertEquals(3L, bk.dsl().selectFrom(SCHEDULE).fetchSingle().getAutoEnterDays());
+  }
+
+  @Test
   void investmentsSchedulesAndBudgetsFollowMoney() {
     run(money());
     ImportResult r =

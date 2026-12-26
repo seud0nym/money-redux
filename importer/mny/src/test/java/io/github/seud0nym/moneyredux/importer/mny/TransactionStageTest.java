@@ -699,6 +699,15 @@ class TransactionStageTest {
         List.of(java.util.Arrays.asList(-1L, 0L, 1L)),
         rows(
             "SELECT month_day, max_occurrences IS NOT NULL, auto_enter FROM schedule WHERE id = 5"));
+    // Days before the due date, from each bill's latest row (-1: not automatic).
+    assertEquals(
+        List.of(
+            List.of(1L, 1L, 3L),
+            List.of(4L, 0L, 0L),
+            List.of(5L, 1L, 0L),
+            List.of(6L, 0L, 0L),
+            List.of(7L, 0L, 0L)),
+        rows("SELECT id, auto_enter, auto_enter_days FROM schedule ORDER BY id"));
     assertEquals(
         List.of(List.of(6L, 0L, 3L, -6000L), List.of(6L, 1L, 5L, -4000L)),
         rows(

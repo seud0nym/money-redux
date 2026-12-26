@@ -692,6 +692,7 @@ class MnyImportExtrasTest {
                 .set("schedule", 601, "max_occurrences", 30L)
                 .set("schedule", 601, "occurrences_done", 2L)
                 .set("schedule", 601, "auto_enter", 1L)
+                .set("schedule", 601, "auto_enter_days", 3L)
                 .schedule(602, null, -1_000, "semi_monthly", 1, "2024-01-01", "2024-03-01")
                 .exec("update schedule set month_day = 1, month_day_2 = 16 where id = 602")
                 .set("schedule", 602, "is_active", 0L));
@@ -708,10 +709,12 @@ class MnyImportExtrasTest {
     assertEquals(30L, sc.getMaxOccurrences());
     assertEquals(2L, sc.getOccurrencesDone());
     assertEquals(1L, sc.getAutoEnter());
+    assertEquals(3L, sc.getAutoEnterDays());
     assertEquals(1L, sc.getIsActive());
     ScheduleRecord other = schedule(602);
     assertNull(other.getAccountId());
     assertEquals(16L, other.getMonthDay_2());
+    assertEquals(0L, other.getAutoEnterDays());
     assertEquals(0L, other.getIsActive());
     assertEquals(2L, r.count(ImportCount.SCHEDULE));
   }

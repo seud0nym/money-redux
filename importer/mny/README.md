@@ -195,6 +195,9 @@ to, from the `TRN_XFER` partner of the template's split child. It ties a loan pa
 `entity=SCHEDULE`: `SCHEDULE_LINE_TRANSFER` per line, and `TRANSFER_SIDE_NOT_STAGED` for one whose other account is not
 staged or is the bill's own.
 
+Schema `0014_auto_enter_days.sql`: `schedule.auto_enter_days`, how many days before its due date Money enters an
+automatic bill (`BILL.cDaysAutoEnter`; -1 there is a bill that is not automatic).
+
 ### Classifications, split transfers, loyalty (step 3b, schema `0002_classifications_loyalty.sql`)
 
 | Staging | Rule |

@@ -44,6 +44,9 @@ import org.jooq.impl.DSL;
  */
 public final class ScheduleStore {
 
+  /** The most days before its due date that a bill is entered automatically, as in Money. */
+  public static final int MAX_AUTO_ENTER_DAYS = 31;
+
   /** The {@code account.payment_rule} of a card paid its statement balance. */
   public static final String STATEMENT_BALANCE = "statement_balance";
 
@@ -92,6 +95,7 @@ public final class ScheduleStore {
       String frequency,
       long intervalCount,
       boolean autoEnter,
+      long autoEnterDays,
       List<LineInfo> lines,
       Occurrences.Plan plan) {
 
@@ -113,6 +117,7 @@ public final class ScheduleStore {
           frequency,
           intervalCount,
           autoEnter,
+          autoEnterDays,
           lines,
           other);
     }
@@ -164,7 +169,8 @@ public final class ScheduleStore {
                 SCHEDULE.END_ON,
                 SCHEDULE.MAX_OCCURRENCES,
                 SCHEDULE.OCCURRENCES_DONE,
-                SCHEDULE.AUTO_ENTER)
+                SCHEDULE.AUTO_ENTER,
+                SCHEDULE.AUTO_ENTER_DAYS)
             .from(SCHEDULE)
             .leftJoin(ACCOUNT)
             .on(ACCOUNT.ID.eq(SCHEDULE.ACCOUNT_ID))
@@ -273,6 +279,7 @@ public final class ScheduleStore {
               r.get(SCHEDULE.FREQUENCY),
               r.get(SCHEDULE.INTERVAL_COUNT),
               r.get(SCHEDULE.AUTO_ENTER) == 1L,
+              r.get(SCHEDULE.AUTO_ENTER_DAYS),
               shown,
               plan));
     }

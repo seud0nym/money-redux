@@ -68,8 +68,9 @@ public final class Stager {
           "/schema/0010_holding_values.sql",
           "/schema/0011_card_payment.sql",
           "/schema/0012_category_grouping.sql",
-          "/schema/0013_schedule_line_transfer.sql");
-  static final String SCHEMA_VERSION = "13";
+          "/schema/0013_schedule_line_transfer.sql",
+          "/schema/0014_auto_enter_days.sql");
+  static final String SCHEMA_VERSION = "14";
   private static final int MAX_CHECK_IDS = 20;
 
   /** Columns the transform reads. Names are Money's (see docs/money-notes.md). */
@@ -1467,8 +1468,8 @@ public final class Stager {
             "INSERT INTO schedule (id, account_id, transfer_account_id,"
                 + " payee_id, memo, amount_cents, frequency, interval_count, month_day, month_day_2, start_on,"
                 + " next_due_on, end_on, max_occurrences, occurrences_done, auto_enter, is_active, src_frq,"
-                + " src_frq_inst, amount_method, estimate_count, src_est_inst, src_cc_pmt)"
-                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                + " src_frq_inst, amount_method, estimate_count, src_est_inst, src_cc_pmt, auto_enter_days)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
       for (Schedules.Schedule x : t.schedules().schedules()) {
         ps.setLong(1, x.id());
         setLong(ps, 2, x.accountId());
@@ -1497,6 +1498,7 @@ public final class Stager {
         setLong(ps, 21, x.estimateCount() == null ? null : x.estimateCount().longValue());
         setLong(ps, 22, x.srcEstInst());
         setLong(ps, 23, x.srcCcPmt());
+        ps.setInt(24, x.autoEnterDays());
         ps.addBatch();
       }
       ps.executeBatch();

@@ -29,9 +29,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Bills marked to be entered automatically (issue #604), over a seeded book whose today is
- * 2025-01-10. Each is entered by the first book request that finds it due. Synthetic data, canary
- * strings.
+ * Bills marked to be entered automatically (issues #604 and #605), over a seeded book whose today
+ * is 2025-01-10. Each is entered by the first book request that finds it due, or as many days
+ * before as it asks for. Synthetic data, canary strings.
  */
 class AutoEnterTest extends ScheduleApiTestBase {
 
@@ -69,6 +69,14 @@ class AutoEnterTest extends ScheduleApiTestBase {
       throws SQLException {
     String s = schedule(account, cents, frequency, 1, nextDueOn, nextDueOn);
     setSchedule(s, "auto_enter", 1);
+    return s;
+  }
+
+  /** An automatic bill entered {@code days} days before it is due. */
+  private String early(String account, long cents, String frequency, String nextDueOn, int days)
+      throws SQLException {
+    String s = automatic(account, cents, frequency, nextDueOn);
+    setSchedule(s, "auto_enter_days", days);
     return s;
   }
 
@@ -413,5 +421,152 @@ class AutoEnterTest extends ScheduleApiTestBase {
     }
     bills();
     assertEquals(List.of("2025-01-10 -100"), written());
+  }
+
+  @Test
+  void aBillIsEnteredItsNumberOfDaysEarlyAndDatedTheDueDate() throws Exception {
+    String s = early(account("CANARY_CHEQUE", "bank"), -100, "monthly", "2025-01-13", 3);
+
+    bills();
+
+    assertEquals(List.of("2025-01-13 -100"), written());
+    assertEquals(
+        id("schedule", s),
+        queryLong("select schedule_id from txn where schedule_occurrence_on = '2025-01-13'"));
+    assertEquals("2025-02-13", nextDue(s));
+  }
+
+  @Test
+  void aBillIsNotEnteredADayBeforeItsDaysBegin() throws Exception {
+    early(account("CANARY_CHEQUE", "bank"), -100, "monthly", "2025-01-14", 3);
+
+    bills();
+    assertEquals(List.of(), written());
+
+    setToday("2025-01-11");
+    bills();
+    assertEquals(List.of("2025-01-14 -100"), written());
+  }
+
+  @Test
+  void theDaysAreCountedAcrossTheEndOfAYear() throws Exception {
+    early(account("CANARY_CHEQUE", "bank"), -1, "monthly", "2025-01-02", 2);
+    setToday("2024-12-30");
+    bills();
+    assertEquals(List.of(), written());
+
+    setToday("2024-12-31");
+    bills();
+    assertEquals(List.of("2025-01-02 -1"), written());
+  }
+
+  @Test
+  void everyOccurrenceWithinTheDaysIsEntered() throws Exception {
+    String s = early(account("CANARY_CHEQUE", "bank"), -100, "weekly", "2025-01-12", 10);
+
+    bills();
+
+    assertEquals(List.of("2025-01-12 -100", "2025-01-19 -100"), written());
+    assertEquals("2025-01-26", nextDue(s));
+  }
+
+  @Test
+  void theDaysOfAMovedOccurrenceCountFromTheDateItWasMovedTo() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String sooner = early(a, -100, "monthly", "2025-01-20", 3);
+    changeException(sooner, "2025-01-20", "2025-01-13", null);
+    String later = early(a, -200, "monthly", "2025-01-12", 3);
+    changeException(later, "2025-01-12", "2025-01-14", null);
+
+    bills();
+
+    assertEquals(List.of("2025-01-13 -100"), written());
+    assertEquals("2025-01-12", nextDue(later));
+  }
+
+  @Test
+  void aTransferEnteredEarlyIsDatedTheDueDateOnBothSides() throws Exception {
+    String s = early(account("CANARY_CHEQUE", "bank"), -500, "monthly", "2025-01-12", 2);
+    line(s, 0, -500, null, account("CANARY_SAVINGS", "bank"), null, null);
+
+    bills();
+
+    assertEquals(List.of("2025-01-12 -500", "2025-01-12 500"), written());
+    assertEquals(0, count("v_chk_transfers"));
+  }
+
+  @Test
+  void aBillThatPaysAStatementBalanceWaitsForTheStatementToClose() throws Exception {
+    String bank = account("CANARY_CHEQUE", "bank");
+    String card = account("CANARY_CARD", "credit_card");
+    exec(
+        "update account set statement_day = 11, payment_rule = 'statement_balance' where uid = ?",
+        card);
+    String s = early(bank, -100, "monthly", "2025-01-20", 15);
+    line(s, 0, -100, null, card, null, null);
+    // Its amount was typed in, so it does not wait.
+    String changed = early(bank, -100, "monthly", "2025-01-21", 15);
+    line(changed, 0, -100, null, card, null, null);
+    changeException(changed, "2025-01-21", null, -300L);
+
+    bills();
+    assertEquals(List.of("2025-01-21 -300", "2025-01-21 300"), written());
+
+    // The day it closes is still part of the statement.
+    setToday("2025-01-11");
+    bills();
+    assertEquals("2025-01-20", nextDue(s));
+
+    setToday("2025-01-12");
+    bills();
+    assertEquals("2025-02-20", nextDue(s));
+  }
+
+  @Test
+  void aBillWithNoDaysIsEnteredOnItsDueDateAndNotBefore() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    early(a, -100, "monthly", TODAY, 0);
+    early(a, -200, "monthly", "2025-01-11", 0);
+
+    bills();
+
+    assertEquals(List.of("2025-01-10 -100"), written());
+  }
+
+  @Test
+  void raisingTheDaysEntersTheBillAtTheNextRequest() throws Exception {
+    ObjectNode in = json.createObjectNode();
+    in.put("accountUid", account("CANARY_CHEQUE", "bank"))
+        .put("currencyCode", "AUD")
+        .put("amountCents", -100)
+        .put("amountMethod", "fixed")
+        .put("frequency", "monthly")
+        .put("startOn", "2025-01-15")
+        .put("autoEnter", true);
+    in.putArray("lines").addObject().put("amountCents", -100);
+    JsonNode d = post("/api/schedules", in.toString(), 201);
+    bills();
+    assertEquals(List.of(), written());
+
+    in.put("autoEnterDays", 5);
+    URI uri =
+        URI.create(
+            "http://127.0.0.1:"
+                + app.port()
+                + "/api/schedules/"
+                + d.get("uid").asText()
+                + "?version="
+                + d.get("version").asLong());
+    HttpResponse<String> r =
+        http.send(
+            HttpRequest.newBuilder(uri)
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(in.toString()))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, r.statusCode(), r.body());
+    bills();
+
+    assertEquals(List.of("2025-01-15 -100"), written());
   }
 }

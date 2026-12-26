@@ -173,6 +173,13 @@ How V13 (`V13__user_home_panel.sql`, issue #391) implements `user_home_panel` (s
   refuses to update them. A row deleted by `CASCADE` with its user leaves no tombstone.
 - No foreign key to anything imported, so a re-import leaves it alone.
 
+How V14 (`V14__schedule_auto_enter_days.sql`, issue #605) implements `schedule.auto_enter_days` (section 3.6):
+
+- 0 is the due date itself, and 31 the most, Money's own limit. One `CHECK` holds that, and 0 unless `auto_enter` is 1.
+- A bill that pays a card's statement balance (D20) is not entered before the statement has closed, however early it
+  asks to be: until then what it pays is not known.
+- Bills already in the book get 0, the date they were entered on until then. A re-import gives them Money's number.
+
 ## 2. Diagrams
 
 ### 2.1 Whole schema (relationships only)
@@ -973,6 +980,7 @@ Scheduled bills, deposits and transfers (Money's frequency rules).
 | `max_occurrences` | INTEGER | yes | |
 | `occurrences_done` | INTEGER | no | |
 | `auto_enter` | INTEGER | no | |
+| `auto_enter_days` | INTEGER | no | V14: how many days before its due date it is entered automatically, still dated the due date. 0 when `auto_enter` is 0 |
 | `is_active` | INTEGER | no | 0: ended or abandoned; kept for history |
 | `mny_id` | INTEGER UNIQUE | yes | `hbill` of the head row |
 
@@ -2864,7 +2872,7 @@ carries it over. How Money treats a sale of a security without lots is not verif
 
 ## 6. Staging to app mapping
 
-Staging version 13. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
+Staging version 14. The importer creates one `import_run`, maps each staging row and keeps the Money id in `mny_id`.
 "Counted" means the import logs a count by reason, as the extractor does. The core ledger (institutions to
 classifications on transactions) is `server/.../imports/MnyImport`; its counts are the `ImportCount` constants and its
 stops the `ImportException.Reason` constants. Into a book that already has a Money import it re-imports instead (D15). A first import refuses a book that already has a ledger
@@ -2902,7 +2910,7 @@ book whose base currency has other than two decimal places.
 | `security_price` | `security_price` | `price_micros` x 10,000 → `price_e10`; `source` `list` → `import`, `transaction` → `transaction` |
 | `holding` | not stored | used as an import check: each account and security's net quantity from the imported non-void activities (`Holdings.ADDS` less `REMOVES`) must equal `quantity_e6` x 100; staging leaves out holdings of 0 or less, so a holding it lacks must not be positive. Its `price_as_of` and `value_cents` (staging version 10, the extractor's exact value) are not stored either: they reach the check through `v_account_value` |
 | `investment_lot` | `investment_lot` (+ `lot_disposal` when `closed_on` or `src_close_htrn` is set) | `quantity_e6` x 100; `opened_on` as is, else the opening activity's date (neither: stop); `src_open_htrn` → `open_txn_id` (a lot without one counted); `cost_cents` null (from the opening transaction), except when the lot holds part of the opening activity's quantity: its share of the total, rounded half-up (counted). A lot of quantity 0 (Money keeps them for short sales, verified on the synthetic sample) is skipped and counted; a negative one stops. A closed lot gets one disposal of its whole quantity on `closed_on`, else the closing activity's date (neither: stop), with `src_close_htrn` as its closing transaction (counted when null). `src_open_lot_id` (Money's lot chains, unverified) dropped and counted |
-| `schedule` | `schedule` | `amount_method` (staging 9): `fixed` and `card_spending` as is, `average` with its `estimate_count`; `amount_cents` is the current figure for every method, and the next-bill check (6.2) uses it. `loan` for a loan's payment schedule (the `loan` row above) whose rule is not `manual`; staging's `loan` on any other schedule becomes `fixed` with staging's lines, counted. This settles open question 6 for the schedule fields; per-occurrence exceptions are still not staged (6.3); dates, counts, `auto_enter`, `is_active` as is; a negative `occurrences_done`, or a payee that is a variation: stop and report counts |
+| `schedule` | `schedule` | `amount_method` (staging 9): `fixed` and `card_spending` as is, `average` with its `estimate_count`; `amount_cents` is the current figure for every method, and the next-bill check (6.2) uses it. `loan` for a loan's payment schedule (the `loan` row above) whose rule is not `manual`; staging's `loan` on any other schedule becomes `fixed` with staging's lines, counted. This settles open question 6 for the schedule fields; per-occurrence exceptions are still not staged (6.3); dates, counts, `auto_enter`, `is_active` as is, and `auto_enter_days` (staging 14), more than 31 made 31, counted; a negative `occurrences_done`, or a payee that is a variation: stop and report counts |
 | `schedule.transfer_account_id` | `schedule_split.transfer_account_id` on the one uncategorised line; a schedule with no staged lines gets a synthesised one carrying the whole amount (counted); lines but not exactly one uncategorised: stop | a bill that is a transfer as a whole; staging gives it no lines |
 | `schedule_split` | `schedule_split` | `transfer_account_id` (staging 13) as is; a line with a category too: stop. For a loan payment the app works out (rule not `manual`), the first line that transfers to the loan gets `loan_part` `principal` and the line in the loan's interest category `interest` |
 | `budget` (live row) | `book.budget_start_month` from `starts_on` | `mode`, `frequency`, `ends_on` and `src_*` dropped and counted. Leftover (not live) budgets, with their groups and items, are counted and dropped: they hold nothing a user sees |

@@ -597,7 +597,7 @@ final class PrivateReport {
               s.frequency(),
               s.intervalCount(),
               dates.isEmpty() ? "next " + s.nextDueOn() + " (overdue)" : String.join(" ", dates),
-              s.autoEnter() ? "  [auto]" : ""));
+              s.autoEnter() ? "  [auto " + s.autoEnterDays() + "]" : ""));
       List<Schedules.Split> parts =
           r.splits().stream().filter(x -> x.scheduleId() == s.id()).toList();
       if (parts.size() > 1) {

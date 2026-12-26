@@ -780,13 +780,15 @@ nothing. `GET /api/bills`, entering and skipping bills, and the forecast read th
   digest of what entering it would write (dates, account, payee, number, memo, amount and lines), and `POST
   /api/bills/{uid}/enter` and `/skip` send it back. When a re-import, an edit or another transaction has changed any of that
   since, the bill is refused with `BILL_CHANGED` (409), nothing is written, and the web app reads the list again.
-- A bill with `autoEnter` is entered by the server once it is due (`AutoEnter`, issue #604), every missed occurrence
-  included, each dated its due date and written as `/enter` writes it. This runs ahead of the first book request after
+- A bill with `autoEnter` is entered by the server once it is due, or `autoEnterDays` (0 to 31) days before (`AutoEnter`,
+  issues #604 and #605), every missed occurrence included, each dated its due date, also when it is entered early, and
+  written as `/enter` writes it. This runs ahead of the first book request after
   the book opens, after an import, on a new day (the server's date) and after a change to a schedule or an account, so
   no answer shows a bill as overdue that could be entered; it waits while an import runs. A bill with no account, one
   that uses a closed account and one that `/enter` would refuse stay listed as overdue. As with `/enter`, only the next
-  occurrence by the rule can be entered, so one moved past the next holds that back until its new date. Money can enter a bill some
-  days early; that number is not imported yet (issue #605).
+  occurrence by the rule can be entered, so one moved past the next holds that back until its new date. A bill
+  that pays a card's statement balance waits until the statement has closed, however many days early it asks for. The days
+  early come from Money; a book imported before they were kept has 0 until the Money file is imported again.
 - Each change is sent to every window on `/api/ws` while the book is open: `{"type":"change","entity":"schedule",
   "uid":"...","action":"created"|"updated"|"deleted"}` (`ChangeMessage`), also after a bill is entered or skipped. It
   names the row only.

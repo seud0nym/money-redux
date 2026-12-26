@@ -40,6 +40,7 @@ const schedule = {
   nextDueOn: '2030-02-10',
   occurrencesDone: 1,
   autoEnter: false,
+  autoEnterDays: 0,
   lines: [
     { uid: 'l-1', amountCents: -6000, categoryUid: 'c-1', categoryPath: ['Canary Bills'] },
     { uid: 'l-2', amountCents: -4000, categoryPath: [] },
@@ -135,6 +136,36 @@ describe('bill editor', () => {
         { uid: 'l-2', amountCents: -4000, categoryUid: null },
       ],
     })
+  })
+
+  it('shows and changes how many days early a bill is entered', async () => {
+    detail = { ...schedule, autoEnter: true, autoEnterDays: 3 }
+    screenAt('/bills/s-1/edit')
+    const early = await screen.findByLabelText('Days before it is due')
+    expect(early).toHaveValue('3')
+    await userEvent.clear(early)
+    await userEvent.type(early, '32')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Days before it is due is not valid.',
+    )
+    expect(put).not.toHaveBeenCalled()
+
+    await userEvent.clear(early)
+    await userEvent.type(early, '5')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByTestId('bills-list')).toBeInTheDocument()
+    expect(put.mock.calls[0][1].body).toMatchObject({ autoEnter: true, autoEnterDays: 5 })
+  })
+
+  it('sends no days early for a bill that is not entered automatically', async () => {
+    detail = { ...schedule, autoEnter: true, autoEnterDays: 3 }
+    screenAt('/bills/s-1/edit')
+    await userEvent.click(await screen.findByLabelText('Enter automatically'))
+    expect(screen.queryByLabelText('Days before it is due')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByTestId('bills-list')).toBeInTheDocument()
+    expect(put.mock.calls[0][1].body).toMatchObject({ autoEnter: false, autoEnterDays: 0 })
   })
 
   it('will not save split lines that do not add up to the amount', async () => {

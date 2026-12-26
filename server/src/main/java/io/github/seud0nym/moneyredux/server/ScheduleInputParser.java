@@ -49,6 +49,7 @@ final class ScheduleInputParser {
           "endOn",
           "maxOccurrences",
           "autoEnter",
+          "autoEnterDays",
           "lines");
   private static final Set<String> LINE_FIELDS =
       Set.of("uid", "amountCents", "categoryUid", "transferAccountUid", "memo");
@@ -57,8 +58,9 @@ final class ScheduleInputParser {
   private ScheduleInputParser() {}
 
   /**
-   * The request's body as a {@link ScheduleInput}, with {@code intervalCount} and {@code autoEnter}
-   * defaulted. A line {@code uid} is allowed only on an update ({@code create} false).
+   * The request's body as a {@link ScheduleInput}, with {@code intervalCount}, {@code autoEnter}
+   * and {@code autoEnterDays} defaulted. A line {@code uid} is allowed only on an update ({@code
+   * create} false).
    */
   static ScheduleInput parse(Context ctx, boolean create) {
     RequestBody body = RequestBody.read(ctx, SCHEDULE_FIELDS);
@@ -128,7 +130,12 @@ final class ScheduleInputParser {
     if (maxOccurrences != null && maxOccurrences < 1) {
       throw badRequest("maxOccurrences");
     }
-    Boolean autoEnter = body.optionalBoolean("autoEnter");
+    boolean autoEnter = Boolean.TRUE.equals(body.optionalBoolean("autoEnter"));
+    Long early = body.optionalLong("autoEnterDays");
+    long autoEnterDays = early == null ? 0L : early;
+    if (autoEnterDays < 0 || autoEnterDays > (autoEnter ? ScheduleStore.MAX_AUTO_ENTER_DAYS : 0)) {
+      throw badRequest("autoEnterDays");
+    }
 
     List<ScheduleLineInput> lines = new ArrayList<>();
     List<RequestBody> given = body.objectList("lines", LINE_FIELDS, MAX_LINES);
@@ -170,7 +177,8 @@ final class ScheduleInputParser {
         nextDueOn,
         endOn,
         maxOccurrences,
-        Boolean.TRUE.equals(autoEnter),
+        autoEnter,
+        autoEnterDays,
         List.copyOf(lines));
   }
 

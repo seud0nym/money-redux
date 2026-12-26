@@ -108,6 +108,8 @@ public enum ImportCount {
    * interest rule: imported as {@code fixed}, keeping staging's lines.
    */
   SCHEDULE_LOAN_METHOD_FIXED,
+  /** A schedule entered automatically more days early than the app allows, given the most. */
+  SCHEDULE_DAYS_EARLY_REDUCED,
   /** An entered bill payment linked to the schedule and occurrence it paid. */
   SCHEDULE_LINK,
   /** A bill payment whose occurrence staging could not tell: imported without its link. */
