@@ -8,6 +8,7 @@ import { useAccount, useAccounts } from '../accounts/useAccounts'
 import { useMinorUnits } from '../api/useCurrencies'
 import { canReconcile } from '../reconcile/statement'
 import { useFormatLocale } from '../settings/FormatSettings'
+import { AccountSwitcher } from './AccountSwitcher'
 import { RegisterGrid } from './RegisterGrid'
 import classes from './RegisterPage.module.css'
 import { useEntryPanel } from './useEntryPanel'
@@ -112,7 +113,9 @@ function AccountRegister({ uid }: { uid: string }) {
   return (
     <Stack className={classes.page}>
       <Group justify="space-between">
-        <Title order={1}>{account.data?.name ?? t('register.title')}</Title>
+        <Title order={1}>
+          <AccountSwitcher uid={uid} name={account.data?.name ?? t('register.title')} />
+        </Title>
         <Group>
           {reconcilable && (
             <Anchor component={Link} to={`/accounts/${uid}/reconcile`}>

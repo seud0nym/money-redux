@@ -220,6 +220,11 @@
   },
   "register": {
     "title": "Register",
+    "switcher": {
+      "search": "Search accounts",
+      "none": "No accounts match.",
+      "hint": "Switch account"
+    },
     "grid": "Register",
     "column": {
       "date": "Date",
