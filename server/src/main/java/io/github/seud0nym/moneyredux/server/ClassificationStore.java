@@ -28,9 +28,6 @@ import org.jooq.TableField;
  */
 final class ClassificationStore {
 
-  /** Bounds the walk up a value's parents; the schema refuses cycles, so this is never reached. */
-  private static final int MAX_DEPTH = 64;
-
   /** One of the two link tables: what it tags, and with which value of which classification. */
   private record Level(
       Table<?> table,
@@ -92,7 +89,7 @@ final class ClassificationStore {
     return out;
   }
 
-  /** A value's names from the top level down. */
+  /** A value's names from the top level down. The walk up ends: the schema refuses cycles. */
   List<String> path(long valueId) {
     List<String> known = paths.get(valueId);
     if (known != null) {
@@ -100,7 +97,7 @@ final class ClassificationStore {
     }
     List<String> path = new ArrayList<>();
     Long id = valueId;
-    for (int i = 0; id != null && i < MAX_DEPTH; i++) {
+    while (id != null) {
       Record2<Long, String> v =
           dsl.select(CLASSIFICATION_VALUE.PARENT_ID, CLASSIFICATION_VALUE.NAME)
               .from(CLASSIFICATION_VALUE)

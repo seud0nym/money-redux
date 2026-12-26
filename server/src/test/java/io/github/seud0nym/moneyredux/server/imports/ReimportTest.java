@@ -2853,6 +2853,40 @@ class ReimportTest {
   }
 
   @Test
+  void aReimportThatChangesOnlyAClassificationMakesTheHeldVersionStale() {
+    run(money());
+    long held = revision(1001);
+    long heldByLine = revision(1002);
+    long heldOther = revision(1006);
+    long stamped = updatedAt(1001);
+
+    // Money drops the value of 1001 and that of a line of 1002.
+    ImportResult r =
+        run(
+            money()
+                .exec("delete from txn_classification where txn_id = 1001")
+                .exec("delete from txn_split_classification where txn_id = 1002"));
+
+    assertEquals(1L, r.synced("txn_classification", SyncAction.DELETED));
+    assertEquals(1L, r.synced("split_classification", SyncAction.DELETED));
+    long dropped = revision(1001);
+    long droppedFromLine = revision(1002);
+    assertNotEquals(held, dropped, "the transaction's value");
+    assertNotEquals(heldByLine, droppedFromLine, "the line's value");
+
+    // And gives them back.
+    r = run(money());
+
+    assertEquals(1L, r.synced("txn_classification", SyncAction.INSERTED));
+    assertEquals(1L, r.synced("split_classification", SyncAction.INSERTED));
+    assertNotEquals(dropped, revision(1001), "the transaction's value back");
+    assertNotEquals(droppedFromLine, revision(1002), "the line's value back");
+    assertEquals(stamped, updatedAt(1001), "the header's data did not change");
+    assertEquals(heldOther, revision(1006), "a transaction left unchanged keeps its version");
+    assertEquals(0L, r.synced(SyncAction.REPLACED_APP_EDITS), "the app edited nothing");
+  }
+
+  @Test
   void aTransferSideMarkedChangedByAnEditOfTheOtherSideIsNotCountedAsAnAppEdit() {
     run(money());
     // What the app does on a memo edit of 1003 (TxnStore): this side's data changes and is

@@ -39,9 +39,6 @@ final class ClassificationsHandler {
 
   private static final Set<String> NEW_VALUE_FIELDS = Set.of("name", "parentUid");
 
-  /** Bounds the walk up a value's parents; the schema refuses cycles, so this is never reached. */
-  private static final int MAX_DEPTH = 64;
-
   private ClassificationsHandler() {}
 
   @OpenApi(
@@ -99,7 +96,7 @@ final class ClassificationsHandler {
       }
       List<String> path = new ArrayList<>();
       Record cur = v;
-      for (int i = 0; cur != null && i < MAX_DEPTH; i++) {
+      while (cur != null) { // The schema refuses cycles, so the walk up ends.
         path.add(0, cur.get(CLASSIFICATION_VALUE.NAME));
         Long parent = cur.get(CLASSIFICATION_VALUE.PARENT_ID);
         cur = parent == null ? null : byId.get(parent);

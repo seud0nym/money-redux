@@ -300,6 +300,20 @@ class TxnClassificationsApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void aValueUnderManyOthersIsReturnedWithItsWholePath() throws Exception {
+    String[] path = new String[70];
+    String deepest = null;
+    for (int i = 0; i < path.length; i++) {
+      path[i] = "CANARY_LEVEL_" + i;
+      deepest = value(who, path[i], deepest);
+    }
+
+    JsonNode t = create(with(body(-100, line(-100)), cv(who, deepest)));
+
+    assertValues(t, read(who, deepest, path));
+  }
+
+  @Test
   void aHiddenValueIsStillReadAndAccepted() throws Exception {
     exec("update classification_value set is_hidden = 1 where uid = ?", alex);
 
