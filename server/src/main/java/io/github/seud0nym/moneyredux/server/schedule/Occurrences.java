@@ -535,6 +535,18 @@ public final class Occurrences {
     return c != null && c.movedToOn() != null ? c.movedToOn() : on;
   }
 
+  /**
+   * Whether every statement that the occurrence on a rule date pays the balance of has closed, so
+   * that its charges are all booked by {@code today}. Always true once the occurrence is due.
+   */
+  public static boolean statementsClosed(Plan p, LocalDate on, LocalDate today) {
+    Change c = p.changes().get(on);
+    // A changed amount is paid as it is, whatever the statement comes to.
+    return (c != null && c.amountCents() != null)
+        || p.cardPayments().stream()
+            .allMatch(pay -> closingBefore(dueOn(p, on), pay.statementDay()).isBefore(today));
+  }
+
   private static boolean fitsLong(BigInteger v) {
     return v.bitLength() < Long.SIZE;
   }

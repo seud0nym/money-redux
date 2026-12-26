@@ -260,6 +260,13 @@ head row):
   the series is **(unverified)**: no sample has one. `BILL.iinstLastSkipped` is -1 on every sample row. Staging counts
   later rows (`SCHEDULE_EDIT_ON_RULE`, `SCHEDULE_EDIT_MOVED`) and schedules with `iinstLastSkipped` set
   (`SCHEDULE_SKIP_RECORDED`) instead of staging exceptions.
+- `cDaysAutoEnter` is Money's "Automatically enter transaction into my register the following number of days before the
+  payment date" (issue 605): -1 when that is not ticked, else the number of days, 0 for the due date itself. Money's
+  own limit is 31 days (Money MVPs FAQ, article 139). Seen on the real file by counts (2026-12-10): -1 on 1,081 rows, 0
+  on 324, and 1, 2, 3 or 5 on 20; a bill with 0 was entered once due (issue 233, under Transactions). All 18 rows on the
+  sample hold -1, so that 1 and more are days is **(unverified)** on a sample; it rests on the form's wording and those
+  counts. Money gives a transaction it enters early the bill's due date, not the day it was entered: confirmed by the
+  user from Money (2026-12-26), not by a sample. Staged as `auto_enter` and `auto_enter_days`, from the latest row.
 
 ## Loans
 

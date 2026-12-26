@@ -39,6 +39,8 @@ import java.util.List;
  * @param endOn no occurrence after it, or null
  * @param maxOccurrences occurrences in all, entered and skipped ones included, or null
  * @param autoEnter default false
+ * @param autoEnterDays how many days before its due date it is entered automatically, 0 to 31;
+ *     default 0, and only 0 when {@code autoEnter} is false
  * @param lines one or more lines, in display order
  */
 public record ScheduleInput(
@@ -61,4 +63,5 @@ public record ScheduleInput(
     @OpenApiNullable String endOn,
     @OpenApiNullable Long maxOccurrences,
     @OpenApiNullable Boolean autoEnter,
+    @OpenApiNullable Long autoEnterDays,
     @OpenApiRequired List<ScheduleLineInput> lines) {}

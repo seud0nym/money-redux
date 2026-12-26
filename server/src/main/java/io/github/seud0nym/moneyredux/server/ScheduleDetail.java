@@ -19,6 +19,8 @@ import java.util.List;
  * @param currency the pay-from account's currency, or the book's base currency with no account
  * @param nextDueOn the next unpaid occurrence; null once ended
  * @param occurrencesDone occurrences entered or skipped so far
+ * @param autoEnterDays how many days before its due date it is entered automatically; 0 when it is
+ *     not
  * @param lines the stored lines in display order; none when the schedule has none (one
  *     uncategorised line of the whole amount)
  * @param exceptions one-off changes, by occurrence date
@@ -49,5 +51,6 @@ public record ScheduleDetail(
     @OpenApiNullable Long maxOccurrences,
     long occurrencesDone,
     boolean autoEnter,
+    long autoEnterDays,
     List<ScheduleLineDetail> lines,
     List<ScheduleExceptionDetail> exceptions) {}

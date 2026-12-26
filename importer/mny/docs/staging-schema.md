@@ -2,7 +2,7 @@
 
 `staging.sqlite` is the extractor's output and its contract with any consumer: a loader for a budgeting app, a
 report, an export. This page explains what each table means, the units and signs it uses, and what can be null. The
-DDL in `schema/0001_staging.sql` to `schema/0013_schedule_line_transfer.sql` is the authority. Where this page and the DDL disagree,
+DDL in `schema/0001_staging.sql` to `schema/0014_auto_enter_days.sql` is the authority. Where this page and the DDL disagree,
 the DDL wins and this page is wrong.
 
 Staging is target-neutral. It drops nothing Money holds that the extractor understands. A consumer filters what it
@@ -15,7 +15,7 @@ cannot use; the extractor never filters for a target.
 - **Only published when it passes.** The extractor builds staging in a temp file and moves it into place only when
   every count reconciles with the raw archive and every integrity check passes. A failed run leaves the previous file
   untouched, so a `staging.sqlite` that exists has passed.
-- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `13`. The schema files are applied in order,
+- **Version.** `PRAGMA user_version` and `meta.schema_version` are both `14`. The schema files are applied in order,
   and each later file only adds tables and columns. A consumer should check the version and refuse one it does not
   know.
 - **SQLite 3.37 or later.** All tables are `STRICT`. Open the file read-only, with `PRAGMA foreign_keys = ON` if you
@@ -52,7 +52,7 @@ Key and value pairs about the run. It holds no financial data and never the sour
 
 | Key | Value |
 |---|---|
-| `schema_version` | `13` |
+| `schema_version` | `14` |
 | `extractor_version` | the extractor's version |
 | `extracted_at` | when the raw archive was made, UTC ISO-8601 |
 | `source_size_bytes` | size of the Money file |
@@ -309,6 +309,7 @@ current state). Account, payee, amount, memo and categories come from the bill's
 | `end_on` | yes | |
 | `max_occurrences`, `occurrences_done` | | a bill with a fixed number of payments |
 | `auto_enter` | no | Money enters it automatically |
+| `auto_enter_days` | no | Version 14. How many days before the due date Money enters it; 0 is the due date itself, and always the value when `auto_enter` is 0 |
 | `is_active` | no | 0 once ended, abandoned (long overdue), or on or transferring as a whole to a closed account. A line that transfers to one does not end the schedule. |
 | `src_frq`, `src_frq_inst` | yes | raw `frq` and `cFrqInst` |
 | `amount_method` | no | Version 9. How the amount is worked out: `fixed` (as Money holds it); `average` (Money's average of the last `estimate_count` payments; `amount_cents` is the current figure); `card_spending` (a credit card payment taking the card planner's estimated spending); `loan` (principal and interest worked out from the loan's terms for each payment; `schedule_split` holds the next one). A card payment with an amount of its own is `fixed`. |

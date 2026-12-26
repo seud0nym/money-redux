@@ -22,10 +22,13 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 
 /**
  * Enters the bills marked to be entered automatically ({@code schedule.auto_enter}) once they fall
- * due, as Money does when it opens a file.
+ * due, or {@code schedule.auto_enter_days} days before, as Money does when it opens a file. A bill
+ * entered early is still dated its due date. One that pays a card's statement balance waits for the
+ * statement to close: until then its amount is not known.
  *
  * <p>It runs ahead of a book request, not on a timer: nobody sees the book but through a request,
  * so the first one after the book opens, after an import, on a new day or after a change to a
@@ -37,11 +40,11 @@ final class AutoEnter {
   /** What a pass covered: the same book, day and number of asks need no other. */
   private record Pass(WeakReference<Book> book, LocalDate day, long asked) {}
 
-  /** An occurrence due, the earliest first, then the older schedule. */
+  /** An occurrence to enter, the one due first, then the older schedule. */
   private record Due(LocalDate on, long scheduleId, String uid) {}
 
   /** The bill was changed since it was queued, so nothing was entered. */
-  private static final LocalDate NOT_ENTERED = LocalDate.MIN;
+  private static final Due NOT_ENTERED = new Due(LocalDate.MIN, 0, "");
 
   private final Clock clock;
   private final Log log;
@@ -104,8 +107,8 @@ final class AutoEnter {
 
   /** Returns false when an import started meanwhile, which left bills to enter once it ends. */
   private boolean enterDue(DSLContext dsl, LocalDate today, ImportService imports) {
-    // The usual case, without reading every schedule: nothing is due. A moved occurrence can be due
-    // before its rule date, so an automatic bill with any change is read too.
+    // The usual case, without reading every schedule: nothing is to be entered. A moved occurrence
+    // can be due before its rule date, so an automatic bill with any change is read too.
     if (!mayBeDue(dsl, today)) {
       return true;
     }
@@ -113,7 +116,10 @@ final class AutoEnter {
     PriorityQueue<Due> queue =
         new PriorityQueue<>(Comparator.comparing(Due::on).thenComparingLong(Due::scheduleId));
     for (ScheduleStore.Loaded s : ScheduleStore.active(dsl)) {
-      add(queue, s.id(), s.uid(), nextDue(s, closed), today);
+      Due next = nextDue(s, closed, today);
+      if (next != null) {
+        queue.add(next);
+      }
     }
     int entered = 0;
     Set<String> changed = new LinkedHashSet<>();
@@ -122,7 +128,7 @@ final class AutoEnter {
     while (!queue.isEmpty()) {
       Due due = queue.peek();
       try {
-        LocalDate next;
+        Due next;
         // An import claims its run under its service's monitor, so none starts during an entry.
         synchronized (imports == null ? this : imports) {
           if (isRunning(imports)) {
@@ -134,7 +140,9 @@ final class AutoEnter {
         if (!NOT_ENTERED.equals(next)) {
           entered++;
           changed.add(due.uid());
-          add(queue, due.scheduleId(), due.uid(), next, today);
+          if (next != null) {
+            queue.add(next);
+          }
         }
       } catch (ApiException e) {
         log.event(Code.BILL_AUTO_ENTER_REFUSED).with(Field.ERROR_CODE, e.code()).emit();
@@ -156,41 +164,46 @@ final class AutoEnter {
    * Enters the occurrence, in the transaction given, if the bill is still as it was queued: an edit
    * or an import can have changed it, or closed its account, since.
    *
-   * @return when the bill's next occurrence is due, null if none is to be entered, or {@link
-   *     #NOT_ENTERED}
+   * @return the bill's next occurrence to enter, null if there is none yet, or {@link #NOT_ENTERED}
    */
-  private static LocalDate enterIfStill(DSLContext dsl, Due due, LocalDate today) {
+  private static Due enterIfStill(DSLContext dsl, Due due, LocalDate today) {
     BillsHandler.lockForWrite(dsl);
     Set<Long> closed = closedAccounts(dsl);
-    if (!due.on().equals(nextDue(ScheduleStore.byUid(dsl, due.uid()), closed))) {
+    if (!due.equals(nextDue(ScheduleStore.byUid(dsl, due.uid()), closed, today))) {
       return NOT_ENTERED;
     }
     BillsHandler.enterNext(dsl, due.uid(), today);
-    return nextDue(ScheduleStore.byUid(dsl, due.uid()), closed);
-  }
-
-  private static void add(
-      PriorityQueue<Due> queue, long scheduleId, String uid, LocalDate due, LocalDate today) {
-    if (due != null && !due.isAfter(today)) {
-      queue.add(new Due(due, scheduleId, uid));
-    }
+    return nextDue(ScheduleStore.byUid(dsl, due.uid()), closed, today);
   }
 
   /**
-   * When the next occurrence to enter automatically is due; null when there is none. It is the next
+   * The next occurrence, when it is to be entered automatically by today; else null. It is the next
    * by the rule, as for the Enter button, also when it was moved past the one after it.
    */
-  private static LocalDate nextDue(ScheduleStore.Loaded s, Set<Long> closed) {
+  private static Due nextDue(ScheduleStore.Loaded s, Set<Long> closed, LocalDate today) {
     // With no account it is a reminder only. Money must not move in a closed account unseen.
     if (s == null || !s.autoEnter() || s.accountId() == null || uses(s, closed)) {
       return null;
     }
     Occurrences.Plan p = s.plan();
     LocalDate on = p.nextDueOn() == null ? null : Occurrences.advance(p).occurrenceOn();
-    return on == null ? null : Occurrences.dueOn(p, on);
+    if (on == null) {
+      return null;
+    }
+    LocalDate due = Occurrences.dueOn(p, on);
+    if (due.isAfter(today.plusDays(s.autoEnterDays()))
+        || !Occurrences.statementsClosed(p, on, today)) {
+      return null;
+    }
+    return new Due(due, s.id(), s.uid());
   }
 
   private static boolean mayBeDue(DSLContext dsl, LocalDate today) {
+    // The last due date that the bill's days early reach.
+    var reach =
+        DSL.field(
+            "date({0}, '+' || {1} || ' days')",
+            String.class, DSL.val(today.toString()), SCHEDULE.AUTO_ENTER_DAYS);
     return dsl.fetchExists(
         SCHEDULE,
         SCHEDULE
@@ -201,12 +214,13 @@ final class AutoEnter {
             .and(
                 SCHEDULE
                     .NEXT_DUE_ON
-                    .le(today.toString())
+                    .le(reach)
                     .or(
-                        SCHEDULE.ID.in(
-                            dsl.select(SCHEDULE_EXCEPTION.SCHEDULE_ID)
+                        DSL.exists(
+                            dsl.selectOne()
                                 .from(SCHEDULE_EXCEPTION)
-                                .where(SCHEDULE_EXCEPTION.MOVED_TO_ON.le(today.toString()))))));
+                                .where(SCHEDULE_EXCEPTION.SCHEDULE_ID.eq(SCHEDULE.ID))
+                                .and(SCHEDULE_EXCEPTION.MOVED_TO_ON.le(reach))))));
   }
 
   private static Set<Long> closedAccounts(DSLContext dsl) {

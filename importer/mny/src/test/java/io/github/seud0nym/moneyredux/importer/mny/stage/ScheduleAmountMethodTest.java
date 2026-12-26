@@ -70,6 +70,35 @@ class ScheduleAmountMethodTest {
     return r.schedules().get(0);
   }
 
+  /** A bill row with the given {@code cDaysAutoEnter}. */
+  static BillProfile.Row autoRow(long hbill, long iinst, String date, Long days) {
+    return new BillProfile.Row(
+        hbill, 3L, 3L, 1.0, date + "T00:00:00", 0L, null, -1L, -1L, 1L, iinst, 10L, -1L, days, -1L);
+  }
+
+  static Schedules.Schedule auto(BillProfile.Row... rows) {
+    return one(run(List.of(rows), List.of(template("-12.00", 7L)), List.of(), Map.of(), Set.of()));
+  }
+
+  @Test
+  void theDaysToEnterEarlyComeFromTheLatestRow() {
+    for (Long days : new Long[] {null, -1L, -2L}) {
+      Schedules.Schedule s = auto(autoRow(1, 0, "2026-01-31", days));
+      assertEquals(false, s.autoEnter(), "days " + days);
+      assertEquals(0, s.autoEnterDays(), "days " + days);
+    }
+    for (long days : new long[] {0, 3}) {
+      Schedules.Schedule s = auto(autoRow(1, 0, "2026-01-31", days));
+      assertEquals(true, s.autoEnter(), "days " + days);
+      assertEquals((int) days, s.autoEnterDays());
+    }
+    BillProfile.Row first = autoRow(1, 0, "2026-01-31", 3L);
+    Schedules.Schedule off = auto(first, autoRow(2, 1, "2026-02-28", -1L));
+    assertEquals(false, off.autoEnter());
+    assertEquals(0, off.autoEnterDays());
+    assertEquals(5, auto(first, autoRow(2, 1, "2026-02-28", 5L)).autoEnterDays());
+  }
+
   @Test
   void plainScheduleIsFixed() {
     var s =

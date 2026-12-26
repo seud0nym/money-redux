@@ -512,6 +512,15 @@ function BillForm({
               checked={draft.autoEnter}
               onChange={(e) => set({ autoEnter: e.currentTarget.checked })}
             />
+            {draft.autoEnter && (
+              <TextInput
+                label={t('bills.form.autoEnterDays')}
+                description={t('bills.form.autoEnterDaysHint')}
+                value={draft.autoEnterDays}
+                inputMode="numeric"
+                onChange={(e) => set({ autoEnterDays: e.currentTarget.value })}
+              />
+            )}
             {preview.isError && (
               <Alert color="red" role="alert">
                 {errorText(t, preview.error)}
