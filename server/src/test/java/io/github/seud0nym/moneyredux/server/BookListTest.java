@@ -759,14 +759,26 @@ class BookListTest {
   }
 
   @Test
-  void aBookThatMayNotBeLookedAtIsUnreadableNotMissing() throws Exception {
+  void aBookThatMayNotBeLookedAtAtTheStartIsUnreadableNotMissing() throws Exception {
+    assertUnreadableOnceItsFolderIsShut();
+  }
+
+  @Test
+  void aClosedBookThatMayNotBeLookedAtIsUnreadableNotMissing() throws Exception {
+    mode = Mode.STANDALONE;
+    assertUnreadableOnceItsFolderIsShut();
+  }
+
+  private void assertUnreadableOnceItsFolderIsShut() throws Exception {
     assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
     plainBook(bookFile, NAME);
     Path folder = plainBook(inBooks(ID_1), OTHER_NAME).getParent();
-    serve();
+    // Notes its name while it can still be read.
+    startOnce();
     Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("---------"));
     try {
       assumeFalse(Files.isExecutable(folder), "root can search any folder");
+      serve();
       assertBook(apiBooks().get(ID_1), OTHER_NAME, "UNREADABLE");
     } finally {
       Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwx------"));
