@@ -55,6 +55,10 @@ import org.jooq.impl.DSL;
  * edits the split transaction instead. Nor may the one-line side of such a transfer become a split
  * transaction: with both sides split, neither could be removed from either side.
  *
+ * <p>The transaction and each line have classification values of their own ({@link
+ * ClassificationStore}). A request that does not give them keeps the ones there are. They are not
+ * copied to a transfer's other side.
+ *
  * <p>Investment activities and their cash legs are refused ({@link ErrorCode#INVESTMENT_TXN}):
  * their detail lives in {@code investment_txn} and is edited with the investment work.
  *
@@ -84,11 +88,13 @@ public final class TxnStore {
   static final String RECONCILED = "reconciled";
 
   private final DSLContext dsl;
+  private final ClassificationStore classifications;
   private final Map<String, Acct> accountsByUid = new HashMap<>();
   private final Set<String> madeUnfinished = new LinkedHashSet<>();
 
   TxnStore(DSLContext dsl) {
     this.dsl = dsl;
+    this.classifications = new ClassificationStore(dsl);
   }
 
   /** An account as a transfer needs it. */
@@ -100,6 +106,7 @@ public final class TxnStore {
    * @param kept the existing line it keeps, or null for a new line
    * @param transferTo the other side's account, or null when the line is not a transfer
    * @param transferAmount the other side's amount, when it is
+   * @param classified the value it gives each classification, or null when it does not say
    */
   private record Line(
       int index,
@@ -108,7 +115,8 @@ public final class TxnStore {
       Long categoryId,
       String memo,
       Acct transferTo,
-      long transferAmount) {
+      long transferAmount,
+      Map<Long, Long> classified) {
 
     boolean isTransfer() {
       return transferTo != null;
@@ -154,8 +162,10 @@ public final class TxnStore {
     TxnSplit other = TXN_SPLIT.as("other");
     Txn otherTxn = TXN.as("other_txn");
     Account otherAccount = ACCOUNT.as("other_account");
+    Map<Long, List<AssignedClassification>> ofLines = classifications.ofLines(id);
     List<TxnSplitDetail> splits =
         dsl.select(
+                s.ID,
                 s.UID,
                 s.AMOUNT_CENTS,
                 c0.UID,
@@ -195,7 +205,8 @@ public final class TxnStore {
                         r.get(otherAccount.UID),
                         r.get(otherTxn.UID),
                         r.get(other.AMOUNT_CENTS),
-                        r.get(s.INVESTMENT_TXN_ID) != null));
+                        r.get(s.INVESTMENT_TXN_ID) != null,
+                        ofLines.getOrDefault(r.get(s.ID), List.of())));
     return new TxnDetail(
         t.get(TXN.UID),
         t.get(ACCOUNT.UID),
@@ -210,6 +221,7 @@ public final class TxnStore {
         t.get(TXN.IS_VOID) == 1,
         t.get(TXN.MNY_ID) != null,
         t.get(TXN.REVISION),
+        classifications.ofTxn(id),
         splits);
   }
 
@@ -345,6 +357,7 @@ public final class TxnStore {
       }
     }
     Long payeeId = payeeId(in);
+    Map<Long, Long> classified = classifications.resolve(in.classifications(), "");
     List<Line> lines = resolve(in, account, STANDARD, Map.of());
     // After the checks, so an invalid request is refused as any create is; the caller's rollback
     // removes a payee made above.
@@ -361,6 +374,7 @@ public final class TxnStore {
     t.setKind(STANDARD);
     header(t, in, payeeId, stateOf(in));
     t.insert();
+    classifications.putOnTxn(t.getId(), classified);
     for (Line line : lines) {
       TxnSplitRecord s = insertLine(t.getId(), line);
       if (line.isTransfer()) {
@@ -379,8 +393,9 @@ public final class TxnStore {
    * first, so an invalid one is refused the same way. Writes nothing.
    */
   private TxnDetail replay(TxnRecord t, Acct account, TxnInput in) {
-    // In the order a create checks: the payee, then the lines.
+    // In the order a create checks: the payee, the classifications, then the lines.
     boolean same = samePayee(in, t.getPayeeId());
+    Map<Long, Long> classified = classifications.resolve(in.classifications(), "");
     List<Line> lines = resolve(in, account, STANDARD, Map.of());
     List<TxnSplitRecord> old = linesOf(t);
     same =
@@ -394,6 +409,7 @@ public final class TxnStore {
             && t.getAmountCents() == in.amountCents()
             && t.getClearedState().equals(stateOf(in))
             && t.getIsVoid() == flag(in.voided())
+            && classifications.idsOnTxn(t.getId()).equals(orNone(classified))
             && old.size() == lines.size();
     for (int i = 0; same && i < lines.size(); i++) {
       same = sameLine(old.get(i), lines.get(i));
@@ -427,6 +443,7 @@ public final class TxnStore {
     if (s.getAmountCents() != line.amount()
         || !Objects.equals(s.getCategoryId(), line.categoryId())
         || !Objects.equals(s.getMemo(), line.memo())
+        || !classifications.idsOnLine(s.getId()).equals(orNone(line.classified()))
         || s.getInvestmentTxnId() != null
         || (s.getTransferSplitId() != null) != line.isTransfer()) {
       return false;
@@ -466,6 +483,7 @@ public final class TxnStore {
             .fetchSingle(r -> new Acct(r.value1(), r.value2()));
     AccountStore.requireEntryCurrency(in.currencyCode(), account.currency(), "currencyCode");
     Long payeeId = payeeId(in);
+    Map<Long, Long> classified = classifications.resolve(in.classifications(), "");
     Map<String, TxnSplitRecord> oldByUid = new HashMap<>();
     old.forEach(s -> oldByUid.put(s.getUid(), s));
     List<Line> lines = resolve(in, account, t.getKind(), oldByUid);
@@ -550,13 +568,9 @@ public final class TxnStore {
     }
     if (!removed.isEmpty()) {
       dsl.deleteFrom(TXN_SPLIT).where(TXN_SPLIT.ID.in(removed)).execute();
-      if (!headerChanged) {
-        // A removed line leaves no row to carry the edit, so the header carries it: a re-import
-        // that drops this transaction then counts the edit as replaced (issue #147). Setting a
-        // column to its own value stamps the row and moves its version (txn_updated).
-        dsl.update(TXN).set(TXN.ACCOUNT_ID, TXN.ACCOUNT_ID).where(TXN.ID.eq(t.getId())).execute();
-      }
     }
+    boolean rowRemoved = !removed.isEmpty();
+    rowRemoved |= classifications.putOnTxn(t.getId(), classified);
     if (!otherTxnsToDelete.isEmpty()) {
       // The pointers from kept lines are cleared below; the key is checked at commit.
       dsl.deleteFrom(TXN).where(TXN.ID.in(otherTxnsToDelete)).execute();
@@ -591,6 +605,7 @@ public final class TxnStore {
         if (s.touched()) {
           s.update();
         }
+        rowRemoved |= classifications.putOnLine(s.getId(), line.classified());
       }
       if (line.isTransfer()) {
         if (o == null) {
@@ -599,6 +614,13 @@ public final class TxnStore {
           follow(t, o, line, oldDate);
         }
       }
+    }
+    if (rowRemoved && !headerChanged) {
+      // A removed line or classification value leaves no row to carry the edit, so the header
+      // carries it: a re-import that drops this transaction then counts the edit as replaced (issue
+      // #147). Setting a column to its own value stamps the row and moves its version
+      // (txn_updated).
+      dsl.update(TXN).set(TXN.ACCOUNT_ID, TXN.ACCOUNT_ID).where(TXN.ID.eq(t.getId())).execute();
     }
     TxnDetail after = detail(t.getId());
     if (after.equals(before)) {
@@ -798,7 +820,8 @@ public final class TxnStore {
               categoryId,
               s.memo(),
               to,
-              otherAmount));
+              otherAmount,
+              classifications.resolve(s.classifications(), at + ".")));
     }
     return lines;
   }
@@ -857,6 +880,7 @@ public final class TxnStore {
     s.setCategoryId(line.categoryId());
     s.setMemo(line.memo());
     s.insert();
+    classifications.putOnLine(s.getId(), line.classified());
     return s;
   }
 
@@ -1043,6 +1067,11 @@ public final class TxnStore {
     }
   }
 
+  /** The values a create gives: none when the request does not say. */
+  private static Map<Long, Long> orNone(Map<Long, Long> classified) {
+    return classified == null ? Map.of() : classified;
+  }
+
   private static long flag(boolean b) {
     return b ? 1L : 0L;
   }
@@ -1059,7 +1088,7 @@ public final class TxnStore {
     return new ApiException(409, code, Map.of());
   }
 
-  private static ApiException unknown(String field) {
+  static ApiException unknown(String field) {
     return new ApiException(400, ErrorCode.UNKNOWN_REFERENCE, Map.of("field", field));
   }
 

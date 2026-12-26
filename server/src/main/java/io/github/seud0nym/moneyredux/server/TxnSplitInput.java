@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
 import io.javalin.openapi.OpenApiNullable;
+import java.util.List;
 
 /**
  * One line of {@link TxnInput}. A line is a category (or uncategorised), or one side of a transfer:
@@ -16,6 +17,9 @@ import io.javalin.openapi.OpenApiNullable;
  * @param transferCurrencyCode the other account's currency as {@code transferAmountCents} was
  *     entered in it: given exactly when that is; refused with {@link
  *     ErrorCode#ACCOUNT_CURRENCY_CHANGED} when that account's currency is now another
+ * @param classifications as {@link TxnInput#classifications()}, for the line's own values, which
+ *     override the transaction's. Null or left out, a line kept by its {@code uid} keeps its own,
+ *     and a new line has none
  */
 public record TxnSplitInput(
     @OpenApiNullable String uid,
@@ -24,4 +28,5 @@ public record TxnSplitInput(
     @OpenApiNullable String memo,
     @OpenApiNullable String transferAccountUid,
     @OpenApiNullable Long transferAmountCents,
-    @OpenApiNullable String transferCurrencyCode) {}
+    @OpenApiNullable String transferCurrencyCode,
+    @OpenApiNullable List<AssignedClassificationInput> classifications) {}

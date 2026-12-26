@@ -15,6 +15,8 @@ import java.util.List;
  *     and refuse a stale one. Only compare it for equality
  * @param payeeName the name of the payee {@code payeeUid} names, read in the same call, so a client
  *     never pairs an old name with a new uid
+ * @param classifications the values the transaction itself has. Each counts for every line without
+ *     a value of its own of that classification
  * @param splits the lines, in display order
  */
 public record TxnDetail(
@@ -31,4 +33,5 @@ public record TxnDetail(
     boolean voided,
     boolean imported,
     long version,
+    List<AssignedClassification> classifications,
     List<TxnSplitDetail> splits) {}

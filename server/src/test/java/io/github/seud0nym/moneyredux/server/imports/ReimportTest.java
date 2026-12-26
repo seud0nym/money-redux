@@ -2882,6 +2882,32 @@ class ReimportTest {
   }
 
   @Test
+  void aRemovedClassificationOfATransactionMoneyDeletesCountsAsReplacedOnce() {
+    run(money());
+    // The app removes the value of 1001: no row is left, so the header is stamped (issue #626).
+    bk.dsl()
+        .deleteFrom(TXN_CLASSIFICATION)
+        .where(TXN_CLASSIFICATION.TXN_ID.eq(id(TXN, 1001)))
+        .execute();
+    bk.dsl()
+        .update(TXN)
+        .set(TXN.UPDATED_AT_MS, lastFinish() + 1_000)
+        .where(TXN.MNY_ID.eq(1001L))
+        .execute();
+
+    ImportResult r =
+        run(
+            money()
+                .exec("delete from txn_classification where txn_id = 1001")
+                .exec("delete from txn_split where txn_id = 1001")
+                .exec("delete from txn where id = 1001"));
+
+    assertEquals(1L, r.synced("txn", SyncAction.DELETED));
+    assertEquals(1L, r.synced("txn", SyncAction.REPLACED_APP_EDITS), "the removal, on its header");
+    assertEquals(1L, r.synced(SyncAction.REPLACED_APP_EDITS), "counted once");
+  }
+
+  @Test
   void aLineOnlyEditOfATransactionMoneyDeletesCountsAsReplacedOnce() {
     run(money());
     // The app edits only a line of 1002: the line is stamped, its header is not (issue #147).

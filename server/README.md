@@ -606,8 +606,15 @@ HTTP by the integration tests (`TransactionsApiTest`).
 - Bodies must be `application/json` (else `UNSUPPORTED_MEDIA_TYPE`, 415), so a cross-site HTML form cannot post one.
 - Every transaction has one or more split lines, and they must sum to its amount (`SPLITS_DO_NOT_SUM`). Amounts must
   be JSON integers; `1.5` or `"150"` is a `BAD_REQUEST`, never rounded. Errors name the field
-  (`splits[1].categoryUid`), never a value. A `PUT` keeps the lines it names by `uid` (with their classifications)
-  and deletes the others.
+  (`splits[1].categoryUid`), never a value. A `PUT` keeps the lines it names by `uid` and deletes the others.
+- The transaction and each line have `classifications`: `{"classificationUid", "valueUid"}`, at most one of each
+  classification (`BAD_REQUEST`), and a value only of its own classification (`UNKNOWN_REFERENCE`). A read adds
+  `valuePath`, the value's names from the top level down, and gives each level only its own values: a line's value
+  counts in place of the transaction's (schema design 3.3). Given, they replace that level's values, so an empty array
+  removes them; left out or null, a `PUT` keeps them, so a client that does not know them removes none. They are not
+  copied to a transfer's other side. Changing only these moves the version, asks nothing for a reconciled transaction,
+  and is an edit made in the app to a re-import: a value added or changed stamps its own row, and one removed, like a
+  line removed, stamps the transaction's.
 - A line with `transferAccountUid` is one side of a transfer (schema design D1). The server makes the other side, a
   one-line transaction in that account, and keeps it in step: its amount follows, and so do its void flag and, while
   the two dates match, its date (the sides may then have their own dates, as D1 allows). In one currency the other

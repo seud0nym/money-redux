@@ -11,6 +11,9 @@ final class TxnInputParser {
 
   static final int MAX_SPLITS = 1000;
 
+  /** Far more classifications than a book has; one can be given only once. */
+  static final int MAX_CLASSIFICATIONS = 100;
+
   static final Set<String> CLEARED_STATES =
       Set.of(TxnStore.UNCLEARED, TxnStore.CLEARED, TxnStore.RECONCILED);
 
@@ -26,6 +29,7 @@ final class TxnInputParser {
           "currencyCode",
           "clearedState",
           "voided",
+          "classifications",
           "splits");
   private static final Set<String> SPLIT_FIELDS =
       Set.of(
@@ -35,7 +39,9 @@ final class TxnInputParser {
           "memo",
           "transferAccountUid",
           "transferAmountCents",
-          "transferCurrencyCode");
+          "transferCurrencyCode",
+          "classifications");
+  private static final Set<String> CLASSIFICATION_FIELDS = Set.of("classificationUid", "valueUid");
 
   private TxnInputParser() {}
 
@@ -77,7 +83,8 @@ final class TxnInputParser {
               s.optionalString("memo"),
               s.optionalString("transferAccountUid"),
               s.optionalLong("transferAmountCents"),
-              s.optionalString("transferCurrencyCode")));
+              s.optionalString("transferCurrencyCode"),
+              classifications(s)));
     }
     return new TxnInput(
         uid,
@@ -90,7 +97,21 @@ final class TxnInputParser {
         body.requiredString("currencyCode"),
         clearedState,
         Boolean.TRUE.equals(voided),
+        classifications(body),
         List.copyOf(splits));
+  }
+
+  private static List<AssignedClassificationInput> classifications(RequestBody on) {
+    List<RequestBody> given =
+        on.optionalObjects("classifications", CLASSIFICATION_FIELDS, MAX_CLASSIFICATIONS);
+    return given == null
+        ? null
+        : given.stream()
+            .map(
+                c ->
+                    new AssignedClassificationInput(
+                        c.requiredString("classificationUid"), c.requiredString("valueUid")))
+            .toList();
   }
 
   static ApiException badRequest(String field) {

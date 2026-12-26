@@ -155,6 +155,11 @@ final class RequestBody {
     return out;
   }
 
+  /** As {@link #objects}, or null when absent or null. */
+  List<RequestBody> optionalObjects(String field, Set<String> allowed, int max) {
+    return given(field) ? objects(field, allowed, max) : null;
+  }
+
   /** An object holding only {@code allowed} properties, or null when absent or null. */
   RequestBody optionalObject(String field, Set<String> allowed) {
     Object v = map.get(field);
