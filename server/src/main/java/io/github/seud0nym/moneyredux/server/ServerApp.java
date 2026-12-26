@@ -326,6 +326,9 @@ public final class ServerApp {
           if (books != null) {
             cfg.appData(BOOKS, books);
             BookHandler.install(cfg);
+            if (books.list() != null) {
+              cfg.routes.get(BooksHandler.PATH, BooksHandler::list);
+            }
             cfg.routes.get(NewBookHandler.PATH, open(books, autoEnter, NewBookHandler::info));
             // Not under the book's read lock: it takes the write lock.
             cfg.routes.post(NewBookHandler.PATH, NewBookHandler::create);
@@ -533,13 +536,17 @@ public final class ServerApp {
 
   /**
    * A book route: run only while the book is unlocked, with the book held open throughout, and once
-   * the automatic bills that are due have been entered.
+   * the automatic bills that are due have been entered. The list of books notes who used it.
    */
   private static Handler open(BookHolder books, AutoEnter autoEnter, Handler handler) {
     return ctx ->
         books.serve(
             ctx,
             c -> {
+              if (books.list() != null) {
+                books.refreshList();
+                books.list().usedBy(SignIn.subject(c));
+              }
               autoEnter.beforeRequest(
                   c.attribute(BookHolder.BOOK_ATTR), c.attribute(BookHolder.IMPORTS_ATTR));
               handler.handle(c);

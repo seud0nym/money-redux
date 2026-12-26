@@ -50,7 +50,11 @@ class BookFileCheckTest {
         "sign-in.json",
         "sign-in.json.tmp",
         "sign-in-code.txt",
-        "Money-Redux.LOCK"
+        "books.json",
+        "books.json.tmp",
+        "books",
+        "Money-Redux.LOCK",
+        "Books.JSON"
       })
   void aBookAtThePathOfAnOwnFileIsRefusedWhetherOrNotItExists(String name) throws Exception {
     Path book = data.resolve(name);

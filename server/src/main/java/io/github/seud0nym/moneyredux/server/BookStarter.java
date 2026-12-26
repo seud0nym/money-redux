@@ -56,6 +56,8 @@ public final class BookStarter {
    * @throws BookException {@code IN_USE} if another app is running on the book, {@code LOCK_FAILED}
    *     if it cannot be locked, or, unless the book is damaged, the reason a plain book could not
    *     be opened or given its user, or the file could not be read
+   * @throws BookListException the list of books ({@link BookList}) could not be read, or could not
+   *     be made at the first start
    * @throws IllegalStateException if the book file would be inside the import temp folder
    */
   public static BookHolder start(Config config, Log log, Locale locale) {
@@ -72,19 +74,30 @@ public final class BookStarter {
     // makes it meanwhile, and the holder locks when it makes the folder.
     Path parent = file.toAbsolutePath().getParent();
     BookLock lock = parent != null && Files.isDirectory(parent) ? lock(file, log) : null;
+    BookHolder holder;
+    BookList list;
     try {
-      BookHolder holder = start(config, log, locale, throttle, file, lock != null);
+      // Before the book is touched: a list that cannot be read stops the start.
+      list = BookList.read(config.dataDir(), log);
+      holder = start(config, log, locale, throttle, file, lock != null);
       holder.machineKeyFrom(() -> MachineKeyFile.checkAndRead(config, log));
       if (lock != null) {
         holder.holdUntilClosed(lock);
       }
-      return holder;
     } catch (Throwable e) {
       if (lock != null) {
         lock.close();
       }
       throw e;
     }
+    try {
+      holder.listIn(list);
+    } catch (Throwable e) {
+      // Closes the book, then lets its lock go.
+      holder.close();
+      throw e;
+    }
+    return holder;
   }
 
   /**

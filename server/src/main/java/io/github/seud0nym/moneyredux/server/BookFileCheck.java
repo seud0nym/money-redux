@@ -7,8 +7,9 @@ import java.nio.file.Path;
 import java.util.List;
 
 /**
- * Refuses a {@code book-file} that is one of the app's own files in the data folder. The app
- * empties, replaces or deletes those without looking at them, and with one the book.
+ * Refuses a {@code book-file} that is one of the app's own files in the data folder, or its folder
+ * for further books. The app empties, replaces or deletes those files without looking at them, and
+ * with one the book.
  */
 final class BookFileCheck {
 
@@ -17,7 +18,10 @@ final class BookFileCheck {
           InstanceLock.FILE_NAME,
           SignIn.ACCOUNTS_FILE,
           SignIn.ACCOUNTS_FILE + UserAccounts.TEMP_SUFFIX,
-          SignIn.CODE_FILE);
+          SignIn.CODE_FILE,
+          BookList.FILE,
+          BookList.FILE + BookList.TEMP_SUFFIX,
+          BookList.FOLDER);
 
   private BookFileCheck() {}
 

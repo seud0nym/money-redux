@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server.log;
 
 import io.github.seud0nym.moneyredux.common.log.FieldKind;
 import io.github.seud0nym.moneyredux.common.log.LogField;
+import io.github.seud0nym.moneyredux.server.BookListException;
 import io.github.seud0nym.moneyredux.server.ConfigException;
 import io.github.seud0nym.moneyredux.server.ConfigKey;
 import io.github.seud0nym.moneyredux.server.ErrorCode;
@@ -37,6 +38,8 @@ public enum Field implements LogField {
   /** Why an OIDC sign-in failed. */
   OIDC_REASON(OidcException.Reason.class),
   BOOK_REASON(BookException.Reason.class),
+  /** Why the list of books could not be read or written. */
+  BOOK_LIST_REASON(BookListException.Reason.class),
   BOOK_KEY_REASON(BookKeyException.Reason.class),
   REKEY_REASON(RekeyException.Reason.class),
   REKEY_RECOVERY(Rekey.Recovery.class),

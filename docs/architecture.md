@@ -36,7 +36,7 @@ Moving from standalone to server is a backup restored on the server (`README.md`
 | Tooling | Spotless with google-java-format; npm with `.nvmrc`; Prettier and ESLint; Vitest with Testing Library; shared privacy-safe logging in `common/` | One style and one logging API across modules |
 | Test data | Synthetic `.mny` samples may be committed, only under `importer/mny/src/test/resources/synthetic/`, each listed in its README; CI fails on a `.mny` anywhere else | Real end-to-end import tests in CI without any risk to real data |
 | Book encryption | The book file encrypted with SQLCipher 4 through sqlite-jdbc-crypt, by default for new books; its data key is wrapped by an Argon2id password key in a key file beside the book, and the recovery key is the data key itself. The server starts locked and unlocks in the app window or browser, or in server mode from an optional machine key file (schema design D18; built: the driver and the key at open, #270; the key file and recovery key, #271; standalone unlock and setup, #272; encrypt, remove, rotate and change password, #274; server-mode unlock over TLS and the machine key file, #273; a new book protected with the Money file's password, #266) | Importing a password-protected Money file must not leave the history less protected than it was in Money; owner-only permissions do not protect a backup or a stolen disk |
-| Several books | A list of books, kept outside them. Standalone has one open at a time, from anywhere on the PC. A server has several open, only from its data folder and the place `book-file` names, and each lists who may open it (Several books, below; decided in issue #494, not built yet) | Private and shared books on one household server, and more than one set of books on a PC |
+| Several books | A list of books, kept outside them. Standalone has one open at a time, from anywhere on the PC. A server has several open, only from its data folder and the place `book-file` names, and each lists who may open it (Several books, below; decided in issue #494, only the list is built) | Private and shared books on one household server, and more than one set of books on a PC |
 | Re-import | Re-importing the Money file applies only changes and puts the accounts that came from it back to what it says: Money wins for its rows, and entries and statements made in the app in those accounts are removed once the user confirms (schema design D15) | Lets a user keep using Money while trying money-redux |
 | Licence | MIT | Simple for users and contributors |
 
@@ -255,7 +255,8 @@ Decided in issue #164.
 
 ## Several books
 
-Decided in issue #494 (2026-12-25). **Not built yet**: until it is, the app has the one book that `book-file` names, and
+Decided in issue #494 (2026-12-25). **Only the list is built** (issue #611: `BookList`, `GET /api/books`), without the
+people who may open a book: until the rest is, the app has the one book that `book-file` names, the list follows it, and
 the rest of this document describes that. In standalone one book is open at a time, as in Money. A server has several
 open at once: each person picks their own, and each book lists who may open it.
 
@@ -273,7 +274,8 @@ open at once: each person picks their own, and each book lists who may open it.
   is, and on a server the people who may open it. It also holds the book each person used last, and the name and `sub`
   of the people who have signed in through OIDC, so that a book can be shared with them. It is owner-only and written
   as `sign-in.json` is (a new file, synced, then renamed over the old one). If it cannot be read, the app does not
-  start: guessing could show a book to someone who may not open it.
+  start: guessing could show a book to someone who may not open it. Anything in it that this version does not know counts
+  as that too, as writing the file again would lose it.
 - **Names are stored there unencrypted**, so that the list can show them while the books are locked. The screens where a
   name is typed say so. The book holds its name too, and corrects the list each time it is opened (after a restore, say).
   Names, ids and paths are never logged or put in an error.
@@ -291,7 +293,7 @@ open at once: each person picks their own, and each book lists who may open it.
   cannot read them before. With no account yet, the first one gets it.
 - **If `books.json` is missing but `books/` is there**, the list was lost, by a partial restore say. The start makes it
   again from the book `book-file` names and those under `books/`. An encrypted book has a placeholder for a name until it
-  is opened. On a server nobody is on the lists it makes, since who was is not known, and a private book that is not
+  is opened; a plain one's is read from it. On a server nobody is on the lists it makes, since who was is not known, and a private book that is not
   encrypted has no other barrier. The start writes a one-time code to `books-code.txt`, as for the first account; someone
   signed in who types it is put on every book that has nobody, and shares each from there.
 

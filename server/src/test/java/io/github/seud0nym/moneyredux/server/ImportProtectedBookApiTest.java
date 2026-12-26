@@ -199,6 +199,7 @@ class ImportProtectedBookApiTest {
             BookState.NO_BOOK,
             false,
             null);
+    holder.listIn(BookList.read(tmp, log));
     serve();
   }
 
@@ -515,6 +516,41 @@ class ImportProtectedBookApiTest {
       assertError(upload(with(reimport(MONEY_PASSWORD), part)), 409, "BOOK_EXISTS");
     }
     assertEquals(ran, extractor.passwords.size(), "nothing ran");
+  }
+
+  // ---- the list of books -----------------------------------------------------------------------
+
+  private void awaitListedByName() throws Exception {
+    await(
+        "the book's name in the list",
+        () -> {
+          try {
+            JsonNode books = get("/api/books").json().get("books");
+            return books.size() == 1
+                && books.get(0).get("name").asText().equals(BOOK_NAME)
+                && books.get(0).get("state").asText().equals("OPEN");
+          } catch (Exception e) {
+            throw new AssertionError(e);
+          }
+        });
+    assertFalse(logged().contains("CANARY"), "no name or path in the log");
+  }
+
+  @Test
+  void aBookAnImportMakesIsListedByItsName() throws Exception {
+    start();
+    assertEquals(0, get("/api/books").json().get("books").size());
+    importDone(same());
+    awaitListedByName();
+  }
+
+  @Test
+  void anImportThatFillsANewBookPutsItsNameInTheList() throws Exception {
+    start();
+    assertEquals(200, post("/api/book/setup/plain", "{\"confirmNotEncrypted\":true}").status());
+    assertTrue(get("/api/books").json().get("books").get(0).get("name").isNull());
+    importDone(parts(MONEY_PASSWORD));
+    awaitListedByName();
   }
 
   // ---- POST validation -------------------------------------------------------------------------

@@ -212,6 +212,24 @@ public final class OwnerOnly {
     return false;
   }
 
+  /**
+   * True if only its owner has any access to the file (a link's target): no group or other access
+   * with POSIX permissions, otherwise (Windows) no ACL entry that allows anyone but the owner. A
+   * file made here, or {@link #restrict} was applied to, passes. One with neither view does not.
+   */
+  public static boolean isPrivateFile(Path file) throws IOException {
+    if (supports(file, "posix")) {
+      return Files.getPosixFilePermissions(file).stream()
+          .noneMatch(p -> p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_"));
+    }
+    if (supports(file, "acl")) {
+      UserPrincipal owner = Files.getOwner(file);
+      return Files.getFileAttributeView(file, AclFileAttributeView.class).getAcl().stream()
+          .noneMatch(e -> e.type() == AclEntryType.ALLOW && !e.principal().equals(owner));
+    }
+    return false;
+  }
+
   private static boolean supports(Path p, String view) {
     return p.getFileSystem().supportedFileAttributeViews().contains(view);
   }

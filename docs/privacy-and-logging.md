@@ -64,6 +64,9 @@ never exported in clear (`docs/schema-design.md`, D11):
    the repo, and is never logged. Nor are the names, passwords and session tokens of the people who sign in to a server,
    the first account's code, or anything an OIDC provider sends (the `sub`, a code, a token, an error text) and the
    client secret (`docs/architecture.md`, Sign-in): none is in a log, or in an error's parameters.
+7. **The list of books.** `books.json` in the data folder holds the books' names, ids and places and who used which last
+   (`docs/architecture.md`, Several books). None of it is in a log, or in an error's parameters; `GET /api/books` gives
+   the names and ids, never a place.
 
 ## Enforcement
 

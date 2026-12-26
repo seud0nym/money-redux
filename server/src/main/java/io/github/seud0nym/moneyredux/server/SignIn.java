@@ -249,6 +249,12 @@ public final class SignIn {
     return session.user().subject();
   }
 
+  /** As above, without making the user's row: who the request is from. */
+  static String subject(Context ctx) {
+    Sessions.Session session = ctx.attribute(SESSION_ATTR);
+    return session == null ? Users.LOCAL : session.user().subject();
+  }
+
   Sessions sessions() {
     return sessions;
   }

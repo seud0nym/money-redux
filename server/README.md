@@ -86,6 +86,24 @@ group-writable for the app's group, such as Kubernetes `fsGroup`), set `MONEYRED
 then accepts the folder and logs the warning `server.data_dir_shared` at every start. Standalone has no such
 setting.
 
+### The list of books
+
+Decision: `docs/architecture.md`, Several books. Code: `BookList`, `BooksHandler`. The app still opens one book, the one
+`book-file` names; the list is there for the rest of that design.
+
+- **`books.json`** in the data folder lists the books, each with an id the app makes, its name and where its file is, and
+  holds the book each person used last. Only the app's user can read it. **The names are not encrypted**, so that they can be shown while
+  a book is locked. An encrypted book's name is added when it is first opened.
+- The first start makes it, with the book already in use where it is, and the empty folder `books/` for further books.
+- **If it is damaged the app does not start** (`books.file_failed`, with `UNREADABLE` or `INVALID`). Put it back from a copy
+  of the data folder, or delete it: the next start makes it again from the `book-file` book and those in `books/`. It logs
+  the warning `books.list_remade` with how many it found, and `books.name_not_read` for each whose name it could not
+  read. The books themselves are not touched. A book that is somewhere else is listed again when `book-file` names it.
+- `books.file_failed` with `WRITE_FAILED` stops only a start that has to make the file, or that finds one others can read
+  and cannot make it private again. Later the app goes on, and writes the file again with the next change.
+- `GET /api/books` gives each book's id, name and state (`OPEN`, `REKEYING`, `LOCKED`, `CLOSED`, `DAMAGED`, `MISSING` or
+  `UNREADABLE`), never where it is.
+
 ### Crash files
 
 Decision: `docs/schema-design.md` D18.7. A Java crash file (`hs_err_pid*`) holds the arguments, the environment and

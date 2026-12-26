@@ -14,6 +14,9 @@
 *.keys
 *.keys.*
 *.in-use
+# The list of books holds their names and places (docs/architecture.md, Several books).
+books.json
+books.json.tmp
 # A whole book under another name: a restore's or re-key's copy, and one that a restore replaced (D13).
 *.rekey
 *.rekey-*

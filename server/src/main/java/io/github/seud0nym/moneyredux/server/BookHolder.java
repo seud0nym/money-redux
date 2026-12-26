@@ -49,6 +49,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.jooq.DSLContext;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 
 /**
@@ -188,6 +189,15 @@ public final class BookHolder implements AutoCloseable {
   /** See {@link #machineKeyFrom}. Set once, before the holder is served. */
   private volatile Supplier<byte[]> machineKeySource = () -> null;
 
+  /** See {@link #listIn}. Set once, before the holder is served. */
+  private volatile BookList list;
+
+  /** Held while the list is told of a change; whoever holds it never waits for the book's locks. */
+  private final Object listing = new Object();
+
+  /** The list was not told of a change, as another one was going on; see {@link #refreshList}. */
+  private volatile boolean listBehind;
+
   /** Guarded by attempts: the import that is making the book; setup waits until it ends. */
   private ImportedBook importing;
 
@@ -256,6 +266,83 @@ public final class BookHolder implements AutoCloseable {
    */
   void machineKeyFrom(Supplier<byte[]> source) {
     machineKeySource = source;
+  }
+
+  /**
+   * Has the list of books follow this book: made if it is missing, and told of its name from now
+   * on. Called once, before the holder is served.
+   *
+   * @throws BookListException the list was missing and could not be made
+   */
+  void listIn(BookList books) {
+    books.follow(file, listed());
+    list = books;
+    // Before the app's own listeners, which answer windows that then read the list.
+    onChange(_ -> updateList());
+    onImportChange(
+        status -> {
+          if (ImportStatus.DONE.equals(status.state())) {
+            // The import may have given the book its name.
+            updateList();
+          }
+        });
+  }
+
+  /** The list this book is in; null for a book that was opened by the caller ({@link #of}). */
+  BookList list() {
+    return list;
+  }
+
+  /** Tells the list of a change it has missed, if any: before it is shown, or a book route runs. */
+  void refreshList() {
+    if (listBehind) {
+      updateList();
+    }
+  }
+
+  /** One at a time, so that what was read first is not written last. */
+  void updateList() {
+    synchronized (listing) {
+      listBehind = false;
+      Listed now = listed();
+      if (now == null) {
+        listBehind = true;
+      } else {
+        list.update(now);
+      }
+    }
+  }
+
+  /**
+   * What the list of books shows of this one.
+   *
+   * @param nameKnown whether the book is open and its name was read
+   * @param name the open book's own name; null if it has none yet, or is not known
+   */
+  record Listed(BookState state, boolean nameKnown, String name) {}
+
+  /**
+   * Null if the book is just being opened, closed or changed. Never waits: a lock or a stop may
+   * hold the write lock while it waits for the import whose thread asks here.
+   */
+  private Listed listed() {
+    Lock read = rw.readLock();
+    if (!read.tryLock()) {
+      return null;
+    }
+    try {
+      if (state != BookState.UNLOCKED || book == null) {
+        return new Listed(state, false, null);
+      }
+      try {
+        return new Listed(state, true, book.dsl().fetchValue(BOOK.NAME));
+      } catch (DataAccessException e) {
+        log.event(Code.BOOKS_NAME_NOT_READ).with(Field.EXCEPTION, e).emit();
+        return new Listed(state, false, null);
+      }
+    } finally {
+      read.unlock();
+    }
   }
 
   /** Has {@link #close} release the book's lock, once the book is closed. */
