@@ -62,10 +62,12 @@ class BookPeopleOidcTest extends OidcTestBase {
             false,
             null);
     Oidc oidc =
-        Oidc.open(
-            new OidcSettings(
-                provider.issuer(), FakeOidcProvider.CLIENT_ID, secretFile, allowedUsers),
-            clock);
+        oidcOn
+            ? Oidc.open(
+                new OidcSettings(
+                    provider.issuer(), FakeOidcProvider.CLIENT_ID, secretFile, allowedUsers),
+                clock)
+            : null;
     SignIn signIn =
         SignIn.open(
             data, log, new UnlockThrottle(() -> 0L), clock, new PasswordKey.Params(64, 1, 1), oidc);
