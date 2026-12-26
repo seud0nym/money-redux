@@ -214,6 +214,16 @@ LAN address (`-p <lan-address>:8080:8080`) also works, and lets anyone who can w
 and the recovery key. Publishing on all host addresses (`-p 8080:8080`, or `"8080:8080"`) is an explicit opt-in: do it
 only on a host no untrusted network can reach.
 
+The app does not log search text, but a reverse proxy's access log normally records the full request address. Search
+queries put payee names and memo words in `?q=`, so the access log can hold them. To leave the query string out in
+nginx, use `$uri` instead of `$request_uri` in the log format:
+
+```
+log_format moneyredux '$remote_addr - $remote_user [$time_local] '
+                      '"$request_method $uri $server_protocol" $status $body_bytes_sent';
+access_log /var/log/nginx/access.log moneyredux;
+```
+
 Then open `http://127.0.0.1:8080`, or your proxy's `https://` address.
 
 **The first account.** The app asks for a code that proves you run the server. Read it with:
