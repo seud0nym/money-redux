@@ -118,6 +118,38 @@ describe('investments page', () => {
     expect(within(section).getByTestId('account-value')).toHaveTextContent('$105.00')
   })
 
+  it('shows negative holding, cash, total and account values in red', async () => {
+    get.mockResolvedValue({
+      data: {
+        accounts: [
+          account({
+            cashCents: -500,
+            marketValueCents: -10000,
+            costBasisCents: -9000,
+            unrealisedGainCents: -1000,
+            realisedGainCents: -250,
+            valueCents: -10500,
+            holdings: [
+              holding({
+                marketValueCents: -10000,
+                costBasisCents: -9000,
+                unrealisedGainCents: -1000,
+                realisedGainCents: -250,
+              }),
+            ],
+          }),
+        ],
+      },
+      error: undefined,
+    })
+    renderPage()
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
+    expect(section.querySelectorAll('[data-negative="true"]')).toHaveLength(11)
+    const totals = await screen.findByRole('region', { name: 'All accounts' })
+    expect(totals.querySelectorAll('[data-negative="true"]')).toHaveLength(5)
+    expect(within(section).getByTestId('account-value')).toHaveTextContent('Value: -$105.00')
+  })
+
   it('totals the value across accounts and hides closed accounts until asked', async () => {
     renderPage()
     const totals = await screen.findByRole('region', { name: 'All accounts' })

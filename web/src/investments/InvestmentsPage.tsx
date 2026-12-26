@@ -14,13 +14,13 @@ import {
   Title,
 } from '@mantine/core'
 import { IconCoin } from '@tabler/icons-react'
-import { useRef, useState, type ReactNode } from 'react'
-import { useTranslation } from 'react-i18next'
+import { useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { parseAmount } from '../lib/amount'
-import { UNKNOWN_AMOUNT as UNKNOWN } from '../app/Amount'
+import { Amount, UNKNOWN_AMOUNT as UNKNOWN } from '../app/Amount'
 import { CollapseAllButton, CollapseButton } from '../app/CollapseButton'
 import classes from '../app/listTable.module.css'
 import { RowAction } from '../app/RowAction'
@@ -28,7 +28,6 @@ import { useCollapsed } from '../app/useCollapsed'
 import type { MinorUnits } from '../lib/currency'
 import { formatDate, today } from '../lib/date'
 import { newUid } from '../lib/uid'
-import { formatMoney } from '../lib/money'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { formatScaled } from '../lib/scaled'
 import { SecuritiesSection } from './SecuritiesSection'
@@ -49,8 +48,8 @@ function money(
   currency: string,
   units: MinorUnits,
   locale?: string,
-): string {
-  return cents == null ? UNKNOWN : formatMoney(cents, currency, units(currency), locale)
+): ReactElement {
+  return <Amount cents={cents ?? null} currency={currency} units={units} locale={locale} />
 }
 
 /** Per-currency totals as exact integers; a currency's figure is unknown if any item's is. */
@@ -197,7 +196,7 @@ function AmountRow({
   total = false,
 }: {
   label: ReactNode
-  amount: string
+  amount: ReactNode
   testId: string
   total?: boolean
 }) {
@@ -396,9 +395,11 @@ function AccountGroup({
   )
   const value = (
     <Text fw="normal" data-testid="account-value">
-      {t('investments.accountValue', {
-        value: money(a.valueCents, a.currency, units, locale),
-      })}
+      <Trans
+        t={t}
+        i18nKey="investments.accountValue"
+        components={[money(a.valueCents, a.currency, units, locale)]}
+      />
     </Text>
   )
   // The heading keeps its place in the first row, open or collapsed: its button keeps the focus.
@@ -571,7 +572,11 @@ function GrandTotals({
                 <Table.Th>{r.label}</Table.Th>
                 <Table.Td>{currency}</Table.Td>
                 <Table.Td ta="right">
-                  {sum === null ? UNKNOWN : formatMoney(sum, currency, units(currency), locale)}
+                  {sum === null ? (
+                    UNKNOWN
+                  ) : (
+                    <Amount cents={sum} currency={currency} units={units} locale={locale} />
+                  )}
                 </Table.Td>
               </Table.Tr>
             )),
