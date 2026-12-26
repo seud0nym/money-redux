@@ -1688,6 +1688,52 @@ class SchedulesApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void undoingASkipTheScheduleHasPassedOverIsRefusedAndWritesNothing() throws Exception {
+    JsonNode d = bill();
+    String uid = d.get("uid").asText();
+    put(exAt(uid, "2025-02-15", version(d)), skipBody(), 200);
+    enter(uid, "2025-01-15", null, 201);
+    JsonNode cur = detail(uid);
+    assertEquals("2025-03-15", cur.get("nextDueOn").asText());
+
+    refuseUndo(uid, "2025-02-15", version(cur));
+  }
+
+  @Test
+  void undoingAChangeOnAnEnteredDateAfterARewindIsRefusedAndWritesNothing() throws Exception {
+    JsonNode d = create(monthly(-100).put("nextDueOn", "2025-02-15"));
+    String uid = d.get("uid").asText();
+    put(exAt(uid, "2025-02-15", version(d)), changeBody(null, -250L), 200);
+    enter(uid, "2025-02-15", null, 201);
+    JsonNode after = detail(uid);
+    JsonNode rewound =
+        put(at(uid, version(after)), inputOf(after, false).put("nextDueOn", "2025-01-15"), 200);
+    assertEquals(List.of("2025-02-15"), exceptionDates(rewound));
+
+    refuseUndo(uid, "2025-02-15", version(rewound));
+  }
+
+  @Test
+  void undoingAChangeOnTheNextDueDateIsAllowed() throws Exception {
+    JsonNode d = bill();
+    String uid = d.get("uid").asText();
+    JsonNode skipped = put(exAt(uid, "2025-01-15", version(d)), skipBody(), 200);
+
+    JsonNode u = delete(exAt(uid, "2025-01-15", version(skipped)), 200);
+
+    assertEquals(0, u.get("exceptions").size());
+  }
+
+  private void refuseUndo(String uid, String on, long version) throws Exception {
+    String before = snapshot();
+
+    assertError(delete(exAt(uid, on, version), 409), "SCHEDULE_OCCURRENCE_PASSED", "occurrenceOn");
+
+    assertEquals(before, snapshot());
+    assertEquals(version, version(detail(uid)));
+  }
+
+  @Test
   void undoingADateWithNoExceptionIs404NotFoundAndWritesNothing() throws Exception {
     JsonNode d = bill();
     String uid = d.get("uid").asText();

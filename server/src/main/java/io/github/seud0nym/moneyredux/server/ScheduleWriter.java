@@ -310,7 +310,10 @@ final class ScheduleWriter {
     return detail(s);
   }
 
-  /** Removes the change made to one occurrence. */
+  /**
+   * Removes the change made to one occurrence that is still to come. A date before the next due
+   * date, or one already entered, is history: removing its change would bring nothing back.
+   */
   ScheduleDetail deleteException(String uid, long version, LocalDate occurrenceOn) {
     lockForWrite();
     ScheduleRecord s = schedule(uid);
@@ -323,6 +326,16 @@ final class ScheduleWriter {
             .execute();
     if (deleted == 0) {
       throw notFound();
+    }
+    // Thrown after the delete, so a date with no change stays a 404; the transaction rolls back.
+    if (occurrenceOn.isBefore(date(s.getNextDueOn()))
+        || dsl.fetchExists(
+            TXN,
+            TXN.SCHEDULE_ID
+                .eq(s.getId())
+                .and(TXN.SCHEDULE_OCCURRENCE_ON.eq(occurrenceOn.toString())))) {
+      throw new ApiException(
+          409, ErrorCode.SCHEDULE_OCCURRENCE_PASSED, Map.of("field", "occurrenceOn"));
     }
     return detail(s);
   }

@@ -752,6 +752,8 @@ nothing. `GET /api/bills`, entering and skipping bills, and the forecast read th
 - An exception skips one coming rule date (`NOT_AN_OCCURRENCE` for any other date), or moves it, changes its amount,
   or both. A new amount must fit the lines: one line, or a loan payment whose principal takes the difference
   (`SPLITS_DO_NOT_SUM` on `amountCents` otherwise), so the occurrence can still be entered.
+  Only a coming occurrence's change can be undone: for a date before the next due date, or one already entered, the
+  `DELETE` is refused (`SCHEDULE_OCCURRENCE_PASSED`, 409) and writes nothing. Next due is not moved back.
 - Concurrency is optimistic, as for transactions: every write to an existing schedule sends `?version=` from the
   detail read, and a different version is refused with `STALE` (409). The version is a digest of the schedule's row,
   lines and exceptions (53 bits, so a JavaScript number holds it), so it moves on any change by any writer, entering
