@@ -61,6 +61,7 @@ non-negotiable.
 | `packaging/windows/` | The Windows installer: `jpackage` options and the build script |
 | `docs/` | `architecture.md` (decisions), `privacy-and-logging.md` (logging rules) |
 | `.claude/` | Shared Claude Code settings, hooks, agents and commands |
+| `AGENTS.md` | Rules for other coding agents (Copilot, Codex): privacy, and which checks to run where memory is short |
 
 Further importers (other apps, QIF, OFX) go beside `mny` under `importer/`.
 
