@@ -17,6 +17,10 @@
 # The list of books holds their names and places (docs/architecture.md, Several books).
 books.json
 books.json.tmp
+# A server's accounts, with names and password hashes, and the code for the first one.
+sign-in.json
+sign-in.json.tmp
+sign-in-code.txt
 # A whole book under another name: a restore's or re-key's copy, and one that a restore replaced (D13).
 *.rekey
 *.rekey-*
