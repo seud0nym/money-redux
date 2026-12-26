@@ -14,7 +14,7 @@ import {
   Title,
 } from '@mantine/core'
 import { IconCoin } from '@tabler/icons-react'
-import { useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { errorText } from '../api/errors'
@@ -48,7 +48,7 @@ function money(
   currency: string,
   units: MinorUnits,
   locale?: string,
-): ReactNode {
+): ReactElement {
   return <Amount cents={cents ?? null} currency={currency} units={units} locale={locale} />
 }
 
