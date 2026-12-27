@@ -1,4 +1,4 @@
-import { MantineProvider } from '@mantine/core'
+import { AppShell, MantineProvider } from '@mantine/core'
 import '@mantine/core/styles.css'
 import { cleanup, render, screen } from '@testing-library/react'
 import { I18nextProvider } from 'react-i18next'
@@ -21,7 +21,11 @@ describe.each(['en', PSEUDO_LOCALE])('plain book notice layout (%s)', (language)
       <MantineProvider>
         <I18nextProvider i18n={createI18n(language)}>
           <MemoryRouter>
-            <PlainBookNotice />
+            <AppShell padding="md">
+              <AppShell.Main>
+                <PlainBookNotice />
+              </AppShell.Main>
+            </AppShell>
           </MemoryRouter>
         </I18nextProvider>
       </MantineProvider>,
@@ -31,6 +35,9 @@ describe.each(['en', PSEUDO_LOCALE])('plain book notice layout (%s)', (language)
       name: createI18n(language).t('book.notice.encrypt'),
     })
     expect(button.scrollWidth).toBeLessThanOrEqual(button.clientWidth)
-    expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(360)
+    const notice = screen.getByRole('status')
+    expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(
+      notice.getBoundingClientRect().right,
+    )
   })
 })
