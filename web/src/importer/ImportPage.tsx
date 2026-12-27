@@ -99,7 +99,8 @@ function Removal({
 
 function Result({ result }: { result: NonNullable<ImportStatus['result']> }) {
   const { t } = useTranslation()
-  const number = new Intl.NumberFormat(useFormatLocale())
+  const locale = useFormatLocale()
+  const number = new Intl.NumberFormat(locale)
   const counts = Object.entries(result.counts ?? {}).filter(([, n]) => n > 0)
   const synced = Object.entries(result.synced ?? {}).filter(([, a]) =>
     Object.values(a).some((n) => n > 0),
@@ -113,7 +114,12 @@ function Result({ result }: { result: NonNullable<ImportStatus['result']> }) {
         {t(result.checksPassed ? 'import.checks.passed' : 'import.checks.failed')}
       </Alert>
       {result.reimport && (
-        <Text>{t('import.replacedAppEdits', { count: result.replacedAppEdits })}</Text>
+        <Text>
+          {t('import.replacedAppEdits', {
+            count: result.replacedAppEdits,
+            formatParams: { count: { locale } },
+          })}
+        </Text>
       )}
       <AppAccounts names={result.appAccounts} />
       {result.identityAdopted && <Text>{t('import.identityAdopted')}</Text>}
@@ -143,7 +149,12 @@ function Result({ result }: { result: NonNullable<ImportStatus['result']> }) {
                   <Table.Td>
                     {Object.entries(actions)
                       .filter(([, n]) => n > 0)
-                      .map(([action, n]) => t(`import.action.${action}`, { count: n }))
+                      .map(([action, n]) =>
+                        t(`import.action.${action}`, {
+                          count: n,
+                          formatParams: { count: { locale } },
+                        }),
+                      )
                       .join(', ')}
                   </Table.Td>
                 </Table.Tr>
