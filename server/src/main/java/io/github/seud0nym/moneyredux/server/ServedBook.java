@@ -25,6 +25,9 @@ final class ServedBook {
   /** Why it could not be opened when that was last tried; null if it could, or was not tried. */
   private volatile BookException failure;
 
+  /** A further book whose setup was given up: whoever still names it is told that there is none. */
+  private volatile boolean dropped;
+
   /** Set once, before the first request ({@link #connect}). */
   private volatile BookWindows windows;
 
@@ -80,6 +83,21 @@ final class ServedBook {
     if (windows != null) {
       windows.follow(by);
     }
+  }
+
+  /** Whether this is a further book whose setup is not finished, and which is in no list. */
+  boolean isUnfinished() {
+    BookHolder now = holder;
+    return now != null && now.isUnfinished();
+  }
+
+  boolean isDropped() {
+    return dropped;
+  }
+
+  void drop() {
+    dropped = true;
+    holder = null;
   }
 
   /** Its holder is closed, and has told the windows. */

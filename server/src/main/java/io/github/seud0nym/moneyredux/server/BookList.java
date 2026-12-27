@@ -249,7 +249,8 @@ final class BookList {
 
   /**
    * At start, once the books are open, and so their names known: makes the file if it was missing,
-   * and one that others could read owner-only, and the folder for further books.
+   * and one that others could read owner-only, and the folder for further books. Deletes from that
+   * folder what setups that did not finish left.
    *
    * @throws BookListException the file or the folder could not be made, or the file not be made
    *     owner-only: already logged
@@ -271,6 +272,7 @@ final class BookList {
       if (!isThere(folder)) {
         makeFolder(folder);
       }
+      UnfinishedBook.deleteLeftovers(folder, book -> find(book) != null, log);
     } catch (BookListException e) {
       throw failed(log, e);
     }
@@ -315,6 +317,11 @@ final class BookList {
   /** Every book, in the order added. */
   synchronized List<Listed> books() {
     return books.values().stream().map(b -> new Listed(b.id(), b.name(), fileOf(b))).toList();
+  }
+
+  /** Where a further book with this id is to be made: in a folder of its own. */
+  Path placeFor(String id) {
+    return dataDir.resolve(FOLDER).resolve(id).resolve(Config.DEFAULT_BOOK_FILE);
   }
 
   /** Whether the file is in the data folder, wherever the links on its path lead. */
@@ -500,7 +507,7 @@ final class BookList {
   private boolean take(String id, Path bookFile, BookHolder.Listed now) {
     Entry known = books.get(id);
     if (known == null) {
-      if (now.state() == BookState.NO_BOOK) {
+      if (!now.made()) {
         // Listed once it is made. One listed before is missing: it keeps its place in the list.
         return false;
       }

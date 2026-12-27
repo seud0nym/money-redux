@@ -1125,6 +1125,11 @@ public final class Book implements AutoCloseable {
     return false;
   }
 
+  /** Whether a file name is one that {@link #create} builds a book under, or that of a sidecar. */
+  public static boolean isTemporaryName(String name) {
+    return LEFTOVER.matcher(name).matches();
+  }
+
   /**
    * Deletes a book file, which must be closed, and its sidecar files. For a book just made that
    * nothing was kept in (an import that failed), never for a user's book. A failure is logged; the

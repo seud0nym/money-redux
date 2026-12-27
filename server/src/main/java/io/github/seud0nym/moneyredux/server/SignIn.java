@@ -448,8 +448,10 @@ public final class SignIn {
    * @throws ApiException as {@link #signIn} for their own password, and 409 {@code USER_GONE},
    *     {@code LAST_USER}, {@code USER_LAST_ON_BOOK} or {@code BOOK_BUSY}, or 500 {@code
    *     INTERNAL_ERROR}: nothing is changed
+   * @return who it was ({@link User#person})
    */
-  synchronized void removeUser(Context ctx, byte[] ownPassword, String id, List<BookHolder> books) {
+  synchronized String removeUser(
+      Context ctx, byte[] ownPassword, String id, List<BookHolder> books) {
     confirm(ctx, ownPassword);
     User removed = accounts.removable(id);
     BookList list = list();
@@ -473,6 +475,7 @@ public final class SignIn {
     }
     log.event(Code.SIGN_IN_USER_REMOVED).emit();
     sessions.endAllOf(removed);
+    return removed.person();
   }
 
   /**

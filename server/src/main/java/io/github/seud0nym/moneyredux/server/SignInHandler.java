@@ -448,7 +448,11 @@ final class SignInHandler {
       String id = new String(body.requiredString(ID));
       byte[] own = bytes(body, OWN_PASSWORD);
       try {
-        signIn.removeUser(ctx, own, id, holders());
+        String removed = signIn.removeUser(ctx, own, id, holders());
+        if (books != null) {
+          // Not while the sign-in is held: closing a book can take a while.
+          books.cancelFor(removed);
+        }
       } finally {
         Arrays.fill(own, (byte) 0);
       }
