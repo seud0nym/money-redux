@@ -1,6 +1,7 @@
 import {
   Alert,
   Anchor,
+  Badge,
   Button,
   Flex,
   Group,
@@ -12,6 +13,7 @@ import {
   Text,
   TextInput,
   Title,
+  Tooltip,
 } from '@mantine/core'
 import { IconCoin } from '@tabler/icons-react'
 import { useRef, useState, type ReactElement, type ReactNode } from 'react'
@@ -22,6 +24,7 @@ import { useMinorUnits } from '../api/useCurrencies'
 import { parseAmount } from '../lib/amount'
 import { Amount, UNKNOWN_AMOUNT as UNKNOWN } from '../app/Amount'
 import { CollapseAllButton, CollapseButton } from '../app/CollapseButton'
+import { TOOLTIP_EVENTS } from '../app/iconButton'
 import classes from '../app/listTable.module.css'
 import { RowAction } from '../app/RowAction'
 import { useCollapsed } from '../app/useCollapsed'
@@ -140,6 +143,24 @@ function HoldingRow({
       <Table.Td>
         <div className={classes.name}>
           {h.securityName}
+          {h.costMethod === 'AVERAGE' && (
+            <Tooltip
+              label={t('investments.averageCostExplanation')}
+              multiline
+              w={260}
+              events={TOOLTIP_EVENTS}
+            >
+              <Badge
+                ml="xs"
+                size="xs"
+                variant="light"
+                tabIndex={0}
+                aria-label={t('investments.averageCostExplanation')}
+              >
+                {t('investments.averageCost')}
+              </Badge>
+            </Tooltip>
+          )}
           {h.symbol && (
             <Text span c="dimmed" ml="xs" className={classes.amount}>
               {h.symbol}

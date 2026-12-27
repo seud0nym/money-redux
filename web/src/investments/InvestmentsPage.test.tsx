@@ -118,6 +118,37 @@ describe('investments page', () => {
     expect(within(section).getByTestId('account-value')).toHaveTextContent('$105.00')
   })
 
+  it('marks average-cost holdings and leaves lot-cost holdings unchanged', async () => {
+    get.mockResolvedValue({
+      data: {
+        accounts: [
+          account({
+            holdings: [
+              holding({
+                securityUid: 's-average',
+                securityName: 'Average Fund',
+                costMethod: 'AVERAGE',
+              }),
+              holding({ securityUid: 's-lots', securityName: 'Lot Fund', costMethod: 'LOTS' }),
+            ],
+          }),
+        ],
+      },
+      error: undefined,
+    })
+    renderPage()
+    const section = await screen.findByRole('rowgroup', { name: 'Canary Brokerage' })
+    const average = within(section).getByText('Average Fund').closest('tr')
+    expect(average).not.toBeNull()
+    expect(within(average!).getByText('Average')).toBeInTheDocument()
+    expect(
+      within(average!).getByLabelText('Cost and realised gain use average cost, not tax lots'),
+    ).toBeInTheDocument()
+    const lots = within(section).getByText('Lot Fund').closest('tr')
+    expect(lots).not.toBeNull()
+    expect(within(lots!).queryByText('Average')).not.toBeInTheDocument()
+  })
+
   it('shows negative holding, cash, total and account values in red', async () => {
     get.mockResolvedValue({
       data: {
