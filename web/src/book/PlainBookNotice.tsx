@@ -46,11 +46,14 @@ export function PlainBookNotice() {
       closeButtonLabel={t('book.notice.dismiss')}
       onClose={dismiss}
     >
-      <Group justify="space-between" wrap="nowrap">
-        <Text size="sm">{t('book.notice.plain')}</Text>
+      <Group justify="space-between" align="flex-start" wrap="wrap">
+        <Text size="sm" style={{ flex: '1 1 12rem' }}>
+          {t('book.notice.plain')}
+        </Text>
         <Button
           size="compact-sm"
           variant="light"
+          style={{ flexShrink: 0 }}
           onClick={() => void navigate('/settings#security')}
         >
           {t('book.notice.encrypt')}
