@@ -141,9 +141,10 @@ describe('investments page', () => {
     const average = within(section).getByText('Average Fund').closest('tr')
     expect(average).not.toBeNull()
     expect(within(average!).getByText('Average')).toBeInTheDocument()
-    expect(
-      within(average!).getByLabelText('Cost and realised gain use average cost, not tax lots'),
-    ).toBeInTheDocument()
+    const averageExplanation = within(average!).getByLabelText(
+      'Cost and realised gain use average cost, not tax lots',
+    )
+    expect(averageExplanation).toHaveAttribute('tabindex', '0')
     const lots = within(section).getByText('Lot Fund').closest('tr')
     expect(lots).not.toBeNull()
     expect(within(lots!).queryByText('Average')).not.toBeInTheDocument()
