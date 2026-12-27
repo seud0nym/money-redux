@@ -1,5 +1,5 @@
 // The Bills table at phone width: the important cells and actions must fit in a real browser.
-import { MantineProvider } from '@mantine/core'
+import { AppShell, MantineProvider } from '@mantine/core'
 import '@mantine/core/styles.css'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render } from '@testing-library/react'
@@ -41,6 +41,7 @@ vi.mock('../api/client', () => ({
 }))
 
 vi.mock('./AccountsForecast', () => ({ AccountsForecast: () => <div /> }))
+vi.mock('../settings/FormatSettings', () => ({ useFormatLocale: () => 'en-GB' }))
 
 afterEach(cleanup)
 
@@ -53,18 +54,22 @@ describe('bills list layout', () => {
       <MantineProvider>
         <I18nextProvider i18n={createI18n('en-US')}>
           <QueryClientProvider client={client}>
-            <MemoryRouter>
-              <BillsPage />
-            </MemoryRouter>
+            <AppShell padding="md">
+              <AppShell.Main>
+                <MemoryRouter>
+                  <BillsPage />
+                </MemoryRouter>
+              </AppShell.Main>
+            </AppShell>
           </QueryClientProvider>
         </I18nextProvider>
       </MantineProvider>,
     )
 
     const row = await screen.findByTestId('bill')
-    expect(row.children[0]).toHaveTextContent('1/10/30')
+    expect(row.children[0]).toHaveTextContent('10/01/2030')
     expect(row.children[1]).toHaveTextContent('Canary Power')
-    expect(row.children[3]).toHaveTextContent('-$123.45')
+    expect(row.children[3]).toHaveTextContent('-US$123.45')
     expect(screen.getByRole('button', { name: /Enter Canary Power/ })).toBeVisible()
     expect(screen.getByRole('button', { name: /Skip Canary Power/ })).toBeVisible()
     expect(
@@ -79,5 +84,6 @@ describe('bills list layout', () => {
       document.documentElement.clientWidth,
     )
     expect(row.children[2]).not.toBeVisible()
+    expect(row.children[0].scrollWidth).toBeLessThanOrEqual(row.children[0].clientWidth)
   })
 })

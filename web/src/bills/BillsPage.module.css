@@ -26,6 +26,10 @@
     width: 4.5rem;
   }
 
+  .table td:nth-child(1) {
+    overflow-wrap: anywhere;
+  }
+
   .table th:nth-child(3),
   .table td:nth-child(3) {
     display: none;
