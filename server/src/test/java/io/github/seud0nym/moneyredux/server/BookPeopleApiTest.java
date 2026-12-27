@@ -80,6 +80,7 @@ class BookPeopleApiTest {
           "GET /api/health",
           "GET /api/about",
           "GET /api/books",
+          "POST /api/books",
           "POST /api/books/code",
           "GET /api/sign-in",
           "POST /api/sign-in",

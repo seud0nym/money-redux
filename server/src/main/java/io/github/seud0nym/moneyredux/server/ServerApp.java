@@ -306,6 +306,8 @@ public final class ServerApp {
             BookHandler.install(cfg);
             if (books.list() != null) {
               cfg.routes.get(BooksHandler.PATH, ctx -> BooksHandler.list(ctx, signIn));
+              cfg.routes.post(BooksHandler.PATH, BooksHandler::add);
+              cfg.routes.post(BooksHandler.CANCEL_PATH, BooksHandler::cancel);
               if (signIn != null) {
                 BookPeopleHandler.install(cfg, signIn);
               }
@@ -315,6 +317,7 @@ public final class ServerApp {
                 cfg.routes.post(BooksHandler.CLOSE_PATH, BooksHandler::close);
               }
             }
+            cfg.routes.put(BooksHandler.NAME_PATH, open(BooksHandler::rename));
             cfg.routes.get(NewBookHandler.PATH, open(NewBookHandler::info));
             // Not under the book's read lock: it takes the write lock.
             cfg.routes.post(NewBookHandler.PATH, forBook(NewBookHandler::create));

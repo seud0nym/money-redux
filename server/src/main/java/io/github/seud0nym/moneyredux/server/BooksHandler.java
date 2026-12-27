@@ -7,6 +7,7 @@ import io.javalin.openapi.HttpMethod;
 import io.javalin.openapi.OpenApi;
 import io.javalin.openapi.OpenApiContent;
 import io.javalin.openapi.OpenApiParam;
+import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -17,21 +18,41 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * {@code GET /api/books}: the list of books (docs/architecture.md, Several books), in whatever
- * state they are, on a server only those that whoever is signed in may open; and standalone's
- * opening and closing of one. Never a path or a file name.
+ * state they are, on a server only those that whoever is signed in may open; beginning another and
+ * renaming one; and standalone's opening and closing of one. Never a path or a file name.
  */
 final class BooksHandler {
 
   static final String PATH = "/api/books";
   static final String OPEN_PATH = "/api/books/{id}/open";
   static final String CLOSE_PATH = "/api/books/{id}/close";
+  static final String CANCEL_PATH = "/api/books/{id}/cancel";
+  static final String NAME_PATH = "/api/book/name";
 
   private static final String ID = "id";
+  private static final String NAME = "name";
 
   private BooksHandler() {}
+
+  /**
+   * Response of {@code POST /api/books}.
+   *
+   * @param id what the requests that make the book name it by
+   */
+  public record AddedBook(String id) {}
+
+  /** Request of {@code PUT /api/book/name}. */
+  public record BookName(String name) {
+    @Override
+    public String toString() {
+      // The name is the user's: never in a log or an error, even by accident.
+      return "BookName[]";
+    }
+  }
 
   /**
    * @param signIn server mode's; null in standalone
@@ -55,9 +76,11 @@ final class BooksHandler {
       if (!books.isOpenTo(b, person)) {
         continue;
       }
-      unlisted.put(b.id(), b);
       if (b.holderOrNull() instanceof BookHolder open) {
         open.refreshList();
+      }
+      if (!b.isUnfinished()) {
+        unlisted.put(b.id(), b);
       }
     }
     List<ListedBook> out = new ArrayList<>();
@@ -128,6 +151,102 @@ final class BooksHandler {
       })
   static void close(Context ctx) {
     ctx.json(ctx.appData(ServerApp.BOOKS).close(ctx.pathParam(ID)));
+  }
+
+  @OpenApi(
+      path = PATH,
+      methods = HttpMethod.POST,
+      operationId = "addBook",
+      summary = "Begin another book",
+      description =
+          "Answers the id of a book that is still to be made (state NO_BOOK). The routes of setup,"
+              + " POST /api/import and POST /api/book/restore then make it, as they do the first book,"
+              + " when X-MoneyRedux-Book names it. It gets a folder of its own, and is in the list of"
+              + " books once it has its name and base currency; until then only whoever began it can"
+              + " use it. You make one book at a time: one you had not finished is given up, as by"
+              + " POST /api/books/{id}/cancel. In standalone the open book is closed. Errors: 409"
+              + " BOOK_BUSY (an import, a re-key or a restore runs in the book to be closed or given"
+              + " up).",
+      tags = {"Book"},
+      responses = {
+        @OpenApiResponse(
+            status = "201",
+            content = {@OpenApiContent(from = AddedBook.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "500",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void add(Context ctx) {
+    ctx.status(201).json(new AddedBook(ctx.appData(ServerApp.BOOKS).add(SignIn.person(ctx))));
+  }
+
+  @OpenApi(
+      path = CANCEL_PATH,
+      methods = HttpMethod.POST,
+      operationId = "cancelBook",
+      summary = "Give up a book begun with POST /api/books, and delete what was made of it",
+      description =
+          "Errors: 404 NOT_FOUND, 409 BOOK_EXISTS (it is finished), NO_BOOK (the place of the first"
+              + " book, which stays) or BOOK_BUSY (an import or a restore is making it): nothing has"
+              + " changed.",
+      tags = {"Book"},
+      pathParams = {@OpenApiParam(name = ID, required = true)},
+      responses = {
+        @OpenApiResponse(status = "204"),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void cancel(Context ctx) {
+    ctx.appData(ServerApp.BOOKS).cancel(ctx.pathParam(ID), SignIn.person(ctx));
+    ctx.status(204);
+  }
+
+  @OpenApi(
+      path = NAME_PATH,
+      methods = HttpMethod.PUT,
+      operationId = "renameBook",
+      summary = "Give the open book another name",
+      description =
+          "name: not blank, at most 100 characters, as at setup. It changes in the book and in the"
+              + " list of books, where names are not encrypted. Errors: 400 BAD_REQUEST (field), 404"
+              + " NOT_FOUND, 409 NO_BOOK (its setup is not finished), 415 UNSUPPORTED_MEDIA_TYPE,"
+              + " 423 BOOK_LOCKED, BOOK_DAMAGED or BOOK_CLOSED.",
+      tags = {"Book"},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = BookName.class)}),
+      responses = {
+        @OpenApiResponse(status = "204"),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void rename(Context ctx) {
+    String name =
+        ImportHandler.bookName(RequestBody.read(ctx, Set.of(NAME)).requiredString(NAME), NAME);
+    String uid = ServerApp.book(ctx).holder().rename(ServerApp.dsl(ctx), name);
+    ServerApp.changed(ctx, ChangeMessage.BOOK, uid, ChangeMessage.UPDATED);
+    ctx.status(204);
   }
 
   /**

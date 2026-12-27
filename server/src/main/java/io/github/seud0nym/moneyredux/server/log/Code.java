@@ -120,6 +120,10 @@ public enum Code implements LogCode {
   /** The connection of a window whose user may not open its book could not be closed. */
   BOOKS_SOCKET_CLOSE_FAILED("books.socket_close_failed", Level.WARN, EnumSet.of(EXCEPTION)),
   /**
+   * At start: what this many setups of a further book left, as they did not finish, was deleted.
+   */
+  BOOKS_UNFINISHED_DELETED("books.unfinished_deleted", Level.WARN, EnumSet.of(COUNT)),
+  /**
    * A book's name could not be read for the list of books: once for each. The list keeps the name
    * it had, or has none until the book is opened.
    */

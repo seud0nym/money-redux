@@ -216,8 +216,8 @@ final class BookList {
    * At start, before any book is opened: takes in the book that {@code book-file} names, if it is
    * there, and, if there was no file, every book in {@link #FOLDER}: that folder's being there
    * means that the file was lost, and with it who might open them: nobody may until they are put on
-   * the lists again. Nor may anyone open a book added to a list that keeps people. Nothing is
-   * written yet.
+   * the lists again. Nor may anyone open a book added to a list that keeps people. A book that was
+   * finished when the list could not be written is added too. Nothing is written yet.
    *
    * @param bookFile the file that {@code book-file} names, whether or not it exists
    * @return its book's id; null if it is not in the list, as it is not made yet
@@ -240,6 +240,8 @@ final class BookList {
       }
       if (remade) {
         addFound(folder);
+      } else if (hasFolder) {
+        addFinished(folder);
       }
       return named == null ? null : named.id();
     } catch (BookListException e) {
@@ -249,7 +251,8 @@ final class BookList {
 
   /**
    * At start, once the books are open, and so their names known: makes the file if it was missing,
-   * and one that others could read owner-only, and the folder for further books.
+   * and one that others could read owner-only, and the folder for further books. Deletes from that
+   * folder what setups that did not finish left.
    *
    * @throws BookListException the file or the folder could not be made, or the file not be made
    *     owner-only: already logged
@@ -271,6 +274,9 @@ final class BookList {
       if (!isThere(folder)) {
         makeFolder(folder);
       }
+      if (!unsaved) {
+        UnfinishedBook.deleteLeftovers(folder, book -> find(book) != null, log);
+      }
     } catch (BookListException e) {
       throw failed(log, e);
     }
@@ -279,11 +285,14 @@ final class BookList {
   /**
    * A book the app opened has changed: it is added if it is new, and its name corrected if it is
    * open. A failed write is logged; the list in use has the change, and the next change writes it.
+   *
+   * @return whether the file has all that the list has
    */
-  synchronized void update(String id, Path bookFile, BookHolder.Listed now) {
+  synchronized boolean update(String id, Path bookFile, BookHolder.Listed now) {
     if (take(id, bookFile.toAbsolutePath(), now) || unsaved) {
       save();
     }
+    return !unsaved;
   }
 
   /** Notes the book someone uses; written only when it was not their last already. */
@@ -315,6 +324,11 @@ final class BookList {
   /** Every book, in the order added. */
   synchronized List<Listed> books() {
     return books.values().stream().map(b -> new Listed(b.id(), b.name(), fileOf(b))).toList();
+  }
+
+  /** Where a further book with this id is to be made: in a folder of its own. */
+  Path placeFor(String id) {
+    return dataDir.resolve(FOLDER).resolve(id).resolve(Config.DEFAULT_BOOK_FILE);
   }
 
   /** Whether the file is in the data folder, wherever the links on its path lead. */
@@ -500,7 +514,7 @@ final class BookList {
   private boolean take(String id, Path bookFile, BookHolder.Listed now) {
     Entry known = books.get(id);
     if (known == null) {
-      if (now.state() == BookState.NO_BOOK) {
+      if (!now.made()) {
         // Listed once it is made. One listed before is missing: it keeps its place in the list.
         return false;
       }
@@ -611,13 +625,33 @@ final class BookList {
     return true;
   }
 
-  /** Adds each book in a folder of its own; links, files and other folders are passed over. */
+  /** Adds the further books that the list on disk does not have, as it could not be written. */
+  private void addFinished(Path folder) {
+    for (Path own : UnfinishedBook.foldersIn(folder, log)) {
+      Path book = own.resolve(Config.DEFAULT_BOOK_FILE);
+      String id = own.getFileName().toString();
+      if (UnfinishedBook.isFinished(own, log)
+          && Files.isRegularFile(book, LinkOption.NOFOLLOW_LINKS)
+          && !books.containsKey(id)
+          && find(book) == null) {
+        add(id, nameIn(book), book, null);
+        unsaved = true;
+      }
+    }
+  }
+
+  /**
+   * Adds each book in a folder of its own; links, files and other folders are passed over, and so
+   * is what a setup did not finish.
+   */
   private void addFound(Path folder) {
     List<Path> own = new ArrayList<>();
     try (DirectoryStream<Path> entries = Files.newDirectoryStream(folder)) {
       for (Path entry : entries) {
         Path book = entry.resolve(Config.DEFAULT_BOOK_FILE);
-        if (attributes(entry).isDirectory() && isFile(book)) {
+        if (attributes(entry).isDirectory()
+            && isFile(book)
+            && !UnfinishedBook.isUnfinished(entry, log)) {
           own.add(book);
         }
       }

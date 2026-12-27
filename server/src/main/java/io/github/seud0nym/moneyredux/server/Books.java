@@ -16,10 +16,13 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
@@ -50,20 +53,47 @@ public final class Books implements AutoCloseable {
   private final BookList list;
   private final ImportTurn turn = new ImportTurn();
 
-  /** By id, in the list's order. Those that requests can name; it does not change while served. */
-  private final Map<String, ServedBook> books = new LinkedHashMap<>();
+  private final Supplier<UnlockThrottle> throttles;
+
+  /**
+   * By id, in the list's order, with those still to be made: the ones that requests can name. Never
+   * changed, but replaced under {@code changing}, as a further book is made.
+   */
+  private volatile Map<String, ServedBook> books = Map.of();
 
   /** The one at the place {@code book-file} names; null if none is, or is to be made, there. */
   private ServedBook configured;
 
-  /** Held while standalone opens or closes a book: one change at a time. */
+  /** Held while a book is opened, closed or added: one change at a time. */
   private final Object changing = new Object();
 
+  /**
+   * Those whose accounts are being removed, or were: they get no place for a book. {@link #add}
+   * looks here after it has added one, and {@link #bar} looks for the books after it has put
+   * someone here, so one of the two sees the other.
+   */
+  private final Set<String> barred = ConcurrentHashMap.newKeySet();
+
+  /** Under {@code changing}: the app stops, and no book is added any more. */
+  private boolean stopped;
+
+  /** What {@link #connect} was given, for the books added later. */
+  private Clock clock;
+
+  private Log appLog;
+
   private Books(
-      Config config, Log log, Locale locale, Extractor extractor, Path spoolDir, BookList list) {
+      Config config,
+      Log log,
+      Locale locale,
+      Supplier<UnlockThrottle> throttles,
+      Extractor extractor,
+      Path spoolDir,
+      BookList list) {
     this.config = config;
     this.log = log;
     this.locale = locale;
+    this.throttles = throttles;
     this.extractor = extractor;
     this.spoolDir = spoolDir;
     this.list = list;
@@ -107,11 +137,11 @@ public final class Books implements AutoCloseable {
     // Before the temp folder is emptied, which could delete a book in it.
     served.forEach(b -> ImportStarter.check(config.dataDir(), b.file()));
     Path spool = ImportStarter.prepare(config.dataDir(), log);
-    Books books = new Books(config, log, locale, extractor, spool, list);
+    Books books = new Books(config, log, locale, throttles, extractor, spool, list);
     for (BookList.Listed b : served) {
       // By the path the operator gave now, where the list may have another to the same file.
       Path file = b.id().equals(named) ? config.bookFile() : b.file();
-      books.books.put(b.id(), new ServedBook(b.id(), file, throttles.get()));
+      books.put(new ServedBook(b.id(), file, throttles.get()));
     }
     if (named != null) {
       books.configured = books.books.get(named);
@@ -119,7 +149,7 @@ public final class Books implements AutoCloseable {
       // Not made yet: the first book, or one the operator has named a new place for.
       String id = Uid.next();
       books.configured = new ServedBook(id, config.bookFile(), throttles.get());
-      books.books.put(id, books.configured);
+      books.put(books.configured);
     }
     try {
       if (server) {
@@ -141,13 +171,19 @@ public final class Books implements AutoCloseable {
    * also close it.
    */
   public static Books of(BookHolder holder) {
-    Books books = new Books(null, null, null, null, holder.spoolDir(), holder.list());
+    Books books = new Books(null, null, null, null, null, holder.spoolDir(), holder.list());
     String id = holder.id() == null ? Uid.next() : holder.id();
     ServedBook only = new ServedBook(id, holder.file(), null);
     only.opened(holder);
-    books.books.put(id, only);
+    books.put(only);
     books.configured = only;
     return books;
+  }
+
+  private void put(ServedBook book) {
+    Map<String, ServedBook> next = new LinkedHashMap<>(books);
+    next.put(book.id(), book);
+    books = Collections.unmodifiableMap(next);
   }
 
   // ---- opening and closing ----------------------------------------------------------------------
@@ -207,14 +243,17 @@ public final class Books implements AutoCloseable {
       boolean gone = Files.notExists(book.file(), LinkOption.NOFOLLOW_LINKS);
       throw failed(gone ? BookException.Reason.NOT_FOUND : BookException.Reason.OPEN_FAILED, null);
     }
-    BookHolder holder;
+    BookHolder holder = started(book);
+    holder.listIn(list, book.id());
+    return holder;
+  }
+
+  private BookHolder started(ServedBook book) {
     try {
-      holder =
-          BookStarter.start(
-              config,
-              new BookStarter.Place(
-                  book.id(), book.file(), locale, book.throttle(), extractor, turn),
-              log);
+      return BookStarter.start(
+          config,
+          new BookStarter.Place(book.id(), book.file(), locale, book.throttle(), extractor, turn),
+          log);
     } catch (BookException e) {
       // Logged by BookStarter or Book.
       throw e;
@@ -222,8 +261,6 @@ public final class Books implements AutoCloseable {
       // Such as a table that cannot be read, or an import folder that cannot be made.
       throw failed(BookException.Reason.OPEN_FAILED, e);
     }
-    holder.listIn(list, book.id());
-    return holder;
   }
 
   private BookException failed(BookException.Reason reason, Throwable cause) {
@@ -258,7 +295,7 @@ public final class Books implements AutoCloseable {
         }
         try {
           if (before != null) {
-            close(before);
+            leave(before);
           }
         } catch (RuntimeException e) {
           holder.close();
@@ -275,15 +312,15 @@ public final class Books implements AutoCloseable {
    * Standalone: closes a book on purpose, in every window; the next start then opens none. Closed
    * already: nothing changes.
    *
-   * @throws ApiException 404 {@code NOT_FOUND}, 409 {@code NO_BOOK} if it is still to be made, or
-   *     {@code BOOK_BUSY} as {@link BookHolder#closeBook}
+   * @throws ApiException 404 {@code NOT_FOUND}, 409 {@code NO_BOOK} if it is still to be made
+   *     ({@link #cancel} gives that up), or {@code BOOK_BUSY} as {@link BookHolder#closeBook}
    */
   BookStatus close(String id) {
     ServedBook book = known(id);
     synchronized (changing) {
       BookHolder holder = book.holderOrNull();
       if (holder != null) {
-        if (holder.state() == BookState.NO_BOOK) {
+        if (holder.state() == BookState.NO_BOOK || holder.isUnfinished()) {
           throw new ApiException(409, ErrorCode.NO_BOOK, Map.of());
         }
         try {
@@ -306,6 +343,152 @@ public final class Books implements AutoCloseable {
     } finally {
       if (holder.state() == BookState.CLOSED) {
         book.closed();
+      }
+    }
+  }
+
+  // ---- a further book ---------------------------------------------------------------------------
+
+  /**
+   * Gives someone a place for a further book, in a folder of its own, which the routes of setup,
+   * import and restore then make as they do the first. Nothing is on disk before they do, and until
+   * the book is finished it is in no list, and only for them. In standalone it takes the place of
+   * the open book, which is closed. Someone makes one book at a time: what they had not finished
+   * before is given up.
+   *
+   * @param person as {@link UserAccounts.User#person}; null in standalone
+   * @return its id
+   * @throws ApiException 409 {@code BOOK_BUSY} as {@link BookHolder#closeBook}, 500 {@code
+   *     INTERNAL_ERROR}, or 404 {@code NOT_FOUND} if their account is being removed: they have no
+   *     place
+   */
+  String add(String person) {
+    synchronized (changing) {
+      if (stopped) {
+        throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
+      }
+      String id = Uid.next();
+      ServedBook book = new ServedBook(id, list.placeFor(id), throttles.get());
+      BookHolder holder;
+      try {
+        holder = started(book);
+      } catch (BookException e) {
+        // Logged with its reason.
+        throw new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
+      }
+      holder.makeIn(new UnfinishedBook(book.file(), log), person);
+      holder.listIn(list, id);
+      try {
+        ServedBook before = isStandalone() ? openOne() : unfinishedOf(person);
+        if (before != null) {
+          leave(before);
+        }
+      } catch (RuntimeException e) {
+        holder.close();
+        throw e;
+      }
+      connect(book);
+      book.opened(holder);
+      put(book);
+      if (person != null && barred.contains(person)) {
+        drop(book);
+        throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+      }
+      return id;
+    }
+  }
+
+  /**
+   * Before an account is removed: its person is given no place for a book from now on, so that the
+   * change to it reaches every book they could be making.
+   *
+   * @return {@link #holders}
+   */
+  List<BookHolder> bar(String person) {
+    barred.add(person);
+    return holders();
+  }
+
+  /** The account was not removed after all. */
+  void unbar(String person) {
+    barred.remove(person);
+  }
+
+  /**
+   * Gives up a further book that is not finished, and deletes what its setup has made.
+   *
+   * @throws ApiException 404 {@code NOT_FOUND}: there is no such book, or not for this person; 409
+   *     {@code NO_BOOK} for the place of the first book, which stays, {@code BOOK_EXISTS} if the
+   *     book is finished, or {@code BOOK_BUSY} as {@link BookHolder#closeBook}: nothing has changed
+   */
+  void cancel(String id, String person) {
+    synchronized (changing) {
+      ServedBook book = known(id);
+      requireOpenTo(book, person);
+      if (!book.isUnfinished()) {
+        BookHolder holder = book.holderOrNull();
+        boolean noBook = holder != null && holder.state() == BookState.NO_BOOK;
+        throw new ApiException(409, noBook ? ErrorCode.NO_BOOK : ErrorCode.BOOK_EXISTS, Map.of());
+      }
+      drop(book);
+    }
+  }
+
+  /**
+   * The account of this person was removed: nobody else could finish the book they were making. If
+   * it cannot be closed now, it stays until the app stops, and the next start deletes it.
+   */
+  void cancelFor(String person) {
+    synchronized (changing) {
+      ServedBook book = unfinishedOf(person);
+      if (book != null) {
+        try {
+          drop(book);
+        } catch (ApiException e) {
+          // Refused, or its close failed, which is logged.
+        }
+      }
+    }
+  }
+
+  private ServedBook unfinishedOf(String person) {
+    return books.values().stream()
+        .filter(b -> b.holderOrNull() instanceof BookHolder h && h.isUnfinishedOf(person))
+        .findFirst()
+        .orElse(null);
+  }
+
+  /** Closes a book for another to take its place; one that is not finished is given up. */
+  private void leave(ServedBook book) {
+    if (book.isUnfinished()) {
+      try {
+        drop(book);
+        return;
+      } catch (ApiException e) {
+        if (e.code() != ErrorCode.BOOK_EXISTS) {
+          throw e;
+        }
+        // Finished just now.
+      }
+    }
+    if (isStandalone()) {
+      close(book);
+    }
+  }
+
+  private void drop(ServedBook book) {
+    BookHolder holder = book.holder();
+    try {
+      holder.closeUnfinished();
+    } finally {
+      if (holder.state() == BookState.CLOSED) {
+        // Also after a close that reported an error: the book is gone from every window.
+        book.drop();
+        Map<String, ServedBook> rest = new LinkedHashMap<>(books);
+        rest.remove(book.id());
+        books = Collections.unmodifiableMap(rest);
+        holder.discardUnfinished();
+        book.windows().closeOthers();
       }
     }
   }
@@ -361,6 +544,9 @@ public final class Books implements AutoCloseable {
    * @param person as {@link UserAccounts.User#person}, or null
    */
   boolean isOpenTo(ServedBook book, String person) {
+    if (book.isDropped()) {
+      return false;
+    }
     BookHolder holder = book.holderOrNull();
     if (holder != null) {
       return holder.isOpenTo(person);
@@ -379,9 +565,13 @@ public final class Books implements AutoCloseable {
     }
   }
 
-  /** The one book this person may open; null if there are more, or none. */
+  /**
+   * The one book this person may open; null if there are more, or none. One that is not finished
+   * has to be named: a request that names none is not for it just because someone is making it.
+   */
   private ServedBook only(String person) {
-    List<ServedBook> open = books.values().stream().filter(b -> isOpenTo(b, person)).toList();
+    List<ServedBook> open =
+        books.values().stream().filter(b -> !b.isUnfinished() && isOpenTo(b, person)).toList();
     return open.size() == 1 ? open.getFirst() : null;
   }
 
@@ -474,20 +664,31 @@ public final class Books implements AutoCloseable {
 
   /** Has the running app's windows told of the books from now on. */
   void connect(Clock clock, Log appLog) {
-    books.values().forEach(b -> b.connect(clock, appLog, person -> isOpenTo(b, person)));
+    synchronized (changing) {
+      this.clock = clock;
+      this.appLog = appLog;
+      books.values().forEach(this::connect);
+    }
+  }
+
+  private void connect(ServedBook book) {
+    book.connect(clock, appLog, person -> isOpenTo(book, person));
   }
 
   /**
    * Closes every book ({@link BookHolder#close}), whether or not one fails; the first failure is
-   * thrown. Idempotent. Call after the HTTP server has stopped.
+   * thrown. A further book that is not finished is given up. Idempotent. Call after the HTTP server
+   * has stopped.
    */
   @Override
   public void close() {
     RuntimeException first = null;
     synchronized (changing) {
+      stopped = true;
       for (BookHolder holder : holders()) {
         try {
           holder.close();
+          holder.discardUnfinished();
         } catch (RuntimeException e) {
           if (first == null) {
             first = e;

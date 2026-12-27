@@ -2347,8 +2347,9 @@ the routes), with Settings → Security in the web:
 
 #### D18.9 Default for new books (Confirmed: encrypted, with a confirmed opt-out)
 
-> **With several books** (`docs/architecture.md`, Several books; decided in issue #494, not built yet), setup is also how each further book is made, in a folder of its own.
-> `NO_BOOK` then means that the list is empty, or that a new book is being set up.
+> **With several books** (`docs/architecture.md`, Several books; built in issue #614, without a screen yet), setup is also how each further book is made, in a folder of its own.
+> `NO_BOOK` then means that the list is empty, or that a new book is being set up. A further book that has no name yet is
+> deleted when its setup is given up, or by the next start; the first one stays, and is asked for its name.
 
 - **The book file is made at setup, not at start.** Today `BookStarter` creates an empty file on the first start.
   An encrypted file cannot be made before there is a key, so with no book the server starts in state `NO_BOOK`

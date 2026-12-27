@@ -39,6 +39,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -210,6 +211,15 @@ public final class BookHolder implements AutoCloseable {
    */
   private final Set<String> gone = ConcurrentHashMap.newKeySet();
 
+  /** See {@link #makeIn}. Set once, before the holder is served; null for any other book. */
+  private volatile UnfinishedBook place;
+
+  /**
+   * Whether the book has been seen to have its {@code book} row, and so its name. Only a book with
+   * a {@link #place} is asked.
+   */
+  private volatile boolean finished;
+
   /** Held while the list is told of a change; whoever holds it never waits for the book's locks. */
   private final Object listing = new Object();
 
@@ -310,6 +320,28 @@ public final class BookHolder implements AutoCloseable {
         });
   }
 
+  /**
+   * The book is a further one, still to be made in a folder of its own: until it has its name and
+   * base currency it is in no list, and only for whoever asked for it. Called once, before {@link
+   * #listIn}.
+   *
+   * @param person as {@link #isOpenTo}
+   */
+  void makeIn(UnfinishedBook folder, String person) {
+    place = folder;
+    maker = person;
+  }
+
+  /** Whether this is a further book whose setup is not finished. */
+  boolean isUnfinished() {
+    return place != null && !finished;
+  }
+
+  /** Whether this person is the one whose setup it is ({@link #isUnfinished}). */
+  boolean isUnfinishedOf(String person) {
+    return isUnfinished() && Objects.equals(person, maker);
+  }
+
   /** The list this book is in; null for a book that was opened by the caller ({@link #of}). */
   BookList list() {
     return list;
@@ -340,7 +372,14 @@ public final class BookHolder implements AutoCloseable {
       if (now == null) {
         listBehind = true;
       } else {
-        list.update(id, file, now);
+        boolean further = now.made() && place != null;
+        if (further && !place.finish()) {
+          // Noted before the book was finished, unless a failed import took that back just then.
+          listBehind = true;
+        }
+        if (list.update(id, file, now) && further) {
+          place.listed();
+        }
       }
     }
   }
@@ -348,6 +387,7 @@ public final class BookHolder implements AutoCloseable {
   /**
    * What the list of books shows of this one.
    *
+   * @param made whether there is a book to list; a further one, once its setup is finished
    * @param nameKnown whether the book is open and its name was read
    * @param name the open book's own name; null if it has none yet, or is not known
    * @param maker who made the book, if this app did since its start ({@link
@@ -356,7 +396,7 @@ public final class BookHolder implements AutoCloseable {
    *     list wants them ({@link BookList#wantsSignIns}) and the book is open; else null
    */
   record Listed(
-      BookState state, boolean nameKnown, String name, String maker, Map<String, String> signIns) {}
+      boolean made, boolean nameKnown, String name, String maker, Map<String, String> signIns) {}
 
   /**
    * Null if the book is just being opened, closed or changed. Never waits: a lock or a stop may
@@ -368,19 +408,20 @@ public final class BookHolder implements AutoCloseable {
       return null;
     }
     try {
+      boolean made = place == null ? state != BookState.NO_BOOK : finished;
       if (state != BookState.UNLOCKED || book == null) {
-        return new Listed(state, false, null, maker, null);
+        return new Listed(made, false, null, maker, null);
       }
       try {
         return new Listed(
-            state,
+            made,
             true,
             book.dsl().fetchValue(BOOK.NAME),
             maker,
             list.wantsSignIns(id) ? Users.withSubjectsLike(book.dsl(), Oidc.SUBJECT_PREFIX) : null);
       } catch (DataAccessException e) {
         log.event(Code.BOOKS_NAME_NOT_READ).with(Field.EXCEPTION, e).emit();
-        return new Listed(state, false, null, maker, null);
+        return new Listed(made, false, null, maker, null);
       }
     } finally {
       read.unlock();
@@ -389,8 +430,8 @@ public final class BookHolder implements AutoCloseable {
 
   /**
    * Whether this person may use the book: they are on its list. Before there is a book, anyone may
-   * make it; while an import makes it, only whoever started that. Never waits, as windows are told
-   * of the book under this check.
+   * make it; while an import makes it, only whoever started that, and a further book only whoever
+   * asked for it. Never waits, as windows are told of the book under this check.
    *
    * @param person as {@link UserAccounts.User#person}; null in standalone, which has no people
    */
@@ -400,12 +441,13 @@ public final class BookHolder implements AutoCloseable {
     }
     if (!list.isListed(id)) {
       if (state == BookState.NO_BOOK) {
-        return !gone.contains(person) && (importing == null || person.equals(maker));
+        boolean anyones = importing == null && place == null;
+        return !gone.contains(person) && (anyones || person.equals(maker));
       }
       // Made just now, by this person or by someone else while the first was asking.
       refreshList();
       if (!list.isListed(id)) {
-        return person.equals(maker);
+        return !gone.contains(person) && person.equals(maker);
       }
     }
     return list.mayOpen(id, person);
@@ -449,15 +491,44 @@ public final class BookHolder implements AutoCloseable {
   }
 
   /**
+   * Before the write that finishes a further book: has the next start keep it ({@link
+   * UnfinishedBook#finish}). True for any other book.
+   *
+   * @return false if that could not be noted, which is logged: nothing may be written then
+   */
+  private boolean noteFinished() {
+    return place == null || place.finish();
+  }
+
+  /** That write failed. */
+  private void noteNotFinished() {
+    if (isUnfinished()) {
+      place.notFinished();
+    }
+  }
+
+  /**
    * Before anything is made beside a book that does not exist yet: its folder, and the book's lock
    * if the start had no folder to take it in. The caller holds {@code attempts}.
    *
    * @throws ApiException 409 {@code BOOK_BUSY} if another app holds the book, 409 {@code
    *     BOOK_EXISTS} if one made it before the lock was taken, 500 {@code INTERNAL_ERROR} if it
-   *     cannot be locked
+   *     cannot be locked, or the folder of a further book not be made
    */
   private void prepareLockedFolder() {
-    BookStarter.prepareFolder(file, log);
+    if (place == null) {
+      BookStarter.prepareFolder(file, log);
+    } else {
+      try {
+        place.begin();
+      } catch (IOException | RuntimeException e) {
+        log.event(Code.BOOK_FAILED)
+            .with(Field.BOOK_REASON, BookException.Reason.OPEN_FAILED)
+            .with(Field.EXCEPTION, e)
+            .emit();
+        throw internal();
+      }
+    }
     if (fileLock == null) {
       BookLock lock;
       try {
@@ -978,7 +1049,8 @@ public final class BookHolder implements AutoCloseable {
    * @param localeOf the locale of the user who asks, read from the open book
    * @throws ApiException 409 {@code NO_BOOK}, {@code BOOK_EXISTS} if it has the row already, or
    *     {@code BOOK_BUSY} while an import runs or book requests do not end in time, 423 {@code
-   *     BOOK_LOCKED}
+   *     BOOK_LOCKED}, or 500 {@code INTERNAL_ERROR} if a further book could not be noted as
+   *     finished
    * @throws BookException {@code SETUP_FAILED}, with nothing changed
    */
   BookStatus setUpNewBook(String name, String baseCurrency, Function<DSLContext, String> localeOf) {
@@ -995,15 +1067,22 @@ public final class BookHolder implements AutoCloseable {
         if (imports != null && ImportStatus.RUNNING.equals(imports.status().state())) {
           throw conflict(ErrorCode.BOOK_BUSY);
         }
+        String userLocale = localeOf.apply(book.dsl());
+        if (!noteFinished()) {
+          throw internal();
+        }
         try {
-          BookSetup.create(book.dsl(), name, baseCurrency, localeOf.apply(book.dsl()));
+          BookSetup.create(book.dsl(), name, baseCurrency, userLocale);
+          newBook = false;
+          finished = true;
         } catch (BookException e) {
           if (e.reason() == BookException.Reason.ALREADY_SET_UP) {
             throw conflict(ErrorCode.BOOK_EXISTS);
           }
           throw e;
+        } finally {
+          noteNotFinished();
         }
-        newBook = false;
       } finally {
         write.unlock();
       }
@@ -1012,6 +1091,25 @@ public final class BookHolder implements AutoCloseable {
     }
     notifyListeners(status());
     return status();
+  }
+
+  /**
+   * Gives the open book another name, inside a book route ({@link #serve}), and has the list of
+   * books take it.
+   *
+   * @param name checked; never logged
+   * @return the {@code uid} of the {@code book} row
+   * @throws ApiException 409 {@code NO_BOOK} if the book has no name yet: setup gives it one
+   */
+  String rename(DSLContext dsl, String name) {
+    String uid = dsl.update(BOOK).set(BOOK.NAME, name).returning(BOOK.UID).fetchOne(BOOK.UID);
+    if (uid == null) {
+      throw conflict(ErrorCode.NO_BOOK);
+    }
+    if (list != null) {
+      updateList();
+    }
+    return uid;
   }
 
   // ---- a book made by an import (D18.10) -------------------------------------------------------
@@ -1124,6 +1222,7 @@ public final class BookHolder implements AutoCloseable {
       attempts.lock();
       try {
         kept = true;
+        finished = true;
         boolean isEncrypted = dataKey != null;
         rw.writeLock().lock();
         try {
@@ -1749,7 +1848,11 @@ public final class BookHolder implements AutoCloseable {
     requireAttemptsInTime();
     try {
       if (newPassword == null) {
-        if (importing != null && holder.equals(maker)) {
+        if (holder.equals(maker)
+            && (importing != null
+                || (isUnfinished()
+                    && imports != null
+                    && ImportStatus.RUNNING.equals(imports.status().state())))) {
           throw conflict(ErrorCode.BOOK_BUSY);
         }
         if (list != null && state != BookState.NO_BOOK && !list.isListed(id)) {
@@ -2174,15 +2277,21 @@ public final class BookHolder implements AutoCloseable {
   private BookStatus putInPlace(Backup.Staged staged, BookState was, boolean byRecoveryKey) {
     boolean wasEncrypted = encrypted;
     boolean wasOpen = was == BookState.UNLOCKED;
+    if (!noteFinished()) {
+      Backup.unstage(file, log);
+      throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
+    }
     if (wasOpen) {
       boolean closedCleanly;
       try {
         closedCleanly = closeToReplace(ErrorCode.RESTORE_FAILED);
       } catch (ApiException e) {
+        noteNotFinished();
         Backup.unstage(file, log);
         throw e;
       }
       if (!closedCleanly) {
+        noteNotFinished();
         Backup.unstage(file, log);
         openUnchanged(wasEncrypted);
         throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
@@ -2200,6 +2309,7 @@ public final class BookHolder implements AutoCloseable {
       // Logged by Rekey with its reason.
       failed = e;
       if (!e.bookReplaced()) {
+        noteNotFinished();
         if (wasOpen) {
           openUnchanged(wasEncrypted);
         }
@@ -2627,6 +2737,28 @@ public final class BookHolder implements AutoCloseable {
    *     requests do not end in time: nothing has changed
    */
   void closeBook() {
+    closeBook(false);
+  }
+
+  /**
+   * As {@link #closeBook}, for a further book whose setup is given up; {@link #discardUnfinished}
+   * then deletes it.
+   *
+   * @throws ApiException as {@link #closeBook}, and 409 {@code BOOK_EXISTS} if the setup is
+   *     finished: nothing has changed
+   */
+  void closeUnfinished() {
+    closeBook(true);
+  }
+
+  /** Once the book is closed: deletes what its setup has made, unless it is finished. */
+  void discardUnfinished() {
+    if (isUnfinished()) {
+      place.discard();
+    }
+  }
+
+  private void closeBook(boolean onlyUnfinished) {
     if (state == BookState.REKEYING) {
       throw conflict(ErrorCode.BOOK_BUSY);
     }
@@ -2643,6 +2775,10 @@ public final class BookHolder implements AutoCloseable {
           return;
         }
         requireNoImport();
+        // The row itself too: an import is done a moment before it is heard here.
+        if (onlyUnfinished && (finished || (book != null && !isNew(book)))) {
+          throw conflict(ErrorCode.BOOK_EXISTS);
+        }
         closed = true;
         enter(BookState.CLOSED);
         done = true;
@@ -2718,6 +2854,10 @@ public final class BookHolder implements AutoCloseable {
         }
       }
     }
+    if (place != null) {
+      // An import may have finished the book as the server stopped, and nobody was told.
+      updateList();
+    }
     // Reached only if everything closed: an import that would not stop, or a book that did not
     // close, keeps the lock until the process ends.
     releaseLock();
@@ -2787,6 +2927,9 @@ public final class BookHolder implements AutoCloseable {
     book = opened;
     imports = service;
     newBook = isNew;
+    if (!isNew) {
+      finished = true;
+    }
   }
 
   private static boolean isNew(Book opened) {
@@ -2796,10 +2939,14 @@ public final class BookHolder implements AutoCloseable {
   /** Passes a service's news on to {@link #onImportChange}'s listeners; once per service. */
   private void hear(ImportService service) {
     if (service != null) {
+      service.beforeNewBook(this::noteFinished);
       service.onChange(
           s -> {
             if (ImportStatus.DONE.equals(s.state())) {
               newBook = false;
+              finished = true;
+            } else if (ImportStatus.FAILED.equals(s.state())) {
+              noteNotFinished();
             }
             importListeners.forEach(l -> l.accept(s));
           });

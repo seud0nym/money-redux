@@ -88,9 +88,9 @@ setting.
 
 ### The list of books
 
-Decision: `docs/architecture.md`, Several books. Code: `BookList`, `Books`, `BooksHandler`. The app cannot make a second
-book yet, or share one: a book is in the list because it was the one `book-file` named at some start, or was found in
-`books/` when the list was made again.
+Decision: `docs/architecture.md`, Several books. Code: `BookList`, `Books`, `BooksHandler`. There is no screen yet to make a
+second book, rename one or share one, only the routes below. A book is in the list because it was made with them, was the
+one `book-file` named at some start, or was found in `books/` when the list was made again.
 
 - **A server opens every book in the list at start**, if it is in the data folder or `book-file` names it. The encrypted
   ones start locked, unless the machine key opens them. One that cannot be opened is listed with its problem
@@ -120,6 +120,28 @@ book yet, or share one: a book is in the list because it was the one `book-file`
 - `GET /api/books` gives the id, name and state of each book, on a server of those you may open, never where it is, and
   which one a new window shows (`current`). The states are `OPEN`, `REKEYING`, `LOCKED`, `CLOSED`, `DAMAGED`, `MISSING`, `UNREADABLE`, `IN_USE` (another
   app has it), `NOT_SERVED` (on a server: outside the data folder) and `NOT_MADE` (setup makes it).
+
+### Making another book, and renaming one
+
+- **`POST /api/books`** answers 201 with the `id` of a book that is still to be made. The routes of the first setup make
+  it, when `X-MoneyRedux-Book` names that id: `POST /api/book/setup/plain`, or `/api/book/setup/key` and
+  `/api/book/setup/encrypted`, then `POST /api/book/new` with its name and base currency; or `POST /api/import`; or
+  `POST /api/book/restore`. In standalone it closes the open book.
+- **It goes in `books/<id>/`**, a folder only the app's user can read, made when the first file is written.
+- **It is in the list once it has its name and base currency.** Until then only whoever began it can use it, `GET /api/books` does
+  not show it, and a request that names no book is never for it. On a server its maker is then the only one on its list.
+- **You make one book at a time.** Another `POST /api/books` gives up one you had not finished, and so does
+  `POST /api/books/{id}/cancel`: what it had made is deleted. Both answer 409 `BOOK_BUSY` while an import is making it.
+- **An interrupted setup is deleted** as the app stops, or by the next start, which logs `books.unfinished_deleted` with
+  how many there were. It goes by the file `setup-unfinished`, which is in the folder until the book is finished:
+  do not put one in the folder of a book. Files the app does not know are left, with their folder, and so is a book that
+  another app has open. If the app was killed just as an encrypted book was to be finished, the book is kept, as it
+  cannot be looked into: it is in the list, and asks for its name once unlocked.
+- **A finished book is not lost if `books.json` cannot be written.** Its folder has the file `setup-finished` until the
+  list is saved, and the next start adds such a book. On a server it is then for nobody until the code in
+  `books-code.txt` is typed.
+- **`PUT /api/book/name`** with `{"name": …}` renames the open book, for anyone who may open it, with the rules of setup:
+  not blank, at most 100 characters.
 
 ### Who may open a book
 

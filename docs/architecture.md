@@ -259,8 +259,9 @@ Decided in issue #164.
 
 Decided in issue #494 (2026-12-25). **Built so far**: the list (issue #611: `BookList`, `GET /api/books`), and several
 books in it, with requests and windows that name theirs (issue #612: `Books`, `ServedBook`, `BookWindows`; in the web app
-`src/api/whichBook.ts`), and the people who may open each (issue #613: `BookList`, `SignIn`, `BookPeopleHandler`). Not
-built yet: making, renaming and deleting a book in the app, the screen to share one, several machine keys, and the screen for the list,
+`src/api/whichBook.ts`), the people who may open each (issue #613: `BookList`, `SignIn`, `BookPeopleHandler`), and
+making another and renaming one, by request only (issue #614: `Books`, `UnfinishedBook`, `BooksHandler`). Not
+built yet: the screens for those two, deleting a book, the screen to share one, several machine keys, and the screen for the list,
 which for now appears only when no book is open. In standalone one book is open at a time, as in Money. A server has several
 open at once: each person picks their own, and each book lists who may open it.
 
@@ -366,7 +367,23 @@ open at once: each person picks their own, and each book lists who may open it.
 
 - **A new book** has the choices of the first setup: blank, from a Money file, or from a backup. It never replaces a
   file that exists. On a server anyone signed in can make one.
-- **Renaming** is for anyone who can open the book, while it is open.
+  - `POST /api/books` gives an id with no book behind it yet, and the first setup's own routes then make the book under
+    that id. In standalone this closes the open book, as only one is open at a time.
+  - It is in the list once it is finished: it has its name and base currency. Until then only whoever began it can use
+    it, and each person has at most one: beginning another gives up the last, as does *cancel*, a stop of the app, or
+    the removal of their account.
+  - Its folder holds a file, `setup-unfinished`, from before the first other file until the book is finished. After a
+    crash the next start deletes what a setup makes beside that file, unless another app has the book open. An encrypted
+    book could not be looked into to tell whether it was finished. A folder without the file is never touched, and a
+    list made again takes in no book beside it.
+  - The file is renamed `setup-finished` just before the write that finishes the book, which fails if that cannot be
+    done, so a finished book is never taken for an unfinished one. A crash between the two leaves no book, except that an
+    encrypted one, which cannot be looked into, is kept and listed; opened, it asks for its name.
+  - That file is deleted once the list with the book is on disk. If the list cannot be written, the next start adds the
+    book. On a server nobody is on its list then: whoever has the code from the data folder opens it, as after a lost
+    list.
+- **Renaming** is for anyone who can open the book, while it is open. The name changes in the book first, then in the
+  list.
 - **Deleting** asks for the book's name, typed, and for the book's password if it is encrypted (or, on a server, a
   sign-in password that unlocks it). It is refused while an import or a re-key runs, and on a server while the book is
   still shared with anyone else, so that nobody loses a book through someone else's click.

@@ -444,19 +444,20 @@ public final class SignIn {
    * its wrap in their key files goes.
    *
    * @param id the account's {@link User#id}
-   * @param books those whose key files may have the account's wrap
+   * @param served has the books whose key files may have the account's wrap; null if there are none
    * @throws ApiException as {@link #signIn} for their own password, and 409 {@code USER_GONE},
    *     {@code LAST_USER}, {@code USER_LAST_ON_BOOK} or {@code BOOK_BUSY}, or 500 {@code
    *     INTERNAL_ERROR}: nothing is changed
+   * @return who it was ({@link User#person})
    */
-  synchronized void removeUser(Context ctx, byte[] ownPassword, String id, List<BookHolder> books) {
+  synchronized String removeUser(Context ctx, byte[] ownPassword, String id, Books served) {
     confirm(ctx, ownPassword);
     User removed = accounts.removable(id);
     BookList list = list();
     requireNotLastOnSome(removed);
     try {
       withWrap(
-          books,
+          served == null ? List.of() : served.bar(removed.person()),
           removed,
           null,
           null,
@@ -465,14 +466,18 @@ public final class SignIn {
             requireNotLastOnSome(removed);
             accounts.remove(removed);
           });
-    } catch (FileException e) {
-      throw internal(e);
+    } catch (RuntimeException e) {
+      if (served != null) {
+        served.unbar(removed.person());
+      }
+      throw e instanceof FileException failed ? internal(failed) : e;
     }
     if (list != null) {
       list.forget(removed.person(), removed.subject());
     }
     log.event(Code.SIGN_IN_USER_REMOVED).emit();
     sessions.endAllOf(removed);
+    return removed.person();
   }
 
   /**
