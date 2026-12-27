@@ -14,6 +14,7 @@ import { OccurrenceModal } from './OccurrenceModal'
 import { AccountsForecast } from './AccountsForecast'
 import { BillName, billName } from './billName'
 import { useAdvanceBill, useBills, type Bill } from './useBills'
+import classes from './BillsPage.module.css'
 
 function BillRow({
   bill,
@@ -57,7 +58,7 @@ function BillRow({
         ) : null}
       </Table.Td>
       <Table.Td>
-        <Group gap="xs" wrap="nowrap" justify="flex-end">
+        <Group gap="xs" wrap="nowrap" justify="flex-end" className={classes.actions}>
           <RowAction
             icon={IconCheck}
             label={t('bills.enterFor', { payee: name, date: date(bill.dueOn) })}
@@ -127,7 +128,7 @@ function BillsSection({ units, locale }: { units: MinorUnits; locale?: string })
       {bills.isError && <Alert color="red">{t('bills.failed')}</Alert>}
       {bills.data && bills.data.length === 0 && <Text c="dimmed">{t('bills.empty')}</Text>}
       {bills.data && bills.data.length > 0 && (
-        <Table>
+        <Table className={classes.table}>
           <Table.Thead>
             <Table.Tr>
               <Table.Th>{t('bills.due')}</Table.Th>
