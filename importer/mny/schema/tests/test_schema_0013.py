@@ -6,6 +6,7 @@ All data here is synthetic.
 import sqlite3
 import sys
 from pathlib import Path
+from typing import Optional
 
 HERE = Path(__file__).resolve().parent.parent
 SCHEMAS = [HERE / n for n in ("0001_staging.sql", "0002_classifications_loyalty.sql", "0003_investments.sql",
@@ -29,7 +30,7 @@ def connect():
     return db
 
 
-def schedule(db, *line_accounts, account: int | None = BANK, method="fixed"):
+def schedule(db, *line_accounts, account: Optional[int] = BANK, method="fixed"):
     """Schedule 1, with a line of -100 for each transfer account (None: not a transfer)."""
     db.execute("INSERT INTO schedule (id, account_id, amount_cents, frequency, start_on, next_due_on, amount_method)"
                " VALUES (1, ?, ?, 'monthly', '2026-01-31', '2026-02-28', ?)",
