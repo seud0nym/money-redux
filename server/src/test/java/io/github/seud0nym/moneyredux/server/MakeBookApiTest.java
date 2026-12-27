@@ -72,6 +72,7 @@ class MakeBookApiTest {
   private static final String UNKNOWN_ID = "01900000-0000-7000-8000-0000000000ff";
   private static final String HEADER = "X-MoneyRedux-Book";
   private static final String MARKER = "setup-unfinished";
+  private static final String FINISHED = "setup-finished";
   private static final String BOUNDARY = "----CanaryBoundary614";
   private static final String FOREIGN = "CANARY_NOT_A_BOOK_614 ";
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -258,7 +259,10 @@ class MakeBookApiTest {
     HttpResponse<byte[]> r = http.send(built, HttpResponse.BodyHandlers.ofByteArray());
     Resp resp = new Resp(r.statusCode(), r.body(), r.headers());
     assertFalse(resp.body().contains(tmp.getFileName().toString()), "a path in an answer");
-    boolean list = built.method().equals("GET") && built.uri().getPath().equals("/api/books");
+    String path = built.uri().getPath();
+    boolean list =
+        (built.method().equals("GET") && path.equals("/api/books"))
+            || path.equals("/api/books/code");
     if (!list) {
       assertFalse(resp.body().contains(BOOK), "a book's name in an answer");
     }
@@ -389,6 +393,7 @@ class MakeBookApiTest {
     assertTrue(listFile().contains("books/" + id + "/book.sqlite"));
     assertTrue(Files.isRegularFile(file(id)));
     assertFalse(Files.exists(folder(id).resolve(MARKER)), "the marker is deleted");
+    assertFalse(Files.exists(folder(id).resolve(FINISHED)), "so is the one after it");
   }
 
   private void assertUnlisted(String id) throws Exception {
@@ -845,6 +850,170 @@ class MakeBookApiTest {
     assertGone(ID_C);
   }
 
+  /** A folder as a crash during its setup leaves it, with a plain book without a name. */
+  private void unfinished(String id) throws Exception {
+    Files.createDirectories(folder(id));
+    Files.createFile(folder(id).resolve(MARKER));
+    Book.create(file(id), log).close();
+  }
+
+  @Test
+  void aRestartRemovesOnlyFilesWithTheNamesASetupGivesThem() throws Exception {
+    plainBook(fileA(), NAME_A);
+    writeList(entry(ID_A, NAME_A, "book.sqlite"));
+    unfinished(ID_B);
+    String stamp = "-20261227T010203004Z";
+    List<String> made =
+        List.of(
+            "book.sqlite-wal",
+            "book.sqlite-shm",
+            "book.sqlite-journal",
+            "book.sqlite.keys",
+            "book.sqlite.keys.tmp",
+            "book.sqlite.keys.new",
+            "book.sqlite.keys.unsaved",
+            "book.sqlite.keys.unused",
+            "book.sqlite.keys.unused.2",
+            "book.sqlite.rekey",
+            "book.sqlite.rekey-wal",
+            "book.sqlite.kept.tmp",
+            "book.sqlite.replaced" + stamp,
+            "book.sqlite.replaced" + stamp + ".keys");
+    List<String> others =
+        List.of(
+            "book.sqlite.backup",
+            "book.sqlite-notes",
+            "book.sqlite.keys.old",
+            "book.sqlite.replaced-old",
+            "book.sqlite.set-aside" + stamp,
+            "book.sqlite2");
+    for (String name : made) {
+      Files.writeString(folder(ID_B).resolve(name), "CANARY_MADE_614");
+    }
+    for (String name : others) {
+      Files.writeString(folder(ID_B).resolve(name), "CANARY_KEEP_614");
+    }
+
+    serve();
+
+    try (var files = Files.list(folder(ID_B))) {
+      assertEquals(
+          others.stream().sorted().toList(),
+          files.map(p -> p.getFileName().toString()).sorted().toList());
+    }
+  }
+
+  @Test
+  void aRestartLeavesAnUnfinishedBookThatIsInUseUntilItIsNot() throws Exception {
+    plainBook(fileA(), NAME_A);
+    writeList(entry(ID_A, NAME_A, "book.sqlite"));
+    unfinished(ID_B);
+
+    try (BookLock _ = BookLock.acquire(file(ID_B), log)) {
+      serve();
+      assertTrue(Files.isRegularFile(file(ID_B)));
+      assertTrue(Files.exists(folder(ID_B).resolve(MARKER)));
+      assertUnlisted(ID_B);
+    }
+    serve();
+
+    assertGone(ID_B);
+  }
+
+  @Test
+  void aRestartLeavesAnEmptyFolderWithoutTheMarker() throws Exception {
+    plainBook(fileA(), NAME_A);
+    writeList(entry(ID_A, NAME_A, "book.sqlite"));
+    Files.createDirectories(folder(ID_B));
+
+    serve();
+
+    assertTrue(Files.isDirectory(folder(ID_B)));
+  }
+
+  @Test
+  void aListMadeAgainTakesInNoUnfinishedBook() throws Exception {
+    plainBook(fileA(), NAME_A);
+    unfinished(ID_B);
+    plainBook(file(ID_C), NAME_OTHER);
+
+    serve();
+
+    assertGone(ID_B);
+    assertFalse(listFile().contains(ID_B));
+    assertTrue(listFile().contains(ID_C));
+    assertTrue(Files.isRegularFile(file(ID_C)));
+  }
+
+  /** While it is there, the list of books cannot be written: a full folder has its place. */
+  private Path blockTheList() throws Exception {
+    return Files.createDirectories(data.resolve("books.json.tmp").resolve("CANARY_IN_THE_WAY"));
+  }
+
+  private static void unblock(Path inTheWay) throws Exception {
+    Files.delete(inTheWay);
+    Files.delete(inTheWay.getParent());
+  }
+
+  @Test
+  void aBookFinishedWhileTheListCannotBeWrittenIsListedByTheNextStart() throws Exception {
+    mode = Mode.STANDALONE;
+    oneBook();
+    String id = makePlace();
+    ok(setupPlain(null, id));
+    Path inTheWay = blockTheList();
+    name(null, id, NAME_NEW);
+    assertEquals(NAME_NEW, listedName(null, id));
+    assertFalse(listFile().contains(id));
+    assertFalse(Files.exists(folder(id).resolve(MARKER)));
+    assertTrue(Files.exists(folder(id).resolve(FINISHED)));
+
+    stop();
+    assertTrue(Files.isRegularFile(file(id)));
+    assertFalse(listFile().contains(id));
+    unblock(inTheWay);
+    serve();
+
+    assertFinished(id, NAME_NEW);
+    assertTrue(listFile().contains(id));
+  }
+
+  @Test
+  void onAServerSuchABookIsForNobodyUntilTheCodeIsTyped() throws Exception {
+    String[] c = aliceAndBob();
+    String id = makePlace(c[0]);
+    ok(setupPlain(c[0], id));
+    Path inTheWay = blockTheList();
+    name(c[0], id, NAME_NEW);
+    stop();
+    unblock(inTheWay);
+
+    serve();
+
+    String alice = session(post("/api/sign-in", null, json("name", ALICE, "password", ALICE_PW)));
+    assertTrue(listFile().contains(id));
+    assertFalse(listedIds(alice).contains(id));
+    String code = Files.readString(data.resolve("books-code.txt")).strip();
+    ok(send(alice, "POST", "/api/books/code", null, json("code", code)));
+    assertEquals(NAME_NEW, listedName(alice, id));
+  }
+
+  @Test
+  void theNextChangeOfABookWritesTheListThatCouldNotBe() throws Exception {
+    oneBook();
+    String id = makePlace();
+    ok(setupPlain(null, id));
+    Path inTheWay = blockTheList();
+    name(null, id, NAME_NEW);
+    assertTrue(Files.exists(folder(id).resolve(FINISHED)));
+    unblock(inTheWay);
+
+    renamed(id, NAME_OTHER);
+
+    assertFinished(id, NAME_OTHER);
+    assertTrue(listFile().contains(id));
+  }
+
   @Test
   void aRestartOnlyTakesTheMarkerFromAListedBook() throws Exception {
     plainBook(fileA(), NAME_A);
@@ -1023,6 +1192,24 @@ class MakeBookApiTest {
     ok(send(c[0], "POST", "/api/users/remove", null, json("id", bobsId, "ownPassword", ALICE_PW)));
 
     assertFalse(Files.exists(folder(bobs)));
+  }
+
+  @Test
+  void someoneWhoseAccountIsBeingRemovedGetsNoPlaceForABook() throws Exception {
+    oneBook();
+    String person = "CANARY_PERSON_614";
+    String before = books.add(person);
+    madeIds.add(before);
+    int served = books.holders().size();
+
+    assertEquals(served, books.bar(person).size(), "their book is among those to change");
+    ApiException refused = assertThrows(ApiException.class, () -> books.add(person));
+    assertEquals(404, refused.status());
+    assertEquals(served - 1, books.holders().size(), "nor is the one before kept");
+
+    books.unbar(person);
+    madeIds.add(books.add(person));
+    assertEquals(served, books.holders().size());
   }
 
   @Test

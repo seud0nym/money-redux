@@ -134,7 +134,11 @@ one `book-file` named at some start, or was found in `books/` when the list was 
   `POST /api/books/{id}/cancel`: what it had made is deleted. Both answer 409 `BOOK_BUSY` while an import is making it.
 - **An interrupted setup is deleted** as the app stops, or by the next start, which logs `books.unfinished_deleted` with
   how many there were. It goes by the file `setup-unfinished`, which is in the folder until the book is finished:
-  do not put one in the folder of a book. Files the app does not know are left, with their folder.
+  do not put one in the folder of a book. Files the app does not know are left, with their folder, and so is a book that
+  another app has open.
+- **A finished book is not lost if `books.json` cannot be written.** Its folder has the file `setup-finished` until the
+  list is saved, and the next start adds such a book. On a server it is then for nobody until the code in
+  `books-code.txt` is typed.
 - **`PUT /api/book/name`** with `{"name": …}` renames the open book, for anyone who may open it, with the rules of setup:
   not blank, at most 100 characters.
 

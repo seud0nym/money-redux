@@ -372,10 +372,13 @@ public final class BookHolder implements AutoCloseable {
       if (now == null) {
         listBehind = true;
       } else {
-        list.update(id, file, now);
-        if (now.made() && place != null && !place.finish()) {
+        boolean further = now.made() && place != null;
+        if (further && !place.finish()) {
           // The next start must not take the book for an unfinished one.
           listBehind = true;
+        }
+        if (list.update(id, file, now) && further) {
+          place.listed();
         }
       }
     }

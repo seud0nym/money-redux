@@ -21,6 +21,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
@@ -64,6 +66,13 @@ public final class Books implements AutoCloseable {
 
   /** Held while a book is opened, closed or added: one change at a time. */
   private final Object changing = new Object();
+
+  /**
+   * Those whose accounts are being removed, or were: they get no place for a book. {@link #add}
+   * looks here after it has added one, and {@link #bar} looks for the books after it has put
+   * someone here, so one of the two sees the other.
+   */
+  private final Set<String> barred = ConcurrentHashMap.newKeySet();
 
   /** Under {@code changing}: the app stops, and no book is added any more. */
   private boolean stopped;
@@ -349,8 +358,9 @@ public final class Books implements AutoCloseable {
    *
    * @param person as {@link UserAccounts.User#person}; null in standalone
    * @return its id
-   * @throws ApiException 409 {@code BOOK_BUSY} as {@link BookHolder#closeBook}, or 500 {@code
-   *     INTERNAL_ERROR}: nothing has changed
+   * @throws ApiException 409 {@code BOOK_BUSY} as {@link BookHolder#closeBook}, 500 {@code
+   *     INTERNAL_ERROR}, or 404 {@code NOT_FOUND} if their account is being removed: they have no
+   *     place
    */
   String add(String person) {
     synchronized (changing) {
@@ -380,8 +390,28 @@ public final class Books implements AutoCloseable {
       connect(book);
       book.opened(holder);
       put(book);
+      if (person != null && barred.contains(person)) {
+        drop(book);
+        throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+      }
       return id;
     }
+  }
+
+  /**
+   * Before an account is removed: its person is given no place for a book from now on, so that the
+   * change to it reaches every book they could be making.
+   *
+   * @return {@link #holders}
+   */
+  List<BookHolder> bar(String person) {
+    barred.add(person);
+    return holders();
+  }
+
+  /** The account was not removed after all. */
+  void unbar(String person) {
+    barred.remove(person);
   }
 
   /**
