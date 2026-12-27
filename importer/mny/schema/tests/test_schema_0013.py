@@ -29,7 +29,7 @@ def connect():
     return db
 
 
-def schedule(db, *line_accounts, account=BANK, method="fixed"):
+def schedule(db, *line_accounts, account: int | None = BANK, method="fixed"):
     """Schedule 1, with a line of -100 for each transfer account (None: not a transfer)."""
     db.execute("INSERT INTO schedule (id, account_id, amount_cents, frequency, start_on, next_due_on, amount_method)"
                " VALUES (1, ?, ?, 'monthly', '2026-01-31', '2026-02-28', ?)",
