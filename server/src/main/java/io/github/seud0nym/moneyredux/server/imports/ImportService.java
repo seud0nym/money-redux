@@ -22,6 +22,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -50,6 +51,8 @@ public final class ImportService implements AutoCloseable {
             t.setDaemon(true);
             return t;
           });
+  private volatile BooleanSupplier beforeNewBook = () -> true;
+
   private final List<Consumer<ImportStatus>> listeners = new CopyOnWriteArrayList<>();
 
   private final Duration closeWait;
@@ -132,6 +135,14 @@ public final class ImportService implements AutoCloseable {
   /** Where each run's folder goes. */
   public Path tempRoot() {
     return tempRoot;
+  }
+
+  /**
+   * What a run asks just before it commits an import that gives the book its name ({@link
+   * MnyImport.NewBook}): if the answer is false, the import fails and nothing of it is kept.
+   */
+  public void beforeNewBook(BooleanSupplier ready) {
+    beforeNewBook = ready;
   }
 
   /** Calls {@code listener} with each new status, from the thread that changed it. */
@@ -271,7 +282,8 @@ public final class ImportService implements AutoCloseable {
       // Only now, with the Money file read and so its password proved, is a new book made (D18.10).
       Book target = newFile == null ? book : newFile.create();
       ImportResult r =
-          MnyImport.run(target, extracted.staging(), extracted.key(), confirmed, newBook, log);
+          MnyImport.run(
+              target, extracted.staging(), extracted.key(), confirmed, newBook, beforeNewBook, log);
       // Committed: whatever happens next, the import is done and its book is kept.
       outcome = ImportStatus.done(r);
       if (newFile != null) {

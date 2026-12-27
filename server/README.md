@@ -135,7 +135,8 @@ one `book-file` named at some start, or was found in `books/` when the list was 
 - **An interrupted setup is deleted** as the app stops, or by the next start, which logs `books.unfinished_deleted` with
   how many there were. It goes by the file `setup-unfinished`, which is in the folder until the book is finished:
   do not put one in the folder of a book. Files the app does not know are left, with their folder, and so is a book that
-  another app has open.
+  another app has open. If the app was killed just as an encrypted book was to be finished, the book is kept, as it
+  cannot be looked into: it is in the list, and asks for its name once unlocked.
 - **A finished book is not lost if `books.json` cannot be written.** Its folder has the file `setup-finished` until the
   list is saved, and the next start adds such a book. On a server it is then for nobody until the code in
   `books-code.txt` is typed.

@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import org.jooq.DSLContext;
 
 /**
@@ -122,6 +123,20 @@ public final class MnyImport {
    */
   public static ImportResult run(
       Book book, Path staging, byte[] stagingKey, Confirmed confirmed, NewBook newBook, Log log) {
+    return run(book, staging, stagingKey, confirmed, newBook, () -> true, log);
+  }
+
+  /**
+   * @param beforeNewBook as {@link ImportService#beforeNewBook}; not asked without {@code newBook}
+   */
+  static ImportResult run(
+      Book book,
+      Path staging,
+      byte[] stagingKey,
+      Confirmed confirmed,
+      NewBook newBook,
+      BooleanSupplier beforeNewBook,
+      Log log) {
     long started = System.nanoTime();
     log.event(Code.IMPORT_STARTED).emit();
     ImportResult result;
@@ -129,7 +144,7 @@ public final class MnyImport {
       if (newBook == null && Reimport.applies(book.dsl())) {
         result = Reimport.run(book, () -> read(staging, stagingKey), confirmed, log);
       } else {
-        result = firstImport(book, read(staging, stagingKey), newBook, log);
+        result = firstImport(book, read(staging, stagingKey), newBook, beforeNewBook, log);
       }
     } catch (ImportException e) {
       throw fail(log, Exceptions.outOfMemory(e) ? outOfMemoryFailure(e.original()) : e);
@@ -174,14 +189,19 @@ public final class MnyImport {
     return result;
   }
 
-  private static ImportResult firstImport(Book book, Staged staged, NewBook newBook, Log log) {
+  private static ImportResult firstImport(
+      Book book, Staged staged, NewBook newBook, BooleanSupplier beforeNewBook, Log log) {
     return book.dsl()
         .transactionResult(
             cfg -> {
               if (newBook != null) {
                 makeBook(cfg.dsl(), newBook);
               }
-              return new Writer(cfg.dsl(), staged, log).run();
+              ImportResult result = new Writer(cfg.dsl(), staged, log).run();
+              if (newBook != null && !beforeNewBook.getAsBoolean()) {
+                throw new ImportException(Reason.WRITE_FAILED);
+              }
+              return result;
             });
   }
 

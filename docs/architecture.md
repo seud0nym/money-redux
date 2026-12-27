@@ -376,9 +376,12 @@ open at once: each person picks their own, and each book lists who may open it.
     crash the next start deletes what a setup makes beside that file, unless another app has the book open. An encrypted
     book could not be looked into to tell whether it was finished. A folder without the file is never touched, and a
     list made again takes in no book beside it.
-  - The file is then renamed `setup-finished`, and deleted once the list with the book is on disk. If the list cannot
-    be written, the next start adds the book. On a server nobody is on its list then: whoever has the code from the
-    data folder opens it, as after a lost list.
+  - The file is renamed `setup-finished` just before the write that finishes the book, which fails if that cannot be
+    done, so a finished book is never taken for an unfinished one. A crash between the two leaves no book, except that an
+    encrypted one, which cannot be looked into, is kept and listed; opened, it asks for its name.
+  - That file is deleted once the list with the book is on disk. If the list cannot be written, the next start adds the
+    book. On a server nobody is on its list then: whoever has the code from the data folder opens it, as after a lost
+    list.
 - **Renaming** is for anyone who can open the book, while it is open. The name changes in the book first, then in the
   list.
 - **Deleting** asks for the book's name, typed, and for the book's password if it is encrypted (or, on a server, a

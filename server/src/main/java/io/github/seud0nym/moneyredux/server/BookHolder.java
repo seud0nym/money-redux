@@ -374,7 +374,7 @@ public final class BookHolder implements AutoCloseable {
       } else {
         boolean further = now.made() && place != null;
         if (further && !place.finish()) {
-          // The next start must not take the book for an unfinished one.
+          // Noted before the book was finished, unless a failed import took that back just then.
           listBehind = true;
         }
         if (list.update(id, file, now) && further) {
@@ -487,6 +487,23 @@ public final class BookHolder implements AutoCloseable {
       fileLock = lock;
     } finally {
       attempts.unlock();
+    }
+  }
+
+  /**
+   * Before the write that finishes a further book: has the next start keep it ({@link
+   * UnfinishedBook#finish}). True for any other book.
+   *
+   * @return false if that could not be noted, which is logged: nothing may be written then
+   */
+  private boolean noteFinished() {
+    return place == null || place.finish();
+  }
+
+  /** That write failed. */
+  private void noteNotFinished() {
+    if (isUnfinished()) {
+      place.notFinished();
     }
   }
 
@@ -1032,7 +1049,8 @@ public final class BookHolder implements AutoCloseable {
    * @param localeOf the locale of the user who asks, read from the open book
    * @throws ApiException 409 {@code NO_BOOK}, {@code BOOK_EXISTS} if it has the row already, or
    *     {@code BOOK_BUSY} while an import runs or book requests do not end in time, 423 {@code
-   *     BOOK_LOCKED}
+   *     BOOK_LOCKED}, or 500 {@code INTERNAL_ERROR} if a further book could not be noted as
+   *     finished
    * @throws BookException {@code SETUP_FAILED}, with nothing changed
    */
   BookStatus setUpNewBook(String name, String baseCurrency, Function<DSLContext, String> localeOf) {
@@ -1049,16 +1067,22 @@ public final class BookHolder implements AutoCloseable {
         if (imports != null && ImportStatus.RUNNING.equals(imports.status().state())) {
           throw conflict(ErrorCode.BOOK_BUSY);
         }
+        String userLocale = localeOf.apply(book.dsl());
+        if (!noteFinished()) {
+          throw internal();
+        }
         try {
-          BookSetup.create(book.dsl(), name, baseCurrency, localeOf.apply(book.dsl()));
+          BookSetup.create(book.dsl(), name, baseCurrency, userLocale);
+          newBook = false;
+          finished = true;
         } catch (BookException e) {
           if (e.reason() == BookException.Reason.ALREADY_SET_UP) {
             throw conflict(ErrorCode.BOOK_EXISTS);
           }
           throw e;
+        } finally {
+          noteNotFinished();
         }
-        newBook = false;
-        finished = true;
       } finally {
         write.unlock();
       }
@@ -2253,15 +2277,21 @@ public final class BookHolder implements AutoCloseable {
   private BookStatus putInPlace(Backup.Staged staged, BookState was, boolean byRecoveryKey) {
     boolean wasEncrypted = encrypted;
     boolean wasOpen = was == BookState.UNLOCKED;
+    if (!noteFinished()) {
+      Backup.unstage(file, log);
+      throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
+    }
     if (wasOpen) {
       boolean closedCleanly;
       try {
         closedCleanly = closeToReplace(ErrorCode.RESTORE_FAILED);
       } catch (ApiException e) {
+        noteNotFinished();
         Backup.unstage(file, log);
         throw e;
       }
       if (!closedCleanly) {
+        noteNotFinished();
         Backup.unstage(file, log);
         openUnchanged(wasEncrypted);
         throw new ApiException(500, ErrorCode.RESTORE_FAILED, Map.of());
@@ -2279,6 +2309,7 @@ public final class BookHolder implements AutoCloseable {
       // Logged by Rekey with its reason.
       failed = e;
       if (!e.bookReplaced()) {
+        noteNotFinished();
         if (wasOpen) {
           openUnchanged(wasEncrypted);
         }
@@ -2908,11 +2939,14 @@ public final class BookHolder implements AutoCloseable {
   /** Passes a service's news on to {@link #onImportChange}'s listeners; once per service. */
   private void hear(ImportService service) {
     if (service != null) {
+      service.beforeNewBook(this::noteFinished);
       service.onChange(
           s -> {
             if (ImportStatus.DONE.equals(s.state())) {
               newBook = false;
               finished = true;
+            } else if (ImportStatus.FAILED.equals(s.state())) {
+              noteNotFinished();
             }
             importListeners.forEach(l -> l.accept(s));
           });

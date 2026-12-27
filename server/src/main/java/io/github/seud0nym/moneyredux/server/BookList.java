@@ -630,7 +630,7 @@ final class BookList {
     for (Path own : UnfinishedBook.foldersIn(folder, log)) {
       Path book = own.resolve(Config.DEFAULT_BOOK_FILE);
       String id = own.getFileName().toString();
-      if (UnfinishedBook.isFinished(own)
+      if (UnfinishedBook.isFinished(own, log)
           && Files.isRegularFile(book, LinkOption.NOFOLLOW_LINKS)
           && !books.containsKey(id)
           && find(book) == null) {
@@ -651,7 +651,7 @@ final class BookList {
         Path book = entry.resolve(Config.DEFAULT_BOOK_FILE);
         if (attributes(entry).isDirectory()
             && isFile(book)
-            && !UnfinishedBook.isUnfinished(entry)) {
+            && !UnfinishedBook.isUnfinished(entry, log)) {
           own.add(book);
         }
       }

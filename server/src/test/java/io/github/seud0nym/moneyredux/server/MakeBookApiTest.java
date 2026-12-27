@@ -945,6 +945,140 @@ class MakeBookApiTest {
     assertTrue(Files.isRegularFile(file(ID_C)));
   }
 
+  /** Leaves the folder as a crash just as the book was to be finished does. */
+  private void finishing(String id) throws Exception {
+    Files.move(folder(id).resolve(MARKER), folder(id).resolve(FINISHED));
+  }
+
+  @Test
+  void aCrashJustBeforeABookIsFinishedLeavesNone() throws Exception {
+    plainBook(fileA(), NAME_A);
+    writeList(entry(ID_A, NAME_A, "book.sqlite"));
+    unfinished(ID_B);
+    finishing(ID_B);
+    unfinished(ID_C);
+    finishing(ID_C);
+    // As before a restore puts its book in place.
+    Files.delete(file(ID_C));
+
+    serve();
+
+    assertGone(ID_B);
+    assertGone(ID_C);
+    assertEquals(List.of(ID_A), listedIds(null));
+  }
+
+  @Test
+  void anEncryptedBookThatMayBeFinishedIsKept() throws Exception {
+    mode = Mode.STANDALONE;
+    oneBook();
+    String id = makePlace();
+    setupEncrypted(id);
+    Path copy = Files.createDirectory(tmp.resolve("crashed"));
+    try (var files = Files.newDirectoryStream(folder(id))) {
+      for (Path f : files) {
+        if (!f.equals(BookLock.pathFor(file(id)))) {
+          Files.copy(f, copy.resolve(f.getFileName()));
+        }
+      }
+    }
+    stop();
+    Files.move(copy, folder(id));
+    finishing(id);
+
+    serve();
+
+    assertTrue(Files.isRegularFile(file(id)));
+    assertTrue(Files.isRegularFile(KeyFile.pathFor(file(id))));
+    assertTrue(listFile().contains(id));
+    assertFalse(Files.exists(folder(id).resolve(FINISHED)));
+  }
+
+  /** While it is there, no book in this folder can be noted as finished. */
+  private Path blockFinishing(String id) throws Exception {
+    return Files.createDirectories(folder(id).resolve(FINISHED).resolve("CANARY_IN_THE_WAY"));
+  }
+
+  @Test
+  void aBookThatCannotBeNotedAsFinishedIsNotFinishedUntilItCan() throws Exception {
+    oneBook();
+    String id = makePlace();
+    ok(setupPlain(null, id));
+    Path inTheWay = blockFinishing(id);
+
+    assertError(
+        post("/api/book/new", id, json("name", NAME_NEW, "baseCurrency", "AUD")),
+        500,
+        "INTERNAL_ERROR");
+    assertTrue(Files.exists(folder(id).resolve(MARKER)));
+    assertUnlisted(id);
+
+    unblock(inTheWay);
+    name(null, id, NAME_NEW);
+    assertFinished(id, NAME_NEW);
+  }
+
+  private void awaitImportFailed(String id) throws Exception {
+    await(
+        "the import to fail",
+        () -> {
+          try {
+            String s = ok(get("/api/import", id)).at("/status/state").asText();
+            assertNotEquals("DONE", s);
+            return s.equals("FAILED");
+          } catch (Exception e) {
+            throw new AssertionError(e);
+          }
+        });
+  }
+
+  @Test
+  void anImportThatCannotNoteItsBookAsFinishedFailsAndCanBeRunAgain() throws Exception {
+    oneBook();
+    String id = makePlace();
+    ok(setupPlain(null, id));
+    Path inTheWay = blockFinishing(id);
+    assertEquals(202, importInto(id).status());
+    awaitImportFailed(id);
+    assertTrue(Files.exists(folder(id).resolve(MARKER)));
+    assertUnlisted(id);
+    unblock(inTheWay);
+
+    assertEquals(202, importInto(id).status());
+
+    awaitImported(id);
+    assertFinished(id, NAME_NEW);
+  }
+
+  @Test
+  void aRestoreThatCannotNoteItsBookAsFinishedPutsNoneInPlace() throws Exception {
+    oneBook();
+    byte[] backup = backup(ID_A, null);
+    String id = makePlace();
+    // Refused, but it has made the folder.
+    assertError(
+        multipart("/api/book/restore", id, backup, "backupPassword", "CANARY_WRONG_614"),
+        401,
+        "BACKUP_PASSWORD_WRONG");
+    Path inTheWay = blockFinishing(id);
+
+    assertError(
+        multipart("/api/book/restore", id, backup, "backupPassword", BACKUP_PASSWORD),
+        500,
+        "RESTORE_FAILED");
+    assertFalse(Files.exists(file(id)));
+    assertEquals("NO_BOOK", state(id));
+    // An import that is to make the file is refused in the same way, and leaves none.
+    importPlain(id);
+    awaitImportFailed(id);
+    assertFalse(Files.exists(file(id)));
+    assertUnlisted(id);
+    unblock(inTheWay);
+
+    ok(multipart("/api/book/restore", id, backup, "backupPassword", BACKUP_PASSWORD));
+    assertFinished(id, NAME_A);
+  }
+
   /** While it is there, the list of books cannot be written: a full folder has its place. */
   private Path blockTheList() throws Exception {
     return Files.createDirectories(data.resolve("books.json.tmp").resolve("CANARY_IN_THE_WAY"));
