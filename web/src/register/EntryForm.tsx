@@ -1,45 +1,34 @@
-import {
-  Alert,
-  Button,
-  Checkbox,
-  Group,
-  Loader,
-  Modal,
-  Paper,
-  Stack,
-  Text,
-  TextInput,
-  Title,
-} from '@mantine/core'
+import { Alert, Button, Checkbox, Group, Loader, Modal, Paper, Stack, Text } from '@mantine/core'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import {
+  asTransfer,
   canFill,
+  draftFromRow,
   draftFromTxn,
   fillFrom,
-  followCurrency,
-  kindOfAmount,
-  NO_TARGET,
-  needsOtherAmount,
-  pickTarget,
-  REGISTER_KINDS,
+  followEntry,
+  isChanged,
+  kindsOf,
   toSave,
 } from './draft'
-import type { Draft, EntryContext, LineDraft, Target } from './draft'
+import type { Draft, RegisterContext } from './draft'
 import classes from './Entry.module.css'
-import { PayeePicker, TargetPicker } from './pickers'
+import { EntryFields, EntryHead } from './EntryFields'
 import type { AccountSummary } from './pickers'
 import { ReconciledQuestion, reconciledChange } from './reconciled'
 import type { ReconciledChange } from './reconciled'
 import { SplitEditor } from './SplitEditor'
+import { focusType } from './TypeSelector'
 import { isStale, readLast, useRefresh, useSaveTxn, useTxn } from './useEntry'
 import type { PayeeItem, Save, TxnDetail } from './useEntry'
+import type { RegisterRow } from './useRegister'
 
 export interface EntryFormProps {
   initial: Draft
-  ctx: EntryContext
+  ctx: RegisterContext
   accounts: AccountSummary[]
   /** Called after a save, with what was saved and the draft it came from. */
   onSaved: (saved: TxnDetail, draft: Draft) => void
@@ -52,15 +41,23 @@ export interface EntryFormProps {
    * refused because the transaction changed elsewhere after it was read.
    */
   onReload?: () => void
-  /** Focus the first field when shown. */
-  autoFocus?: boolean
+  /**
+   * Focus when shown: the type of a new transaction, else the date. `idle` only if nothing on the
+   * page has the focus, and without scrolling to it.
+   */
+  autoFocus?: boolean | 'idle'
+  /** Told whether anything is typed that closing the form would lose. */
+  onDirty?: (dirty: boolean) => void
+  /** Open the split editor at once. */
+  startSplit?: boolean
 }
 
 /**
  * The entry row under the register: a new transaction, or the one being edited. Tab moves through
- * the fields, Enter saves and Esc cancels. Picking a payee for a new transaction fills in the
- * category (or split, or transfer) and amount of its last transaction in this account, or what the
- * server finds instead: its last one in another account, or only a category.
+ * the fields, Enter saves and Esc cancels. Amounts are typed without a sign, which the type gives.
+ * Picking a payee for a new transaction fills in the type, category (or split, or transfer) and
+ * amount of its last transaction in this account, or what the server finds instead: its last one in
+ * another account, or only a category.
  */
 export function EntryForm({
   initial,
@@ -71,20 +68,24 @@ export function EntryForm({
   onDelete,
   onReload,
   autoFocus,
+  onDirty,
+  startSplit = false,
 }: EntryFormProps) {
   const { t } = useTranslation()
-  const [draft, setDraft] = useState(initial)
+  const [start] = useState(initial)
+  const [draft, setDraft] = useState(start)
   const [error, setError] = useState<unknown>()
-  const [splitOpen, setSplitOpen] = useState(false)
+  const [splitOpen, setSplitOpen] = useState(startSplit)
   // The save refused because it changes reconciled transactions, while the user is asked.
   const [asking, setAsking] = useState<{ request: Save; change: ReconciledChange }>()
   const save = useSaveTxn(live.accountUid)
   // An amount typed keeps the currency it was typed in, even once the account is in another: the
   // server then refuses it, rather than taking the number in the new currency.
-  const current = followCurrency(draft, live)
+  const current = followEntry(draft, live)
   if (current !== draft) setDraft(current)
   const ctx = useMemo(() => ({ ...live, currency: draft.currency }), [live, draft.currency])
   const dateRef = useRef<HTMLInputElement>(null)
+  const typeRef = useRef<HTMLDivElement>(null)
   // Counts payee picks and changes, so that a payee's fill that arrives after
   // another pick or a different name is dropped.
   const pending = useRef(0)
@@ -95,17 +96,20 @@ export function EntryForm({
   }, [draft])
   const pickedName = useRef(initial.payeeUid ? initial.payeeName : undefined)
 
+  const isNew = !start.uid
   useEffect(() => {
-    if (autoFocus) dateRef.current?.focus()
-  }, [autoFocus])
+    if (!autoFocus) return
+    const idle = autoFocus === 'idle'
+    if (idle && document.activeElement !== document.body) return
+    if (isNew && typeRef.current) focusType(typeRef.current, { preventScroll: idle })
+    else dateRef.current?.focus({ preventScroll: idle })
+  }, [autoFocus, isNew])
 
-  const split = draft.lines.length > 1
-  const line = draft.lines[0]
-  const other = split ? undefined : needsOtherAmount(line, ctx)
-
-  function setLine(change: (l: LineDraft) => LineDraft) {
-    setDraft((d) => ({ ...d, lines: [change(d.lines[0]), ...d.lines.slice(1)] }))
-  }
+  const dirty = isChanged(draft, start)
+  useEffect(() => {
+    onDirty?.(dirty)
+    return () => onDirty?.(false)
+  }, [dirty, onDirty])
 
   function pickPayee(p: PayeeItem) {
     pickedName.current = p.name ?? ''
@@ -172,95 +176,26 @@ export function EntryForm({
   return (
     <Paper withBorder p="xs">
       <form aria-label={title} onSubmit={submit} onKeyDown={onKeyDown}>
-        <Stack gap="xs">
-          <Title order={2} size="h5">
-            {title}
-          </Title>
-          <div className={classes.entry}>
-            <TextInput
-              ref={dateRef}
-              type="date"
-              label={t('register.entry.date')}
-              value={draft.postedOn}
-              onChange={(e) => {
-                const postedOn = e.currentTarget.value
-                setDraft((d) => ({ ...d, postedOn }))
-              }}
-            />
-            <TextInput
-              label={t('register.entry.number')}
-              value={draft.number}
-              onChange={(e) => {
-                const number = e.currentTarget.value
-                setDraft((d) => ({ ...d, number }))
-              }}
-            />
-            <PayeePicker
-              label={t('register.entry.payee')}
-              text={draft.payeeText}
-              pickedName={draft.payeeUid ? draft.payeeName : undefined}
-              onText={changePayee}
-              onPick={pickPayee}
-            />
-            {split ? (
-              <TextInput
-                label={t('register.entry.category')}
-                value={t('register.entry.splitSummary', { count: draft.lines.length })}
-                readOnly
-                onClick={() => setSplitOpen(true)}
-              />
-            ) : (
-              <TargetPicker
-                label={t('register.entry.category')}
-                text={line.targetText}
-                target={line.target}
-                ctx={ctx}
-                accounts={accounts}
-                newKind={kindOfAmount(draft.amount, ctx, REGISTER_KINDS)}
-                onText={(text) =>
-                  setLine((l) => ({
-                    ...l,
-                    targetText: text,
-                    target:
-                      l.target.kind !== 'none' && text === l.target.label ? l.target : NO_TARGET,
-                  }))
-                }
-                onPick={(target: Target) => setLine((l) => pickTarget(l, target, ctx))}
-              />
-            )}
-            <TextInput
-              label={t('register.entry.memo')}
-              value={draft.memo}
-              onChange={(e) => {
-                const memo = e.currentTarget.value
-                setDraft((d) => ({ ...d, memo }))
-              }}
-            />
-            <TextInput
-              className={classes.amount}
-              label={t('register.entry.amount')}
-              value={draft.amount}
-              inputMode="decimal"
-              onChange={(e) => {
-                const amount = e.currentTarget.value
-                setDraft((d) => ({ ...d, amount }))
-              }}
-            />
-          </div>
-          {other && (
-            <Group justify="end">
-              <TextInput
-                className={classes.amount}
-                label={t('register.entry.otherAmount', { currency: other })}
-                value={line.otherAmount}
-                inputMode="decimal"
-                onChange={(e) => {
-                  const otherAmount = e.currentTarget.value
-                  setLine((l) => ({ ...l, otherAmount }))
-                }}
-              />
-            </Group>
-          )}
+        <Stack gap={6}>
+          <EntryHead
+            title={title}
+            draft={draft}
+            ctx={ctx}
+            typeRef={typeRef}
+            onType={(type) => setDraft((d) => ({ ...d, type, typePicked: true }))}
+          />
+          <EntryFields
+            draft={draft}
+            ctx={ctx}
+            dateRef={dateRef}
+            changes={{
+              accounts,
+              update: setDraft,
+              onPayeeText: changePayee,
+              onPickPayee: pickPayee,
+              onSplit: () => setSplitOpen(true),
+            }}
+          />
           {error !== undefined && (
             <Alert color="red">
               <Group justify="space-between">
@@ -273,21 +208,11 @@ export function EntryForm({
               </Group>
             </Alert>
           )}
-          <Group justify="space-between">
+          <Group justify="space-between" className={classes.foot}>
             <Group gap="md">
-              {/* Only reconciling reconciles, and a reconciled one is left to it. */}
-              <Checkbox
-                label={t(
-                  draft.clearedState === 'reconciled'
-                    ? 'register.state.reconciled.name'
-                    : 'register.state.cleared.name',
-                )}
-                checked={draft.clearedState !== 'uncleared'}
-                disabled={draft.clearedState === 'reconciled'}
-                onChange={(e) => {
-                  const clearedState = e.currentTarget.checked ? 'cleared' : 'uncleared'
-                  setDraft((d) => ({ ...d, clearedState }))
-                }}
+              <ClearedBox
+                state={draft.clearedState}
+                onChange={(clearedState) => setDraft((d) => ({ ...d, clearedState }))}
               />
               <Text size="xs" c="dimmed">
                 {t('register.entry.hint')}
@@ -295,9 +220,11 @@ export function EntryForm({
             </Group>
             <Group gap="xs">
               {save.isPending && <Loader size="xs" aria-label={t('register.entry.saving')} />}
-              <Button variant="default" onClick={() => setSplitOpen(true)}>
-                {t('register.entry.split')}
-              </Button>
+              {draft.type !== 'transfer' && (
+                <Button variant="default" onClick={() => setSplitOpen(true)}>
+                  {t('register.entry.split')}
+                </Button>
+              )}
               {onDelete && (
                 <Button variant="default" color="red" onClick={onDelete}>
                   {t('register.entry.delete')}
@@ -319,14 +246,20 @@ export function EntryForm({
         currency={draft.currency}
         ctx={live}
         accounts={accounts}
+        kinds={kindsOf(draft.type)}
         onClose={() => setSplitOpen(false)}
         onDone={({ amount, currency, lines }) => {
-          setDraft((d) => ({
-            ...d,
-            amount,
-            currency,
-            lines: lines.length === 1 ? [{ ...lines[0], amount }] : lines,
-          }))
+          setDraft((d) =>
+            asTransfer(
+              {
+                ...d,
+                amount,
+                currency,
+                lines: lines.length === 1 ? [{ ...lines[0], amount }] : lines,
+              },
+              live,
+            ),
+          )
           setSplitOpen(false)
         }}
       />
@@ -422,4 +355,69 @@ export function EditEntry({ uid, ctx, onCancel, onDelete, ...rest }: EditEntryPr
     )
   }
   return <Loader aria-label={t('register.entry.loading')} />
+}
+
+export interface ViewEntryProps {
+  row: RegisterRow
+  ctx: RegisterContext
+  onNew: () => void
+  /** Edits the transaction, with its split editor open when asked. */
+  onEdit: (split: boolean) => void
+}
+
+/** The entry row showing the transaction selected in the register, read only. */
+export function ViewEntry({ row, ctx, onNew, onEdit }: ViewEntryProps) {
+  const { t } = useTranslation()
+  const draft = useMemo(() => draftFromRow(row, ctx), [row, ctx])
+  const title = t('register.entry.viewTitle')
+  return (
+    <Paper withBorder p="xs">
+      <form aria-label={title} onSubmit={(e) => e.preventDefault()}>
+        <Stack gap={6}>
+          <EntryHead
+            title={title}
+            draft={draft}
+            ctx={ctx}
+            onNew={onNew}
+            onEdit={() => onEdit(false)}
+          />
+          <EntryFields draft={draft} ctx={ctx} />
+          <Group justify="space-between" className={classes.foot}>
+            <Group gap="md">
+              <ClearedBox state={draft.clearedState} />
+              <Text size="xs" c="dimmed">
+                {t('register.entry.viewHint')}
+              </Text>
+            </Group>
+            {draft.type !== 'transfer' && (
+              <Button variant="default" onClick={() => onEdit(true)}>
+                {t('register.entry.split')}
+              </Button>
+            )}
+          </Group>
+        </Stack>
+      </form>
+    </Paper>
+  )
+}
+
+/** Whether a transaction is cleared; a reconciled one is left to reconciling. */
+function ClearedBox({
+  state,
+  onChange,
+}: {
+  state: Draft['clearedState']
+  onChange?: (state: Draft['clearedState']) => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <Checkbox
+      label={t(
+        state === 'reconciled' ? 'register.state.reconciled.name' : 'register.state.cleared.name',
+      )}
+      checked={state !== 'uncleared'}
+      disabled={!onChange || state === 'reconciled'}
+      onChange={(e) => onChange?.(e.currentTarget.checked ? 'cleared' : 'uncleared')}
+    />
+  )
 }

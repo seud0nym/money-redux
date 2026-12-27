@@ -544,6 +544,30 @@ describe('ticking off', () => {
     await waitFor(() => expect(sent('GET', '/api/transactions/{uid}')).toHaveLength(1))
   })
 
+  it('enters a card’s transactions by type, and shows the row selected or ticked', async () => {
+    kind = 'credit_card'
+    const user = userEvent.setup()
+    show()
+    const grid = await toTicks(user)
+    const form = await screen.findByRole('form', { name: 'New transaction' })
+    expect(within(form).getByRole('radio', { name: 'Charge' })).toBeChecked()
+    expect(within(form).getByLabelText('Date')).toHaveValue('2024-03-31')
+
+    await user.click(within(grid).getByText('Canary Pay'))
+    const shown = await screen.findByRole('form', { name: 'Selected transaction' })
+    expect(within(shown).getByRole('radio', { name: 'Credit' })).toBeChecked()
+    await user.click(within(grid).getByRole('checkbox', { name: /Canary Rent/ }))
+    expect(within(shown).getByLabelText('Payee')).toHaveValue('Canary Rent')
+
+    // What is typed is not in the way of ticking.
+    await user.click(within(shown).getByRole('button', { name: 'New' }))
+    const memo = within(await screen.findByRole('form', { name: 'New transaction' }))
+    await user.type(memo.getByLabelText('Memo'), 'Canary typed')
+    await user.click(within(grid).getByRole('checkbox', { name: /Canary Shop/ }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(memo.getByLabelText('Memo')).toHaveValue('Canary typed')
+  })
+
   it('reads the statement again after a tick is refused', async () => {
     override = (c) =>
       c.path === '/api/statements/{uid}/ticks'

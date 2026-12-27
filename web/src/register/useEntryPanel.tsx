@@ -1,5 +1,5 @@
 import { Alert, Button, Group, Modal, Stack, Text } from '@mantine/core'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAccount, useAccounts } from '../accounts/useAccounts'
@@ -8,8 +8,9 @@ import { useMinorUnits } from '../api/useCurrencies'
 import { today } from '../lib/date'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { emptyDraft } from './draft'
-import type { EntryContext } from './draft'
-import { EditEntry, EntryForm } from './EntryForm'
+import type { RegisterContext } from './draft'
+import { EditEntry, EntryForm, ViewEntry } from './EntryForm'
+import { typeNames } from './entryTypes'
 import { ReconciledQuestion, reconciledChange } from './reconciled'
 import type { ReconciledChange } from './reconciled'
 import { isStale, useDeleteTxn, useRefresh } from './useEntry'
@@ -18,26 +19,40 @@ import type { RegisterRow } from './useRegister'
 
 /** The entry row and delete question of an account's transaction list. */
 export interface EntryPanel {
-  /** Opens a row in the entry form. */
+  /**
+   * Shows a row in the entry form, read only, asking first if that would lose what is typed there.
+   * A row only `ticked` is not shown then, and nothing is asked.
+   */
+  select: (row: RegisterRow, ticked?: boolean) => void
+  /** Opens a row in the entry form to edit it, asking first in the same way. */
   edit: (row: RegisterRow) => void
   /** Asks to delete a row. */
   remove: (row: RegisterRow) => void
   /** The entry row (with its failure notice) and the delete dialog. */
   element: ReactNode
   /** What the entry form knows of the account; undefined until it is read. */
-  ctx: EntryContext | undefined
+  ctx: RegisterContext | undefined
+}
+
+/** A row to open in the form: to edit, when asked with its split editor open, or else to show. */
+interface Opening {
+  row: RegisterRow
+  edit?: { split: boolean }
 }
 
 /**
- * The entry row under an account's list of transactions: a new transaction, or the row being
- * edited. `gridRef` is the list, which takes focus back when an edit ends.
+ * The entry row under an account's list of transactions: a new transaction, the row selected, or
+ * the row being edited. `gridRef` is the list, which takes focus back when an edit ends, and `rows`
+ * what is in it.
  *
  * @param startDate the date a new entry starts on until one is saved; today by default
+ * @param focus whether the new entry takes the focus when the page opens, if nothing has it
  */
 export function useEntryPanel(
   uid: string,
   gridRef: RefObject<HTMLDivElement | null>,
-  startDate?: string,
+  rows: RegisterRow[],
+  { startDate, focus = false }: { startDate?: string; focus?: boolean } = {},
 ): EntryPanel {
   const { t } = useTranslation()
   const locale = useFormatLocale()
@@ -46,7 +61,20 @@ export function useEntryPanel(
   const minorUnits = units.data
 
   const accounts = useAccounts()
-  const [editing, setEditing] = useState<RegisterRow>()
+  const [editing, setEditing] = useState<{ uid: string; split: boolean }>()
+  // The row shown while nothing is edited; once it is not in the list, a new entry is. It is then
+  // forgotten: were it shown again when it came back, what had been typed would go.
+  const [selected, setSelected] = useState<string>()
+  const shown = selected === undefined ? undefined : rows.find((r) => r.uid === selected)
+  if (selected !== undefined && !shown && !editing) setSelected(undefined)
+  // Whether something is typed in the form, the row to open instead once the user has agreed to
+  // lose it, and the field to go back to if not.
+  const dirty = useRef(false)
+  const onDirty = useCallback((typed: boolean) => {
+    dirty.current = typed
+  }, [])
+  const [leaving, setLeaving] = useState<Opening>()
+  const lastField = useRef<HTMLElement>(undefined)
   // The uid being edited now: a delete that finishes late must not close another row's editor.
   const editingUid = useRef<string | undefined>(undefined)
   useEffect(() => {
@@ -62,38 +90,70 @@ export function useEntryPanel(
   const [entryDate, setEntryDate] = useState(() => startDate ?? today())
   // Counts the new entries started, so each starts afresh.
   const [entries, setEntries] = useState(0)
-  // Whether a new entry row takes focus: after a new entry is saved or cancelled, not after an
-  // edit ends, which gives focus back to the grid.
-  const [focusEntry, setFocusEntry] = useState(false)
+  // Whether a new entry row takes focus: when asked for, and after another is saved or cancelled,
+  // but not when it is there because the row shown has gone.
+  const [focusEntry, setFocusEntry] = useState<boolean | 'idle'>(focus && 'idle')
   const remove = useDeleteTxn()
   const refresh = useRefresh()
 
   const accountList = useMemo(() => accounts.data?.accounts ?? [], [accounts.data])
   const currency = account.data?.currency
+  const kind = account.data?.kind
   // The entry row waits for the account list too: a transfer's label and other currency come
   // from it, and an editor's draft is made once.
   // Loaded once is enough: a later refresh that fails keeps the list, and the row being typed.
   const accountsLoaded = accounts.data !== undefined
-  const ctx = useMemo<EntryContext | undefined>(() => {
-    if (!currency || !accountsLoaded || !minorUnits) return undefined
+  const ctx = useMemo<RegisterContext | undefined>(() => {
+    if (!currency || !kind || !accountsLoaded || !minorUnits) return undefined
     const names = new Map(accountList.map((a) => [a.uid, a]))
     return {
       accountUid: uid,
       currency,
+      kind,
       locale,
       minorUnits,
       currencyOf: (other) => names.get(other)?.currency,
+      accountName: (other) => names.get(other)?.name ?? '',
       transferLabel: (other) =>
         t('register.entry.transferOption', { account: names.get(other)?.name ?? '' }),
       pathSeparator: t('register.pathSeparator'),
     }
-  }, [uid, currency, accountsLoaded, minorUnits, locale, accountList, t])
+  }, [uid, currency, kind, accountsLoaded, minorUnits, locale, accountList, t])
 
-  /** Back to a new entry, with focus back in the grid when an edit ends. */
+  function open({ row, edit }: Opening) {
+    setSelected(row.uid)
+    setEditing(edit && row.uid ? { uid: row.uid, split: edit.split } : undefined)
+    setFocusEntry(false)
+  }
+
+  /** Opens a row, unless it is being edited already; asks first if something typed would go. */
+  function openAsking(opening: Opening) {
+    if (editing && opening.row.uid === editing.uid) return
+    if (dirty.current) setLeaving(opening)
+    else open(opening)
+  }
+
+  function keepTyping() {
+    setLeaving(undefined)
+    lastField.current?.focus()
+  }
+
+  function discard() {
+    if (leaving) open(leaving)
+    setLeaving(undefined)
+    if (!leaving?.edit) gridRef.current?.focus()
+  }
+
+  /** A fresh new entry, with the focus. */
+  function startNew() {
+    setSelected(undefined)
+    setEntries((n) => n + 1)
+    setFocusEntry(true)
+  }
+
+  /** Back to showing the row, with the focus in the grid. */
   function endEdit() {
     setEditing(undefined)
-    setEntries((n) => n + 1)
-    setFocusEntry(false)
     gridRef.current?.focus()
   }
 
@@ -109,6 +169,7 @@ export function useEntryPanel(
         onError: (err) => setReconciled(reconciledChange(err)),
         onSuccess: () => {
           if (editingUid.current === deleting.uid) endEdit()
+          setSelected((s) => (s === deleting.uid ? undefined : s))
           setDeleting(undefined)
           gridRef.current?.focus()
         },
@@ -153,36 +214,70 @@ export function useEntryPanel(
           </Group>
         </Alert>
       )}
-      {ctx &&
-        (editing?.uid ? (
-          <EditEntry
-            key={`edit-${editing.uid}-${reloads}`}
-            uid={editing.uid}
-            ctx={ctx}
-            accounts={accountList}
-            autoFocus
-            onSaved={endEdit}
-            onCancel={endEdit}
-            onDelete={(version) => askDelete(editing.uid, version, true)}
-          />
-        ) : (
-          <EntryForm
-            key={`new-${entries}`}
-            initial={emptyDraft(entryDate, ctx.currency)}
-            ctx={ctx}
-            accounts={accountList}
-            autoFocus={focusEntry}
-            onSaved={(_, draft) => {
-              setEntryDate(draft.postedOn)
-              setEntries((n) => n + 1)
-              setFocusEntry(true)
-            }}
-            onCancel={() => {
-              setEntries((n) => n + 1)
-              setFocusEntry(true)
-            }}
-          />
-        ))}
+      {ctx && (
+        <div
+          onFocus={(e) => {
+            lastField.current = e.target
+          }}
+        >
+          {editing ? (
+            <EditEntry
+              key={`edit-${editing.uid}-${reloads}`}
+              uid={editing.uid}
+              ctx={ctx}
+              accounts={accountList}
+              autoFocus
+              startSplit={editing.split}
+              onDirty={onDirty}
+              onSaved={endEdit}
+              onCancel={endEdit}
+              onDelete={(version) => askDelete(editing.uid, version, true)}
+            />
+          ) : shown ? (
+            <ViewEntry
+              row={shown}
+              ctx={ctx}
+              onNew={startNew}
+              onEdit={(split) => open({ row: shown, edit: { split } })}
+            />
+          ) : (
+            <EntryForm
+              key={`new-${entries}`}
+              initial={emptyDraft(entryDate, ctx.currency, typeNames(ctx.kind) && 'out')}
+              ctx={ctx}
+              accounts={accountList}
+              autoFocus={focusEntry}
+              onDirty={onDirty}
+              onSaved={(_, draft) => {
+                setEntryDate(draft.postedOn)
+                startNew()
+              }}
+              onCancel={startNew}
+            />
+          )}
+        </div>
+      )}
+      {/* The second click of a double click is not an answer. */}
+      <Modal
+        opened={leaving !== undefined}
+        onClose={keepTyping}
+        closeOnClickOutside={false}
+        returnFocus={false}
+        title={t('register.entry.leave.title')}
+        closeButtonProps={{ 'aria-label': t('register.entry.close') }}
+      >
+        <Stack>
+          <Text size="sm">{t('register.entry.leave.body')}</Text>
+          <Group justify="end">
+            <Button variant="default" onClick={discard}>
+              {t('register.entry.leave.discard')}
+            </Button>
+            <Button onClick={keepTyping} data-autofocus>
+              {t('register.entry.leave.keep')}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
       <Modal
         opened={deleting !== undefined}
         onClose={() => setDeleting(undefined)}
@@ -222,7 +317,10 @@ export function useEntryPanel(
   )
 
   return {
-    edit: setEditing,
+    select: (row, ticked) => {
+      if (!ticked || !dirty.current) openAsking({ row })
+    },
+    edit: (row) => openAsking({ row, edit: { split: false } }),
     remove: (row) => askDelete(row.uid, row.version, false),
     element,
     ctx,

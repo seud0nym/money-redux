@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { components } from '../api/schema'
 import { CreateCategory } from './CreateCategory'
-import type { EntryContext, Target } from './draft'
+import type { EntryContext, RegisterContext, Target } from './draft'
 import { useCategorySearch, usePayeeSearch } from './useEntry'
 import type { CategoryKind, PayeeItem } from './useEntry'
 
@@ -14,7 +14,7 @@ export type AccountSummary = components['schemas']['AccountSummary']
 /** How long typing pauses before a picker searches. */
 const DEBOUNCE_MS = 120
 
-/** The server searches; the picker shows its answers as they are. */
+/** What the picker is given is already searched, and shown as it is. */
 const SERVER_FILTERED: AutocompleteProps['filter'] = ({ options }) => options
 
 type InputProps = Omit<
@@ -64,6 +64,55 @@ export function PayeePicker({ text, pickedName, onText, onPick, ...rest }: Payee
       onChange={onText}
       onOptionSubmit={pick}
       onBlur={onBlur}
+    />
+  )
+}
+
+export interface AccountPickerProps extends InputProps {
+  text: string
+  /** The account chosen, if any: while the text reads its name, all accounts are offered. */
+  chosen?: string
+  ctx: RegisterContext
+  /** Every account; the open ones that are not investment accounts are offered. */
+  accounts: AccountSummary[]
+  onText: (text: string) => void
+  onPick: (accountUid: string) => void
+}
+
+/** One end of a transfer: typing picks the first account that matches, and leaving keeps it. */
+export function AccountPicker({
+  text,
+  chosen,
+  ctx,
+  accounts,
+  onText,
+  onPick,
+  ...rest
+}: AccountPickerProps) {
+  const data = useMemo(() => {
+    const all = chosen !== undefined && text === ctx.accountName(chosen)
+    const needle = all ? '' : text.trim().toLocaleLowerCase(ctx.locale)
+    return accounts
+      .filter(
+        (a) =>
+          a.uid &&
+          !a.closed &&
+          a.kind !== 'investment' &&
+          (a.name ?? '').toLocaleLowerCase(ctx.locale).includes(needle),
+      )
+      .map((a) => ({ value: a.uid ?? '', label: a.name ?? '' }))
+  }, [text, chosen, ctx, accounts])
+  const complete = text.trim() !== '' && data.length > 0
+  return (
+    <Autocomplete
+      {...rest}
+      value={text}
+      data={data}
+      filter={SERVER_FILTERED}
+      selectFirstOptionOnChange={complete}
+      autoSelectOnBlur={complete}
+      onChange={onText}
+      onOptionSubmit={onPick}
     />
   )
 }

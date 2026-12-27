@@ -210,6 +210,18 @@ describe.each([
   })
 })
 
+it('keeps the list still when a row is selected, so that a double click finds it again', async () => {
+  await open(1366, 650)
+  const height = grid().clientHeight
+  const row = screen.getByText(payee(ROWS - 2))
+  const { top } = row.getBoundingClientRect()
+  await userEvent.click(row)
+  await screen.findByRole('form', { name: 'Selected transaction' })
+  await settle()
+  expect(grid().clientHeight).toBe(height)
+  expect(row.getBoundingClientRect().top).toBe(top)
+})
+
 it('keeps the form in view with the filters on two lines', async () => {
   await open(900, 700)
   const text = screen.getByLabelText('Filter')
@@ -225,8 +237,9 @@ it('shrinks the list, not the form, when the form grows', async () => {
   await open(1366, 768)
   const before = grid().clientHeight
 
-  await userEvent.type(field('Category'), 'euro')
-  await userEvent.click(await screen.findByRole('option', { name: 'Transfer: Canary Euro' }))
+  await userEvent.keyboard('t')
+  await userEvent.type(field('To'), 'euro')
+  await userEvent.click(await screen.findByRole('option', { name: 'Canary Euro' }))
   await screen.findByLabelText('Amount in EUR')
   await settle()
   const withTransfer = grid().clientHeight
@@ -312,9 +325,14 @@ describe.each([
     expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth)
   })
 
-  it('brings each field into view, clear of the header, as it takes focus', async () => {
+  it.each([
+    ['payment', 'p', ['Date', 'Number', 'Payee', 'Category', 'Memo', 'Amount']],
+    ['transfer', 't', ['Date', 'Number', 'From', 'To', 'Pay to', 'Memo', 'Amount']],
+  ])('brings each field of a %s into view as it takes focus', async (_, letter, labels) => {
     await open(width, height)
-    const labels = ['Date', 'Number', 'Payee', 'Category', 'Memo', 'Amount']
+    await userEvent.keyboard(letter)
+    await settle()
+    expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth)
     for (const label of [...labels, ...labels.toReversed()]) {
       field(label).focus()
       await settle()

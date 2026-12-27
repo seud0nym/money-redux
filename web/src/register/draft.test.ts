@@ -9,12 +9,14 @@ import {
   REGISTER_KINDS,
   toSave,
 } from './draft'
-import type { EntryContext } from './draft'
+import type { RegisterContext } from './draft'
 import type { TxnDetail } from './useEntry'
 
 const UUID7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
-const ctx: EntryContext = {
+const ctx: RegisterContext = {
+  kind: 'bank',
+  accountName: (u) => u,
   accountUid: 'a-canary',
   currency: 'USD',
   locale: 'en-US',
@@ -62,7 +64,7 @@ describe('draft uid for an idempotent create', () => {
 // Issue 210: an amount is read and shown at the book's scale for the currency, not Intl's.
 describe("amounts at the book's minor units", () => {
   // Intl reports 0 digits for AFN; the book (ISO 4217) has 2.
-  const afn: EntryContext = { ...ctx, currency: 'AFN', currencyOf: () => 'AFN' }
+  const afn: RegisterContext = { ...ctx, currency: 'AFN', currencyOf: () => 'AFN' }
 
   it('reads a typed AFN amount in hundredths', () => {
     const d = filled('AFN')
@@ -81,8 +83,9 @@ describe("amounts at the book's minor units", () => {
       splits: [{ uid: 's-canary', amountCents: -150 }],
     } as TxnDetail
     const d = draftFromTxn(t, afn)
-    expect(d.amount).toBe('-1.50')
-    expect(d.lines[0].amount).toBe('-1.50')
+    expect(d.amount).toBe('1.50')
+    expect(d.lines[0].amount).toBe('1.50')
+    expect(toSave(d, afn).input.amountCents).toBe(-150)
   })
 
   it('refuses an amount in a currency the book does not have', () => {
@@ -93,7 +96,7 @@ describe("amounts at the book's minor units", () => {
 // Issue 335: an amount is sent with the currency it was typed in, never with a later one.
 describe('the currency of an entry', () => {
   // Another window has changed the account's currency since.
-  const now: EntryContext = { ...ctx, currency: 'NZD', currencyOf: () => 'AUD' }
+  const now: RegisterContext = { ...ctx, currency: 'NZD', currencyOf: () => 'AUD' }
 
   it('is kept once an amount is typed, and sent with it', () => {
     const d = filled()

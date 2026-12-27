@@ -315,7 +315,7 @@ describe('new entry', () => {
     await user.keyboard('Canary note')
     await user.tab()
     expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveFocus()
-    await user.keyboard('-12.50{Enter}')
+    await user.keyboard('12.50{Enter}')
 
     await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
     expect(sent('POST', '/api/payees')).toHaveLength(0)
@@ -395,7 +395,7 @@ describe('new entry', () => {
     )
 
     await waitFor(() =>
-      expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-42.00'),
+      expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('42.00'),
     )
     expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue(
       'Canary Power',
@@ -419,7 +419,7 @@ describe('new entry', () => {
         : undefined
     renderPage()
     const form = await entryForm()
-    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-1.00')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '1.00')
     await pick(
       user,
       within(form).getByLabelText('Payee', { selector: 'input' }),
@@ -431,7 +431,7 @@ describe('new entry', () => {
         'Canary Shop',
       ),
     )
-    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-1.00')
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('1.00')
     expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue('')
   })
 
@@ -459,7 +459,7 @@ describe('new entry', () => {
     )
 
     await waitFor(() =>
-      expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-42.05'),
+      expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('42.05'),
     )
     expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue(
       'Canary Power',
@@ -487,7 +487,7 @@ describe('new entry', () => {
       ),
     )
     expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('')
-    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-12.34')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '12.34')
     await user.click(within(form).getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
     const body = bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0])
@@ -552,7 +552,7 @@ describe('new entry', () => {
         : undefined
     renderPage()
     const form = await entryForm()
-    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-1.00')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '1.00')
     await pick(
       user,
       within(form).getByLabelText('Payee', { selector: 'input' }),
@@ -560,7 +560,7 @@ describe('new entry', () => {
       'Canary Shop',
     )
     await new Promise((r) => setTimeout(r, 50))
-    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-1.00')
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('1.00')
   })
 
   it('a category-only fill that arrives after the payee was changed is dropped', async () => {
@@ -585,22 +585,19 @@ describe('new entry', () => {
     expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue('')
   })
 
-  it('a transfer goes to another account; closed accounts and this one are not offered', async () => {
+  it('a transfer goes to another account; closed accounts are not offered', async () => {
     const user = userEvent.setup()
     renderPage()
     const form = await entryForm()
     fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
       target: { value: '2024-05-06' },
     })
-    const category = within(form).getByLabelText('Category', { selector: 'input' })
-    await user.type(category, 'canary')
-    expect(
-      await screen.findByRole('option', { name: 'Transfer: Canary Savings' }),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: 'Transfer: Canary Closed' })).toBeNull()
-    expect(screen.queryByRole('option', { name: 'Transfer: Canary Cheque' })).toBeNull()
-    await user.click(screen.getByRole('option', { name: 'Transfer: Canary Savings' }))
-    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-100{Enter}')
+    await user.click(within(form).getByRole('radio', { name: 'Transfer' }))
+    await user.type(within(form).getByLabelText('To', { selector: 'input' }), 'canary')
+    expect(await screen.findByRole('option', { name: 'Canary Savings' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Canary Closed' })).toBeNull()
+    await user.click(screen.getByRole('option', { name: 'Canary Savings' }))
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '100{Enter}')
 
     await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
     expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).splits[0]).toMatchObject({
@@ -619,13 +616,14 @@ describe('new entry', () => {
     fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
       target: { value: '2024-05-06' },
     })
+    await user.click(within(form).getByRole('radio', { name: 'Transfer' }))
     await pick(
       user,
-      within(form).getByLabelText('Category', { selector: 'input' }),
+      within(form).getByLabelText('To', { selector: 'input' }),
       'euro',
-      'Transfer: Canary Euro',
+      'Canary Euro',
     )
-    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-100')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '100')
     await user.type(
       within(form).getByLabelText('Amount in EUR', { selector: 'input' }),
       '92.50{Enter}',
@@ -663,26 +661,23 @@ describe('new entry', () => {
     fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
       target: { value: '2024-05-06' },
     })
+    await user.click(within(form).getByRole('radio', { name: 'Transfer' }))
     await pick(
       user,
-      within(form).getByLabelText('Category', { selector: 'input' }),
+      within(form).getByLabelText('To', { selector: 'input' }),
       'euro',
-      'Transfer: Canary Euro',
+      'Canary Euro',
     )
-    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-100')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '100')
     await user.type(
       within(form).getByLabelText('Amount in EUR', { selector: 'input' }),
       '92.50{Enter}',
     )
     expect(await within(form).findByText(/currency has changed/)).toBeInTheDocument()
 
-    // Retyped in the split editor, which asks for it in the new currency once it is cleared.
-    await user.click(within(form).getByRole('button', { name: 'Split' }))
-    const dialog = await screen.findByRole('dialog')
-    await user.clear(within(dialog).getByLabelText('Line 1: Amount in EUR'))
-    await user.type(await within(dialog).findByLabelText('Line 1: Amount in GBP'), '80')
-    await user.click(within(dialog).getByRole('button', { name: 'Done' }))
-    await user.click(await within(form).findByRole('button', { name: 'Save' }))
+    // Asked for in the new currency once it is cleared.
+    await user.clear(within(form).getByLabelText('Amount in EUR', { selector: 'input' }))
+    await user.type(await within(form).findByLabelText('Amount in GBP'), '80{Enter}')
 
     const posts = () => sent('POST', '/api/accounts/{uid}/transactions')
     await waitFor(() => expect(posts()).toHaveLength(2))
@@ -811,9 +806,7 @@ describe('review fixes', () => {
     release()
     const form = await entryForm('Edit transaction')
     await waitFor(() =>
-      expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue(
-        'Transfer: Canary Euro',
-      ),
+      expect(within(form).getByLabelText('To', { selector: 'input' })).toHaveValue('Canary Euro'),
     )
     expect(within(form).getByLabelText('Amount in EUR', { selector: 'input' })).toHaveValue('11.00')
   })
@@ -907,7 +900,7 @@ describe('second review fixes', () => {
     renderPage()
     const { grid } = await editFirstRow(user)
     await user.keyboard('{Escape}')
-    expect(await entryForm()).toBeInTheDocument()
+    expect(await entryForm('Selected transaction')).toBeInTheDocument()
     await new Promise((r) => setTimeout(r, 20))
     expect(grid).toHaveFocus()
   })
@@ -935,10 +928,7 @@ describe('amounts and errors', () => {
     fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
       target: { value: '2024-05-06' },
     })
-    await user.type(
-      within(form).getByLabelText('Amount', { selector: 'input' }),
-      '-1.234,56{Enter}',
-    )
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '1.234,56{Enter}')
     await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
     expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).amountCents).toBe(-123456)
   })
@@ -998,7 +988,7 @@ describe('split editor', () => {
     fireEvent.change(within(form).getByLabelText('Date', { selector: 'input' }), {
       target: { value: '2024-05-06' },
     })
-    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-30.00')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '30.00')
     await user.click(within(form).getByRole('button', { name: 'Split' }))
 
     const dialog = await screen.findByRole('dialog', { name: 'Split lines' })
@@ -1009,8 +999,8 @@ describe('split editor', () => {
       'Canary Food : Canary Groceries',
     )
     await user.clear(within(dialog).getByLabelText('Line 1: Amount', { selector: 'input' }))
-    await user.type(within(dialog).getByLabelText('Line 1: Amount', { selector: 'input' }), '-20')
-    expect(within(dialog).getByText('Left to assign: -$10.00')).toBeInTheDocument()
+    await user.type(within(dialog).getByLabelText('Line 1: Amount', { selector: 'input' }), '20')
+    expect(within(dialog).getByText('Left to assign: $10.00')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Done' }))
     expect(
       await within(dialog).findByText('The split lines do not add up to the amount.'),
@@ -1026,7 +1016,7 @@ describe('split editor', () => {
       within(dialog).getByLabelText('Line 2: Memo', { selector: 'input' }),
       'Canary line memo',
     )
-    await user.type(within(dialog).getByLabelText('Line 2: Amount', { selector: 'input' }), '-10')
+    await user.type(within(dialog).getByLabelText('Line 2: Amount', { selector: 'input' }), '10')
     expect(within(dialog).getByText('Left to assign: $0.00')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Done' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -1072,10 +1062,10 @@ describe('editing and deleting rows', () => {
     expect(within(form).getByLabelText('Category', { selector: 'input' })).toHaveValue(
       'Canary Power',
     )
-    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-12.34')
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('12.34')
 
     await user.clear(within(form).getByLabelText('Amount', { selector: 'input' }))
-    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '-15{Enter}')
+    await user.type(within(form).getByLabelText('Amount', { selector: 'input' }), '15{Enter}')
     await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(1))
     const put = sent('PUT', '/api/transactions/{uid}')[0]
     expect(put.init.params).toEqual({ path: { uid: 't-1' }, query: { version: 222 } })
@@ -1085,7 +1075,7 @@ describe('editing and deleting rows', () => {
       clearedState: 'cleared',
       splits: [expect.objectContaining({ uid: 's-1', amountCents: -1500, categoryUid: 'c-power' })],
     })
-    expect(await entryForm()).toBeInTheDocument()
+    expect(await entryForm('Selected transaction')).toBeInTheDocument()
     expect(sent('POST', '/api/payees')).toHaveLength(0)
   })
 
@@ -1099,7 +1089,7 @@ describe('editing and deleting rows', () => {
       expect(within(form).getByLabelText('Memo', { selector: 'input' })).toHaveValue('Canary memo'),
     )
     await user.keyboard('{Escape}')
-    expect(await entryForm()).toBeInTheDocument()
+    expect(await entryForm('Selected transaction')).toBeInTheDocument()
     expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(0)
   })
 
@@ -1149,7 +1139,7 @@ describe('cleared state', () => {
     await user.keyboard('{Enter}')
     const form = await entryForm('Edit transaction')
     await waitFor(() =>
-      expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-12.34'),
+      expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('12.34'),
     )
     return form
   }
@@ -1159,7 +1149,7 @@ describe('cleared state', () => {
     renderPage()
     const form = await entryForm()
     const amount = within(form).getByLabelText('Amount', { selector: 'input' })
-    await user.type(amount, '-5')
+    await user.type(amount, '5')
     expect(box(form)).not.toBeChecked()
     await user.tab()
     expect(box(form)).toHaveFocus()
@@ -1224,9 +1214,9 @@ describe('changing a reconciled transaction', () => {
     await user.keyboard('{Enter}')
     const form = await entryForm('Edit transaction')
     const amount = within(form).getByLabelText('Amount', { selector: 'input' })
-    await waitFor(() => expect(amount).toHaveValue('-12.34'))
+    await waitFor(() => expect(amount).toHaveValue('12.34'))
     await user.clear(amount)
-    await user.type(amount, '-20.00{Enter}')
+    await user.type(amount, '20.00{Enter}')
     return form
   }
 
@@ -1253,7 +1243,7 @@ describe('changing a reconciled transaction', () => {
     expect(second.init.body).toEqual(first.init.body)
     expect(bodyOf(second).clearedState).toBe('reconciled')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(await entryForm()).toBeInTheDocument()
+    expect(await entryForm('Selected transaction')).toBeInTheDocument()
   })
 
   it('Cancel changes nothing and keeps what was typed', async () => {
@@ -1267,7 +1257,7 @@ describe('changing a reconciled transaction', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(1)
-    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('-20.00')
+    expect(within(form).getByLabelText('Amount', { selector: 'input' })).toHaveValue('20.00')
   })
 
   it('both sides of a transfer list each statement', async () => {
@@ -1765,7 +1755,7 @@ describe('idempotent create: the entry carries a client uid', () => {
   it('every POST carries a uid of UUIDv7 shape', async () => {
     const user = userEvent.setup()
     renderPage()
-    await fillAndSave(user, '-5')
+    await fillAndSave(user, '5')
     await waitFor(() => expect(sent('POST', POST)).toHaveLength(1))
     expect(String(uidOf(sent('POST', POST)[0]))).toMatch(UUID7)
   })
@@ -1781,7 +1771,7 @@ describe('idempotent create: the entry carries a client uid', () => {
       return undefined
     }
     renderPage()
-    await fillAndSave(user, '-5')
+    await fillAndSave(user, '5')
     await waitFor(() => expect(sent('POST', POST)).toHaveLength(1))
     const form = await entryForm()
     await within(form).findByText(/other account's currency/)
@@ -1803,7 +1793,7 @@ describe('idempotent create: the entry carries a client uid', () => {
       return undefined
     }
     renderPage()
-    await fillAndSave(user, '-5')
+    await fillAndSave(user, '5')
     await waitFor(() => expect(sent('POST', POST)).toHaveLength(1))
     const form = await entryForm()
     await waitFor(() => expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled())
@@ -1817,7 +1807,7 @@ describe('idempotent create: the entry carries a client uid', () => {
   it('the next new entry after a successful save sends a different uid', async () => {
     const user = userEvent.setup()
     renderPage()
-    await fillAndSave(user, '-5')
+    await fillAndSave(user, '5')
     await waitFor(() => expect(sent('POST', POST)).toHaveLength(1))
     await waitFor(() =>
       expect(
@@ -1826,7 +1816,7 @@ describe('idempotent create: the entry carries a client uid', () => {
         }),
       ).toHaveValue(''),
     )
-    await fillAndSave(user, '-6')
+    await fillAndSave(user, '6')
     await waitFor(() => expect(sent('POST', POST)).toHaveLength(2))
     const [first, second] = sent('POST', POST)
     expect(String(uidOf(second))).toMatch(UUID7)
@@ -1846,7 +1836,7 @@ describe('idempotent create: the entry carries a client uid', () => {
     )
     const amount = within(form).getByLabelText('Amount', { selector: 'input' })
     await user.clear(amount)
-    await user.type(amount, '-15{Enter}')
+    await user.type(amount, '15{Enter}')
     await waitFor(() => expect(sent('PUT', '/api/transactions/{uid}')).toHaveLength(1))
     const uid = uidOf(sent('PUT', '/api/transactions/{uid}')[0])
     expect(uid === null || uid === undefined).toBe(true)
@@ -1863,7 +1853,7 @@ describe('idempotent create: the entry carries a client uid', () => {
     await waitFor(() => expect(sent('GET', '/api/accounts/{uid}/register')).toHaveLength(1))
     const reads = () => sent('GET', '/api/accounts/{uid}/register').length
     const before = reads()
-    await fillAndSave(user, '-5')
+    await fillAndSave(user, '5')
     const text = en.errors.UID_IN_USE
     expect(text, 'errors.UID_IN_USE is in the catalogue').toBeTruthy()
     const form = await entryForm()
@@ -1970,7 +1960,7 @@ describe('creating a category from the picker', () => {
       kind: 'expense',
     })
     expect(category).toHaveValue(`Canary Food : ${NEW}`)
-    await user.type(field(form, 'Amount'), '-7777.77{Enter}')
+    await user.type(field(form, 'Amount'), '7777.77{Enter}')
     await waitFor(() => expect(sent('POST', '/api/accounts/{uid}/transactions')).toHaveLength(1))
     expect(bodyOf(sent('POST', '/api/accounts/{uid}/transactions')[0]).splits[0]).toMatchObject({
       categoryUid: 'c-new',
@@ -1978,10 +1968,11 @@ describe('creating a category from the picker', () => {
     })
   })
 
-  it('a positive amount makes a new top-level category income', async () => {
+  it('a deposit makes a new top-level category income', async () => {
     const user = userEvent.setup()
     renderPage()
     const form = await datedForm()
+    await user.click(within(form).getByRole('radio', { name: 'Deposit' }))
     await user.type(field(form, 'Amount'), '7777.77')
     const dialog = await openCreate(user, field(form, 'Category'), NEW)
     expect(within(dialog).getByLabelText('Kind')).toHaveValue('income')
@@ -2043,7 +2034,7 @@ describe('creating a category from the picker', () => {
     renderPage()
     const form = await entryForm()
     await user.type(field(form, 'Memo'), 'Canary keep')
-    await user.type(field(form, 'Amount'), '-7777.77')
+    await user.type(field(form, 'Amount'), '7777.77')
 
     let dialog = await openCreate(user, field(form, 'Category'), NEW)
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
@@ -2056,27 +2047,31 @@ describe('creating a category from the picker', () => {
     await waitFor(() => expect(newCategoryDialog()).toBeNull())
 
     expect(field(form, 'Memo')).toHaveValue('Canary keep')
-    expect(field(form, 'Amount')).toHaveValue('-7777.77')
+    expect(field(form, 'Amount')).toHaveValue('7777.77')
     expect(sent('POST', '/api/categories')).toHaveLength(0)
   })
 
-  async function openSplit(user: ReturnType<typeof userEvent.setup>, amount: string) {
+  async function openSplit(
+    user: ReturnType<typeof userEvent.setup>,
+    amount: string,
+    type = 'Payment',
+  ) {
     const form = await datedForm()
+    await user.click(within(form).getByRole('radio', { name: type }))
     await user.type(field(form, 'Amount'), amount)
     await user.click(within(form).getByRole('button', { name: 'Split' }))
     const split = await screen.findByRole('dialog', { name: 'Split lines' })
     return { form, split }
   }
 
-  it('creates a category for a split line, taking the kind from the total', async () => {
+  it('creates a category for a split line, taking the kind from the type', async () => {
     const user = userEvent.setup()
     renderPage()
-    const { form, split } = await openSplit(user, '30.00')
+    const { form, split } = await openSplit(user, '30.00', 'Deposit')
     await pick(user, field(split, 'Line 1: Category'), 'power', 'Canary Power')
     await user.clear(field(split, 'Line 1: Amount'))
     await user.type(field(split, 'Line 1: Amount'), '20')
 
-    // Line 2 has no amount yet, so the total's sign decides.
     const dialog = await openCreate(user, field(split, 'Line 2: Category'), NEW)
     expect(within(dialog).getByLabelText('Kind')).toHaveValue('income')
     await user.click(within(dialog).getByRole('button', { name: 'Create' }))
@@ -2097,7 +2092,7 @@ describe('creating a category from the picker', () => {
   it('Escape in the dialog leaves the split editor open with its lines', async () => {
     const user = userEvent.setup()
     renderPage()
-    const { split } = await openSplit(user, '-30.00')
+    const { split } = await openSplit(user, '30.00')
     await user.type(field(split, 'Line 2: Memo'), 'Canary line memo')
     const dialog = await openCreate(user, field(split, 'Line 2: Category'), NEW)
     await user.click(within(dialog).getByRole('textbox', { name: 'Name' }))
