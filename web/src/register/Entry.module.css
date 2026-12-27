@@ -5,9 +5,73 @@
   align-items: end;
 }
 
+/* A field that takes the focus is scrolled clear of the fixed header, with its label. */
+.entry input {
+  scroll-margin-top: calc(var(--app-shell-header-offset, 0rem) + 2rem);
+}
+
+/* From and To in place of the category. */
+.entry[data-form='transfer'] {
+  grid-template-columns:
+    9.5rem 5rem minmax(5rem, 2fr) minmax(5rem, 2fr) minmax(5rem, 2fr) minmax(4rem, 1.5fr)
+    8rem;
+}
+
+/* Room for the longer name a loan has for the number. */
+.entry[data-form='loan'] {
+  grid-template-columns: 9.5rem 8.5rem minmax(8rem, 2fr) minmax(8rem, 2fr) minmax(4rem, 1.5fr) 8rem;
+}
+
+/* Read only: not as a field to type in. */
+.entry[data-shown] input {
+  background: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-7));
+}
+
+/* As high without its buttons, so that the list above does not move as rows are selected. */
+.foot {
+  min-height: 2.25rem;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+}
+
+.buttons {
+  margin-inline-start: auto;
+}
+
+/* The type chosen has a tick and bold text, not only a colour. */
+.typeName {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.typeName svg {
+  visibility: hidden;
+}
+
+.typeName[data-chosen] {
+  font-weight: 700;
+}
+
+.typeName[data-chosen] svg {
+  visibility: visible;
+}
+
 @media (max-width: 48em) {
-  .entry {
+  .entry,
+  .entry[data-form] {
     grid-template-columns: 1fr 1fr;
+  }
+
+  /* A line of its own under the title and the buttons. */
+  .type {
+    order: 1;
+    flex: 1 0 100%;
   }
 }
 

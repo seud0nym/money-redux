@@ -47,7 +47,6 @@ export function Ticking({
   const card = isCard(kind)
   const digits = ctx.minorUnits(ctx.currency)
   const gridRef = useRef<HTMLDivElement>(null)
-  const panel = useEntryPanel(accountUid, gridRef, statement.statementOn)
   const ticks = useTicks(accountUid, uid)
   const action = useStatementAction(accountUid)
   const auto = useAutoBalance(accountUid)
@@ -63,6 +62,7 @@ export function Ticking({
 
   const transactions = detail.transactions ?? []
   const rows = transactions.map((r) => r.transaction!)
+  const panel = useEntryPanel(accountUid, gridRef, rows, { startDate: statement.statementOn })
   const tickedOnServer = new Set(
     transactions.filter((r) => r.ticked).map((r) => r.transaction?.uid),
   )
@@ -251,6 +251,7 @@ export function Ticking({
           loading={false}
           loadPrevious={noop}
           loadNext={noop}
+          onSelect={panel.select}
           onEdit={panel.edit}
           onDelete={panel.remove}
           gridRef={gridRef}

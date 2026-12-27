@@ -2,7 +2,10 @@ import { ApiError } from '../api/errors'
 import { formatAmountInput, parseAmount } from '../lib/amount'
 import type { MinorUnits } from '../lib/currency'
 import { newUid } from '../lib/uid'
+import { typeNames } from './entryTypes'
+import type { EntryType } from './entryTypes'
 import type { CategoryKind, PayeeLast, Save, TxnDetail, TxnInput } from './useEntry'
+import type { RegisterRow } from './useRegister'
 
 /** What a line posts to: nothing yet (uncategorised), a category, or another account (a transfer). */
 export type Target =
@@ -22,14 +25,22 @@ export interface LineDraft {
   targetText: string
   memo: string
   amount: string
-  /** For a transfer to an account in another currency: the amount on its side. */
+  /** For a transfer to an account in another currency: the amount on its side, without a sign. */
   otherAmount: string
   /** The other account's currency when it was picked or read: the one `otherAmount` is typed in. */
   otherCurrency?: string
 }
 
-/** A transaction as typed in the entry row. One line is the simple form; more is a split. */
+/**
+ * A transaction as typed in the entry row. One line is the simple form; more is a split. Its
+ * amounts, the lines' too, are in the direction of its type: a line of the opposite direction is
+ * negative. With no type (a loan's) they are as the account counts them.
+ */
 export interface Draft {
+  /** None in a loan, whose form has no types. */
+  type?: EntryType
+  /** Whether the user has chosen the type, which a payee's fill then keeps. */
+  typePicked?: boolean
   /** The transaction edited; absent for a new one. */
   uid?: string
   /**
@@ -55,7 +66,18 @@ export interface Draft {
   amount: string
   clearedState: TxnInput['clearedState']
   voided: boolean
+  /** The lines, but for a transfer. */
   lines: LineDraft[]
+  /**
+   * A transfer's one line. Its target is the other account, kept while another is typed: it is the
+   * one chosen only while `targetText` reads its name. Kept beside `lines`, so that changing the
+   * type and back loses neither.
+   */
+  transfer: LineDraft
+  /** Whether the transfer is into this account (this one is To) rather than out of it. */
+  incoming: boolean
+  /** What is typed where a transfer has this account, while that is not its name. */
+  ownText?: string
 }
 
 /** What turning text into a request, or a transaction into text, needs to know. */
@@ -75,6 +97,13 @@ export interface EntryContext {
   pathSeparator: string
 }
 
+/** What a register's entry form also needs to know. */
+export interface RegisterContext extends EntryContext {
+  /** The account's kind, which gives its transactions' types. */
+  kind: string
+  accountName: (accountUid: string) => string
+}
+
 let keys = 0
 function nextKey(): string {
   keys += 1
@@ -92,8 +121,9 @@ export function emptyLine(): LineDraft {
   }
 }
 
-export function emptyDraft(postedOn: string, currency: string): Draft {
+export function emptyDraft(postedOn: string, currency: string, type?: EntryType): Draft {
   return {
+    type,
     newUid: newUid(),
     postedOn,
     number: '',
@@ -104,6 +134,8 @@ export function emptyDraft(postedOn: string, currency: string): Draft {
     clearedState: 'uncleared',
     voided: false,
     lines: [emptyLine()],
+    transfer: emptyLine(),
+    incoming: false,
   }
 }
 
@@ -116,6 +148,13 @@ export interface KindBySign {
 
 /** In a register a positive amount is money in. */
 export const REGISTER_KINDS: KindBySign = { positive: 'income', blank: 'expense' }
+
+/** The kinds that amounts in the direction of a type suggest. */
+export function kindsOf(type: EntryType | undefined): KindBySign {
+  if (!type) return REGISTER_KINDS
+  const kind = type === 'in' ? 'income' : 'expense'
+  return { positive: kind, blank: kind }
+}
 
 export function kindOfAmount(text: string, ctx: EntryContext, kinds: KindBySign): CategoryKind {
   // A bill has no currency until there is an account.
@@ -153,6 +192,72 @@ export function followCurrency<T extends Amounts>(d: T, ctx: EntryContext): T {
   return changed ? { ...d, currency: restart ? ctx.currency : d.currency, lines } : d
 }
 
+/** As {@link followCurrency}, for a whole draft with the line it has as a transfer. */
+export function followEntry(d: Draft, ctx: EntryContext): Draft {
+  const followed = followCurrency(d, ctx)
+  const [transfer] = followCurrency({ ...d, lines: [d.transfer] }, ctx).lines
+  return transfer === d.transfer ? followed : { ...followed, transfer }
+}
+
+/** The lines a draft saves: a transfer's one, or the others. */
+export function entryLines(d: Draft): LineDraft[] {
+  return d.type === 'transfer' ? [d.transfer] : d.lines
+}
+
+/** An amount in the direction of the draft's type as the account counts it. */
+function signed(cents: number, d: Pick<Draft, 'type' | 'incoming'>): number {
+  const out = d.type === 'out' || (d.type === 'transfer' && !d.incoming)
+  return out && cents !== 0 ? -cents : cents
+}
+
+/** One end of a transfer. */
+export type Side = 'from' | 'to'
+
+/** Whether this account, rather than the other one, is at an end of the transfer. */
+function isOwn(d: Draft, side: Side): boolean {
+  return d.incoming === (side === 'to')
+}
+
+/** What a transfer's From or To reads. */
+export function accountText(d: Draft, side: Side, ctx: RegisterContext): string {
+  return isOwn(d, side) ? (d.ownText ?? ctx.accountName(ctx.accountUid)) : d.transfer.targetText
+}
+
+/** The draft with text typed in From or To. */
+export function typeAccount(d: Draft, side: Side, text: string, ctx: RegisterContext): Draft {
+  if (!isOwn(d, side)) return { ...d, transfer: { ...d.transfer, targetText: text } }
+  return { ...d, ownText: text === ctx.accountName(ctx.accountUid) ? undefined : text }
+}
+
+/**
+ * The draft with an account chosen in From or To. One end is always this account: choosing another
+ * account where it was puts it at the other end, and choosing it there does the same.
+ */
+export function pickAccount(d: Draft, side: Side, uid: string, ctx: RegisterContext): Draft {
+  const own = uid === ctx.accountUid
+  const { target } = d.transfer
+  return {
+    ...d,
+    ownText: undefined,
+    incoming: own ? side === 'to' : side === 'from',
+    transfer: own
+      ? { ...d.transfer, targetText: target.kind === 'none' ? '' : target.label }
+      : pickTarget(
+          d.transfer,
+          { kind: 'transfer', accountUid: uid, label: ctx.accountName(uid) },
+          ctx,
+        ),
+  }
+}
+
+/** Whether a draft differs from the one it started as, by more than a new one's type. */
+export function isChanged(d: Draft, start: Draft): boolean {
+  const ignored = new Set(['key', 'typePicked', 'currency', 'otherCurrency'])
+  if (!d.uid) ignored.add('type')
+  const typed = (x: Draft) => JSON.stringify(x, (k, v: unknown) => (ignored.has(k) ? undefined : v))
+  return d !== start && typed(d) !== typed(start)
+}
+
 /** The line without its target, if that is a transfer the context does not allow. */
 export function dropTransfer(l: LineDraft, ctx: EntryContext): LineDraft {
   return l.target.kind !== 'transfer' ||
@@ -187,8 +292,53 @@ function categoryTarget(uid: string, path: string[] | undefined, ctx: EntryConte
   return { kind: 'category', uid, label: (path ?? []).join(ctx.pathSeparator) }
 }
 
-/** The lines of a transaction as typed text, without their uids when `copy` (a new transaction). */
-function linesOf(t: TxnDetail, ctx: EntryContext, copy: boolean): LineDraft[] {
+type Entered = Pick<Draft, 'type' | 'incoming' | 'amount' | 'lines' | 'transfer' | 'ownText'>
+
+/** An empty line that would replace a line, when the type changes between a transfer and another. */
+function inPlaceOf(l: LineDraft): LineDraft {
+  return { ...emptyLine(), uid: l.uid, memo: l.memo }
+}
+
+/** A draft whose only line is a transfer, as its type: a transfer, which has no other lines. */
+export function asTransfer<T extends Entered>(d: T, ctx: RegisterContext): T {
+  const [line] = d.lines
+  if (!d.type || d.type === 'transfer' || d.lines.length > 1) return d
+  if (line.target.kind !== 'transfer') return d
+  const label = ctx.accountName(line.target.accountUid)
+  return {
+    ...d,
+    type: 'transfer',
+    incoming: d.type === 'in',
+    ownText: undefined,
+    transfer: { ...line, target: { ...line.target, label }, targetText: label },
+    lines: [inPlaceOf(line)],
+  }
+}
+
+/**
+ * The type, amount and lines of a transaction, as typed; without the lines' uids when `copy` (for
+ * a new transaction).
+ */
+function enteredFrom(t: TxnDetail, ctx: RegisterContext, copy: boolean): Entered {
+  const incoming = t.amountCents > 0
+  const type = typeNames(ctx.kind) && (incoming ? 'in' : 'out')
+  const lines = linesOf(t, ctx, copy, (cents) => signed(cents, { type, incoming }))
+  const amount = formatAmountInput(
+    signed(t.amountCents, { type, incoming }),
+    ctx.minorUnits(ctx.currency),
+    ctx.locale,
+  )
+  const transfer = lines.length === 1 ? inPlaceOf(lines[0]) : emptyLine()
+  return asTransfer({ type, incoming: false, amount, lines, transfer, ownText: undefined }, ctx)
+}
+
+/** The lines of a transaction as typed text, with their amounts as `direct` gives them. */
+function linesOf(
+  t: TxnDetail,
+  ctx: EntryContext,
+  copy: boolean,
+  direct: (cents: number) => number,
+): LineDraft[] {
   const digits = ctx.minorUnits(ctx.currency)
   const lines = (t.splits ?? []).map((s): LineDraft => {
     let target: Target = NO_TARGET
@@ -207,7 +357,7 @@ function linesOf(t: TxnDetail, ctx: EntryContext, copy: boolean): LineDraft[] {
       target,
       targetText: target.kind === 'none' ? '' : target.label,
       memo: s.memo ?? '',
-      amount: formatAmountInput(s.amountCents, digits, ctx.locale),
+      amount: formatAmountInput(direct(s.amountCents), digits, ctx.locale),
       otherAmount: '',
       otherCurrency: target.kind === 'transfer' ? ctx.currencyOf(target.accountUid) : undefined,
     }
@@ -215,7 +365,11 @@ function linesOf(t: TxnDetail, ctx: EntryContext, copy: boolean): LineDraft[] {
     return other && s.transferAmountCents != null
       ? {
           ...line,
-          otherAmount: formatAmountInput(s.transferAmountCents, ctx.minorUnits(other), ctx.locale),
+          otherAmount: formatAmountInput(
+            Math.abs(s.transferAmountCents),
+            ctx.minorUnits(other),
+            ctx.locale,
+          ),
         }
       : line
   })
@@ -226,9 +380,8 @@ function linesOf(t: TxnDetail, ctx: EntryContext, copy: boolean): LineDraft[] {
  * A transaction read for editing, as a draft. The payee's name is the one the server read with the
  * transaction, so after a reload it is never the name of a payee the transaction no longer has.
  */
-export function draftFromTxn(t: TxnDetail, ctx: EntryContext): Draft {
+export function draftFromTxn(t: TxnDetail, ctx: RegisterContext): Draft {
   const payeeName = t.payeeName ?? ''
-  const digits = ctx.minorUnits(ctx.currency)
   return {
     uid: t.uid,
     version: t.version,
@@ -239,37 +392,55 @@ export function draftFromTxn(t: TxnDetail, ctx: EntryContext): Draft {
     payeeText: t.payeeUid ? payeeName : '',
     memo: t.memo ?? '',
     currency: ctx.currency,
-    amount: formatAmountInput(t.amountCents, digits, ctx.locale),
     clearedState: t.clearedState as TxnInput['clearedState'],
     voided: t.voided,
-    lines: linesOf(t, ctx, false),
+    ...enteredFrom(t, ctx, false),
+  }
+}
+
+/**
+ * A register row as a draft, only to be shown: of a split the row holds just how many lines there
+ * are, and of a transfer not the amount in another currency.
+ */
+export function draftFromRow(r: RegisterRow, ctx: RegisterContext): Draft {
+  const line = {
+    uid: r.uid,
+    amountCents: r.amountCents,
+    categoryUid: r.categoryUid,
+    categoryPath: r.categoryPath,
+    transferAccountUid: r.transfer?.accountUid,
+    investmentCash: false,
+  }
+  const splits = Array.from({ length: Math.max(1, r.splitCount) }, () => line)
+  return {
+    ...draftFromTxn({ ...r, imported: false, splits }, ctx),
+    payeeText: r.payeeName ?? '',
   }
 }
 
 /** Whether a new draft has no category, transfer or amount yet, so picking a payee may fill them. */
 export function canFill(d: Draft): boolean {
-  return !d.uid && !d.amount.trim() && d.lines.length === 1 && isBlankLine(d.lines[0])
+  const lines = entryLines(d)
+  return !d.uid && !d.amount.trim() && lines.length === 1 && isBlankLine(lines[0])
 }
 
 /**
- * The draft with what the server gives for its payee: the category (or split, or transfer) and
- * amount of the payee's last transaction, or only a category. The same draft when there is nothing.
+ * The draft with what the server gives for its payee: the type, category (or split, or transfer)
+ * and amount of the payee's last transaction, or only a category. A type the user has chosen is
+ * kept: of a last transaction of another type, only a category is taken. The same draft when there
+ * is nothing.
  */
-export function fillFrom(d: Draft, last: PayeeLast, ctx: EntryContext): Draft {
-  const { transaction, category } = last
-  if (transaction) {
-    const digits = ctx.minorUnits(ctx.currency)
-    return {
-      ...d,
-      amount: formatAmountInput(transaction.amountCents, digits, ctx.locale),
-      lines: linesOf(transaction, ctx, true),
-    }
+export function fillFrom(d: Draft, last: PayeeLast, ctx: RegisterContext): Draft {
+  let target: Target = NO_TARGET
+  if (last.transaction) {
+    const entered = enteredFrom(last.transaction, ctx, true)
+    if (!d.typePicked || entered.type === d.type) return { ...d, ...entered }
+    if (entered.lines.length === 1) target = entered.lines[0].target
+  } else if (last.category?.uid) {
+    target = categoryTarget(last.category.uid, last.category.path, ctx)
   }
-  if (category?.uid) {
-    const target = categoryTarget(category.uid, category.path, ctx)
-    return { ...d, lines: [pickTarget(d.lines[0], target, ctx)] }
-  }
-  return d
+  if (target.kind !== 'category' || d.type === 'transfer') return d
+  return { ...d, lines: [pickTarget(d.lines[0], target, ctx)] }
 }
 
 function amount(text: string, currency: string, ctx: EntryContext, field: string): number {
@@ -278,20 +449,36 @@ function amount(text: string, currency: string, ctx: EntryContext, field: string
   return cents
 }
 
+/** The amount on a transfer's other side, which always goes the other way. */
+function otherSide(cents: number, other: number): number {
+  return cents > 0 && other !== 0 ? -Math.abs(other) : Math.abs(other)
+}
+
 /**
  * The request a draft makes, checked first so that typing errors are reported by field before
  * anything is sent. Throws an {@link ApiError} with a code and field, as the server would.
  */
 export function toSave(d: Draft, ctx: EntryContext): Save {
   if (!d.postedOn) throw new ApiError('DATE_REQUIRED', { field: 'postedOn' })
-  const total = amount(d.amount, d.currency, ctx, 'amountCents')
-  const split = d.lines.length > 1
-  const lines = split ? d.lines.filter((l) => !isBlankLine(l)) : d.lines
+  const typed = amount(d.amount, d.currency, ctx, 'amountCents')
+  if (d.type && typed < 0) throw new ApiError('AMOUNT_NEGATIVE', { field: 'amountCents' })
+  const total = signed(typed, d)
+  if (d.type === 'transfer') {
+    const { target, targetText } = d.transfer
+    if (target.kind === 'none' || targetText !== target.label || d.ownText !== undefined) {
+      throw new ApiError('TRANSFER_ACCOUNT_REQUIRED', { field: 'transferAccountUid' })
+    }
+  }
+  const all = entryLines(d)
+  const split = all.length > 1
+  const lines = split ? all.filter((l) => !isBlankLine(l)) : all
   const splits = lines.map((l, i): TxnInput['splits'][number] => {
     if (l.target.kind === 'none' && l.targetText.trim()) {
       throw new ApiError('TARGET_UNKNOWN', { field: split ? `splits[${i}]` : 'categoryUid' })
     }
-    const cents = split ? amount(l.amount, d.currency, ctx, `splits[${i}].amountCents`) : total
+    const cents = split
+      ? signed(amount(l.amount, d.currency, ctx, `splits[${i}].amountCents`), d)
+      : total
     const other = otherCurrency(l, d.currency)
     return {
       uid: l.uid ?? null,
@@ -300,11 +487,14 @@ export function toSave(d: Draft, ctx: EntryContext): Save {
       memo: l.memo.trim() || null,
       transferAccountUid: l.target.kind === 'transfer' ? l.target.accountUid : null,
       transferAmountCents: other
-        ? amount(
-            l.otherAmount,
-            other,
-            ctx,
-            split ? `splits[${i}].transferAmountCents` : 'transferAmountCents',
+        ? otherSide(
+            cents,
+            amount(
+              l.otherAmount,
+              other,
+              ctx,
+              split ? `splits[${i}].transferAmountCents` : 'transferAmountCents',
+            ),
           )
         : null,
       transferCurrencyCode: other ?? null,

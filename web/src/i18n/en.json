@@ -240,6 +240,15 @@
     "split": "Split",
     "transferTo": "Transfer to {{account}}",
     "transferFrom": "Transfer from {{account}}",
+    "type": {
+      "payment": "Payment",
+      "deposit": "Deposit",
+      "charge": "Charge",
+      "credit": "Credit",
+      "increase": "Increase",
+      "decrease": "Decrease",
+      "transfer": "Transfer"
+    },
     "pathSeparator": " : ",
     "state": {
       "cleared": {
@@ -269,6 +278,15 @@
     "entry": {
       "newTitle": "New transaction",
       "editTitle": "Edit transaction",
+      "viewTitle": "Selected transaction",
+      "new": "New",
+      "edit": "Edit",
+      "type": "Type",
+      "from": "From",
+      "to": "To",
+      "payTo": "Pay to",
+      "paymentNumber": "Payment number",
+      "principal": "Principal",
       "date": "Date",
       "number": "Number",
       "payee": "Payee",
@@ -311,6 +329,13 @@
         "change": "Change anyway",
         "delete": "Delete anyway"
       },
+      "leave": {
+        "title": "Discard what you have typed?",
+        "body": "The transaction in the form has not been saved.",
+        "keep": "Keep typing",
+        "discard": "Discard"
+      },
+      "viewHint": "In the register, Enter edits the selected row and Delete deletes it.",
       "hint": "Enter saves, Esc cancels. In the register, Enter edits the selected row and Delete deletes it."
     },
     "category": {
@@ -370,6 +395,8 @@
     "ORIGIN_NOT_ALLOWED": "The server refused this request: the page's address does not match the one the server was reached on, which a reverse proxy that rewrites the host can cause. Trying again will not help; see Server mode access in the server's README.",
     "AMOUNT_INVALID": "{{field}} is not a valid amount.",
     "DATE_REQUIRED": "Enter a date.",
+    "AMOUNT_NEGATIVE": "{{field}}: leave out the minus sign. The type says which way the money goes.",
+    "TRANSFER_ACCOUNT_REQUIRED": "{{field}}: choose an account from the list.",
     "TARGET_UNKNOWN": "{{field}}: choose a category or transfer from the list.",
     "BILL_ENDED": "This schedule has ended.",
     "BILL_NOT_DUE": "This occurrence is no longer the next one: the list has been refreshed.",

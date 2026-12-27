@@ -13,7 +13,6 @@ import {
   NO_TARGET,
   needsOtherAmount,
   pickTarget,
-  REGISTER_KINDS,
 } from './draft'
 import type { Amounts, EntryContext, KindBySign, LineDraft, Target } from './draft'
 import { TargetPicker } from './pickers'
@@ -29,8 +28,8 @@ export interface SplitEditorProps {
   currency: string
   ctx: EntryContext
   accounts: AccountSummary[]
-  /** The kinds the amounts' signs suggest for a new category; a register's by default. */
-  kinds?: KindBySign
+  /** The kinds the amounts' signs suggest for a new category. */
+  kinds: KindBySign
   /** The amount and the lines kept (blank ones dropped), once they add up, and their currency. */
   onDone: (done: Amounts) => void
   onClose: () => void
@@ -63,7 +62,7 @@ function SplitLines({
   currency: initialCurrency,
   ctx: live,
   accounts,
-  kinds = REGISTER_KINDS,
+  kinds,
   onDone,
   onClose,
   onCreating,

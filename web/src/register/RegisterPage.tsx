@@ -20,7 +20,8 @@ const DEBOUNCE_MS = 200
 
 /**
  * One account's register, opening at the newest rows, with the entry row under it: a new
- * transaction, or the row being edited (Enter or a double click on a row; Delete deletes one).
+ * transaction, the row selected, or the row being edited (Enter or a double click on a row; Delete
+ * deletes one).
  */
 export function RegisterPage() {
   const { uid = '' } = useParams()
@@ -46,7 +47,6 @@ function AccountRegister({ uid }: { uid: string }) {
   const range: Range = { ...dates, q: q || undefined }
 
   const gridRef = useRef<HTMLDivElement>(null)
-  const panel = useEntryPanel(uid, gridRef)
   const accounts = useAccounts()
   const summary = accounts.data?.accounts?.find((a) => a.uid === uid)
   const reconcilable = account.data && summary && canReconcile(summary)
@@ -67,6 +67,7 @@ function AccountRegister({ uid }: { uid: string }) {
   }, [readKey])
   const pages = register.data?.pages
   const rows = useMemo(() => (pages ?? []).flatMap((p) => p.rows ?? []), [pages])
+  const panel = useEntryPanel(uid, gridRef, rows, { focus: true })
   // The read whose rows are on screen: the last one, while a changed filter is read.
   const [shownKey, setShownKey] = useState(readKey)
   if (shownKey !== readKey && !register.isPlaceholderData) setShownKey(readKey)
@@ -207,6 +208,7 @@ function AccountRegister({ uid }: { uid: string }) {
             loading={register.isFetching}
             loadPrevious={loadPrevious}
             loadNext={loadNext}
+            onSelect={panel.select}
             onEdit={panel.edit}
             onDelete={panel.remove}
             gridRef={gridRef}

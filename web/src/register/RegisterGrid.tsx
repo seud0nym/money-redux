@@ -65,6 +65,11 @@ export interface RegisterGridProps {
   loading: boolean
   loadPrevious: () => void
   loadNext: () => void
+  /**
+   * A row the user selects, by a click or the keys that move; `ticked` when the click was on its box.
+   * Not the row the grid opens at.
+   */
+  onSelect?: (row: RegisterRow, ticked?: boolean) => void
   /** Enter or a double click on a row: edit it. */
   onEdit?: (row: RegisterRow) => void
   /** Delete on a row: delete it (after asking). */
@@ -98,6 +103,7 @@ export function RegisterGrid({
   loading,
   loadPrevious,
   loadNext,
+  onSelect,
   onEdit,
   onDelete,
   gridRef,
@@ -286,6 +292,7 @@ export function RegisterGrid({
     const target = Math.min(count - 1, Math.max(0, index))
     setActiveId(tableRows[target].id)
     virtualizer.scrollToIndex(target, { align: 'auto' })
+    onSelect?.(tableRows[target].original)
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
@@ -376,7 +383,10 @@ export function RegisterGrid({
                 height: ROW_HEIGHT,
                 transform: `translateY(${item.start - HEADER_HEIGHT}px)`,
               }}
-              onClick={() => setActiveId(row.id)}
+              onClick={() => {
+                setActiveId(row.id)
+                onSelect?.(row.original)
+              }}
               onDoubleClick={() => {
                 setActiveId(row.id)
                 onEdit?.(row.original)
@@ -391,6 +401,7 @@ export function RegisterGrid({
                     onClick={(e) => {
                       e.stopPropagation()
                       setActiveId(row.id)
+                      onSelect?.(row.original, true)
                       tick.toggle(row.original)
                     }}
                     // A double click is two ticks, not an edit.
