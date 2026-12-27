@@ -947,6 +947,30 @@ describe('selected transaction', () => {
     expect(within(dialog).getByLabelText('Line 2: Amount')).toHaveValue('2.34')
   })
 
+  it('a selected row that comes back into the list leaves what is typed alone', async () => {
+    let hidden = false
+    handler = (c) => {
+      if (!c.path.endsWith('/register')) return undefined
+      const rows = hidden ? [secondRow] : [registerRow, secondRow]
+      return { data: { accountUid: ACCOUNT, currency: 'USD', rows } }
+    }
+    const user = userEvent.setup()
+    renderPage()
+    await select(user)
+    const filter = screen.getByLabelText('Filter')
+    hidden = true
+    await user.type(filter, 'second')
+    const form = await entryForm()
+    await user.type(field(form, 'Memo'), 'Canary typed')
+
+    hidden = false
+    await user.clear(filter)
+    await waitFor(() =>
+      expect(within(screen.getByRole('grid')).getByText('Canary Shop')).toBeInTheDocument(),
+    )
+    expect(field(await entryForm(), 'Memo')).toHaveValue('Canary typed')
+  })
+
   it('a new entry with only its type changed is dropped without asking', async () => {
     const user = userEvent.setup()
     renderPage()

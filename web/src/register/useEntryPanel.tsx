@@ -62,9 +62,11 @@ export function useEntryPanel(
 
   const accounts = useAccounts()
   const [editing, setEditing] = useState<{ uid: string; split: boolean }>()
-  // The row shown while nothing is edited; once it is not in the list, a new entry is.
+  // The row shown while nothing is edited; once it is not in the list, a new entry is. It is then
+  // forgotten: were it shown again when it came back, what had been typed would go.
   const [selected, setSelected] = useState<string>()
   const shown = selected === undefined ? undefined : rows.find((r) => r.uid === selected)
+  if (selected !== undefined && !shown && !editing) setSelected(undefined)
   // Whether something is typed in the form, the row to open instead once the user has agreed to
   // lose it, and the field to go back to if not.
   const dirty = useRef(false)
