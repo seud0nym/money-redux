@@ -690,6 +690,20 @@ describe('payee fill', () => {
     expect(field(form, 'Pay to')).toHaveFocus()
   })
 
+  it('does not turn round a transfer whose direction is chosen', async () => {
+    lastTransaction(transfer(-4200))
+    const user = userEvent.setup()
+    renderPage()
+    const form = await entryForm()
+    await user.click(typeRadio(form, 'Transfer'))
+    await pick(user, field(form, 'To'), 'cheque', 'Canary Cheque')
+    await pick(user, field(form, 'Pay to'), 'shop', 'Canary Shop')
+    await new Promise((r) => setTimeout(r, 50))
+    expect(field(form, 'From')).toHaveValue('')
+    expect(field(form, 'To')).toHaveValue('Canary Cheque')
+    expect(field(form, 'Amount')).toHaveValue('')
+  })
+
   it('goes on to the memo when that takes the category away while it has the focus', async () => {
     let answer: (a: Answer) => void = () => {}
     handler = (c) =>

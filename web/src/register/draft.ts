@@ -418,8 +418,12 @@ export function draftFromRow(r: RegisterRow, ctx: RegisterContext): Draft {
   }
 }
 
-/** Whether a new draft has no category, transfer or amount yet, so picking a payee may fill them. */
+/**
+ * Whether a new draft has no category, transfer or amount yet, so picking a payee may fill them.
+ * Which end of a transfer this account is counts too, once it is chosen or being typed.
+ */
 export function canFill(d: Draft): boolean {
+  if (d.type === 'transfer' && (d.incoming || d.ownText !== undefined)) return false
   const lines = entryLines(d)
   return !d.uid && !d.amount.trim() && lines.length === 1 && isBlankLine(lines[0])
 }
