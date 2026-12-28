@@ -308,24 +308,23 @@ function AddPerson() {
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!name.trim() || !own || !password.value) return
-    const submittedName = name.normalize('NFC').trim()
     const submittedOwn = own
+    // How sharing went for the last one added says nothing of this one.
+    share.reset()
     add.mutate(
       { add: { name, password: new Secret(password.value) }, ownPassword: new Secret(own) },
       {
-        onSuccess: (users) => {
+        onSuccess: (id) => {
           setName('')
           setShareBook(false)
           password.clear()
           if (shareBook) {
-            const person = users.find((user) => user.name === submittedName)
-            if (person) {
-              share.mutate({
-                person: { ...person, oidc: false },
-                remove: false,
-                ownPassword: new Secret(submittedOwn),
-              })
-            }
+            share.mutate({
+              // Without an id the server refuses, which shows: sharing is never skipped in silence.
+              person: { id: id ?? '' },
+              remove: false,
+              ownPassword: new Secret(submittedOwn),
+            })
           }
         },
         onSettled: () => setOwn(''),
@@ -347,7 +346,11 @@ function AddPerson() {
             {errorText(t, share.error)}
           </Alert>
         )}
-        {add.isSuccess && <Alert color="green">{t('signIn.people.added')}</Alert>}
+        {add.isSuccess && !share.isPending && (
+          <Alert color="green">
+            {share.isSuccess ? t('signIn.people.addedShared') : t('signIn.people.added')}
+          </Alert>
+        )}
         <TextInput
           label={t('signIn.name')}
           value={name}

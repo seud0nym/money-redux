@@ -140,8 +140,10 @@ final class SignInHandler {
    *     they are not in the list
    * @param unsynced a change to the accounts is in use but might not survive a power cut: the data
    *     folder could not be synced
+   * @param added the {@link UserItem#id} of the account this request made, whose name may not be
+   *     quite the one typed; null in every other answer
    */
-  public record UserList(List<UserItem> users, boolean oidc, boolean unsynced) {}
+  public record UserList(List<UserItem> users, boolean oidc, boolean unsynced, String added) {}
 
   @OpenApi(
       path = PATH,
@@ -342,6 +344,10 @@ final class SignInHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   private void users(Context ctx) {
+    answerUsers(ctx, null);
+  }
+
+  private void answerUsers(Context ctx, String added) {
     String self = SignIn.session(ctx.attributeMap()).user().subject();
     ctx.json(
         new UserList(
@@ -349,7 +355,8 @@ final class SignInHandler {
                 .map(u -> new UserItem(u.id(), u.name(), u.subject().equals(self)))
                 .toList(),
             signIn.hasOidc(),
-            signIn.accountsUnsynced()));
+            signIn.accountsUnsynced(),
+            added));
   }
 
   @OpenApi(
@@ -358,7 +365,7 @@ final class SignInHandler {
       operationId = "addUser",
       summary = "Server mode: add an account, after your own password is typed again",
       description =
-          "They may open no book until someone shares one with them."
+          "They may open no book until someone shares one with them: added is the new account's id."
               + " Errors: 400 INVALID_REQUEST or USER_NAME_INVALID, 401 SIGN_IN_FAILED (your own"
               + " password), 403 SECRET_NEEDS_TLS, 409 USER_EXISTS or NO_SIGN_IN_PASSWORD, 429 UNLOCK_THROTTLED"
               + " (retryAfterSeconds).",
@@ -389,13 +396,14 @@ final class SignInHandler {
       })
   private void addUser(Context ctx) {
     BookHandler.requireSafeForSecrets(ctx);
+    String added;
     try (SecretBody body = SecretBody.read(ctx, Set.of(NAME, PASSWORD, OWN_PASSWORD))) {
       char[] name = newName(body);
       byte[] password = bytes(body, PASSWORD);
       byte[] own = null;
       try {
         own = bytes(body, OWN_PASSWORD);
-        signIn.addUser(ctx, own, name, password);
+        added = signIn.addUser(ctx, own, name, password).id();
       } finally {
         Arrays.fill(password, (byte) 0);
         if (own != null) {
@@ -403,7 +411,7 @@ final class SignInHandler {
         }
       }
     }
-    users(ctx);
+    answerUsers(ctx, added);
   }
 
   @OpenApi(

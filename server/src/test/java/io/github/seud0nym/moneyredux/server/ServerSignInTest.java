@@ -706,6 +706,18 @@ class ServerSignInTest {
     assertFalse(Files.readString(data.resolve(SignIn.ACCOUNTS_FILE)).contains(BOB_PW));
   }
 
+  /** Its name is not always the one typed, so whoever added it could not find it by that. */
+  @Test
+  void addingAUserAnswersWithTheNewAccountsId() throws Exception {
+    startWithPlainBook();
+    String alice = firstAccount();
+    assertTrue(get("/api/users", alice).json().get("added").isNull());
+    // Only the ordinary space is taken off: a no-break space is part of the name.
+    Resp added = post("/api/users", newUser(" CANARY_Cafe\u0301\u00a0 ", BOB_PW, PW), alice);
+    assertEquals(200, added.status());
+    assertEquals(userId("CANARY_Caf\u00e9\u00a0", alice), added.json().get("added").asText());
+  }
+
   @Test
   void addingAUserRefusesATakenOrInvalidName() throws Exception {
     startWithPlainBook();
