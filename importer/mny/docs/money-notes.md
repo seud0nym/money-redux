@@ -376,6 +376,15 @@ head row):
   - After a stock split, `TRN_INV` itself holds the quantity and price of the earlier transactions in units after it: the
     sample's sale of 20 at 5,000.00, made before its 8 for 1 split, is stored as 160 at 625.00. Whether it is so on the
     real file is **(unverified)** (issue 96).
+- **Portfolio Manager, Holdings view** (synthetic sample, 2026-12-28, issue 631):
+  - *%Port* is a share of the whole portfolio, linked cash counted, not of the holding's account: 400,000.00 of
+    2,162,028.00 is 18.50%. All 13 holdings match.
+  - *Gain* is not the Portfolio Value report's Unrealised Gain / Loss. It adds the income received: dividends, interest,
+    other income less other expense, capital gains distributions, and every reinvested amount. The split security's
+    -26,410.00 is -40,410.00 plus seven dividends of 2,000.00. Returned capital and gains on sales are not added.
+    Checked to the cent on the three holdings of its "Investment" account that have income.
+  - *Last Tran.* leaves some activities out. It skips reinvested dividends (Index shows its buy, not three later ones),
+    and is empty for a holding with only transfers of shares. Which others it skips is **(unverified)**.
 - `TRN.amt` on an investment row is signed from the holding's side (synthetic sample, 2026-12-08, every row): positive
   for Buy, Other Expense, Add Shares and Cover Short (cash goes into the holding); negative for Sell, Dividend,
   Interest, Other Income, Return of Capital, Short Sell and every reinvest and capital-gains code (cash comes out, or

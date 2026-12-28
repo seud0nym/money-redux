@@ -11,6 +11,7 @@ import io.github.seud0nym.moneyredux.server.imports.MnyImport;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,8 +31,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * The investments of the committed synthetic sample beside what Money's own reports say: each
- * holding's cost and share of its account ({@code sample - investments (post-Telstra split).csv}
- * and {@code sample-investments.csv}), and every investment transaction ({@code sample - investment
+ * holding's cost ({@code sample - investments (post-Telstra split).csv}) and share of the portfolio
+ * (its Portfolio Manager), and every investment transaction ({@code sample - investment
  * transactions (post-Telstra split).csv}).
  */
 class SampleInvestmentsTest {
@@ -120,9 +121,7 @@ class SampleInvestmentsTest {
   }
 
   private static List<InvestmentAccount> accounts() {
-    return InvestmentsHandler.read(book.dsl(), TODAY).stream()
-        .map(InvestmentsHandler.AccountHoldings::account)
-        .toList();
+    return InvestmentsHandler.accounts(book.dsl(), TODAY);
   }
 
   @Test
@@ -155,29 +154,55 @@ class SampleInvestmentsTest {
   }
 
   @Test
-  void eachHoldingHasItsShareOfTheAccountTotalInMoneysReportAndItsLastDate() {
+  void eachHoldingHasTheShareOfThePortfolioThatMoneyShows() {
+    Map<String, String> shares = new TreeMap<>();
+    for (InvestmentAccount a : accounts()) {
+      for (HoldingItem h : a.holdings()) {
+        shares.put(
+            a.name() + ": " + h.securityName(),
+            BigDecimal.valueOf(h.shareE6(), 4).setScale(2, RoundingMode.HALF_UP).toPlainString());
+      }
+    }
+    // The %Port column of its Holdings view. The rest of the 100% is cash, 12.46%.
+    assertEquals(
+        new TreeMap<>(
+            Map.ofEntries(
+                Map.entry("Company Superannuation: CoSuper", "4.63"),
+                Map.entry("Investment: Cash Management Trust", "0.57"),
+                Map.entry("Investment: Corporate Bond", "0.09"),
+                Map.entry("Investment: Government Bond", "0.04"),
+                Map.entry("Investment: Index", "0.06"),
+                Map.entry("Investment: Other", "60.13"),
+                Map.entry("Investment: Other Bond", "1.16"),
+                Map.entry("Investment: Savings Bond", "0.28"),
+                Map.entry("Investment: Telstra", "18.50"),
+                Map.entry("Investment: Unit Trust", "0.86"),
+                Map.entry("Investment Transfers: Transferrable", "0.05"),
+                Map.entry("Investment Transfers: Unit Trust", "0.03"),
+                Map.entry("Personal Superannuation: PerSuper", "1.16"))),
+        shares);
+  }
+
+  @Test
+  void eachHoldingHasTheDateOfItsLastTransactionInMoneysReport() {
     InvestmentAccount account =
         accounts().stream().filter(a -> a.name().equals("Investment")).findFirst().orElseThrow();
-    // "Total Investment" counts the linked cash account.
-    assertEquals(203_542_800L, account.valueCents());
-
-    Map<String, String> lines = new TreeMap<>();
-    for (HoldingItem h : account.holdings()) {
-      lines.put(h.securityName(), h.lastTransactionOn() + " " + h.shareE6());
-    }
-    // Each is its Value in the report over 2,035,428.00.
+    Map<String, String> dates = new TreeMap<>();
+    account.holdings().forEach(h -> dates.put(h.securityName(), h.lastTransactionOn()));
+    // A dividend counts, reinvested or not: Money's Portfolio Manager leaves Index's out.
     assertEquals(
-        Map.of(
-            "Cash Management Trust", "2026-12-02 6018",
-            "Corporate Bond", "2020-01-01 983",
-            "Government Bond", "2020-02-02 393",
-            "Index", "2026-07-01 639",
-            "Other", "2010-10-10 638686",
-            "Other Bond", "2023-03-03 12282",
-            "Savings Bond", "2021-06-06 2948",
-            "Telstra", "2026-12-02 196519",
-            "Unit Trust", "2026-12-03 9138"),
-        lines);
+        new TreeMap<>(
+            Map.of(
+                "Cash Management Trust", "2026-12-02",
+                "Corporate Bond", "2020-01-01",
+                "Government Bond", "2020-02-02",
+                "Index", "2026-07-01",
+                "Other", "2010-10-10",
+                "Other Bond", "2023-03-03",
+                "Savings Bond", "2021-06-06",
+                "Telstra", "2026-12-02",
+                "Unit Trust", "2026-12-03")),
+        dates);
   }
 
   @Test

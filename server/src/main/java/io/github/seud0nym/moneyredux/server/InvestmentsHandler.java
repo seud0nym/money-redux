@@ -25,7 +25,6 @@ import io.javalin.openapi.OpenApiContent;
 import io.javalin.openapi.OpenApiParam;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
-import java.math.BigInteger;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -85,13 +84,18 @@ final class InvestmentsHandler {
   static void list(Context ctx) {
     // One read transaction: in WAL mode it reads one snapshot, so the parts agree.
     LocalDate now = LocalDate.now(ctx.appData(ServerApp.CLOCK));
-    List<AccountHoldings> read = ServerApp.dsl(ctx).transactionResult(tx -> read(tx.dsl(), now));
-    ctx.json(new InvestmentList(read.stream().map(AccountHoldings::account).toList()));
+    ctx.json(
+        new InvestmentList(ServerApp.dsl(ctx).transactionResult(tx -> accounts(tx.dsl(), now))));
+  }
+
+  /** As {@link #read}, each holding with its share of the whole portfolio. */
+  static List<InvestmentAccount> accounts(DSLContext dsl, LocalDate now) {
+    return PortfolioHandler.withShares(dsl, read(dsl, now));
   }
 
   /**
-   * Every investment account in list order, closed ones included. Call it in a transaction, so that
-   * its parts agree.
+   * Every investment account in list order, closed ones included, its holdings without their
+   * shares. Call it in a transaction, so that its parts agree.
    */
   static List<AccountHoldings> read(DSLContext dsl, LocalDate now) {
     // Transactions, prices and splits dated after today are not in effect yet.
@@ -292,7 +296,10 @@ final class InvestmentsHandler {
               .filter(e -> cashIds.contains(e.getKey()))
               .map(Map.Entry::getValue)
               .toList();
-      accounts.add(account(r, currency, holdings, balances, valuedOn, linkedCash));
+      List<HoldingItem> items = holdings.stream().map(Holding::item).toList();
+      accounts.add(
+          new AccountHoldings(
+              account(r, currency, items, balances, valuedOn, linkedCash), holdings));
     }
     return accounts;
   }
@@ -336,11 +343,10 @@ final class InvestmentsHandler {
     return out;
   }
 
-  /** The account with its totals, and its holdings with their shares of its value. */
-  private static AccountHoldings account(
+  private static InvestmentAccount account(
       Record r,
       String currency,
-      List<Holding> holdings,
+      List<HoldingItem> holdings,
       Map<Long, Long> balances,
       Map<Long, String> valuedOn,
       List<LinkedCash> linkedCash) {
@@ -351,8 +357,7 @@ final class InvestmentsHandler {
     List<Held> held = new ArrayList<>();
     List<Long> costs = new ArrayList<>();
     List<Long> realised = new ArrayList<>();
-    for (Holding holding : holdings) {
-      HoldingItem h = holding.item();
+    for (HoldingItem h : holdings) {
       realised.add(h.realisedGainCents());
       held.add(new Held(h.currency(), h.quantityE8(), h.marketValueCents()));
       if (h.quantityE8() != 0) {
@@ -362,45 +367,21 @@ final class InvestmentsHandler {
     Long marketValue = InvestmentValues.marketValue(currency, held);
     Long costBasis = Holdings.sum(costs);
 
-    Long value = InvestmentValues.value(valueOnly, currency, cash, marketValue, linkedCash);
-    List<Holding> shared =
-        holdings.stream()
-            .map(
-                h ->
-                    new Holding(
-                        h.item().withShare(valueOnly ? null : share(h.item(), currency, value)),
-                        h.figures(),
-                        h.minorUnits()))
-            .toList();
-
-    return new AccountHoldings(
-        new InvestmentAccount(
-            r.get(ACCOUNT.UID),
-            r.get(ACCOUNT.NAME),
-            currency,
-            r.get(ACCOUNT.CLOSED_ON) != null,
-            valueOnly,
-            cash,
-            valueOnly ? valuedOn.get(accountId) : null,
-            linkedCash,
-            shared.stream().map(Holding::item).toList(),
-            marketValue,
-            costBasis,
-            Holdings.difference(marketValue, costBasis),
-            Holdings.sum(realised),
-            value),
-        shared);
-  }
-
-  /** A holding's share of its account's value x 10^6, or null: see {@link HoldingItem}. */
-  private static Long share(HoldingItem h, String accountCurrency, Long accountValue) {
-    return h.marketValueCents() == null
-            || !h.currency().equals(accountCurrency)
-            || accountValue == null
-            || accountValue <= 0
-        ? null
-        : Holdings.ratioE6(
-            BigInteger.valueOf(h.marketValueCents()), BigInteger.valueOf(accountValue));
+    return new InvestmentAccount(
+        r.get(ACCOUNT.UID),
+        r.get(ACCOUNT.NAME),
+        currency,
+        r.get(ACCOUNT.CLOSED_ON) != null,
+        valueOnly,
+        cash,
+        valueOnly ? valuedOn.get(accountId) : null,
+        linkedCash,
+        holdings,
+        marketValue,
+        costBasis,
+        Holdings.difference(marketValue, costBasis),
+        Holdings.sum(realised),
+        InvestmentValues.value(valueOnly, currency, cash, marketValue, linkedCash));
   }
 
   @OpenApi(

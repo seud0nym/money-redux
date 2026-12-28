@@ -23,10 +23,10 @@ import io.javalin.openapi.OpenApiNullable;
  *     unknown cost. By average cost, also capital returned beyond the cost
  * @param lastTransactionOn the date of its latest activity up to today, of any kind (a dividend
  *     counts), void ones left out; null if it has none
- * @param shareE6 market value as a share of the account's value, x 10^6. That value counts the
- *     account's own cash and its linked cash, so the shares of the holdings alone do not add up to
- *     the whole; a short position's is negative. Null if either value is unknown, the account's is
- *     not more than zero or its currency is another, and for a value-only account
+ * @param shareE6 market value as a share of the whole portfolio's total, x 10^6, cash counted: the
+ *     {@code totalCents} of {@link Portfolio}. Null if the holding is not in that total (it is sold
+ *     out, its account is closed or value-only, or its security is left out), or the total is zero
+ *     or unknown
  */
 public record HoldingItem(
     String securityUid,
