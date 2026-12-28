@@ -59,6 +59,8 @@ const holding = {
   costBasisCents: 160_000_000,
   costMethod: 'AVERAGE',
   unrealisedGainCents: -10_000_000,
+  gainE6: -62_500,
+  incomeCents: 12_345_678,
   realisedGainCents: 0,
   lastTransactionOn: '2026-12-28',
   shareE6: 185012,
@@ -80,7 +82,9 @@ function answer(path: string): unknown {
       return { currency: 'USD', rows: txns, prevCursor: null, nextCursor: null }
     case '/api/investments':
       return {
-        accounts: [{ ...account, cashCents: 5000, linkedCash: [], holdings: [holding] }],
+        accounts: [
+          { ...account, cashCents: 5000, linkedCash: [], holdings: [holding], heldTotal: holding },
+        ],
       }
     default:
       return { status: 'ok' }

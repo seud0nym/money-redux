@@ -53,6 +53,23 @@ public final class Holdings {
   /** The {@link #REMOVES} that are of units held long. */
   static final Set<String> LONG_REMOVES = Set.of("sell", "remove_shares", "transfer_out");
 
+  /**
+   * Activities that pay the holding's income, in cash or in units. {@code other_expense} lowers it.
+   */
+  static final Set<String> INCOME =
+      Set.of(
+          "dividend",
+          "interest",
+          "other_income",
+          "cap_gain_untaxed",
+          "cap_gain_tapered",
+          "cap_gain_taxed",
+          "reinvest_dividend",
+          "reinvest_interest",
+          "reinvest_cap_gain_untaxed",
+          "reinvest_cap_gain_tapered",
+          "reinvest_cap_gain_taxed");
+
   /** The kinds of linked cash account ({@link #linkedCash}) that start out of the forecast. */
   public static final Set<String> CASH_KINDS = Set.of("bank", "cash");
 
@@ -88,9 +105,9 @@ public final class Holdings {
 
   /**
    * One investment activity on the holding, or several of a kind that no split comes between, added
-   * together: its date, activity and unsigned quantity, which may be null.
+   * together: its date, activity, unsigned quantity, which may be null, and unsigned total.
    */
-  record Activity(String postedOn, String activity, BigInteger quantityE8) {}
+  record Activity(String postedOn, String activity, BigInteger quantityE8, BigInteger totalCents) {}
 
   /**
    * A lot's disposal. The close fields describe the closing activity, or are null when there is
@@ -278,6 +295,22 @@ public final class Holdings {
    */
   static Long ratioE6(BigInteger part, BigInteger whole) {
     return divideOrNull(part.multiply(BigInteger.valueOf(1_000_000)), whole);
+  }
+
+  /**
+   * The income a holding has paid, less its other expenses; null if it does not fit in a long.
+   * Money counts the same activities in the gain of its Portfolio Manager.
+   */
+  static Long income(List<Activity> activities) {
+    BigInteger income = BigInteger.ZERO;
+    for (Activity a : activities) {
+      if (INCOME.contains(a.activity())) {
+        income = income.add(a.totalCents());
+      } else if ("other_expense".equals(a.activity())) {
+        income = income.subtract(a.totalCents());
+      }
+    }
+    return exactOrNull(income);
   }
 
   /**

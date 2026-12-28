@@ -865,6 +865,11 @@
       "lastPrice": "Last price",
       "gain": "Gain",
       "gainHint": "Market value less cost. Income received, such as dividends, is not in it.",
+      "gainPercent": "% gain",
+      "gainPercentHint": "The gain as a share of the cost, over the whole time held. Income is not in it.",
+      "income": "Income",
+      "incomeHint": "Everything the holding has paid since you first bought it, reinvested or not: dividends, interest, other income and capital gains distributions, less other expenses.",
+      "totalLeavesOut": "The totals of cost, gain and % gain leave out holdings whose gain is not known: {{names}}.",
       "share": "% of portfolio",
       "shareHint": "The holding’s share of all your open investment accounts together, their cash included.",
       "empty": "Nothing is held in this account."

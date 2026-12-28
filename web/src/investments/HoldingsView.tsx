@@ -44,15 +44,29 @@ export function HoldingsView({ uid }: { uid: string }) {
       <Table.Td className={own.first}>{label}</Table.Td>
       <Table.Td colSpan={5} />
       {figure(amount)}
-      <Table.Td colSpan={2} />
+      <Table.Td colSpan={4} />
     </Table.Tr>
   )
+  const percent = (ratioE6: number | null | undefined) =>
+    ratioE6 == null ? (
+      UNKNOWN_AMOUNT
+    ) : (
+      <Text span inherit c={ratioE6 < 0 ? 'red' : undefined}>
+        {formatPercentE6(ratioE6, locale, 2)}
+      </Text>
+    )
+  const total = (value: ReactNode) => (
+    <Table.Th ta="right" className={classes.amount}>
+      {value}
+    </Table.Th>
+  )
   const held = account.holdings.filter((h) => h.quantityE8 !== 0)
+  const unknown = held.filter((h) => h.unrealisedGainCents == null)
 
   return (
     <>
       {held.length === 0 && <Text c="dimmed">{t('investments.held.empty')}</Text>}
-      <Table.ScrollContainer minWidth={820} type="native">
+      <Table.ScrollContainer minWidth={1000} type="native">
         <Table aria-label={t('investments.views.holdings')}>
           <Table.Thead>
             <Table.Tr>
@@ -68,6 +82,14 @@ export function HoldingsView({ uid }: { uid: string }) {
               <ExplainedHeading
                 label={t('investments.held.gain')}
                 hint={t('investments.held.gainHint')}
+              />
+              <ExplainedHeading
+                label={t('investments.held.gainPercent')}
+                hint={t('investments.held.gainPercentHint')}
+              />
+              <ExplainedHeading
+                label={t('investments.held.income')}
+                hint={t('investments.held.incomeHint')}
               />
               <ExplainedHeading
                 label={t('investments.held.share')}
@@ -91,7 +113,9 @@ export function HoldingsView({ uid }: { uid: string }) {
                 {figure(money(h.costBasisCents))}
                 {figure(money(h.marketValueCents, h.currency))}
                 {figure(money(h.unrealisedGainCents))}
-                {figure(h.shareE6 == null ? UNKNOWN_AMOUNT : formatPercentE6(h.shareE6, locale, 2))}
+                {figure(percent(h.gainE6))}
+                {figure(money(h.incomeCents))}
+                {figure(percent(h.shareE6))}
               </Table.Tr>
             ))}
             {account.linkedCash.map((l) =>
@@ -122,20 +146,23 @@ export function HoldingsView({ uid }: { uid: string }) {
                 {t('accounts.total')}
               </Table.Th>
               <Table.Td colSpan={4} />
-              <Table.Th ta="right" className={classes.amount}>
-                {money(account.costBasisCents)}
-              </Table.Th>
-              <Table.Th ta="right" className={classes.amount}>
-                {money(account.valueCents)}
-              </Table.Th>
-              <Table.Th ta="right" className={classes.amount}>
-                {money(account.unrealisedGainCents)}
-              </Table.Th>
+              {total(money(account.heldTotal?.costBasisCents))}
+              {total(money(account.valueCents))}
+              {total(money(account.heldTotal?.unrealisedGainCents))}
+              {total(percent(account.heldTotal?.gainE6))}
+              {total(money(account.heldTotal?.incomeCents))}
               <Table.Td />
             </Table.Tr>
           </Table.Tbody>
         </Table>
       </Table.ScrollContainer>
+      {unknown.length > 0 && unknown.length < held.length && (
+        <Text size="sm" c="dimmed">
+          {t('investments.held.totalLeavesOut', {
+            names: new Intl.ListFormat(locale).format(unknown.map((h) => h.securityName)),
+          })}
+        </Text>
+      )}
     </>
   )
 }

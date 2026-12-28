@@ -148,6 +148,12 @@ function answer(path: string, init: Init = {}): unknown {
             costBasisCents: 440000,
             unrealisedGainCents: -40000,
             realisedGainCents: 0,
+            heldTotal: {
+              costBasisCents: 440000,
+              unrealisedGainCents: -40000,
+              gainE6: -90909,
+              incomeCents: 14000,
+            },
             valueCents: 450000,
             ...investment,
           },
@@ -536,6 +542,8 @@ describe('holdings', () => {
     costBasisCents: 440000,
     costMethod: 'LOTS',
     unrealisedGainCents: -40000,
+    gainE6: -90909,
+    incomeCents: 14000,
     realisedGainCents: 0,
     lastTransactionOn: '2026-12-02',
     shareE6: 185012,
@@ -559,6 +567,8 @@ describe('holdings', () => {
         'Cost',
         'Market value',
         'Gain',
+        '% gain',
+        'Income',
         '% of portfolio',
       ],
       [
@@ -570,11 +580,14 @@ describe('holdings', () => {
         '$4,400.00',
         '$4,000.00',
         '-$400.00',
+        '-9.09%',
+        '$140.00',
         '18.50%',
       ],
       ['Canary Cash', '', '$500.00', ''],
-      ['Total', '', '$4,400.00', '$4,500.00', '-$400.00', ''],
+      ['Total', '', '$4,400.00', '$4,500.00', '-$400.00', '-9.09%', '$140.00', ''],
     ])
+    expect(screen.queryByText(/^The totals of cost/)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Canary Cash' })).toHaveAttribute(
       'href',
       '/accounts/i-1/cash/c-1',
@@ -590,16 +603,56 @@ describe('holdings', () => {
         marketValueCents: null,
         costBasisCents: null,
         unrealisedGainCents: null,
+        gainE6: null,
+        incomeCents: null,
         lastTransactionOn: null,
         shareE6: null,
       },
     ]
-    investment = { valueCents: null, costBasisCents: null, unrealisedGainCents: null }
+    investment = {
+      valueCents: null,
+      costBasisCents: null,
+      unrealisedGainCents: null,
+      heldTotal: {
+        costBasisCents: null,
+        unrealisedGainCents: null,
+        gainE6: null,
+        incomeCents: null,
+      },
+    }
     renderAt('/accounts/i-1/holdings')
     const rows = rowsOf(await table())
-    expect(rows[1]).toEqual(['Canary Trust', 'CNRY', '', '—', '640', '—', '—', '—', '—'])
-    expect(rows.at(-1)).toEqual(['Total', '', '—', '—', '—', ''])
+    expect(rows[1]).toEqual(['Canary Trust', 'CNRY', '', '—', '640', ...Array(6).fill('—')])
+    expect(rows.at(-1)).toEqual(['Total', '', '—', '—', '—', '—', '—', ''])
     expect(screen.queryByText('Canary Sold')).not.toBeInTheDocument()
+    expect(screen.queryByText(/^The totals of cost/)).not.toBeInTheDocument()
+  })
+
+  it('totals the gains that are known, and names the holdings left out', async () => {
+    const unknown = { ...holding, costBasisCents: null, unrealisedGainCents: null, gainE6: null }
+    holdings = [
+      holding,
+      { ...unknown, securityUid: 's-2', securityName: 'Canary Short' },
+      { ...unknown, securityUid: 's-3', securityName: 'Canary Moved' },
+      { ...unknown, securityUid: 's-4', securityName: 'Canary Sold', quantityE8: 0 },
+    ]
+    investment = { costBasisCents: null, unrealisedGainCents: null }
+    renderAt('/accounts/i-1/holdings')
+    expect(rowsOf(await table()).at(-1)).toEqual([
+      'Total',
+      '',
+      '$4,400.00',
+      '$4,500.00',
+      '-$400.00',
+      '-9.09%',
+      '$140.00',
+      '',
+    ])
+    expect(
+      screen.getByText(
+        'The totals of cost, gain and % gain leave out holdings whose gain is not known: Canary Short and Canary Moved.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('says when nothing is held, and shows cash of the account’s own', async () => {

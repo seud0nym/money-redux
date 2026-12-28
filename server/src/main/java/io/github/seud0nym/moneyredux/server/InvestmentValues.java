@@ -31,15 +31,19 @@ import org.jooq.impl.DSL;
 final class InvestmentValues {
 
   /**
-   * SQLite's sum fails if it does not fit in 64 bits, so quantities are added up in two parts, each
-   * far from that: how many times they hold this number, and the rest.
+   * SQLite's sum fails if it does not fit in 64 bits, so quantities and totals are added up in two
+   * parts, each far from that: how many times they hold this number, and the rest.
    */
-  private static final long QUANTITY_PART = 1_000_000_000L;
+  private static final long SUM_PART = 1_000_000_000L;
 
   private static final Field<BigDecimal> QUANTITY_HIGH =
-      DSL.sum(INVESTMENT_TXN.QUANTITY_E8.div(DSL.inline(QUANTITY_PART))).as("quantity_high");
+      DSL.sum(INVESTMENT_TXN.QUANTITY_E8.div(DSL.inline(SUM_PART))).as("quantity_high");
   private static final Field<BigDecimal> QUANTITY_LOW =
-      DSL.sum(INVESTMENT_TXN.QUANTITY_E8.mod(DSL.inline(QUANTITY_PART))).as("quantity_low");
+      DSL.sum(INVESTMENT_TXN.QUANTITY_E8.mod(DSL.inline(SUM_PART))).as("quantity_low");
+  private static final Field<BigDecimal> TOTAL_HIGH =
+      DSL.sum(INVESTMENT_TXN.TOTAL_CENTS.div(DSL.inline(SUM_PART))).as("total_high");
+  private static final Field<BigDecimal> TOTAL_LOW =
+      DSL.sum(INVESTMENT_TXN.TOTAL_CENTS.mod(DSL.inline(SUM_PART))).as("total_low");
   private static final Field<String> LAST_POSTED_ON = DSL.max(TXN.POSTED_ON).as("last_posted_on");
 
   private InvestmentValues() {}
@@ -148,21 +152,25 @@ final class InvestmentValues {
     Map<Key, List<Holdings.Activity>> out = new LinkedHashMap<>();
     activitiesQuery(dsl, today)
         .forEach(
-            r -> {
-              BigDecimal high = r.get(QUANTITY_HIGH);
-              Holdings.add(
-                  out,
-                  new Key(r.get(TXN.ACCOUNT_ID), r.get(INVESTMENT_TXN.SECURITY_ID)),
-                  new Holdings.Activity(
-                      r.get(LAST_POSTED_ON),
-                      r.get(INVESTMENT_TXN.ACTIVITY),
-                      high == null
-                          ? null
-                          : high.toBigIntegerExact()
-                              .multiply(BigInteger.valueOf(QUANTITY_PART))
-                              .add(r.get(QUANTITY_LOW).toBigIntegerExact())));
-            });
+            r ->
+                Holdings.add(
+                    out,
+                    new Key(r.get(TXN.ACCOUNT_ID), r.get(INVESTMENT_TXN.SECURITY_ID)),
+                    new Holdings.Activity(
+                        r.get(LAST_POSTED_ON),
+                        r.get(INVESTMENT_TXN.ACTIVITY),
+                        whole(r.get(QUANTITY_HIGH), r.get(QUANTITY_LOW)),
+                        whole(r.get(TOTAL_HIGH), r.get(TOTAL_LOW)))));
     return out;
+  }
+
+  /** The sum whose two parts these are; null if there was nothing to add up. */
+  private static BigInteger whole(BigDecimal high, BigDecimal low) {
+    return high == null
+        ? null
+        : high.toBigIntegerExact()
+            .multiply(BigInteger.valueOf(SUM_PART))
+            .add(low.toBigIntegerExact());
   }
 
   /**
@@ -186,7 +194,9 @@ final class InvestmentValues {
             nextSplit,
             LAST_POSTED_ON,
             QUANTITY_HIGH,
-            QUANTITY_LOW)
+            QUANTITY_LOW,
+            TOTAL_HIGH,
+            TOTAL_LOW)
         .from(ACCOUNT)
         .crossJoin(TXN)
         .crossJoin(INVESTMENT_TXN)

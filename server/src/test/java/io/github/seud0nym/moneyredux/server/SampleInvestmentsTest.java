@@ -184,6 +184,37 @@ class SampleInvestmentsTest {
   }
 
   @Test
+  void theGainAndTheIncomeOfAHoldingMakeTheGainThatMoneyShows() {
+    Map<String, Long> gains = new TreeMap<>();
+    Map<String, Long> income = new TreeMap<>();
+    for (InvestmentAccount a : accounts()) {
+      for (HoldingItem h : a.holdings()) {
+        String name = a.name() + ": " + h.securityName();
+        if (h.incomeCents() != 0) {
+          income.put(name, h.incomeCents());
+        }
+        if (h.unrealisedGainCents() != null) {
+          gains.put(name, h.unrealisedGainCents() + h.incomeCents());
+        }
+      }
+    }
+    // Unit Trust has every kind of income once, and an other expense: worked out from Money's
+    // report of its transactions. Its gain is unknown here, as it has a short sale open.
+    assertEquals(
+        new TreeMap<>(
+            Map.of(
+                "Investment: Index", 30_400L,
+                "Investment: Telstra", 1_400_000L,
+                "Investment: Unit Trust", 1_434_300L)),
+        income);
+    // The Gain column of Money's Portfolio Manager counts both.
+    assertEquals(29_500L, gains.get("Investment: Index"));
+    assertEquals(-28_926_200L, gains.get("Investment: Other"));
+    // Money's is -26,410.00: it takes the returned capital off the cost (#563).
+    assertEquals(-2_681_000L, gains.get("Investment: Telstra"));
+  }
+
+  @Test
   void eachHoldingHasTheDateOfItsLastTransactionInMoneysReport() {
     InvestmentAccount account =
         accounts().stream().filter(a -> a.name().equals("Investment")).findFirst().orElseThrow();
