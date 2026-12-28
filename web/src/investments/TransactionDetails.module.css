@@ -1,0 +1,33 @@
+.columns {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  column-gap: var(--mantine-spacing-xl);
+  font-size: var(--mantine-font-size-sm);
+}
+
+.fields {
+  margin: var(--mantine-spacing-xs) 0 0;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr);
+  column-gap: var(--mantine-spacing-sm);
+}
+
+.field dt {
+  color: var(--mantine-color-dimmed);
+}
+
+/* As high when it is blank. */
+.field dd {
+  min-height: 1.55em;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 48em) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

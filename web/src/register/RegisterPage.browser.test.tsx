@@ -66,7 +66,7 @@ function answer(path: string, init: Init = {}): unknown {
     case '/api/accounts':
       return { groups: [], accounts }
     case '/api/accounts/{uid}':
-      return accounts[0]
+      return accounts.find((a) => a.uid === init.params?.path?.uid)
     case '/api/accounts/{uid}/register':
       return {
         accountUid: ACCOUNT,
@@ -337,6 +337,23 @@ describe.each([
       field(label).focus()
       await settle()
       expect(isWithin(field(label).getBoundingClientRect(), view()), label).toBe(true)
+    }
+  })
+})
+
+describe('switching account', () => {
+  it('leaves the focus on the heading each time, not in the entry form', async () => {
+    await open(1280, 800)
+    for (const [from, to] of [
+      ['Canary Cheque', 'Canary Euro'],
+      ['Canary Euro', 'Canary Cheque'],
+    ]) {
+      await userEvent.click(await screen.findByRole('button', { name: from }))
+      await userEvent.click(await screen.findByRole('option', { name: to }))
+      const heading = await screen.findByRole('button', { name: to })
+      await screen.findByRole('form', { name: 'New transaction' })
+      await settle()
+      expect(heading).toHaveFocus()
     }
   })
 })

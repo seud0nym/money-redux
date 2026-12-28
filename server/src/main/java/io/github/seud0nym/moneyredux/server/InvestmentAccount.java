@@ -18,6 +18,8 @@ import java.util.List;
  * @param costBasisCents sum of the holdings' cost bases; null if one is unknown
  * @param unrealisedGainCents market value minus cost basis; null if either is null
  * @param realisedGainCents gains on sales, sold-out holdings included; null if one is unknown
+ * @param heldTotal the cost, gain and income of what is held now, holdings with an unknown gain
+ *     left out of the first two
  * @param valueCents value-only accounts: {@code cashCents}; else market value plus cash plus the
  *     linked cash balances, null if the market value is null or a linked account's currency differs
  */
@@ -35,6 +37,7 @@ public record InvestmentAccount(
     @OpenApiNullable Long costBasisCents,
     @OpenApiNullable Long unrealisedGainCents,
     @OpenApiNullable Long realisedGainCents,
+    HeldTotal heldTotal,
     @OpenApiNullable Long valueCents) {
 
   InvestmentAccount withHoldings(List<HoldingItem> replaced) {
@@ -52,6 +55,7 @@ public record InvestmentAccount(
         costBasisCents,
         unrealisedGainCents,
         realisedGainCents,
+        heldTotal,
         valueCents);
   }
 }

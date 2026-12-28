@@ -350,7 +350,8 @@
       "parent": "Parent category",
       "noParent": "None (top level)",
       "create": "Create"
-    }
+    },
+    "valuation": "Valuation"
   },
   "errors": {
     "UNKNOWN": "Something went wrong. Try again.",
@@ -800,7 +801,79 @@
     "valuationDate": "Date",
     "valuationIn": "Value ({{currency}})",
     "valueInvalid": "Enter a value.",
-    "recordValuation": "Record valuation"
+    "recordValuation": "Record valuation",
+    "views": {
+      "label": "Views",
+      "transactions": "Investment transactions",
+      "cash": "Cash transactions",
+      "holdings": "Holdings"
+    },
+    "cashAccounts": "Cash accounts",
+    "txns": {
+      "grid": "Investment transactions",
+      "empty": "No investment transactions.",
+      "accountValue": "Account value: <0/>",
+      "column": {
+        "date": "Date",
+        "investment": "Investment",
+        "activity": "Activity",
+        "cleared": "Cleared",
+        "clearedShort": "C",
+        "quantity": "Quantity",
+        "price": "Price",
+        "total": "Total"
+      },
+      "investmentActivity": "Investment and activity",
+      "commission": "Commission",
+      "memo": "Memo",
+      "state": "Status",
+      "from": "Transfer from",
+      "to": "Transfer to",
+      "uncleared": "Not cleared",
+      "splitMark": "s",
+      "splitMeaning": "Adjusted for a later stock split: the quantity and price are in today’s units."
+    },
+    "activity": {
+      "buy": "Buy",
+      "sell": "Sell",
+      "dividend": "Dividend",
+      "interest": "Interest",
+      "other_income": "Other income",
+      "other_expense": "Other expense",
+      "return_of_capital": "Return of capital",
+      "reinvest_dividend": "Reinvest dividend",
+      "reinvest_interest": "Reinvest interest",
+      "add_shares": "Add shares",
+      "remove_shares": "Remove shares",
+      "short_sell": "Short sell",
+      "cover_short": "Cover short",
+      "cap_gain_untaxed": "Untaxed capital gains",
+      "cap_gain_tapered": "Capital gains with taper relief",
+      "cap_gain_taxed": "Taxed capital gains",
+      "reinvest_cap_gain_untaxed": "Reinvest untaxed capital gains",
+      "reinvest_cap_gain_tapered": "Reinvest tapered capital gains",
+      "reinvest_cap_gain_taxed": "Reinvest taxed capital gains",
+      "transfer_in": "Transfer in",
+      "transfer_out": "Transfer out",
+      "transfer_in_short": "Transfer in short",
+      "transfer_out_short": "Transfer out short"
+    },
+    "held": {
+      "name": "Name",
+      "symbol": "Symbol",
+      "lastTransaction": "Last transaction",
+      "lastPrice": "Last price",
+      "gain": "Gain",
+      "gainHint": "Market value less cost. Income received, such as dividends, is not in it.",
+      "gainPercent": "% gain",
+      "gainPercentHint": "The gain as a share of the cost, over the whole time held. Income is not in it.",
+      "income": "Income",
+      "incomeHint": "Everything the holding has paid since you first bought it, reinvested or not: dividends, interest, other income and capital gains distributions, less other expenses.",
+      "totalLeavesOut": "The totals of cost, gain and % gain leave out holdings whose gain is not known: {{names}}.",
+      "share": "% of portfolio",
+      "shareHint": "The holding’s share of all your open investment accounts together, their cash included.",
+      "empty": "Nothing is held in this account."
+    }
   },
   "securities": {
     "title": "Securities",

@@ -1,0 +1,8 @@
+/* The names stay in view while a narrow screen scrolls the figures sideways. */
+.first {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 8rem;
+  background-color: var(--mantine-color-body);
+}

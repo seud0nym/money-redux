@@ -1126,6 +1126,109 @@ class InvestmentsApiTest {
   }
 
   @Test
+  void incomeIsWhatTheHoldingPaidReinvestedOrNotLessItsOtherExpenses() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", 10 * U, 10_000, 0);
+    List<String> paid =
+        List.of(
+            "dividend",
+            "interest",
+            "other_income",
+            "cap_gain_untaxed",
+            "cap_gain_tapered",
+            "cap_gain_taxed",
+            "reinvest_dividend",
+            "reinvest_interest",
+            "reinvest_cap_gain_untaxed",
+            "reinvest_cap_gain_tapered",
+            "reinvest_cap_gain_taxed");
+    for (int i = 0; i < paid.size(); i++) {
+      inv(a, "2024-02-01", s, paid.get(i), null, 1L << i, 0); // 1 + 2 + 4 ... = 2,047
+    }
+    inv(a, "2024-02-02", s, "dividend", null, 3_000, 0);
+    inv(a, "2024-02-03", s, "other_expense", null, 47, 0);
+    // None of these is income: capital paid back, a sale, a void dividend and one still to come.
+    inv(a, "2024-03-01", s, "return_of_capital", null, 100_000, 0);
+    inv(a, "2024-03-02", s, "sell", U, 100_000, 0);
+    inv(a, "2024-03-03", s, "dividend", null, 100_000, 1);
+    inv(a, "2999-01-01", s, "dividend", null, 100_000, 0);
+    String none = security("CANARY_FUND none");
+    inv(a, "2024-01-01", none, "buy", U, 1_000, 0);
+
+    JsonNode account = accountOf(a);
+
+    assertCents(5_000, holdingOf(account, s), "incomeCents"); // 2,047 + 3,000 - 47
+    assertCents(0, holdingOf(account, none), "incomeCents");
+    assertCents(5_000, account.get("heldTotal"), "incomeCents");
+  }
+
+  @Test
+  void incomeBeyondSixtyFourBitsIsNullAndTheRestIsStillListed() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", U, 1_000, 0);
+    inv(a, "2024-01-02", s, "dividend", null, Long.MAX_VALUE, 0);
+    inv(a, "2024-01-03", s, "dividend", null, Long.MAX_VALUE, 0);
+
+    JsonNode account = accountOf(a);
+
+    assertNullField(holdingOf(account, s), "incomeCents");
+    assertNullField(account.get("heldTotal"), "incomeCents");
+    assertCents(1_000, holdingOf(account, s), "costBasisCents");
+  }
+
+  @Test
+  void theHeldTotalLeavesOutAHoldingWhoseGainIsUnknownAndWhatIsSold() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String up = security("CANARY_FUND up");
+    inv(a, "2024-01-01", up, "buy", 10 * U, 10_000, 0);
+    price(up, "2024-02-01", cents(1_500));
+    String down = security("CANARY_FUND down");
+    inv(a, "2024-01-01", down, "buy", 10 * U, 20_000, 0);
+    price(down, "2024-02-01", cents(1_900));
+    String unknown = security("CANARY_FUND unknown");
+    inv(a, "2024-01-01", unknown, "transfer_in", 10 * U); // unlinked: its cost is unknown
+    inv(a, "2024-01-02", unknown, "dividend", null, 70, 0);
+    price(unknown, "2024-02-01", cents(100));
+    String sold = security("CANARY_FUND sold");
+    inv(a, "2024-01-01", sold, "buy", U, 1_000, 0);
+    inv(a, "2024-01-02", sold, "dividend", null, 9_000, 0);
+    inv(a, "2024-01-03", sold, "sell", U, 1_000, 0);
+
+    JsonNode account = accountOf(a);
+
+    assertCents(500_000, holdingOf(account, up), "gainE6"); // 5,000 / 10,000
+    assertCents(-50_000, holdingOf(account, down), "gainE6"); // -1,000 / 20,000
+    assertNullField(holdingOf(account, unknown), "gainE6");
+    assertNullField(holdingOf(account, sold), "gainE6");
+    assertNullField(account, "unrealisedGainCents");
+    JsonNode total = account.get("heldTotal");
+    assertCents(30_000, total, "costBasisCents");
+    assertCents(4_000, total, "unrealisedGainCents");
+    assertCents(133_333, total, "gainE6"); // 4,000 / 30,000
+    assertCents(70, total, "incomeCents"); // the unknown one's counts, the sold one's does not
+  }
+
+  @Test
+  void theHeldTotalIsUnknownWhenNoGainIsKnownAndZeroWhenNothingIsHeld() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    inv(a, "2024-01-01", s, "buy", U, 1_000, 0); // no price
+    String empty = account("CANARY_SHARES empty", "investment");
+
+    JsonNode total = accountOf(a).get("heldTotal");
+    assertNullField(total, "costBasisCents");
+    assertNullField(total, "unrealisedGainCents");
+    assertNullField(total, "gainE6");
+    JsonNode nothing = accountOf(empty).get("heldTotal");
+    assertCents(0, nothing, "costBasisCents");
+    assertCents(0, nothing, "unrealisedGainCents");
+    assertNullField(nothing, "gainE6");
+    assertCents(0, nothing, "incomeCents");
+  }
+
+  @Test
   void anUnknownRealisedGainNullsTheAccountRealisedGainOnly() throws Exception {
     String a = account("CANARY_SHARES", "investment");
     String s = security("CANARY_FUND");

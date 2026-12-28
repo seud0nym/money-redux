@@ -1,0 +1,28 @@
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.link {
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  border-bottom: 3px solid transparent;
+  color: var(--mantine-color-text);
+  font-size: var(--mantine-font-size-sm);
+  text-decoration: none;
+}
+
+.link:hover {
+  background-color: var(--mantine-color-default-hover);
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--mantine-color-text);
+  outline-offset: -2px;
+}
+
+/* A bar under the view shown, and bold text, so the mark is not by colour alone. */
+.link[aria-current='page'] {
+  border-bottom-color: currentColor;
+  font-weight: 700;
+}

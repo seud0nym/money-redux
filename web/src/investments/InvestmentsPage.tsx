@@ -1,7 +1,6 @@
 import {
   Alert,
   Anchor,
-  Badge,
   Button,
   Flex,
   Group,
@@ -13,35 +12,27 @@ import {
   Text,
   TextInput,
   Title,
-  Tooltip,
 } from '@mantine/core'
 import { IconCoin } from '@tabler/icons-react'
-import { useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useState, type ReactElement, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { useUnsaved } from '../app/unsaved'
 import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { parseAmount } from '../lib/amount'
 import { Amount, UNKNOWN_AMOUNT as UNKNOWN } from '../app/Amount'
 import { CollapseAllButton, CollapseButton } from '../app/CollapseButton'
-import { TOOLTIP_EVENTS } from '../app/iconButton'
 import classes from '../app/listTable.module.css'
 import { RowAction } from '../app/RowAction'
 import { useCollapsed } from '../app/useCollapsed'
 import type { MinorUnits } from '../lib/currency'
 import { formatDate, today } from '../lib/date'
-import { newUid } from '../lib/uid'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { formatScaled } from '../lib/scaled'
+import { CostMethodBadge } from './CostMethodBadge'
 import { SecuritiesSection } from './SecuritiesSection'
-import {
-  useCreateValuation,
-  useInvestments,
-  usePutPrice,
-  type Holding,
-  type InvestmentAccount,
-} from './useInvestments'
+import { useInvestments, usePutPrice, type Holding, type InvestmentAccount } from './useInvestments'
+import { ValuationForm } from './ValuationForm'
 
 /** The columns of the table of accounts. */
 const COLUMNS = 8
@@ -144,24 +135,7 @@ function HoldingRow({
       <Table.Td>
         <div className={classes.name}>
           {h.securityName}
-          {h.costMethod === 'AVERAGE' && (
-            <Tooltip
-              label={t('investments.averageCostExplanation')}
-              multiline
-              w={260}
-              events={TOOLTIP_EVENTS}
-            >
-              <Badge
-                ml="xs"
-                size="xs"
-                variant="light"
-                tabIndex={0}
-                aria-label={t('investments.averageCostExplanation')}
-              >
-                {t('investments.averageCost')}
-              </Badge>
-            </Tooltip>
-          )}
+          <CostMethodBadge method={h.costMethod} />
           {h.symbol && (
             <Text span c="dimmed" ml="xs" className={classes.amount}>
               {h.symbol}
@@ -293,86 +267,6 @@ function CashRows({
   )
 }
 
-function ValuationForm({
-  account,
-  units,
-  locale,
-}: {
-  account: InvestmentAccount
-  units: MinorUnits
-  locale?: string
-}) {
-  const { t } = useTranslation()
-  const create = useCreateValuation()
-  const [postedOn, setPostedOn] = useState(today())
-  const [value, setValue] = useState('')
-  useUnsaved(value !== '')
-  // A value typed keeps the currency it was typed in, so that the server can refuse it once the
-  // account is in another.
-  const [currency, setCurrency] = useState(account.currency)
-  if (currency !== account.currency && !value.trim()) setCurrency(account.currency)
-  const [invalid, setInvalid] = useState(false)
-  // One uid per attempt: kept while the same request is sent again (after an error), new once it has
-  // been recorded or when the request changes, so a retry cannot make a second valuation.
-  const attempt = useRef<{ uid: string; postedOn: string; valueCents: number } | null>(null)
-
-  const submit = () => {
-    const valueCents = parseAmount(value, units(currency), locale)
-    if (valueCents === null || !postedOn) {
-      setInvalid(true)
-      return
-    }
-    setInvalid(false)
-    const prev = attempt.current
-    const uid =
-      prev && prev.postedOn === postedOn && prev.valueCents === valueCents ? prev.uid : newUid()
-    attempt.current = { uid, postedOn, valueCents }
-    create.mutate(
-      { accountUid: account.uid, uid, postedOn, valueCents, currencyCode: currency },
-      {
-        onSuccess: () => {
-          attempt.current = null
-          setValue('')
-        },
-      },
-    )
-  }
-
-  return (
-    <Stack gap="xs">
-      <Group
-        align="flex-end"
-        component="form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          submit()
-        }}
-      >
-        <TextInput
-          type="date"
-          label={t('investments.valuationDate')}
-          value={postedOn}
-          onChange={(e) => setPostedOn(e.currentTarget.value)}
-        />
-        <TextInput
-          label={t('investments.valuationIn', { currency })}
-          value={value}
-          onChange={(e) => setValue(e.currentTarget.value)}
-          error={invalid ? t('investments.valueInvalid') : undefined}
-        />
-        <Button type="submit" loading={create.isPending}>
-          {t('investments.recordValuation')}
-        </Button>
-      </Group>
-      {create.isError && (
-        <Alert color="red" role="alert">
-          {errorText(t, create.error)}
-        </Alert>
-      )}
-    </Stack>
-  )
-}
-
 /** One account, as a row group of the page's table. */
 function AccountGroup({
   account: a,
@@ -405,9 +299,14 @@ function AccountGroup({
     <Group gap="xs" wrap="nowrap">
       <CollapseButton name={a.name} collapsed={collapsed} onToggle={onToggle} />
       <Title order={2} size="h4" className={classes.name}>
-        <Text span inherit c={a.closed ? 'dimmed' : undefined}>
+        <Anchor
+          component={Link}
+          to={`/accounts/${a.uid}`}
+          inherit
+          c={a.closed ? 'dimmed' : undefined}
+        >
           {a.name}
-        </Text>
+        </Anchor>
         {a.closed && (
           <Text span c="dimmed" ml="xs">
             {t('accounts.closedTag')}

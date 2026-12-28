@@ -9,8 +9,6 @@ import {
   Table,
   Text,
   Title,
-  Tooltip,
-  UnstyledButton,
 } from '@mantine/core'
 import { IconPencil } from '@tabler/icons-react'
 import { useState } from 'react'
@@ -20,7 +18,7 @@ import type { components } from '../api/schema'
 import { useMinorUnits } from '../api/useCurrencies'
 import { Amount } from '../app/Amount'
 import { CollapseAllButton, CollapseButton } from '../app/CollapseButton'
-import { TOOLTIP_EVENTS } from '../app/iconButton'
+import { ExplainedHeading } from '../app/ExplainedHeading'
 import classes from '../app/listTable.module.css'
 import { RowAction } from '../app/RowAction'
 import { useCollapsed } from '../app/useCollapsed'
@@ -67,19 +65,6 @@ function totals(accounts: Account[], all: Account[]) {
     if (sum && sum.available !== null) sum.available -= extra
   }
   return [...sums.entries()]
-}
-
-/** A column heading that says what its figure means, on hover, focus or touch. */
-function ExplainedHeading({ label, hint }: { label: string; hint: string }) {
-  return (
-    <Table.Th ta="right" className={classes.wide}>
-      <Tooltip label={hint} multiline w={260} events={{ ...TOOLTIP_EVENTS, touch: true }}>
-        <UnstyledButton fz="inherit" fw="inherit">
-          {label}
-        </UnstyledButton>
-      </Tooltip>
-    </Table.Th>
-  )
 }
 
 /** One group of accounts, as a row group of the page's table. */

@@ -19,6 +19,12 @@ import io.javalin.openapi.OpenApiNullable;
  *     there are none or they do not account for the quantity, from the activities' average cost
  * @param unrealisedGainCents market value minus cost basis; null if either is null or the
  *     currencies differ
+ * @param gainE6 the unrealised gain as a share of the cost basis, x 10^6; null unless the gain is
+ *     known and the cost basis is positive
+ * @param incomeCents what the holding has paid since it was first bought, in the account's
+ *     currency, reinvested or not: dividends, interest, other income and capital gains
+ *     distributions, less other expense. It is in neither gain. Null only if it does not fit in 64
+ *     bits
  * @param realisedGainCents gains on sales, in the account's currency; null if what was sold has an
  *     unknown cost. By average cost, also capital returned beyond the cost
  * @param lastTransactionOn the date of its latest activity up to today, of any kind (a dividend
@@ -40,6 +46,8 @@ public record HoldingItem(
     @OpenApiNullable Long costBasisCents,
     CostMethod costMethod,
     @OpenApiNullable Long unrealisedGainCents,
+    @OpenApiNullable Long gainE6,
+    @OpenApiNullable Long incomeCents,
     @OpenApiNullable Long realisedGainCents,
     @OpenApiNullable String lastTransactionOn,
     @OpenApiNullable Long shareE6) {
@@ -57,6 +65,8 @@ public record HoldingItem(
         costBasisCents,
         costMethod,
         unrealisedGainCents,
+        gainE6,
+        incomeCents,
         realisedGainCents,
         lastTransactionOn,
         share);
