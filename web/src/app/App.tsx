@@ -6,6 +6,7 @@ import { Route, Routes } from 'react-router-dom'
 import { AboutPage } from '../about/AboutPage'
 import { PageErrorBoundary } from './PageErrorBoundary'
 import { Shell } from './Shell'
+import { AccountPage } from '../accounts/AccountPage'
 import { AccountScreen } from '../accounts/AccountForm'
 import { AccountsPage } from '../accounts/AccountsPage'
 import { BookGate } from '../book/BookGate'
@@ -15,7 +16,6 @@ import { ImportPage } from '../importer/ImportPage'
 import { CategoriesPage } from '../lists/CategoriesPage'
 import { PayeesPage } from '../lists/PayeesPage'
 import { ReconcilePage } from '../reconcile/ReconcilePage'
-import { RegisterPage } from '../register/RegisterPage'
 import { AwaitFormatSettings, FormatSettingsProvider } from '../settings/FormatSettings'
 import { SettingsPage } from '../settings/SettingsPage'
 import { SignInGate } from '../signin/SignInGate'
@@ -65,7 +65,31 @@ export function App({ stillUnlocked }: { stillUnlocked?: boolean }) {
                   path="accounts/:uid"
                   element={
                     <AwaitFormatSettings>
-                      <RegisterPage />
+                      <AccountPage />
+                    </AwaitFormatSettings>
+                  }
+                />
+                <Route
+                  path="accounts/:uid/cash"
+                  element={
+                    <AwaitFormatSettings>
+                      <AccountPage view="cash" />
+                    </AwaitFormatSettings>
+                  }
+                />
+                <Route
+                  path="accounts/:uid/cash/:cashUid"
+                  element={
+                    <AwaitFormatSettings>
+                      <AccountPage view="cash" />
+                    </AwaitFormatSettings>
+                  }
+                />
+                <Route
+                  path="accounts/:uid/holdings"
+                  element={
+                    <AwaitFormatSettings>
+                      <AccountPage view="holdings" />
                     </AwaitFormatSettings>
                   }
                 />

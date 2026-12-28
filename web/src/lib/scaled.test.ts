@@ -1,4 +1,4 @@
-import { formatScaled } from './scaled'
+import { formatPercentE6, formatScaled } from './scaled'
 
 describe('formatScaled', () => {
   it('formats a scaled integer exactly, trimming trailing zeros', () => {
@@ -17,5 +17,14 @@ describe('formatScaled', () => {
 
   it('uses the locale’s separators', () => {
     expect(formatScaled(1_234_500_000_000, 8, 'de-DE')).toBe('12.345')
+  })
+})
+
+describe('formatPercentE6', () => {
+  it('shows at most one decimal, or exactly those asked for', () => {
+    expect(formatPercentE6(185_012, 'en-US')).toBe('18.5%')
+    expect(formatPercentE6(200_000, 'en-US')).toBe('20%')
+    expect(formatPercentE6(200_000, 'en-US', 2)).toBe('20.00%')
+    expect(formatPercentE6(277, 'en-US', 2)).toBe('0.03%')
   })
 })

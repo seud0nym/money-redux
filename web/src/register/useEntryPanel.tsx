@@ -46,13 +46,19 @@ interface Opening {
  * what is in it.
  *
  * @param startDate the date a new entry starts on until one is saved; today by default
+ * @param newEntries whether a new transaction can be entered; if not, only the rows can be shown,
+ *     edited and deleted
  * @param focus whether the new entry takes the focus when the page opens, if nothing has it
  */
 export function useEntryPanel(
   uid: string,
   gridRef: RefObject<HTMLDivElement | null>,
   rows: RegisterRow[],
-  { startDate, focus = false }: { startDate?: string; focus?: boolean } = {},
+  {
+    startDate,
+    focus = false,
+    newEntries = true,
+  }: { startDate?: string; focus?: boolean; newEntries?: boolean } = {},
 ): EntryPanel {
   const { t } = useTranslation()
   const locale = useFormatLocale()
@@ -237,10 +243,10 @@ export function useEntryPanel(
             <ViewEntry
               row={shown}
               ctx={ctx}
-              onNew={startNew}
+              onNew={newEntries ? startNew : undefined}
               onEdit={(split) => open({ row: shown, edit: { split } })}
             />
-          ) : (
+          ) : newEntries ? (
             <EntryForm
               key={`new-${entries}`}
               initial={emptyDraft(entryDate, ctx.currency, typeNames(ctx.kind) && 'out')}
@@ -254,7 +260,7 @@ export function useEntryPanel(
               }}
               onCancel={startNew}
             />
-          )}
+          ) : null}
         </div>
       )}
       {/* The second click of a double click is not an answer. */}

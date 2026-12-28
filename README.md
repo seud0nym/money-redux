@@ -24,7 +24,8 @@ backups.
   categories.
 - **Bills and deposits,** and a cash-flow forecast over several accounts.
 - **Balance** an account against a bank or card statement.
-- **Investments:** holdings, gains and market value, with prices you type in.
+- **Investments:** holdings, gains and market value, with prices you type in, and for each account its investment
+  transactions beside its cash.
 - **A Home page** with favourite accounts, coming bills, the forecast, spending and investments.
 - **Several books,** each with its own password: open one, switch to another, or start a new one. On a server, each person
   sees only the books they may open.

@@ -4,7 +4,6 @@ import type { components } from '../api/schema'
 import { dayBefore } from '../lib/date'
 
 export type RegisterRow = components['schemas']['RegisterRow']
-type Page = components['schemas']['RegisterPage']
 
 /** Rows per request: big enough that a fast scroll rarely waits, well under the server's 500. */
 export const PAGE_SIZE = 200
@@ -23,8 +22,29 @@ export type PageParam =
   | { read: 'before'; date: string }
   | { read: 'cursor'; cursor: string; direction: 'forward' | 'backward' }
 
+/** A page of any list of an account's transactions. */
+interface Page<Row> {
+  rows?: Row[]
+  currency?: string
+  prevCursor?: string | null
+  nextCursor?: string | null
+}
+
+/** One request for a page of an account's transactions. */
+type GetPage<Row> = (
+  uid: string,
+  query: Range & { cursor?: string; direction: string },
+  signal?: AbortSignal,
+) => Promise<Page<Row>>
+
+/** A paged list of an account's transactions: how it is read, and its name in the query cache. */
+export interface PageSource<Row> {
+  key: string
+  get: GetPage<Row>
+}
+
 /** A page with what to read before and after it, and where the grid lands when it is the first. */
-export interface LoadedPage extends Page {
+export interface LoadedPage<Row> extends Page<Row> {
   prev?: PageParam
   next?: PageParam
   landing: 'start' | 'end'
@@ -36,11 +56,7 @@ export interface Jump {
   seq: number
 }
 
-async function get(
-  uid: string,
-  query: Range & { cursor?: string; direction: string },
-  signal?: AbortSignal,
-) {
+const getRegister: GetPage<RegisterRow> = async (uid, query, signal) => {
   const { data, error } = await api.GET('/api/accounts/{uid}/register', {
     params: { path: { uid }, query: { ...query, limit: PAGE_SIZE } },
     signal,
@@ -50,7 +66,7 @@ async function get(
 }
 
 /** A page with the reads its own cursors give on each side. */
-function linked(page: Page, landing: LoadedPage['landing']): LoadedPage {
+function linked<Row>(page: Page<Row>, landing: 'start' | 'end'): LoadedPage<Row> {
   return {
     ...page,
     prev: page.prevCursor
@@ -69,22 +85,24 @@ function linked(page: Page, landing: LoadedPage['landing']): LoadedPage {
  * narrowed to end the day before. A cursor is a row's key, valid with any range, so from then on
  * both directions page through the full range.
  */
-export async function readPage(
+async function readPageOf<Row>(
+  source: GetPage<Row>,
   uid: string,
   range: Range,
   param: PageParam,
   signal?: AbortSignal,
-): Promise<LoadedPage> {
+): Promise<LoadedPage<Row>> {
+  const get = (query: Parameters<GetPage<Row>>[1]) => source(uid, query, signal)
   switch (param.read) {
     case 'newest':
-      return linked(await get(uid, { ...range, direction: 'backward' }, signal), 'end')
+      return linked(await get({ ...range, direction: 'backward' }), 'end')
     case 'from': {
       const start = range.from && range.from > param.date ? range.from : param.date
-      const page = await get(uid, { ...range, from: start, direction: 'forward' }, signal)
+      const page = await get({ ...range, from: start, direction: 'forward' })
       if (param.jump && !page.rows?.length) {
         // Nothing on or after the date jumped to: open at the newest rows instead. Only a jump does
         // this; as the link on from the page before a jump, an empty page is the answer.
-        return linked(await get(uid, { ...range, direction: 'backward' }, signal), 'end')
+        return linked(await get({ ...range, direction: 'backward' }), 'end')
       }
       return {
         ...linked(page, 'start'),
@@ -93,32 +111,36 @@ export async function readPage(
     }
     case 'before':
       return {
-        ...linked(
-          await get(uid, { ...range, to: dayBefore(param.date), direction: 'backward' }, signal),
-          'end',
-        ),
+        ...linked(await get({ ...range, to: dayBefore(param.date), direction: 'backward' }), 'end'),
         // This page ends the narrowed range, so its own nextCursor is null. A refetch rebuilds the
         // pages from the first by their next links, so link on to the jump's page explicitly.
         next: { read: 'from', date: param.date },
       }
     case 'cursor':
       return linked(
-        await get(uid, { ...range, cursor: param.cursor, direction: param.direction }, signal),
+        await get({ ...range, cursor: param.cursor, direction: param.direction }),
         'end',
       )
   }
 }
 
-/** An account's register as pages that grow in both directions, from the newest rows or a jump. */
-export function useRegister(uid: string, range: Range, jump?: Jump) {
+/** Reads one page of the register: {@link readPageOf}. */
+export const readPage = (uid: string, range: Range, param: PageParam, signal?: AbortSignal) =>
+  readPageOf(getRegister, uid, range, param, signal)
+
+/** An account's register; a search looks in it too. */
+export const REGISTER: PageSource<RegisterRow> = { key: 'register', get: getRegister }
+
+/** A list's pages, which grow in both directions, from the newest rows or a jump. */
+export function usePages<Row>(source: PageSource<Row>, uid: string, range: Range, jump?: Jump) {
   const { q, ...dates } = range
   const read = JSON.stringify([uid, dates.from, dates.to, jump])
   return useInfiniteQuery({
-    queryKey: ['register', read, q ?? null],
+    queryKey: [source.key, read, q ?? null],
     // Passing the signal lets Query cancel a read nothing waits for any more: one for a selection
     // that was replaced, or for a register that was left. A cancelled read keeps no pages, so a
     // register opened again reads its newest rows afresh.
-    queryFn: ({ pageParam, signal }) => readPage(uid, range, pageParam, signal),
+    queryFn: ({ pageParam, signal }) => readPageOf(source.get, uid, range, pageParam, signal),
     initialPageParam: (jump
       ? { read: 'from', date: jump.date, jump: true }
       : { read: 'newest' }) as PageParam,
