@@ -77,7 +77,10 @@ function AccountRegister({ uid, start }: { uid: string; start?: Start }) {
   const minorUnits = units.data
 
   const [dates, setDates] = useState<Omit<Range, 'q'>>({})
-  const at = start === 'not-found' ? undefined : start
+  // Whether the transaction to open at was there, once what was read has told.
+  const [arrival, setArrival] = useState<'found' | 'missed'>()
+  const missed = start === 'not-found' || arrival === 'missed'
+  const at = missed ? undefined : start
   const [jump, setJump] = useState<Jump | undefined>(at && { ...at, seq: 0 })
   // Counts every jump, and is never reset: a repeated jump is always a new read.
   const jumps = useRef(0)
@@ -131,19 +134,25 @@ function AccountRegister({ uid, start }: { uid: string; start?: Start }) {
   const rows = useMemo(() => (pages ?? []).flatMap((p) => p.rows ?? []), [pages])
   // More rows of the date jumped to than a page holds, without the transaction to open at: the list is
   // not shown until they are read, as it goes to that one only when it opens.
-  const seeking =
-    jump?.uid !== undefined &&
-    register.hasNextPage &&
-    !failedNext &&
-    rows.at(-1)?.postedOn === jump.date &&
-    !rows.some((r) => r.uid === jump.uid)
-  const panel = useEntryPanel(uid, gridRef, seeking ? NO_ROWS : rows, {
+  const awaited = arrival === undefined ? jump?.uid : undefined
+  const there = rows.some((r) => r.uid === awaited)
+  const unread =
+    awaited !== undefined && !there && register.hasNextPage && rows.at(-1)?.postedOn === jump?.date
+  const seeking = unread && !failedNext
+  if (awaited !== undefined && pages && !unread && !register.isPlaceholderData) {
+    // Deleted or moved to another date since its date was read: the newest rows, as when it is not
+    // found at all. A filter typed by now may be what hides it.
+    const gone = !there && !q
+    setArrival(gone ? 'missed' : 'found')
+    if (gone) setJump(undefined)
+  }
+  const panel = useEntryPanel(uid, gridRef, unread ? NO_ROWS : rows, {
     focus: !at,
     show: at?.uid,
     onFind: find,
   })
   // Opened at a transaction, the list has the focus, for its keys.
-  const listed = pages !== undefined && !seeking && minorUnits !== undefined
+  const listed = pages !== undefined && !unread && minorUnits !== undefined
   useEffect(() => {
     if (at && listed && document.activeElement === document.body) {
       gridRef.current?.focus({ preventScroll: true })
@@ -260,7 +269,7 @@ function AccountRegister({ uid, start }: { uid: string; start?: Start }) {
           <Loader size="sm" aria-label={t('register.loadingMore')} />
         )}
       </Group>
-      {start === 'not-found' && <Alert color="yellow">{t('register.txnNotFound')}</Alert>}
+      {missed && <Alert color="yellow">{t('register.txnNotFound')}</Alert>}
       {(register.isError || failedPrevious || failedNext) && (
         <Alert color="red">
           <Group justify="space-between">
@@ -284,7 +293,7 @@ function AccountRegister({ uid, start }: { uid: string; start?: Start }) {
           </Group>
         </Alert>
       )}
-      {pages && !seeking && minorUnits && (
+      {pages && !unread && minorUnits && (
         <>
           <RegisterGrid
             // A new read lands afresh.

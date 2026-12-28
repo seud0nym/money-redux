@@ -1022,6 +1022,58 @@ describe('Go to account', () => {
     await expectAtOtherSide()
   })
 
+  it('is shown in the form too when reading on failed and is tried again', async () => {
+    const user = userEvent.setup()
+    let fails = true
+    handler = (c) => {
+      if (c.path !== '/api/accounts/{uid}/register' || pathUid(c) !== SAVINGS) return undefined
+      if (query(c).to) return undefined
+      const more = query(c).cursor === 'c-more'
+      if (more && fails) return { error: { code: 'INTERNAL', params: {} }, status: 500 }
+      const rows = more ? SAVINGS_ROWS.slice(1) : SAVINGS_ROWS.slice(0, 1)
+      return { data: { ...page(SAVINGS, rows), nextCursor: more ? null : 'c-more' } }
+    }
+    renderPage(ADDRESS)
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    expect(screen.queryByRole('grid')).toBeNull()
+    fails = false
+    await user.click(retry)
+    await expectShown('Canary Other Side')
+    expect(await rowFor('Canary Other Side')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('shows the newest rows and says so when it is gone by the time the register is read', async () => {
+    handler = (c) =>
+      c.path === '/api/accounts/{uid}/register' && query(c).from
+        ? { data: page(SAVINGS, [SAVINGS_ROWS[0], SAVINGS_ROWS[2]]) }
+        : undefined
+    renderPage(ADDRESS)
+    expect(await screen.findByText(NOT_FOUND)).toBeInTheDocument()
+    await rowFor('Canary Later')
+    await waitFor(() => expect(screen.queryByText('Canary Same Day')).toBeNull())
+    expect(await theGrid()).not.toHaveFocus()
+  })
+
+  it('deleting it there does not say that it could not be found', async () => {
+    const user = userEvent.setup()
+    let deleted = false
+    handler = (c) => {
+      if (c.method === 'DELETE') deleted = true
+      return deleted && c.path === '/api/accounts/{uid}/register' && query(c).from
+        ? { data: page(SAVINGS, [SAVINGS_ROWS[0], SAVINGS_ROWS[2]]) }
+        : undefined
+    }
+    renderPage(ADDRESS)
+    await expectAtOtherSide()
+    await user.keyboard('{Delete}')
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByText('Canary Other Side')).toBeNull())
+    await settle()
+    expect(screen.queryByText(NOT_FOUND)).toBeNull()
+    expect(await rowFor('Canary Same Day')).toBeInTheDocument()
+  })
+
   it('keeps what is typed in a new entry while the register is read', async () => {
     const user = userEvent.setup()
     let finish = () => {}
