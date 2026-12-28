@@ -1,8 +1,11 @@
-import { Alert, Badge, Button, Group, Loader, Stack, Text, Title } from '@mantine/core'
+import { Alert, Badge, Button, Group, Loader, Stack, Text, TextInput, Title } from '@mantine/core'
+import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import { shownBook } from '../api/whichBook'
 import { useAskUnsaved } from '../app/useAskUnsaved'
+import { Secret } from './useBook'
+import { useOpenBooksWithCode } from '../signin/useSignIn'
 import { type BookItem, useAddBook, useBooks, useShowBook } from './useBook'
 
 /** States in which there is nothing for a window to show, unless opening the book works now. */
@@ -34,6 +37,8 @@ export function BookChoice({ inBook = false, onKeep }: { inBook?: boolean; onKee
   const { data, error, isPending } = useBooks({ poll: true })
   const show = useShowBook()
   const add = useAddBook()
+  const openCode = useOpenBooksWithCode()
+  const [code, setCode] = useState('')
   const [ask, question] = useAskUnsaved(onKeep)
   const busy = show.isPending || add.isPending
 
@@ -44,6 +49,11 @@ export function BookChoice({ inBook = false, onKeep }: { inBook?: boolean; onKee
   const make = () => {
     show.reset()
     add.mutate()
+  }
+  const submitCode = (event: SyntheticEvent) => {
+    event.preventDefault()
+    if (!code) return
+    openCode.mutate(new Secret(code), { onSuccess: () => setCode('') })
   }
 
   const failure = show.error ?? add.error ?? error
@@ -58,6 +68,28 @@ export function BookChoice({ inBook = false, onKeep }: { inBook?: boolean; onKee
         <Text size="sm">
           {data.oneAtATime ? t('book.list.switchesEverywhere') : t('book.list.switchesHere')}
         </Text>
+      )}
+      {data?.codeNeeded && !data.oneAtATime && (
+        <form onSubmit={submitCode} noValidate>
+          <Stack gap="sm" maw={420}>
+            <Text>{t('book.list.codeNeeded')}</Text>
+            {openCode.error && (
+              <Alert color="red" role="alert">
+                {errorText(t, openCode.error)}
+              </Alert>
+            )}
+            <TextInput
+              label={t('book.list.code')}
+              value={code}
+              onChange={(event) => setCode(event.currentTarget.value)}
+              autoCapitalize="characters"
+              spellCheck={false}
+            />
+            <Button type="submit" w="fit-content" loading={openCode.isPending} disabled={!code}>
+              {t('book.list.codeSubmit')}
+            </Button>
+          </Stack>
+        </form>
       )}
       {failure && (
         <Alert color="red" role="alert">
