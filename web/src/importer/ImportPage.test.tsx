@@ -170,7 +170,7 @@ describe('ImportPage', () => {
     renderPage()
     expect(await screen.findByText(/merges, renames, moves and added aliases/)).toBeInTheDocument()
     expect(
-      screen.getByText(/Reconciling done here in Money’s accounts is undone too/),
+      screen.getByText(/Balancing done here in Money’s accounts is undone too/),
     ).toBeInTheDocument()
   })
 

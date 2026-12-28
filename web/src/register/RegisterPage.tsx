@@ -1,11 +1,13 @@
-import { Alert, Anchor, Button, Group, Loader, Stack, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Button, Group, Loader, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
+import { IconPencil, IconScale } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { useAccount, useAccounts } from '../accounts/useAccounts'
 import { useMinorUnits } from '../api/useCurrencies'
+import { RowAction } from '../app/RowAction'
 import { canReconcile } from '../reconcile/statement'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { AccountSwitcher } from './AccountSwitcher'
@@ -122,18 +124,20 @@ function AccountRegister({ uid }: { uid: string }) {
         </Title>
         <Group>
           {reconcilable && (
-            <Anchor component={Link} to={`/accounts/${uid}/reconcile`}>
-              {t('reconcile.start')}
-            </Anchor>
+            <RowAction
+              icon={IconScale}
+              label={t('reconcile.startNamed', { name: account.data?.name ?? summary?.name ?? '' })}
+              title={t('reconcile.start')}
+              to={`/accounts/${uid}/reconcile`}
+            />
           )}
           {account.data && (
-            <Anchor
-              component={Link}
+            <RowAction
+              icon={IconPencil}
+              label={t('accounts.editNamed', { name: account.data.name })}
+              title={t('accounts.edit')}
               to={`/accounts/${uid}/edit`}
-              aria-label={t('accounts.editNamed', { name: account.data.name })}
-            >
-              {t('accounts.edit')}
-            </Anchor>
+            />
           )}
         </Group>
       </Group>
