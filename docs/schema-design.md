@@ -1484,10 +1484,10 @@ How it is done (`server/.../imports/Reimport`, issue #27):
     removed, counted and confirmed, used or not. Subcategories and sub-values move under Money's; one with the name
     of one already there is merged into it in the same way. A system role the app's category holds goes to Money's;
     where both have one, the re-import stops (`APP_ROW_CONFLICT`).
-  - An investment transaction goes with its cash (D24). One in an account made in the app goes too when its cash is in an
-    account from Money, as neither is right without the other. Cash that the app moved for a transaction from Money goes, and
-    Money's own comes back. Tax lots follow from the transactions: the app's in Money's accounts go, the others are
-    worked out again, and neither is counted.
+  - An investment transaction in an account from Money goes with its cash, wherever that is, and with the tax lots the app
+    made there, which are not counted (D24). Cash that the app moved for a transaction from Money goes, and Money's own comes
+    back. An investment transaction in an account made in the app stays when its cash was in an account from Money: only the
+    cash goes. Its units are that account's own, and later sales may need them.
   - The user confirms the number of rows, not only that some may go. The re-import runs to its end, finds the number,
     and unless it was confirmed is undone (`APP_ENTRIES_NOT_CONFIRMED`, with the count per table). So the user is told
     exactly what goes, and an entry made after they were told is not removed unseen.
@@ -2871,10 +2871,11 @@ An investment transaction is written with its cash and its tax lots in one datab
 - **Money's lots stay as Money matched them** while only the app's own entries change; the app's sales take what is left
   of them. When a transaction from Money is changed in what it moves (activity, security, date, quantity, void) or
   deleted, or its lots leave too little for the app's sales on their dates, all the lots of the holding are worked out first in first out.
+  What a void sale from Money closed is open again.
 - **A holding on average cost stays on it.** Lots are kept only while they account for the units held (the test of D23),
   or from a holding's first entry. For any other no lots are written, and those it has are removed, so that they cannot come
   to match by accident. A security with a stock split recorded (`security_split`) counts as one, as its lots would be in
-  units of two kinds.
+  units of two kinds (#685).
 - Not solved here: a return of capital does not lower the cost of a holding with lots (#563), and units transferred between
   accounts keep no cost (#564).
 
@@ -2892,7 +2893,7 @@ too. A holding from Money that is below nothing already can be put right step by
 The other rules:
 
 - **Activities.** Every one of 3.5 except short sales (`short_sell`, `cover_short`) and the four transfers of shares, which
-  involve a second kind of lot or a second account. Those can be read, not changed or deleted (`INVESTMENT_TXN`).
+  involve a second kind of lot or a second account (#683). Those can be read, not changed or deleted (`INVESTMENT_TXN`).
 - **Figures** (unsigned). A figure the activity does not have is refused unless it is 0; one it needs is refused when
   missing.
 
@@ -2915,7 +2916,7 @@ The other rules:
   The cash account's currency must be the investment account's (`INVESTMENT_CASH_CURRENCY`), a linked one's too. The amount and
   void flag always follow the transaction. The date and memo do while they are the same as its own, so a settlement date
   from Money stays. The cash's cleared state is its own. A change that names no account leaves the cash where it is, and a
-  transaction from Money without cash stays without.
+  transaction without cash (from Money, or whose cash a re-import took: D15) stays without.
 - **Versions, a retried create and reconciled transactions** are as for ordinary transactions. The question of D22 is asked
   when a reconciled cash transaction would change its amount or void flag, move or go.
 - **Payee, accrued interest, classifications and Money's ids** are not in the request and are kept. The income category is

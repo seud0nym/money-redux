@@ -295,7 +295,18 @@ public final class LotStore {
         plan = plan(moves, List.of());
       }
     }
-    if (!moneysStay) {
+    if (moneysStay) {
+      // What a void activity closed counts nowhere, and its units may just have been given out.
+      dsl.deleteFrom(LOT_DISPOSAL)
+          .where(
+              LOT_DISPOSAL.LOT_ID.in(
+                  DSL.select(INVESTMENT_LOT.ID)
+                      .from(INVESTMENT_LOT)
+                      .where(INVESTMENT_LOT.ACCOUNT_ID.eq(key.accountId()))
+                      .and(INVESTMENT_LOT.SECURITY_ID.eq(key.securityId()))))
+          .and(LOT_DISPOSAL.CLOSE_TXN_ID.in(DSL.select(TXN.ID).from(TXN).where(TXN.IS_VOID.eq(1L))))
+          .execute();
+    } else {
       dsl.deleteFrom(INVESTMENT_LOT)
           .where(INVESTMENT_LOT.ACCOUNT_ID.eq(key.accountId()))
           .and(INVESTMENT_LOT.SECURITY_ID.eq(key.securityId()))
@@ -305,7 +316,7 @@ public final class LotStore {
     write(key, plan == null ? Plan.NONE : plan);
   }
 
-  /** The lots from Money, less what Money's own activities took out of them. */
+  /** The lots from Money, less what Money's own activities, void ones aside, took out of them. */
   private List<Open> moneysLots(Key key) {
     List<Open> out = new ArrayList<>();
     Map<Long, Long> taken = new HashMap<>();
@@ -317,7 +328,7 @@ public final class LotStore {
         .on(TXN.ID.eq(LOT_DISPOSAL.CLOSE_TXN_ID))
         .where(INVESTMENT_LOT.ACCOUNT_ID.eq(key.accountId()))
         .and(INVESTMENT_LOT.SECURITY_ID.eq(key.securityId()))
-        .and(LOT_DISPOSAL.CLOSE_TXN_ID.isNull().or(TXN.MNY_ID.isNotNull()))
+        .and(LOT_DISPOSAL.CLOSE_TXN_ID.isNull().or(TXN.MNY_ID.isNotNull().and(TXN.IS_VOID.eq(0L))))
         .forEach(
             r ->
                 taken.merge(
@@ -452,27 +463,6 @@ public final class LotStore {
       if (lot.touched()) {
         lot.update();
       }
-    }
-  }
-
-  /**
-   * Works out the lots of these activities' holdings without them, so that they can be deleted: for
-   * a re-import, which removes activities of accounts made in the app with their cash.
-   */
-  public static void release(DSLContext dsl, Collection<Long> txnIds) {
-    LotStore lots = new LotStore(dsl);
-    Set<Key> keys = new HashSet<>();
-    for (Long id : txnIds) {
-      dsl.select(TXN.ACCOUNT_ID, INVESTMENT_TXN.SECURITY_ID)
-          .from(INVESTMENT_TXN)
-          .join(TXN)
-          .on(TXN.ID.eq(INVESTMENT_TXN.TXN_ID))
-          .where(TXN.ID.eq(id))
-          .and(INVESTMENT_TXN.SECURITY_ID.isNotNull())
-          .forEach(r -> keys.add(new Key(r.value1(), r.value2())));
-    }
-    for (Key key : keys) {
-      lots.rebuild(lots.read(key), txnIds, false);
     }
   }
 

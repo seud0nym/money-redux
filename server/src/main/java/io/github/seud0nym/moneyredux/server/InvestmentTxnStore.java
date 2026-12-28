@@ -256,7 +256,8 @@ final class InvestmentTxnStore {
       } else if (!was.movesCash()) {
         cashAccount = defaultCashAccount(account);
       }
-      // Else it is one from Money whose cash is not in the book, and stays so.
+      // Else its cash is not in the book (one from Money, or whose cash a re-import took), and
+      // stays so until the request names an account.
     }
 
     // What moves units, and in which holding, before and after.
@@ -267,7 +268,11 @@ final class InvestmentTxnStore {
     LotStore.Holding from = null;
     LotStore.Holding to = null;
     if (!sameHolding || !Objects.equals(moved, moves)) {
-      from = moved == null ? null : lots.read(new Key(account.id(), d.getSecurityId()));
+      // One that is void moves nothing, but a lot from Money can still name it.
+      from =
+          moved == null && !lots.names(t.getId())
+              ? null
+              : lots.read(new Key(account.id(), d.getSecurityId()));
       to =
           moves == null
               ? null
@@ -435,10 +440,8 @@ final class InvestmentTxnStore {
           ErrorCode.SECURITY_CURRENCY_CHANGED,
           Map.of("field", "priceCurrencyCode", "currency", security.currency()));
     }
-    Long accrued =
-        stored != null && (a == InvestmentActivity.BUY || a == InvestmentActivity.SELL)
-            ? stored.getAccruedInterestCents()
-            : null;
+    // Kept whatever the activity becomes, as the request cannot give it.
+    Long accrued = stored == null ? null : stored.getAccruedInterestCents();
     if (stored != null
         && a.code().equals(stored.getActivity())
         && alike(in.quantityE8(), stored.getQuantityE8())
@@ -466,7 +469,7 @@ final class InvestmentTxnStore {
       BigInteger extra = BigInteger.valueOf(commission == null ? 0 : commission);
       BigInteger gross = BigInteger.valueOf(total);
       gross = a == InvestmentActivity.SELL ? gross.add(extra) : gross.subtract(extra);
-      if (accrued != null) {
+      if (accrued != null && (a == InvestmentActivity.BUY || a == InvestmentActivity.SELL)) {
         gross = gross.subtract(BigInteger.valueOf(accrued).abs());
       }
       if (!agree(quantity, price, gross, account.minorUnits())) {

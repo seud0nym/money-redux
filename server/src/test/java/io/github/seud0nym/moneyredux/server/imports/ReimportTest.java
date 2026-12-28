@@ -3879,33 +3879,29 @@ class ReimportTest {
   }
 
   @Test
-  void anAppAccountsInvestmentTransactionGoesOnlyWhenItsCashIsInMoneysAccount() {
+  void anAppAccountsInvestmentTransactionStaysWhenItsCashInMoneysAccountGoes() {
     run(money());
     InvestmentEntries app = new InvestmentEntries(bk.dsl());
     long invest = appAccount("CANARY_APP_INVEST", "investment");
     long cash = appAccount("CANARY_APP_ACCOUNT", "cash");
     String investUid = uidOf(invest);
     String security = uid(SECURITY, 501);
-    app.trade(investUid, "buy", "2024-03-01", security, 3, 700, uid(ACCOUNT, 101));
-    app.trade(investUid, "buy", "2024-03-02", security, 5, 700, uidOf(cash));
-    app.trade(investUid, "sell", "2024-03-03", security, 4, 800, uidOf(cash));
+    String bought = app.trade(investUid, "buy", "2024-03-01", security, 10, 700, uid(ACCOUNT, 101));
+    // Needs the units of the purchase.
+    app.trade(investUid, "sell", "2024-03-03", security, 5, 800, uidOf(cash));
+    var lots = bk.dsl().selectFrom(INVESTMENT_LOT).fetch();
+    var disposals = bk.dsl().selectFrom(LOT_DISPOSAL).fetch();
 
-    ImportResult r = runConfirming(2, money());
+    ImportResult r = runConfirming(1, money());
 
-    assertEquals(2L, r.synced("txn", SyncAction.APP_REMOVED));
+    assertEquals(1L, r.synced("txn", SyncAction.APP_REMOVED), "the cash");
     assertEquals(2, activitiesIn(invest));
     assertMoneysBalances();
-    // The sale took 3 of the first purchase and one of the second: now all are of the second.
-    var lots =
-        bk.dsl().selectFrom(INVESTMENT_LOT).where(INVESTMENT_LOT.ACCOUNT_ID.eq(invest)).fetch();
-    assertEquals(List.of(500_000_000L), lots.getValues(INVESTMENT_LOT.QUANTITY_E8));
-    assertEquals(
-        List.of(400_000_000L),
-        bk.dsl()
-            .select(LOT_DISPOSAL.QUANTITY_E8)
-            .from(LOT_DISPOSAL)
-            .where(LOT_DISPOSAL.LOT_ID.eq(lots.get(0).getId()))
-            .fetch(LOT_DISPOSAL.QUANTITY_E8));
+    var kept = bk.dsl().selectFrom(TXN).where(TXN.UID.eq(bought)).fetchSingle();
+    assertEquals(1L, kept.getRevision(), "an editor that holds it must read it again");
+    assertEquals(0, bk.dsl().fetchCount(TXN_SPLIT, TXN_SPLIT.INVESTMENT_TXN_ID.eq(kept.getId())));
+    assertEquals(lots, bk.dsl().selectFrom(INVESTMENT_LOT).fetch());
+    assertEquals(disposals, bk.dsl().selectFrom(LOT_DISPOSAL).fetch());
     assertNothingToSync(run(money()));
   }
 

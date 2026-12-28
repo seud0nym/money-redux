@@ -4,7 +4,6 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION_VALUE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.IMPORT_RUN;
-import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE_ALIAS;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
@@ -108,7 +107,8 @@ final class AppEntries {
         new LinkedHashSet<>(db.select(TXN.ID).from(TXN).where(inMoney()).fetchSet(TXN.ID));
     withTheirCash(doomed);
     removeOtherSides(doomed);
-    releaseLots(doomed);
+    // They follow from the transactions, so they are not counted.
+    LotStore.removeApps(db, moneysAccounts());
     deleteTxns(doomed);
     finishedDifferences()
         .forEach(
@@ -192,8 +192,10 @@ final class AppEntries {
   }
 
   /**
-   * Adds the other half of an investment transaction made in the app when one is going, and the
-   * cash the app wrote for one from Money, whose own cash the re-import puts back.
+   * Adds the cash that the app wrote for an investment transaction that is going, or for one from
+   * Money, whose own cash the re-import puts back. One in an account made in the app whose cash is
+   * going stays, without cash: its units are that account's own, and others may have been sold of
+   * them.
    */
   private void withTheirCash(Set<Long> doomed) {
     var activity = TXN.as("activity");
@@ -212,30 +214,10 @@ final class AppEntries {
       if (r.get(activity.MNY_ID) != null || doomed.contains(of)) {
         doomed.add(cash);
       } else if (doomed.contains(cash)) {
-        doomed.add(of);
+        // Its version covers its cash.
+        db.update(TXN).set(TXN.REVISION, TXN.REVISION.plus(1L)).where(TXN.ID.eq(of)).execute();
       }
     }
-  }
-
-  /**
-   * Takes the app's lots out of Money's accounts, and these transactions out of the lots of
-   * accounts made in the app, so that no lot names one. Lots follow from the transactions, so they
-   * are not counted.
-   */
-  private void releaseLots(Set<Long> doomed) {
-    LotStore.removeApps(db, moneysAccounts());
-    LotStore.release(
-        db,
-        db
-            .select(TXN.ID)
-            .from(TXN)
-            .join(INVESTMENT_TXN)
-            .on(INVESTMENT_TXN.TXN_ID.eq(TXN.ID))
-            .where(TXN.ACCOUNT_ID.notIn(moneysAccounts()))
-            .fetch(TXN.ID)
-            .stream()
-            .filter(doomed::contains)
-            .toList());
   }
 
   /**

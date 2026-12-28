@@ -1287,6 +1287,51 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void whatAVoidMoneySaleClosedIsOpenForALaterSale() throws Exception {
+    String[] money = seedMoneyHolding();
+    // Money's void sale closed units of the first purchase.
+    exec("update txn set is_void = 1 where uid = ?", money[2]);
+    exec(
+        "update lot_disposal set lot_id = (select id from investment_lot where open_txn_id = ?)",
+        id("txn", money[0]));
+
+    String sold = made(sell("2024-04-01", 10, 3_000));
+
+    assertEquals(10 * U, taken(money[0], sold));
+    assertEquals(0, taken(money[1], sold));
+    assertHolding("LOTS", 10, 20_000, 20_000);
+  }
+
+  @Test
+  void aVoidMoneyPurchaseMovedToAnotherSecurityLeavesNoLotBehindAndCanBeDeleted() throws Exception {
+    String bought = seed("2024-01-01", "buy", 10 * U, cents(1_000), 10_000, 951);
+    seedLot(bought, "2024-01-01", 10 * U, 952);
+    exec("update txn set is_void = 1 where uid = ?", bought);
+
+    put(bought, asRead(bought).put("securityUid", security("CANARY_BILLS fund", "AUD")), 200);
+
+    assertEquals(0, count("investment_lot"));
+    delete(bought, 204);
+  }
+
+  @Test
+  void accruedInterestIsKeptWhateverTheActivityBecomes() throws Exception {
+    // 10 at 10.00 and 1.50 of interest.
+    String bought = seed("2024-01-01", "buy", 10 * U, cents(1_000), 10_150, 961);
+    exec(
+        "update investment_txn set accrued_interest_cents = 150 where txn_id = ?",
+        id("txn", bought));
+
+    // It is no part of the total of units added.
+    ObjectNode added = asRead(bought).put("activity", "add_shares").put("totalCents", 10_000);
+    assertEquals(150, put(bought, added, 200).get("accruedInterestCents").asLong());
+    ObjectNode again = asRead(bought).put("activity", "buy");
+    assertError(put(bought, again, 400), "INVESTMENT_TOTAL_MISMATCH", null);
+    JsonNode back = put(bought, again.put("totalCents", 10_150), 200);
+    assertEquals(150, back.get("accruedInterestCents").asLong());
+  }
+
+  @Test
   void aHoldingWhoseLotsDoNotAccountForItStaysOnAverageCost() throws Exception {
     String imported = seed("2024-01-01", "buy", 10 * U, cents(1_000), 10_000, 931);
 
