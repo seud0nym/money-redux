@@ -162,7 +162,8 @@ places: an account that is the only one on a book cannot be removed, and the app
   (409 `BOOK_LAST_PERSON`). An account that is the only one on some book cannot be removed (409 `USER_LAST_ON_BOOK`).
   Taking someone off closes their windows on the book, and their sign-in password no longer unlocks it. Replace the
   recovery key and the password too if they know the book's password and could have a copy of its files.
-- **There is no screen for it yet**, only these routes. `<id>` is the book's, from `GET /api/books`:
+- **Settings → People** lists who can open the current book and lets them add or remove people. `<id>` in these
+  routes is the book's, from `GET /api/books`:
   - `GET /api/books/<id>/people` gives the `people` on the list and the `others` it could be shared with, each with an `id` and a name. Someone whose OIDC
     provider gives no name is shown by their `sub`, as nobody could tell who it is otherwise.
   - `POST /api/books/<id>/people` with `{"id": …, "ownPassword": …}` adds someone, and `POST /api/books/<id>/people/remove` takes them

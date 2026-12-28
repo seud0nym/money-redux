@@ -1,6 +1,7 @@
 import {
   Alert,
   Button,
+  Checkbox,
   Group,
   Modal,
   PasswordInput,
@@ -15,9 +16,19 @@ import { errorText } from '../api/errors'
 import { markUnauthorized } from '../api/session'
 import { SecretsBlockedNotice } from '../book/SecretsBlockedNotice'
 import { Secret, useKnownBookState, useSecretsBlocked } from '../book/useBook'
+import { shownBook } from '../api/whichBook'
 import { NewPasswordFields, useNewPassword } from './NewPasswordFields'
 import { SignInUnlockSettings } from './SignInUnlockSettings'
-import { isUserGone, useChangePassword, useChangeUsers, type UserItem, useUsers } from './useSignIn'
+import {
+  isUserGone,
+  useBookPeople,
+  useChangeBookPerson,
+  useChangePassword,
+  useChangeUsers,
+  type BookPersonItem,
+  type UserItem,
+  useUsers,
+} from './useSignIn'
 
 /**
  * Settings → People, in server mode: who can sign in, adding someone, removing someone and changing
@@ -34,8 +45,10 @@ function People() {
   const { data, error } = useUsers()
   const users = data?.users
   const blocked = useSecretsBlocked()
+  const bookState = useKnownBookState()
+  const bookId = bookState?.id ?? shownBook() ?? null
   // Every change here needs one's own password typed again; the OIDC provider's never comes here.
-  const hasPassword = useKnownBookState()?.hasSignInPassword === true
+  const hasPassword = bookState?.hasSignInPassword === true
   const [removing, setRemoving] = useState<UserItem | null>(null)
   const [changing, setChanging] = useState(false)
   const [changed, setChanged] = useState(false)
@@ -80,6 +93,14 @@ function People() {
           )}
         </Group>
       ))}
+      {bookId && (
+        <BookPeople
+          bookId={bookId}
+          encrypted={bookState?.encrypted === true}
+          hasPassword={hasPassword}
+          blocked={blocked}
+        />
+      )}
       {changed && <Alert color="green">{t('signIn.people.changed')}</Alert>}
       {data?.unsynced && (
         <Alert color="yellow" role="alert">
@@ -110,22 +131,202 @@ function People() {
   )
 }
 
+function BookPeople({
+  bookId,
+  encrypted,
+  hasPassword,
+  blocked,
+}: {
+  bookId: string
+  encrypted: boolean
+  hasPassword: boolean
+  blocked: boolean
+}) {
+  const { t } = useTranslation()
+  const { data, error } = useBookPeople(bookId)
+  const [adding, setAdding] = useState<BookPersonItem | null>(null)
+  const [removing, setRemoving] = useState<BookPersonItem | null>(null)
+  const canChange = !hasPassword || !blocked
+
+  return (
+    <Stack gap="sm" maw={420}>
+      <Title order={3}>{t('signIn.people.bookTitle')}</Title>
+      {error && (
+        <Alert color="red" role="alert">
+          {errorText(t, error)}
+        </Alert>
+      )}
+      {data?.people.map((person) => (
+        <Group key={person.id} justify="space-between">
+          <Text>
+            {person.self ? t('signIn.people.bookSelf', { name: person.name }) : person.name}
+          </Text>
+          {data.people.length > 1 && canChange && (
+            <Button
+              variant="subtle"
+              size="compact-sm"
+              aria-label={t('signIn.people.removeBookLabel', { name: person.name })}
+              onClick={() => setRemoving(person)}
+            >
+              {t('signIn.people.remove')}
+            </Button>
+          )}
+        </Group>
+      ))}
+      {data?.people.length === 1 && <Text size="sm">{t('signIn.people.lastBookPerson')}</Text>}
+      {data?.others.map((person) => (
+        <Group key={person.id} justify="space-between">
+          <Text>{person.name}</Text>
+          {canChange ? (
+            <Button
+              variant="subtle"
+              size="compact-sm"
+              aria-label={t('signIn.people.addBookLabel', { name: person.name })}
+              onClick={() => setAdding(person)}
+            >
+              {t('signIn.people.add')}
+            </Button>
+          ) : null}
+        </Group>
+      ))}
+      {adding && (
+        <ChangeBookPerson
+          bookId={bookId}
+          person={adding}
+          remove={false}
+          encrypted={encrypted}
+          hasPassword={hasPassword}
+          onClose={() => setAdding(null)}
+        />
+      )}
+      {removing && (
+        <ChangeBookPerson
+          bookId={bookId}
+          person={removing}
+          remove
+          encrypted={encrypted}
+          hasPassword={hasPassword}
+          onClose={() => setRemoving(null)}
+        />
+      )}
+    </Stack>
+  )
+}
+
+function ChangeBookPerson({
+  bookId,
+  person,
+  remove,
+  encrypted,
+  hasPassword,
+  onClose,
+}: {
+  bookId: string
+  person: BookPersonItem
+  remove: boolean
+  encrypted: boolean
+  hasPassword: boolean
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const change = useChangeBookPerson(bookId)
+  const [own, setOwn] = useState('')
+  const needsPassword = hasPassword
+
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault()
+    if (needsPassword && !own) return
+    change.mutate(
+      {
+        person,
+        remove,
+        ownPassword: needsPassword ? new Secret(own) : undefined,
+      },
+      { onSuccess: onClose, onSettled: () => setOwn('') },
+    )
+  }
+
+  return (
+    <Modal
+      opened
+      onClose={onClose}
+      title={
+        remove
+          ? t('signIn.people.removeBookTitle', { name: person.name })
+          : t('signIn.people.addBookTitle', { name: person.name })
+      }
+      closeButtonProps={{ 'aria-label': t('signIn.people.cancel'), disabled: change.isPending }}
+      closeOnEscape={!change.isPending}
+      closeOnClickOutside={!change.isPending}
+    >
+      <form onSubmit={submit} noValidate>
+        <Stack gap="md">
+          <Text>
+            {remove
+              ? person.self
+                ? t('signIn.people.removeBookSelf')
+                : t('signIn.people.removeBookOther')
+              : encrypted
+                ? t('signIn.people.addEncrypted')
+                : t('signIn.people.addBookExplain')}
+          </Text>
+          {change.error && (
+            <Alert color="red" role="alert">
+              {errorText(t, change.error)}
+            </Alert>
+          )}
+          {needsPassword && <OwnPassword value={own} onChange={setOwn} />}
+          <Group justify="flex-end">
+            <Button variant="default" onClick={onClose} disabled={change.isPending}>
+              {t('signIn.people.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              color={remove ? 'red' : undefined}
+              loading={change.isPending}
+              disabled={needsPassword && !own}
+            >
+              {remove ? t('signIn.people.remove') : t('signIn.people.add')}
+            </Button>
+          </Group>
+        </Stack>
+      </form>
+    </Modal>
+  )
+}
+
 function AddPerson() {
   const { t } = useTranslation()
   const add = useChangeUsers()
+  const bookState = useKnownBookState()
+  const share = useChangeBookPerson(bookState?.id ?? shownBook() ?? null)
   const [name, setName] = useState('')
   const [own, setOwn] = useState('')
+  const [shareBook, setShareBook] = useState(false)
   const password = useNewPassword()
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!name.trim() || !own || !password.value) return
+    const submittedName = name
+    const submittedOwn = own
     add.mutate(
       { add: { name, password: new Secret(password.value) }, ownPassword: new Secret(own) },
       {
-        onSuccess: () => {
+        onSuccess: (users) => {
           setName('')
+          setShareBook(false)
           password.clear()
+          if (shareBook) {
+            const person = users.find((user) => user.name === submittedName)
+            if (person) {
+              share.mutate({
+                person: { ...person, oidc: false },
+                remove: false,
+                ownPassword: new Secret(submittedOwn),
+              })
+            }
+          }
         },
         onSettled: () => setOwn(''),
       },
@@ -141,6 +342,11 @@ function AddPerson() {
             {errorText(t, add.error)}
           </Alert>
         )}
+        {share.error && (
+          <Alert color="red" role="alert">
+            {errorText(t, share.error)}
+          </Alert>
+        )}
         {add.isSuccess && <Alert color="green">{t('signIn.people.added')}</Alert>}
         <TextInput
           label={t('signIn.name')}
@@ -151,6 +357,12 @@ function AddPerson() {
         />
         <NewPasswordFields fields={password} />
         <OwnPassword value={own} onChange={setOwn} />
+        <Checkbox
+          label={t('signIn.people.shareBook')}
+          description={bookState?.encrypted ? t('signIn.people.shareEncrypted') : undefined}
+          checked={shareBook}
+          onChange={(e) => setShareBook(e.currentTarget.checked)}
+        />
         <Button
           type="submit"
           loading={add.isPending}
