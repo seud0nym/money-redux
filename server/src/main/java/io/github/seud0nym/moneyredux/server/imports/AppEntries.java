@@ -213,8 +213,9 @@ final class AppEntries {
       long of = r.get(activity.ID);
       if (r.get(activity.MNY_ID) != null || doomed.contains(of)) {
         doomed.add(cash);
-      } else if (doomed.contains(cash)) {
-        // Its version covers its cash.
+      }
+      if (doomed.contains(cash) && !doomed.contains(of)) {
+        // It stays, and its version covers its cash.
         db.update(TXN).set(TXN.REVISION, TXN.REVISION.plus(1L)).where(TXN.ID.eq(of)).execute();
       }
     }

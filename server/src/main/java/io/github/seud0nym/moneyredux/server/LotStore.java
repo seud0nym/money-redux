@@ -364,20 +364,25 @@ public final class LotStore {
     // A stable sort: on one day, the stored ones first, then the order they were entered in.
     all.sort(Comparator.comparing(lot -> lot.openedOn));
     List<Close> closed = new ArrayList<>();
+    // The first lot with units left. No later activity can use the ones before it.
+    int first = 0;
     for (Move m : moves) {
       if (m.adds()) {
         continue;
       }
       long due = m.quantityE8();
-      for (Open lot : all) {
-        if (due == 0 || lot.openedOn.compareTo(m.postedOn()) > 0) {
-          break;
-        }
+      while (due != 0
+          && first < all.size()
+          && all.get(first).openedOn.compareTo(m.postedOn()) <= 0) {
+        Open lot = all.get(first);
         long taken = Math.min(due, lot.left);
         if (taken > 0) {
           lot.left -= taken;
           due -= taken;
           closed.add(new Close(lot, m, taken));
+        }
+        if (lot.left <= 0) {
+          first++;
         }
       }
       if (due != 0) {

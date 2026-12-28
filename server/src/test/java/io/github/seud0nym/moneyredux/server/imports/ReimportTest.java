@@ -3905,6 +3905,28 @@ class ReimportTest {
     assertNothingToSync(run(money()));
   }
 
+  @Test
+  void changedFiguresOrCashOfAMoneyInvestmentTransactionMoveItsVersion() {
+    run(money());
+    long buy = revision(2001);
+    long sale = revision(2002);
+    // Only the figures differ, not the date or the account.
+    run(money().set("investment_txn", 2002, "price_micros", 6_000_000L));
+    assertEquals(buy, revision(2001), "left unchanged");
+    assertNotEquals(sale, revision(2002), "an editor holding the old figures is refused");
+
+    // Money has no cash for the sale, so what the app gave it goes.
+    InvestmentEntries app = new InvestmentEntries(bk.dsl());
+    run(money());
+    String own = uidOf(appAccount("CANARY_APP_ACCOUNT", "cash"));
+    app.change(uid(TXN, 2002), "sell", "2024-02-10", uid(SECURITY, 501), 4, 500, own);
+    // As Money has it, but for its cash.
+    bk.dsl().update(TXN).setNull(TXN.MEMO).where(TXN.MNY_ID.eq(2002L)).execute();
+    long withCash = revision(2002);
+    runConfirming(1, money());
+    assertNotEquals(withCash, revision(2002), "an editor holding the cash is refused");
+  }
+
   private void assertMoneysBalances() {
     assertEquals(10_000_000L - 2500 - 1000 - 5000 - 100 - 5000, balance(101));
   }

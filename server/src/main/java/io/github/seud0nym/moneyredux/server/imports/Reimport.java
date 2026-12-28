@@ -1745,11 +1745,12 @@ final class Reimport {
   }
 
   /**
-   * The keys of the transactions with a line, or a classification of theirs or of a line, that the
-   * plans insert, update (a transfer link included) or delete.
+   * The keys of the transactions with a line, an investment's figures, or a classification of
+   * theirs or of a line, that the plans insert, update (a transfer link included) or delete.
    */
   private Set<String> txnsWithChangedParts(Map<Spec, Plan> plans) {
     Set<String> keys = parentsOfChanged(TXN_SPLIT, plans);
+    keys.addAll(parentsOfChanged(INVESTMENT_TXN, plans));
     keys.addAll(parentsOfChanged(TXN_CLASSIFICATION, plans));
     for (String line : parentsOfChanged(SPLIT_CLASSIFICATION, plans)) {
       // A line's key is its transaction's key and its place there.
