@@ -308,7 +308,7 @@ function AddPerson() {
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!name.trim() || !own || !password.value) return
-    const submittedName = name
+    const submittedName = name.normalize('NFC').trim()
     const submittedOwn = own
     add.mutate(
       { add: { name, password: new Secret(password.value) }, ownPassword: new Secret(own) },

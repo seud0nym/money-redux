@@ -166,9 +166,13 @@ export function useChangeUsers() {
     // Not the list in the answer: of two changes at once, the last to answer may be the older.
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: USERS_KEY })
+      void client.invalidateQueries({ queryKey: ['book-people'] })
     },
     onError: (e) => {
-      if (isUserGone(e)) void client.invalidateQueries({ queryKey: USERS_KEY })
+      if (isUserGone(e)) {
+        void client.invalidateQueries({ queryKey: USERS_KEY })
+        void client.invalidateQueries({ queryKey: ['book-people'] })
+      }
     },
   })
 }

@@ -297,12 +297,12 @@ describe('people in Settings', () => {
   })
 
   it('shares the current book with a new account when asked', async () => {
-    const newUser = { id: 'u-3', name: 'CANARY_New', self: false }
+    const newUser = { id: 'u-3', name: 'CANARY_Café', self: false }
     server.post
       .mockResolvedValueOnce({ data: { users: [...server.users, newUser] } })
       .mockResolvedValueOnce({ data: {} })
     renderApp('/settings')
-    await userEvent.type(await screen.findByLabelText('Name'), 'CANARY_New')
+    await userEvent.type(await screen.findByLabelText('Name'), ' CANARY_Cafe\u0301 ')
     await userEvent.type(screen.getByLabelText('New password'), PASSWORD)
     await userEvent.type(screen.getByLabelText('The same password again'), PASSWORD)
     await userEvent.type(screen.getByLabelText('Your own password'), 'CANARY_OWN')
