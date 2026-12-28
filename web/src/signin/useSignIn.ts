@@ -151,17 +151,17 @@ export function useChangeUsers() {
   return useMutation({
     ...ALWAYS,
     ...SECRET_MUTATION,
-    mutationFn: async (input: UsersChange): Promise<UserItem[]> => {
+    /** Gives the id of the account added: its name may not be quite the one typed. */
+    mutationFn: async (input: UsersChange): Promise<string | undefined> => {
       const ownPassword = input.ownPassword.take()
-      const response =
+      const { data, error } =
         'add' in input
           ? await api.POST('/api/users', {
               body: { name: input.add.name, password: input.add.password.take(), ownPassword },
             })
           : await api.POST('/api/users/remove', { body: { id: input.remove.id, ownPassword } })
-      const { error } = response
       if (error) throw apiError(error)
-      return 'add' in input && response.data ? userItems(response.data) : []
+      return data?.added ?? undefined
     },
     // Not the list in the answer: of two changes at once, the last to answer may be the older.
     onSuccess: () => {
@@ -210,7 +210,7 @@ export function useChangeBookPerson(bookId: string | null) {
     ...ALWAYS,
     ...SECRET_MUTATION,
     mutationFn: async (input: {
-      person: BookPersonItem
+      person: Pick<BookPersonItem, 'id'>
       remove: boolean
       ownPassword?: Secret
     }): Promise<void> => {

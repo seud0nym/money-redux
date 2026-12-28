@@ -432,10 +432,11 @@ public final class SignIn {
    *
    * @throws ApiException as {@link #signIn} for their own password, and 400 {@code
    *     USER_NAME_INVALID}, 409 {@code USER_EXISTS} or 500 {@code INTERNAL_ERROR}
+   * @return the new account
    */
-  synchronized void addUser(Context ctx, byte[] ownPassword, char[] name, byte[] password) {
+  synchronized User addUser(Context ctx, byte[] ownPassword, char[] name, byte[] password) {
     confirm(ctx, ownPassword);
-    add(name, password);
+    return add(name, password);
   }
 
   /**
