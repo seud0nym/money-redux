@@ -127,6 +127,15 @@ describe('a window that may not send secrets', () => {
 })
 
 describe('UnlockPage', () => {
+  it('is ready to type in: the password, or the recovery key once that is asked for', async () => {
+    renderWith(<UnlockPage />, allowedClient('LOCKED', true))
+    expect(screen.getByLabelText('Password')).toHaveFocus()
+    await userEvent.click(screen.getByRole('button', { name: 'Forgot password?' }))
+    expect(screen.getByLabelText('Recovery key')).toHaveFocus()
+    await userEvent.click(screen.getByRole('button', { name: 'Use the password instead' }))
+    expect(screen.getByLabelText('Password')).toHaveFocus()
+  })
+
   it('unlocks with the password, which the browser is not offered to save', async () => {
     post.mockResolvedValueOnce({ data: { state: 'UNLOCKED', encrypted: true } })
     const client = renderWith(<UnlockPage />, allowedClient('LOCKED', true))

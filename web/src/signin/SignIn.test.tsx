@@ -130,6 +130,12 @@ beforeEach(() => {
 })
 
 describe('the sign-in gate', () => {
+  it('is ready to type the name in', async () => {
+    renderApp()
+    act(markUnauthorized)
+    expect(await screen.findByLabelText('Name')).toHaveFocus()
+  })
+
   it('takes the app away when the session is over, drops what it held, and signs in again', async () => {
     const client = renderApp()
     expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument()

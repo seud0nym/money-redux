@@ -47,6 +47,7 @@ export function SignInPage({ secretsAllowed, oidc }: SignInPageProps) {
               label={t('signIn.name')}
               value={name}
               onChange={(e) => setName(e.currentTarget.value)}
+              autoFocus
             />
             <PasswordInput
               label={t('signIn.password')}
