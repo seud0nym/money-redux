@@ -16,6 +16,7 @@ import {
 
 type SignInState = components['schemas']['SignInState']
 export type UserItem = { id: string; name: string; self: boolean }
+export type BookPersonItem = { id: string; name: string; self: boolean; oidc: boolean }
 
 /** The generated types mark every string as one that may be missing; these never are. */
 function userItems(list: components['schemas']['UserList']): UserItem[] {
@@ -150,22 +151,104 @@ export function useChangeUsers() {
   return useMutation({
     ...ALWAYS,
     ...SECRET_MUTATION,
-    mutationFn: async (input: UsersChange) => {
+    mutationFn: async (input: UsersChange): Promise<UserItem[]> => {
       const ownPassword = input.ownPassword.take()
-      const { error } =
+      const response =
         'add' in input
           ? await api.POST('/api/users', {
               body: { name: input.add.name, password: input.add.password.take(), ownPassword },
             })
           : await api.POST('/api/users/remove', { body: { id: input.remove.id, ownPassword } })
+      const { error } = response
       if (error) throw apiError(error)
+      return 'add' in input && response.data ? userItems(response.data) : []
     },
     // Not the list in the answer: of two changes at once, the last to answer may be the older.
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: USERS_KEY })
+      void client.invalidateQueries({ queryKey: ['book-people'] })
     },
     onError: (e) => {
-      if (isUserGone(e)) void client.invalidateQueries({ queryKey: USERS_KEY })
+      if (isUserGone(e)) {
+        void client.invalidateQueries({ queryKey: USERS_KEY })
+        void client.invalidateQueries({ queryKey: ['book-people'] })
+      }
+    },
+  })
+}
+
+export type BookPeople = { people: BookPersonItem[]; others: BookPersonItem[] }
+
+/** Everyone who may open the book in use, and everyone else who could be offered it. */
+export function useBookPeople(bookId: string | null) {
+  return useQuery({
+    ...ALWAYS,
+    enabled: bookId !== null,
+    queryKey: ['book-people', bookId],
+    refetchOnWindowFocus: 'always',
+    queryFn: async (): Promise<BookPeople> => {
+      const { data, error } = await api.GET('/api/books/{id}/people', {
+        params: { path: { id: bookId as string } },
+      })
+      if (error || !data) throw apiError(error)
+      const person = (items: typeof data.people) =>
+        (items ?? []).map((item) => ({
+          id: item.id ?? '',
+          name: item.name ?? '',
+          self: item.self,
+          oidc: item.oidc,
+        }))
+      return { people: person(data.people), others: person(data.others) }
+    },
+  })
+}
+
+/** Adds or removes someone in the book in use. */
+export function useChangeBookPerson(bookId: string | null) {
+  const client = useQueryClient()
+  return useMutation({
+    ...ALWAYS,
+    ...SECRET_MUTATION,
+    mutationFn: async (input: {
+      person: BookPersonItem
+      remove: boolean
+      ownPassword?: Secret
+    }): Promise<void> => {
+      const ownPassword = input.ownPassword?.take()
+      const body = {
+        id: input.person.id,
+        ...(ownPassword === undefined ? {} : { ownPassword }),
+      }
+      const { error } = input.remove
+        ? await api.POST('/api/books/{id}/people/remove', {
+            params: { path: { id: bookId as string } },
+            body,
+          })
+        : await api.POST('/api/books/{id}/people', {
+            params: { path: { id: bookId as string } },
+            body,
+          })
+      if (error) throw apiError(error)
+    },
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['book-people', bookId] })
+      void client.invalidateQueries({ queryKey: ['books'] })
+    },
+  })
+}
+
+/** Uses the one-time server code to make lost book lists usable again. */
+export function useOpenBooksWithCode() {
+  const client = useQueryClient()
+  return useMutation({
+    ...ALWAYS,
+    ...SECRET_MUTATION,
+    mutationFn: async (code: Secret): Promise<void> => {
+      const { error } = await api.POST('/api/books/code', { body: { code: code.take() } })
+      if (error) throw apiError(error)
+    },
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['books'] })
     },
   })
 }

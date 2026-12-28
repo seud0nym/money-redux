@@ -34,6 +34,7 @@ type Defaulted =
  * until that has answered).
  */
 export type BookView = BookStatus & {
+  id?: components['schemas']['BookStateView']['id']
   secretsAllowed?: components['schemas']['BookStateView']['secretsAllowed']
   signedIn?: components['schemas']['BookStateView']['signedIn']
   hasSignInPassword?: components['schemas']['BookStateView']['hasSignInPassword']
@@ -187,6 +188,7 @@ type BookList = {
   current?: string | null
   /** Whether opening a book closes the one that is open: standalone. */
   oneAtATime: boolean
+  codeNeeded?: boolean
 }
 export type BookItem = {
   id: string

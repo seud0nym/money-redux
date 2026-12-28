@@ -130,3 +130,17 @@
     padding-inline: var(--mantine-spacing-xs);
   }
 }
+
+/* A list with a column for a phone's width, whose cells hold two lines. */
+.compact .header,
+.compact .row {
+  min-width: 0;
+  column-gap: var(--mantine-spacing-xs);
+  padding-inline: var(--mantine-spacing-xs);
+}
+
+.line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

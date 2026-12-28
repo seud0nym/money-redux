@@ -23,6 +23,7 @@ const server = vi.hoisted(() => {
     books: [] as Book[],
     current: null as string | null,
     oneAtATime: false,
+    codeNeeded: false,
     /** A book that is being made: it has a state and is in no list. */
     making: null as string | null,
     newBook: false,
@@ -69,8 +70,17 @@ const server = vi.hoisted(() => {
       return answer(201, { id: 'n' })
     }
     if (path === '/api/books') {
-      const { books, current, oneAtATime } = fake
-      return answer(200, { books, current, oneAtATime, codeNeeded: false })
+      const { books, current, oneAtATime, codeNeeded } = fake
+      return answer(200, { books, current, oneAtATime, codeNeeded })
+    }
+    if (path === '/api/books/code' && input.method === 'POST') {
+      fake.codeNeeded = false
+      return answer(200, {
+        books: fake.books,
+        current: fake.current,
+        oneAtATime: fake.oneAtATime,
+        codeNeeded: false,
+      })
     }
     const [, target, action] = /^\/api\/books\/(.+)\/(open|close|cancel)$/.exec(path) ?? []
     if (action === 'cancel') {
@@ -220,6 +230,7 @@ describe('the books menu and the list of books', () => {
       books: [book('a')],
       current: 'a',
       oneAtATime: true,
+      codeNeeded: false,
       making: null,
       newBook: false,
       closeRefused: false,
@@ -227,6 +238,17 @@ describe('the books menu and the list of books', () => {
     })
   })
   afterEach(() => vi.unstubAllGlobals())
+
+  it('asks for the server code when lost book access needs it', async () => {
+    server.oneAtATime = false
+    server.codeNeeded = true
+    turnToBook(null)
+    mount('/books')
+    expect(await screen.findByText(/list of who may open the books was lost/)).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Code from the server'), 'CANARY-CODE')
+    await userEvent.click(screen.getByRole('button', { name: 'Use the code' }))
+    await waitFor(() => expect(server.codeNeeded).toBe(false))
+  })
 
   it.each([
     ['standalone', true, false, ['Closes it in every window.'], ['Lock now']],

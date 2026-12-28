@@ -27,9 +27,15 @@ export function decimalString(value: bigint | number, scale: number): `${number}
   return `${negative ? '-' : ''}${whole}${scale ? `.${fraction}` : ''}` as `${number}`
 }
 
-/** Formats a ratio x 10^6 as a percentage for `locale`, with at most one decimal. */
-export function formatPercentE6(ratioE6: bigint | number, locale?: string): string {
-  return new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }).format(
-    decimalString(ratioE6, 6),
-  )
+/** Formats a ratio x 10^6 as a percentage for `locale`: at most one decimal, or exactly `digits`. */
+export function formatPercentE6(
+  ratioE6: bigint | number,
+  locale?: string,
+  digits?: number,
+): string {
+  return new Intl.NumberFormat(locale, {
+    style: 'percent',
+    minimumFractionDigits: digits ?? 0,
+    maximumFractionDigits: digits ?? 1,
+  }).format(decimalString(ratioE6, 6))
 }

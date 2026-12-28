@@ -185,7 +185,7 @@ describe('the window WebSocket', () => {
         </QueryClientProvider>
       </I18nextProvider>,
     )
-    const keys = ['securities', 'investments', 'portfolio', 'accounts']
+    const keys = ['securities', 'investments', 'investment-transactions', 'portfolio', 'accounts']
     for (const key of keys) client.setQueryData([key], [])
     const invalidated = () => keys.filter((k) => client.getQueryState([k])?.isInvalidated)
     const send = (message: object) =>
@@ -195,7 +195,7 @@ describe('the window WebSocket', () => {
     expect(invalidated()).toEqual([])
 
     send({ type: 'change', entity: 'security', uid: 'CANARY-uid', action: 'updated' })
-    expect(invalidated()).toEqual(['securities', 'investments', 'portfolio'])
+    expect(invalidated()).toEqual(keys.slice(0, 4))
   })
 
   it('refetches registers and balances when a statement changes elsewhere', () => {

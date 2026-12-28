@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { createQueryClient } from '../api/queryClient'
 import { markUnauthorized, resetUnauthorized } from '../api/session'
+import { turnToBook } from '../api/whichBook'
 import { App } from '../app/App'
 import { applyBookStatus } from '../book/useBook'
 import { createI18n } from '../i18n'
@@ -35,6 +36,11 @@ const server = vi.hoisted(() => ({
   oidc: false,
   unsynced: false,
   hasSignInPassword: true,
+  currentBookId: 'b-1',
+  bookPeople: {
+    people: [{ id: 'u-1', name: 'CANARY_Name', self: true, oidc: false }],
+    others: [{ id: 'u-2', name: 'CANARY_Other', self: false, oidc: false }],
+  } as { people: unknown[]; others: unknown[] },
 }))
 const leaveFor = vi.hoisted(() => vi.fn())
 vi.mock('./leaveFor', () => ({ leaveFor }))
@@ -44,12 +50,24 @@ vi.mock('../api/client', () => ({
     GET: vi.fn(async (path: string) => {
       if (path === '/api/sign-in') return { data: server.signIn, error: server.signInError }
       if (path === '/api/settings') return { data: server.settings }
+      if (path === '/api/books')
+        return {
+          data: {
+            books: [{ id: 'b-1', name: 'CANARY_Book', state: 'OPEN' }],
+            current: 'b-1',
+            oneAtATime: false,
+            codeNeeded: false,
+          },
+        }
+      if (path.includes('/api/books/') && path.endsWith('/people'))
+        return { data: server.bookPeople }
       if (path === '/api/users/book-unlock') return { data: { on: server.bookUnlock } }
       if (path === '/api/users')
         return { data: { users: server.users, oidc: server.oidc, unsynced: server.unsynced } }
       if (path === '/api/book/state')
         return {
           data: {
+            id: 'b-1',
             state: server.bookState,
             encrypted: server.encrypted,
             secretsAllowed: server.secretsAllowed,
@@ -90,6 +108,7 @@ const signedOut = {
 const refuse = (code: string) => ({ error: { code, params: {} } })
 
 beforeEach(() => {
+  turnToBook('b-1')
   server.signIn = signedOut
   server.signInError = undefined
   server.signedIn = true
@@ -271,6 +290,131 @@ describe('signing out', () => {
 })
 
 describe('people in Settings', () => {
+  it('offers sharing the current book off by default when adding an account', async () => {
+    server.post.mockResolvedValue({ data: { users: [...server.users] } })
+    renderApp('/settings')
+    expect(await screen.findByRole('checkbox', { name: 'Share the book in use' })).not.toBeChecked()
+  })
+
+  it('shares the current book with a new account when asked', async () => {
+    const newUser = { id: 'u-3', name: 'CANARY_Café', self: false }
+    server.post
+      .mockResolvedValueOnce({ data: { users: [...server.users, newUser] } })
+      .mockResolvedValueOnce({ data: {} })
+    renderApp('/settings')
+    await userEvent.type(await screen.findByLabelText('Name'), ' CANARY_Cafe\u0301 ')
+    await userEvent.type(screen.getByLabelText('New password'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('The same password again'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('Your own password'), 'CANARY_OWN')
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Share the book in use' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await waitFor(() => expect(server.post).toHaveBeenCalledTimes(2))
+    expect(server.post).toHaveBeenNthCalledWith(2, '/api/books/{id}/people', {
+      id: 'u-3',
+      ownPassword: 'CANARY_OWN',
+    })
+  })
+
+  it('lists people for the book in use and offers someone to add', async () => {
+    server.bookPeople = {
+      people: [{ id: 'u-1', name: NAME, self: true, oidc: false }],
+      others: [{ id: 'u-2', name: 'CANARY_Other', self: false, oidc: false }],
+    }
+    renderApp('/settings')
+    expect(
+      await screen.findByRole('heading', { name: 'People who can open this book' }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('button', { name: 'Add CANARY_Other to this book' }),
+    ).toBeInTheDocument()
+  })
+
+  it('adds someone to the book after the own password', async () => {
+    server.post.mockResolvedValue({ data: {} })
+    renderApp('/settings')
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add CANARY_Other to this book' }),
+    )
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.type(dialog.getByLabelText('Your own password'), 'CANARY_OWN')
+    await userEvent.click(dialog.getByRole('button', { name: 'Add' }))
+    expect(server.post).toHaveBeenCalledWith('/api/books/{id}/people', {
+      id: 'u-2',
+      ownPassword: 'CANARY_OWN',
+    })
+  })
+
+  it('lets an OIDC user confirm adding someone without asking for a password', async () => {
+    server.hasSignInPassword = false
+    server.bookPeople = {
+      people: [{ id: 'u-1', name: NAME, self: true, oidc: true }],
+      others: [{ id: 'u-2', name: 'CANARY_Local', self: false, oidc: false }],
+    }
+    server.post.mockResolvedValue({ data: {} })
+    renderApp('/settings')
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add CANARY_Local to this book' }),
+    )
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.queryByLabelText('Your own password')).not.toBeInTheDocument()
+    await userEvent.click(dialog.getByRole('button', { name: 'Add' }))
+    expect(server.post).toHaveBeenCalledWith('/api/books/{id}/people', { id: 'u-2' })
+  })
+
+  it('removes someone from the book after the own password', async () => {
+    server.bookPeople = {
+      people: [
+        { id: 'u-1', name: NAME, self: true, oidc: false },
+        { id: 'u-2', name: 'CANARY_Other', self: false, oidc: false },
+      ],
+      others: [],
+    }
+    server.post.mockResolvedValue({ data: {} })
+    renderApp('/settings')
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Remove CANARY_Other from this book' }),
+    )
+    const dialog = within(await screen.findByRole('dialog'))
+    await userEvent.type(dialog.getByLabelText('Your own password'), 'CANARY_OWN')
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+    expect(server.post).toHaveBeenCalledWith('/api/books/{id}/people/remove', {
+      id: 'u-2',
+      ownPassword: 'CANARY_OWN',
+    })
+  })
+
+  it('explains the effect of removing yourself and shows a password error', async () => {
+    server.bookPeople = {
+      people: [
+        { id: 'u-1', name: NAME, self: true, oidc: false },
+        { id: 'u-2', name: 'CANARY_Other', self: false, oidc: false },
+      ],
+      others: [],
+    }
+    server.post.mockResolvedValue(refuse('SIGN_IN_FAILED'))
+    renderApp('/settings')
+    await userEvent.click(
+      await screen.findByRole('button', { name: `Remove ${NAME} from this book` }),
+    )
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(/You will lose access to this book/)).toBeInTheDocument()
+    await userEvent.type(dialog.getByLabelText('Your own password'), 'CANARY_OWN')
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('The name or the password is wrong.')
+  })
+
+  it('does not offer removing the last person from the book', async () => {
+    server.bookPeople = {
+      people: [{ id: 'u-1', name: NAME, self: true, oidc: false }],
+      others: [],
+    }
+    renderApp('/settings')
+    expect(await screen.findByText(/The last person cannot be removed/)).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: `Remove ${NAME} from this book` }),
+    ).not.toBeInTheDocument()
+  })
+
   it('adds someone after your own password', async () => {
     // The answer is older than the list: someone else was added at the same time.
     server.post.mockImplementation(() => {

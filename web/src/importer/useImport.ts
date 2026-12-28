@@ -334,7 +334,7 @@ export function useImportEvents(): boolean {
         }
         // Another window, or this one, changed a security: read what shows securities again.
         if (message.type === 'change' && message.entity === 'security') {
-          for (const key of ['securities', 'investments', 'portfolio']) {
+          for (const key of ['securities', 'investments', 'investment-transactions', 'portfolio']) {
             void client.invalidateQueries({ queryKey: [key] })
           }
           return

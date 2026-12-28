@@ -382,7 +382,10 @@ head row):
   - *Gain* is not the Portfolio Value report's Unrealised Gain / Loss. It adds the income received: dividends, interest,
     other income less other expense, capital gains distributions, and every reinvested amount. The split security's
     -26,410.00 is -40,410.00 plus seven dividends of 2,000.00. Returned capital and gains on sales are not added.
-    Checked to the cent on the three holdings of its "Investment" account that have income.
+    Checked to the cent on the holdings of its "Investment" account that have income, but for the one with a short
+    sale open (issue 632): that one's 15,527.94 is 187.50 more than its market value less cost (997.44) and its income
+    (14,343.00). 187.50 is the open short unit's proceeds (87.50) and its market value (100.00), so Money seems to
+    count the proceeds and not take the unit's value off **(unverified)**.
   - *Last Tran.* leaves some activities out. It skips reinvested dividends (Index shows its buy, not three later ones),
     and is empty for a holding with only transfers of shares. Which others it skips is **(unverified)**.
 - `TRN.amt` on an investment row is signed from the holding's side (synthetic sample, 2026-12-08, every row): positive

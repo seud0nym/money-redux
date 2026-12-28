@@ -340,7 +340,8 @@ export function EditEntry({ uid, ctx, onCancel, onDelete, ...rest }: EditEntryPr
 export interface ViewEntryProps {
   row: RegisterRow
   ctx: RegisterContext
-  onNew: () => void
+  /** Starts a new transaction, where one can be entered. */
+  onNew?: () => void
   /** Edits the transaction, with its split editor open when asked. */
   onEdit: (split: boolean) => void
   options?: ReactNode

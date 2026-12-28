@@ -263,6 +263,10 @@ final class InvestmentsHandler {
                 security.minorUnits());
         // A quantity shown as 0 is shown with no cost.
         Long cost = f.quantityE8() == 0 ? Long.valueOf(0) : f.costBasisCents();
+        Long gain =
+            security.currency().equals(currency)
+                ? Holdings.difference(f.marketValueCents(), cost)
+                : null;
         HoldingItem item =
             new HoldingItem(
                 security.uid(),
@@ -275,9 +279,9 @@ final class InvestmentsHandler {
                 f.marketValueCents(),
                 cost,
                 f.costMethod(),
-                security.currency().equals(currency)
-                    ? Holdings.difference(f.marketValueCents(), cost)
-                    : null,
+                gain,
+                HeldTotal.gainE6(gain, cost),
+                Holdings.income(activities.getOrDefault(key, List.of())),
                 f.realisedGainCents(),
                 activities.getOrDefault(key, List.of()).stream()
                     .map(Holdings.Activity::postedOn)
@@ -381,6 +385,7 @@ final class InvestmentsHandler {
         costBasis,
         Holdings.difference(marketValue, costBasis),
         Holdings.sum(realised),
+        HeldTotal.of(holdings),
         InvestmentValues.value(valueOnly, currency, cash, marketValue, linkedCash));
   }
 

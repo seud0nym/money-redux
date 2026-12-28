@@ -116,15 +116,15 @@ export function useTxn(uid: string) {
 }
 
 /**
- * Where a transaction is: its account and date. Apart from {@link useTxn}'s read, which an editor opened
+ * Where a transaction is: its account and date, and its kind. Apart from {@link useTxn}'s read, which an editor opened
  * later would otherwise find already made, and out of date.
  */
 export function useTxnPlace(uid: string) {
   return useQuery({
     queryKey: ['transactionPlace', uid],
     queryFn: async ({ signal }) => {
-      const { accountUid, postedOn } = await readTxn(uid, signal)
-      return { accountUid, postedOn }
+      const { accountUid, postedOn, kind } = await readTxn(uid, signal)
+      return { accountUid, postedOn, kind }
     },
     gcTime: 0,
     staleTime: Infinity,

@@ -54,6 +54,9 @@ interface Opening {
  * what is in it.
  *
  * @param startDate the date a new entry starts on until one is saved; today by default
+ * @param newEntries whether a new transaction can be entered; if not, only the rows can be shown,
+ *     edited and deleted
+ * @param onTyped told, as a stable function, whether something not yet saved is typed
  * @param focus whether the new entry takes the focus when the page opens, if nothing has it
  * @param show the uid of a row to show first, if it is in the list once that is read
  * @param onFind for a page with a menu for each row: goes to the page's filter
@@ -65,9 +68,18 @@ export function useEntryPanel(
   {
     startDate,
     focus = false,
+    newEntries = true,
+    onTyped,
     show,
     onFind,
-  }: { startDate?: string; focus?: boolean; show?: string; onFind?: () => void } = {},
+  }: {
+    startDate?: string
+    focus?: boolean
+    newEntries?: boolean
+    onTyped?: (typed: boolean) => void
+    show?: string
+    onFind?: () => void
+  } = {},
 ): EntryPanel {
   const { t } = useTranslation()
   const locale = useFormatLocale()
@@ -90,11 +102,15 @@ export function useEntryPanel(
   // Whether something is typed in the form, the row to open instead once the user has agreed to
   // lose it, and the field to go back to if not.
   const dirty = useRef(false)
-  const onDirty = useCallback((typed: boolean) => {
-    dirty.current = typed
-    // Showing the row waited for would lose it.
-    if (typed) setAwaited(undefined)
-  }, [])
+  const onDirty = useCallback(
+    (typed: boolean) => {
+      dirty.current = typed
+      // Showing the row waited for would lose it.
+      if (typed) setAwaited(undefined)
+      onTyped?.(typed)
+    },
+    [onTyped],
+  )
   const [leaving, setLeaving] = useState<Opening>()
   const lastField = useRef<HTMLElement>(undefined)
   // The uid being edited now: a delete that finishes late must not close another row's editor.
@@ -305,11 +321,11 @@ export function useEntryPanel(
             <ViewEntry
               row={shown}
               ctx={ctx}
-              onNew={startNew}
+              onNew={newEntries ? startNew : undefined}
               onEdit={(split) => open({ row: shown, edit: { split } })}
               options={options}
             />
-          ) : (
+          ) : newEntries ? (
             <EntryForm
               key={`new-${entries}`}
               initial={emptyDraft(entryDate, ctx.currency, typeNames(ctx.kind) && 'out')}
@@ -324,7 +340,7 @@ export function useEntryPanel(
               }}
               onCancel={startNew}
             />
-          )}
+          ) : null}
         </div>
       )}
       {onFind && (
