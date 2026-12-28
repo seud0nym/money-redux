@@ -307,7 +307,8 @@ function AddPerson() {
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault()
-    if (!name.trim() || !own || !password.value) return
+    // Another one added meanwhile would hide how sharing with this one goes.
+    if (share.isPending || !name.trim() || !own || !password.value) return
     const submittedOwn = own
     // How sharing went for the last one added says nothing of this one.
     share.reset()
@@ -368,7 +369,7 @@ function AddPerson() {
         />
         <Button
           type="submit"
-          loading={add.isPending}
+          loading={add.isPending || share.isPending}
           disabled={!name.trim() || !own || !password.value}
           w="fit-content"
         >

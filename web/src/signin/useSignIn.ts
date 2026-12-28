@@ -161,7 +161,7 @@ export function useChangeUsers() {
             })
           : await api.POST('/api/users/remove', { body: { id: input.remove.id, ownPassword } })
       if (error) throw apiError(error)
-      return data?.added
+      return data?.added ?? undefined
     },
     // Not the list in the answer: of two changes at once, the last to answer may be the older.
     onSuccess: () => {

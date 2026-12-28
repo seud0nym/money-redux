@@ -319,9 +319,11 @@ describe('people in Settings', () => {
   })
 
   it('says when the new account was added but the book could not be shared', async () => {
+    let answerSharing: (answer: unknown) => void = () => {}
+    const sharing = new Promise<unknown>((resolve) => (answerSharing = resolve))
     server.post
       .mockResolvedValueOnce({ data: { users: server.users, added: 'u-3' } })
-      .mockResolvedValueOnce(refuse('USER_GONE'))
+      .mockReturnValueOnce(sharing)
     renderApp('/settings')
     await userEvent.type(await screen.findByLabelText('Name'), 'CANARY_New')
     await userEvent.type(screen.getByLabelText('New password'), PASSWORD)
@@ -329,6 +331,14 @@ describe('people in Settings', () => {
     await userEvent.type(screen.getByLabelText('Your own password'), 'CANARY_OWN')
     await userEvent.click(screen.getByRole('checkbox', { name: 'Share the book in use' }))
     await userEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await waitFor(() => expect(server.post).toHaveBeenCalledTimes(2))
+    // Nobody else can be added until it is known, which would hide the refusal: Enter included.
+    await userEvent.type(screen.getByLabelText('Name'), 'CANARY_Next')
+    await userEvent.type(screen.getByLabelText('New password'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('The same password again'), PASSWORD)
+    await userEvent.type(screen.getByLabelText('Your own password'), 'CANARY_OWN{Enter}')
+    expect(server.post).toHaveBeenCalledTimes(2)
+    answerSharing(refuse('USER_GONE'))
     expect(await screen.findByText(/This account has been removed or replaced/)).toBeInTheDocument()
     expect(screen.getByText(/can open no book until someone shares/)).toBeInTheDocument()
   })

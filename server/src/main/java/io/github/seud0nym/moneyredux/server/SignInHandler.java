@@ -12,6 +12,7 @@ import io.javalin.http.Handler;
 import io.javalin.openapi.HttpMethod;
 import io.javalin.openapi.OpenApi;
 import io.javalin.openapi.OpenApiContent;
+import io.javalin.openapi.OpenApiNullable;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
 import java.nio.CharBuffer;
@@ -143,7 +144,8 @@ final class SignInHandler {
    * @param added the {@link UserItem#id} of the account this request made, whose name may not be
    *     quite the one typed; null in every other answer
    */
-  public record UserList(List<UserItem> users, boolean oidc, boolean unsynced, String added) {}
+  public record UserList(
+      List<UserItem> users, boolean oidc, boolean unsynced, @OpenApiNullable String added) {}
 
   @OpenApi(
       path = PATH,
