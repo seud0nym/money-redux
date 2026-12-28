@@ -18,6 +18,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams } from 'react-router-dom'
+import { useUnsavedDraft } from '../app/unsaved'
 import { useAccounts } from '../accounts/useAccounts'
 import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
@@ -145,6 +146,7 @@ function BillForm({
     schedule ? draftFromSchedule(schedule, contextFor(schedule.accountUid ?? '')) : undefined,
   )
   const [draft, setDraft] = useState<ScheduleDraft>(() => stored ?? newSchedule(today()))
+  useUnsavedDraft(draft)
   // A reminder stored with no account may stay without one.
   const withoutAccount = stored !== undefined && !stored.accountUid
   const [error, setError] = useState<unknown>()

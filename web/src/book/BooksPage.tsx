@@ -1,33 +1,63 @@
-import { Alert, Button, Group, Loader, Stack, Text, Title } from '@mantine/core'
+import { Alert, Badge, Button, Group, Loader, Stack, Text, Title } from '@mantine/core'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
-import { type BookItem, useBooks, useShowBook } from './useBook'
+import { shownBook } from '../api/whichBook'
+import { useAskUnsaved } from '../app/useAskUnsaved'
+import { type BookItem, useAddBook, useBooks, useShowBook } from './useBook'
 
 /** States in which there is nothing for a window to show, unless opening the book works now. */
 const NOT_OPENED = new Set<BookItem['state']>(['IN_USE', 'UNREADABLE'])
 
-/**
- * The list of books, while this window shows none; on a server, those that whoever is signed in may
- * open. Each is shown with its state, and a button to open it. A
- * book without a name yet is one that is locked and has not been unlocked since the list was made,
- * or one that is still to be made.
- */
+/** The list of books, while this window shows none. */
 export function BooksPage() {
   const { t } = useTranslation()
-  const { data, error, isPending } = useBooks()
-  const show = useShowBook()
-
-  const open = (book: BookItem) =>
-    show.mutate({ id: book.id, open: data?.oneAtATime === true && book.id !== data.current })
-
-  const failure = show.error ?? error
   return (
     <Stack gap="md">
       <Title order={1}>{t('book.list.title')}</Title>
+      <BookChoice />
+    </Stack>
+  )
+}
+
+/**
+ * The books, each with its state and a button to open it, and a button to make another; on a server,
+ * those that whoever is signed in may open. A
+ * book without a name yet is one that is locked and has not been unlocked since the list was made,
+ * or one that is still to be made.
+ *
+ * @param inBook whether the window shows a book meanwhile: the list says which, and what opening
+ *   another does to it
+ * @param onKeep called when the user would rather keep what they have typed in that book
+ */
+export function BookChoice({ inBook = false, onKeep }: { inBook?: boolean; onKeep?: () => void }) {
+  const { t } = useTranslation()
+  const { data, error, isPending } = useBooks({ poll: true })
+  const show = useShowBook()
+  const add = useAddBook()
+  const [ask, question] = useAskUnsaved(onKeep)
+  const busy = show.isPending || add.isPending
+
+  const open = (book: BookItem) => {
+    add.reset()
+    show.mutate({ id: book.id, open: data?.oneAtATime === true && book.id !== data.current })
+  }
+  const make = () => {
+    show.reset()
+    add.mutate()
+  }
+
+  const failure = show.error ?? add.error ?? error
+  return (
+    <Stack gap="md">
       {data?.books.length === 0 ? (
         <Text>{t('book.list.none')}</Text>
       ) : (
         <Text>{t('book.list.intro')}</Text>
+      )}
+      {inBook && data && (
+        <Text size="sm">
+          {data.oneAtATime ? t('book.list.switchesEverywhere') : t('book.list.switchesHere')}
+        </Text>
       )}
       {failure && (
         <Alert color="red" role="alert">
@@ -50,19 +80,39 @@ export function BooksPage() {
                   {t(`book.list.state.${book.state}`)}
                 </Text>
               </div>
-              <Button
-                variant="light"
-                aria-label={t('book.list.openNamed', { name })}
-                disabled={blocked || (show.isPending && show.variables.id !== book.id)}
-                loading={show.isPending && show.variables.id === book.id}
-                onClick={() => open(book)}
-              >
-                {t('book.list.open')}
-              </Button>
+              {inBook && book.id === shownBook() ? (
+                <Badge color="gray" variant="light" flex="none">
+                  {t('book.list.shown')}
+                </Badge>
+              ) : (
+                <Button
+                  variant="light"
+                  flex="none"
+                  aria-label={t('book.list.openNamed', { name })}
+                  disabled={blocked || (busy && show.variables?.id !== book.id)}
+                  loading={show.isPending && show.variables.id === book.id}
+                  onClick={() => ask(() => open(book))}
+                >
+                  {t('book.list.open')}
+                </Button>
+              )}
             </Group>
           )
         })}
       </Stack>
+      <Stack gap="xs">
+        <Text size="sm">{t('book.list.newIntro')}</Text>
+        <Button
+          variant="default"
+          w="fit-content"
+          loading={add.isPending}
+          disabled={show.isPending}
+          onClick={() => ask(make)}
+        >
+          {t('book.list.new')}
+        </Button>
+      </Stack>
+      {question}
     </Stack>
   )
 }

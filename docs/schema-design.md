@@ -2347,7 +2347,7 @@ the routes), with Settings → Security in the web:
 
 #### D18.9 Default for new books (Confirmed: encrypted, with a confirmed opt-out)
 
-> **With several books** (`docs/architecture.md`, Several books; built in issue #614, without a screen yet), setup is also how each further book is made, in a folder of its own.
+> **With several books** (`docs/architecture.md`, Several books; built in issues #614 and #618), setup is also how each further book is made, in a folder of its own.
 > `NO_BOOK` then means that the list is empty, or that a new book is being set up. A further book that has no name yet is
 > deleted when its setup is given up, or by the next start; the first one stays, and is asked for its name.
 

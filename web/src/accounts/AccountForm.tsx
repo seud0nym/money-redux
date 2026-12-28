@@ -16,6 +16,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams } from 'react-router-dom'
+import { useUnsavedDraft } from '../app/unsaved'
 import { ApiError, apiError, errorText } from '../api/errors'
 import { useCurrencyCodes, useMinorUnits } from '../api/useCurrencies'
 import { today } from '../lib/date'
@@ -130,6 +131,7 @@ function AccountForm({
   const navigate = useNavigate()
   const save = useSaveAccount()
   const [draft, setDraft] = useState(initial)
+  useUnsavedDraft(draft)
   const [error, setError] = useState<unknown>()
   const editing = account !== undefined
   const s = sectionsFor(draft.kind)

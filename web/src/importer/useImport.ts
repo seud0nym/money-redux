@@ -16,6 +16,7 @@ import { refreshAfterBill } from '../bills/useBills'
 import {
   applyBookStatus,
   BOOK_STATE_KEY,
+  BOOKS_KEY,
   forgetUnreachableBook,
   type BookStatus,
   type Secret,
@@ -351,6 +352,11 @@ export function useImportEvents(): boolean {
           ]) {
             void client.invalidateQueries({ queryKey: [key] })
           }
+          return
+        }
+        // The book was renamed.
+        if (message.type === 'change' && message.entity === 'book') {
+          void client.invalidateQueries({ queryKey: BOOKS_KEY })
           return
         }
         // A statement changed, and with it the cleared state of its account's transactions.

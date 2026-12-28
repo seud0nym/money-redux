@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
+import { hasUnsaved } from '../app/unsaved'
 import { createQueryClient } from '../api/queryClient'
 import { seedCurrencies } from '../test/currencies'
 import { createI18n } from '../i18n'
@@ -288,6 +289,7 @@ describe('investments page', () => {
     await userEvent.clear(within(section).getByLabelText('Date'))
     await userEvent.type(within(section).getByLabelText('Date'), '2026-03-04')
     await userEvent.type(within(section).getByLabelText('Value (USD)'), '2,500.50')
+    expect(hasUnsaved()).toBe(true)
     await userEvent.click(within(section).getByRole('button', { name: 'Record valuation' }))
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith('/api/accounts/{uid}/valuations', {

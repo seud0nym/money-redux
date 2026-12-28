@@ -49,6 +49,7 @@ export function NewBookFields({
       />
       <TextInput
         label={t('import.newBook.name')}
+        description={t('import.newBook.nameHint')}
         value={draft.name}
         onChange={(e) => draft.setName(e.currentTarget.value)}
         maxLength={MAX_BOOK_NAME}

@@ -336,6 +336,24 @@ public final class Books implements AutoCloseable {
     }
   }
 
+  /**
+   * On a server: notes that someone closed the book they used, so that their next window shows the
+   * list. The book stays open, for the others and for the app's own work.
+   *
+   * @throws ApiException 404 {@code NOT_FOUND}: there is no such book, or not for this person; 409
+   *     {@code NO_BOOK} as {@link #close(String)}
+   */
+  BookStatus closeFor(String id, Context ctx) {
+    ServedBook book = known(id);
+    requireOpenTo(book, SignIn.person(ctx));
+    BookHolder holder = book.holderOrNull();
+    if (holder != null && (holder.state() == BookState.NO_BOOK || holder.isUnfinished())) {
+      throw new ApiException(409, ErrorCode.NO_BOOK, Map.of());
+    }
+    list.closedBy(SignIn.subject(ctx), id);
+    return book.status();
+  }
+
   private static void close(ServedBook book) {
     BookHolder holder = book.holder();
     try {
@@ -513,7 +531,21 @@ public final class Books implements AutoCloseable {
   /** As above for a WebSocket's upgrade; null for a window that shows the list. */
   ServedBook ofSocket(Context ctx) {
     String id = ctx.queryParam(SOCKET_PARAM);
+    requireNotClosed(id, ctx);
     return SOCKET_NO_BOOK.equals(id) ? null : named(id, SignIn.person(ctx));
+  }
+
+  /**
+   * On a server, for what a new window asks before it knows its book: one that names none is not
+   * for the only book there is, if whoever is signed in closed that on purpose. The window then
+   * shows the list.
+   *
+   * @throws ApiException 400 {@code BOOK_NOT_NAMED}
+   */
+  void requireNotClosed(String id, Context ctx) {
+    if (id == null && !isStandalone() && list != null && list.isClosedBy(SignIn.subject(ctx))) {
+      throw new ApiException(400, ErrorCode.BOOK_NOT_NAMED, Map.of());
+    }
   }
 
   private ServedBook named(String id, String person) {

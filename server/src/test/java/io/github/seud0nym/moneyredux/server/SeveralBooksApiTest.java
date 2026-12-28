@@ -751,13 +751,62 @@ class SeveralBooksApiTest {
   }
 
   @Test
-  void aServerHasNoRoutesToOpenOrCloseABook() throws Exception {
+  void aServerHasNoRouteToOpenABook() throws Exception {
     twoPlainBooks(Map.of());
     serve();
 
     assertEquals(404, post("/api/books/" + ID_B + "/open", null, null).status());
-    assertEquals(404, post("/api/books/" + ID_B + "/close", null, null).status());
     assertEquals("OPEN", listed(ID_B));
+  }
+
+  @Test
+  void closingOnAServerLeavesTheBookOpenAndANewWindowShowsTheList() throws Exception {
+    twoPlainBooks(Map.of());
+    serve();
+    ok(get("/api/accounts", ID_B));
+    List<String> window = connect(ID_B);
+    awaitFirstState(window, ID_B, "UNLOCKED");
+
+    // Not the one used last: the other is still in use.
+    ok(post("/api/books/" + ID_A + "/close", null, null));
+    assertEquals(ID_B, current());
+
+    assertEquals(
+        "UNLOCKED",
+        ok(post("/api/books/" + ID_B + "/close", null, null)).required("state").asText());
+    assertNull(current());
+    assertEquals("OPEN", listed(ID_B));
+    assertFalse(toldState(window, ID_B, "CLOSED"));
+    serve();
+    assertNull(current());
+
+    ok(get("/api/accounts", ID_B));
+    assertEquals(ID_B, current());
+  }
+
+  @Test
+  void theOnlyBookOnAServerIsNotShownToANewWindowOnceItWasClosed() throws Exception {
+    plainBook(fileA(), NAME_A);
+    writeList(Map.of(), entryA());
+    serve();
+    ok(get("/api/book/state", null));
+    ok(get("/api/accounts", null));
+    ok(post("/api/books/" + ID_A + "/close", null, null));
+
+    assertError(get("/api/book/state", null), 400, "BOOK_NOT_NAMED");
+    assertHandshakeRefused(null, 400);
+    ok(get("/api/book/state", ID_A));
+
+    // A script that names no book goes on working, and that is a use of the book.
+    ok(get("/api/accounts", null));
+    ok(get("/api/book/state", null));
+  }
+
+  @Test
+  void closingAnUnknownBookOnAServerIsNotFound() throws Exception {
+    twoPlainBooks(Map.of());
+    serve();
+    assertError(post("/api/books/" + UNKNOWN_ID + "/close", null, null), 404, "NOT_FOUND");
   }
 
   // ---- standalone ----

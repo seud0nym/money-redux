@@ -4,6 +4,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { vi } from 'vitest'
+import { hasUnsaved } from '../app/unsaved'
 import { createQueryClient } from '../api/queryClient'
 import { createI18n } from '../i18n'
 import { FORMAT_SETTINGS_KEY } from './FormatSettings'
@@ -64,12 +65,14 @@ describe('SettingsPage', () => {
     const user = userEvent.setup()
     const locale = await screen.findByLabelText('Locale')
     await user.clear(locale)
+    expect(hasUnsaved()).toBe(true)
     await user.type(locale, 'en-AU')
     await user.selectOptions(screen.getByLabelText('Financial year starts in'), 'July')
     await user.selectOptions(screen.getByLabelText('First day of the week'), 'Monday')
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument()
+    expect(hasUnsaved()).toBe(false)
     expect(put).toHaveBeenCalledWith('/api/settings', {
       body: { locale: 'en-AU', fyStartMonth: 7, fyStartDay: 1, firstDayOfWeek: 1, version: 10 },
     })

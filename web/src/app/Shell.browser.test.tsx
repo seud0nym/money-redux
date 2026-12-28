@@ -14,9 +14,9 @@ vi.mock('../api/client', () => ({
   api: {
     GET: vi.fn(async (path: string) => {
       let data: unknown = { status: 'ok' }
-      // Encrypted, so that Lock now is in the header too: the most it holds.
+      // Encrypted and signed in, so that Lock now and Sign out are in the header too: the most it holds.
       if (path === '/api/book/state')
-        data = { state: 'UNLOCKED', encrypted: true, secretsAllowed: true }
+        data = { state: 'UNLOCKED', encrypted: true, secretsAllowed: true, signedIn: true }
       else if (path === '/api/accounts') data = { groups: [], accounts: [] }
       else if (path === '/api/bills') data = { bills: [] }
       return { data, error: undefined }
@@ -135,7 +135,7 @@ describe.each(['en', PSEUDO_LOCALE])('header layout (%s)', (language) => {
     await vi.waitFor(async () => {
       await resize(WIDEST)
       expect(header().textContent).toContain(server)
-      expect(headerItems().filter((e) => e.matches('button'))).toHaveLength(2)
+      expect(headerItems().filter((e) => e.matches('button'))).toHaveLength(4)
       expect(header().querySelector('img')!.naturalWidth).toBeGreaterThan(0)
     })
 
@@ -143,14 +143,17 @@ describe.each(['en', PSEUDO_LOCALE])('header layout (%s)', (language) => {
 
     await resize(width)
     expect(fullMenu()!.querySelectorAll('a')).toHaveLength(ENTRY_COUNT)
-    // The entries, the logo, the server's state, Lock now and the theme button.
-    expect(headerItems()).toHaveLength(ENTRY_COUNT + 4)
+    // The entries, the logo, the server's state, the book's menu, Lock now, Sign out and the theme button.
+    expect(headerItems()).toHaveLength(ENTRY_COUNT + 6)
     expect(faults()).toEqual([])
 
     await resize(width - 1)
     expect(fullMenu()).toBeNull()
-    // The menu button, the logo, Lock now and the theme button.
-    expect(headerItems()).toHaveLength(4)
+    // The menu button, the logo, the book's menu, Lock now, Sign out and the theme button.
+    expect(headerItems()).toHaveLength(6)
+    expect(faults()).toEqual([])
+
+    await resize(NARROWEST)
     expect(faults()).toEqual([])
   })
 })
