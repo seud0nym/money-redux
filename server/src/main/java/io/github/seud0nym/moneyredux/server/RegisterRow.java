@@ -16,6 +16,8 @@ import java.util.List;
  * @param categoryPath that category's names from the top level down; empty when it is null
  * @param transfer the single split's other side (a transfer or an investment cash leg), or, for an
  *     investment row with no splits, the row holding its cash leg; null otherwise
+ * @param investment whether it is an investment activity or holds the cash of one, on any of its
+ *     lines: a write to it is refused ({@link ErrorCode#INVESTMENT_TXN})
  */
 public record RegisterRow(
     String uid,
@@ -33,4 +35,5 @@ public record RegisterRow(
     int splitCount,
     @OpenApiNullable String categoryUid,
     List<String> categoryPath,
-    @OpenApiNullable RegisterTransfer transfer) {}
+    @OpenApiNullable RegisterTransfer transfer,
+    boolean investment) {}

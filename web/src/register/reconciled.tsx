@@ -1,4 +1,4 @@
-import { List, Stack, Text } from '@mantine/core'
+import { Button, Group, List, Modal, Stack, Text } from '@mantine/core'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '../api/errors'
 import { formatDate } from '../lib/date'
@@ -83,5 +83,55 @@ export function ReconciledQuestion({
         </Text>
       )}
     </Stack>
+  )
+}
+
+/** Asks whether to make a change to reconciled transactions; closed while there is none to ask about. */
+export function ReconciledModal({
+  change,
+  accounts,
+  pending,
+  onCancel,
+  onConfirm,
+}: {
+  change: ReconciledChange | undefined
+  accounts: { uid?: string; name?: string }[]
+  /** Whether the confirmed change is being made. */
+  pending: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <Modal
+      opened={change !== undefined}
+      onClose={() => {
+        if (!pending) onCancel()
+      }}
+      title={t('register.entry.reconciled.title')}
+      closeButtonProps={{ 'aria-label': t('register.entry.close') }}
+    >
+      {change && (
+        <Stack>
+          <ReconciledQuestion change={change} accounts={accounts} />
+          <Group justify="end">
+            {/* Each question takes focus, so that a second Enter does not answer the next one. */}
+            <Button
+              key={change.confirm}
+              variant="default"
+              autoFocus
+              disabled={pending}
+              onClick={onCancel}
+              data-autofocus
+            >
+              {t('register.entry.cancel')}
+            </Button>
+            <Button loading={pending} onClick={onConfirm}>
+              {t('register.entry.reconciled.change')}
+            </Button>
+          </Group>
+        </Stack>
+      )}
+    </Modal>
   )
 }

@@ -1,18 +1,20 @@
 import { Alert, Button, Group, Loader, Stack, Text, TextInput, Title } from '@mantine/core'
-import { useDebouncedValue } from '@mantine/hooks'
+import { useDebouncedValue, useHotkeys } from '@mantine/hooks'
 import { IconPencil, IconScale } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { useAccount, useAccounts } from '../accounts/useAccounts'
 import { useMinorUnits } from '../api/useCurrencies'
 import { RowAction } from '../app/RowAction'
 import { canReconcile } from '../reconcile/statement'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { AccountSwitcher } from './AccountSwitcher'
+import { TXN_PARAM } from './place'
 import { RegisterGrid } from './RegisterGrid'
 import classes from './RegisterPage.module.css'
+import { useTxnPlace } from './useEntry'
 import { useEntryPanel } from './useEntryPanel'
 import { useRegister } from './useRegister'
 import type { Jump, Range } from './useRegister'
@@ -23,16 +25,37 @@ const DEBOUNCE_MS = 200
 /**
  * One account's register, opening at the newest rows, with the entry row under it: a new
  * transaction, the row selected, or the row being edited (Enter or a double click on a row; Delete
- * deletes one).
+ * deletes one). A row's menu has these and more. An address that names a transaction
+ * ({@link TXN_PARAM}) opens the register at it.
  */
 export function RegisterPage() {
   const { uid = '' } = useParams()
+  const txn = useSearchParams()[0].get(TXN_PARAM)
   // Keyed by account, so that nothing selected, edited or typed in one account's register is
   // carried into another's.
+  if (txn) return <RegisterAtTxn key={`${uid} ${txn}`} uid={uid} txn={txn} />
   return <AccountRegister key={uid} uid={uid} />
 }
 
-function AccountRegister({ uid }: { uid: string }) {
+/** The register at one of its transactions, whose date is read first. */
+function RegisterAtTxn({ uid, txn }: { uid: string; txn: string }) {
+  const { t } = useTranslation()
+  const { data, isPending } = useTxnPlace(txn)
+  // Kept from the first answer: the register opens once, however often the transaction is read.
+  const [start, setStart] = useState<Start>()
+  if (!start && !isPending) {
+    setStart(
+      data?.accountUid === uid && data.postedOn ? { uid: txn, date: data.postedOn } : 'not-found',
+    )
+  }
+  if (!start) return <Loader aria-label={t('register.loading')} />
+  return <AccountRegister uid={uid} start={start} />
+}
+
+/** The transaction to open a register at, or that it was not found. */
+type Start = { uid: string; date: string } | 'not-found'
+
+function AccountRegister({ uid, start }: { uid: string; start?: Start }) {
   const { t } = useTranslation()
   const locale = useFormatLocale()
   const account = useAccount(uid)
@@ -40,7 +63,8 @@ function AccountRegister({ uid }: { uid: string }) {
   const minorUnits = units.data
 
   const [dates, setDates] = useState<Omit<Range, 'q'>>({})
-  const [jump, setJump] = useState<Jump>()
+  const at = start === 'not-found' ? undefined : start
+  const [jump, setJump] = useState<Jump | undefined>(at && { ...at, seq: 0 })
   // Counts every jump, and is never reset: a repeated jump is always a new read.
   const jumps = useRef(0)
   const [jumpDate, setJumpDate] = useState('')
@@ -49,6 +73,28 @@ function AccountRegister({ uid }: { uid: string }) {
   const range: Range = { ...dates, q: q || undefined }
 
   const gridRef = useRef<HTMLDivElement>(null)
+  const filterRef = useRef<HTMLInputElement>(null)
+  const find = () => {
+    filterRef.current?.focus()
+    filterRef.current?.select()
+  }
+  // The browser's own search would miss the rows out of view. Asked again from the filter, or from a
+  // dialog, it is the browser's.
+  useHotkeys(
+    [
+      [
+        'mod+F',
+        (e) => {
+          const focused = document.activeElement
+          if (focused === filterRef.current || focused?.closest('[role="dialog"]')) return
+          e.preventDefault()
+          find()
+        },
+        { preventDefault: false },
+      ],
+    ],
+    [],
+  )
   const accounts = useAccounts()
   const summary = accounts.data?.accounts?.find((a) => a.uid === uid)
   const reconcilable = account.data && summary && canReconcile(summary)
@@ -69,7 +115,14 @@ function AccountRegister({ uid }: { uid: string }) {
   }, [readKey])
   const pages = register.data?.pages
   const rows = useMemo(() => (pages ?? []).flatMap((p) => p.rows ?? []), [pages])
-  const panel = useEntryPanel(uid, gridRef, rows, { focus: true })
+  const panel = useEntryPanel(uid, gridRef, rows, { focus: !at, show: at?.uid, onFind: find })
+  // Opened at a transaction, the list has the focus, for its keys.
+  const listed = pages !== undefined && minorUnits !== undefined
+  useEffect(() => {
+    if (at && listed && document.activeElement === document.body) {
+      gridRef.current?.focus({ preventScroll: true })
+    }
+  }, [at, listed])
   // The read whose rows are on screen: the last one, while a changed filter is read.
   const [shownKey, setShownKey] = useState(readKey)
   if (shownKey !== readKey && !register.isPlaceholderData) setShownKey(readKey)
@@ -143,6 +196,7 @@ function AccountRegister({ uid }: { uid: string }) {
       </Group>
       <Group align="end" wrap="wrap">
         <TextInput
+          ref={filterRef}
           label={t('register.filter')}
           value={text}
           onChange={(e) => setText(e.currentTarget.value)}
@@ -176,6 +230,7 @@ function AccountRegister({ uid }: { uid: string }) {
           <Loader size="sm" aria-label={t('register.loadingMore')} />
         )}
       </Group>
+      {start === 'not-found' && <Alert color="yellow">{t('register.txnNotFound')}</Alert>}
       {(register.isError || failedPrevious || failedNext) && (
         <Alert color="red">
           <Group justify="space-between">
@@ -215,6 +270,8 @@ function AccountRegister({ uid }: { uid: string }) {
             onSelect={panel.select}
             onEdit={panel.edit}
             onDelete={panel.remove}
+            onMenu={panel.openMenu}
+            startAt={jump?.uid}
             gridRef={gridRef}
           />
           {empty && <Text c="dimmed">{q ? t('register.noMatches') : t('register.empty')}</Text>}

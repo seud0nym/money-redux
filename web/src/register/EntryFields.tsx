@@ -31,10 +31,21 @@ export interface EntryHeadProps {
   onNew?: () => void
   onEdit?: () => void
   typeRef?: Ref<HTMLDivElement>
+  /** A button to put after New and Edit. */
+  options?: ReactNode
 }
 
 /** The top of the entry form: what it holds, the type and the buttons that change what it holds. */
-export function EntryHead({ title, draft, ctx, onType, onNew, onEdit, typeRef }: EntryHeadProps) {
+export function EntryHead({
+  title,
+  draft,
+  ctx,
+  onType,
+  onNew,
+  onEdit,
+  typeRef,
+  options,
+}: EntryHeadProps) {
   const { t } = useTranslation()
   const names = typeNames(ctx.kind)
   return (
@@ -52,6 +63,7 @@ export function EntryHead({ title, draft, ctx, onType, onNew, onEdit, typeRef }:
         <Button size="xs" variant="default" disabled={!onEdit} onClick={onEdit}>
           {t('register.entry.edit')}
         </Button>
+        {options}
       </Group>
     </div>
   )

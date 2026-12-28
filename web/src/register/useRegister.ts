@@ -34,6 +34,8 @@ export interface LoadedPage extends Page {
 export interface Jump {
   date: string
   seq: number
+  /** The transaction on that date to open at. */
+  uid?: string
 }
 
 async function get(

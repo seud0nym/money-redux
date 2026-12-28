@@ -20,8 +20,8 @@ backups.
 
 - **Import from Microsoft Money:** accounts, transactions, splits, transfers, categories, payees, investments, loans,
   scheduled bills and budgets. Import a newer copy of the file later, and the book follows it.
-- **Accounts and transactions:** a register with keyboard entry; add, edit and close accounts; tidy payees and
-  categories.
+- **Accounts and transactions:** a register with keyboard entry and a menu on each transaction; add, edit and close
+  accounts; tidy payees and categories.
 - **Bills and deposits,** and a cash-flow forecast over several accounts.
 - **Balance** an account against a bank or card statement.
 - **Investments:** holdings, gains and market value, with prices you type in.

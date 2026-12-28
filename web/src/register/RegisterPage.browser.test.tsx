@@ -41,6 +41,7 @@ const rows = Array.from({ length: ROWS }, (_, i) => ({
   categoryUid: null,
   categoryPath: [],
   transfer: null,
+  investment: false,
 }))
 
 function detail(uid: string) {
@@ -220,6 +221,62 @@ it('keeps the list still when a row is selected, so that a double click finds it
   await settle()
   expect(grid().clientHeight).toBe(height)
   expect(row.getBoundingClientRect().top).toBe(top)
+})
+
+describe("a transaction's menu", () => {
+  const edge = 8
+
+  async function menuBox() {
+    const menu = await screen.findByRole('menu')
+    // It fades in where it stays.
+    await waitFor(() => expect(getComputedStyle(menu).opacity).toBe('1'))
+    const box = menu.getBoundingClientRect()
+    expect(
+      isWithin(box, { top: 0, left: 0, bottom: root.clientHeight, right: root.clientWidth }),
+    ).toBe(true)
+    return box
+  }
+
+  it('opens where the row is clicked', async () => {
+    await open(1366, 650)
+    const row = screen.getByText(payee(ROWS - 3)).closest<HTMLElement>('[role="row"]')!
+    const { left, top } = row.getBoundingClientRect()
+    await userEvent.click(row, { button: 'right', position: { x: 300, y: 10 } })
+    const box = await menuBox()
+    expect(Math.abs(box.left - (left + 300))).toBeLessThan(edge)
+    // Below the point, or above it where there is no room below.
+    const y = top + 10
+    expect(Math.min(Math.abs(box.top - y), Math.abs(box.bottom - y))).toBeLessThan(edge)
+  })
+
+  it('opens beside the selected row by its keys', async () => {
+    await open(1366, 650)
+    const row = screen.getByText(payee(ROWS - 3)).closest<HTMLElement>('[role="row"]')!
+    await userEvent.click(row)
+    await userEvent.keyboard('{Shift>}{F10}{/Shift}')
+    const box = await menuBox()
+    const { top, bottom } = row.getBoundingClientRect()
+    expect(Math.min(Math.abs(box.top - bottom), Math.abs(box.bottom - top))).toBeLessThan(edge)
+  })
+
+  it.each([
+    [1366, 650],
+    [360, 740],
+  ])('opens beside its button in the form (%i by %i)', async (width, height) => {
+    await open(width, height)
+    await userEvent.click(screen.getByText(payee(ROWS - 3)))
+    const button = await screen.findByRole('button', { name: 'Options' })
+    await userEvent.click(button)
+    const box = await menuBox()
+    const { top, bottom, left, right } = button.getBoundingClientRect()
+    expect(Math.min(Math.abs(box.top - bottom), Math.abs(box.bottom - top))).toBeLessThan(edge)
+    expect(box.left).toBeLessThan(right)
+    expect(box.right).toBeGreaterThan(left)
+
+    // Pressed again, it closes.
+    await userEvent.click(button)
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+  })
 })
 
 it('keeps the form in view with the filters on two lines', async () => {

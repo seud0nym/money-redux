@@ -635,6 +635,7 @@ class RegisterApiTest {
     assertEquals(bills, t.get("categoryUid").asText());
     assertEquals(1, t.get("categoryPath").size());
     assertEquals("CANARY_BILLS", t.get("categoryPath").get(0).asText());
+    assertFalse(t.get("investment").asBoolean());
   }
 
   @Test
@@ -700,6 +701,9 @@ class RegisterApiTest {
     assertEquals(a, ts.get("accountUid").asText());
     assertEquals("CANARY_CHEQUE", ts.get("accountName").asText());
     assertEquals(outTxn, ts.get("txnUid").asText());
+
+    assertFalse(fromA.get("investment").asBoolean());
+    assertFalse(fromS.get("investment").asBoolean());
   }
 
   @Test
@@ -766,6 +770,37 @@ class RegisterApiTest {
     assertEquals(bank, t2.get("accountUid").asText());
     assertEquals("CANARY_CHEQUE", t2.get("accountName").asText());
     assertEquals(cashTxn, t2.get("txnUid").asText());
+
+    assertTrue(cashRow.get("investment").asBoolean());
+    assertTrue(invRow.get("investment").asBoolean());
+  }
+
+  @Test
+  void aSplitTransactionWithAnyLineOfInvestmentCashIsMarkedInvestment() throws Exception {
+    String bank = account("CANARY_CHEQUE", "bank");
+    String shares = account("CANARY_SHARES", "investment");
+    String invTxn = txn(shares, "2024-12-31", "investment", 0, 0, null, null, null);
+    exec(
+        "insert into investment_txn(txn_id, security_id, activity, total_cents)"
+            + " values (?, null, 'dividend', 4200)",
+        id("txn", invTxn));
+    String mixed = txn(bank, "2024-12-31", 4_100);
+    split(mixed, 0, -100, null);
+    exec(
+        "insert into txn_split(uid, txn_id, line_no, amount_cents, investment_txn_id)"
+            + " values (?, ?, 1, 4200, ?)",
+        Uid.next(),
+        id("txn", mixed),
+        id("txn", invTxn));
+    String ordinary = txn(bank, "2025-01-01", -300);
+    split(ordinary, 0, -100, null);
+    split(ordinary, 1, -200, null);
+
+    JsonNode page = get(reg(bank), 200);
+
+    assertEquals(2, rowOf(page, mixed).get("splitCount").asInt());
+    assertTrue(rowOf(page, mixed).get("investment").asBoolean());
+    assertFalse(rowOf(page, ordinary).get("investment").asBoolean());
   }
 
   // ---- 8. errors -------------------------------------------------------------------------------

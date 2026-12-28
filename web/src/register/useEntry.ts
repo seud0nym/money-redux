@@ -3,6 +3,9 @@ import type { QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { ApiError, apiError } from '../api/errors'
 import type { components } from '../api/schema'
+import type { EntryContext } from './draft'
+import { markedInput } from './mark'
+import type { Mark } from './mark'
 
 export type TxnDetail = components['schemas']['TxnDetail']
 export type TxnInput = components['schemas']['TxnInput']
@@ -92,20 +95,39 @@ export async function readLast(payeeUid: string, accountUid: string): Promise<Pa
   return data
 }
 
+async function readTxn(uid: string, signal?: AbortSignal): Promise<TxnDetail> {
+  const { data, error } = await api.GET('/api/transactions/{uid}', {
+    params: { path: { uid } },
+    signal,
+  })
+  if (error || !data) throw apiError(error)
+  return data
+}
+
 /** One transaction with its lines, for editing. Read afresh each time an editor opens. */
 export function useTxn(uid: string) {
   return useQuery({
     queryKey: ['transaction', uid],
-    queryFn: async ({ signal }) => {
-      const { data, error } = await api.GET('/api/transactions/{uid}', {
-        params: { path: { uid } },
-        signal,
-      })
-      if (error || !data) throw apiError(error)
-      return data
-    },
+    queryFn: ({ signal }) => readTxn(uid, signal),
     gcTime: 0,
     staleTime: 0,
+    retry: false,
+  })
+}
+
+/**
+ * Where a transaction is: its account and date. Apart from {@link useTxn}'s read, which an editor opened
+ * later would otherwise find already made, and out of date.
+ */
+export function useTxnPlace(uid: string) {
+  return useQuery({
+    queryKey: ['transactionPlace', uid],
+    queryFn: async ({ signal }) => {
+      const { accountUid, postedOn } = await readTxn(uid, signal)
+      return { accountUid, postedOn }
+    },
+    gcTime: 0,
+    staleTime: Infinity,
     retry: false,
   })
 }
@@ -168,6 +190,20 @@ export function isUidInUse(err: unknown): boolean {
   return err instanceof ApiError && err.code === 'UID_IN_USE'
 }
 
+async function replaceTxn(
+  uid: string,
+  version: number,
+  body: TxnInput,
+  confirmReconciled: number | undefined,
+): Promise<TxnDetail> {
+  const { data, error } = await api.PUT('/api/transactions/{uid}', {
+    params: { path: { uid }, query: { version, confirmReconciled } },
+    body,
+  })
+  if (error || !data) throw apiError(error)
+  return data
+}
+
 /**
  * Creates or replaces a transaction in the account; a new payee is created by the same write. A new
  * transaction carries the uid its draft was made with (`input.uid`), so sending it again after a
@@ -177,17 +213,12 @@ export function useSaveTxn(accountUid: string) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: async ({ uid, version, confirmReconciled, input }: Save): Promise<TxnDetail> => {
-      const body = input
       if (uid && version === undefined) throw new ApiError('UNKNOWN')
-      const { data, error } = uid
-        ? await api.PUT('/api/transactions/{uid}', {
-            params: { path: { uid }, query: { version: version as number, confirmReconciled } },
-            body,
-          })
-        : await api.POST('/api/accounts/{uid}/transactions', {
-            params: { path: { uid: accountUid } },
-            body,
-          })
+      if (uid) return replaceTxn(uid, version as number, input, confirmReconciled)
+      const { data, error } = await api.POST('/api/accounts/{uid}/transactions', {
+        params: { path: { uid: accountUid } },
+        body: input,
+      })
       if (error || !data) throw apiError(error)
       return data
     },
@@ -224,6 +255,26 @@ export function useDeleteTxn() {
       })
       if (error || !response.ok) throw apiError(error)
     },
+    onSuccess: () => refresh(client),
+  })
+}
+
+/** A transaction to mark, at the version of the row shown: a stale one is refused (`STALE`). */
+export interface Marking {
+  uid: string
+  version: number
+  mark: Mark
+  ctx: EntryContext
+  /** As for a save. */
+  confirmReconciled?: number
+}
+
+/** Marks a transaction, which is read first: a write replaces all of it, and a row holds only a part. */
+export function useMarkTxn() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ uid, version, mark, ctx, confirmReconciled }: Marking) =>
+      replaceTxn(uid, version, markedInput(await readTxn(uid), mark, ctx), confirmReconciled),
     onSuccess: () => refresh(client),
   })
 }

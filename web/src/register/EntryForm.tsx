@@ -1,6 +1,6 @@
-import { Alert, Button, Checkbox, Group, Loader, Modal, Paper, Stack, Text } from '@mantine/core'
+import { Alert, Button, Checkbox, Group, Loader, Paper, Stack, Text } from '@mantine/core'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent, KeyboardEvent } from 'react'
+import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useUnsaved } from '../app/unsaved'
 import { errorText } from '../api/errors'
@@ -19,7 +19,7 @@ import type { Draft, RegisterContext } from './draft'
 import classes from './Entry.module.css'
 import { EntryFields, EntryHead } from './EntryFields'
 import type { AccountSummary } from './pickers'
-import { ReconciledQuestion, reconciledChange } from './reconciled'
+import { reconciledChange, ReconciledModal } from './reconciled'
 import type { ReconciledChange } from './reconciled'
 import { SplitEditor } from './SplitEditor'
 import { focusType } from './TypeSelector'
@@ -51,6 +51,8 @@ export interface EntryFormProps {
   onDirty?: (dirty: boolean) => void
   /** Open the split editor at once. */
   startSplit?: boolean
+  /** The button of the transaction's menu, put beside New and Edit. */
+  options?: ReactNode
 }
 
 /**
@@ -71,6 +73,7 @@ export function EntryForm({
   autoFocus,
   onDirty,
   startSplit = false,
+  options,
 }: EntryFormProps) {
   const { t } = useTranslation()
   const [start] = useState(initial)
@@ -184,6 +187,7 @@ export function EntryForm({
             draft={draft}
             ctx={ctx}
             typeRef={typeRef}
+            options={options}
             onType={(type) => setDraft((d) => ({ ...d, type, typePicked: true }))}
           />
           <EntryFields
@@ -265,41 +269,15 @@ export function EntryForm({
           setSplitOpen(false)
         }}
       />
-      <Modal
-        opened={asking !== undefined}
-        onClose={() => {
-          if (!save.isPending) setAsking(undefined)
-        }}
-        title={t('register.entry.reconciled.title')}
-        closeButtonProps={{ 'aria-label': t('register.entry.close') }}
-      >
-        {asking && (
-          <Stack>
-            <ReconciledQuestion change={asking.change} accounts={accounts} />
-            <Group justify="end">
-              {/* Each question takes focus, so that a second Enter does not answer the next one. */}
-              <Button
-                key={asking.change.confirm}
-                variant="default"
-                autoFocus
-                disabled={save.isPending}
-                onClick={() => setAsking(undefined)}
-                data-autofocus
-              >
-                {t('register.entry.cancel')}
-              </Button>
-              <Button
-                loading={save.isPending}
-                onClick={() =>
-                  send({ ...asking.request, confirmReconciled: asking.change.confirm })
-                }
-              >
-                {t('register.entry.reconciled.change')}
-              </Button>
-            </Group>
-          </Stack>
-        )}
-      </Modal>
+      <ReconciledModal
+        change={asking?.change}
+        accounts={accounts}
+        pending={save.isPending}
+        onCancel={() => setAsking(undefined)}
+        onConfirm={() =>
+          asking && send({ ...asking.request, confirmReconciled: asking.change.confirm })
+        }
+      />
     </Paper>
   )
 }
@@ -365,10 +343,11 @@ export interface ViewEntryProps {
   onNew: () => void
   /** Edits the transaction, with its split editor open when asked. */
   onEdit: (split: boolean) => void
+  options?: ReactNode
 }
 
 /** The entry row showing the transaction selected in the register, read only. */
-export function ViewEntry({ row, ctx, onNew, onEdit }: ViewEntryProps) {
+export function ViewEntry({ row, ctx, onNew, onEdit, options }: ViewEntryProps) {
   const { t } = useTranslation()
   const draft = useMemo(() => draftFromRow(row, ctx), [row, ctx])
   const title = t('register.entry.viewTitle')
@@ -382,6 +361,7 @@ export function ViewEntry({ row, ctx, onNew, onEdit }: ViewEntryProps) {
             ctx={ctx}
             onNew={onNew}
             onEdit={() => onEdit(false)}
+            options={options}
           />
           <EntryFields draft={draft} ctx={ctx} />
           <Group justify="space-between" className={classes.foot}>
