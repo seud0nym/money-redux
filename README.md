@@ -23,7 +23,7 @@ backups.
 - **Accounts and transactions:** a register with keyboard entry; add, edit and close accounts; tidy payees and
   categories.
 - **Bills and deposits,** and a cash-flow forecast over several accounts.
-- **Reconciliation** of an account against a bank or card statement.
+- **Balance** an account against a bank or card statement.
 - **Investments:** holdings, gains and market value, with prices you type in.
 - **A Home page** with favourite accounts, coming bills, the forecast, spending and investments.
 - **Several books,** each with its own password: open one, switch to another, or start a new one. On a server, each person

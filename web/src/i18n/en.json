@@ -158,9 +158,9 @@
       "relatedHint": "Linking a bank or cash account leaves it out of the forecast. To put it back, turn on Include in forecast on that account.",
       "cardSection": "Credit card",
       "dayHint": "1 to 31, or -1 for the last day of the month",
-      "paymentRuleHint": "What a bill that pays this card pays. The statement balance needs a statement closing day.",
+      "paymentRuleHint": "What a bill that pays this card pays. If no payment rule is set, the first payment after a finished statement uses that statement's entered minimum. The statement balance needs a statement closing day.",
       "paymentRuleName": {
-        "bill": "As the bill says",
+        "bill": "Bill amount",
         "statement_balance": "Statement balance"
       },
       "kindName": {
@@ -542,7 +542,7 @@
     "OIDC_SIGN_IN_FAILED": "The sign-in was not completed. Try again. If it keeps failing, whoever runs the server can find the reason in its log.",
     "OIDC_USER_NOT_ALLOWED": "You are signed in to the sign-on service, but this server does not let you in. Ask whoever runs it.",
     "OIDC_UNAVAILABLE": "The sign-on service could not be reached, or is not set up correctly. Try again later. Whoever runs the server can find the reason in its log.",
-    "ACCOUNT_NOT_RECONCILABLE": "This account is not reconciled against statements.",
+    "ACCOUNT_NOT_RECONCILABLE": "This account cannot be balanced against statements.",
     "STATEMENT_UNFINISHED": "The account has an unfinished statement: finish or discard it first.",
     "STATEMENT_FINISHED": "This statement is finished, so it can only be undone.",
     "STATEMENT_NOT_BALANCED": "The difference is not zero.",
@@ -577,7 +577,7 @@
       "copied": "Copied",
       "optional": "You can skip this: the import works without it, but account numbers are left empty."
     },
-    "reimportNotice": "Importing this book’s Money file again puts what came from Money back to what the file says. Any merges, renames, moves and added aliases made here to Money’s payees and categories are undone, so while you still import from Money, make those changes there. Reconciling done here in Money’s accounts is undone too: their statements are removed, and what is cleared or reconciled is again what Money says.",
+    "reimportNotice": "Importing this book’s Money file again puts what came from Money back to what the file says. Any merges, renames, moves and added aliases made here to Money’s payees and categories are undone, so while you still import from Money, make those changes there. Balancing done here in Money’s accounts is undone too: their statements are removed, and what is cleared or reconciled is again what Money says.",
     "file": "Money file",
     "password": "Password (if the file has one)",
     "bookPasswordKept": "This book keeps its own password. The Money file’s password is used only to read the file, so if you have changed it in Money, the book’s password stays as it was.",
@@ -1386,8 +1386,9 @@
     }
   },
   "reconcile": {
-    "start": "Reconcile",
-    "title": "Reconcile {{account}}",
+    "start": "Balance this account",
+    "startNamed": "Balance {{name}}",
+    "title": "Balance {{account}}",
     "back": "Back to the register",
     "loading": "Loading the statement",
     "opening": "Opening balance",
@@ -1415,7 +1416,7 @@
     "ticked_one": "{{number}} ticked",
     "ticked_other": "{{number}} ticked",
     "hint": "Click C, or press Space on the selected row, to tick it. Enter edits the row and Delete deletes it.",
-    "nothing": "Nothing is left to reconcile.",
+    "nothing": "Nothing is left to balance.",
     "finish": "Finish",
     "finished": "The statement is finished.",
     "changeDetails": "Change details",

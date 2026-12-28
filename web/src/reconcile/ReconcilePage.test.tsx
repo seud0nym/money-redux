@@ -271,7 +271,7 @@ function show(path = `/accounts/${ACCOUNT}/reconcile`) {
   const client = createQueryClient()
   seedCurrencies(client)
   client.setQueryData(FORMAT_SETTINGS_KEY, { locale: 'en-US' })
-  return render(
+  const view = render(
     <I18nextProvider i18n={createI18n('en')}>
       <QueryClientProvider client={client}>
         <MantineProvider>
@@ -287,6 +287,7 @@ function show(path = `/accounts/${ACCOUNT}/reconcile`) {
       </QueryClientProvider>
     </I18nextProvider>,
   )
+  return { client, view }
 }
 
 const sent = (method: string, path: string) =>
@@ -310,19 +311,30 @@ const difference = () => screen.getByRole('status', { name: 'Difference' })
 const box = (payee: string) => screen.getByRole('checkbox', { name: new RegExp(payee) })
 
 describe('starting a reconciliation', () => {
-  it('is offered in the register of an account that can be reconciled', async () => {
+  it('uses balance words on the balancing page', async () => {
+    show()
+    expect(
+      await screen.findByRole('heading', { name: 'Balance Canary Account' }),
+    ).toBeInTheDocument()
+  })
+
+  it('offers balance and edit icons in the register of a balanceable account', async () => {
     show(`/accounts/${ACCOUNT}`)
-    expect(await screen.findByRole('link', { name: 'Reconcile' })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: 'Balance Canary Account' })).toHaveAttribute(
       'href',
       `/accounts/${ACCOUNT}/reconcile`,
+    )
+    expect(screen.getByRole('link', { name: 'Edit Canary Account' })).toHaveAttribute(
+      'href',
+      `/accounts/${ACCOUNT}/edit`,
     )
   })
 
   it('is not offered in an investment account', async () => {
     kind = 'investment'
     show(`/accounts/${ACCOUNT}`)
-    await screen.findByRole('link', { name: /Edit/ })
-    expect(screen.queryByRole('link', { name: 'Reconcile' })).toBeNull()
+    await screen.findByRole('link', { name: 'Edit Canary Account' })
+    expect(screen.queryByRole('link', { name: 'Balance Canary Account' })).toBeNull()
   })
 
   it('offers the reconciled balance as the opening balance, and says by how much another differs', async () => {
@@ -475,17 +487,25 @@ describe('ticking off', () => {
 
   it('finishes only at zero, then lists the statement', async () => {
     const user = userEvent.setup()
-    show()
+    const { client } = show()
+    client.setQueryData(['bills'], [])
+    client.setQueryData(['forecast'], { lines: [] })
     await toTicks(user)
     expect(screen.getByRole('button', { name: 'Finish' })).toBeDisabled()
     await user.click(box('Canary Rent'))
     await user.click(box('Canary Shop'))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Finish' })).toBeEnabled())
     expect(screen.queryByRole('button', { name: 'Enter adjustment' })).toBeNull()
+    client.setQueryData(['bills'], [])
+    client.setQueryData(['forecast'], { lines: [] })
     await user.click(screen.getByRole('button', { name: 'Finish' }))
     expect(await screen.findByText('The statement is finished.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
     expect(field('Opening balance')).toHaveValue('87.50')
+    await waitFor(() => {
+      expect(client.getQueryState(['bills'])?.isInvalidated).toBe(true)
+      expect(client.getQueryState(['forecast'])?.isInvalidated).toBe(true)
+    })
   })
 
   it('enters an adjustment in the category picked', async () => {
@@ -510,7 +530,7 @@ describe('ticking off', () => {
     show()
     await toTicks(user)
     await user.click(screen.getByRole('button', { name: 'Postpone' }))
-    expect(await screen.findByRole('link', { name: 'Reconcile' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Balance Canary Account' })).toBeInTheDocument()
     expect(sent('DELETE', '/api/statements/{uid}')).toHaveLength(0)
   })
 
@@ -642,7 +662,7 @@ describe('after something changed elsewhere', () => {
     await user.click(box('Canary Rent'))
     await user.click(box('Canary Shop'))
     await user.click(screen.getByRole('button', { name: 'Postpone' }))
-    await screen.findByRole('link', { name: 'Reconcile' })
+    await screen.findByRole('link', { name: 'Balance Canary Account' })
     release()
     await waitFor(() => expect(sent('POST', '/api/statements/{uid}/ticks')).toHaveLength(2))
     expect(sent('POST', '/api/statements/{uid}/ticks')[1].init.params).toMatchObject({
