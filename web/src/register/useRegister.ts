@@ -54,6 +54,8 @@ export interface LoadedPage<Row> extends Page<Row> {
 export interface Jump {
   date: string
   seq: number
+  /** The transaction on that date to open at. */
+  uid?: string
 }
 
 const getRegister: GetPage<RegisterRow> = async (uid, query, signal) => {

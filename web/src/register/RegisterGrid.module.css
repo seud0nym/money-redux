@@ -56,6 +56,14 @@
   text-overflow: ellipsis;
 }
 
+/* Holding a row opens its menu, rather than selecting its text. */
+@media (pointer: coarse) {
+  .grid[data-menu] .row {
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
+
 /* The selected row, which is the newest when the register opens: a grey tint and a bar at its
    start. Not the primary colour, whose red would read as a warning. */
 .row[aria-selected='true'] {

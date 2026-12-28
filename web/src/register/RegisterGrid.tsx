@@ -7,6 +7,7 @@ import { formatMoney } from '../lib/money'
 import { Amount } from '../app/Amount'
 import { ListGrid, listFeatures } from './ListGrid'
 import type { ListGridProps } from './ListGrid'
+import { stateOf } from './mark'
 import classes from './RegisterGrid.module.css'
 import type { RegisterRow } from './useRegister'
 
@@ -104,7 +105,7 @@ export function RegisterGrid({ currency, digits, locale, tick, ...grid }: Regist
         id: 'cleared',
         header: () => t('register.column.clearedShort'),
         cell: ({ row: { original: r } }) => {
-          const state = r.voided ? 'void' : r.clearedState
+          const state = stateOf(r)
           if (state !== 'void' && state !== 'cleared' && state !== 'reconciled') return null
           return (
             <span title={t(`register.state.${state}.name`)}>

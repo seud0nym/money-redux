@@ -2,9 +2,11 @@ import { Alert, Button, Group, Modal, Stack, Text } from '@mantine/core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import { useAccount, useAccounts } from '../accounts/useAccounts'
 import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
+import { useAskUnsaved } from '../app/useAskUnsaved'
 import { today } from '../lib/date'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { emptyDraft } from './draft'
@@ -13,22 +15,28 @@ import { EditEntry, EntryForm, ViewEntry } from './EntryForm'
 import { typeNames } from './entryTypes'
 import { ReconciledQuestion, reconciledChange } from './reconciled'
 import type { ReconciledChange } from './reconciled'
+import { atTransaction } from './place'
+import { TxnMenu } from './TxnMenu'
+import type { Box } from './TxnMenu'
 import { isStale, useDeleteTxn, useRefresh } from './useEntry'
 import type { Deletion } from './useEntry'
+import { useMarkAs } from './useMarkAs'
 import type { RegisterRow } from './useRegister'
 
 /** The entry row and delete question of an account's transaction list. */
 export interface EntryPanel {
   /**
    * Shows a row in the entry form, read only, asking first if that would lose what is typed there.
-   * A row only `ticked` is not shown then, and nothing is asked.
+   * A row selected `quietly` is not shown then, and nothing is asked.
    */
-  select: (row: RegisterRow, ticked?: boolean) => void
+  select: (row: RegisterRow, quietly?: boolean) => void
   /** Opens a row in the entry form to edit it, asking first in the same way. */
   edit: (row: RegisterRow) => void
   /** Asks to delete a row. */
   remove: (row: RegisterRow) => void
-  /** The entry row (with its failure notice) and the delete dialog. */
+  /** Opens a row's menu beside a box in the window. */
+  openMenu: (row: RegisterRow, at: Box) => void
+  /** The entry row (with its failure notice), the menu and the dialogs. */
   element: ReactNode
   /** What the entry form knows of the account; undefined until it is read. */
   ctx: RegisterContext | undefined
@@ -50,6 +58,8 @@ interface Opening {
  *     edited and deleted
  * @param onTyped told, as a stable function, whether something not yet saved is typed
  * @param focus whether the new entry takes the focus when the page opens, if nothing has it
+ * @param show the uid of a row to show first, if it is in the list once that is read
+ * @param onFind for a page with a menu for each row: goes to the page's filter
  */
 export function useEntryPanel(
   uid: string,
@@ -60,11 +70,15 @@ export function useEntryPanel(
     focus = false,
     newEntries = true,
     onTyped,
+    show,
+    onFind,
   }: {
     startDate?: string
     focus?: boolean
     newEntries?: boolean
     onTyped?: (typed: boolean) => void
+    show?: string
+    onFind?: () => void
   } = {},
 ): EntryPanel {
   const { t } = useTranslation()
@@ -80,12 +94,19 @@ export function useEntryPanel(
   const [selected, setSelected] = useState<string>()
   const shown = selected === undefined ? undefined : rows.find((r) => r.uid === selected)
   if (selected !== undefined && !shown && !editing) setSelected(undefined)
+  const [awaited, setAwaited] = useState(show)
+  if (awaited !== undefined && rows.length > 0) {
+    setAwaited(undefined)
+    if (rows.some((r) => r.uid === awaited)) setSelected(awaited)
+  }
   // Whether something is typed in the form, the row to open instead once the user has agreed to
   // lose it, and the field to go back to if not.
   const dirty = useRef(false)
   const onDirty = useCallback(
     (typed: boolean) => {
       dirty.current = typed
+      // Showing the row waited for would lose it.
+      if (typed) setAwaited(undefined)
       onTyped?.(typed)
     },
     [onTyped],
@@ -137,6 +158,26 @@ export function useEntryPanel(
     }
   }, [uid, currency, kind, accountsLoaded, minorUnits, locale, accountList, t])
 
+  // The row whose menu is open, or was last, where, and what gets the focus back from it.
+  const [menu, setMenu] = useState<{ uid?: string; at: Box; from: HTMLElement | null }>()
+  const [menuOpened, setMenuOpened] = useState(false)
+  // Whether the menu was open as Options was pressed, which has closed it before the click.
+  const optionsPressed = useRef(false)
+  const menuRow = menu && rows.find((r) => r.uid === menu.uid)
+  const navigate = useNavigate()
+  const [askUnsaved, unsavedQuestion] = useAskUnsaved(() => lastField.current?.focus())
+  const [markAs, canMark, markDialogs] = useMarkAs(ctx, accountList, (marked) => {
+    // An editor open on it would be refused as stale. One with something typed is left to say so.
+    if (editingUid.current !== marked || dirty.current) return
+    refresh(marked)
+    setReloads((n) => n + 1)
+  })
+
+  function openMenu(row: RegisterRow, at: Box, from: HTMLElement | null) {
+    setMenu({ uid: row.uid, at, from })
+    setMenuOpened(true)
+  }
+
   function open({ row, edit }: Opening) {
     setSelected(row.uid)
     setEditing(edit && row.uid ? { uid: row.uid, split: edit.split } : undefined)
@@ -149,6 +190,9 @@ export function useEntryPanel(
     if (dirty.current) setLeaving(opening)
     else open(opening)
   }
+
+  const editRow = (row: RegisterRow) => openAsking({ row, edit: { split: false } })
+  const removeRow = (row: RegisterRow) => askDelete(row.uid, row.version, false)
 
   function keepTyping() {
     setLeaving(undefined)
@@ -219,6 +263,28 @@ export function useEntryPanel(
     gridRef.current?.focus()
   }
 
+  const options = onFind && (
+    <Button
+      size="xs"
+      variant="default"
+      disabled={!shown || editing !== undefined}
+      aria-haspopup="menu"
+      aria-expanded={menuOpened}
+      onPointerDown={() => {
+        optionsPressed.current = menuOpened
+      }}
+      onClick={(e) => {
+        const closed = optionsPressed.current
+        optionsPressed.current = false
+        if (shown && !closed) {
+          openMenu(shown, e.currentTarget.getBoundingClientRect(), e.currentTarget)
+        }
+      }}
+    >
+      {t('register.menu.options')}
+    </Button>
+  )
+
   const element = (
     <>
       {accounts.isError && !accountsLoaded && (
@@ -245,6 +311,7 @@ export function useEntryPanel(
               accounts={accountList}
               autoFocus
               startSplit={editing.split}
+              options={options}
               onDirty={onDirty}
               onSaved={endEdit}
               onCancel={endEdit}
@@ -256,6 +323,7 @@ export function useEntryPanel(
               ctx={ctx}
               onNew={newEntries ? startNew : undefined}
               onEdit={(split) => open({ row: shown, edit: { split } })}
+              options={options}
             />
           ) : newEntries ? (
             <EntryForm
@@ -264,6 +332,7 @@ export function useEntryPanel(
               ctx={ctx}
               accounts={accountList}
               autoFocus={focusEntry}
+              options={options}
               onDirty={onDirty}
               onSaved={(_, draft) => {
                 setEntryDate(draft.postedOn)
@@ -274,6 +343,25 @@ export function useEntryPanel(
           ) : null}
         </div>
       )}
+      {onFind && (
+        <TxnMenu
+          row={menuRow}
+          at={menu?.at}
+          opened={menuOpened}
+          onClose={() => setMenuOpened(false)}
+          focusBack={() => menu?.from?.focus({ preventScroll: true })}
+          onEdit={editRow}
+          onDelete={removeRow}
+          onGoTo={(accountUid, txnUid) =>
+            askUnsaved(() => void navigate(atTransaction(accountUid, txnUid)))
+          }
+          onMark={markAs}
+          canMark={canMark}
+          onFind={onFind}
+        />
+      )}
+      {markDialogs}
+      {unsavedQuestion}
       {/* The second click of a double click is not an answer. */}
       <Modal
         opened={leaving !== undefined}
@@ -334,11 +422,12 @@ export function useEntryPanel(
   )
 
   return {
-    select: (row, ticked) => {
-      if (!ticked || !dirty.current) openAsking({ row })
+    select: (row, quietly) => {
+      if (!quietly || !dirty.current) openAsking({ row })
     },
-    edit: (row) => openAsking({ row, edit: { split: false } }),
-    remove: (row) => askDelete(row.uid, row.version, false),
+    edit: editRow,
+    remove: removeRow,
+    openMenu: (row, at) => openMenu(row, at, gridRef.current),
     element,
     ctx,
   }

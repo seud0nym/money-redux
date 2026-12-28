@@ -1,11 +1,13 @@
-import { useMergedRef } from '@mantine/hooks'
+import { useLongPress, useMergedRef } from '@mantine/hooks'
 import { tableFeatures, useTable } from '@tanstack/react-table'
 import type { ColumnDef, RowData } from '@tanstack/react-table'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import type { Range } from '@tanstack/react-virtual'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent, ReactNode, Ref } from 'react'
+import type { KeyboardEvent, MouseEvent, ReactNode, Ref, TouchEvent } from 'react'
+import { LONG_PRESS_MS } from '../app/RowAction'
 import classes from './RegisterGrid.module.css'
+import type { Box } from './TxnMenu'
 
 export const ROW_HEIGHT = 32
 export const HEADER_HEIGHT = 36
@@ -45,14 +47,16 @@ export interface ListGridProps<Row extends ListRow> {
   loadPrevious: () => void
   loadNext: () => void
   /**
-   * A row the user selects, by a click or the keys that move; `ticked` when the click was on its box.
-   * Not the row the grid opens at.
+   * A row the user selects, by a click or the keys that move; `quietly` when that was only on the way
+   * to something else: ticking its box or opening its menu. Not the row the grid opens at.
    */
-  onSelect?: (row: Row, ticked?: boolean) => void
+  onSelect?: (row: Row, quietly?: boolean) => void
   /** Enter or a double click on a row: edit it. */
   onEdit?: (row: Row) => void
   /** Delete on a row: delete it (after asking). */
   onDelete?: (row: Row) => void
+  /** A right click or a long press on a row, or the menu key: open its menu beside the box. */
+  onMenu?: (row: Row, at: Box) => void
   /** The grid's focusable element, to give focus back to it. */
   gridRef?: Ref<HTMLDivElement>
   /** A column shown as a box, ticked by a click on it, or by Space on the selected row. */
@@ -67,6 +71,11 @@ export interface ListGridProps<Row extends ListRow> {
   }
   /** A row to select and scroll to; a new object asks again. */
   goTo?: { uid: string }
+  /**
+   * The row to open at, if it is there, rather than the first or the last. The grid then takes the
+   * focus, for its keys, if nothing has it.
+   */
+  startAt?: string
 }
 
 /**
@@ -92,9 +101,11 @@ export function ListGrid<Row extends ListRow>({
   onSelect,
   onEdit,
   onDelete,
+  onMenu,
   gridRef,
   tick,
   goTo,
+  startAt,
 }: ListGridProps<Row>) {
   const idPrefix = useId()
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -109,9 +120,10 @@ export function ListGrid<Row extends ListRow>({
   const count = tableRows.length
 
   // The active row, by id, so that rows added above it do not move it.
-  const [activeId, setActiveId] = useState<string | undefined>(() =>
-    landing === 'end' ? tableRows[count - 1]?.id : tableRows[0]?.id,
-  )
+  const [activeId, setActiveId] = useState<string | undefined>(() => {
+    if (tableRows.some((r) => r.id === startAt)) return startAt
+    return landing === 'end' ? tableRows[count - 1]?.id : tableRows[0]?.id
+  })
   const activeIndex = useMemo(
     () => (activeId === undefined ? -1 : tableRows.findIndex((r) => r.id === activeId)),
     [tableRows, activeId],
@@ -158,12 +170,16 @@ export function ListGrid<Row extends ListRow>({
   useLayoutEffect(() => {
     if (landed.current) return
     landed.current = true
-    if (count > 0) {
+    if (startAt !== undefined && activeId === startAt) {
+      virtualizer.scrollToIndex(activeIndex, { align: 'center' })
+      if (document.activeElement === document.body)
+        scrollRef.current?.focus({ preventScroll: true })
+    } else if (count > 0) {
       virtualizer.scrollToIndex(landing === 'end' ? count - 1 : 0, {
         align: landing === 'end' ? 'end' : 'start',
       })
     }
-  }, [count, landing, virtualizer])
+  }, [count, landing, virtualizer, startAt, activeId, activeIndex])
 
   const gone = useRef(goTo)
   useEffect(() => {
@@ -222,7 +238,86 @@ export function ListGrid<Row extends ListRow>({
     onSelect?.(tableRows[target].original)
   }
 
+  /** The row an event is on; none for the heading or the space under the rows. */
+  function rowAt(target: EventTarget) {
+    const id = (target as Element).closest('[role="row"]')?.id
+    return id ? tableRows.find((r) => rowId(r.id) === id) : undefined
+  }
+
+  function openMenu(row: (typeof tableRows)[number], at: Box) {
+    setActiveId(row.id)
+    onSelect?.(row.original, true)
+    onMenu?.(row.original, at)
+  }
+
+  /** The selected row's menu, beside the row, which is brought into view. */
+  function openActiveMenu() {
+    const grid = scrollRef.current
+    if (!grid || activeIndex < 0) return
+    virtualizer.scrollToIndex(activeIndex, { align: 'auto' })
+    const { left, top, bottom } = grid.getBoundingClientRect()
+    const rowTop = top + HEADER_HEIGHT + activeIndex * rowHeight - grid.scrollTop
+    openMenu(tableRows[activeIndex], {
+      left: Math.max(0, left),
+      top: Math.max(top + HEADER_HEIGHT, Math.min(rowTop, bottom - rowHeight)),
+      width: 0,
+      height: rowHeight,
+    })
+  }
+
+  // A long press: Android asks for the menu itself, perhaps before this has counted it, and an
+  // iPhone never does.
+  const touching = useRef(false)
+  const held = useRef(false)
+  const press = useLongPress(
+    (e) => {
+      const touch = (e as TouchEvent).touches[0]
+      const row = e.target && rowAt(e.target)
+      if (held.current || !touch || !row) return
+      held.current = true
+      openMenu(row, { left: touch.clientX, top: touch.clientY, width: 0, height: 0 })
+    },
+    {
+      threshold: LONG_PRESS_MS,
+      events: ['touch'],
+      cancelOnMove: true,
+      onStart: () => {
+        touching.current = true
+        held.current = false
+      },
+      onFinish: (e) => {
+        // Letting go would otherwise click on the row, and close the menu.
+        if (held.current && e.cancelable) e.preventDefault()
+        touching.current = false
+        held.current = false
+      },
+      onCancel: () => {
+        touching.current = false
+        held.current = false
+      },
+    },
+  )
+
+  function onContextMenu(e: MouseEvent<HTMLDivElement>) {
+    const row = rowAt(e.target)
+    if (row) {
+      e.preventDefault()
+      if (held.current) return
+      held.current = touching.current
+      openMenu(row, { left: e.clientX, top: e.clientY, width: 0, height: 0 })
+    } else if (e.target === e.currentTarget && e.button !== 2) {
+      // Asked for by a key, which is on the grid, as its rows never have the focus.
+      e.preventDefault()
+      openActiveMenu()
+    }
+  }
+
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (onMenu && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) {
+      e.preventDefault()
+      openActiveMenu()
+      return
+    }
     const active = activeIndex >= 0 ? tableRows[activeIndex].original : undefined
     if (active && e.key === 'Enter' && onEdit) {
       e.preventDefault()
@@ -269,6 +364,8 @@ export function ListGrid<Row extends ListRow>({
       aria-activedescendant={activeIndex >= 0 ? rowId(tableRows[activeIndex].id) : undefined}
       tabIndex={0}
       onKeyDown={onKeyDown}
+      data-menu={onMenu !== undefined || undefined}
+      {...(onMenu && { ...press, onContextMenu })}
     >
       <div
         role="row"

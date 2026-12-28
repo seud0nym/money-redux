@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter, useLocation } from 'react-router-dom'
@@ -91,6 +91,8 @@ function ledgerRow(uid: string, over: Record<string, unknown> = {}) {
 let ledgers: Record<string, ReturnType<typeof ledgerRow>[]> = {}
 let holdings: Record<string, unknown>[] = []
 let investment: Record<string, unknown> = {}
+/** What a transaction read by its uid is. */
+let txnDetails: Record<string, unknown> = {}
 /** Paths that answer with an error. */
 let failing: string[] = []
 
@@ -123,6 +125,8 @@ function answer(path: string, init: Init = {}): unknown {
       return page(ledgers[uid] ?? [])
     case TXNS:
       return page(txns)
+    case '/api/transactions/{uid}':
+      return { uid, splits: [], version: 1, ...(txnDetails[uid] as object) }
     case '/api/investments':
       return {
         accounts: [
@@ -230,6 +234,7 @@ beforeEach(() => {
   ledgers = {}
   holdings = []
   investment = {}
+  txnDetails = {}
   failing = []
   get.mockReset()
   get.mockImplementation(async (path: string, init?: Init) =>
@@ -429,6 +434,81 @@ describe('investment transactions', () => {
         }),
       ),
     )
+  })
+})
+
+describe('an address that names a transaction', () => {
+  const activity = { accountUid: 'i-1', postedOn: '2026-02-01', kind: 'investment' }
+
+  beforeEach(() => {
+    txns = [
+      txn('t-1', { postedOn: '2026-02-01', memo: 'Canary first' }),
+      txn('t-2', { postedOn: '2026-02-01', memo: 'Canary second' }),
+      txn('t-3', { memo: 'Canary newest' }),
+    ]
+    txnDetails = { 't-2': activity }
+  })
+
+  async function expectAtSecond() {
+    const grid = await txnGrid()
+    expect(within(grid).getByRole('row', { selected: true })).toHaveAttribute('aria-rowindex', '3')
+    expect(detail('Memo')).toBe('Canary second')
+    expect(grid).toHaveFocus()
+    expect(get).toHaveBeenCalledWith(
+      TXNS,
+      expect.objectContaining({
+        params: { path: { uid: 'i-1' }, query: expect.objectContaining({ from: '2026-02-01' }) },
+      }),
+    )
+  }
+
+  it('opens the investment transactions at it, with its details', async () => {
+    renderAt('/accounts/i-1?txn=t-2')
+    await expectAtSecond()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(detail('Memo')).toBe('Canary newest')
+  })
+
+  it('is where Go to account goes from the cash of an investment transaction', async () => {
+    ledgers = {
+      'c-1': [
+        ledgerRow('x-2', {
+          payeeName: 'Canary Dividend',
+          investment: true,
+          transfer: { accountUid: 'i-1', accountName: 'Canary Shares', txnUid: 't-2' },
+        }),
+      ],
+    }
+    renderAt('/accounts/i-1/cash')
+    fireEvent.contextMenu(within(await ledger()).getByText('Canary Dividend'))
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Go to account: Canary Shares' }),
+    )
+    await expectAtSecond()
+    expect(address()).toBe('/accounts/i-1')
+  })
+
+  it('opens the ledger of the account’s own cash at one that is not an investment transaction', async () => {
+    txnDetails = { 'l-1': { accountUid: 'i-1', postedOn: '2026-02-01', kind: 'standard' } }
+    ledgers = {
+      'i-1': [
+        ledgerRow('l-1', { postedOn: '2026-02-01', memo: 'Canary own' }),
+        ledgerRow('l-2', { memo: 'Canary later' }),
+      ],
+    }
+    renderAt('/accounts/i-1?txn=l-1')
+    const grid = await ledger()
+    expect(address()).toBe('/accounts/i-1/cash/i-1')
+    expect(within(grid).getByRole('row', { selected: true })).toHaveTextContent('Canary own')
+    expect(await screen.findByRole('form', { name: 'Selected transaction' })).toBeInTheDocument()
+  })
+
+  it('shows the newest and says so when the transaction is in another account', async () => {
+    txnDetails = { 't-2': { ...activity, accountUid: 'i-9' } }
+    renderAt('/accounts/i-1?txn=t-2')
+    await txnGrid()
+    expect(screen.getByText(/^That transaction could not be found/)).toBeInTheDocument()
+    expect(detail('Memo')).toBe('Canary newest')
   })
 })
 

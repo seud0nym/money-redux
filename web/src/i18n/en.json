@@ -251,6 +251,9 @@
     },
     "pathSeparator": " : ",
     "state": {
+      "uncleared": {
+        "name": "Unreconciled"
+      },
       "cleared": {
         "mark": "C",
         "name": "Cleared"
@@ -275,6 +278,20 @@
     "empty": "No transactions.",
     "noMatches": "No transactions match the filter.",
     "retry": "Try again",
+    "txnNotFound": "That transaction could not be found in this account. The newest transactions are shown instead.",
+    "menu": {
+      "name": "Transaction options",
+      "options": "Options",
+      "goToAccount": "Go to account: {{account}}",
+      "markAs": "Mark as",
+      "markFailed": "The transaction was not changed",
+      "find": "Find a transaction",
+      "keys": {
+        "edit": "Enter",
+        "delete": "Delete",
+        "find": "Ctrl+F"
+      }
+    },
     "entry": {
       "newTitle": "New transaction",
       "editTitle": "Edit transaction",

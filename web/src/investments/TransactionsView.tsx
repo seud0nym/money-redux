@@ -9,6 +9,7 @@ import { Amount } from '../app/Amount'
 import { dateFormatter } from '../lib/date'
 import { ListGrid, listFeatures } from '../register/ListGrid'
 import gridClasses from '../register/RegisterGrid.module.css'
+import type { Start } from '../register/place'
 import { ListControls, usePagedList } from '../register/usePagedList'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { TransactionDetails } from './TransactionDetails'
@@ -38,18 +39,23 @@ const TWO_LINES = 48
 
 const NUMERIC = new Set(['quantity', 'price', 'total'])
 
-/** An investment account's transactions, the account's value, and the details of the one selected. */
-export function TransactionsView({ account }: { account: Account }) {
+/**
+ * An investment account's transactions, the account's value, and the details of the one selected.
+ *
+ * @param start the transaction to open at, rather than the newest
+ */
+export function TransactionsView({ account, start }: { account: Account; start?: Start }) {
   const { t } = useTranslation()
   const locale = useFormatLocale()
   const units = useMinorUnits().data
-  const list = usePagedList(INVESTMENT_TXNS, account.uid ?? '')
+  const list = usePagedList(INVESTMENT_TXNS, account.uid ?? '', start)
   const { currency, rows, shownKey } = list
   // The row shown below: the one the grid opens at, until another is selected.
   const [selected, setSelected] = useState<{ key: string; uid?: string }>()
   if (currency !== undefined && selected?.key !== shownKey) {
-    const at = list.grid.landing === 'end' ? rows.length - 1 : 0
-    setSelected({ key: shownKey, uid: rows[at]?.uid })
+    const { startAt, landing } = list.grid
+    const at = rows.find((r) => r.uid === startAt) ?? rows.at(landing === 'end' ? -1 : 0)
+    setSelected({ key: shownKey, uid: at?.uid })
   }
   const shown = rows.find((r) => r.uid === selected?.uid)
 

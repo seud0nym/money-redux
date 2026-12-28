@@ -136,8 +136,16 @@ final class RegisterHandler {
   /** The cursors of a page: null where there are no more rows that way. */
   record Cursors(String prev, String next) {}
 
-  /** What a single split says about its row. */
-  private record SplitInfo(int count, String categoryUid, List<String> path, RegisterTransfer to) {}
+  /**
+   * What a row's splits say about it: how many, whether one is investment cash, and of a single one
+   * more.
+   */
+  private record SplitInfo(
+      int count,
+      boolean investmentCash,
+      String categoryUid,
+      List<String> path,
+      RegisterTransfer to) {}
 
   @OpenApi(
       path = PATH,
@@ -405,7 +413,8 @@ final class RegisterHandler {
       if (!voided) {
         balance = Math.addExact(balance, amount);
       }
-      SplitInfo s = splits.getOrDefault(id, new SplitInfo(0, null, List.of(), cashLegs.get(id)));
+      SplitInfo s =
+          splits.getOrDefault(id, new SplitInfo(0, false, null, List.of(), cashLegs.get(id)));
       rows.add(
           new RegisterRow(
               r.get(TXN.UID),
@@ -423,7 +432,8 @@ final class RegisterHandler {
               s.count(),
               s.categoryUid(),
               s.path(),
-              s.to()));
+              s.to(),
+              "investment".equals(r.get(TXN.KIND)) || s.investmentCash()));
     }
     return rows;
   }
@@ -514,7 +524,7 @@ final class RegisterHandler {
       return out;
     }
     List<Long> singles = new ArrayList<>();
-    dsl.select(TXN_SPLIT.TXN_ID, DSL.count())
+    dsl.select(TXN_SPLIT.TXN_ID, DSL.count(), DSL.count(TXN_SPLIT.INVESTMENT_TXN_ID))
         .from(TXN_SPLIT)
         .where(TXN_SPLIT.TXN_ID.in(txnIds))
         .groupBy(TXN_SPLIT.TXN_ID)
@@ -524,7 +534,8 @@ final class RegisterHandler {
               if (r.value2() == 1) {
                 singles.add(r.value1());
               } else {
-                out.put(r.value1(), new SplitInfo(r.value2(), null, List.of(), null));
+                out.put(
+                    r.value1(), new SplitInfo(r.value2(), r.value3() > 0, null, List.of(), null));
               }
             });
     if (singles.isEmpty()) {
@@ -592,7 +603,8 @@ final class RegisterHandler {
                     new RegisterTransfer(
                         r.get(invAccount.UID), r.get(invAccount.NAME), r.get(invTxn.UID));
               }
-              out.put(txnId, new SplitInfo(1, categoryUid, path, to));
+              boolean cash = r.get(s.INVESTMENT_TXN_ID) != null;
+              out.put(txnId, new SplitInfo(1, cash, categoryUid, path, to));
             });
     return out;
   }

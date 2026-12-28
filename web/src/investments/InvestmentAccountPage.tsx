@@ -6,7 +6,9 @@ import type { components } from '../api/schema'
 import { useMinorUnits } from '../api/useCurrencies'
 import { RowAction } from '../app/RowAction'
 import { AccountSwitcher } from '../register/AccountSwitcher'
+import { AtTxn } from '../register/AtTxn'
 import { Ledger } from '../register/Ledger'
+import { atTransaction } from '../register/place'
 import classes from '../register/RegisterPage.module.css'
 import { useFormatLocale } from '../settings/FormatSettings'
 import { CashView } from './CashView'
@@ -61,7 +63,18 @@ export function InvestmentAccountPage({
               current: v === view,
             }))}
           />
-          {view === 'transactions' && <TransactionsView account={account} />}
+          {view === 'transactions' && (
+            <AtTxn uid={uid}>
+              {(start) =>
+                start && start !== 'not-found' && !start.investment ? (
+                  // One of its own cash, which is in its own ledger.
+                  <Navigate to={atTransaction(uid, start.uid, `/cash/${uid}`)} replace />
+                ) : (
+                  <TransactionsView account={account} start={start} />
+                )
+              }
+            </AtTxn>
+          )}
           {view === 'cash' && <CashView account={account} />}
           {view === 'holdings' && <HoldingsView uid={uid} />}
         </>
