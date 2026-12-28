@@ -939,12 +939,13 @@ Activities (effect on the holding; cash leg; income category role):
 | `transfer_in_short` | 34 | short (lowers) | none | — |
 | `transfer_out_short` | 35 | short (raises) | none | — |
 
-The effect table lives in code (an enum), not in the database. Holdings are derived (`v_holding`), not stored.
+The effect table lives in code (an enum), not in the database. Which figures an activity entered in the app has is in D24. Holdings are derived (`v_holding`), not stored.
 
 #### `investment_lot`, `lot_disposal`
 
 Tax lots. A lot opens on an add activity; disposals close all or part of it. A holding whose lots are missing or do not
-match its quantity is costed from its activities instead (D23).
+match its quantity is costed from its activities instead (D23). Money's lots have a `mny_id`; the app's follow from the
+activities entered in it (D24).
 
 `investment_lot`: std; `account_id` FK `account` RESTRICT; `security_id` FK `security` RESTRICT; `open_txn_id` FK
 `investment_txn` RESTRICT (null for lots Money kept without an opening transaction); `opened_on` date;
@@ -1483,6 +1484,10 @@ How it is done (`server/.../imports/Reimport`, issue #27):
     removed, counted and confirmed, used or not. Subcategories and sub-values move under Money's; one with the name
     of one already there is merged into it in the same way. A system role the app's category holds goes to Money's;
     where both have one, the re-import stops (`APP_ROW_CONFLICT`).
+  - An investment transaction goes with its cash (D24). One in an account made in the app goes too when its cash is in an
+    account from Money, as neither is right without the other. Cash that the app moved for a transaction from Money goes, and
+    Money's own comes back. Tax lots follow from the transactions: the app's in Money's accounts go, the others are
+    worked out again, and neither is counted.
   - The user confirms the number of rows, not only that some may go. The re-import runs to its end, finds the number,
     and unless it was confirmed is undone (`APP_ENTRIES_NOT_CONFIRMED`, with the count per table). So the user is told
     exactly what goes, and an entry made after they were told is not removed unseen.
@@ -2845,6 +2850,76 @@ One pool of units and cost for each account and security, its activities taken i
 Money's own figures confirm the adds, and on holdings with lots that a return of capital lowers the cost and a transfer
 carries it over. How Money treats a sale of a security without lots is not verified
 (`importer/mny/docs/money-notes.md`).
+
+### D24. Investment transactions entered in the app (issue #641)
+
+An investment transaction is written with its cash and its tax lots in one database transaction
+(`InvestmentTxnStore`, `LotStore`). Two of its rules had real alternatives.
+
+**Which lots a sale closes.**
+
+| Option | For | Against |
+|---|---|---|
+| **A. Stored lots, first in first out, worked out from the holding's activities in date order** | The cost and gain that the rest of the app reads from lots stay right, for new holdings and for those whose lots came from Money; a back-dated entry gives what it would have given on its day | A change can rewrite the lots of its holding |
+| B. No lots for the app's entries | Nothing to keep up | One entry turns a holding with Money's lots to average cost (D23), and its past gains change with it |
+| C. Let the user pick the lots | What some tax returns need | Needs a screen; `lot_method` has a place for it later |
+
+**Decided: A.**
+
+- An activity that adds units opens a lot of them, and its cost is the activity's total. One that removes units closes the
+  oldest open lots. On one day, adds come first. Only rows that differ are written.
+- **Money's lots stay as Money matched them** while only the app's own entries change; the app's sales take what is left
+  of them. When a transaction from Money is changed in what it moves (activity, security, date, quantity, void) or
+  deleted, or its lots leave too little for the app's sales on their dates, all the lots of the holding are worked out first in first out.
+- **A holding on average cost stays on it.** Lots are kept only while they account for the units held (the test of D23),
+  or from a holding's first entry. For any other no lots are written, and those it has are removed, so that they cannot come
+  to match by accident. A security with a stock split recorded (`security_split`) counts as one, as its lots would be in
+  units of two kinds.
+- Not solved here: a return of capital does not lower the cost of a holding with lots (#563), and units transferred between
+  accounts keep no cost (#564).
+
+**Selling more than is held.**
+
+| Option | For | Against |
+|---|---|---|
+| **A. Refused** (`HOLDING_TOO_SMALL`) | No holding below nothing and no gain without a cost; almost always a typing mistake | Entries must be made in an order that never sells what is not there |
+| B. Accepted, with a warning | Any order works | The rest is a short sale that nobody made, with an unknown gain |
+
+**Decided: A.** The units held long at the end of each day are compared before and after the write. It is refused when a day
+ends below nothing and lower than before, so deleting, voiding, lowering or moving a purchase that was sold since is refused
+too. A holding from Money that is below nothing already can be put right step by step. Short sales are counted apart.
+
+The other rules:
+
+- **Activities.** Every one of 3.5 except short sales (`short_sell`, `cover_short`) and the four transfers of shares, which
+  involve a second kind of lot or a second account. Those can be read, not changed or deleted (`INVESTMENT_TXN`).
+- **Figures** (unsigned). A figure the activity does not have is refused unless it is 0; one it needs is refused when
+  missing.
+
+  | Activity | Security | Quantity | Price | Commission | Total |
+  |---|---|---|---|---|---|
+  | `buy`, `sell`, `reinvest_*` | needed | needed | needed | may have | needed |
+  | `add_shares` | needed | needed | may have | none | needed (0: they cost nothing) |
+  | `remove_shares` | needed | needed | none | none | none (stored as 0) |
+  | `return_of_capital` | needed | none | none | none | needed |
+  | `dividend`, `interest`, `other_income`, `other_expense`, `cap_gain_*` | may have | none | none | none | needed |
+
+- **Arithmetic.** The total is quantity x price, plus the commission, or less it for `sell`; accrued interest on a purchase or
+  sale from Money counts as part of it. Of quantity, price and quantity x price, any one must be what the other two
+  give, exactly calculated and rounded half-up to its own scale (10^-8, 10^-10, the currency's minor unit). So 3 units for
+  100.00 at 33.3333333333 is right, and a total a cent off is not (`INVESTMENT_TOTAL_MISMATCH`). It is not checked when the security is in
+  another currency than the account, as no rate is recorded, nor when a change leaves the figures as they were: Money's
+  prices are rounded to six places.
+- **Cash** (D3) is in the account the request names. Without one, it is in the linked account (whichever of the two names
+  the other) that is open and not value-only: the one the investment account names, else the first in list order. Without any it is in the investment account itself.
+  The cash account's currency must be the investment account's (`INVESTMENT_CASH_CURRENCY`), a linked one's too. The amount and
+  void flag always follow the transaction. The date and memo do while they are the same as its own, so a settlement date
+  from Money stays. The cash's cleared state is its own. A change that names no account leaves the cash where it is, and a
+  transaction from Money without cash stays without.
+- **Versions, a retried create and reconciled transactions** are as for ordinary transactions. The question of D22 is asked
+  when a reconciled cash transaction would change its amount or void flag, move or go.
+- **Payee, accrued interest, classifications and Money's ids** are not in the request and are kept. The income category is
+  cleared when the activity changes.
 
 ## 5. MoneyRedux review
 

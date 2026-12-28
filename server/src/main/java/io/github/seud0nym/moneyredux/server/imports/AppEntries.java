@@ -4,6 +4,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CATEGORY;
 import static io.github.seud0nym.moneyredux.server.db.Tables.CLASSIFICATION_VALUE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.IMPORT_RUN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.INVESTMENT_TXN;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE;
 import static io.github.seud0nym.moneyredux.server.db.Tables.PAYEE_ALIAS;
 import static io.github.seud0nym.moneyredux.server.db.Tables.SCHEDULE;
@@ -17,6 +18,7 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_CLASSIFICATION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
 
 import io.github.seud0nym.moneyredux.server.CategoryStore;
+import io.github.seud0nym.moneyredux.server.LotStore;
 import io.github.seud0nym.moneyredux.server.StatementStore;
 import io.github.seud0nym.moneyredux.server.TxnStore;
 import java.util.ArrayList;
@@ -91,8 +93,9 @@ final class AppEntries {
    * valuations and schedules made in the app in one, whatever its currency. A transfer goes with
    * both its sides: one between such an account and one made in the app takes its line out of the
    * transaction in the other account too, and so does one the app made from an imported line, which
-   * Money's own line then replaces. A finished statement in the other account that no longer
-   * balances without it is unfinished again.
+   * Money's own line then replaces. An investment transaction and its cash go together too, and
+   * what it did to the tax lots is undone (D24). A finished statement in the other account that no
+   * longer balances without it is unfinished again.
    */
   void removeFromMoneysAccounts() {
     // What was ticked for one is on none from here (the schema's ON DELETE SET NULL). Money's
@@ -103,7 +106,9 @@ final class AppEntries {
     Map<Long, Long> before = finishedDifferences();
     Set<Long> doomed =
         new LinkedHashSet<>(db.select(TXN.ID).from(TXN).where(inMoney()).fetchSet(TXN.ID));
+    withTheirCash(doomed);
     removeOtherSides(doomed);
+    releaseLots(doomed);
     deleteTxns(doomed);
     finishedDifferences()
         .forEach(
@@ -187,6 +192,53 @@ final class AppEntries {
   }
 
   /**
+   * Adds the other half of an investment transaction made in the app when one is going, and the
+   * cash the app wrote for one from Money, whose own cash the re-import puts back.
+   */
+  private void withTheirCash(Set<Long> doomed) {
+    var activity = TXN.as("activity");
+    for (Record r :
+        db.select(TXN.ID, activity.ID, activity.MNY_ID)
+            .from(TXN_SPLIT)
+            .join(TXN)
+            .on(TXN.ID.eq(TXN_SPLIT.TXN_ID))
+            .join(activity)
+            .on(activity.ID.eq(TXN_SPLIT.INVESTMENT_TXN_ID))
+            .where(TXN.MNY_ID.isNull())
+            .and(TXN.ID.ne(activity.ID))
+            .fetch()) {
+      long cash = r.get(TXN.ID);
+      long of = r.get(activity.ID);
+      if (r.get(activity.MNY_ID) != null || doomed.contains(of)) {
+        doomed.add(cash);
+      } else if (doomed.contains(cash)) {
+        doomed.add(of);
+      }
+    }
+  }
+
+  /**
+   * Takes the app's lots out of Money's accounts, and these transactions out of the lots of
+   * accounts made in the app, so that no lot names one. Lots follow from the transactions, so they
+   * are not counted.
+   */
+  private void releaseLots(Set<Long> doomed) {
+    LotStore.removeApps(db, moneysAccounts());
+    LotStore.release(
+        db,
+        db
+            .select(TXN.ID)
+            .from(TXN)
+            .join(INVESTMENT_TXN)
+            .on(INVESTMENT_TXN.TXN_ID.eq(TXN.ID))
+            .where(TXN.ACCOUNT_ID.notIn(moneysAccounts()))
+            .fetch(TXN.ID)
+            .stream()
+            .filter(doomed::contains)
+            .toList());
+  }
+
+  /**
    * The app's lines in accounts made in the app whose other side is going or is an imported line. A
    * transaction left with no line goes too; one with other lines keeps them, for their total.
    */
@@ -260,6 +312,13 @@ final class AppEntries {
 
   private void deleteTxns(Set<Long> doomed) {
     List<Long> ids = List.copyOf(doomed);
+    // The key from an activity's cash to the activity holds at the end of each statement, and the
+    // two can be in different ones.
+    for (int i = 0; i < ids.size(); i += BATCH) {
+      db.deleteFrom(TXN_SPLIT)
+          .where(TXN_SPLIT.INVESTMENT_TXN_ID.in(ids.subList(i, Math.min(ids.size(), i + BATCH))))
+          .execute();
+    }
     for (int i = 0; i < ids.size(); i += BATCH) {
       // The lines go by cascade; the deferred key between a transfer's sides holds at commit.
       count(

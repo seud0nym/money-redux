@@ -2,6 +2,7 @@ package io.github.seud0nym.moneyredux.server;
 
 import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
@@ -24,6 +25,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -266,6 +268,73 @@ class SampleInvestmentsTest {
     Collections.sort(expected);
     Collections.sort(actual);
     assertEquals(String.join("\n", expected), String.join("\n", actual));
+  }
+
+  @Test
+  void transactionsEnteredOnMoneysHoldingsKeepCostAndGainRight() {
+    // Rolled back: the other tests compare the book with Money's reports.
+    assertThrows(
+        RollbackTheEntries.class,
+        () ->
+            book.dsl()
+                .transaction(
+                    tx -> {
+                      checkEntries(tx.dsl());
+                      throw new RollbackTheEntries();
+                    }));
+  }
+
+  private static final class RollbackTheEntries extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+  }
+
+  private static void checkEntries(DSLContext dsl) {
+    String account =
+        InvestmentsHandler.accounts(dsl, TODAY).stream()
+            .filter(a -> a.name().equals("Investment"))
+            .findFirst()
+            .orElseThrow()
+            .uid();
+    InvestmentEntries entries = new InvestmentEntries(dsl);
+
+    // Index has lots in Money, whose cost is 1,309.00.
+    HoldingItem index = holding(dsl, "Index");
+    long units = index.quantityE8() / 100_000_000L;
+    String bought =
+        entries.trade(account, "buy", "2026-12-03", index.securityUid(), 10, 2_000, null);
+    HoldingItem more = holding(dsl, "Index");
+    assertEquals(CostMethod.LOTS, more.costMethod());
+    assertEquals(index.quantityE8() + 1_000_000_000L, more.quantityE8());
+    assertEquals(130_900L + 20_000L, more.costBasisCents());
+    assertEquals(index.realisedGainCents(), more.realisedGainCents());
+
+    // All that Money had and 4 of the app's: first in, first out.
+    entries.trade(account, "sell", "2026-12-04", index.securityUid(), units + 4, 2_500, null);
+    HoldingItem less = holding(dsl, "Index");
+    assertEquals(CostMethod.LOTS, less.costMethod());
+    assertEquals(12_000L, less.costBasisCents(), "6 of the 10 bought here are left");
+    long proceeds = (units + 4) * 2_500;
+    assertEquals(
+        index.realisedGainCents() + proceeds - 130_900L - 8_000L, less.realisedGainCents());
+    assertEquals(
+        ErrorCode.HOLDING_TOO_SMALL,
+        assertThrows(ApiException.class, () -> entries.delete(bought)).code());
+
+    // Savings Bond has none, so it is by average cost, and stays so.
+    HoldingItem bond = holding(dsl, "Savings Bond");
+    entries.trade(account, "buy", "2026-12-03", bond.securityUid(), 1, 5_000, null);
+    HoldingItem bonds = holding(dsl, "Savings Bond");
+    assertEquals(CostMethod.AVERAGE, bonds.costMethod());
+    assertEquals(625_000L + 5_000L, bonds.costBasisCents());
+  }
+
+  private static HoldingItem holding(DSLContext dsl, String security) {
+    return InvestmentsHandler.accounts(dsl, TODAY).stream()
+        .filter(a -> a.name().equals("Investment"))
+        .flatMap(a -> a.holdings().stream())
+        .filter(h -> h.securityName().equals(security))
+        .findFirst()
+        .orElseThrow();
   }
 
   /** A line of the report: date, investment, activity, quantity, price, commission and total. */

@@ -39,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.InvestmentEntries;
 import io.github.seud0nym.moneyredux.server.ScheduleStore;
 import io.github.seud0nym.moneyredux.server.Tidying;
 import io.github.seud0nym.moneyredux.server.book.Uid;
@@ -3797,5 +3798,132 @@ class ReimportTest {
   @Test
   void aStagingFileWithoutAnExtractionTimeIsRefusedOnTheFirstImport() {
     assertStops(ImportException.Reason.SOURCE_TIME_MISSING, money().deleteMeta("extracted_at"));
+  }
+
+  // ---- investment transactions entered or changed in the app (D24) ----
+
+  private String uidOf(long accountId) {
+    return bk.dsl()
+        .select(ACCOUNT.UID)
+        .from(ACCOUNT)
+        .where(ACCOUNT.ID.eq(accountId))
+        .fetchSingle(ACCOUNT.UID);
+  }
+
+  private int activitiesIn(long accountId) {
+    return bk.dsl().fetchCount(TXN, TXN.ACCOUNT_ID.eq(accountId).and(TXN.KIND.eq("investment")));
+  }
+
+  @Test
+  void investmentTransactionsInMoneysAccountsGoWithTheirCashAndLots() {
+    run(money());
+    Map<String, List<Map<String, Object>>> before = snapshot();
+    InvestmentEntries app = new InvestmentEntries(bk.dsl());
+    String invest = uid(ACCOUNT, 102);
+    String security = uid(SECURITY, 501);
+    String own = uidOf(appAccount("CANARY_APP_ACCOUNT", "cash"));
+    app.trade(invest, "buy", "2024-03-01", security, 4, 700, null);
+    // Takes the 6 that Money has left and one of the app's.
+    app.trade(invest, "sell", "2024-03-02", security, 7, 800, own);
+    assertEquals(3, bk.dsl().fetchCount(LOT_DISPOSAL), "Money's, and one from each lot");
+
+    assertEquals(Map.of("txn", 4L), refusedRemoval(money()).rows());
+    ImportResult r = runConfirming(4, money());
+
+    assertEquals(4L, r.synced("txn", SyncAction.APP_REMOVED));
+    bk.dsl().deleteFrom(ACCOUNT).where(ACCOUNT.UID.eq(own)).execute();
+    assertEquals(before, snapshot(), "the book is as it was");
+  }
+
+  @Test
+  void aChangedOrDeletedInvestmentTransactionIsAsInMoneyAgain() {
+    run(money());
+    InvestmentEntries app = new InvestmentEntries(bk.dsl());
+    String invest = uid(ACCOUNT, 102);
+    String security = uid(SECURITY, 501);
+    String own = uidOf(appAccount("CANARY_APP_ACCOUNT", "cash"));
+    // The buy's cash is moved into the investment account itself, the sale's to another.
+    app.change(uid(TXN, 2001), "buy", "2024-02-01", security, 12, 500, invest);
+    assertEquals(0, bk.dsl().fetchCount(TXN, TXN.MNY_ID.eq(1005L)));
+    assertEquals(0, bk.dsl().fetchCount(INVESTMENT_LOT, INVESTMENT_LOT.MNY_ID.isNotNull()));
+    app.change(uid(TXN, 2002), "sell", "2024-02-10", security, 4, 500, own);
+
+    ImportResult r = runConfirming(1, money());
+
+    assertEquals(1L, r.synced("txn", SyncAction.APP_REMOVED), "the sale's cash");
+    assertMoneysInvestments();
+    assertNothingToSync(run(money()));
+
+    app.delete(uid(TXN, 2002));
+    app.delete(uid(TXN, 2001));
+    assertEquals(0, bk.dsl().fetchCount(INVESTMENT_LOT));
+    run(money());
+    assertMoneysInvestments();
+    assertNothingToSync(run(money()));
+  }
+
+  private void assertMoneysInvestments() {
+    assertEquals(2, activitiesIn(id(ACCOUNT, 102)));
+    assertEquals(2, bk.dsl().fetchCount(INVESTMENT_LOT));
+    assertEquals(0, bk.dsl().fetchCount(INVESTMENT_LOT, INVESTMENT_LOT.MNY_ID.isNull()));
+    assertEquals(1, bk.dsl().fetchCount(LOT_DISPOSAL));
+    assertEquals(0L, balance(102));
+    assertEquals(
+        List.of(id(TXN, 1005)),
+        bk.dsl()
+            .select(TXN_SPLIT.TXN_ID)
+            .from(TXN_SPLIT)
+            .where(TXN_SPLIT.INVESTMENT_TXN_ID.isNotNull())
+            .fetch(TXN_SPLIT.TXN_ID),
+        "only the buy has cash in Money");
+  }
+
+  @Test
+  void anAppAccountsInvestmentTransactionGoesOnlyWhenItsCashIsInMoneysAccount() {
+    run(money());
+    InvestmentEntries app = new InvestmentEntries(bk.dsl());
+    long invest = appAccount("CANARY_APP_INVEST", "investment");
+    long cash = appAccount("CANARY_APP_ACCOUNT", "cash");
+    String investUid = uidOf(invest);
+    String security = uid(SECURITY, 501);
+    app.trade(investUid, "buy", "2024-03-01", security, 3, 700, uid(ACCOUNT, 101));
+    app.trade(investUid, "buy", "2024-03-02", security, 5, 700, uidOf(cash));
+    app.trade(investUid, "sell", "2024-03-03", security, 4, 800, uidOf(cash));
+
+    ImportResult r = runConfirming(2, money());
+
+    assertEquals(2L, r.synced("txn", SyncAction.APP_REMOVED));
+    assertEquals(2, activitiesIn(invest));
+    assertMoneysBalances();
+    // The sale took 3 of the first purchase and one of the second: now all are of the second.
+    var lots =
+        bk.dsl().selectFrom(INVESTMENT_LOT).where(INVESTMENT_LOT.ACCOUNT_ID.eq(invest)).fetch();
+    assertEquals(List.of(500_000_000L), lots.getValues(INVESTMENT_LOT.QUANTITY_E8));
+    assertEquals(
+        List.of(400_000_000L),
+        bk.dsl()
+            .select(LOT_DISPOSAL.QUANTITY_E8)
+            .from(LOT_DISPOSAL)
+            .where(LOT_DISPOSAL.LOT_ID.eq(lots.get(0).getId()))
+            .fetch(LOT_DISPOSAL.QUANTITY_E8));
+    assertNothingToSync(run(money()));
+  }
+
+  private void assertMoneysBalances() {
+    assertEquals(10_000_000L - 2500 - 1000 - 5000 - 100 - 5000, balance(101));
+  }
+
+  @Test
+  void manyInvestmentTransactionsGoWhereABatchPartsOneFromItsCash() {
+    run(money());
+    // One more, so that the transactions and their cash do not fall into batches in pairs.
+    appTxn(id(ACCOUNT, 101), null, null, -400);
+    InvestmentEntries app = new InvestmentEntries(bk.dsl());
+    for (int i = 0; i < 260; i++) {
+      app.trade(uid(ACCOUNT, 102), "buy", "2024-03-01", uid(SECURITY, 501), 1, 700, null);
+    }
+    runConfirming(521, money());
+    assertMoneysInvestments();
+    assertMoneysBalances();
   }
 }

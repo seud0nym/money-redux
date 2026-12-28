@@ -59,8 +59,8 @@ import org.jooq.impl.DSL;
  * ClassificationStore}). A request that does not give them keeps the ones there are. They are not
  * copied to a transfer's other side.
  *
- * <p>Investment activities and their cash legs are refused ({@link ErrorCode#INVESTMENT_TXN}):
- * their detail lives in {@code investment_txn} and is edited with the investment work.
+ * <p>Investment activities and their cash legs are refused ({@link ErrorCode#INVESTMENT_TXN}): both
+ * are written together, by {@link InvestmentTxnStore}.
  *
  * <p>A {@code reconciled} transaction is what a statement or Money said (D22). A write that would
  * change its amount or whether it is void, delete it or take it out of that state is refused
@@ -690,7 +690,7 @@ public final class TxnStore {
    * and before the first write; the statements the transactions are on become unfinished here, so
    * their rows have changed when it returns.
    */
-  private void changeReconciled(List<TxnRecord> changed, Long confirmed) {
+  void changeReconciled(List<TxnRecord> changed, Long confirmed) {
     if (changed.isEmpty()) {
       return;
     }
@@ -737,7 +737,7 @@ public final class TxnStore {
     return ids.stream().map(id -> found.get(id).get(field)).collect(Collectors.joining(","));
   }
 
-  private static boolean isReconciled(TxnRecord t) {
+  static boolean isReconciled(TxnRecord t) {
     return RECONCILED.equals(t.getClearedState());
   }
 
@@ -950,12 +950,12 @@ public final class TxnStore {
    * fail as an internal error. SQLite starts the write transaction with this statement, though it
    * changes no row.
    */
-  private void lockForWrite() {
+  void lockForWrite() {
     dsl.update(TXN).set(TXN.ACCOUNT_ID, TXN.ACCOUNT_ID).where(DSL.falseCondition()).execute();
   }
 
   /** Refuses the request when the transaction is no longer at the version its editor read. */
-  private static void requireVersion(TxnRecord t, long version) {
+  static void requireVersion(TxnRecord t, long version) {
     if (t.getRevision() != version) {
       throw conflict(ErrorCode.STALE);
     }
@@ -1072,7 +1072,7 @@ public final class TxnStore {
     return classified == null ? Map.of() : classified;
   }
 
-  private static long flag(boolean b) {
+  static long flag(boolean b) {
     return b ? 1L : 0L;
   }
 
@@ -1080,11 +1080,11 @@ public final class TxnStore {
     return "splits[" + i + "]";
   }
 
-  private static ApiException notFound() {
+  static ApiException notFound() {
     return new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
   }
 
-  private static ApiException conflict(ErrorCode code) {
+  static ApiException conflict(ErrorCode code) {
     return new ApiException(409, code, Map.of());
   }
 
