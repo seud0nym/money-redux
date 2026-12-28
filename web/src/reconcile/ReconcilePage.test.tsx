@@ -485,6 +485,8 @@ describe('ticking off', () => {
     await user.click(box('Canary Shop'))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Finish' })).toBeEnabled())
     expect(screen.queryByRole('button', { name: 'Enter adjustment' })).toBeNull()
+    client.setQueryData(['bills'], [])
+    client.setQueryData(['forecast'], { lines: [] })
     await user.click(screen.getByRole('button', { name: 'Finish' }))
     expect(await screen.findByText('The statement is finished.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
