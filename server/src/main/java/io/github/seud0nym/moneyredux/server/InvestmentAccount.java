@@ -35,4 +35,23 @@ public record InvestmentAccount(
     @OpenApiNullable Long costBasisCents,
     @OpenApiNullable Long unrealisedGainCents,
     @OpenApiNullable Long realisedGainCents,
-    @OpenApiNullable Long valueCents) {}
+    @OpenApiNullable Long valueCents) {
+
+  InvestmentAccount withHoldings(List<HoldingItem> replaced) {
+    return new InvestmentAccount(
+        uid,
+        name,
+        currency,
+        closed,
+        valueOnly,
+        cashCents,
+        valuedOn,
+        linkedCash,
+        replaced,
+        marketValueCents,
+        costBasisCents,
+        unrealisedGainCents,
+        realisedGainCents,
+        valueCents);
+  }
+}

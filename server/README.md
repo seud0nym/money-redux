@@ -660,9 +660,8 @@ investment activities, tax lots, stock splits and latest prices (`InvestmentsHan
   the same value (`valueCents`; one rule and the same reads, `InvestmentValues`) and says which accounts are the
   linked cash of which investment accounts (`linkedCashOf`), so that a list can leave out what a value counts.
 - **Last transaction** (`lastTransactionOn`): the latest activity of any kind up to today, void ones left out.
-- **Share** (`shareE6`): market value over the account's value, which counts its own and linked cash, so the holdings'
-  shares do not add up to the whole. Null when a value is unknown or in another currency, when the account's value is
-  not more than zero, and for a value-only account.
+- **Share** (`shareE6`): market value over the total of the whole portfolio, cash counted, as Money's *%Port* is: the
+  `totalCents` of `GET /api/portfolio` below. Null for a holding that is not in that total.
 
 Every product of scaled values is exact (`BigInteger`). Rounding is half-up, once for each figure the API returns
 for a holding, and once for each part that adds up to one: the cost basis is the sum of each lot's rounded cost

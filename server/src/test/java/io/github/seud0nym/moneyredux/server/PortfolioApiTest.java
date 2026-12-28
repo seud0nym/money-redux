@@ -208,7 +208,11 @@ class PortfolioApiTest extends ScheduleApiTestBase {
   }
 
   private static JsonNode securityOf(JsonNode p, String uid) {
-    for (JsonNode s : p.get("securities")) {
+    return securityOf(p, "securities", uid);
+  }
+
+  private static JsonNode securityOf(JsonNode node, String list, String uid) {
+    for (JsonNode s : node.get(list)) {
       if (uid.equals(s.get("securityUid").asText())) {
         return s;
       }
@@ -1079,6 +1083,107 @@ class PortfolioApiTest extends ScheduleApiTestBase {
     String lower = same1.compareTo(same2) < 0 ? same1 : same2;
     String higher = lower.equals(same1) ? same2 : same1;
     assertEquals(List.of(largest, tieB, tieC, lower, higher, outA, outB, outC), uids(portfolio()));
+  }
+
+  // ---- each holding's share, in GET /api/investments -------------------------------------------
+
+  private JsonNode holding(String accountUid, String securityUid) throws Exception {
+    for (JsonNode a : get("/api/investments", 200).get("accounts")) {
+      if (accountUid.equals(a.get("uid").asText())) {
+        return securityOf(a, "holdings", securityUid);
+      }
+    }
+    throw new AssertionError("account not listed: " + accountUid);
+  }
+
+  @Test
+  void aHoldingsShareIsOfTheWholePortfolioCashCounted() throws Exception {
+    String a = investment();
+    String b = investment();
+    String cash = bank();
+    link(a, cash);
+    txn(cash, "2024-01-01", 5_000);
+    txn(b, "2024-01-01", 1_000);
+    String s = security("CANARY_FUND");
+    String other = security("CANARY_OTHER");
+    priceCents(s, 100);
+    priceCents(other, 100);
+    hold(a, s, 10 * U, 1_000);
+    hold(b, s, 20 * U, 2_000);
+    hold(b, other, 10 * U, 1_000);
+
+    // 1,000, 2,000 and 1,000 of 10,000, whichever account they are in.
+    assertNumber(10_000, portfolio(), "totalCents");
+    assertNumber(100_000, holding(a, s), "shareE6");
+    assertNumber(200_000, holding(b, s), "shareE6");
+    assertNumber(100_000, holding(b, other), "shareE6");
+    assertNumber(300_000, securityOf(portfolio(), s), "shareE6");
+  }
+
+  @Test
+  void aShortHoldingNettedAgainstALongerOneHasANegativeShare() throws Exception {
+    String a = investment();
+    String b = investment();
+    String s = security("CANARY_FUND");
+    priceCents(s, 100);
+    hold(a, s, 30 * U, 3_000);
+    inv(b, "2024-01-02", s, "short_sell", 10 * U);
+
+    assertNumber(1_500_000, holding(a, s), "shareE6");
+    assertNumber(-500_000, holding(b, s), "shareE6");
+  }
+
+  @Test
+  void aHoldingThatIsNotInThePortfoliosTotalHasNoShare() throws Exception {
+    String open = investment();
+    String closed = investment();
+    closeAccount(closed);
+    String kept = valueOnly("investment", "AUD", 5_000);
+    String s = security("CANARY_FUND");
+    String unpriced = security("CANARY_UNPRICED");
+    String yen = security("CANARY_YEN", "JPY");
+    String gone = security("CANARY_GONE");
+    for (String priced : List.of(s, yen, gone)) {
+      priceCents(priced, 100);
+    }
+    for (String account : List.of(open, closed, kept)) {
+      hold(account, s, 10 * U, 1_000);
+    }
+    hold(open, unpriced, U, 100);
+    hold(open, yen, U, 100);
+    sellAll(open, gone, hold(open, gone, U, 100), U);
+
+    assertNumber(1_000_000, holding(open, s), "shareE6");
+    assertNullField(holding(closed, s), "shareE6");
+    assertNullField(holding(kept, s), "shareE6");
+    for (String none : List.of(unpriced, yen, gone)) {
+      assertNullField(holding(open, none), "shareE6");
+    }
+  }
+
+  @Test
+  void aBookWithNoBaseCurrencyListsItsHoldingsWithoutShares() throws Exception {
+    String a = investment();
+    String s = security("CANARY_FUND");
+    priceCents(s, 100);
+    hold(a, s, 10 * U, 1_000);
+    exec("delete from book");
+
+    assertNumber(1_000, holding(a, s), "marketValueCents");
+    assertNullField(holding(a, s), "shareE6");
+  }
+
+  @Test
+  void aHoldingSoldOutInOneAccountHasNoShareThoughAnotherHoldsTheSecurity() throws Exception {
+    String a = investment();
+    String b = investment();
+    String s = security("CANARY_FUND");
+    priceCents(s, 100);
+    hold(a, s, 10 * U, 1_000);
+    sellAll(b, s, hold(b, s, U, 100), U);
+
+    assertNumber(1_000_000, holding(a, s), "shareE6");
+    assertNullField(holding(b, s), "shareE6");
   }
 
   // ---- OpenAPI ---------------------------------------------------------------------------------

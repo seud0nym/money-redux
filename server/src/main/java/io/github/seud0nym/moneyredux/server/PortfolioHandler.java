@@ -63,11 +63,60 @@ final class PortfolioHandler {
   }
 
   private static Portfolio read(DSLContext dsl, LocalDate today) {
-    String base = dsl.select(BOOK.BASE_CURRENCY_CODE).from(BOOK).fetchOne(BOOK.BASE_CURRENCY_CODE);
+    String base = baseCurrency(dsl);
     if (base == null) {
       throw new ApiException(409, ErrorCode.NO_BASE_CURRENCY, Map.of());
     }
     return portfolio(base, InvestmentsHandler.read(dsl, today));
+  }
+
+  private static String baseCurrency(DSLContext dsl) {
+    return dsl.select(BOOK.BASE_CURRENCY_CODE).from(BOOK).fetchOne(BOOK.BASE_CURRENCY_CODE);
+  }
+
+  /**
+   * The accounts as listed, each holding with its share of the portfolio's total. Those of one
+   * security add up to its share in the portfolio, but for their rounding. In a book with no base
+   * currency there is no total, and no shares.
+   */
+  static List<InvestmentAccount> withShares(DSLContext dsl, List<AccountHoldings> all) {
+    String base = baseCurrency(dsl);
+    if (base == null) {
+      return all.stream().map(AccountHoldings::account).toList();
+    }
+    Portfolio portfolio = portfolio(base, all);
+    Set<String> counted = new HashSet<>();
+    for (PortfolioSecurity s : portfolio.securities()) {
+      if (s.leftOut() == null) {
+        counted.add(s.securityUid());
+      }
+    }
+    List<InvestmentAccount> accounts = new ArrayList<>();
+    for (AccountHoldings a : all) {
+      InvestmentAccount account = a.account();
+      if (!account.closed() && !account.valueOnly()) {
+        List<HoldingItem> shared = new ArrayList<>();
+        for (Holding h : a.holdings()) {
+          HoldingItem item = h.item();
+          boolean inTotal = isAdded(h) && counted.contains(item.securityUid());
+          shared.add(
+              inTotal
+                  ? item.withShare(share(item.marketValueCents(), portfolio.totalCents(), null))
+                  : item);
+        }
+        account = account.withHoldings(shared);
+      }
+      accounts.add(account);
+    }
+    return accounts;
+  }
+
+  /**
+   * If a holding is added to its security's position: one sold out is not. By the exact quantity,
+   * as fractions that each round to 0 can add up to something.
+   */
+  private static boolean isAdded(Holding h) {
+    return h.figures().exactQuantityE8().numerator().signum() != 0;
   }
 
   private static Portfolio portfolio(String base, List<AccountHoldings> all) {
@@ -120,8 +169,7 @@ final class PortfolioHandler {
     Map<String, Position> bySecurity = new LinkedHashMap<>();
     for (AccountHoldings a : accounts) {
       for (Holding h : a.holdings()) {
-        // By the exact quantity: fractions that each round to 0 can add up to something.
-        if (h.figures().exactQuantityE8().numerator().signum() != 0) {
+        if (isAdded(h)) {
           bySecurity
               .computeIfAbsent(h.item().securityUid(), uid -> new Position(h))
               .add(h, a.account().currency());
