@@ -108,7 +108,7 @@ export function UnlockPage({
             onChange={(e) => setRecoveryKey(e.currentTarget.value)}
             autoComplete="off"
             spellCheck={false}
-            data-autofocus
+            autoFocus
           />
         ) : (
           <PasswordInput
@@ -117,7 +117,7 @@ export function UnlockPage({
             onChange={(e) => setPassword(e.currentTarget.value)}
             // Not "current-password": the browser must not offer to save it (#250).
             autoComplete="new-password"
-            data-autofocus
+            autoFocus
           />
         )}
         <Button type="submit" loading={unlock.isPending} w="fit-content">
