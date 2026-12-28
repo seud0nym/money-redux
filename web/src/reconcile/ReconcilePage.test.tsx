@@ -40,7 +40,6 @@ const ACCOUNT = 'a-1'
 
 /** The book the fake server holds: one account, its statements and three transactions. */
 let kind = 'bank'
-let fromMoney = false
 let reconciled = 10000
 let statements: ReturnType<typeof statement>[] = []
 let ticked = new Set<string>()
@@ -159,7 +158,6 @@ async function answer(c: Call): Promise<Answer> {
         data: {
           accountUid: ACCOUNT,
           currency: 'USD',
-          fromMoney,
           reconciledBalanceCents: reconciled,
           unfinishedUid: open?.uid ?? null,
           statements: statements.map(figures),
@@ -257,7 +255,6 @@ afterAll(() => {
 beforeEach(() => {
   calls.length = 0
   kind = 'bank'
-  fromMoney = false
   reconciled = 10000
   statements = []
   ticked = new Set()
@@ -343,19 +340,11 @@ describe('starting a reconciliation', () => {
     await details()
     expect(field('Opening balance')).toHaveValue('100.00')
     expect(screen.queryByText(/differs from the reconciled balance/)).toBeNull()
-    expect(screen.queryByText(/from Microsoft Money/)).toBeNull()
     await user.clear(field('Opening balance'))
     await user.type(field('Opening balance'), '90.00')
     expect(
       screen.getByText(/differs from the reconciled balance of \$100.00 by \$10.00/),
     ).toBeInTheDocument()
-  })
-
-  it('says that a re-import removes the reconciliation of an account from Money', async () => {
-    fromMoney = true
-    show()
-    await details()
-    expect(screen.getByText(/Importing the Money file again removes/)).toBeInTheDocument()
   })
 
   it('sends a card’s balances with the ledger’s sign, and its minimum payment', async () => {

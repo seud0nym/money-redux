@@ -2718,7 +2718,8 @@ account can be) and not accounts kept by valuation (`is_value_only`).
 - A card's balances are typed as printed, with what is owed positive, and stored with the ledger's sign.
 - Fees and interest become ordinary transactions, ticked, and are entered once only: changing them in the details changes
   the linked transaction, or deletes it when the amount is taken out, and never enters a second.
-- For an account from Money, the first screen says that a re-import removes the reconciliation.
+- Nothing here warns that a re-import removes the reconciliation of an account from Money: the import page says so, and
+  asks for confirmation with the counts.
 
 **Ticking.**
 
