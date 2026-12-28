@@ -369,6 +369,13 @@ head row):
   the lots of 5 match, 1 has no lots, and none has lots that differ. 4 more were sold and have no lots. So one holding
   takes its cost, and five their realised gain, from the average cost (`docs/schema-design.md`, D23). On the sample:
   13 held, 6 whose lots match, 6 without lots, and 1 whose lots differ (it has an open short sale).
+- **Investment transactions** beside Money's Investment Transactions report (synthetic sample, issue 631, all 53 rows):
+  - Quantity, price, commission and total are as `TRN_INV` and `TRN.amt` hold them, with the total positive whatever
+    the activity and the commission counted in it. Removed shares and transfers of shares have no price or total.
+  - Money shows a bond's price (`sct` 5) as 100 times `TRN_INV`'s price per unit: 1,000.00 for a stored 10.00.
+  - After a stock split, `TRN_INV` itself holds the quantity and price of the earlier transactions in units after it: the
+    sample's sale of 20 at 5,000.00, made before its 8 for 1 split, is stored as 160 at 625.00. Whether it is so on the
+    real file is **(unverified)** (issue 96).
 - `TRN.amt` on an investment row is signed from the holding's side (synthetic sample, 2026-12-08, every row): positive
   for Buy, Other Expense, Add Shares and Cover Short (cash goes into the holding); negative for Sell, Dividend,
   Interest, Other Income, Return of Capital, Short Sell and every reinvest and capital-gains code (cash comes out, or

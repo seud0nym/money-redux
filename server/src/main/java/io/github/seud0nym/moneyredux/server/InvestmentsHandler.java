@@ -25,6 +25,7 @@ import io.javalin.openapi.OpenApiContent;
 import io.javalin.openapi.OpenApiParam;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
+import java.math.BigInteger;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -273,7 +274,12 @@ final class InvestmentsHandler {
                 security.currency().equals(currency)
                     ? Holdings.difference(f.marketValueCents(), cost)
                     : null,
-                f.realisedGainCents());
+                f.realisedGainCents(),
+                activities.getOrDefault(key, List.of()).stream()
+                    .map(Holdings.Activity::postedOn)
+                    .max(Comparator.naturalOrder())
+                    .orElse(null),
+                null);
         holdings.add(new Holding(item, f, security.minorUnits()));
       }
       holdings.sort(
@@ -286,10 +292,7 @@ final class InvestmentsHandler {
               .filter(e -> cashIds.contains(e.getKey()))
               .map(Map.Entry::getValue)
               .toList();
-      List<HoldingItem> items = holdings.stream().map(Holding::item).toList();
-      accounts.add(
-          new AccountHoldings(
-              account(r, currency, items, balances, valuedOn, linkedCash), holdings));
+      accounts.add(account(r, currency, holdings, balances, valuedOn, linkedCash));
     }
     return accounts;
   }
@@ -333,10 +336,11 @@ final class InvestmentsHandler {
     return out;
   }
 
-  private static InvestmentAccount account(
+  /** The account with its totals, and its holdings with their shares of its value. */
+  private static AccountHoldings account(
       Record r,
       String currency,
-      List<HoldingItem> holdings,
+      List<Holding> holdings,
       Map<Long, Long> balances,
       Map<Long, String> valuedOn,
       List<LinkedCash> linkedCash) {
@@ -347,7 +351,8 @@ final class InvestmentsHandler {
     List<Held> held = new ArrayList<>();
     List<Long> costs = new ArrayList<>();
     List<Long> realised = new ArrayList<>();
-    for (HoldingItem h : holdings) {
+    for (Holding holding : holdings) {
+      HoldingItem h = holding.item();
       realised.add(h.realisedGainCents());
       held.add(new Held(h.currency(), h.quantityE8(), h.marketValueCents()));
       if (h.quantityE8() != 0) {
@@ -357,21 +362,45 @@ final class InvestmentsHandler {
     Long marketValue = InvestmentValues.marketValue(currency, held);
     Long costBasis = Holdings.sum(costs);
 
-    return new InvestmentAccount(
-        r.get(ACCOUNT.UID),
-        r.get(ACCOUNT.NAME),
-        currency,
-        r.get(ACCOUNT.CLOSED_ON) != null,
-        valueOnly,
-        cash,
-        valueOnly ? valuedOn.get(accountId) : null,
-        linkedCash,
-        holdings,
-        marketValue,
-        costBasis,
-        Holdings.difference(marketValue, costBasis),
-        Holdings.sum(realised),
-        InvestmentValues.value(valueOnly, currency, cash, marketValue, linkedCash));
+    Long value = InvestmentValues.value(valueOnly, currency, cash, marketValue, linkedCash);
+    List<Holding> shared =
+        holdings.stream()
+            .map(
+                h ->
+                    new Holding(
+                        h.item().withShare(valueOnly ? null : share(h.item(), currency, value)),
+                        h.figures(),
+                        h.minorUnits()))
+            .toList();
+
+    return new AccountHoldings(
+        new InvestmentAccount(
+            r.get(ACCOUNT.UID),
+            r.get(ACCOUNT.NAME),
+            currency,
+            r.get(ACCOUNT.CLOSED_ON) != null,
+            valueOnly,
+            cash,
+            valueOnly ? valuedOn.get(accountId) : null,
+            linkedCash,
+            shared.stream().map(Holding::item).toList(),
+            marketValue,
+            costBasis,
+            Holdings.difference(marketValue, costBasis),
+            Holdings.sum(realised),
+            value),
+        shared);
+  }
+
+  /** A holding's share of its account's value x 10^6, or null: see {@link HoldingItem}. */
+  private static Long share(HoldingItem h, String accountCurrency, Long accountValue) {
+    return h.marketValueCents() == null
+            || !h.currency().equals(accountCurrency)
+            || accountValue == null
+            || accountValue <= 0
+        ? null
+        : Holdings.ratioE6(
+            BigInteger.valueOf(h.marketValueCents()), BigInteger.valueOf(accountValue));
   }
 
   @OpenApi(

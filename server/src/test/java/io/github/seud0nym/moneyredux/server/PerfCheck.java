@@ -66,6 +66,8 @@ public final class PerfCheck {
   private static final LocalDate LAST = LocalDate.parse("2025-12-31");
   private static final String TODAY = "2025-12-31";
   private static final String MAIN = "CANARY_PERF_MAIN";
+  private static final String INVESTMENT_PREFIX = "CANARY_PERF_INVESTMENT_";
+  private static final String INVESTMENT = INVESTMENT_PREFIX + 1;
 
   private static final int ACCOUNTS = 25;
   private static final int PAYEES = 2_000;
@@ -95,6 +97,8 @@ public final class PerfCheck {
           "forecast5y",
           "spending30d",
           "spending1y",
+          "investments",
+          "investmentTxns",
           "checkpoint",
           "vacuumInto",
           "fileCopy",
@@ -388,7 +392,7 @@ public final class PerfCheck {
       for (int a = 1; a <= INVESTMENT_ACCOUNTS; a++) {
         account.setLong(1, ACCOUNTS + a);
         account.setString(2, Uid.next());
-        account.setString(3, "CANARY_PERF_INVESTMENT_" + a);
+        account.setString(3, INVESTMENT_PREFIX + a);
         account.setInt(4, ACCOUNTS + a);
         account.setLong(5, 1 + a);
         account.addBatch();
@@ -483,15 +487,7 @@ public final class PerfCheck {
     Javalin app = SignedInServer.create(config, log, tracker, null, book, clock, null);
     app.start(config.host(), config.port());
     try {
-      String main;
-      try (Connection c = book.connection();
-          PreparedStatement ps = c.prepareStatement("select uid from account where name = ?")) {
-        ps.setString(1, MAIN);
-        try (ResultSet rs = ps.executeQuery()) {
-          rs.next();
-          main = rs.getString(1);
-        }
-      }
+      String main = accountUid(book, MAIN);
       HttpClient http = HttpClient.newHttpClient();
       String base = "http://127.0.0.1:" + app.port();
       // Untimed: the cold JVM's first request warms the HTTP client, Javalin and JSON, which
@@ -518,6 +514,15 @@ public final class PerfCheck {
       // The Home page's default 30 days, then a year.
       ms.put("spending30d", get(http, base + "/api/spending"));
       ms.put("spending1y", get(http, base + "/api/spending?from=2025-01-01&to=2025-12-31"));
+      ms.put("investments", get(http, base + "/api/investments"));
+      ms.put(
+          "investmentTxns",
+          get(
+              http,
+              base
+                  + "/api/accounts/"
+                  + accountUid(book, INVESTMENT)
+                  + "/investment-transactions?direction=backward&limit=100"));
     } finally {
       app.stop();
       tracker.close();
@@ -593,6 +598,17 @@ public final class PerfCheck {
           .append(String.format(Locale.ROOT, "%.1f", e.getValue()));
     }
     System.out.println(line);
+  }
+
+  private static String accountUid(Book book, String name) throws SQLException {
+    try (Connection c = book.connection();
+        PreparedStatement ps = c.prepareStatement("select uid from account where name = ?")) {
+      ps.setString(1, name);
+      try (ResultSet rs = ps.executeQuery()) {
+        rs.next();
+        return rs.getString(1);
+      }
+    }
   }
 
   /**
