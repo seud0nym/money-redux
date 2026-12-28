@@ -19,6 +19,7 @@ import { IconCoin } from '@tabler/icons-react'
 import { useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
+import { useUnsaved } from '../app/unsaved'
 import { errorText } from '../api/errors'
 import { useMinorUnits } from '../api/useCurrencies'
 import { parseAmount } from '../lib/amount'
@@ -305,6 +306,7 @@ function ValuationForm({
   const create = useCreateValuation()
   const [postedOn, setPostedOn] = useState(today())
   const [value, setValue] = useState('')
+  useUnsaved(value !== '')
   // A value typed keeps the currency it was typed in, so that the server can refuse it once the
   // account is in another.
   const [currency, setCurrency] = useState(account.currency)

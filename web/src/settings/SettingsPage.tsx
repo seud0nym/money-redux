@@ -12,6 +12,7 @@ import {
 } from '@mantine/core'
 import { useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useUnsaved } from '../app/unsaved'
 import { ApiError, errorText } from '../api/errors'
 import { BackupSettings } from '../book/BackupSettings'
 import { SecuritySettings } from '../book/SecuritySettings'
@@ -48,6 +49,10 @@ function Form({
   const [day, setDay] = useState<number | string>(initial.fyStartDay)
   const [firstDay, setFirstDay] = useState(initial.firstDayOfWeek)
   const [saved, setSaved] = useState(false)
+  // The fields as last read or saved.
+  const typed = JSON.stringify([locale, month, day, firstDay])
+  const [kept, setKept] = useState(typed)
+  useUnsaved(typed !== kept)
   // The version the next save is made from.
   const [version, setVersion] = useState(initial.version)
   const [reloading, setReloading] = useState(false)
@@ -63,6 +68,9 @@ function Form({
     setMonth(now.fyStartMonth)
     setDay(now.fyStartDay)
     setFirstDay(now.firstDayOfWeek)
+    setKept(
+      JSON.stringify([now.locale ?? '', now.fyStartMonth, now.fyStartDay, now.firstDayOfWeek]),
+    )
     setVersion(now.version)
     save.reset()
     setReloaded(true)
@@ -94,6 +102,8 @@ function Form({
       {
         onSuccess: (data) => {
           setVersion(data.version)
+          // What was sent: more may have been typed since.
+          setKept(typed)
           setSaved(true)
         },
         onError: (e) => {
