@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter, useLocation } from 'react-router-dom'
@@ -165,8 +165,7 @@ function Address() {
   return <output data-testid="address">{useLocation().pathname}</output>
 }
 
-function renderAt(path: string) {
-  const client = createQueryClient()
+function renderAt(path: string, client = createQueryClient()) {
   client.setDefaultOptions({ queries: { retry: false } })
   render(
     <I18nextProvider i18n={createI18n('en-US')}>
@@ -483,6 +482,39 @@ describe('cash transactions', () => {
     renderAt('/accounts/i-1/cash')
     expect(within(await chooser()).getAllByRole('link')).toHaveLength(2)
   })
+
+  it('shows the account’s own ledger at its address, whatever is in it', async () => {
+    renderAt('/accounts/i-1/cash/i-1')
+    expect(within(await chooser()).getByRole('link', { current: 'page' })).toHaveTextContent(
+      'Cash in this account',
+    )
+    expect(address()).toBe('/accounts/i-1/cash/i-1')
+    expect(entryForm()).not.toBeInTheDocument()
+  })
+
+  it.each(['/accounts/i-1/cash', '/accounts/i-1/cash/i-1'])(
+    'keeps what is typed at %s when a cash account is linked elsewhere',
+    async (path) => {
+      accounts = [shares()]
+      const client = createQueryClient()
+      renderAt(path, client)
+      await waitFor(() => expect(entryForm()).toBeInTheDocument())
+      const memo = () => within(entryForm()!).getByLabelText('Memo')
+      await userEvent.type(memo(), 'CANARY_TYPED')
+
+      accounts = [shares(), cash()]
+      await act(() => client.invalidateQueries({ queryKey: ['accounts'] }))
+      expect(await chooser()).toBeInTheDocument()
+      expect(memo()).toHaveValue('CANARY_TYPED')
+
+      await userEvent.clear(memo())
+      if (path.endsWith('i-1')) {
+        await waitFor(() => expect(entryForm()).not.toBeInTheDocument())
+      } else {
+        await waitFor(() => expect(ledgersRead()).toEqual(['i-1', 'c-1']))
+      }
+    },
+  )
 
   it('goes to the first ledger from the address of an account that is not one', async () => {
     renderAt('/accounts/i-1/cash/c-9')

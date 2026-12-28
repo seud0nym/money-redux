@@ -11,8 +11,13 @@ import classes from './RegisterPage.module.css'
 
 /** One account's page: its register. An investment account has {@link InvestmentAccountPage}. */
 export function RegisterPage() {
-  const { t } = useTranslation()
   const { uid = '' } = useParams()
+  // Keyed by account, so that nothing of one account's page is carried into another's.
+  return <AccountRegister key={uid} uid={uid} />
+}
+
+function AccountRegister({ uid }: { uid: string }) {
+  const { t } = useTranslation()
   const account = useAccount(uid)
   const accounts = useAccounts()
   const summary = accounts.data?.accounts?.find((a) => a.uid === uid)
@@ -46,7 +51,7 @@ export function RegisterPage() {
           )}
         </Group>
       </Group>
-      <Ledger key={uid} uid={uid} />
+      <Ledger uid={uid} />
     </Stack>
   )
 }

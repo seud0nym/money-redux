@@ -1,5 +1,5 @@
 import { Text } from '@mantine/core'
-import { useRef } from 'react'
+import { useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMinorUnits } from '../api/useCurrencies'
 import { useFormatLocale } from '../settings/FormatSettings'
@@ -15,14 +15,28 @@ import { REGISTER } from './useRegister'
  * account's is carried into another's.
  *
  * @param newEntries whether a new transaction can be entered
+ * @param onTyped told when something not yet saved is in the entry row, and when it no longer is
  */
-export function Ledger({ uid, newEntries = true }: { uid: string; newEntries?: boolean }) {
+export function Ledger({
+  uid,
+  newEntries = true,
+  onTyped,
+}: {
+  uid: string
+  newEntries?: boolean
+  onTyped?: (uid: string, typed: boolean) => void
+}) {
   const { t } = useTranslation()
   const locale = useFormatLocale()
   const minorUnits = useMinorUnits().data
   const gridRef = useRef<HTMLDivElement>(null)
   const list = usePagedList(REGISTER, uid)
-  const panel = useEntryPanel(uid, gridRef, list.rows, { focus: true, newEntries })
+  const typed = useCallback((is: boolean) => onTyped?.(uid, is), [onTyped, uid])
+  const panel = useEntryPanel(uid, gridRef, list.rows, {
+    focus: true,
+    newEntries,
+    onTyped: typed,
+  })
   const { currency } = list
 
   return (

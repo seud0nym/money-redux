@@ -1,5 +1,6 @@
-import { Group, Loader, Text, Title } from '@mantine/core'
+import { Group, Text, Title } from '@mantine/core'
 import { IconPencil, IconScale } from '@tabler/icons-react'
+import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, useParams } from 'react-router-dom'
 import { useAccounts } from '../accounts/useAccounts'
@@ -24,17 +25,26 @@ export function CashView({ account }: { account: Account }) {
   const all = useAccounts().data?.accounts ?? []
   const uid = account.uid ?? ''
   const own = useOwnEntries(uid, linkedCash(account, all).length > 0)
+  // The ledger with something typed in it that is not saved. It stays as it is, whatever changes in
+  // the accounts elsewhere, such as another cash account linked in another window.
+  const [typedIn, setTypedIn] = useState<string>()
+  const onTyped = useCallback(
+    (ledger: string, typed: boolean) => setTypedIn(typed ? ledger : undefined),
+    [],
+  )
+  const asked = cashUid ?? typedIn
   // If it cannot be told whether its own ledger holds anything, it is listed rather than hidden.
   const ownEntries =
-    account.balanceCents !== 0 || account.availableCents !== 0 || own.isError || own.data === true
+    asked === uid ||
+    account.balanceCents !== 0 ||
+    account.availableCents !== 0 ||
+    own.isError ||
+    own.data === true
   const ledgers = cashLedgers(account, all, ownEntries)
-  const shown = cashUid ? ledgers.find((l) => l.account.uid === cashUid) : ledgers[0]
+  const shown = asked ? ledgers.find((l) => l.account.uid === asked) : ledgers[0]
   const address = `/accounts/${uid}/cash`
 
-  if (!shown) {
-    if (cashUid === uid && own.isPending) return <Loader aria-label={t('register.loading')} />
-    return <Navigate to={address} replace />
-  }
+  if (!shown) return <Navigate to={address} replace />
   const cash = shown.account
   const name = (l: CashLedger) => (l.own ? t('investments.ownCash') : (l.account.name ?? ''))
   return (
@@ -78,7 +88,12 @@ export function CashView({ account }: { account: Account }) {
           </Group>
         )}
       </Group>
-      <Ledger key={cash.uid} uid={cash.uid ?? ''} newEntries={shown.newEntries} />
+      <Ledger
+        key={cash.uid}
+        uid={cash.uid ?? ''}
+        newEntries={shown.newEntries || typedIn === cash.uid}
+        onTyped={onTyped}
+      />
     </>
   )
 }

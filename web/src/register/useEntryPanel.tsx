@@ -48,6 +48,7 @@ interface Opening {
  * @param startDate the date a new entry starts on until one is saved; today by default
  * @param newEntries whether a new transaction can be entered; if not, only the rows can be shown,
  *     edited and deleted
+ * @param onTyped told, as a stable function, whether something not yet saved is typed
  * @param focus whether the new entry takes the focus when the page opens, if nothing has it
  */
 export function useEntryPanel(
@@ -58,7 +59,13 @@ export function useEntryPanel(
     startDate,
     focus = false,
     newEntries = true,
-  }: { startDate?: string; focus?: boolean; newEntries?: boolean } = {},
+    onTyped,
+  }: {
+    startDate?: string
+    focus?: boolean
+    newEntries?: boolean
+    onTyped?: (typed: boolean) => void
+  } = {},
 ): EntryPanel {
   const { t } = useTranslation()
   const locale = useFormatLocale()
@@ -76,9 +83,13 @@ export function useEntryPanel(
   // Whether something is typed in the form, the row to open instead once the user has agreed to
   // lose it, and the field to go back to if not.
   const dirty = useRef(false)
-  const onDirty = useCallback((typed: boolean) => {
-    dirty.current = typed
-  }, [])
+  const onDirty = useCallback(
+    (typed: boolean) => {
+      dirty.current = typed
+      onTyped?.(typed)
+    },
+    [onTyped],
+  )
   const [leaving, setLeaving] = useState<Opening>()
   const lastField = useRef<HTMLElement>(undefined)
   // The uid being edited now: a delete that finishes late must not close another row's editor.
