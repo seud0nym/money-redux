@@ -825,6 +825,24 @@ describe('Mark as', () => {
     expect(writes()).toHaveLength(0)
   })
 
+  it('nothing can be marked until the account is read', async () => {
+    let finish = () => {}
+    const read = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    handler = async (c) => {
+      if (c.path === '/api/accounts/{uid}') await read
+      return undefined
+    }
+    renderPage()
+    const cell = await within(await theGrid()).findByText('Canary Uncleared')
+    fireEvent.contextMenu(cell)
+    const menu = await theMenu()
+    expect(isDisabled(radio(menu, 'Cleared'))).toBe(true)
+    finish()
+    await waitFor(() => expect(isDisabled(radio(menu, 'Cleared'))).toBe(false))
+  })
+
   it('another transaction cannot be marked until the first is done', async () => {
     const user = userEvent.setup()
     let finish = () => {}

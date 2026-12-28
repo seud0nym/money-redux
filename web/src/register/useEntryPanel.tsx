@@ -166,7 +166,7 @@ export function useEntryPanel(
   const menuRow = menu && rows.find((r) => r.uid === menu.uid)
   const navigate = useNavigate()
   const [askUnsaved, unsavedQuestion] = useAskUnsaved(() => lastField.current?.focus())
-  const [markAs, marking, markDialogs] = useMarkAs(ctx, accountList, (marked) => {
+  const [markAs, canMark, markDialogs] = useMarkAs(ctx, accountList, (marked) => {
     // An editor open on it would be refused as stale. One with something typed is left to say so.
     if (editingUid.current !== marked || dirty.current) return
     refresh(marked)
@@ -356,7 +356,7 @@ export function useEntryPanel(
             askUnsaved(() => void navigate(atTransaction(accountUid, txnUid)))
           }
           onMark={markAs}
-          marking={marking}
+          canMark={canMark}
           onFind={onFind}
         />
       )}
