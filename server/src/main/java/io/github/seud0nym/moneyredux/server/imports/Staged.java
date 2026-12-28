@@ -60,7 +60,9 @@ record Staged(
       Long srcLimitCents,
       String notes,
       boolean paidInFull,
-      Long statementDay) {
+      Long statementDay,
+      String accountNumberLast4,
+      boolean accountNumberLocked) {
 
     /** An open card paid in full whose closing day Money does not tell (D20). */
     boolean paidInFullWithNoDay() {
@@ -170,10 +172,11 @@ record Staged(
             .map(r -> new Institution(lng(r, 0), str(r, 1), str(r, 2), bool(r, 3))),
         rows(
                 db,
-                "LSSSSLLLLLLSLL",
+                "LSSSSLLLLLLSLLSL",
                 "select id, name, kind, opened_on, closed_on, opening_balance_cents,"
                     + " related_account_id, institution_id, is_favourite, credit_limit_cents,"
-                    + " src_limit_cents, notes, is_paid_in_full, statement_day"
+                    + " src_limit_cents, notes, is_paid_in_full, statement_day,"
+                    + " account_number_last4, account_number_state = 'locked'"
                     + " from account order by id")
             .map(
                 r ->
@@ -191,7 +194,9 @@ record Staged(
                         opt(r, 10),
                         str(r, 11),
                         bool(r, 12),
-                        opt(r, 13))),
+                        opt(r, 13),
+                        str(r, 14),
+                        bool(r, 15))),
         rows(db, "LSLL", "select id, name, parent_id, is_hidden from payee order by id")
             .map(r -> new Payee(lng(r, 0), str(r, 1), opt(r, 2), bool(r, 3))),
         rows(

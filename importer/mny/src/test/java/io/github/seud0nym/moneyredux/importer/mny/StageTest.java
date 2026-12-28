@@ -203,10 +203,11 @@ class StageTest {
         List.of(
             "event=stage.account_kind src_type=0 kind=BANK count=1",
             "event=stage.account_kind src_type=6 kind=LOAN count=1",
-            "event=stage.entity entity=ACCOUNT rows_source=8 rows_staged=7 rows_skipped=1 match=true",
+            "event=stage.entity entity=ACCOUNT rows_source=9 rows_staged=7 rows_skipped=2 match=true",
             "event=stage.entity entity=CATEGORY rows_source=14 rows_staged=11 rows_skipped=3 match=true",
             "event=stage.entity entity=PAYEE rows_source=6 rows_staged=6 rows_skipped=0 match=true",
-            "entity=ACCOUNT adjustment=SKIPPED_SPECIAL_ROW count=1",
+            "entity=ACCOUNT adjustment=SKIPPED_SPECIAL_ROW count=2",
+            "event=stage.account_numbers account_numbers=UNLOCKED decoded=1 locked=0",
             "entity=ACCOUNT adjustment=NAME_DUPLICATE_RENAMED count=1",
             "entity=ACCOUNT adjustment=NAME_MISSING count=1",
             "entity=ACCOUNT adjustment=NAME_TRIMMED count=1",
@@ -221,9 +222,9 @@ class StageTest {
             "entity=INSTITUTION adjustment=NAME_DUPLICATE_RENAMED count=1",
             "entity=ACCOUNT adjustment=INSTITUTION_DANGLING count=1",
             "entity=ACCOUNT adjustment=LIMIT_NOT_CREDIT_CARD count=1",
-            "event=stage.column_profile table=ACCT table_no=1 column=hfi rows=8 nulls=3",
-            "event=stage.column_profile table=ACCT table_no=1 column=amtLimit rows=8 nulls=6",
-            "event=stage.column_profile table=ACCT table_no=1 column=mComment rows=8 nulls=7",
+            "event=stage.column_profile table=ACCT table_no=1 column=hfi rows=9 nulls=4",
+            "event=stage.column_profile table=ACCT table_no=1 column=amtLimit rows=9 nulls=7",
+            "event=stage.column_profile table=ACCT table_no=1 column=mComment rows=9 nulls=8",
             "event=stage.column_profile table=FI table_no=8 column=szFull rows=3 nulls=1",
             "entity=CATEGORY adjustment=PARENT_DANGLING count=1",
             "entity=CATEGORY adjustment=PARENT_CYCLE count=1",
@@ -237,7 +238,7 @@ class StageTest {
             "entity=PAYEE adjustment=NAME_TRIMMED count=1",
             "entity=PAYEE adjustment=PARENT_DANGLING count=1",
             "entity=PAYEE adjustment=HIDDEN_KEPT count=2",
-            "event=stage.column_profile table=ACCT table_no=1 column=dtOpen rows=8 nulls=3",
+            "event=stage.column_profile table=ACCT table_no=1 column=dtOpen rows=9 nulls=4",
             "event=stage.check check=v_chk_transfers rows=0",
             "event=stage.code_count entity=SCHEDULE column=all.frq src_type=3 count=4",
             "event=stage.code_count entity=SCHEDULE column=all.template src_type=1 count=3",
@@ -250,6 +251,28 @@ class StageTest {
             "event=stage.check check=foreign_key_check rows=0")) {
       assertTrue(c.contains(expected), "missing: " + expected + "\n" + c);
     }
+  }
+
+  @Test
+  void theEndOfAnAccountNumberIsStagedAndTheMarkerAccountIsNot() throws Exception {
+    assertEquals(
+        List.of(row(1, "decoded", "7310")),
+        rows(
+            "SELECT id, account_number_state, account_number_last4 FROM account"
+                + " WHERE account_number_state != 'none'"));
+    assertEquals(
+        List.of(), rows("SELECT id FROM account WHERE name LIKE '%MoneyRedux%' OR id = 9"));
+  }
+
+  @Test
+  void withoutTheMarkerAccountNumbersAreLeftLocked() throws Exception {
+    Path[] d = alteredRaw("no_marker", "UPDATE ACCT SET szFull = 'CANARY_OTHER' WHERE hacct = 9");
+    TestRun.Result r = stage(d[0], d[1]);
+    assertEquals(Main.EXIT_PASS, r.exit(), r.console());
+    assertTrue(
+        r.console()
+            .contains("event=stage.account_numbers account_numbers=NO_MARKER decoded=0 locked=2"),
+        r.console());
   }
 
   @Test
@@ -386,7 +409,7 @@ class StageTest {
             "source_mtime",
             "source_size_bytes"),
         meta.stream().map(r -> r.get(0)).toList());
-    assertTrue(meta.contains(row("schema_version", "14")));
+    assertTrue(meta.contains(row("schema_version", "15")));
     String identity =
         (String)
             meta.stream().filter(r -> r.get(0).equals("source_identity")).findFirst().get().get(1);

@@ -22,7 +22,7 @@ Report files exported from **sample.mny**:
 
 | File | Contents | 
 |---|---|
-| sample-account_balances.csv | Account balances and account numbers |
+| sample-account_balances.csv | Account balances and account numbers. The number of the `_MoneyRedux` marker account is not the one users are given (it was made first); `SampleAccountNumbersTest` uses it |
 | sample-budget.csv | Annual budget by month |
 | sample-credit_card_transactions.csv | Confected transactions, reconciled (except for most recent transactions) against imaginary statements with subsequent payments (in full) |
 | sample-investments.csv | Investment accounts with associated securities (Quantity, Latest Price, Cost Basis, etc.). This file was exported *BEFORE* splitting the Telstra shares, and does *NOT* match the current sample.mny. |

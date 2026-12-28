@@ -594,7 +594,7 @@ Download settings (OFX URL, FID) are added with that feature.
 | `is_favourite` | INTEGER | no | |
 | `include_in_forecast` | INTEGER | no | no column default: the data layer sets it from the kind (1 for bank, cash, credit card), except that a bank or cash account linked to an investment account (whichever names the other) holds its cash and starts at 0 (V10). Linking one to an investment account in the app sets it to 0 when the link is made. After that it is the user's |
 | `sort_order` | INTEGER | no | |
-| `account_number_last4` | TEXT | yes | last four characters as the institution shows them; for display and download matching (D11). `CHECK (length(account_number_last4) <= 4)` |
+| `account_number_last4` | TEXT | yes | last four characters as the institution shows them (from Money: the last four letters and digits); for display and download matching (D11). `CHECK (length(account_number_last4) <= 4)` |
 | `account_number_secret` | BLOB | yes | the full number, only if the user opts in, as a versioned envelope (D11). Never indexed, never logged, never in a query predicate |
 | `credit_limit_cents` | INTEGER | yes | credit card, `>= 0` |
 | `minimum_payment_cents` | INTEGER | yes | credit card, `>= 0` |
@@ -1248,6 +1248,11 @@ One known number unlocks them all, so the import can recover them instead of lea
 3. **Check.** Decoded numbers must look like account numbers (digits, spaces, dashes); otherwise the import reports
    that the key is wrong and keeps none.
 
+Built (issue #13, 2026-12-28): step 1 and the check. The check also allows letters and the punctuation real numbers can
+have, but not `:;<=>?`, which is what a digit decoded with a wrong key becomes. The last four are the last four letters and digits, without the dashes and spaces. Staging has only those
+(`account.account_number_last4`, with `account_number_state` for a number that could not be read); the full number and
+its opt-in, and the fallback, are not built. The app counts the numbers it filled in and those it could not read.
+
 What is kept follows D11: last four always; the full number only if the user opts in. Decoded numbers never appear in
 logs, error parameters or the staging verification report.
 
@@ -1515,7 +1520,7 @@ How it is done (`server/.../imports/Reimport`, issue #27):
     price list, and follows Money (issue #382).
 - Every column of an imported row is Money's (references compared by the referred row's key) except the columns
   Money does not hold, which stay the app's: `institution` website, phone and contact; `account` group, forecast
-  flag, sort order, value-only flag, account number (`account_number_last4` and `account_number_secret`), minimum
+  flag, sort order, value-only flag, account number (`account_number_last4`, see below, and `account_number_secret`), minimum
   payment, due day, statement day, payment rule, rate and loyalty program; `category` expense type, tax flag, hidden flag, role and sort order;
   `payee` default category and notes; `classification_value.is_hidden`; `security` exchange, tax-exempt flag,
   maturity and notes; `txn` external id and schedule link (`schedule_id`, `schedule_occurrence_on`; see below);
@@ -1531,6 +1536,9 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   Money keeps the rule. A user who wants a card Money pays in full to pay the amount on its bill keeps the statement
   day and clears only the rule. The count of cards paid in full with no closing day leaves out those already set in the
   book, as it asks the user to set them. A fill on a row not otherwise written counts as an update.
+- Account numbers (issue #13): `account_number_last4` is Money's where the number was read (D11a), and replaces the
+  app's. An account with no number in Money, or one that could not be read, keeps what the app has: Money says nothing
+  that contradicts it. A change on a row not otherwise written counts as an update.
 - Schedule links (issue #106): a transaction's link to the schedule occurrence it paid is the app's, but Money's
   link fills one the book's imported transaction lacks (`schedule_id` null), once the schedules are written: a book
   imported before links were imported gets them, and a new Money payment arrives linked. A link the book has is
@@ -2956,7 +2964,7 @@ archive has the data) or stays empty:
 |---|---|---|
 | `account.currency_code`, `security.currency_code`, `exchange_rate` | `CRNC`, `CRNC_EXCHG`, `ACCT`/`SEC` currency | every account in the base currency |
 | `institution.website`, `phone`, `contact_name` | `FI.haddr` into `ADDR` (unverified: empty in the sample) | empty |
-| `account_number_last4`, `account_number_secret` | `ACCT.mNum`, scrambled with one key per file (D11a) | empty until the importer unlocks account numbers (D11a, #13); then last four always, the full number only on opt-in |
+| `account_number_last4`, `account_number_secret` | `ACCT.mNum`, scrambled with one key per file (D11a) | last four since staging 15, with the marker account (D11a, #13); the full number, only on opt-in, is not built |
 | `category.is_tax_related`, `expense_type`, `is_hidden` | `CAT.fTax`, `lType`, `fHidden` | not tax-related, no expense type, hidden categories shown |
 | `txn.schedule_id`, `schedule_occurrence_on` where staging has no occurrence date | `TRN.iinst` (negative, or no date the rule gives) | that payment not linked (counted); imported since staging 9 (#6, #106) otherwise |
 | `schedule_exception` | per-occurrence `BILL` rows: not yet told apart from series edits; staging 9 counts them (#6) | none (Money's next date is still right) |

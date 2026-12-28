@@ -37,7 +37,8 @@ final class StagingFixture implements AutoCloseable {
           "0011_card_payment.sql",
           "0012_category_grouping.sql",
           "0013_schedule_line_transfer.sql",
-          "0014_auto_enter_days.sql");
+          "0014_auto_enter_days.sql",
+          "0015_account_numbers.sql");
 
   /** The fixture's {@code meta.source_identity}: one synthetic Money file. */
   static final String IDENTITY = "0123456789abcdef".repeat(4);
@@ -68,7 +69,7 @@ final class StagingFixture implements AutoCloseable {
       for (String script : SCRIPTS) {
         apply(script);
       }
-      exec("insert into meta (key, value) values ('schema_version', '14')");
+      exec("insert into meta (key, value) values ('schema_version', '15')");
       exec("insert into meta (key, value) values ('source_identity', '" + IDENTITY + "')");
       exec("insert into meta (key, value) values ('extractor_version', 'test')");
       exec("insert into meta (key, value) values ('source_mtime', '" + SAVED_AT + "')");
@@ -187,6 +188,14 @@ final class StagingFixture implements AutoCloseable {
         kind,
         openedOn,
         openingCents);
+  }
+
+  /** The end of the account's number, read from Money. */
+  StagingFixture accountNumber(long id, String last4) {
+    return exec(
+        "update account set account_number_state = 'decoded', account_number_last4 = ? where id = ?",
+        last4,
+        id);
   }
 
   /** Money pays the card in full; its last statement ended on {@code lastStatementOn}, if any. */

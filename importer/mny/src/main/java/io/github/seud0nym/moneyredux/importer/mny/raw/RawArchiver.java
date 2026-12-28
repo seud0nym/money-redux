@@ -18,6 +18,7 @@ import io.github.seud0nym.moneyredux.importer.mny.log.Code;
 import io.github.seud0nym.moneyredux.importer.mny.log.Field;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -64,7 +65,7 @@ public final class RawArchiver {
 
   public static final String FILE_NAME = "raw.sqlite";
   static final String TMP_NAME = "raw.sqlite.tmp";
-  public static final int FORMAT_VERSION = 2;
+  public static final int FORMAT_VERSION = 3;
   private static final int BATCH = 1000;
 
   private final SqliteFiles files;
@@ -98,6 +99,9 @@ public final class RawArchiver {
   public Summary archive(Database db, SourceFacts facts, Path outDir) {
     if (!Files.isDirectory(outDir)) {
       throw StepFailure.of(Step.WRITE_RAW, Reason.OUT_DIR_NOT_A_DIRECTORY);
+    }
+    if (StandardCharsets.UTF_16LE.equals(db.getCharset())) {
+      db.setCharset(VerbatimUtf16.CHARSET);
     }
     List<SourceTable> tables = listTables(db);
     Path tmp = outDir.resolve(TMP_NAME);
@@ -197,6 +201,11 @@ public final class RawArchiver {
               + " column_no INTEGER NOT NULL, name TEXT NOT NULL, access_type TEXT NOT NULL,"
               + " sqlite_type TEXT NOT NULL, length INTEGER, precision INTEGER, scale INTEGER,"
               + " PRIMARY KEY (table_no, column_no))");
+      // Text that SQLite cannot hold as it is: see VerbatimUtf16. row_no is the row's rowid.
+      st.execute(
+          "CREATE TABLE _raw_text (table_no INTEGER NOT NULL REFERENCES _raw_table(table_no),"
+              + " row_no INTEGER NOT NULL, column_no INTEGER NOT NULL, utf16le BLOB NOT NULL,"
+              + " PRIMARY KEY (table_no, row_no, column_no))");
     }
     conn.setAutoCommit(false);
     try (PreparedStatement meta = conn.prepareStatement("INSERT INTO _raw_meta VALUES (?, ?)")) {
@@ -279,7 +288,10 @@ public final class RawArchiver {
     int declared = t.table().getRowCount();
     long read = 0;
     long written = 0;
-    try (PreparedStatement ins = conn.prepareStatement(insert.toString())) {
+    long rowid = 0;
+    try (PreparedStatement ins = conn.prepareStatement(insert.toString());
+        PreparedStatement exact =
+            conn.prepareStatement("INSERT INTO _raw_text VALUES (?, ?, ?, ?)")) {
       Iterator<Row> it = t.table().iterator();
       int pending = 0;
       while (true) {
@@ -297,10 +309,19 @@ public final class RawArchiver {
         if (faults.dropRow(t.no(), rowNo)) {
           continue;
         }
+        rowid++;
         for (int i = 0; i < cols.size(); i++) {
           Column c = cols.get(i);
           try {
-            bind(ins, i + 1, c.getType(), row.get(c.getName()));
+            Object value = row.get(c.getName());
+            bind(ins, i + 1, c.getType(), value);
+            if (value instanceof String s && !VerbatimUtf16.storable(s).equals(s)) {
+              exact.setInt(1, t.no());
+              exact.setLong(2, rowid);
+              exact.setInt(3, i + 1);
+              exact.setBytes(4, VerbatimUtf16.bytes(s));
+              exact.executeUpdate();
+            }
           } catch (StepFailure sf) {
             throw sf.table(t.ident(), t.no())
                 .column(Ident.of(c.getName(), i + 1), i + 1, c.getType())
@@ -422,7 +443,7 @@ public final class RawArchiver {
     } else if (v instanceof Double d) {
       ps.setDouble(i, d);
     } else if (v instanceof String s) {
-      ps.setString(i, s);
+      ps.setString(i, VerbatimUtf16.storable(s));
     } else if (v instanceof byte[] bytes) {
       ps.setBytes(i, bytes);
     } else if (v instanceof LocalDateTime t) {

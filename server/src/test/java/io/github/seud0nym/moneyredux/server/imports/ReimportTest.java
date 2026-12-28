@@ -134,6 +134,7 @@ class ReimportTest {
       assertFalse(printed.contains("CANARY"), "no canary text on the console");
       String log = bk.logged();
       assertFalse(log.toUpperCase(Locale.ROOT).contains("CANARY"), "no canary text in the log");
+      assertFalse((printed + log).contains("Q7Z9"), "no part of an account number logged");
       assertFalse(log.contains(tmp.toString()), "no path in the log");
       assertFalse(log.contains(StagingFixture.IDENTITY), "no file identity in the log");
       assertFalse(log.replace("org.sqlite.", "").contains(".sqlite"), "no file name in the log");
@@ -2608,6 +2609,52 @@ class ReimportTest {
 
     ImportResult again = run(moneyWithCard().paidInFull(107, 28, "2024-02-28"));
     assertEquals(0L, again.synced(SyncAction.UPDATED), "nothing left to fill");
+  }
+
+  private String cardNumber() {
+    return bk.dsl().fetchValue(ACCOUNT.ACCOUNT_NUMBER_LAST4, ACCOUNT.MNY_ID.eq(107L));
+  }
+
+  @Test
+  void anAccountNumberReadFromMoneyIsFilledInAndReplacesTheBooks() {
+    // A book imported before account numbers were read.
+    run(moneyWithCard());
+    assertNull(cardNumber());
+
+    ImportResult r = run(moneyWithCard().accountNumber(107, "Q7Z9"));
+    assertEquals("Q7Z9", cardNumber());
+    assertEquals(1L, r.count(ImportCount.ACCOUNT_NUMBER));
+    assertEquals(1L, r.synced("account", SyncAction.UPDATED));
+
+    bk.dsl()
+        .update(ACCOUNT)
+        .set(ACCOUNT.ACCOUNT_NUMBER_LAST4, "9999")
+        .where(ACCOUNT.MNY_ID.eq(107L))
+        .execute();
+    run(moneyWithCard().accountNumber(107, "Q7Z9"));
+    assertEquals("Q7Z9", cardNumber());
+
+    ImportResult again = run(moneyWithCard().accountNumber(107, "Q7Z9"));
+    assertEquals(0L, again.synced(SyncAction.UPDATED), "nothing left to write");
+  }
+
+  @Test
+  void anAccountNumberMoneyDoesNotGiveKeepsTheBooks() {
+    run(moneyWithCard().accountNumber(107, "Q7Z9"));
+    run(moneyWithCard());
+    assertEquals("Q7Z9", cardNumber(), "none in Money");
+
+    ImportResult r = run(moneyWithCard().set("account", 107, "account_number_state", "locked"));
+    assertEquals("Q7Z9", cardNumber(), "not read");
+    assertEquals(1L, r.count(ImportCount.ACCOUNT_NUMBER_NOT_READ));
+  }
+
+  @Test
+  void aMarkerAccountImportedBeforeItWasLeftOutIsRemoved() {
+    run(moneyWithCard().account(108, "_MoneyRedux", "bank", "2024-01-01", 0));
+    ImportResult r = run(moneyWithCard());
+    assertEquals(1L, r.synced("account", SyncAction.DELETED));
+    assertEquals(0, bk.dsl().fetchCount(ACCOUNT, ACCOUNT.NAME.eq("_MoneyRedux")));
   }
 
   @Test

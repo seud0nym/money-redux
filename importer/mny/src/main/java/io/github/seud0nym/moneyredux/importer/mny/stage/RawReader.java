@@ -10,6 +10,8 @@ import io.github.seud0nym.moneyredux.importer.mny.StepFailure;
 import io.github.seud0nym.moneyredux.importer.mny.log.Code;
 import io.github.seud0nym.moneyredux.importer.mny.log.Field;
 import io.github.seud0nym.moneyredux.importer.mny.raw.RawArchiver;
+import io.github.seud0nym.moneyredux.importer.mny.raw.VerbatimUtf16;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -104,6 +106,40 @@ public final class RawReader implements AutoCloseable {
         return rs.next() ? rs.getString(1) : null;
       }
     }
+  }
+
+  /**
+   * A text column by the table's id column, every 16-bit unit as Money stores it ({@code
+   * _raw_text}). Rows without an id or without a text are left out.
+   */
+  Map<Long, String> exactText(String table, String idColumn, String column) {
+    return StepFailure.guard(
+        Step.READ_RAW,
+        () -> {
+          Map<Long, String> out = new LinkedHashMap<>();
+          try (PreparedStatement ps =
+              conn.prepareStatement(
+                  "SELECT t.\"%s\", t.\"%s\", x.utf16le FROM \"%s\" t LEFT JOIN _raw_text x"
+                          .formatted(idColumn, column, table)
+                      + " ON x.table_no = ? AND x.column_no = ? AND x.row_no = t.rowid")) {
+            ps.setInt(1, tableNo(table));
+            ps.setInt(2, columns(table).get(column).no());
+            try (ResultSet rs = ps.executeQuery()) {
+              while (rs.next()) {
+                Long id = getLong(rs, 1);
+                byte[] exact = rs.getBytes(3);
+                String text =
+                    exact == null
+                        ? rs.getString(2)
+                        : VerbatimUtf16.CHARSET.decode(ByteBuffer.wrap(exact)).toString();
+                if (id != null && text != null) {
+                  out.put(id, text);
+                }
+              }
+            }
+          }
+          return out;
+        });
   }
 
   int tableNo(String name) {

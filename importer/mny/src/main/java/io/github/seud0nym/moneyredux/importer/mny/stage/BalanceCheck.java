@@ -199,6 +199,9 @@ final class BalanceCheck {
         key = String.join(",", fields.subList(0, fields.size() - 1)).strip();
         amount = fields.get(fields.size() - 1).strip();
       }
+      if (report != null && AccountNumbers.isMarker(key)) {
+        continue; // Money reports the marker account, which is never staged
+      }
       Long cents = cents(amount);
       if (cents == null) {
         bad.add(i + 1);

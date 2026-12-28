@@ -82,7 +82,7 @@ class SyntheticReportCheckTest {
   void balancesReportMatchesEveryStagedAccount() {
     String summary = event("stage.balance_summary");
     assertEquals(0, field(summary, "input_unmatched"), summary);
-    assertEquals(33, field(summary, "compared"), summary);
+    assertEquals(32, field(summary, "compared"), summary);
     // The four investment accounts match too: Money's balance of an investment account is its own
     // cash plus its holdings at the latest price (its linked cash account is listed separately).
     // One staged account has no row in the report.

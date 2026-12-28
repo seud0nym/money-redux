@@ -15,7 +15,7 @@ import java.util.TreeMap;
 /** ACCT rows to staging accounts. Pure: no I/O, no logging. */
 public final class Accounts {
 
-  /** Name of the special ACCT row that holds a key, not an account (see docs/money-notes.md). */
+  /** Name of an old special ACCT row that holds a key, not an account (see docs/money-notes.md). */
   static final String TWILITE_ROW = "_Twilite";
 
   /** One ACCT row, as read from the raw archive. */
@@ -91,7 +91,7 @@ public final class Accounts {
       if (!seen.add(r.hacct())) {
         throw StepFailure.of(Step.TRANSFORM, Reason.DUPLICATE_ID).id(r.hacct());
       }
-      if (TWILITE_ROW.equals(MoneyValues.clean(r.name()))) {
+      if (TWILITE_ROW.equals(MoneyValues.clean(r.name())) || AccountNumbers.isMarker(r.name())) {
         tally.add(Adjustment.SKIPPED_SPECIAL_ROW);
         skipped++;
         continue;

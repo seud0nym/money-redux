@@ -5,9 +5,13 @@ import com.healthmarketscience.jackcess.DataType;
 import com.healthmarketscience.jackcess.Database;
 import com.healthmarketscience.jackcess.DatabaseBuilder;
 import com.healthmarketscience.jackcess.DateTimeType;
+import com.healthmarketscience.jackcess.Row;
 import com.healthmarketscience.jackcess.Table;
 import com.healthmarketscience.jackcess.TableBuilder;
+import io.github.seud0nym.moneyredux.importer.mny.raw.VerbatimUtf16;
+import io.github.seud0nym.moneyredux.importer.mny.stage.AccountNumbers;
 import java.math.BigDecimal;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -66,7 +70,9 @@ public final class SyntheticMoney {
           "8b8b",
           "5ec7",
           "f1a7",
-          "86420");
+          "86420",
+          "7310",
+          "MoneyRedux");
 
   public static final int BULK_TRN_ROWS = 2_345;
   public static final int SPECIAL_TRN_ROWS = 25;
@@ -74,7 +80,11 @@ public final class SyntheticMoney {
   public static final int TRN_COLUMNS = 20;
   public static final int SPLIT_LINK_ROWS = 6;
   public static final int XFER_ROWS = 7;
-  public static final int ACCT_ROWS = 8;
+  public static final int ACCT_ROWS = 9;
+
+  /** The number of account 1, whose last four letters and digits are "7310". */
+  public static final String ACCOUNT_NUMBER = "062-555 86427310";
+
   public static final int CAT_ROWS = 14;
   public static final String CLASS_ONE = "CANARY_CLASS_c1a5";
   public static final String CLASS_VALUE_A = "CANARY_CLASSVAL_A_b0b0";
@@ -135,6 +145,24 @@ public final class SyntheticMoney {
 
   private SyntheticMoney() {}
 
+  /**
+   * An account number as Money scrambles it: each unit XORed with the file's key. The key has
+   * halves of surrogate pairs in it, as a real one can.
+   */
+  public static String scrambled(String number) {
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < number.length(); i++) {
+      char key =
+          switch (i) {
+            case 2 -> 0xD835;
+            case 5 -> 0xDC12;
+            default -> (char) (0xB18E + i * 0x0357);
+          };
+      out.append((char) (number.charAt(i) ^ key));
+    }
+    return out.toString();
+  }
+
   /** Creates {@code <root>/CANARY_DIR.../CANARY_FILE...mny} and returns its path. */
   public static Path create(Path root) throws Exception {
     Path dir = Files.createDirectories(root.resolve(DIR));
@@ -165,6 +193,7 @@ public final class SyntheticMoney {
               .addColumn(new ColumnBuilder("cpm", DataType.LONG))
               .addColumn(new ColumnBuilder("dtOpenRec", DataType.SHORT_DATE_TIME))
               .addColumn(new ColumnBuilder("dtEndRec", DataType.SHORT_DATE_TIME))
+              .addColumn(new ColumnBuilder("mNum", DataType.MEMO))
               .toTable(db);
       // hacct, name, opening, opened, closed, type, byte, related, institution, favourite, limit,
       // comment, and for the card its payment code and last statement (null where left out)
@@ -253,6 +282,25 @@ public final class SyntheticMoney {
           false,
           null,
           null); // related to self
+      // The marker account, and a number scrambled with the same key.
+      Charset charset = db.getCharset();
+      db.setCharset(VerbatimUtf16.CHARSET);
+      Object[] marker = new Object[acct.getColumnCount()];
+      marker[0] = 9;
+      marker[1] = AccountNumbers.MARKER_NAME;
+      marker[4] = false;
+      marker[5] = 0;
+      marker[9] = false;
+      // Money keeps the start of a number that is too long for it.
+      marker[15] = scrambled(AccountNumbers.MARKER_NUMBER.substring(0, 40));
+      acct.addRow(marker);
+      for (Row r : acct) {
+        if (r.getInt("hacct") == 1) {
+          r.put("mNum", scrambled(ACCOUNT_NUMBER));
+          acct.updateRow(r);
+        }
+      }
+      db.setCharset(charset);
 
       Table fi =
           new TableBuilder("FI")

@@ -10,6 +10,7 @@ import io.github.seud0nym.moneyredux.importer.mny.Reason;
 import io.github.seud0nym.moneyredux.importer.mny.Result;
 import io.github.seud0nym.moneyredux.importer.mny.Step;
 import io.github.seud0nym.moneyredux.importer.mny.stage.AccountKind;
+import io.github.seud0nym.moneyredux.importer.mny.stage.AccountNumbers;
 import io.github.seud0nym.moneyredux.importer.mny.stage.Adjustment;
 import io.github.seud0nym.moneyredux.importer.mny.stage.BalanceComponents;
 import io.github.seud0nym.moneyredux.importer.mny.stage.Effect;
@@ -79,6 +80,9 @@ public enum Field implements LogField {
   DISTINCT(FieldKind.NUM),
   MINUS_ONE(FieldKind.NUM),
   COUNT(FieldKind.NUM),
+  ACCOUNT_NUMBERS(AccountNumbers.Outcome.class),
+  DECODED(FieldKind.NUM),
+  LOCKED(FieldKind.NUM),
   WITH_SPENDING(FieldKind.NUM),
   WITH_STATEMENT_DAY(FieldKind.NUM),
   VOID_COUNT(FieldKind.NUM),
