@@ -670,7 +670,8 @@ holdings' figures, so they need no rounding. A figure that does not fit in 64 bi
 paged and filtered by date as the register is. The register shows only their cash effect on the account itself.
 
 - **Total** (`totalCents`) is unsigned and counts the commission: the activity gives its direction, as the OpenAPI
-  description lists. It and the price are null for removed shares and transfers of shares, which have none.
+  description lists. Removed shares and transfers of shares have no total or price: null, unless one other than 0 was
+  recorded.
 - **Splits**: a transaction dated before a split's `effective_on` has its quantity and price in today's units, each
   rounded once, and `splitAdjusted` true. The total stays as recorded.
 - **Other sides**: `transfer` names the other account of a transfer of shares, and `cash` the transaction that holds
