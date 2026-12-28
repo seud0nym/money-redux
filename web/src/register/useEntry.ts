@@ -171,6 +171,11 @@ export function useRefresh(): (txnUid?: string) => void {
   }
 }
 
+/** Whether a transaction could not be read because there is none with its uid. */
+export function isNotFound(err: unknown): boolean {
+  return err instanceof ApiError && err.code === 'NOT_FOUND'
+}
+
 /** Whether a write was refused because the transaction changed after it was read. */
 export function isStale(err: unknown): boolean {
   return err instanceof ApiError && err.code === 'STALE'

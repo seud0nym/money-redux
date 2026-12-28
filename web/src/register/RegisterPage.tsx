@@ -14,13 +14,15 @@ import { AccountSwitcher } from './AccountSwitcher'
 import { TXN_PARAM } from './place'
 import { RegisterGrid } from './RegisterGrid'
 import classes from './RegisterPage.module.css'
-import { useTxnPlace } from './useEntry'
+import { isNotFound, useTxnPlace } from './useEntry'
 import { useEntryPanel } from './useEntryPanel'
 import { useRegister } from './useRegister'
-import type { Jump, Range } from './useRegister'
+import type { Jump, Range, RegisterRow } from './useRegister'
 
 /** How long typing in the filter pauses before the register is searched. */
 const DEBOUNCE_MS = 200
+
+const NO_ROWS: RegisterRow[] = []
 
 /**
  * One account's register, opening at the newest rows, with the entry row under it: a new
@@ -40,12 +42,24 @@ export function RegisterPage() {
 /** The register at one of its transactions, whose date is read first. */
 function RegisterAtTxn({ uid, txn }: { uid: string; txn: string }) {
   const { t } = useTranslation()
-  const { data, isPending } = useTxnPlace(txn)
+  const { data, error, isPending, refetch } = useTxnPlace(txn)
+  const missing = error ? isNotFound(error) : data?.accountUid !== uid
   // Kept from the first answer: the register opens once, however often the transaction is read.
   const [start, setStart] = useState<Start>()
   if (!start && !isPending) {
-    setStart(
-      data?.accountUid === uid && data.postedOn ? { uid: txn, date: data.postedOn } : 'not-found',
+    if (missing) setStart('not-found')
+    else if (data?.postedOn) setStart({ uid: txn, date: data.postedOn })
+  }
+  if (!start && error && !missing) {
+    return (
+      <Alert color="red">
+        <Group justify="space-between">
+          <Text size="sm">{t('register.failed')}</Text>
+          <Button size="xs" variant="default" onClick={() => void refetch()}>
+            {t('register.retry')}
+          </Button>
+        </Group>
+      </Alert>
     )
   }
   if (!start) return <Loader aria-label={t('register.loading')} />
@@ -115,9 +129,21 @@ function AccountRegister({ uid, start }: { uid: string; start?: Start }) {
   }, [readKey])
   const pages = register.data?.pages
   const rows = useMemo(() => (pages ?? []).flatMap((p) => p.rows ?? []), [pages])
-  const panel = useEntryPanel(uid, gridRef, rows, { focus: !at, show: at?.uid, onFind: find })
+  // More rows of the date jumped to than a page holds, without the transaction to open at: the list is
+  // not shown until they are read, as it goes to that one only when it opens.
+  const seeking =
+    jump?.uid !== undefined &&
+    register.hasNextPage &&
+    !failedNext &&
+    rows.at(-1)?.postedOn === jump.date &&
+    !rows.some((r) => r.uid === jump.uid)
+  const panel = useEntryPanel(uid, gridRef, seeking ? NO_ROWS : rows, {
+    focus: !at,
+    show: at?.uid,
+    onFind: find,
+  })
   // Opened at a transaction, the list has the focus, for its keys.
-  const listed = pages !== undefined && minorUnits !== undefined
+  const listed = pages !== undefined && !seeking && minorUnits !== undefined
   useEffect(() => {
     if (at && listed && document.activeElement === document.body) {
       gridRef.current?.focus({ preventScroll: true })
@@ -140,6 +166,10 @@ function AccountRegister({ uid, start }: { uid: string; start?: Start }) {
       setFailed((f) => ({ key: readKey, previous: f.key === readKey && f.previous, next: true }))
     }
   }, [fetchNextPage, readKey])
+  const seekOn = seeking && !register.isFetching
+  useEffect(() => {
+    if (seekOn) void loadNext()
+  }, [seekOn, loadNext])
 
   /** Clears the failures, so the grid reads on at the edge it is near; or reads afresh. */
   function retry() {
@@ -241,7 +271,9 @@ function AccountRegister({ uid, start }: { uid: string; start?: Start }) {
           </Group>
         </Alert>
       )}
-      {(register.isPending || units.isPending) && <Loader aria-label={t('register.loading')} />}
+      {(register.isPending || seeking || units.isPending) && (
+        <Loader aria-label={t('register.loading')} />
+      )}
       {units.isError && (
         <Alert color="red">
           <Group justify="space-between">
@@ -252,7 +284,7 @@ function AccountRegister({ uid, start }: { uid: string; start?: Start }) {
           </Group>
         </Alert>
       )}
-      {pages && minorUnits && (
+      {pages && !seeking && minorUnits && (
         <>
           <RegisterGrid
             // A new read lands afresh.

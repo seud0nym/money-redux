@@ -967,8 +967,36 @@ describe('Go to account', () => {
     await expectAtOtherSide()
   })
 
+  it('reads on through more rows of the date than a page holds', async () => {
+    handler = (c) => {
+      if (c.path !== '/api/accounts/{uid}/register' || pathUid(c) !== SAVINGS) return undefined
+      if (query(c).to) return undefined
+      const more = query(c).cursor === 'c-more'
+      const rows = more ? SAVINGS_ROWS.slice(1) : SAVINGS_ROWS.slice(0, 1)
+      return { data: { ...page(SAVINGS, rows), nextCursor: more ? null : 'c-more' } }
+    }
+    renderPage(ADDRESS)
+    await expectAtOtherSide()
+  })
+
+  it('offers to try again when the transaction cannot be read for now', async () => {
+    const user = userEvent.setup()
+    let fails = true
+    handler = (c) =>
+      fails && c.path === '/api/transactions/{uid}'
+        ? { error: { code: 'INTERNAL', params: {} }, status: 500 }
+        : undefined
+    renderPage(ADDRESS)
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    expect(screen.queryByText(NOT_FOUND)).toBeNull()
+    expect(registerReads()).toHaveLength(0)
+    fails = false
+    await user.click(retry)
+    await expectAtOtherSide()
+  })
+
   it.each([
-    ['cannot be read', { error: { code: 'NOT_FOUND', params: {} }, status: 404 }],
+    ['is no longer there', { error: { code: 'NOT_FOUND', params: {} }, status: 404 }],
     ['is in another account', { data: detail('t-cleared') }],
   ])('shows the newest rows and says so when the transaction %s', async (_, answer) => {
     handler = (c) =>
