@@ -52,10 +52,14 @@ Each Money table becomes a SQLite table with the same name and columns, holding 
 | SHORT_DATE_TIME | TEXT | ISO local date-time, e.g. `2001-02-03T00:00:00` |
 | anything else | BLOB | the bytes; any other value type stops the run |
 
-Three extra tables record the source schema:
+Four extra tables record the source schema:
 - `_raw_meta`: `format_version`, `source_format`.
 - `_raw_table`: number, name, column count, declared and read row counts.
 - `_raw_column`: Access type, SQLite type, length, and precision and scale for NUMERIC columns.
+
+`_raw_text` (archive format 3) holds the exact UTF-16LE units of each text that is not valid UTF-16 or has a NUL, by
+table number, rowid and column number. Money's scrambled account numbers can be such text. The table's own column has
+the text with U+FFFD in place of each unit SQLite cannot hold.
 
 ## `stage`: build staging from the raw archive
 
@@ -101,7 +105,7 @@ comparison with Money.
 | Staging | Rule |
 |---|---|
 | `account.kind` | `ACCT.at`: 0 bank, 1 credit_card, 2 cash, 3 asset, 4 liability, 5 investment, 6 loan **(unverified)**. Anything else stops the run. |
-| `account.name` | Trimmed. Blank becomes `Account <hacct>`. Duplicates, ignoring case, get ` (2)`, ` (3)` in `hacct` order. The `_Twilite` row is skipped. |
+| `account.name` | Trimmed. Blank becomes `Account <hacct>`. Duplicates, ignoring case, get ` (2)`, ` (3)` in `hacct` order. The `_Twilite` and `_MoneyRedux` rows are skipped. |
 | `account.opened_on` | `dtOpen` if it falls between 1900 and 2100. Otherwise the account's first transaction date, then the file's first transaction date, then the run date. If `dtOpen` is after the first transaction, it is moved back to that date. Transactions with excluded `grftt` bits are ignored for this. |
 | `account.closed_on` | If `fClosed`: the last transaction date, or `opened_on` if the account has none. |
 | `account.opening_balance_cents` | `amtOpen`, exact. Null becomes 0. Fractional cents stop the run. |
@@ -149,6 +153,7 @@ an investment account stays in `txn`, so an investment account's own cash is sti
 | `holding` | Per account and security: the sum over non-void investment transactions of `effect(act) x qty`. Effects found on the real file by the value search: 1, 9, 10 and 32 add; 2, 13 and 33 remove; others none (6, assumed to add, does not occur and is **(unverified)**). Holdings below zero are not staged: they are logged by id and listed in the report. |
 | `investment_lot` | One row per `LOT` row (open lots have no close transaction). |
 | `holding` value | Schema `0010_holding_values.sql`: each holding's `price_as_of` (its security's latest price date) and `value_cents` (quantity times that price, exact in Java, rounded half away from zero to the cent; NULL with no price or when too large for 64-bit cents). `v_chk_holding_value` checks the date is the latest. |
+| `account` number | Schema `0015_account_numbers.sql`: `account_number_state`, and `account_number_last4` from `ACCT.mNum`, unscrambled with the `_MoneyRedux` account's number (`AccountNumbers`). Logged as `stage.account_numbers account_numbers=UNLOCKED decoded=N locked=N`; other outcomes are `NO_MARKER`, `MARKER_WITHOUT_NUMBER` and `MARKER_NUMBER_WRONG`. |
 | `account` card payment | Schema `0011_card_payment.sql`: `is_paid_in_full` (`ACCT.cpm`), and `statement_day` from the statement the card was last balanced against (`dtOpenRec`, `dtEndRec`). Logged per code as `stage.card_payment src_type=N count=N with_spending=N with_statement_day=N`. |
 | `v_account_value` | As Money shows it: own cash plus the stored holding values, plus, for an investment account, the cash of its linked cash account (`related_account_id`, either direction). NULL when a holding has no usable value. |
 

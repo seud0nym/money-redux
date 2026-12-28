@@ -62,6 +62,11 @@ public enum Code implements LogCode {
       "stage.column_profile", Level.INFO, req(TABLE, TABLE_NO, COLUMN, ROWS, NULLS)),
   STAGE_ACCOUNT_KIND("stage.account_kind", Level.INFO, req(SRC_TYPE, KIND, COUNT)),
   /**
+   * Whether the account numbers were unscrambled, and how many accounts have one that was (DECODED)
+   * and one that was not (LOCKED). Never a number, nor a part of one.
+   */
+  STAGE_ACCOUNT_NUMBERS("stage.account_numbers", Level.INFO, req(ACCOUNT_NUMBERS, DECODED, LOCKED)),
+  /**
    * Credit cards per raw ACCT.cpm code (-1 for null): how many have the planner's estimated
    * spending, and how many a statement closing day.
    */

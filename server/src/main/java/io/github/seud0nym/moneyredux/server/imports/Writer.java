@@ -273,11 +273,17 @@ final class Writer {
                   FORECAST_KINDS.contains(a.kind()) && !investmentCash.contains(a.id()) ? 1L : 0L)
               .set(ACCOUNT.CREDIT_LIMIT_CENTS, a.creditLimitCents())
               .set(ACCOUNT.NOTES, a.notes())
+              .set(ACCOUNT.ACCOUNT_NUMBER_LAST4, a.accountNumberLast4())
               .set(ACCOUNT.MNY_ID, a.id())
               .returning(ACCOUNT.ID)
               .fetchOne(ACCOUNT.ID);
       accounts.put(a.id(), id);
       add(ImportCount.ACCOUNT);
+      if (a.accountNumberLast4() != null) {
+        add(ImportCount.ACCOUNT_NUMBER);
+      } else if (a.accountNumberLocked()) {
+        add(ImportCount.ACCOUNT_NUMBER_NOT_READ);
+      }
     }
     // Second pass: a related account can come later in id order.
     for (Staged.Account a : s.accounts()) {

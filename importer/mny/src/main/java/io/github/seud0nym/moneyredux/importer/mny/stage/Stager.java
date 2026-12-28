@@ -69,8 +69,9 @@ public final class Stager {
           "/schema/0011_card_payment.sql",
           "/schema/0012_category_grouping.sql",
           "/schema/0013_schedule_line_transfer.sql",
-          "/schema/0014_auto_enter_days.sql");
-  static final String SCHEMA_VERSION = "14";
+          "/schema/0014_auto_enter_days.sql",
+          "/schema/0015_account_numbers.sql");
+  static final String SCHEMA_VERSION = "15";
   private static final int MAX_CHECK_IDS = 20;
 
   /** Columns the transform reads. Names are Money's (see docs/money-notes.md). */
@@ -401,7 +402,8 @@ public final class Stager {
       Map<Long, Loans.Loan> loans,
       Budgets.Result budgets,
       BillLinks.Result billLinks,
-      CardPayments.Result cardPayments) {
+      CardPayments.Result cardPayments,
+      AccountNumbers.Result accountNumbers) {
     int stagedRows() {
       return institutions.institutions().size()
           + accounts.accounts().size()
@@ -478,6 +480,11 @@ public final class Stager {
       }
       throw StepFailure.of(Step.TRANSFORM, Reason.UNKNOWN_ACCOUNT_TYPE);
     }
+    log.event(Code.STAGE_ACCOUNT_NUMBERS)
+        .with(Field.ACCOUNT_NUMBERS, t.accountNumbers().outcome())
+        .with(Field.DECODED, t.accountNumbers().count(AccountNumbers.State.DECODED))
+        .with(Field.LOCKED, t.accountNumbers().count(AccountNumbers.State.LOCKED))
+        .emit();
     for (Map.Entry<Long, CardPayments.CodeCount> e : t.cardPayments().byCode().entrySet()) {
       log.event(Code.STAGE_CARD_PAYMENT)
           .with(Field.SRC_TYPE, e.getKey())
@@ -840,6 +847,8 @@ public final class Stager {
     }
     List<Institutions.Row> fi = new ArrayList<>();
     List<Accounts.Row> acct = new ArrayList<>();
+    Map<Long, String> scrambledNumbers =
+        raw.hasColumn("ACCT", "mNum") ? raw.exactText("ACCT", "hacct", "mNum") : Map.of();
     List<Categories.Row> cat = new ArrayList<>();
     List<Payees.Row> pay = new ArrayList<>();
     Map<Long, Accounts.TxnSpan> spans = new HashMap<>();
@@ -1203,7 +1212,8 @@ public final class Stager {
               Budgets.transform(bgt, bkt, itm, goal, categoryIds),
               BillLinks.transform(
                   bills, billOfTxn, instOfTxn, scheduleIds, txnDates, investmentIds),
-              CardPayments.transform(cardRows, a.accounts(), cardSpending));
+              CardPayments.transform(cardRows, a.accounts(), cardSpending),
+              AccountNumbers.decode(acct, scrambledNumbers, AccountNumbers.MARKER_NUMBER));
         });
   }
 
@@ -1261,8 +1271,9 @@ public final class Stager {
             "INSERT INTO account (id, name, kind, opened_on, closed_on,"
                 + " opening_balance_cents, related_account_id, src_type, institution_id,"
                 + " is_favourite, credit_limit_cents, src_limit_cents, notes, is_paid_in_full,"
-                + " statement_day, last_statement_on, src_cpm)"
-                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                + " statement_day, last_statement_on, src_cpm, account_number_state,"
+                + " account_number_last4)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
       for (Accounts.Account a : t.accounts().accounts()) {
         ps.setLong(1, a.id());
         ps.setString(2, a.name());
@@ -1290,6 +1301,9 @@ public final class Stager {
         setLong(ps, 15, card.statementDay() == null ? null : card.statementDay().longValue());
         setText(ps, 16, card.lastStatementOn() == null ? null : card.lastStatementOn().toString());
         setLong(ps, 17, card.srcCpm());
+        AccountNumbers.Number number = t.accountNumbers().byAccount().get(a.id());
+        ps.setString(18, number.state().sql());
+        setText(ps, 19, number.last4());
         ps.addBatch();
       }
       ps.executeBatch();

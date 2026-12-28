@@ -36,7 +36,17 @@ using structure only (see `privacy-and-logging.md`).
   - **So one known plaintext unlocks the file, up to its length**: XOR a known account's `mNum` with its number to get
     the key, then XOR every other `mNum` with it. The old MoneyRedux importer did this with an account named
     `_Twilite` whose comment held its own number. Characters beyond the known number's length stay unknown.
-  - Staging does not carry account numbers yet.
+  - **Any 16-bit value occurs in a scrambled number**, half of a surrogate pair included (seen in the synthetic
+    sample's 40-character marker number). Java's UTF-16 decoder replaces such a unit and can swallow the next one, so
+    the raw archive reads Money's text unit by unit, and keeps what SQLite cannot hold as text in `_raw_text`.
+  - The marker account is `_MoneyRedux` (`AccountNumbers`). Verified on the synthetic sample (2026-12-28): its number
+    `1234567890` four times over gives the key, and the other four numbers decode to those in Money's Account Balances
+    report. The longest number Money accepts is not verified; the number given to users has 50 digits, and a marker
+    that Money cut short gives the key up to its length.
+  - A digit decoded with a wrong key becomes one of `0` to `9` or `:;<=>?`, so a wrong marker number shows as
+    punctuation in some number, and then none is kept. A real number with one of those six, a letter
+    outside Latin-1 or a symbol not in `AccountNumbers.PUNCTUATION` has the same effect. One wrong digit in the marker can go unnoticed if no number
+    happens to show it.
 - **The salt as the file's identity.** Staging 8's `meta.source_identity` is the SHA-256 of the salt at 0x72, and a
   re-import is refused when it differs from the book's (design D15). **Verified on a real file (2026-12-08):** an
   extract, then a transaction added and two others marked cleared in Money, then another extract gave the same

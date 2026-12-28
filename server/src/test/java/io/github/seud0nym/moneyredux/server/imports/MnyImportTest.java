@@ -82,6 +82,7 @@ class MnyImportTest {
       assertFalse(printed.contains("CANARY"), "no canary text on the console");
       String log = bk.logged();
       assertFalse(log.toUpperCase(Locale.ROOT).contains("CANARY"), "no canary text in the log");
+      assertFalse((printed + log).contains("Q7Z9"), "no part of an account number logged");
       assertFalse(log.contains(tmp.toString()), "no path in the log");
       // An exception is logged by class name, and the driver's package is org.sqlite.
       assertFalse(log.replace("org.sqlite.", "").contains(".sqlite"), "no file name in the log");
@@ -393,6 +394,23 @@ class MnyImportTest {
     assertEquals(1L, r.count(ImportCount.CARD_PAID_IN_FULL));
     assertEquals(
         1L, r.count(ImportCount.CARD_PAID_IN_FULL_NO_STATEMENT_DAY), "a closed card is no concern");
+  }
+
+  @Test
+  void theEndOfAnAccountNumberIsImported() {
+    ImportResult r =
+        run(
+            staging()
+                .account(101, "CANARY_CARD_A", "credit_card", "2024-01-01", 0)
+                .account(102, "CANARY_CARD_B", "credit_card", "2024-01-01", 0)
+                .account(103, "CANARY_CARD_C", "credit_card", "2024-01-01", 0)
+                .accountNumber(101, "Q7Z9")
+                .set("account", 102, "account_number_state", "locked"));
+    assertEquals("Q7Z9", card(101).getAccountNumberLast4());
+    assertNull(card(102).getAccountNumberLast4());
+    assertNull(card(103).getAccountNumberLast4());
+    assertEquals(1L, r.count(ImportCount.ACCOUNT_NUMBER));
+    assertEquals(1L, r.count(ImportCount.ACCOUNT_NUMBER_NOT_READ));
   }
 
   @Test

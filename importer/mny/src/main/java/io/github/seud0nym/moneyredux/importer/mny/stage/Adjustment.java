@@ -12,7 +12,7 @@ public enum Adjustment {
   NAME_TRIMMED,
   /** Name clashed (ignoring case) with an earlier row's; a " (2)" style suffix was added. */
   NAME_DUPLICATE_RENAMED,
-  /** Special non-account row in ACCT (the _Twilite key holder); skipped. */
+  /** Special non-account row in ACCT (a key holder: _MoneyRedux or _Twilite); skipped. */
   SKIPPED_SPECIAL_ROW,
   /** No usable open date; the account's first transaction date was used. */
   OPEN_DATE_FROM_FIRST_TXN,

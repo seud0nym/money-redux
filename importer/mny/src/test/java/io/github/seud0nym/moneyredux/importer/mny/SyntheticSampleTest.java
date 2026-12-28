@@ -34,7 +34,6 @@ class SyntheticSampleTest {
   static final Map<String, Long> BALANCES = new LinkedHashMap<>();
 
   static {
-    BALANCES.put("_MoneyRedux", 0L);
     BALANCES.put("Asset", 65_000_000L);
     BALANCES.put("Bank", -24_000L);
     BALANCES.put("Car", 2_550_000L);
@@ -323,7 +322,6 @@ class SyntheticSampleTest {
       wantInst.put("Current", "Big Bank");
       wantInst.put("Cheque with Overdraft", "Big Bank");
       wantInst.put("Savings", "Other Bank");
-      wantInst.put("_MoneyRedux", "Other Bank");
       Map<String, String> gotInst = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
       gotInst.putAll(instName);
       assertEquals(wantInst, gotInst, "institution by account");

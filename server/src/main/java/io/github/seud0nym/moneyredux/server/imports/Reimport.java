@@ -97,7 +97,8 @@ import org.jooq.impl.DSL;
  *   <li>Every column of an imported row is Money's, except the few the app owns ({@code appOwned}
  *       below: settings Money does not hold, such as an account's group). Those are kept. A
  *       transaction's schedule link and how a card is paid are the app's too, but where the book
- *       has none they are filled from Money's.
+ *       has none they are filled from Money's. So is the end of an account's number, which is
+ *       Money's where it was read ({@link #writeAccountNumbers}).
  *   <li>Money's two category headings, INCOME and EXPENSE, are taken out of a book that still has
  *       them as categories, and what is under them moves to the top level ({@link BookGroupings}).
  *   <li>A row updated or deleted that was edited in the app since the previous import ({@code
@@ -1052,7 +1053,7 @@ final class Reimport {
       stopForAppRow(spec(CATEGORY), putBack.unmerged().getMnyId());
     }
     counts.get(CATEGORY).merge(SyncAction.UPDATED, putBack.moved(), Long::sum);
-    fillCardPayments(plans.get(spec(ACCOUNT)));
+    fillCardPayments(plans.get(spec(ACCOUNT)), writeAccountNumbers(plans.get(spec(ACCOUNT))));
     fillScheduleLinks(plans.get(spec(TXN)));
     categoriesInTheWay.forEach(
         (from, into) -> {
@@ -1670,8 +1671,10 @@ final class Reimport {
    * Money's "paid in full" on each imported card of the book that has neither a statement day nor a
    * payment rule (D15, D20): a card the user has set either on keeps both, and so does one Money no
    * longer pays in full. A fill on a row not otherwise written counts as an update.
+   *
+   * @param counted ids of rows not in the plan that are counted as updated already
    */
-  private void fillCardPayments(Plan p) {
+  private void fillCardPayments(Plan p, Set<Long> counted) {
     Spec s = spec(ACCOUNT);
     for (Row f : fresh.owned(s).values()) {
       String rule = f.rec.get(ACCOUNT.PAYMENT_RULE);
@@ -1686,10 +1689,54 @@ final class Reimport {
               .and(ACCOUNT.STATEMENT_DAY.isNull())
               .and(ACCOUNT.PAYMENT_RULE.isNull())
               .execute();
-      if (filled == 1 && !p.inserts.contains(f.key) && !p.updates.containsKey(f.key)) {
+      if (filled == 1
+          && !p.inserts.contains(f.key)
+          && !p.updates.containsKey(f.key)
+          && !counted.contains(f.bookId)) {
         add(s, SyncAction.UPDATED);
       }
     }
+  }
+
+  /**
+   * The end of the account number, on each imported account whose number was read from Money (D15).
+   * One with no number in Money, or one that could not be read, keeps what the app has. A change on
+   * a row not otherwise written counts as an update, and as a replaced app edit where the row was
+   * edited in the app and had a number.
+   *
+   * @return the ids of the rows counted here
+   */
+  private Set<Long> writeAccountNumbers(Plan p) {
+    Spec s = spec(ACCOUNT);
+    // Compared in Java: the column is never in a query predicate (docs/privacy-and-logging.md).
+    var now =
+        db.select(ACCOUNT.ID, ACCOUNT.ACCOUNT_NUMBER_LAST4, ACCOUNT.UPDATED_AT_MS)
+            .from(ACCOUNT)
+            .fetchMap(ACCOUNT.ID);
+    Set<Long> counted = new HashSet<>();
+    for (Row f : fresh.owned(s).values()) {
+      String last4 = f.rec.get(ACCOUNT.ACCOUNT_NUMBER_LAST4);
+      if (last4 == null) {
+        continue;
+      }
+      Record book = now.get(f.bookId);
+      String old = book.get(ACCOUNT.ACCOUNT_NUMBER_LAST4);
+      if (last4.equals(old)) {
+        continue;
+      }
+      db.update(ACCOUNT)
+          .set(ACCOUNT.ACCOUNT_NUMBER_LAST4, last4)
+          .where(ACCOUNT.ID.eq(f.bookId))
+          .execute();
+      if (!p.inserts.contains(f.key) && !p.updates.containsKey(f.key)) {
+        add(s, SyncAction.UPDATED);
+        counted.add(f.bookId);
+        if (old != null && book.get(ACCOUNT.UPDATED_AT_MS) > lastFinish) {
+          add(s, SyncAction.REPLACED_APP_EDITS);
+        }
+      }
+    }
+    return counted;
   }
 
   /**

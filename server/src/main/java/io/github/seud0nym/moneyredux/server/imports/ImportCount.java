@@ -10,6 +10,10 @@ public enum ImportCount {
   ACCOUNT,
   /** A Money limit on an account that is not a credit card: its meaning is not known. */
   ACCOUNT_LIMIT_DROPPED,
+  /** An account given the last four characters of its number (D11a). */
+  ACCOUNT_NUMBER,
+  /** An account whose number in Money could not be read: no marker account, or a wrong one. */
+  ACCOUNT_NUMBER_NOT_READ,
   /** A credit card Money pays in full, set to pay its statement balance (D20). */
   CARD_PAID_IN_FULL,
   /**
