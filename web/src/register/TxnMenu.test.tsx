@@ -806,6 +806,49 @@ describe('Mark as', () => {
     ])
   })
 
+  it('an amount too large to be read exactly is refused, and nothing is sent', async () => {
+    const user = userEvent.setup()
+    const tooLarge = Number.MAX_SAFE_INTEGER + 1
+    handler = (c) =>
+      c.method === 'GET' && c.path === '/api/transactions/{uid}'
+        ? {
+            data: detail('t-open', {
+              amountCents: tooLarge,
+              splits: [splitOf('s-1', tooLarge)],
+            }),
+          }
+        : undefined
+    renderPage()
+    await mark('mouse', user, 'Canary Uncleared', 'Cleared')
+    const dialog = await screen.findByRole('dialog', { name: 'The transaction was not changed' })
+    expect(within(dialog).getByText('Amount is not a valid amount.')).toBeInTheDocument()
+    expect(writes()).toHaveLength(0)
+  })
+
+  it('another transaction cannot be marked until the first is done', async () => {
+    const user = userEvent.setup()
+    let finish = () => {}
+    const saved = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    handler = async (c) => {
+      if (c.method === 'PUT') await saved
+      return undefined
+    }
+    renderPage()
+    await mark('mouse', user, 'Canary Uncleared', 'Cleared')
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    const menu = await openMenu('mouse', user, 'Canary Ticked')
+    for (const name of ['Unreconciled', 'Cleared', 'Void']) {
+      expect(isDisabled(radio(menu, name))).toBe(true)
+    }
+    expect(isDisabled(item(menu, 'Edit'))).toBe(false)
+    finish()
+    await waitFor(() => expect(isDisabled(radio(menu, 'Void'))).toBe(false))
+    await user.click(radio(menu, 'Void'))
+    await waitFor(() => expect(puts()).toHaveLength(2))
+  })
+
   const TITLE = 'Change a reconciled transaction'
   const asks: Handler = (c) =>
     c.method === 'PUT' && String(query(c).confirmReconciled) !== '123'
@@ -977,6 +1020,26 @@ describe('Go to account', () => {
     }
     renderPage(ADDRESS)
     await expectAtOtherSide()
+  })
+
+  it('keeps what is typed in a new entry while the register is read', async () => {
+    const user = userEvent.setup()
+    let finish = () => {}
+    const read = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    handler = async (c) => {
+      if (c.path === '/api/accounts/{uid}/register') await read
+      return undefined
+    }
+    renderPage(ADDRESS)
+    const form = await typeInNewEntry(user)
+    finish()
+    await rowFor('Canary Other Side')
+    await settle()
+    expect(form).toBeInTheDocument()
+    expect(memoOf(form)).toHaveValue('Canary typed')
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('offers to try again when the transaction cannot be read for now', async () => {

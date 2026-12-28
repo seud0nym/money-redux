@@ -20,6 +20,8 @@ export interface TxnMenuProps {
   /** Opens the account at the other side of the row's transfer. */
   onGoTo: (accountUid: string, txnUid: string) => void
   onMark: (row: RegisterRow, mark: Mark) => void
+  /** Whether a transaction is being marked: another cannot be until it is done. */
+  marking: boolean
   onFind: () => void
 }
 
@@ -36,6 +38,7 @@ export function TxnMenu({
   onDelete,
   onGoTo,
   onMark,
+  marking,
   onFind,
 }: TxnMenuProps) {
   const { t } = useTranslation()
@@ -116,7 +119,7 @@ export function TxnMenu({
               <Menu.RadioItem
                 key={mark}
                 value={mark}
-                disabled={row.investment}
+                disabled={row.investment || marking}
                 closeMenuOnClick
                 onClick={focusBack}
               >

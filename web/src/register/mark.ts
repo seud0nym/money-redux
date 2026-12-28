@@ -1,3 +1,4 @@
+import { ApiError } from '../api/errors'
 import type { EntryContext } from './draft'
 import type { TxnDetail, TxnInput } from './useEntry'
 import type { RegisterRow } from './useRegister'
@@ -11,8 +12,17 @@ export function stateOf({ voided, clearedState }: RegisterRow): Mark | 'reconcil
   return clearedState === 'cleared' || clearedState === 'reconciled' ? clearedState : 'uncleared'
 }
 
-/** The request that marks a transaction and changes nothing else of it. */
+/**
+ * The request that marks a transaction and changes nothing else of it.
+ *
+ * @throws ApiError if an amount is too large to have been read exactly: it would be changed
+ */
 export function markedInput(t: TxnDetail, mark: Mark, ctx: EntryContext): TxnInput {
+  const amounts = [t, ...(t.splits ?? [])].map((a) => a.amountCents)
+  const others = (t.splits ?? []).map((s) => s.transferAmountCents ?? 0)
+  if (![...amounts, ...others].every(Number.isSafeInteger)) {
+    throw new ApiError('AMOUNT_INVALID', { field: 'amountCents' })
+  }
   return {
     uid: null,
     postedOn: t.postedOn ?? '',

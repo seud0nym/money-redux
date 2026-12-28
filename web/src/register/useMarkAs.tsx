@@ -17,13 +17,14 @@ import type { RegisterRow } from './useRegister'
  * agreed; a failure is told in a dialog.
  *
  * @param onMarked called with the uid of a transaction marked
- * @returns the function that marks a row, and the dialogs to put on the page
+ * @returns the function that marks a row, whether one is being marked (no other can be until it is
+ *     done), and the dialogs to put on the page
  */
 export function useMarkAs(
   ctx: EntryContext | undefined,
   accounts: AccountSummary[],
   onMarked: (uid: string) => void,
-): [(row: RegisterRow, mark: Mark) => void, ReactNode] {
+): [mark: (row: RegisterRow, mark: Mark) => void, marking: boolean, dialogs: ReactNode] {
   const { t } = useTranslation()
   const save = useMarkTxn()
   const refresh = useRefresh()
@@ -56,6 +57,7 @@ export function useMarkAs(
 
   return [
     mark,
+    save.isPending,
     <Fragment key="mark">
       <ReconciledModal
         change={asking?.change}
