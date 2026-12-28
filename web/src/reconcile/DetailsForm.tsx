@@ -148,7 +148,6 @@ export function DetailsForm({
   return (
     <form aria-label={t('reconcile.details.title')} onSubmit={submit}>
       <Stack className={classes.form}>
-        {list.fromMoney && <Alert color="yellow">{t('reconcile.details.fromMoney')}</Alert>}
         {detail && <Text size="sm">{t('reconcile.details.unfinished')}</Text>}
         {card && <Text size="sm">{t('reconcile.details.cardHint')}</Text>}
         <Group align="end" wrap="wrap">

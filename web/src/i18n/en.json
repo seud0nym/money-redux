@@ -1506,7 +1506,6 @@
     "details": {
       "title": "Statement details",
       "statementOn": "Statement date",
-      "fromMoney": "This account is from Microsoft Money. Importing the Money file again removes what is reconciled here.",
       "unfinished": "This statement is unfinished. Continue to see the ticks as you left them.",
       "cardHint": "Type the balances as the statement prints them: an amount owed is positive.",
       "minimum": "Minimum payment",
