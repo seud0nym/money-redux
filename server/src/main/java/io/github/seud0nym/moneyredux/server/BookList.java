@@ -308,6 +308,10 @@ final class BookList {
         // Before the folder: with only the folder there, the next start would take the list for
         // lost.
         write();
+        if (deletionsFinished && unsaved) {
+          // After a power cut the note of the deletion could be back.
+          throw new BookListException(BookListException.Reason.WRITE_FAILED, null);
+        }
         if (remade) {
           log.event(Code.BOOKS_LIST_REMADE).with(Field.COUNT, books.size()).emit();
         }
@@ -472,10 +476,14 @@ final class BookList {
     if (!deleteRest(dataDir.resolve(deleting.get(id).place()))) {
       return false;
     }
-    deleting.remove(id);
-    // If that fails, it is written with the next change, if there is one before the app stops.
+    Deleting done = deleting.remove(id);
     save();
-    return !unsaved;
+    if (unsaved) {
+      // As long as the note may be on disk, no other book is to be made at that place.
+      deleting.put(id, done);
+      return false;
+    }
+    return true;
   }
 
   /** At start: goes on with the deletions noted; one that fails stays for the next start. */
@@ -517,8 +525,11 @@ final class BookList {
   }
 
   private boolean deleteRest(Path book) {
+    if (!hasOwnFolder(book)) {
+      return true;
+    }
     try {
-      UnfinishedBook.deleteFolder(book, hasOwnFolder(book));
+      UnfinishedBook.deleteFolder(book);
       return true;
     } catch (IOException | RuntimeException e) {
       log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
@@ -590,10 +601,22 @@ final class BookList {
     return isSame(defaultBook(), bookFile.toAbsolutePath());
   }
 
-  /** By their paths or, if both are there, by any other path to the file. */
+  /**
+   * By their paths, by any other path to the file or, as it may be gone, by any other path to its
+   * folder.
+   */
   private static boolean isSame(Path a, Path b) {
+    return a.equals(b)
+        || isSameFile(a, b)
+        || (a.getParent() != null
+            && b.getParent() != null
+            && Objects.equals(a.getFileName(), b.getFileName())
+            && isSameFile(a.getParent(), b.getParent()));
+  }
+
+  private static boolean isSameFile(Path a, Path b) {
     try {
-      return a.equals(b) || Files.isSameFile(a, b);
+      return Files.isSameFile(a, b);
     } catch (IOException | SecurityException e) {
       // One of them is missing or cannot be reached: not known to be the same.
       return false;
@@ -811,7 +834,7 @@ final class BookList {
     return entry;
   }
 
-  /** The book with this file, by its path or, if both are there, by any other path to it. */
+  /** The book with this file, by its path or by any other path to it. */
   private Entry find(Path bookFile) {
     for (Entry b : books.values()) {
       if (fileOf(b).equals(bookFile)) {

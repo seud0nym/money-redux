@@ -157,7 +157,8 @@ one `book-file` named at some start, or was found in `books/` when the list was 
   `BOOK_OPEN_FAILED`). Nothing has changed then.
 - **What goes:** the book, its `-wal`, `-shm` and `-journal`, its `.keys` and the copies of that, `.rekey` and other unfinished copies,
   the `.replaced-<UTC time>` book that a restore kept, and the folder `books/<id>/` if it is then empty. **What stays:** your
-  backups, books a restore set aside (`.set-aside-<UTC time>`), `.keys.unused`, and every file the app does not know.
+  backups, books a restore set aside (`.set-aside-<UTC time>`), `.keys.unused`, the
+  empty `.in-use` lock file of a book that is not in a folder of its own, and every file the app does not know.
   `GET /api/books/{id}/deletion` says beforehand how many books set aside there are (`setAside`), and whether a
   password is needed (`passwordNeeded`). The files are removed, not overwritten.
 - **A locked, damaged or missing book can be deleted too**, and in standalone one that is not open. If the key file of an

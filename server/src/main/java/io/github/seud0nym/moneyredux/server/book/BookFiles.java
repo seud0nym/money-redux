@@ -65,16 +65,32 @@ public final class BookFiles {
     } catch (IOException e) {
       throw new BookException(BookException.Reason.OPEN_FAILED, e);
     }
-    if (!Files.isRegularFile(KeyFile.pathFor(bookFile))) {
+    if (!Files.isRegularFile(keyFilePathFor(bookFile))) {
       return false;
     }
     try {
-      KeyFile.read(bookFile, log);
+      keyFile(bookFile, log);
       return true;
     } catch (BookKeyException e) {
       // Logged by KeyFile with its reason.
       return false;
     }
+  }
+
+  /**
+   * The key file that opens the book now, read without finishing a re-key that was interrupted
+   * ({@link Rekey#recover}), which would tidy up beside the book.
+   *
+   * @throws BookKeyException as {@link KeyFile#read}
+   */
+  public static KeyFile keyFile(Path bookFile, Log log) {
+    return KeyFile.readAt(keyFilePathFor(bookFile), log);
+  }
+
+  private static Path keyFilePathFor(Path bookFile) {
+    return Rekey.keyFilePending(bookFile)
+        ? Rekey.newKeyFilePathFor(bookFile)
+        : KeyFile.pathFor(bookFile);
   }
 
   /**
@@ -116,17 +132,19 @@ public final class BookFiles {
       return;
     }
     // What an interrupted restore left under the names deleted here can be a set-aside book's.
-    KeptBook.undoUnfinished(bookFile);
     KeptBook.finishForGood(bookFile);
     String book = bookFile.getFileName().toString();
     Predicate<String> own = namesOf(book).and(ofOthers(bookFile, others).negate());
-    List<Path> files = new ArrayList<>();
+    // The book under a second name goes before it: with the book gone, nothing tells it from
+    // another one that was set aside.
+    List<Path> files = new ArrayList<>(KeptBook.secondNames(bookFile));
+    int first = files.size();
     try (DirectoryStream<Path> entries = Files.newDirectoryStream(folderOf(bookFile))) {
       for (Path entry : entries) {
         String name = entry.getFileName().toString();
         if (own.test(name) && Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
           // The book first: whatever is left without it is no book.
-          files.add(name.equals(book) ? 0 : files.size(), entry);
+          files.add(name.equals(book) ? first : files.size(), entry);
         }
       }
     } catch (DirectoryIteratorException e) {

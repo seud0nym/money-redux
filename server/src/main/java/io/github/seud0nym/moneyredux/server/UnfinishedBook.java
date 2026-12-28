@@ -293,13 +293,16 @@ final class UnfinishedBook {
    * takes it in again.
    */
   static void unmark(Path file) throws IOException {
-    Files.deleteIfExists(file.resolveSibling(FINISHED));
-    Files.deleteIfExists(file.resolveSibling(MARKER));
+    for (String marker : List.of(FINISHED, MARKER)) {
+      if (isMarked(file.getParent(), marker)) {
+        Files.deleteIfExists(file.resolveSibling(marker));
+      }
+    }
   }
 
   /**
-   * Deletes a listed book, closed and locked by the caller, with its markers. The lock file and the
-   * folder are left for {@link #deleteFolder}.
+   * Deletes a listed book, closed and locked by the caller, with its markers. Its lock file and its
+   * own folder are left for {@link #deleteFolder}.
    *
    * @param isOwnFolder whether it has a folder for itself, so that the markers there are its own
    * @throws IOException if something could not be deleted
@@ -312,14 +315,20 @@ final class UnfinishedBook {
     }
   }
 
-  /** Once the deleted book's lock is let go: its lock file, and its own folder if it is empty. */
-  static void deleteFolder(Path file, boolean isOwnFolder) throws IOException {
+  /**
+   * Once the lock of a deleted book that had a folder for itself is let go: deletes the lock file,
+   * and the folder if it is empty. Elsewhere the lock file stays, as {@link BookLock} has it: an
+   * app that has taken the lock by now would lose it to the next one, and both write to a book put
+   * there. No other book is ever put in this folder, whose name is the book's id.
+   */
+  static void deleteFolder(Path file) throws IOException {
     Path lock = BookLock.pathFor(file);
-    if (Files.isRegularFile(lock, LinkOption.NOFOLLOW_LINKS)) {
+    // It is empty, if it is a lock file.
+    if (Files.isRegularFile(lock, LinkOption.NOFOLLOW_LINKS) && Files.size(lock) == 0) {
       Files.deleteIfExists(lock);
     }
     Path folder = file.getParent();
-    if (isOwnFolder && Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) {
+    if (Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) {
       try {
         Files.delete(folder);
       } catch (DirectoryNotEmptyException e) {

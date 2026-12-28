@@ -396,7 +396,8 @@ open at once: each person picks their own, and each book lists who may open it.
     Books set aside by a restore stay as well, as the app never deletes those (schema design D13); the screen says how
     many there are. So does a key file that was set aside because it is not the book's (`.keys.unused`).
   - Only regular files with the names the app itself gives them are removed, and never those of another listed book in the
-    same folder. A book whose own file is a link is refused, as the book would stay behind it. So is one that is gone
+    same folder. The lock file stays, as it does when the app stops, unless the book had a folder for itself: another app
+    can have taken the lock by then. A book whose own file is a link is refused, as the book would stay behind it. So is one that is gone
     from a place outside the data folder: its drive may only not be there now.
   - Any book can be deleted, whether or not it opens: locked, damaged, or made by a newer version. The password has to
     open the key file, not the book. One that is damaged or gone and has no key file that can be read asks for none. An encrypted book whose

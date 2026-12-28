@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server.book;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -113,7 +114,7 @@ class BookFilesTest {
 
   @Test
   void theBookItselfUnderTheNameOfOneSetAsideGoesToo() throws Exception {
-    put(List.of(""));
+    put(List.of("", ".set-aside-" + STAMP + "-wal", ".set-aside-" + STAMP + ".keys"));
     Files.createLink(beside(".set-aside-" + STAMP), book());
     assertEquals(0, BookFiles.countSetAside(book()));
 
@@ -138,6 +139,47 @@ class BookFilesTest {
     BookFiles.delete(replaced, List.of(book()));
 
     assertEquals(List.of("money.sqlite"), left());
+  }
+
+  @Test
+  void linksBesideABookSetAsideStayWhereTheyAre() throws Exception {
+    Path target = Files.writeString(tmp.resolve("target"), CONTENT);
+    put(List.of("", ".set-aside-" + EARLIER));
+    Files.createSymbolicLink(beside(".replaced-" + EARLIER + ".keys"), target);
+    Files.createLink(beside(".set-aside-" + STAMP), book());
+    Files.createSymbolicLink(beside(".set-aside-" + STAMP + ".keys"), target);
+
+    BookFiles.delete(book(), List.of());
+
+    assertEquals(
+        List.of(
+            "money.sqlite.replaced-" + EARLIER + ".keys",
+            "money.sqlite.set-aside-" + EARLIER,
+            "money.sqlite.set-aside-" + STAMP + ".keys",
+            "target"),
+        left());
+    assertEquals(CONTENT, Files.readString(target));
+  }
+
+  @Test
+  void theKeyFileOfAnInterruptedReKeyIsReadWhereItIs() throws Exception {
+    Log log =
+        Log.consoleOnly(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+    byte[] password = "pw".getBytes(StandardCharsets.UTF_8);
+    byte[] key = BookUnlock.newDataKey();
+    KeyFile.create(key, password).writeFirst(book(), log);
+    Files.move(KeyFile.pathFor(book()), Rekey.newKeyFilePathFor(book()));
+
+    // The book has been swapped: the new key file is the one that opens it.
+    assertArrayEquals(key, BookFiles.keyFile(book(), log).unwrap(KeyFile.PASSWORD, password));
+    assertTrue(BookFiles.needPassword(book(), log));
+    assertEquals(List.of("money.sqlite.keys.new"), left());
+
+    // It has not: the copy is still there, and no key file opens the book.
+    Files.writeString(book(), CONTENT);
+    Files.writeString(Rekey.copyPathFor(book()), CONTENT);
+    assertThrows(BookKeyException.class, () -> BookFiles.keyFile(book(), log));
+    assertEquals(List.of("money.sqlite", "money.sqlite.keys.new", "money.sqlite.rekey"), left());
   }
 
   @Test

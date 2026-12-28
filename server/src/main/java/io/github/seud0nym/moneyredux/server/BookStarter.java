@@ -97,7 +97,8 @@ final class BookStarter {
   /**
    * For {@link BookHolder#delete} only: takes the lock of a book that the app does not have open,
    * without opening it. It need not be one that can be: it may be damaged, made by a newer version
-   * of the app, or gone.
+   * of the app, or gone. What an interrupted write left beside it is not cleaned up, as at an open:
+   * the deletion may still be refused, and leaves links and the files of other books alone.
    *
    * @throws BookException {@code IN_USE} or {@code LOCK_FAILED}, or why the file could not be read:
    *     already logged
@@ -105,10 +106,6 @@ final class BookStarter {
   static BookHolder toDelete(Path file, UnlockThrottle throttle, Log log) {
     BookLock lock = Files.isDirectory(file.toAbsolutePath().getParent()) ? lock(file, log) : null;
     try {
-      if (lock != null) {
-        // Its key file is then the one that opens it (D18.6).
-        Rekey.recover(file, log);
-      }
       boolean encrypted;
       try {
         encrypted = BookFiles.needPassword(file, log);
@@ -118,9 +115,7 @@ final class BookStarter {
       BookHolder holder =
           new BookHolder(
               file, log, Locale.ROOT, null, null, throttle, BookState.LOCKED, encrypted, null);
-      if (lock != null) {
-        holder.holdUntilClosed(lock);
-      }
+      holder.holdToDelete(lock);
       return holder;
     } catch (Throwable e) {
       if (lock != null) {

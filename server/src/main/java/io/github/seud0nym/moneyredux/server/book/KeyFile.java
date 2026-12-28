@@ -306,8 +306,13 @@ public final class KeyFile {
    *     BOOK_KEY_FILE_INVALID} if it cannot be read as one
    */
   public static KeyFile read(Path bookFile, Log log) {
+    return readAt(pathFor(bookFile), log);
+  }
+
+  /** {@link #read}, of a book's key file by its own path. */
+  static KeyFile readAt(Path file, Log log) {
     try {
-      return load(pathFor(bookFile));
+      return load(file);
     } catch (BookKeyException e) {
       throw fail(log, e);
     }

@@ -168,9 +168,9 @@ final class KeptBook {
     }
   }
 
-  /** Never over another file: that fails. */
+  /** Never over another file: that fails. A link is not what {@link #keep} made. */
   private static void moveIfThere(Path from, Path to) throws IOException {
-    if (Files.exists(from, LinkOption.NOFOLLOW_LINKS)) {
+    if (Files.isRegularFile(from, LinkOption.NOFOLLOW_LINKS)) {
       Files.move(from, to);
     }
   }
@@ -242,6 +242,29 @@ final class KeptBook {
       }
     }
     return any;
+  }
+
+  /**
+   * For a deletion of the book: what a crash before the book's rename ({@link #undoUnfinished})
+   * left of it under the name of a book set aside, that name last. The names of a replaced book go
+   * with the book anyway.
+   */
+  static List<Path> secondNames(Path bookFile) throws IOException {
+    List<Path> names = new ArrayList<>();
+    if (Files.isRegularFile(bookFile, LinkOption.NOFOLLOW_LINKS)) {
+      for (Path kept : all(bookFile, Kind.UNOPENED)) {
+        if (Files.isSameFile(kept, bookFile)) {
+          for (Path beside :
+              List.of(sidecar(kept, "-wal"), sidecar(kept, "-journal"), KeyFile.pathFor(kept))) {
+            if (Files.isRegularFile(beside, LinkOption.NOFOLLOW_LINKS)) {
+              names.add(beside);
+            }
+          }
+          names.add(kept);
+        }
+      }
+    }
+    return names;
   }
 
   /**

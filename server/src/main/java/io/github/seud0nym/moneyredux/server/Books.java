@@ -614,7 +614,14 @@ public final class Books implements AutoCloseable {
       AtomicBoolean deleted = new AtomicBoolean();
       try {
         holder.delete(
-            typed, user, () -> begin(id, person, gone), () -> deleted.set(list.deleteFiles(id)));
+            typed,
+            user,
+            () -> {
+              // Again: a restore that has ended since can have put another book there.
+              requireName(book, name);
+              begin(id, person, gone);
+            },
+            () -> deleted.set(list.deleteFiles(id)));
       } catch (RuntimeException e) {
         if (list.isListed(id)) {
           throw e;
@@ -672,7 +679,8 @@ public final class Books implements AutoCloseable {
    */
   private void requireName(ServedBook book, String typed) {
     if (book.holderOrNull() instanceof BookHolder open) {
-      open.refreshList();
+      // Also if the list has not heard yet of the book's last change.
+      open.updateList();
     }
     String name =
         list.books().stream()

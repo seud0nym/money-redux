@@ -4,8 +4,10 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -26,14 +28,17 @@ import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -44,6 +49,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -594,7 +600,6 @@ class DeleteBookApiTest {
         ".rekey-journal",
         ".rekey-ids",
         ".kept.tmp",
-        ".in-use",
         replaced,
         replaced + "-wal",
         replaced + "-shm",
@@ -642,8 +647,22 @@ class DeleteBookApiTest {
 
   @Test
   void theFilesOfAnotherListedBookInTheSameFolderAreKept() throws Exception {
+    keepsAnotherBookAt(".replaced" + STAMP);
+  }
+
+  @Test
+  void anotherListedBookWithTheNameOfAnUnfinishedCopyIsKept() throws Exception {
+    keepsAnotherBookAt(".rekey");
+  }
+
+  @Test
+  void anotherListedBookWithTheNameOfARestoresCopyIsKept() throws Exception {
+    keepsAnotherBookAt(".kept.tmp");
+  }
+
+  private void keepsAnotherBookAt(String suffix) throws Exception {
     mode = Mode.STANDALONE;
-    Path other = beside(file(ID_B), ".replaced" + STAMP);
+    Path other = beside(file(ID_B), suffix);
     twoBooks();
     plainBook(other, NAME_C);
     write(
@@ -652,6 +671,8 @@ class DeleteBookApiTest {
             inFolder(ID_B, NAME_B),
             entry(ID_C, NAME_C, "books/" + ID_B + "/" + other.getFileName())));
     serve();
+    assertError(delete(ID_B, NAME_C), 400, "BOOK_NAME_WRONG");
+    assertTrue(Files.isRegularFile(other));
 
     assertNoContent(delete(ID_B, NAME_B));
 
@@ -667,7 +688,16 @@ class DeleteBookApiTest {
     twoBooks();
     serve();
     Path outside = Files.createDirectory(tmp.resolve("CANARY_OUTSIDE_615"));
-    List<String> suffixes = List.of(".keys.tmp", ".keys.unsaved", ".replaced" + STAMP, "-journal");
+    List<String> suffixes =
+        List.of(
+            "-journal",
+            ".keys",
+            ".keys.new",
+            ".keys.tmp",
+            ".keys.unsaved",
+            ".rekey",
+            ".kept.tmp",
+            ".replaced" + STAMP);
     for (String suffix : suffixes) {
       Path target = Files.writeString(outside.resolve("target" + suffix), CONTENT);
       Files.createSymbolicLink(beside(file(ID_B), suffix), target);
@@ -702,7 +732,56 @@ class DeleteBookApiTest {
     ok(get("/api/accounts", ID_B));
   }
 
+  @Test
+  void theLockFileOfABookWithoutAFolderForItselfStays() throws Exception {
+    mode = Mode.STANDALONE;
+    twoBooks();
+    serve();
+
+    assertNoContent(delete(ID_A, NAME_A));
+
+    assertFalse(Files.exists(fileA()));
+    assertTrue(Files.isRegularFile(BookLock.pathFor(fileA())), "another app can have it by now");
+  }
+
   // ---- the name and the password ----------------------------------------------------------------
+
+  @Test
+  void aNameTypedForABookThatIsReplacedMeanwhileDeletesNothing() throws Exception {
+    twoBooks();
+    serve();
+    BookHolder holder = books.configured().holder();
+    Field attempts = BookHolder.class.getDeclaredField("attempts");
+    attempts.setAccessible(true);
+    ReentrantLock held = (ReentrantLock) attempts.get(holder);
+
+    // As a restore does, which holds them until the other book is in place.
+    CompletableFuture<Resp> deletion =
+        holder.runFor(
+            null,
+            () -> {
+              CompletableFuture<Resp> asked =
+                  CompletableFuture.supplyAsync(
+                      () -> {
+                        try {
+                          return delete(ID_A, NAME_A);
+                        } catch (Exception e) {
+                          throw new AssertionError("the request failed", e);
+                        }
+                      });
+              try {
+                await("the deletion to wait", held::hasQueuedThreads);
+                assertNoContent(send(null, "PUT", "/api/book/name", ID_A, json("name", NAME_C)));
+              } catch (Exception e) {
+                throw new AssertionError("the book was not renamed", e);
+              }
+              return asked;
+            });
+
+    assertError(deletion.get(20, TimeUnit.SECONDS), 400, "BOOK_NAME_WRONG");
+    assertKept(ID_A, fileA());
+    ok(get("/api/accounts", ID_A));
+  }
 
   @Test
   void anUnknownBookIsNotFoundAndAWrongNameOrAnUnknownPropertyRemovesNothing() throws Exception {
@@ -1022,9 +1101,10 @@ class DeleteBookApiTest {
     mode = Mode.STANDALONE;
     twoBooks();
     serve();
-    // A folder with something in it, under one of the app's names, cannot be deleted.
-    Path inTheWay = beside(file(ID_B), ".kept.tmp").resolve("CANARY_IN_THE_WAY");
-    Files.createDirectories(inTheWay);
+    // A log to go back to a book set aside, which has one already: neither may be lost.
+    Path inTheWay = beside(file(ID_B), ".set-aside" + STAMP + "-wal");
+    put(file(ID_B), ".set-aside" + STAMP, ".set-aside" + STAMP + "-wal");
+    put(file(ID_B), ".replaced" + STAMP + "-wal");
 
     assertError(delete(ID_B, NAME_B), 500, "BOOK_DELETE_PENDING");
 
@@ -1037,9 +1117,46 @@ class DeleteBookApiTest {
     assertEquals(List.of(ID_B), idsInFile("deleting"));
 
     Files.delete(inTheWay);
-    Files.delete(inTheWay.getParent());
     serve();
-    assertDeleted(ID_B);
+    assertOffTheList(ID_B);
+    assertFalse(listFile().has("deleting"));
+    assertEquals(
+        List.of("book.sqlite.set-aside" + STAMP, "book.sqlite.set-aside" + STAMP + "-wal"),
+        namesIn(folder(ID_B)));
+  }
+
+  @Test
+  void aPlaceWhoseDeletionIsPendingIsKeptFreeUnderEveryPathToIt() throws Exception {
+    Path alias = Files.createSymbolicLink(tmp.resolve("CANARY_ALIAS_615"), data);
+    markedAtBookFile();
+    BookList list;
+    try (BookLock _ = BookLock.acquire(fileA(), log)) {
+      list = BookList.read(data, log);
+      list.prepare(alias.resolve("book.sqlite"), true);
+    }
+
+    assertTrue(list.isKeptOut(alias.resolve("book.sqlite")));
+    assertFalse(list.isKeptOut(alias.resolve("other.sqlite")));
+    assertFalse(list.isKeptOut(tmp.resolve("book.sqlite")));
+  }
+
+  @Test
+  void aStartStopsIfItCannotMakeSureThatAFinishedDeletionIsForgotten() throws Exception {
+    assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+    markedAtBookFile();
+    BookList list = BookList.read(data, log);
+    list.prepare(fileA(), false);
+    // It can be written to, but not opened to be synced.
+    Files.setPosixFilePermissions(data, PosixFilePermissions.fromString("-wx------"));
+    try {
+      assumeFalse(Files.isReadable(data), "root reads it all the same");
+      assertThrows(BookListException.class, list::settle);
+    } finally {
+      Files.setPosixFilePermissions(data, PosixFilePermissions.fromString("rwx------"));
+    }
+
+    serve();
+    assertNotBack();
   }
 
   @Test
