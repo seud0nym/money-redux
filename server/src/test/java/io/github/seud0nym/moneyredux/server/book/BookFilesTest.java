@@ -80,7 +80,8 @@ class BookFilesTest {
               BookFiles.delete(
                   book(),
                   List.of(),
-                  _ -> {
+                  file -> {
+                    Files.delete(file);
                     if (++deleted[0] == last) {
                       throw new Stopped();
                     }
@@ -139,6 +140,33 @@ class BookFilesTest {
     BookFiles.delete(replaced, List.of(book()));
 
     assertEquals(List.of("money.sqlite"), left());
+  }
+
+  @Test
+  void theBookStaysWhileWhatIsBesideItsSecondNameCannotBeDeleted() throws Exception {
+    Path keys = beside(".set-aside-" + STAMP + ".keys");
+    put(List.of("", ".keys", ".set-aside-" + STAMP + ".keys"));
+    Files.createLink(beside(".set-aside-" + STAMP), book());
+
+    assertThrows(
+        IOException.class,
+        () ->
+            BookFiles.delete(
+                book(),
+                List.of(),
+                file -> {
+                  if (file.equals(keys)) {
+                    throw new IOException();
+                  }
+                  Files.delete(file);
+                }));
+
+    assertTrue(Files.exists(book()));
+    assertTrue(Files.exists(beside(".set-aside-" + STAMP)));
+
+    BookFiles.delete(book(), List.of());
+
+    assertEquals(List.of(), left());
   }
 
   @Test

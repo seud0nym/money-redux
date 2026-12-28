@@ -10,7 +10,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
@@ -122,12 +121,17 @@ public final class BookFiles {
    * @throws IOException if something could not be deleted; the rest may be
    */
   public static void delete(Path bookFile, Collection<Path> others) throws IOException {
-    delete(bookFile, others, _ -> {});
+    delete(bookFile, others, Files::deleteIfExists);
   }
 
-  /** As above, with {@code after} told of each file deleted, for the tests. */
-  static void delete(Path bookFile, Collection<Path> others, Consumer<Path> after)
-      throws IOException {
+  /** How one file is deleted. */
+  @FunctionalInterface
+  interface Deleter {
+    void delete(Path file) throws IOException;
+  }
+
+  /** As above, with each file deleted by {@code deleter}, for the tests. */
+  static void delete(Path bookFile, Collection<Path> others, Deleter deleter) throws IOException {
     if (Files.notExists(folderOf(bookFile))) {
       return;
     }
@@ -135,16 +139,23 @@ public final class BookFiles {
     KeptBook.finishForGood(bookFile);
     String book = bookFile.getFileName().toString();
     Predicate<String> own = namesOf(book).and(ofOthers(bookFile, others).negate());
-    // The book under a second name goes before it: with the book gone, nothing tells it from
-    // another one that was set aside.
-    List<Path> files = new ArrayList<>(KeptBook.secondNames(bookFile));
-    int first = files.size();
+    // The book under a second name goes before it, and only if that can be deleted does the book:
+    // with either gone, nothing tells what is left from another book that was set aside.
+    List<Path> secondNames = KeptBook.secondNames(bookFile);
+    for (Path file : secondNames) {
+      deleter.delete(file);
+    }
+    if (!secondNames.isEmpty()) {
+      // Also after a power cut.
+      KeyFile.syncFolder(bookFile);
+    }
+    List<Path> files = new ArrayList<>();
     try (DirectoryStream<Path> entries = Files.newDirectoryStream(folderOf(bookFile))) {
       for (Path entry : entries) {
         String name = entry.getFileName().toString();
         if (own.test(name) && Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
           // The book first: whatever is left without it is no book.
-          files.add(name.equals(book) ? first : files.size(), entry);
+          files.add(name.equals(book) ? 0 : files.size(), entry);
         }
       }
     } catch (DirectoryIteratorException e) {
@@ -153,8 +164,7 @@ public final class BookFiles {
     IOException failed = null;
     for (Path file : files) {
       try {
-        Files.deleteIfExists(file);
-        after.accept(file);
+        deleter.delete(file);
       } catch (IOException e) {
         // The others go all the same.
         failed = e;
