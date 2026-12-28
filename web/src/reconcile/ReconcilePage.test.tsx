@@ -271,7 +271,7 @@ function show(path = `/accounts/${ACCOUNT}/reconcile`) {
   const client = createQueryClient()
   seedCurrencies(client)
   client.setQueryData(FORMAT_SETTINGS_KEY, { locale: 'en-US' })
-  return render(
+  const view = render(
     <I18nextProvider i18n={createI18n('en')}>
       <QueryClientProvider client={client}>
         <MantineProvider>
@@ -287,6 +287,7 @@ function show(path = `/accounts/${ACCOUNT}/reconcile`) {
       </QueryClientProvider>
     </I18nextProvider>,
   )
+  return { client, view }
 }
 
 const sent = (method: string, path: string) =>
@@ -475,17 +476,25 @@ describe('ticking off', () => {
 
   it('finishes only at zero, then lists the statement', async () => {
     const user = userEvent.setup()
-    show()
+    const { client } = show()
+    client.setQueryData(['bills'], [])
+    client.setQueryData(['forecast'], { lines: [] })
     await toTicks(user)
     expect(screen.getByRole('button', { name: 'Finish' })).toBeDisabled()
     await user.click(box('Canary Rent'))
     await user.click(box('Canary Shop'))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Finish' })).toBeEnabled())
     expect(screen.queryByRole('button', { name: 'Enter adjustment' })).toBeNull()
+    client.setQueryData(['bills'], [])
+    client.setQueryData(['forecast'], { lines: [] })
     await user.click(screen.getByRole('button', { name: 'Finish' }))
     expect(await screen.findByText('The statement is finished.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
     expect(field('Opening balance')).toHaveValue('87.50')
+    await waitFor(() => {
+      expect(client.getQueryState(['bills'])?.isInvalidated).toBe(true)
+      expect(client.getQueryState(['forecast'])?.isInvalidated).toBe(true)
+    })
   })
 
   it('enters an adjustment in the category picked', async () => {

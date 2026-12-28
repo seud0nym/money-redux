@@ -106,6 +106,14 @@ describe('kind-dependent fields', () => {
     )
   })
 
+  it('explains that a card with no payment rule can use a finished statement minimum', async () => {
+    renderAt('/accounts/new')
+    await userEvent.selectOptions(await screen.findByLabelText('Kind'), 'credit_card')
+    expect(screen.getByLabelText('Payment amount')).toHaveAccessibleDescription(
+      /first payment after a finished statement uses that statement's entered minimum/,
+    )
+  })
+
   it('cannot change the kind of an existing account', async () => {
     renderAt('/accounts/a-1/edit')
     const kind = await screen.findByLabelText('Kind')
@@ -157,7 +165,7 @@ describe('kind-dependent fields', () => {
     await userEvent.type(await screen.findByLabelText('Name'), 'Canary Card')
     await userEvent.selectOptions(screen.getByLabelText('Kind'), 'credit_card')
     const rule = screen.getByLabelText('Payment amount')
-    expect(rule).toHaveDisplayValue('As the bill says')
+    expect(rule).toHaveDisplayValue('Bill amount')
     await userEvent.selectOptions(rule, 'Statement balance')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(screen.getByLabelText('Statement closing day')).toHaveAttribute('aria-invalid', 'true')

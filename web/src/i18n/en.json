@@ -158,9 +158,9 @@
       "relatedHint": "Linking a bank or cash account leaves it out of the forecast. To put it back, turn on Include in forecast on that account.",
       "cardSection": "Credit card",
       "dayHint": "1 to 31, or -1 for the last day of the month",
-      "paymentRuleHint": "What a bill that pays this card pays. The statement balance needs a statement closing day.",
+      "paymentRuleHint": "What a bill that pays this card pays. If no payment rule is set, the first payment after a finished statement uses that statement's entered minimum. The statement balance needs a statement closing day.",
       "paymentRuleName": {
-        "bill": "As the bill says",
+        "bill": "Bill amount",
         "statement_balance": "Statement balance"
       },
       "kindName": {
