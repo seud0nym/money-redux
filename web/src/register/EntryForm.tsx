@@ -2,6 +2,7 @@ import { Alert, Button, Checkbox, Group, Loader, Modal, Paper, Stack, Text } fro
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useUnsaved } from '../app/unsaved'
 import { errorText } from '../api/errors'
 import {
   asTransfer,
@@ -106,6 +107,7 @@ export function EntryForm({
   }, [autoFocus, isNew])
 
   const dirty = isChanged(draft, start)
+  useUnsaved(dirty)
   useEffect(() => {
     onDirty?.(dirty)
     return () => onDirty?.(false)

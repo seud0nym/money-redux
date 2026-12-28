@@ -203,12 +203,19 @@ async function fetchBooks(): Promise<BookList> {
 /** How often the list is read again while it is shown: no message tells of the other books. */
 const BOOKS_REFRESH_MS = 5_000
 
-/** Every book the server lists. */
-export function useBooks() {
+/** The query key of the list of books. */
+export const BOOKS_KEY = ['books']
+
+/**
+ * Every book the server lists.
+ *
+ * @param poll whether to keep asking, as a screen that shows the books' states does
+ */
+export function useBooks({ poll = false } = {}) {
   return useQuery({
     ...ALWAYS,
-    queryKey: ['books'],
-    refetchInterval: BOOKS_REFRESH_MS,
+    queryKey: BOOKS_KEY,
+    refetchInterval: poll && BOOKS_REFRESH_MS,
     queryFn: fetchBooks,
   })
 }
@@ -228,7 +235,60 @@ export function useShowBook() {
       if (id !== shownBook()) void navigate('/', { replace: true })
       turnToBook(id, true)
     },
-    onError: () => client.invalidateQueries({ queryKey: ['books'] }),
+    onError: () => client.invalidateQueries({ queryKey: BOOKS_KEY }),
+  })
+}
+
+/**
+ * Closes the book this window shows, and turns to the list: in standalone in every window, on a
+ * server only for whoever is signed in, whose next sign-in then shows the list too.
+ */
+export function useCloseBook() {
+  const navigate = useNavigate()
+  return useMutation({
+    ...ALWAYS,
+    mutationFn: async () => {
+      const id = shownBook()
+      if (!id) throw new ApiError('NOT_FOUND')
+      const { error } = await api.POST('/api/books/{id}/close', { params: { path: { id } } })
+      if (error) throw apiError(error)
+      void navigate('/', { replace: true })
+      turnToBook(null, true)
+    },
+  })
+}
+
+/**
+ * Begins another book, and shows it: the gate then goes through setup, as for the first one. In
+ * standalone the open book is closed.
+ */
+export function useAddBook() {
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  return useMutation({
+    ...ALWAYS,
+    mutationFn: async () => {
+      const { data, error } = await api.POST('/api/books')
+      if (error || !data?.id) throw apiError(error)
+      void navigate('/', { replace: true })
+      turnToBook(data.id, true)
+    },
+    onError: () => client.invalidateQueries({ queryKey: BOOKS_KEY }),
+  })
+}
+
+/** Gives up a book begun with {@link useAddBook} and not finished, and shows the list. */
+export function useGiveUpBook() {
+  const client = useQueryClient()
+  return useMutation({
+    ...ALWAYS,
+    mutationFn: async (id: string) => {
+      const { error } = await api.POST('/api/books/{id}/cancel', { params: { path: { id } } })
+      if (error) throw apiError(error)
+      turnToBook(null, true)
+    },
+    // Such as one that another window has finished: the list then has it.
+    onError: () => client.invalidateQueries({ queryKey: BOOKS_KEY }),
   })
 }
 

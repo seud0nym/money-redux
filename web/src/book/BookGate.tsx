@@ -18,6 +18,7 @@ import { NewPasswordPage } from './NewPasswordPage'
 import { SetupPage } from './SetupPage'
 import { StillUnlockedNotice } from './StillUnlockedNotice'
 import { UnlockPage } from './UnlockPage'
+import { WhichBook } from './WhichBook'
 import { BOOK_STATE_KEY, type BookStatus, noteOldPasswordKept, useBookState } from './useBook'
 
 /** A recovery key this window sent, until a new password is set with it or the step is skipped. */
@@ -162,6 +163,7 @@ function ShownBook({ children, stillUnlocked }: { children: ReactNode; stillUnlo
     case 'NO_BOOK':
       return (
         <Frame>
+          <WhichBook />
           <SetupPage onImportUploading={setUploading} onImportStarted={importStarted} />
         </Frame>
       )
@@ -174,6 +176,7 @@ function ShownBook({ children, stillUnlocked }: { children: ReactNode; stillUnlo
     case 'LOCKED':
       return (
         <Frame>
+          <WhichBook />
           <Stack gap="md">
             <PlainCopyLeftNotice />
             <UnlockPage onRecovery={recoveryStarted} />
@@ -183,6 +186,7 @@ function ShownBook({ children, stillUnlocked }: { children: ReactNode; stillUnlo
     case 'DAMAGED':
       return (
         <Frame>
+          <WhichBook />
           <DamagedBookPage />
         </Frame>
       )
@@ -224,6 +228,7 @@ function ShownBook({ children, stillUnlocked }: { children: ReactNode; stillUnlo
       if (data.newBook) {
         return (
           <Frame key={opening}>
+            <WhichBook />
             <NewBookPage onImportStarted={importStarted} />
           </Frame>
         )

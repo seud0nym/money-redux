@@ -314,8 +314,8 @@ public final class ServerApp {
               if (books.isStandalone()) {
                 // On a server every book is open, to whoever is on its list.
                 cfg.routes.post(BooksHandler.OPEN_PATH, BooksHandler::open);
-                cfg.routes.post(BooksHandler.CLOSE_PATH, BooksHandler::close);
               }
+              cfg.routes.post(BooksHandler.CLOSE_PATH, BooksHandler::close);
             }
             cfg.routes.put(BooksHandler.NAME_PATH, open(BooksHandler::rename));
             cfg.routes.get(NewBookHandler.PATH, open(NewBookHandler::info));

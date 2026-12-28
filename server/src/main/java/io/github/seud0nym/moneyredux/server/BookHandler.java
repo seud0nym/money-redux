@@ -267,6 +267,7 @@ final class BookHandler {
       })
   static void state(Context ctx) {
     noStore(ctx);
+    ctx.appData(ServerApp.BOOKS).requireNotClosed(ctx.header(Books.HEADER), ctx);
     ServedBook book = ServerApp.book(ctx);
     BookStatus s = book.status();
     Sessions.Session session = SignIn.session(ctx.attributeMap());

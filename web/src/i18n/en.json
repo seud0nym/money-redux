@@ -590,7 +590,8 @@
       "intro": "This first import makes your book. Choose its base currency, the currency of your Money file, and give it a name.",
       "baseCurrency": "Base currency",
       "name": "Book name",
-      "defaultName": "My finances"
+      "defaultName": "My finances",
+      "nameHint": "The name is not encrypted, even if the book is: the list of books shows it while the book is locked."
     },
     "protection": {
       "title": "Protect your book",
@@ -993,7 +994,12 @@
     "list": {
       "title": "Your books",
       "intro": "Choose the book to open.",
-      "none": "There is no book you can open. Someone who can open one has to share it with you.",
+      "switchesEverywhere": "Opening another book, or making a new one, closes the one you have open, in every window.",
+      "switchesHere": "Only this window changes. The book you have open stays open for everyone else.",
+      "shown": "Shown now",
+      "new": "New book",
+      "newIntro": "You can also make another book: a blank one, or one from a Microsoft Money file or a backup.",
+      "none": "There is no book you can open. Someone who can open one has to share it with you, or you can make one of your own.",
       "loading": "Loading the list of books",
       "open": "Open",
       "openNamed": "Open {{name}}",
@@ -1011,6 +1017,19 @@
         "NOT_MADE": "Not made yet"
       }
     },
+    "menu": {
+      "named": "Book: {{name}}",
+      "unnamed": "Your book",
+      "another": "Another book",
+      "anotherHint": "Open another, or make a new one.",
+      "close": "Close book",
+      "closesEverywhere": "Closes it in every window.",
+      "closesHere": "Only for you. It stays open for everyone else who can open it.",
+      "closesHereNotLock": "Only for you. It stays open for everyone else who can open it. Lock now is different: it locks the book for everyone.",
+      "closeFailed": "The book was not closed",
+      "dismiss": "Dismiss"
+    },
+    "giveUp": "Cancel the new book",
     "newPassword": {
       "title": "Set a new password",
       "intro": "You opened the book with its recovery key. Choose a new password for the next time. If the book has a machine key, it stops working: make a new one in Settings → Security.",
@@ -1019,6 +1038,7 @@
     },
     "lost": "With neither the password nor the recovery key, the book is lost. No one can open it, the project included.",
     "lock": "Lock now",
+    "lockForEveryone": "Lock now, for everyone",
     "stillUnlocked": {
       "message": "Your book was still unlocked from a moment ago, so no password was needed.",
       "dismiss": "Dismiss"
@@ -1218,6 +1238,12 @@
       "tooLarge": "The export would be too large for the app to restore, so none was made.",
       "unchecked": "This book was opened with its recovery key, so the app cannot tell whether its password would restore the export. Lock the book and unlock it with its password, or change the password in Security above. Then make the export."
     }
+  },
+  "unsaved": {
+    "title": "Discard what you have typed?",
+    "body": "What you have typed on this page has not been saved.",
+    "keep": "Keep typing",
+    "discard": "Discard"
   },
   "lists": {
     "name": "Name",

@@ -26,6 +26,8 @@ backups.
 - **Reconciliation** of an account against a bank or card statement.
 - **Investments:** holdings, gains and market value, with prices you type in.
 - **A Home page** with favourite accounts, coming bills, the forecast, spending and investments.
+- **Several books,** each with its own password: open one, switch to another, or start a new one. On a server, each person
+  sees only the books they may open.
 - **An encrypted book,** opened with a password or a recovery key, and encrypted backups you make and restore in the
   app. An encrypted export holds the whole book as JSON, so your records do not depend on the app.
 - **On one PC, or on a home server** (an early preview, see below) that the household signs in to from a browser.

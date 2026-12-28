@@ -260,9 +260,9 @@ Decided in issue #164.
 Decided in issue #494 (2026-12-25). **Built so far**: the list (issue #611: `BookList`, `GET /api/books`), and several
 books in it, with requests and windows that name theirs (issue #612: `Books`, `ServedBook`, `BookWindows`; in the web app
 `src/api/whichBook.ts`), the people who may open each (issue #613: `BookList`, `SignIn`, `BookPeopleHandler`), and
-making another and renaming one, by request only (issue #614: `Books`, `UnfinishedBook`, `BooksHandler`). Not
-built yet: the screens for those two, deleting a book, the screen to share one, several machine keys, and the screen for the list,
-which for now appears only when no book is open. In standalone one book is open at a time, as in Money. A server has several
+making another and renaming one (issue #614: `Books`, `UnfinishedBook`, `BooksHandler`), and the screens to open, switch,
+close and make one (issue #618: `BookMenu`, `BooksPage`, `WhichBook` in `web/src/book`). Not built yet: the screen to
+rename a book, deleting one, the screen to share one, and several machine keys. In standalone one book is open at a time, as in Money. A server has several
 open at once: each person picks their own, and each book lists who may open it.
 
 | Option for a server | For | Against |
@@ -350,8 +350,10 @@ open at once: each person picks their own, and each book lists who may open it.
   runs (`BOOK_BUSY`). Opening another book closes the first in the same way, once the other is open: if that fails
   (`BOOK_OPEN_FAILED`), the first stays as it is. A request for a book that is not open answers 423 `BOOK_CLOSED`.
 - **Closing on a server** only takes that person back to the list. The book stays open for the others, and for the
-  server's own work, until *Lock now* or a stop. *Lock now* still locks it for everyone.
-- **An entry not saved** is warned about first, in the window where the book is closed.
+  server's own work, until *Lock now* or a stop. *Lock now* still locks it for everyone. The server notes the close, so
+  that this person's next window or sign-in shows the list, also when there is only one book.
+- **An entry not saved** is warned about first, in the window where the book is closed or switched. A form on a page
+  says that it holds one with `useUnsaved` (`web/src/app/unsaved.ts`).
 - **The app opens the book used last**, per person on a server. After a book was closed on purpose, the next start, or
   sign-in, shows the list. With no book at all, setup is shown, as now. In standalone a `book-file` setting comes first:
   whoever sets it asked for that book.

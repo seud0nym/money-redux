@@ -311,6 +311,13 @@ final class BookList {
     }
   }
 
+  /** As above, for one of several books: only if it is the one they used last. */
+  synchronized void closedBy(String subject, String id) {
+    if (id.equals(lastUsed.get(subject))) {
+      closedBy(subject);
+    }
+  }
+
   /** The id of the book someone used last; null if there is none, or they closed it. */
   synchronized String lastUsedBy(String subject) {
     return lastUsed.get(subject);

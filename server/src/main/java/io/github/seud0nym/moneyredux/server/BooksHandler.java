@@ -23,7 +23,7 @@ import java.util.Set;
 /**
  * {@code GET /api/books}: the list of books (docs/architecture.md, Several books), in whatever
  * state they are, on a server only those that whoever is signed in may open; beginning another and
- * renaming one; and standalone's opening and closing of one. Never a path or a file name.
+ * renaming one; closing one; and standalone's opening of one. Never a path or a file name.
  */
 final class BooksHandler {
 
@@ -131,11 +131,13 @@ final class BooksHandler {
       path = CLOSE_PATH,
       methods = HttpMethod.POST,
       operationId = "closeBook",
-      summary = "Standalone: close a book, in every window",
+      summary = "Close a book: standalone in every window, a server only for you",
       description =
-          "The next start then opens no book. Closed already: answers its state. Errors: 404"
-              + " NOT_FOUND, 409 NO_BOOK (it is still to be made) or BOOK_BUSY (an import, a re-key"
-              + " or a restore runs): the book stays open.",
+          "Your next window then shows the list of books, as does the next start. On a server the"
+              + " book stays open for the others, so its state does not change. Closed already:"
+              + " answers its state. Errors: 404 NOT_FOUND, 409 NO_BOOK (it is still to be made) or,"
+              + " in standalone, BOOK_BUSY (an import, a re-key or a restore runs): the book stays"
+              + " open.",
       tags = {"Book"},
       pathParams = {@OpenApiParam(name = ID, required = true)},
       responses = {
@@ -150,7 +152,9 @@ final class BooksHandler {
             content = {@OpenApiContent(from = ErrorBody.class)})
       })
   static void close(Context ctx) {
-    ctx.json(ctx.appData(ServerApp.BOOKS).close(ctx.pathParam(ID)));
+    Books books = ctx.appData(ServerApp.BOOKS);
+    String id = ctx.pathParam(ID);
+    ctx.json(books.isStandalone() ? books.close(id) : books.closeFor(id, ctx));
   }
 
   @OpenApi(

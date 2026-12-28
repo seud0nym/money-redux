@@ -2,6 +2,7 @@ import { Alert, Button, Fieldset, Group, Stack, Text, TextInput } from '@mantine
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useUnsavedDraft } from '../app/unsaved'
 import { parseAmount } from '../lib/amount'
 import { today } from '../lib/date'
 import { formatMoney } from '../lib/money'
@@ -56,6 +57,7 @@ export function DetailsForm({
       ? draftFromStatement(detail, details, ctx.pathSeparator)
       : newDetails(today(), list.reconciledBalanceCents, details),
   )
+  useUnsavedDraft(draft)
   const [error, setError] = useState<unknown>()
   const save = useSaveStatement(accountUid)
 

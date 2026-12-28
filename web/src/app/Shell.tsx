@@ -37,6 +37,7 @@ import logoLight from '@brand/logo-light.svg'
 import { errorText } from '../api/errors'
 import { useUnauthorized } from '../api/session'
 import { useHealth } from '../api/useHealth'
+import { BookMenu } from '../book/BookMenu'
 import { OldPasswordNotice } from '../book/OldPasswordNotice'
 import { PlainBookNotice } from '../book/PlainBookNotice'
 import { RestorePendingNotice } from '../book/BackupSettings'
@@ -46,7 +47,7 @@ import { SignOutButton } from '../signin/SignOutButton'
 import { ICON, ICON_BUTTON, TOOLTIP_EVENTS } from './iconButton'
 import classes from './Shell.module.css'
 
-/** Between the menu's icons, in pixels. */
+/** Between the header's icons, in pixels. */
 const MENU_GAP = 4
 
 function ThemeToggle() {
@@ -88,8 +89,10 @@ function LockButton() {
   const blocked = useSecretsBlocked()
   // Not offered where the book could not be unlocked again (server mode, plain HTTP from the LAN).
   if (!data?.encrypted || blocked) return null
+  // Only server mode is used signed in, where others may have the book open.
+  const what = data.signedIn ? t('book.lockForEveryone') : t('book.lock')
   return (
-    <Tooltip label={lock.error ? errorText(t, lock.error) : t('book.lock')} events={TOOLTIP_EVENTS}>
+    <Tooltip label={lock.error ? errorText(t, lock.error) : what} events={TOOLTIP_EVENTS}>
       <ActionIcon
         {...ICON_BUTTON}
         // A failed lock stands out, in a filled button rather than by the icon's colour alone.
@@ -258,8 +261,16 @@ export function Shell() {
     <AppShell header={{ height: 64 }} padding="md">
       <AppShell.Header>
         <MenuRuler ref={ruler} />
-        <Group ref={header} h="100%" px="md" justify="space-between" wrap="nowrap">
-          <Group gap={narrow ? 'sm' : 'lg'} wrap="nowrap">
+        <Group
+          ref={header}
+          h="100%"
+          // Tighter where the window is a phone's: with every button there, it all just fits 360 px.
+          px={narrow ? 'xs' : 'md'}
+          gap={narrow ? MENU_GAP : 'md'}
+          justify="space-between"
+          wrap="nowrap"
+        >
+          <Group gap={narrow ? 'xs' : 'lg'} wrap="nowrap">
             {narrow && <NarrowMenu />}
             <Image
               ref={logo}
@@ -276,7 +287,8 @@ export function Shell() {
           </Group>
           <Group gap="sm" wrap="nowrap">
             {!narrow && <HealthBadge />}
-            <Group ref={actions} gap="sm" wrap="nowrap">
+            <Group ref={actions} gap={MENU_GAP} wrap="nowrap">
+              <BookMenu />
               <LockButton />
               <SignOutButton />
               <ThemeToggle />

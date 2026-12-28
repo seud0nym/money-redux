@@ -88,8 +88,9 @@ setting.
 
 ### The list of books
 
-Decision: `docs/architecture.md`, Several books. Code: `BookList`, `Books`, `BooksHandler`. There is no screen yet to make a
-second book, rename one or share one, only the routes below. A book is in the list because it was made with them, was the
+Decision: `docs/architecture.md`, Several books. Code: `BookList`, `Books`, `BooksHandler`. In the web app, the book menu
+in the header leads to the list, to a new book and to closing the one in use. There is no screen yet to rename a book or
+to share one, only the routes below. A book is in the list because it was made with them, was the
 one `book-file` named at some start, or was found in `books/` when the list was made again.
 
 - **A server opens every book in the list at start**, if it is in the data folder or `book-file` names it. The encrypted
@@ -97,8 +98,11 @@ one `book-file` named at some start, or was found in `books/` when the list was 
   (`book.failed` has the reason) and does not stop the others, or the server. For now, everyone with an account can open
   every one of them.
 - **Standalone has one open at a time**: the one `book-file` names if it is set, else the one used last, else the list if
-  that one was closed on purpose. `POST /api/books/{id}/open` opens another in its place, and `POST /api/books/{id}/close`
-  closes it in every window; a server does not have these two. Its only book still stops the start if it cannot be opened.
+  that one was closed on purpose. `POST /api/books/{id}/open` opens another in its place, which a server does not have. Its only book still stops the start if it cannot be opened.
+- **`POST /api/books/{id}/close`** closes a book: in standalone in every window, on a server only for you. There it stays
+  open for the others, and your next window or sign-in shows the list. That a window is new is seen by
+  `GET /api/book/state` and `/api/ws` naming no book: after a close they answer 400 `BOOK_NOT_NAMED`, even with a single
+  book, until you use one again.
 - **A request names its book** by id in the header `X-MoneyRedux-Book`, and a WebSocket in its address
   (`/api/ws?book=<id>`). With a single book neither is needed, so scripts written for one go on working. With more, a
   request that names none answers 400 `BOOK_NOT_NAMED`. On a server only the books you may open count. `/api/books`, `/api/health`, `/api/about` and the sign-in are for no
