@@ -191,6 +191,11 @@ public final class Holdings {
       return q;
     }
 
+    /** Whether a split came after {@code date}: what is recorded on it is not in today's units. */
+    boolean adjusts(String date) {
+      return splits.stream().anyMatch(s -> date.compareTo(s.effectiveOn()) < 0);
+    }
+
     /**
      * A price recorded on {@code date} in today's units, as the fraction {@code {numerator,
      * denominator}}: each split after {@code date} multiplies it by old over new units.

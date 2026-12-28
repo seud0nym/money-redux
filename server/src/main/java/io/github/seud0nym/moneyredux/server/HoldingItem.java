@@ -21,6 +21,12 @@ import io.javalin.openapi.OpenApiNullable;
  *     currencies differ
  * @param realisedGainCents gains on sales, in the account's currency; null if what was sold has an
  *     unknown cost. By average cost, also capital returned beyond the cost
+ * @param lastTransactionOn the date of its latest activity up to today, of any kind (a dividend
+ *     counts), void ones left out; null if it has none
+ * @param shareE6 market value as a share of the account's value, x 10^6. That value counts the
+ *     account's own cash and its linked cash, so the shares of the holdings alone do not add up to
+ *     the whole; a short position's is negative. Null if either value is unknown, the account's is
+ *     not more than zero or its currency is another, and for a value-only account
  */
 public record HoldingItem(
     String securityUid,
@@ -34,4 +40,25 @@ public record HoldingItem(
     @OpenApiNullable Long costBasisCents,
     CostMethod costMethod,
     @OpenApiNullable Long unrealisedGainCents,
-    @OpenApiNullable Long realisedGainCents) {}
+    @OpenApiNullable Long realisedGainCents,
+    @OpenApiNullable String lastTransactionOn,
+    @OpenApiNullable Long shareE6) {
+
+  HoldingItem withShare(Long share) {
+    return new HoldingItem(
+        securityUid,
+        securityName,
+        symbol,
+        currency,
+        quantityE8,
+        priceE10,
+        priceOn,
+        marketValueCents,
+        costBasisCents,
+        costMethod,
+        unrealisedGainCents,
+        realisedGainCents,
+        lastTransactionOn,
+        share);
+  }
+}

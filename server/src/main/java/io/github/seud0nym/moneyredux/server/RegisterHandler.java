@@ -67,7 +67,7 @@ final class RegisterHandler {
   private RegisterHandler() {}
 
   /** Which side of the cursor a page reads. */
-  private enum Direction {
+  enum Direction {
     FORWARD,
     BACKWARD
   }
@@ -124,6 +124,17 @@ final class RegisterHandler {
       Map<Long, Long> between,
       long firstIndex,
       long totalRows) {}
+
+  /** Reads up to {@code limit} rows that meet a condition: the oldest first, or the newest. */
+  interface RowReader {
+    List<? extends Record> read(Condition condition, int limit, boolean newest);
+  }
+
+  /** The rows of a page, in register order, and those that come before it. */
+  record PageRows(List<? extends Record> txns, Before before) {}
+
+  /** The cursors of a page: null where there are no more rows that way. */
+  record Cursors(String prev, String next) {}
 
   /** What a single split says about its row. */
   private record SplitInfo(int count, String categoryUid, List<String> path, RegisterTransfer to) {}
@@ -201,13 +212,7 @@ final class RegisterHandler {
     }
     long accountId = account.get(ACCOUNT.ID);
 
-    Condition inRange = TXN.ACCOUNT_ID.eq(accountId);
-    if (from != null) {
-      inRange = inRange.and(TXN.POSTED_ON.ge(from));
-    }
-    if (to != null) {
-      inRange = inRange.and(TXN.POSTED_ON.le(to));
-    }
+    Condition inRange = inRange(accountId, from, to);
     Slice page =
         q == null
             ? slice(dsl, accountId, inRange, from, to, cursor, direction, limit)
@@ -215,17 +220,7 @@ final class RegisterHandler {
 
     List<? extends Record> txns = page.txns();
     List<RegisterRow> rows = rowsOf(dsl, txns, page.start(), page.between());
-    // Counted in the same snapshot as the rows, so the cursors agree with the counts.
-    String prev = null;
-    String next = null;
-    if (!txns.isEmpty()) {
-      if (page.firstIndex() > 0) {
-        prev = encodeCursor(keyOf(txns.get(0)));
-      }
-      if (page.firstIndex() + txns.size() < page.totalRows()) {
-        next = encodeCursor(keyOf(txns.get(txns.size() - 1)));
-      }
-    }
+    Cursors cursors = cursors(txns, page.firstIndex(), page.totalRows());
     return new RegisterPage(
         account.get(ACCOUNT.UID),
         account.get(ACCOUNT.CURRENCY_CODE),
@@ -233,8 +228,33 @@ final class RegisterHandler {
         page.totalRows(),
         page.firstIndex(),
         rows,
-        prev,
-        next);
+        cursors.prev(),
+        cursors.next());
+  }
+
+  /** The account's rows from one date to another, either of which may be null. */
+  static Condition inRange(long accountId, String from, String to) {
+    Condition inRange = TXN.ACCOUNT_ID.eq(accountId);
+    if (from != null) {
+      inRange = inRange.and(TXN.POSTED_ON.ge(from));
+    }
+    if (to != null) {
+      inRange = inRange.and(TXN.POSTED_ON.le(to));
+    }
+    return inRange;
+  }
+
+  /**
+   * The cursors of a page whose rows were counted in the same snapshot as they were read, so that
+   * the two agree.
+   */
+  static Cursors cursors(List<? extends Record> txns, long firstIndex, long totalRows) {
+    if (txns.isEmpty()) {
+      return new Cursors(null, null);
+    }
+    return new Cursors(
+        firstIndex > 0 ? encodeCursor(keyOf(txns.getFirst())) : null,
+        firstIndex + txns.size() < totalRows ? encodeCursor(keyOf(txns.getLast())) : null);
   }
 
   /** A page of all the range's rows. */
@@ -247,28 +267,42 @@ final class RegisterHandler {
       Key cursor,
       Direction direction,
       int limit) {
-    List<? extends Record> txns;
-    Before before;
+    PageRows page =
+        pageRows(
+            inRange,
+            from,
+            cursor,
+            direction,
+            limit,
+            (condition, n, newest) -> rows(dsl, condition, n, newest));
+    var totals = totalsQuery(dsl, accountId, from, to, page.before()).fetchSingle();
+    return new Slice(page.txns(), totals.value1(), Map.of(), totals.value2(), totals.value3());
+  }
+
+  /** Reads a page of the rows in {@code inRange}, which starts at {@code from} if that is given. */
+  static PageRows pageRows(
+      Condition inRange,
+      String from,
+      Key cursor,
+      Direction direction,
+      int limit,
+      RowReader reader) {
+    Condition inPage = inRange;
     if (direction == Direction.FORWARD) {
-      Condition inPage = inRange;
       if (startsAtCursor(cursor, from)) {
         inPage = inPage.and(DSL.row(TXN.POSTED_ON, TXN.ID).gt(cursor.postedOn(), cursor.id()));
       }
-      before = startOfPage(direction, cursor, from);
-      txns = rows(dsl, inPage, limit, false);
-    } else {
-      // The page ends just before the cursor's row or at `to`, whichever is earlier: a cursor
-      // dated after `to` adds nothing. The rows are read newest first, then put in register order.
-      Condition inPage = inRange;
-      if (cursor != null) {
-        inPage = inPage.and(DSL.row(TXN.POSTED_ON, TXN.ID).lt(cursor.postedOn(), cursor.id()));
-      }
-      txns = rows(dsl, inPage, limit, true).reversed();
-      before =
-          txns.isEmpty() ? startOfPage(direction, cursor, from) : Before.row(keyOf(txns.get(0)));
+      return new PageRows(reader.read(inPage, limit, false), startOfPage(direction, cursor, from));
     }
-    var totals = totalsQuery(dsl, accountId, from, to, before).fetchSingle();
-    return new Slice(txns, totals.value1(), Map.of(), totals.value2(), totals.value3());
+    // The page ends just before the cursor's row or at `to`, whichever is earlier: a cursor dated
+    // after `to` adds nothing. The rows are read newest first, then put in register order.
+    if (cursor != null) {
+      inPage = inPage.and(DSL.row(TXN.POSTED_ON, TXN.ID).lt(cursor.postedOn(), cursor.id()));
+    }
+    List<? extends Record> txns = reader.read(inPage, limit, true).reversed();
+    return new PageRows(
+        txns,
+        txns.isEmpty() ? startOfPage(direction, cursor, from) : Before.row(keyOf(txns.getFirst())));
   }
 
   /**
@@ -563,8 +597,8 @@ final class RegisterHandler {
     return out;
   }
 
-  /** For investment rows with no splits: the row, in another account, whose split is the cash. */
-  private static Map<Long, RegisterTransfer> cashLegsOf(DSLContext dsl, List<Long> investmentIds) {
+  /** For investment rows: the row, usually in another account, whose split is their cash. */
+  static Map<Long, RegisterTransfer> cashLegsOf(DSLContext dsl, List<Long> investmentIds) {
     Map<Long, RegisterTransfer> out = new HashMap<>();
     if (investmentIds.isEmpty()) {
       return out;
@@ -590,7 +624,7 @@ final class RegisterHandler {
   }
 
   /** A {@code YYYY-MM-DD} query parameter, or null when absent. */
-  private static String date(Context ctx, String name) {
+  static String date(Context ctx, String name) {
     String v = ctx.queryParam(name);
     if (v == null) {
       return null;
@@ -615,7 +649,7 @@ final class RegisterHandler {
     }
   }
 
-  private static Direction direction(String v) {
+  static Direction direction(String v) {
     if (v == null || v.equals("forward")) {
       return Direction.FORWARD;
     }
@@ -625,7 +659,7 @@ final class RegisterHandler {
     throw badRequest("direction");
   }
 
-  private static int limit(String v) {
+  static int limit(String v) {
     if (v == null) {
       return DEFAULT_LIMIT;
     }
@@ -648,7 +682,7 @@ final class RegisterHandler {
         .encodeToString((key.postedOn() + "." + key.id()).getBytes(StandardCharsets.UTF_8));
   }
 
-  private static Key decodeCursor(String v) {
+  static Key decodeCursor(String v) {
     if (v == null) {
       return null;
     }

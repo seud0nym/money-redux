@@ -1336,6 +1336,111 @@ class InvestmentsApiTest {
     assertEquals(0, investments().get("accounts").size());
   }
 
+  // ---- last transaction and share of the account (issue 631) -----------------------------------
+
+  @Test
+  void lastTransactionOnIsTheLatestNonVoidActivityOfAnyKindUpToToday() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    String s = security("CANARY_FUND");
+    String lotOnly = security("CANARY_FUND lot only");
+    inv(a, "2023-12-31", s, "buy", 10 * U);
+    inv(a, "2024-02-29", s, "dividend", null, 4_200, 0);
+    inv(a, "2024-03-01", s, "buy", U, 0, 1); // void
+    inv(a, "2999-01-01", s, "buy", U); // after today
+    lot(a, lotOnly, null, "2024-01-01", U, 100L);
+
+    JsonNode account = accountOf(a);
+
+    assertEquals("2024-02-29", holdingOf(account, s).path("lastTransactionOn").asText());
+    assertNullField(holdingOf(account, lotOnly), "lastTransactionOn");
+  }
+
+  @Test
+  void shareIsTheMarketValueOverTheAccountValueWithItsOwnAndLinkedCash() throws Exception {
+    String bank = account("CANARY_CASH", "bank");
+    cash(bank, "2024-01-01", 600);
+    String a = account("CANARY_SHARES", "investment", "AUD", false, 0, null, bank);
+    cash(a, "2024-01-01", 400);
+    String one = security("CANARY_FUND one");
+    String two = security("CANARY_FUND two");
+    for (String s : List.of(one, two)) {
+      inv(a, "2024-01-01", s, "buy", 10 * U);
+      price(s, "2024-01-01", cents(100));
+    }
+
+    JsonNode account = accountOf(a);
+
+    // 1,000 of 3,000 each; the shares do not add up to the whole because of the cash.
+    assertCents(3_000, account, "valueCents");
+    assertCents(333_333, holdingOf(account, one), "shareE6");
+    assertCents(333_333, holdingOf(account, two), "shareE6");
+  }
+
+  @Test
+  void shareRoundsHalfUpIsExactForLargeValuesAndIsNegativeForAShort() throws Exception {
+    String half = account("CANARY_SHARES half", "investment");
+    cash(half, "2024-01-01", 1_999_999);
+    String tiny = security("CANARY_FUND tiny");
+    inv(half, "2024-01-01", tiny, "buy", U);
+    price(tiny, "2024-01-01", cents(1)); // 1 of 2,000,000 = 0.5 millionths -> 1
+
+    String large = account("CANARY_SHARES large", "investment");
+    cash(large, "2024-01-01", 300_000_000_000_000L);
+    String big = security("CANARY_FUND big");
+    inv(large, "2024-01-01", big, "buy", 10_000 * U);
+    price(big, "2024-01-01", cents(10_000_000_000L)); // 1e14 cents: x 10^6 overflows a long
+
+    String owing = account("CANARY_SHARES short", "investment");
+    cash(owing, "2024-01-01", 1_000);
+    String sold = security("CANARY_FUND short");
+    inv(owing, "2024-01-01", sold, "short_sell", U);
+    price(sold, "2024-01-01", cents(100)); // -100 of 900
+
+    assertCents(1, holding(half, tiny), "shareE6");
+    assertCents(250_000, holding(large, big), "shareE6");
+    assertCents(-111_111, holding(owing, sold), "shareE6");
+  }
+
+  @Test
+  void shareIsNullWhenAValueIsUnknownOrTheAccountIsWorthNothingOrLess() throws Exception {
+    String unpriced = account("CANARY_SHARES unpriced", "investment");
+    String zero = account("CANARY_SHARES zero", "investment");
+    String below = account("CANARY_SHARES below", "investment");
+    cash(zero, "2024-01-01", -1_000);
+    cash(below, "2024-01-01", -2_000);
+    String priced = security("CANARY_FUND priced");
+    String none = security("CANARY_FUND none");
+    price(priced, "2024-01-01", cents(100));
+    for (String a : List.of(unpriced, zero, below)) {
+      inv(a, "2024-01-01", priced, "buy", 10 * U);
+    }
+    inv(unpriced, "2024-01-01", none, "buy", U);
+
+    assertNullField(holding(unpriced, none), "shareE6");
+    assertNullField(holding(unpriced, priced), "shareE6");
+    assertNullField(holding(zero, priced), "shareE6");
+    assertNullField(holding(below, priced), "shareE6");
+  }
+
+  @Test
+  void shareIsNullForAnotherCurrencyAndForAValueOnlyAccount() throws Exception {
+    String a = account("CANARY_SHARES", "investment");
+    cash(a, "2024-01-01", 1_000);
+    String yen = security("CANARY_FUND yen", null, "JPY");
+    inv(a, "2024-01-01", yen, "buy", U);
+    inv(a, "2024-02-01", yen, "sell", U); // sold out: the account's value is still known
+    price(yen, "2024-01-01", cents(100));
+    String v = valueOnly("CANARY_SHARES value only", "investment");
+    cash(v, "2024-01-01", 5_000);
+    String s = security("CANARY_FUND");
+    inv(v, "2024-01-01", s, "buy", U);
+    price(s, "2024-01-01", cents(100));
+
+    assertCents(1_000, accountOf(a), "valueCents");
+    assertNullField(holding(a, yen), "shareE6");
+    assertNullField(holding(v, s), "shareE6");
+  }
+
   // ---- 8. POST prices --------------------------------------------------------------------------
 
   private String prices(String securityUid) {

@@ -1,0 +1,267 @@
+package io.github.seud0nym.moneyredux.server;
+
+import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
+import io.github.seud0nym.moneyredux.server.book.BookSetup;
+import io.github.seud0nym.moneyredux.server.book.Uid;
+import io.github.seud0nym.moneyredux.server.imports.MnyImport;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The investments of the committed synthetic sample beside what Money's own reports say: each
+ * holding's cost and share of its account ({@code sample - investments (post-Telstra split).csv}
+ * and {@code sample-investments.csv}), and every investment transaction ({@code sample - investment
+ * transactions (post-Telstra split).csv}).
+ */
+class SampleInvestmentsTest {
+
+  private static final Path SAMPLES = Path.of("../importer/mny/src/test/resources/synthetic");
+
+  /** The day after Money's reports were made. */
+  private static final LocalDate TODAY = LocalDate.of(2026, 12, 7);
+
+  /** Activities as Money's reports name them. */
+  private static final Map<String, String> ACTIVITIES =
+      Map.ofEntries(
+          Map.entry("Buy", "buy"),
+          Map.entry("Sell", "sell"),
+          Map.entry("Dividend", "dividend"),
+          Map.entry("Interest", "interest"),
+          Map.entry("Other Income", "other_income"),
+          Map.entry("Other Expense", "other_expense"),
+          Map.entry("Return of Capital", "return_of_capital"),
+          Map.entry("Reinvest Dividend", "reinvest_dividend"),
+          Map.entry("Reinvest Interest", "reinvest_interest"),
+          Map.entry("Add shares", "add_shares"),
+          Map.entry("Remove shares", "remove_shares"),
+          Map.entry("Short Sell", "short_sell"),
+          Map.entry("Cover Short", "cover_short"),
+          Map.entry("Untaxed Capital Gains Dist", "cap_gain_untaxed"),
+          Map.entry("Cap Gains with Taper Relief", "cap_gain_tapered"),
+          Map.entry("Taxed Capital Gains Dist", "cap_gain_taxed"),
+          Map.entry("Reinvest Untaxed Cap Gains", "reinvest_cap_gain_untaxed"),
+          Map.entry("Reinvest Tapered Cap Gains", "reinvest_cap_gain_tapered"),
+          Map.entry("Reinvest Taxed Cap Gains", "reinvest_cap_gain_taxed"),
+          Map.entry("Transfer In", "transfer_in"),
+          Map.entry("Transfer Out", "transfer_out"),
+          Map.entry("Transfer In Short", "transfer_in_short"),
+          Map.entry("Transfer Out Short", "transfer_out_short"));
+
+  /** Money shows a bond's price as 100 times what a unit of it costs. */
+  private static final Set<String> BONDS =
+      Set.of("Corporate Bond", "Government Bond", "Other Bond");
+
+  @TempDir static Path tmp;
+
+  private static Book book;
+
+  private record Cost(CostMethod method, Long cents) {}
+
+  @BeforeAll
+  static void importTheSample() throws Exception {
+    Path out = Files.createDirectories(tmp.resolve("out"));
+    PrintStream quiet = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+    int exit =
+        io.github.seud0nym.moneyredux.importer.mny.Main.run(
+            new String[] {
+              "extract",
+              "--money",
+              SAMPLES.resolve("sample.mny").toString(),
+              "--out",
+              out.toString(),
+              "--logs",
+              tmp.resolve("logs").toString(),
+              "--private",
+              tmp.resolve("private").toString()
+            },
+            Map.of(),
+            quiet);
+    assertEquals(0, exit);
+
+    Log log = Log.consoleOnly(quiet);
+    book = Book.create(tmp.resolve("book.db"), log);
+    BookSetup.forMoneyImport(book.dsl(), "en");
+    book.dsl()
+        .insertInto(BOOK)
+        .set(BOOK.ID, 1L)
+        .set(BOOK.UID, Uid.next())
+        .set(BOOK.NAME, "CANARY_BOOK")
+        .set(BOOK.BASE_CURRENCY_CODE, "AUD")
+        .execute();
+    MnyImport.run(book, out.resolve("staging.sqlite"), log);
+  }
+
+  @AfterAll
+  static void close() {
+    if (book != null) {
+      book.close();
+    }
+  }
+
+  private static List<InvestmentAccount> accounts() {
+    return InvestmentsHandler.read(book.dsl(), TODAY).stream()
+        .map(InvestmentsHandler.AccountHoldings::account)
+        .toList();
+  }
+
+  @Test
+  void holdingsWithoutLotsCostWhatMoneysReportSays() {
+    Map<String, Cost> costs = new TreeMap<>();
+    for (InvestmentAccount a : accounts()) {
+      for (HoldingItem h : a.holdings()) {
+        costs.put(a.name() + ": " + h.securityName(), new Cost(h.costMethod(), h.costBasisCents()));
+      }
+    }
+
+    // Money keeps no lots for these: what was paid for them, commission included.
+    Map<String, Long> average =
+        Map.of(
+            "Investment: Cash Management Trust", 1_226_250L,
+            "Investment: Savings Bond", 625_000L,
+            "Investment: Other", 158_926_200L,
+            "Company Superannuation: CoSuper", 10_005_000L,
+            "Personal Superannuation: PerSuper", 2_520_000L,
+            "Investment Transfers: Transferrable", 110_000L);
+    average.forEach((k, v) -> assertEquals(new Cost(CostMethod.AVERAGE, v), costs.get(k), k));
+
+    Map<String, Long> lots =
+        Map.of(
+            "Investment: Corporate Bond", 201_000L,
+            "Investment: Government Bond", 80_800L,
+            "Investment: Other Bond", 2_505_000L,
+            "Investment: Index", 130_900L);
+    lots.forEach((k, v) -> assertEquals(new Cost(CostMethod.LOTS, v), costs.get(k), k));
+  }
+
+  @Test
+  void eachHoldingHasItsShareOfTheAccountTotalInMoneysReportAndItsLastDate() {
+    InvestmentAccount account =
+        accounts().stream().filter(a -> a.name().equals("Investment")).findFirst().orElseThrow();
+    // "Total Investment" counts the linked cash account.
+    assertEquals(203_542_800L, account.valueCents());
+
+    Map<String, String> lines = new TreeMap<>();
+    for (HoldingItem h : account.holdings()) {
+      lines.put(h.securityName(), h.lastTransactionOn() + " " + h.shareE6());
+    }
+    // Each is its Value in the report over 2,035,428.00.
+    assertEquals(
+        Map.of(
+            "Cash Management Trust", "2026-12-02 6018",
+            "Corporate Bond", "2020-01-01 983",
+            "Government Bond", "2020-02-02 393",
+            "Index", "2026-07-01 639",
+            "Other", "2010-10-10 638686",
+            "Other Bond", "2023-03-03 12282",
+            "Savings Bond", "2021-06-06 2948",
+            "Telstra", "2026-12-02 196519",
+            "Unit Trust", "2026-12-03 9138"),
+        lines);
+  }
+
+  @Test
+  void everyInvestmentTransactionHasTheFiguresOfMoneysReport() throws Exception {
+    List<String> expected = new ArrayList<>();
+    for (String line :
+        Files.readAllLines(
+            SAMPLES.resolve("sample - investment transactions (post-Telstra split).csv"))) {
+      if (line.matches("[0-9]{4}-.*")) {
+        expected.add(ofReport(line));
+      }
+    }
+    assertEquals(53, expected.size());
+
+    List<String> actual = new ArrayList<>();
+    for (InvestmentAccount a : accounts()) {
+      InvestmentTxnPage page =
+          InvestmentTxnsHandler.read(
+              book.dsl(),
+              a.uid(),
+              TODAY.toString(),
+              null,
+              null,
+              null,
+              RegisterHandler.Direction.FORWARD,
+              RegisterHandler.MAX_LIMIT);
+      assertEquals(page.totalRows(), page.rows().size());
+      page.rows().forEach(r -> actual.add(ofRow(r)));
+    }
+    Collections.sort(expected);
+    Collections.sort(actual);
+    assertEquals(String.join("\n", expected), String.join("\n", actual));
+  }
+
+  /** A line of the report: date, investment, activity, quantity, price, commission and total. */
+  private static String ofReport(String line) {
+    List<String> fields = new ArrayList<>();
+    Matcher m = Pattern.compile("(?:^|,)(?:\"([^\"]*)\"|([^,\"]*))").matcher(line);
+    while (m.find()) {
+      fields.add(m.group(1) != null ? m.group(1) : m.group(2));
+    }
+    assertEquals(7, fields.size());
+    String activity = ACTIVITIES.get(fields.get(2));
+    BigDecimal price = number(fields.get(4));
+    // The report prints a price of 0.00 on one side of a transfer and none on the other.
+    boolean noPrice = price != null && price.signum() == 0 && activity.startsWith("transfer_");
+    return String.join(
+        "|",
+        fields.get(0),
+        fields.get(1),
+        activity,
+        text(number(fields.get(3))),
+        text(noPrice ? null : price),
+        text(number(fields.get(5))),
+        text(number(fields.get(6))));
+  }
+
+  private static String ofRow(InvestmentTxnRow r) {
+    BigDecimal price = scaled(r.priceE10(), 10);
+    return String.join(
+        "|",
+        r.postedOn(),
+        r.securityName(),
+        r.activity(),
+        text(scaled(r.quantityE8(), 8)),
+        text(price != null && BONDS.contains(r.securityName()) ? price.movePointRight(2) : price),
+        // The report leaves a commission of 0 out.
+        text(
+            r.commissionCents() == null || r.commissionCents() == 0
+                ? null
+                : scaled(r.commissionCents(), 2)),
+        text(scaled(r.totalCents(), 2)));
+  }
+
+  private static BigDecimal number(String field) {
+    String digits = field.replace("AU$", "").replace(",", "");
+    return digits.isEmpty() ? null : new BigDecimal(digits);
+  }
+
+  private static BigDecimal scaled(Long value, int scale) {
+    return value == null ? null : BigDecimal.valueOf(value, scale);
+  }
+
+  private static String text(BigDecimal value) {
+    return value == null ? "" : value.stripTrailingZeros().toPlainString();
+  }
+}

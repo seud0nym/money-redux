@@ -655,12 +655,27 @@ investment activities, tax lots, stock splits and latest prices (`InvestmentsHan
   value-only account (D5) is valued at its balance, which its valuation adjustments set. `GET /api/accounts` gives
   the same value (`valueCents`; one rule and the same reads, `InvestmentValues`) and says which accounts are the
   linked cash of which investment accounts (`linkedCashOf`), so that a list can leave out what a value counts.
+- **Last transaction** (`lastTransactionOn`): the latest activity of any kind up to today, void ones left out.
+- **Share** (`shareE6`): market value over the account's value, which counts its own and linked cash, so the holdings'
+  shares do not add up to the whole. Null when a value is unknown or in another currency, when the account's value is
+  not more than zero, and for a value-only account.
 
 Every product of scaled values is exact (`BigInteger`). Rounding is half-up, once for each figure the API returns
 for a holding, and once for each part that adds up to one: the cost basis is the sum of each lot's rounded cost
 share, and the realised gain the sum, over disposals, of rounded proceeds less rounded cost. By average cost there are
 no parts: each of the two is rounded once, however many sales there were. Account totals add the
 holdings' figures, so they need no rounding. A figure that does not fit in 64 bits is null rather than an error.
+
+`GET /api/accounts/{uid}/investment-transactions` lists an account's investment activities (`InvestmentTxnsHandler`),
+paged and filtered by date as the register is. The register shows only their cash effect on the account itself.
+
+- **Total** (`totalCents`) is unsigned and counts the commission: the activity gives its direction, as the OpenAPI
+  description lists. Removed shares and transfers of shares have no total or price: null, unless one other than 0 was
+  recorded.
+- **Splits**: a transaction dated before a split's `effective_on` has its quantity and price in today's units, each
+  rounded once, and `splitAdjusted` true. The total stays as recorded.
+- **Other sides**: `transfer` names the other account of a transfer of shares, and `cash` the transaction that holds
+  the activity's cash.
 
 `GET /api/portfolio` combines the open accounts that are not value-only into one portfolio, for the Home page
 (`PortfolioHandler`). It adds up the accounts' figures above, so the two agree:

@@ -338,6 +338,7 @@ public final class ServerApp {
             cfg.routes.get(SettingsHandler.PATH, open(SettingsHandler::get));
             cfg.routes.put(SettingsHandler.PATH, open(SettingsHandler::put));
             cfg.routes.get(RegisterHandler.PATH, open(RegisterHandler::get));
+            cfg.routes.get(InvestmentTxnsHandler.PATH, open(InvestmentTxnsHandler::get));
             cfg.routes.get(StatementsHandler.LIST_PATH, open(StatementsHandler::list));
             cfg.routes.post(StatementsHandler.LIST_PATH, open(StatementsHandler::start));
             cfg.routes.get(StatementsHandler.ITEM_PATH, open(StatementsHandler::get));
