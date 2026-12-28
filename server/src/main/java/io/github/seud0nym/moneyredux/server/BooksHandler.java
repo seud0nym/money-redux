@@ -2,19 +2,23 @@ package io.github.seud0nym.moneyredux.server;
 
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.PasswordKey;
 import io.javalin.http.Context;
 import io.javalin.openapi.HttpMethod;
 import io.javalin.openapi.OpenApi;
 import io.javalin.openapi.OpenApiContent;
+import io.javalin.openapi.OpenApiNullable;
 import io.javalin.openapi.OpenApiParam;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
 import java.io.IOException;
+import java.nio.CharBuffer;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,7 +27,8 @@ import java.util.Set;
 /**
  * {@code GET /api/books}: the list of books (docs/architecture.md, Several books), in whatever
  * state they are, on a server only those that whoever is signed in may open; beginning another and
- * renaming one; closing one; and standalone's opening of one. Never a path or a file name.
+ * renaming one; closing one; deleting one; and standalone's opening of one and taking it off the
+ * list. Never a path or a file name.
  */
 final class BooksHandler {
 
@@ -31,10 +36,14 @@ final class BooksHandler {
   static final String OPEN_PATH = "/api/books/{id}/open";
   static final String CLOSE_PATH = "/api/books/{id}/close";
   static final String CANCEL_PATH = "/api/books/{id}/cancel";
+  static final String FORGET_PATH = "/api/books/{id}/forget";
+  static final String DELETION_PATH = "/api/books/{id}/deletion";
+  static final String DELETE_PATH = "/api/books/{id}/delete";
   static final String NAME_PATH = "/api/book/name";
 
   private static final String ID = "id";
   private static final String NAME = "name";
+  private static final String PASSWORD = "password";
 
   private BooksHandler() {}
 
@@ -51,6 +60,19 @@ final class BooksHandler {
     public String toString() {
       // The name is the user's: never in a log or an error, even by accident.
       return "BookName[]";
+    }
+  }
+
+  /**
+   * Request of {@code POST /api/books/{id}/delete}.
+   *
+   * @param name the book's, typed again; left out if the list has none for it
+   * @param password an encrypted book's, or on a server one's own if that unlocks the book
+   */
+  public record DeleteBook(@OpenApiNullable String name, @OpenApiNullable String password) {
+    @Override
+    public String toString() {
+      return "DeleteBook[]";
     }
   }
 
@@ -209,6 +231,160 @@ final class BooksHandler {
       })
   static void cancel(Context ctx) {
     ctx.appData(ServerApp.BOOKS).cancel(ctx.pathParam(ID), SignIn.person(ctx));
+    ctx.status(204);
+  }
+
+  @OpenApi(
+      path = FORGET_PATH,
+      methods = HttpMethod.POST,
+      operationId = "forgetBook",
+      summary = "Standalone: take a book off the list, and leave its files alone",
+      description =
+          "It is closed in every window. A start whose book-file setting names it lists it again."
+              + " Errors: 404 NOT_FOUND, 409 NO_BOOK (it is still to be made) or BOOK_BUSY (an import,"
+              + " a re-key or a restore runs), 500 INTERNAL_ERROR (the list could not be written): it"
+              + " is still in the list.",
+      tags = {"Book"},
+      pathParams = {@OpenApiParam(name = ID, required = true)},
+      responses = {
+        @OpenApiResponse(status = "204"),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "500",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void forget(Context ctx) {
+    ctx.appData(ServerApp.BOOKS).forget(ctx.pathParam(ID));
+    ctx.status(204);
+  }
+
+  /**
+   * @param signIn server mode's; null in standalone
+   */
+  @OpenApi(
+      path = DELETION_PATH,
+      methods = HttpMethod.GET,
+      operationId = "getBookDeletion",
+      summary = "Before a book is deleted: whether that needs a password, and what will stay",
+      description =
+          "Nothing is changed. Errors, as the deletion itself would give: 404 NOT_FOUND, 409 NO_BOOK,"
+              + " BOOK_SHARED, BOOK_IS_LINK or BOOK_OPEN_FAILED (problem), 423 BOOK_LOCKED, 500"
+              + " INTERNAL_ERROR.",
+      tags = {"Book"},
+      pathParams = {@OpenApiParam(name = ID, required = true)},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = BookDeletion.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "500",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void deletion(Context ctx, SignIn signIn) {
+    Books books = ctx.appData(ServerApp.BOOKS);
+    String id = ctx.pathParam(ID);
+    ServedBook book = books.listed(id, SignIn.person(ctx));
+    if (signIn != null) {
+      signIn.requireNobodyElse(ctx, book);
+    }
+    ctx.json(books.deletion(id, SignIn.person(ctx)));
+  }
+
+  /**
+   * @param signIn server mode's; null in standalone
+   */
+  @OpenApi(
+      path = DELETE_PATH,
+      methods = HttpMethod.POST,
+      operationId = "deleteBook",
+      summary = "Delete a book for good, after its name is typed, and its password if it has one",
+      description =
+          "Its files go, with its key file and the replaced book that a restore kept. Backups and"
+              + " books that a restore set aside stay. Every window on it is closed. name is compared"
+              + " unless the list has none for the book. password is the book's own or, on a server,"
+              + " yours if it unlocks the book; it is not looked at for a book that needs none."
+              + " Errors: 400 INVALID_REQUEST, BOOK_NAME_WRONG or BOOK_PASSWORD_NEEDED, 401"
+              + " UNLOCK_FAILED, 403 SECRET_NEEDS_TLS, 404 NOT_FOUND, 409 NO_BOOK (it is still to be"
+              + " made), BOOK_SHARED (someone else may open it), BOOK_BUSY (an import, a re-key or a"
+              + " restore runs), BOOK_IS_LINK, BOOK_OPEN_FAILED (problem: another app has it open, or"
+              + " it cannot be read, or is gone from outside the data folder), BOOK_KEY_FILE_MISSING"
+              + " or BOOK_KEY_FILE_INVALID, 423 BOOK_LOCKED (unlock it first, to find out who has used"
+              + " it), 429 UNLOCK_THROTTLED (retryAfterSeconds), 500 INTERNAL_ERROR: nothing has"
+              + " changed. Or 500 BOOK_DELETE_PENDING: it is off the list, but some of its files could"
+              + " not be deleted; the next start tries again.",
+      tags = {"Book"},
+      pathParams = {@OpenApiParam(name = ID, required = true)},
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = DeleteBook.class)}),
+      responses = {
+        @OpenApiResponse(status = "204"),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "401",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "403",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "423",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "429",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "500",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void delete(Context ctx, SignIn signIn) {
+    BookHandler.requireSafeForSecrets(ctx);
+    Books books = ctx.appData(ServerApp.BOOKS);
+    String id = ctx.pathParam(ID);
+    String person = SignIn.person(ctx);
+    try (SecretBody body = SecretBody.read(ctx, Set.of(NAME, PASSWORD))) {
+      ServedBook book = books.listed(id, person);
+      Set<String> gone = signIn == null ? Set.of() : signIn.requireNobodyElse(ctx, book);
+      char[] name = body.string(NAME);
+      char[] typed = body.string(PASSWORD);
+      byte[] password =
+          typed == null || typed.length == 0 ? null : PasswordKey.utf8Nfc(CharBuffer.wrap(typed));
+      try {
+        books.delete(
+            id,
+            name == null ? null : new String(name),
+            BookHandler.retyped(ctx, password),
+            SignIn.holder(ctx),
+            person,
+            gone);
+      } finally {
+        if (password != null) {
+          Arrays.fill(password, (byte) 0);
+        }
+      }
+    }
     ctx.status(204);
   }
 

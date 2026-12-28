@@ -54,7 +54,7 @@ final class KeptBook {
   private static final DateTimeFormatter STAMP =
       DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmssSSS'Z'").withZone(ZoneOffset.UTC);
 
-  private static final String STAMP_PATTERN = "\\d{8}T\\d{9}Z";
+  static final String STAMP_PATTERN = "\\d{8}T\\d{9}Z";
 
   /**
    * What SQLite may have left beside a book that was not closed: part of its contents, so they go

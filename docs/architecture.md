@@ -261,8 +261,9 @@ Decided in issue #494 (2026-12-25). **Built so far**: the list (issue #611: `Boo
 books in it, with requests and windows that name theirs (issue #612: `Books`, `ServedBook`, `BookWindows`; in the web app
 `src/api/whichBook.ts`), the people who may open each (issue #613: `BookList`, `SignIn`, `BookPeopleHandler`), and
 making another and renaming one (issue #614: `Books`, `UnfinishedBook`, `BooksHandler`), and the screens to open, switch,
-close and make one (issue #618: `BookMenu`, `BooksPage`, `WhichBook` in `web/src/book`). Not built yet: the screen to
-rename a book, deleting one, the screen to share one, and several machine keys. In standalone one book is open at a time, as in Money. A server has several
+close and make one (issue #618: `BookMenu`, `BooksPage`, `WhichBook` in `web/src/book`), and deleting one or taking it off
+the list (issue #615: `Books`, `BookFiles`). Not built yet: the screens to rename a book and to delete one, and several
+machine keys. In standalone one book is open at a time, as in Money. A server has several
 open at once: each person picks their own, and each book lists who may open it.
 
 | Option for a server | For | Against |
@@ -291,7 +292,9 @@ open at once: each person picks their own, and each book lists who may open it.
 - **In standalone a book can be anywhere on the PC.** The server runs there as the user, so it can show the system's own
   file dialog and keep the path to itself; a browser's dialog gives the page a copy, not the place. The app warns when it can
   tell that the folder is on a network drive or is synced by a cloud service, which can damage a book in use, and points
-  to backups instead. A book can be taken off the list, which leaves its files alone.
+  to backups instead. A book can be taken off the list, which leaves its files alone. The list notes it if that is the
+  book at the default place, which every start would else take in again; a start whose `book-file` setting names a book
+  always lists it.
 - **The first start with this feature** makes `books.json` with the existing book in it, where it is, and the folder
   `books/`. On a server
   everyone with an account may open it. OIDC sign-ins already in the book are added when it is first open, as the server
@@ -391,8 +394,20 @@ open at once: each person picks their own, and each book lists who may open it.
   still shared with anyone else, so that nobody loses a book through someone else's click.
   - It removes the book, its logs, its key file, unfinished copies, and the replaced copy a restore kept. Backups stay.
     Books set aside by a restore stay as well, as the app never deletes those (schema design D13); the screen says how
-    many there are.
-  - The list first marks the book as being deleted. If the app stops halfway, the next start finishes the job.
+    many there are. So does a key file that was set aside because it is not the book's (`.keys.unused`).
+  - Only regular files with the names the app itself gives them are removed, and never those of another listed book in the
+    same folder. A book whose own file is a link is refused, as the book would stay behind it. So is one that is gone
+    from a place outside the data folder: its drive may only not be there now.
+  - Any book can be deleted, whether or not it opens: locked, damaged, or made by a newer version. The password has to
+    open the key file, not the book. One that is damaged or gone and has no key file that can be read asks for none. An encrypted book whose
+    key file is lost has nothing to check a password with: it is unlocked with its recovery key and given a new
+    password first.
+  - Someone on the list who can no longer sign in does not count as sharing it. On a server that has just begun to keep lists,
+    with OIDC on, a locked book must be unlocked first: who has used it through OIDC is still to be read from it.
+  - The list first marks the book as being deleted: its entry moves from `books` to `deleting`, in one write, so from then
+    on it is in no list, for any window or start. If the app stops halfway, or a file cannot be deleted, the next start
+    finishes the job, before it looks for books. Until then no other book is made at that place, and the start stops if
+    it cannot write that it is done: a later one would else delete a book put there since.
   - The files are removed, not overwritten, so a plain book's contents may be recoverable from the disk. The screen says so.
 
 ## Data folder

@@ -117,6 +117,17 @@ public enum Code implements LogCode {
   /** Someone was put on a book's list, or on those of the books that had nobody; never who. */
   BOOKS_PERSON_ADDED("books.person_added", Level.INFO, EnumSet.noneOf(Field.class)),
   BOOKS_PERSON_REMOVED("books.person_removed", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** The user deleted a book, and all of its files that go with it are gone. */
+  BOOKS_DELETED("books.deleted", Level.INFO, EnumSet.noneOf(Field.class)),
+  /**
+   * A book that the user deleted is off the list, but some of its files could not be deleted, or
+   * that it is done not be noted, which is logged on its own: the next start tries again.
+   */
+  BOOKS_DELETION_PENDING("books.deletion_pending", Level.WARN, EnumSet.noneOf(Field.class)),
+  /** At start: this many deletions that had not finished were. */
+  BOOKS_DELETIONS_FINISHED("books.deletions_finished", Level.WARN, EnumSet.of(COUNT)),
+  /** Standalone: the user took a book off the list; its files stay. */
+  BOOKS_FORGOTTEN("books.forgotten", Level.INFO, EnumSet.noneOf(Field.class)),
   /** The connection of a window whose user may not open its book could not be closed. */
   BOOKS_SOCKET_CLOSE_FAILED("books.socket_close_failed", Level.WARN, EnumSet.of(EXCEPTION)),
   /**

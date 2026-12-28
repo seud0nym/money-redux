@@ -2,6 +2,8 @@ package io.github.seud0nym.moneyredux.server;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.BookFiles;
+import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.imports.Extractor;
@@ -10,9 +12,11 @@ import io.github.seud0nym.moneyredux.server.imports.MnyExtractor;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import io.javalin.http.Context;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -23,6 +27,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
@@ -128,7 +133,7 @@ public final class Books implements AutoCloseable {
     // Refused before anything is written.
     ImportStarter.check(config.dataDir(), config.bookFile());
     BookList list = BookList.read(config.dataDir(), log);
-    String named = list.prepare(config.bookFile());
+    String named = list.prepare(config.bookFile(), config.bookFileConfigured());
     boolean server = config.mode() == Mode.SERVER;
     List<BookList.Listed> served =
         list.books().stream()
@@ -145,7 +150,8 @@ public final class Books implements AutoCloseable {
     }
     if (named != null) {
       books.configured = books.books.get(named);
-    } else if (books.books.isEmpty() || config.bookFileConfigured()) {
+    } else if ((books.books.isEmpty() || config.bookFileConfigured())
+        && !list.isKeptOut(config.bookFile())) {
       // Not made yet: the first book, or one the operator has named a new place for.
       String id = Uid.next();
       books.configured = new ServedBook(id, config.bookFile(), throttles.get());
@@ -288,10 +294,7 @@ public final class Books implements AutoCloseable {
         } catch (BookException e) {
           // The list shows why, until it is opened.
           book.failed(e);
-          throw new ApiException(
-              409,
-              ErrorCode.BOOK_OPEN_FAILED,
-              Map.of("problem", BooksHandler.problem(e, book.file()).name()));
+          throw cannotOpen(e, book);
         }
         try {
           if (before != null) {
@@ -501,14 +504,210 @@ public final class Books implements AutoCloseable {
     } finally {
       if (holder.state() == BookState.CLOSED) {
         // Also after a close that reported an error: the book is gone from every window.
-        book.drop();
-        Map<String, ServedBook> rest = new LinkedHashMap<>(books);
-        rest.remove(book.id());
-        books = Collections.unmodifiableMap(rest);
         holder.discardUnfinished();
-        book.windows().closeOthers();
+        remove(book);
       }
     }
+  }
+
+  // ---- taking a book off the list, and deleting it ----------------------------------------------
+
+  /**
+   * A book of the list, for whoever may open it.
+   *
+   * @throws ApiException 404 {@code NOT_FOUND}: there is no such book here, or not for this person;
+   *     409 {@code NO_BOOK}: it is still to be made ({@link #cancel} gives that up)
+   */
+  ServedBook listed(String id, String person) {
+    ServedBook book = known(id);
+    requireOpenTo(book, person);
+    if (!list.isListed(id)) {
+      throw new ApiException(409, ErrorCode.NO_BOOK, Map.of());
+    }
+    return book;
+  }
+
+  /**
+   * Standalone: takes a book off the list, and leaves its files alone. It is closed first, in every
+   * window.
+   *
+   * @throws ApiException as {@link #listed}, 409 {@code BOOK_BUSY} as {@link BookHolder#closeBook},
+   *     or 500 {@code INTERNAL_ERROR}: it is still in the list
+   */
+  void forget(String id) {
+    synchronized (changing) {
+      ServedBook book = listed(id, null);
+      if (book.holderOrNull() != null) {
+        close(book);
+      }
+      try {
+        list.forget(id);
+      } catch (BookListException e) {
+        // Logged with its reason.
+        throw new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
+      }
+      log.event(Code.BOOKS_FORGOTTEN).emit();
+      remove(book);
+    }
+  }
+
+  /**
+   * What a deletion will ask for, and what it will leave.
+   *
+   * @throws ApiException as {@link #listed} and {@link #requireDeletable}
+   */
+  BookDeletion deletion(String id, String person) {
+    // Not while the book is being opened: see BookHolder.needsPasswordToDelete.
+    synchronized (changing) {
+      ServedBook book = listed(id, person);
+      requireDeletable(book);
+      BookHolder open = book.holderOrNull();
+      try {
+        return new BookDeletion(
+            open != null ? open.needsPasswordToDelete() : BookFiles.needPassword(book.file(), log),
+            BookFiles.countSetAside(book.file()));
+      } catch (IOException e) {
+        throw cannotOpen(failed(BookException.Reason.OPEN_FAILED, e), book);
+      } catch (BookException e) {
+        throw cannotOpen(e, book);
+      }
+    }
+  }
+
+  /**
+   * Deletes a book for good, with all of its files that {@link BookFiles#namesOf} has, whether or
+   * not it is open or can be. It is off the list before the first of them goes, and is closed for
+   * everyone.
+   *
+   * @param name as typed
+   * @param typed the book's password, or their own
+   * @param user the {@link KeyFile#userHolder} of the one who deletes it, or null
+   * @param person as {@link UserAccounts.User#person}; null in standalone
+   * @param gone those on its list who cannot sign in any more
+   * @throws ApiException as {@link #listed}, {@link #requireDeletable} and {@link
+   *     BookHolder#delete}, 400 {@code BOOK_NAME_WRONG}, 409 {@code BOOK_SHARED} or 500 {@code
+   *     INTERNAL_ERROR}: nothing has changed; or 500 {@code BOOK_DELETE_PENDING}: it is off the
+   *     list, but some of its files could not be deleted
+   */
+  void delete(
+      String id,
+      String name,
+      BookHolder.Retyped typed,
+      String user,
+      String person,
+      Set<String> gone) {
+    synchronized (changing) {
+      if (stopped) {
+        throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
+      }
+      ServedBook book = listed(id, person);
+      requireDeletable(book);
+      requireName(book, name);
+      BookHolder open = book.holderOrNull();
+      BookHolder holder;
+      try {
+        holder = open != null ? open : BookStarter.toDelete(book.file(), book.throttle(), log);
+      } catch (BookException e) {
+        // Logged with its reason.
+        throw cannotOpen(e, book);
+      }
+      AtomicBoolean deleted = new AtomicBoolean();
+      try {
+        holder.delete(
+            typed, user, () -> begin(id, person, gone), () -> deleted.set(list.deleteFiles(id)));
+      } catch (RuntimeException e) {
+        if (list.isListed(id)) {
+          throw e;
+        }
+        // It did not close cleanly, so its files are left to the next start.
+        log.event(Code.BOOK_CLEANUP_FAILED).with(Field.EXCEPTION, e).emit();
+      } finally {
+        if (open == null) {
+          holder.close();
+        }
+        if (!list.isListed(id)) {
+          // Also after a close that reported an error: the book is gone from every window.
+          remove(book);
+        }
+      }
+      if (!deleted.get() || !list.finishDeleting(id)) {
+        log.event(Code.BOOKS_DELETION_PENDING).emit();
+        throw new ApiException(500, ErrorCode.BOOK_DELETE_PENDING, Map.of());
+      }
+      log.event(Code.BOOKS_DELETED).emit();
+    }
+  }
+
+  private void begin(String id, String person, Set<String> gone) {
+    try {
+      if (!list.startDeleting(id, person, gone)) {
+        throw new ApiException(409, ErrorCode.BOOK_SHARED, Map.of());
+      }
+    } catch (BookListException e) {
+      // Logged with its reason.
+      throw new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
+    }
+  }
+
+  /**
+   * Whether what is at the book's place is the app's to delete.
+   *
+   * @throws ApiException 409 {@code BOOK_IS_LINK}, as what it leads to would stay; or {@code
+   *     BOOK_OPEN_FAILED} for something that is no file, or cannot be looked at, and for a book
+   *     that is gone from a place outside the data folder: its drive may only not be there now
+   */
+  private void requireDeletable(ServedBook book) {
+    Path file = book.file();
+    if (Files.isSymbolicLink(file)) {
+      throw new ApiException(409, ErrorCode.BOOK_IS_LINK, Map.of());
+    }
+    boolean isGone = Files.notExists(file, LinkOption.NOFOLLOW_LINKS);
+    if (isGone ? !list.isInDataFolder(file) : !Files.isRegularFile(file)) {
+      throw openFailed(isGone ? ListedBookState.MISSING : ListedBookState.UNREADABLE);
+    }
+  }
+
+  /**
+   * @throws ApiException 400 {@code BOOK_NAME_WRONG}, unless the app does not know the name either
+   */
+  private void requireName(ServedBook book, String typed) {
+    if (book.holderOrNull() instanceof BookHolder open) {
+      open.refreshList();
+    }
+    String name =
+        list.books().stream()
+            .filter(b -> b.id().equals(book.id()) && b.name() != null)
+            .map(BookList.Listed::name)
+            .findFirst()
+            .orElse(null);
+    if (name != null && (typed == null || !plain(name).equals(plain(typed)))) {
+      throw new ApiException(400, ErrorCode.BOOK_NAME_WRONG, Map.of());
+    }
+  }
+
+  /** Letters with accents can be typed in two ways that look the same. */
+  private static String plain(String name) {
+    return Normalizer.normalize(name.strip(), Normalizer.Form.NFC);
+  }
+
+  private static ApiException cannotOpen(BookException e, ServedBook book) {
+    return openFailed(BooksHandler.problem(e, book.file()));
+  }
+
+  private static ApiException openFailed(ListedBookState problem) {
+    return new ApiException(409, ErrorCode.BOOK_OPEN_FAILED, Map.of("problem", problem.name()));
+  }
+
+  /** A book that is closed, and in the list no more: whoever still names it is told so. */
+  private void remove(ServedBook book) {
+    book.drop();
+    Map<String, ServedBook> rest = new LinkedHashMap<>(books);
+    rest.remove(book.id());
+    books = Collections.unmodifiableMap(rest);
+    if (book == configured) {
+      configured = null;
+    }
+    book.windows().closeOthers();
   }
 
   private ServedBook openOne() {

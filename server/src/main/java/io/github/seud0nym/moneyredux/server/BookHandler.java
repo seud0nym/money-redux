@@ -1431,7 +1431,7 @@ final class BookHandler {
    * is open to everyone who is signed in, and a backup holds its key file, whose wraps can be
    * guessed at offline (D13). In standalone, whoever has the window has the files too.
    */
-  private static BookHolder.Retyped retyped(Context ctx, byte[] password) {
+  static BookHolder.Retyped retyped(Context ctx, byte[] password) {
     return new BookHolder.Retyped(
         password, ctx.appData(ServerApp.MODE) != Mode.STANDALONE, clientKey(ctx), exempt(ctx));
   }

@@ -90,7 +90,7 @@ setting.
 
 Decision: `docs/architecture.md`, Several books. Code: `BookList`, `Books`, `BooksHandler`. In the web app, the book menu
 in the header leads to the list, to a new book and to closing the one in use. There is no screen yet to rename a book or
-to share one, only the routes below. A book is in the list because it was made with them, was the
+to delete one, only the routes below. A book is in the list because it was made with them, was the
 one `book-file` named at some start, or was found in `books/` when the list was made again.
 
 - **A server opens every book in the list at start**, if it is in the data folder or `book-file` names it. The encrypted
@@ -146,6 +146,28 @@ one `book-file` named at some start, or was found in `books/` when the list was 
   `books-code.txt` is typed.
 - **`PUT /api/book/name`** with `{"name": …}` renames the open book, for anyone who may open it, with the rules of setup:
   not blank, at most 100 characters.
+
+### Deleting a book, and taking one off the list
+
+- **`POST /api/books/{id}/delete`** with `{"name": …, "password": …}` deletes a book for good. `name` is the book's name
+  as the list shows it, typed again; it is not looked at while the list has none. `password` is needed for an encrypted
+  book: its own or, on a server, your sign-in password if that unlocks it. Wrong ones are throttled as at an unlock.
+- **It is refused** while an import, a re-key or a restore runs in the book (409 `BOOK_BUSY`), on a server while anyone else is on its
+  list (409 `BOOK_SHARED`), if its file is a symbolic link (409 `BOOK_IS_LINK`), and if another app has it open or it cannot be read (409
+  `BOOK_OPEN_FAILED`). Nothing has changed then.
+- **What goes:** the book, its `-wal`, `-shm` and `-journal`, its `.keys` and the copies of that, `.rekey` and other unfinished copies,
+  the `.replaced-<UTC time>` book that a restore kept, and the folder `books/<id>/` if it is then empty. **What stays:** your
+  backups, books a restore set aside (`.set-aside-<UTC time>`), `.keys.unused`, and every file the app does not know.
+  `GET /api/books/{id}/deletion` says beforehand how many books set aside there are (`setAside`), and whether a
+  password is needed (`passwordNeeded`). The files are removed, not overwritten.
+- **A locked, damaged or missing book can be deleted too**, and in standalone one that is not open. If the key file of an
+  encrypted book is lost, unlock it with the recovery key and change the password first.
+- **If the app stops halfway, or a file cannot be deleted** (500 `BOOK_DELETE_PENDING`), the book is off the list and the next
+  start goes on. The log says `books.deletion_pending`, with `book.cleanup_failed` or `book.failed` for the reason, and
+  `books.deletions_finished` once it is done. Do not put another book at that place before then: it would be deleted.
+  If a start cannot write `books.json` after it has finished a deletion, it stops.
+- **`POST /api/books/{id}/forget`** takes a book off the list in standalone, and leaves all of its files where they are.
+  It is closed first, in every window. It is listed again by a start whose `book-file` setting names it.
 
 ### Who may open a book
 
