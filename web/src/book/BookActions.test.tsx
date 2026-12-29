@@ -25,6 +25,8 @@ const server = vi.hoisted(() => {
     refuse: {} as Record<string, string>,
     /** Each request but the reads, as `METHOD path`, with its body. */
     sent: [] as [string, unknown][],
+    /** How often the list of books has been read. */
+    listed: 0,
     /** Held back until it resolves: the answers of these requests. */
     held: new Map<string, Promise<void>>(),
   }
@@ -57,6 +59,7 @@ const server = vi.hoisted(() => {
       return answer(code === 'BOOK_DELETE_PENDING' ? 500 : 409, { code, params: {} })
     }
     if (path === '/api/books') {
+      fake.listed++
       const { books, oneAtATime } = fake
       return answer(200, { books, current: null, oneAtATime })
     }
@@ -358,9 +361,11 @@ describe('renaming and deleting a book', () => {
     await waitFor(() => expect(server.sent).toHaveLength(1))
 
     act(() => forgetShownBook())
+    const read = server.listed
     release()
 
-    await waitFor(() => expect(dialog.getByRole('alert')).toBeInTheDocument())
+    // The list is read again once the answer has been dealt with.
+    await waitFor(() => expect(server.listed).toBeGreaterThan(read))
     expect(shownBook()).toBeUndefined()
   })
 
