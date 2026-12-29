@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { errorText } from '../api/errors'
 import { shownBook } from '../api/whichBook'
 import { useAskUnsaved } from '../app/useAskUnsaved'
-import { Secret } from './useBook'
+import { BookActions, BookActionsMenu, useBookActions } from './BookActions'
+import { Secret, setDeletionPending, useDeletionPending } from './useBook'
 import { useOpenBooksWithCode } from '../signin/useSignIn'
 import { type BookItem, useAddBook, useBooks, useShowBook } from './useBook'
 
@@ -30,7 +31,8 @@ export function BooksPage() {
  *
  * @param inBook whether the window shows a book meanwhile: the list says which, and what opening
  *   another does to it
- * @param onKeep called when the user would rather keep what they have typed in that book
+ * @param onKeep called when the user would rather keep what they have typed in that book, or goes
+ *     on to a page of it
  */
 export function BookChoice({ inBook = false, onKeep }: { inBook?: boolean; onKeep?: () => void }) {
   const { t } = useTranslation()
@@ -41,6 +43,8 @@ export function BookChoice({ inBook = false, onKeep }: { inBook?: boolean; onKee
   const [code, setCode] = useState('')
   const [ask, question] = useAskUnsaved(onKeep)
   const busy = show.isPending || add.isPending
+  const actions = useBookActions()
+  const pending = useDeletionPending()
 
   const open = (book: BookItem) => {
     add.reset()
@@ -59,8 +63,19 @@ export function BookChoice({ inBook = false, onKeep }: { inBook?: boolean; onKee
   const failure = show.error ?? add.error ?? error
   return (
     <Stack gap="md">
+      {pending && (
+        <Alert
+          color="yellow"
+          role="alert"
+          withCloseButton
+          closeButtonLabel={t('book.menu.dismiss')}
+          onClose={() => setDeletionPending(false)}
+        >
+          {t('errors.BOOK_DELETE_PENDING')}
+        </Alert>
+      )}
       {data?.books.length === 0 ? (
-        <Text>{t('book.list.none')}</Text>
+        <Text>{data.oneAtATime ? t('book.list.noneLeft') : t('book.list.none')}</Text>
       ) : (
         <Text>{t('book.list.intro')}</Text>
       )}
@@ -112,22 +127,30 @@ export function BookChoice({ inBook = false, onKeep }: { inBook?: boolean; onKee
                   {t(`book.list.state.${book.state}`)}
                 </Text>
               </div>
-              {inBook && book.id === shownBook() ? (
-                <Badge color="gray" variant="light" flex="none">
-                  {t('book.list.shown')}
-                </Badge>
-              ) : (
-                <Button
-                  variant="light"
-                  flex="none"
-                  aria-label={t('book.list.openNamed', { name })}
-                  disabled={blocked || (busy && show.variables?.id !== book.id)}
-                  loading={show.isPending && show.variables.id === book.id}
-                  onClick={() => ask(() => open(book))}
-                >
-                  {t('book.list.open')}
-                </Button>
-              )}
+              <Group gap="xs" wrap="nowrap" flex="none">
+                {inBook && book.id === shownBook() ? (
+                  <Badge color="gray" variant="light" flex="none">
+                    {t('book.list.shown')}
+                  </Badge>
+                ) : (
+                  <Button
+                    variant="light"
+                    flex="none"
+                    aria-label={t('book.list.openNamed', { name })}
+                    disabled={blocked || (busy && show.variables?.id !== book.id)}
+                    loading={show.isPending && show.variables.id === book.id}
+                    onClick={() => ask(() => open(book))}
+                  >
+                    {t('book.list.open')}
+                  </Button>
+                )}
+                <BookActionsMenu
+                  book={book}
+                  standalone={data.oneAtATime}
+                  renamable={inBook && book.id === shownBook() && book.state === 'OPEN'}
+                  onChoose={actions.choose}
+                />
+              </Group>
             </Group>
           )
         })}
@@ -145,6 +168,7 @@ export function BookChoice({ inBook = false, onKeep }: { inBook?: boolean; onKee
         </Button>
       </Stack>
       {question}
+      <BookActions actions={actions} onLeave={onKeep} />
     </Stack>
   )
 }

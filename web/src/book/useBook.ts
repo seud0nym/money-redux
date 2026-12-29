@@ -222,19 +222,129 @@ export function useBooks({ poll = false } = {}) {
   })
 }
 
+/** Gives the book this window shows another name. */
+export function useRenameBook() {
+  const client = useQueryClient()
+  return useMutation({
+    ...ALWAYS,
+    mutationFn: async (name: string) => {
+      const { error } = await api.PUT('/api/book/name', { body: { name } })
+      if (error) throw apiError(error)
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: BOOKS_KEY }),
+  })
+}
+
+/** What to tell and ask before a book is deleted. */
+export function useBookDeletion(id: string) {
+  return useQuery({
+    ...ALWAYS,
+    queryKey: ['book-deletion', id],
+    // Asked each time: the book may have been shared, or set aside, since.
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      const { data, error } = await api.GET('/api/books/{id}/deletion', {
+        params: { path: { id } },
+      })
+      if (error || !data) throw apiError(error)
+      return data
+    },
+  })
+}
+
+/**
+ * Whether a book was taken off the list with some of its files not yet deleted. Kept outside the
+ * screens: deleting the book a window shows makes all of them afresh.
+ */
+let deletionPending = false
+const pendingListeners = new Set<() => void>()
+
+export function setDeletionPending(pending: boolean) {
+  deletionPending = pending
+  pendingListeners.forEach((l) => l())
+}
+
+export function useDeletionPending(): boolean {
+  return useSyncExternalStore(
+    (l) => {
+      pendingListeners.add(l)
+      return () => pendingListeners.delete(l)
+    },
+    () => deletionPending,
+  )
+}
+
+/**
+ * Runs what takes a book off the list. If it was the one this window shows, the window turns to the
+ * list: here and not in a callback, as the server closes the book's windows meanwhile, and the
+ * screen that asked may be gone by the time it answers.
+ */
+function useTakeOffList<T extends { id: string }>(send: (input: T) => Promise<void>, options = {}) {
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  return useMutation({
+    ...ALWAYS,
+    ...options,
+    mutationFn: async (input: T) => {
+      const shown = input.id === shownBook()
+      const gone = () => {
+        if (!shown) return
+        void navigate('/', { replace: true })
+        turnToBook(null, true)
+      }
+      try {
+        await send(input)
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'BOOK_DELETE_PENDING') {
+          setDeletionPending(true)
+          gone()
+        }
+        throw e
+      }
+      gone()
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: BOOKS_KEY }),
+  })
+}
+
+/** Deletes a book for good, with its name as typed and, if it needs one, its password. */
+export function useDeleteBook() {
+  return useTakeOffList(
+    async ({ id, name, password }: { id: string; name?: string; password?: Secret }) => {
+      const { error } = await api.POST('/api/books/{id}/delete', {
+        params: { path: { id } },
+        body: { name, password: password?.take() },
+      })
+      if (error) throw apiError(error)
+    },
+    SECRET_MUTATION,
+  )
+}
+
+/** Standalone: takes a book off the list, and leaves its files alone. */
+export function useForgetBook() {
+  return useTakeOffList(async ({ id }: { id: string }) => {
+    const { error } = await api.POST('/api/books/{id}/forget', { params: { path: { id } } })
+    if (error) throw apiError(error)
+  })
+}
+
 /** Shows a book in this window; in standalone it is opened first, in place of the one that is open. */
 export function useShowBook() {
   const client = useQueryClient()
   const navigate = useNavigate()
   return useMutation({
     ...ALWAYS,
-    mutationFn: async ({ id, open }: { id: string; open: boolean }) => {
+    mutationFn: async ({ id, open, to }: { id: string; open: boolean; to?: string }) => {
       if (open) {
         const { error } = await api.POST('/api/books/{id}/open', { params: { path: { id } } })
         if (error) throw apiError(error)
       }
       // The address may be of something in the last book.
-      if (id !== shownBook()) void navigate('/', { replace: true })
+      if (to !== undefined) void navigate(to, { replace: true })
+      else if (id !== shownBook()) void navigate('/', { replace: true })
       turnToBook(id, true)
     },
     onError: () => client.invalidateQueries({ queryKey: BOOKS_KEY }),
