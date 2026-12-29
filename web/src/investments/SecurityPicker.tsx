@@ -43,6 +43,7 @@ export interface SecurityPickerProps {
   text: string
   /** The one picked: while the text reads its name, all are offered. */
   picked?: PickedSecurity
+  readOnly?: boolean
   /** The currency that a security made here starts with. */
   currency: string
   onText: (text: string) => void
@@ -62,6 +63,7 @@ export function SecurityPicker({
   label,
   text,
   picked,
+  readOnly,
   currency,
   onText,
   onPick,
@@ -94,6 +96,7 @@ export function SecurityPicker({
         ref={field}
         label={label}
         value={text}
+        readOnly={readOnly}
         data={data}
         filter={AS_GIVEN}
         error={securities.isError && !all ? t('securities.failed') : undefined}

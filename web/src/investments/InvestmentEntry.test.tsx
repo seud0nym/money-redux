@@ -356,6 +356,29 @@ describe('a new investment transaction', () => {
     expect(second).toBe(first)
   })
 
+  it('takes no typing while it is being saved, which would be lost', async () => {
+    let answer: (result: unknown) => void = () => {}
+    const saved = new Promise((resolve) => (answer = resolve))
+    await open()
+    await newForm()
+    await choose('Activity', 'Interest')
+    await fill({ Total: '5', Memo: 'Canary memo' })
+    api.POST.mockReturnValueOnce(saved)
+    await userEvent.type(field('Memo'), '{Enter}')
+    await screen.findByLabelText('Saving')
+    await userEvent.type(field('Memo'), ' late')
+    expect(field('Memo')).toHaveFocus()
+    await choose('Activity', 'Dividend')
+    await userEvent.type(field('Investment'), 'Canary')
+    expect(field('Memo')).toHaveValue('Canary memo')
+    expect(field('Activity')).toHaveDisplayValue('Interest')
+    expect(field('Investment')).toHaveValue('')
+    answer({ error: { code: 'INTERNAL_ERROR' }, response: { ok: false } })
+    await screen.findByText('The server could not complete the request.')
+    await userEvent.type(field('Memo'), ' late')
+    expect(field('Memo')).toHaveValue('Canary memo late')
+  })
+
   it('works nothing out for a security in another currency', async () => {
     await open()
     await newForm()

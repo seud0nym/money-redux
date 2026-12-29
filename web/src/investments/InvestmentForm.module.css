@@ -53,8 +53,29 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 
-  .figure {
-    grid-column: auto;
+  /* The figures' two lines are as high as each other, so one that is empty keeps its height. */
+  .fields {
+    grid-template-rows: auto auto 1fr 1fr;
+  }
+
+  .quantity,
+  .commission {
+    grid-column: 1;
+  }
+
+  .price,
+  .total {
+    grid-column: 2;
+  }
+
+  .quantity,
+  .price {
+    grid-row: 3;
+  }
+
+  .commission,
+  .total {
+    grid-row: 4;
   }
 
   .memo {

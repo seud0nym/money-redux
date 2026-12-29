@@ -154,8 +154,8 @@ describe('an investment account on a phone', () => {
 describe('the form under the investment transactions', () => {
   const form = (name: string) => screen.findByRole('form', { name })
 
-  it('is as high for a new one, the one selected and every activity, so the list stays still', async () => {
-    await open('/accounts/i-1', 1200)
+  it.each([1200, 375])('is as high for every activity, in a window %i wide', async (width) => {
+    await open('/accounts/i-1', width)
     const entry = await form('New investment transaction')
     const { height } = entry.getBoundingClientRect()
     const activity = entry.querySelector<HTMLSelectElement>('select')!
@@ -167,7 +167,11 @@ describe('the form under the investment transactions', () => {
       await userEvent.selectOptions(activity, name)
       expect(entry.getBoundingClientRect().height).toBe(height)
     }
-    await userEvent.selectOptions(activity, 'buy')
+  })
+
+  it('is as high for the transaction selected, so the list stays still', async () => {
+    await open('/accounts/i-1', 1200)
+    const { height } = (await form('New investment transaction')).getBoundingClientRect()
     const grid = screen.getByRole('grid', { name: 'Investment transactions' })
     await userEvent.click(grid.querySelectorAll('[role="row"]')[3])
     const shown = await form('Selected transaction')

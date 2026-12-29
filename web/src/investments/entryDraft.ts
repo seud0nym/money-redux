@@ -290,12 +290,12 @@ export interface InvestmentSave {
   input: InvestmentTxnInput
 }
 
-const FIELDS: Record<Figure, string> = {
+const FIELDS = {
   quantity: 'quantityE8',
   price: 'priceE10',
   commission: 'commissionCents',
   total: 'totalCents',
-}
+} as const satisfies Record<Figure, string>
 
 /**
  * The request a draft makes, checked first so that typing errors are reported by field before
@@ -340,6 +340,9 @@ function figuresOf(d: InvestmentDraft, ctx: FigureContext): Read {
   const all = Object.keys(FIELDS) as Figure[]
   if (stored && d.activity === stored.activity && all.every((f) => d[f] === stored.text[f])) {
     const { quantityE8, priceE10, commissionCents, totalCents } = stored
+    // One too large to have been read exactly would be changed, as in `markedInput`.
+    const inexact = all.find((f) => !Number.isSafeInteger(stored[FIELDS[f]] ?? 0))
+    if (inexact) throw new ApiError('AMOUNT_INVALID', { field: FIELDS[inexact] })
     return { quantityE8, priceE10, commissionCents, totalCents }
   }
   const digits = ctx.minorUnits(d.currency)

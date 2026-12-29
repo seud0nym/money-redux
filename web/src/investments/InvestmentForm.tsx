@@ -80,6 +80,8 @@ function Head({
 
 /** What changes the fields; without it they are read only. */
 interface Changes {
+  /** While a save is on its way: it would lose what is typed, so nothing can be. */
+  saving: boolean
   update: (change: (d: InvestmentDraft) => InvestmentDraft) => void
   /** Told as a figure takes the focus, and as it loses it. */
   onFigure: (figure: Figure, focused: boolean) => void
@@ -105,11 +107,13 @@ function Fields({
 }) {
   const { t } = useTranslation()
   const activity = activityOf(d.activity)
+  // Read only rather than disabled while saving: the field in use keeps the focus.
+  const readOnly = !changes || changes.saving
 
   function text(field: 'postedOn' | 'memo' | Figure) {
     return {
       value: d[field],
-      readOnly: !changes,
+      readOnly,
       onChange: (e: { currentTarget: HTMLInputElement }) => {
         const { value } = e.currentTarget
         changes?.update((now) => ({ ...now, [field]: value }))
@@ -125,6 +129,7 @@ function Fields({
         label={label}
         text={d.securityText}
         picked={d.security}
+        readOnly={readOnly}
         currency={d.currency}
         onText={(securityText) => changes.update((now) => ({ ...now, securityText }))}
         onPick={(picked) =>
@@ -347,7 +352,10 @@ export function InvestmentForm({
             ctx={ctx}
             dateRef={dateRef}
             changes={{
-              update: setDraft,
+              saving: save.isPending,
+              update: (change) => {
+                if (!save.isPending) setDraft(change)
+              },
               onFigure: (figure, focused) => {
                 if (focused) typing.current = { figure, was: draft[figure] }
                 else {

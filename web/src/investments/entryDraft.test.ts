@@ -278,6 +278,15 @@ describe('editing one that was read', () => {
     })
   })
 
+  it.each([
+    ['quantityE8', { activity: 'add_shares', priceE10: null }],
+    ['priceE10', {}],
+    ['totalCents', { activity: 'dividend' }],
+  ])('refuses a %s too large to have been read exactly', (field, over) => {
+    const d = draftFromDetail(detail({ ...over, [field]: 2 ** 53 }), '', ctx)
+    expect(refusal({ ...d, memo: 'Canary new' })).toEqual(['AMOUNT_INVALID', field])
+  })
+
   it('names the account the cash moves to', () => {
     const d = { ...draftFromDetail(detail(), '', ctx), cashUid: 'c-2' }
     expect(toInvestmentSave(d, ctx).input.cashAccountUid).toBe('c-2')
