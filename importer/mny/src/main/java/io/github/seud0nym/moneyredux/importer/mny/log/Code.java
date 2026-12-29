@@ -63,9 +63,13 @@ public enum Code implements LogCode {
   STAGE_ACCOUNT_KIND("stage.account_kind", Level.INFO, req(SRC_TYPE, KIND, COUNT)),
   /**
    * Whether the account numbers were unscrambled, and how many accounts have one that was (DECODED)
-   * and one that was not (LOCKED). Never a number, nor a part of one.
+   * and one that was not (LOCKED). With a key, also why not: longer than the marker's, or nonsense
+   * of either kind (AccountNumbers.Unread). Never a number, nor a part of one.
    */
-  STAGE_ACCOUNT_NUMBERS("stage.account_numbers", Level.INFO, req(ACCOUNT_NUMBERS, DECODED, LOCKED)),
+  STAGE_ACCOUNT_NUMBERS(
+      "stage.account_numbers",
+      Level.INFO,
+      req(ACCOUNT_NUMBERS, DECODED, LOCKED, TOO_LONG, KEY_SYMBOLS, NOT_LATIN)),
   /**
    * Credit cards per raw ACCT.cpm code (-1 for null): how many have the planner's estimated
    * spending, and how many a statement closing day.

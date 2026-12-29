@@ -291,8 +291,7 @@ public final class SyntheticMoney {
       marker[4] = false;
       marker[5] = 0;
       marker[9] = false;
-      // Money keeps the start of a number that is too long for it.
-      marker[15] = scrambled(AccountNumbers.MARKER_NUMBER.substring(0, 40));
+      marker[15] = scrambled(AccountNumbers.MARKER_NUMBER);
       acct.addRow(marker);
       for (Row r : acct) {
         if (r.getInt("hacct") == 1) {

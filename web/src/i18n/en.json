@@ -668,7 +668,7 @@
       "ACCOUNT_LIMIT_DROPPED": "Account limits not kept",
       "ACCOUNT_WITHOUT_GROUP": "Accounts with no group",
       "ACCOUNT_NUMBER": "Account numbers (last four characters)",
-      "ACCOUNT_NUMBER_NOT_READ": "Account numbers in Money that could not be read (check that Money has the _MoneyRedux account with exactly the account number shown on this page)",
+      "ACCOUNT_NUMBER_NOT_READ": "Account numbers in Money that could not be read (check that the _MoneyRedux account in Money has exactly the account number shown on this page; if it does, these have characters the import does not know)",
       "CARD_PAID_IN_FULL": "Cards paid in full in Money",
       "CARD_PAID_IN_FULL_NO_STATEMENT_DAY": "Cards paid in full in Money, with no statement date there (edit the card to set its statement closing day and payment amount)",
       "OPENING_TXN": "Opening balances",

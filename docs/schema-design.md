@@ -1249,8 +1249,10 @@ One known number unlocks them all, so the import can recover them instead of lea
 3. **Check.** Decoded numbers must look like account numbers (digits, spaces, dashes); otherwise the import reports
    that the key is wrong and keeps none.
 
-Built (issue #13, 2026-12-28): step 1 and the check. The check also allows letters and the punctuation real numbers can
-have, but not `:;<=>?`, which is what a digit decoded with a wrong key becomes. The last four are the last four letters and digits, without the dashes and spaces. Staging has only those
+Built (issue #13, 2026-12-28): step 1 and the check. The check differs: a number is nonsense if it has a character
+outside Latin-1 or one of `:;<=>?`, which is what a digit decoded with a wrong key becomes. None is kept if half the
+numbers or more are nonsense; otherwise only those are left out, as one unusual number in a real file must not cost
+the others. The last four are the last four letters and digits, without the dashes and spaces. Staging has only those
 (`account.account_number_last4`, with `account_number_state` for a number that could not be read); the full number and
 its opt-in, and the fallback, are not built. The app counts the numbers it filled in and those it could not read.
 
