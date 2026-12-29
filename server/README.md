@@ -717,8 +717,8 @@ on `/api/investment-transactions/{uid}` (`InvestmentTxnHandler`, `InvestmentTxnS
   on average cost.
 - **Too little held**: a write that leaves less than nothing at the end of a day is refused (`HOLDING_TOO_SMALL`), a purchase
   deleted after its sale included.
-- `version`, `uid` and `confirmReconciled` work as for transactions, below. The account must be an investment account that is
-  not value-only (`NOT_INVESTMENT_ACCOUNT`).
+- `version`, `uid` and `confirmReconciled` work as for transactions, below; each row of the list has its `version` too. The
+  account must be an investment account that is not value-only (`NOT_INVESTMENT_ACCOUNT`).
 
 `GET /api/portfolio` combines the open accounts that are not value-only into one portfolio, for the Home page
 (`PortfolioHandler`). It adds up the accounts' figures above, so the two agree:

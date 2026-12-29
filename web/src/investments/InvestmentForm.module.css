@@ -1,0 +1,84 @@
+/* Two lines, whatever the activity, so that the list above does not move as rows are selected. */
+.fields {
+  display: grid;
+  grid-template-columns: minmax(8rem, 2fr) repeat(4, minmax(5rem, 1fr));
+  gap: var(--mantine-spacing-xs);
+  align-items: end;
+}
+
+.words {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: 9.5rem minmax(8rem, 2fr) minmax(8rem, 2fr) minmax(8rem, 2fr);
+  gap: var(--mantine-spacing-xs);
+  align-items: end;
+}
+
+/* A field that takes the focus is scrolled clear of the fixed header, with its label. */
+.fields input,
+.fields select {
+  scroll-margin-top: calc(var(--app-shell-header-offset, 0rem) + 2rem);
+}
+
+/* Read only: not as a field to type in. */
+.fields[data-shown] input {
+  background: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-7));
+}
+
+.figure input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Each figure keeps its place when the activity has not the others. */
+.quantity {
+  grid-column: 2;
+}
+
+.price {
+  grid-column: 3;
+}
+
+.commission {
+  grid-column: 4;
+}
+
+.total {
+  grid-column: 5;
+}
+
+@media (max-width: 48em) {
+  .fields,
+  .words {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  /* The figures' two lines are as high as each other, so one that is empty keeps its height. */
+  .fields {
+    grid-template-rows: auto auto 1fr 1fr;
+  }
+
+  .quantity,
+  .commission {
+    grid-column: 1;
+  }
+
+  .price,
+  .total {
+    grid-column: 2;
+  }
+
+  .quantity,
+  .price {
+    grid-row: 3;
+  }
+
+  .commission,
+  .total {
+    grid-row: 4;
+  }
+
+  .memo {
+    grid-column: 1 / -1;
+  }
+}

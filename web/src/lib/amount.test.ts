@@ -1,4 +1,4 @@
-import { formatAmountInput, parseAmount } from './amount'
+import { formatAmountInput, formatFigureInput, parseAmount } from './amount'
 
 describe('parseAmount: blank and invalid', () => {
   it.each(['', '   ', '-', '.', '+', '()', 'abc', '12abc', '$12.50', '1.2.3', '12..5', '1e3'])(
@@ -143,4 +143,26 @@ describe('formatAmountInput', () => {
       expect(parseAmount(formatAmountInput(1234, 0, locale), 0, locale)).toBe(1234)
     },
   )
+})
+
+describe('formatFigureInput', () => {
+  it.each([
+    [3_500_000_000, 8, 0, '35'],
+    [150_000_000, 8, 0, '1.5'],
+    [1, 8, 0, '0.00000001'],
+    [0, 8, 0, '0'],
+    [1_000_000_000_000, 10, 2, '100.00'],
+    [333_333_333_333, 10, 2, '33.3333333333'],
+    [12_500_000_000, 10, 2, '1.25'],
+    [1250, 2, 2, '12.50'],
+    [100, 0, 0, '100'],
+  ])('writes %d at scale %d with at least %d decimals as %s', (value, scale, least, text) => {
+    expect(formatFigureInput(value, scale, least, 'en-US')).toBe(text)
+    expect(parseAmount(text, scale, 'en-US')).toBe(value)
+  })
+
+  it('uses the locale’s decimal separator', () => {
+    expect(formatFigureInput(150_000_000, 8, 0, 'de-DE')).toBe('1,5')
+    expect(formatFigureInput(3_500_000_000, 8, 0, 'de-DE')).toBe('35')
+  })
 })

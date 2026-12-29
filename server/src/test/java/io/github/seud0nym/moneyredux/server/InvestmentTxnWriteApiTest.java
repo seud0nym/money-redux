@@ -955,6 +955,8 @@ class InvestmentTxnWriteApiTest extends ScheduleApiTestBase {
         put(uid, asRead(uid).put("priceE10", cents(600)).put("totalCents", 600), 200);
     long version = changed.get("version").asLong();
     assertNotEquals(0, version);
+    JsonNode row = send("GET", listPath(shares), null, 200).get("rows").get(0);
+    assertEquals(version, row.get("version").asLong());
     assertNotEquals(cashRevision, revision(cashUid));
 
     String before = snapshot();

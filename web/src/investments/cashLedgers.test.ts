@@ -1,5 +1,5 @@
 import type { components } from '../api/schema'
-import { cashLedgers } from './cashLedgers'
+import { cashChoices, cashLedgers, startingCash } from './cashLedgers'
 
 type Account = components['schemas']['AccountSummary']
 
@@ -33,5 +33,44 @@ describe('cashLedgers', () => {
     ['nothing linked to another account', false, [account('c', false, ['j'])], false, ['i+']],
   ])('gives %s', (_, closed, others, ownEntries, expected) => {
     expect(shown(account('i', closed), others, ownEntries)).toEqual(expected)
+  })
+})
+
+describe('the account that the cash of a transaction goes to', () => {
+  const of = (uid: string, over: Partial<Account> = {}) => ({
+    ...account(uid),
+    kind: 'bank',
+    currency: 'AUD',
+    valueOnly: false,
+    ...over,
+  })
+  const shares = of('i', { kind: 'investment' })
+  const linked = of('c', { linkedCashOf: ['i'] })
+  const others = [
+    shares,
+    of('bank'),
+    of('shut', { closed: true }),
+    of('usd', { currency: 'USD' }),
+    of('house', { valueOnly: true }),
+    of('i-2', { kind: 'investment' }),
+  ]
+  const uids = (all: Account[], current?: string) =>
+    cashChoices(shares, all, current).map((a) => a.uid)
+
+  it('can be an open one in the same currency, or the investment account when none is linked', () => {
+    expect(uids(others)).toEqual(['i', 'bank'])
+    expect(uids([...others, linked])).toEqual(['bank', 'c'])
+  })
+
+  it('is always offered where it is now', () => {
+    expect(uids([...others, linked], 'i')).toEqual(['i', 'bank', 'c'])
+    expect(uids(others, 'shut')).toEqual(['i', 'bank', 'shut'])
+  })
+
+  it('starts as the linked cash account, else the investment account', () => {
+    expect(startingCash(shares, [...others, linked])).toBe('c')
+    expect(startingCash(shares, [...others, { ...linked, closed: true }])).toBe('i')
+    expect(startingCash(shares, others)).toBe('i')
+    expect(startingCash(shares, [...others, { ...linked, currency: 'USD' }])).toBe('')
   })
 })

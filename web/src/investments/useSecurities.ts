@@ -68,14 +68,14 @@ export function useSaveSecurity() {
       if (input.uid === undefined) {
         const { data, error } = await api.POST('/api/securities', { body: input.body })
         if (error || !data) throw apiError(error)
-        return data
+        return plain(data)
       }
       const { data, error } = await api.PUT('/api/securities/{uid}', {
         params: { path: { uid: input.uid }, query: { version: input.version ?? 0 } },
         body: input.body,
       })
       if (error || !data) throw apiError(error)
-      return data
+      return plain(data)
     },
     onSuccess: refresh,
     // A refused save (a stale version above all) reads the list again, so reopening starts from the current row.

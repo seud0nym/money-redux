@@ -21,6 +21,7 @@ import io.javalin.openapi.OpenApiNullable;
  * @param transfer the other side of a transfer of shares between accounts, or null
  * @param cash the transaction that holds its cash, usually in the linked cash account but possibly
  *     in this one; null if no cash moved
+ * @param version as in {@link InvestmentTxnDetail}, for {@code DELETE}
  */
 public record InvestmentTxnRow(
     String uid,
@@ -39,4 +40,5 @@ public record InvestmentTxnRow(
     boolean splitAdjusted,
     @OpenApiNullable String memo,
     @OpenApiNullable RegisterTransfer transfer,
-    @OpenApiNullable RegisterTransfer cash) {}
+    @OpenApiNullable RegisterTransfer cash,
+    long version) {}

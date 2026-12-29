@@ -59,6 +59,7 @@ function txn(uid: string, over: Record<string, unknown> = {}) {
     memo: null,
     transfer: null,
     cash: null,
+    version: 1,
     ...over,
   }
 }
@@ -193,7 +194,7 @@ const address = () => screen.getByTestId('address').textContent
 const txnGrid = () => screen.findByRole('grid', { name: 'Investment transactions' })
 const ledger = () => screen.findByRole('grid', { name: 'Register' })
 const entryForm = () => screen.queryByRole('form', { name: 'New transaction' })
-const details = () => screen.getByRole('region', { name: 'Selected transaction' })
+const details = () => screen.getByRole('form', { name: 'Selected transaction' })
 const views = () => screen.findByRole('navigation', { name: 'Views' })
 
 function cellsOf(el: HTMLElement, role = 'gridcell') {
@@ -202,9 +203,9 @@ function cellsOf(el: HTMLElement, role = 'gridcell') {
     .map((c) => c.textContent)
 }
 
-/** The value beside a label of the details. */
+/** The value of a field of the transaction shown. */
 function detail(label: string) {
-  return within(details()).getByText(label, { selector: 'dt' }).nextElementSibling?.textContent
+  return within(details()).getByLabelText<HTMLInputElement>(label).value
 }
 
 /** The accounts whose register was read, counts of its rows left out. */
@@ -270,7 +271,7 @@ describe('the views of an investment account', () => {
     )
   })
 
-  it('has a form to enter a transaction only in the cash view, for the linked cash account', async () => {
+  it('has a form for an ordinary transaction only in the cash view, for the linked cash account', async () => {
     renderAt('/accounts/i-1')
     await txnGrid()
     expect(entryForm()).not.toBeInTheDocument()
@@ -359,7 +360,7 @@ describe('investment transactions', () => {
     expect(screen.queryByText(/Adjusted for a later stock split/)).not.toBeInTheDocument()
   })
 
-  it('shows the details of the newest, then of the one selected, read only', async () => {
+  it('shows the details of the one selected, read only', async () => {
     txns = [
       txn('t-1', {
         memo: 'CANARY_MEMO',
@@ -369,22 +370,23 @@ describe('investment transactions', () => {
     ]
     renderAt('/accounts/i-1')
     const grid = await txnGrid()
-    expect(detail('Activity')).toBe('Sell')
-    expect(detail('Status')).toBe('Void')
-
     await userEvent.click(within(grid).getByText('Buy'))
     expect(detail('Activity')).toBe('Buy')
     expect(detail('Transfer from')).toBe('Canary Cash')
     expect(detail('Memo')).toBe('CANARY_MEMO')
-    expect(detail('Commission')).toBe('$12.50')
-    expect(detail('Total')).toBe('$3,512.50')
-    expect(detail('Status')).toBe('Not cleared')
-    expect(within(details()).queryByRole('textbox')).not.toBeInTheDocument()
-    expect(within(details()).queryByRole('button')).not.toBeInTheDocument()
+    expect(detail('Quantity')).toBe('35')
+    expect(detail('Price')).toBe('100.00')
+    expect(detail('Commission')).toBe('12.50')
+    expect(detail('Total')).toBe('3512.50')
+    expect(details()).toHaveTextContent('Status: Not cleared')
+    for (const field of within(details()).getAllByRole('textbox')) {
+      expect(field).toHaveAttribute('readonly')
+    }
 
     grid.focus()
     await userEvent.keyboard('{ArrowDown}')
     expect(detail('Activity')).toBe('Sell')
+    expect(details()).toHaveTextContent('Status: Void')
   })
 
   it.each([
@@ -401,7 +403,7 @@ describe('investment transactions', () => {
       ),
     ]
     renderAt('/accounts/i-1')
-    await txnGrid()
+    await userEvent.click(within(await txnGrid()).getByText('Canary Trust'))
     expect(detail(label)).toBe('Canary Other')
   })
 
@@ -409,7 +411,7 @@ describe('investment transactions', () => {
     txns = []
     renderAt('/accounts/i-1')
     expect(await screen.findByText('No investment transactions.')).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Selected transaction' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'Selected transaction' })).not.toBeInTheDocument()
   })
 
   it('can be read again after a failure', async () => {
@@ -508,7 +510,7 @@ describe('an address that names a transaction', () => {
     renderAt('/accounts/i-1?txn=t-2')
     await txnGrid()
     expect(screen.getByText(/^That transaction could not be found/)).toBeInTheDocument()
-    expect(detail('Memo')).toBe('Canary newest')
+    expect(screen.getByRole('row', { selected: true })).toHaveAttribute('aria-rowindex', '4')
   })
 })
 

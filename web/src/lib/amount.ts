@@ -76,7 +76,7 @@ export function parseAmount(text: string, digits: number, locale?: string): numb
  * Integer minor units as a plain number to edit: no currency symbol and no grouping, exactly
  * `digits` decimals with the locale's decimal separator, negative with a leading "-".
  */
-export function formatAmountInput(cents: number, digits: number, locale?: string): string {
+export function formatAmountInput(cents: bigint | number, digits: number, locale?: string): string {
   const { decimal } = separators(locale)
   const value = BigInt(cents)
   const negative = value < 0n
@@ -84,4 +84,22 @@ export function formatAmountInput(cents: number, digits: number, locale?: string
   const whole = padded.slice(0, padded.length - digits)
   const fraction = padded.slice(padded.length - digits)
   return `${negative ? '-' : ''}${whole}${digits ? `${decimal}${fraction}` : ''}`
+}
+
+/**
+ * A quantity or a price (an integer scaled by 10^`scale`) as a plain number to edit, as {@link
+ * formatAmountInput}, but without the zeros at its end beyond `least` decimals.
+ */
+export function formatFigureInput(
+  value: bigint | number,
+  scale: number,
+  least: number,
+  locale?: string,
+): string {
+  const text = formatAmountInput(value, scale, locale)
+  if (scale === 0) return text
+  const spare = Math.min(scale - least, /0*$/.exec(text)?.[0].length ?? 0)
+  const short = text.slice(0, text.length - spare)
+  // With no decimals left there is no decimal mark either.
+  return spare === scale ? short.slice(0, -separators(locale).decimal.length) : short
 }
