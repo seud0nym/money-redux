@@ -1589,6 +1589,7 @@ final class Reimport {
     Map<org.jooq.Field<?>, Object> m = values(s, money);
     if (s.table.equals(TXN)) {
       m.put(TXN.IMPORT_RUN_ID, runId);
+      moveOtherSides(r.bookId, (Long) m.get(TXN.ACCOUNT_ID));
     }
     keepAppOwnedValid(s, money, m);
     db.update(s.table).set(m).where(at(s, r)).execute();
@@ -1596,6 +1597,30 @@ final class Reimport {
     if (r.updatedAt > lastFinish) {
       add(s, SyncAction.REPLACED_APP_EDITS);
     }
+  }
+
+  /**
+   * Moves on the revision of the other side of each transfer of a transaction that is about to
+   * change account. The other side shows that account, so an editor still holding it would make the
+   * transfer again, to the old account, on its next save.
+   */
+  private void moveOtherSides(long txnId, long accountId) {
+    var mine = TXN_SPLIT.as("mine");
+    var other = TXN_SPLIT.as("other");
+    var changing = TXN.as("changing");
+    db.update(TXN)
+        .set(TXN.REVISION, TXN.REVISION.plus(1L))
+        .where(
+            TXN.ID.in(
+                DSL.select(other.TXN_ID)
+                    .from(changing)
+                    .join(mine)
+                    .on(mine.TXN_ID.eq(changing.ID))
+                    .join(other)
+                    .on(other.ID.eq(mine.TRANSFER_SPLIT_ID))
+                    .where(changing.ID.eq(txnId))
+                    .and(changing.ACCOUNT_ID.ne(accountId))))
+        .execute();
   }
 
   /**

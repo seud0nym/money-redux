@@ -2437,10 +2437,16 @@ class ReimportTest {
     long outLine = lineId(out, 0);
     long inLine = lineId(id(TXN, 1004), 0);
     moveInApp(out, id(ACCOUNT, 105));
+    long heldOther = revision(1004);
+    long heldElsewhere = revision(1006);
 
     ImportResult r = run(money());
 
     assertEquals(id(ACCOUNT, 101), accountOf(out));
+    // It names the account the transfer was moved to: saved, it would make the transfer again
+    // there.
+    assertNotEquals(heldOther, revision(1004), "an editor of the other side is refused");
+    assertEquals(heldElsewhere, revision(1006), "a transaction left unchanged keeps its version");
     assertEquals(1L, r.synced("txn", SyncAction.REPLACED_APP_EDITS));
     assertEquals(
         List.of(inLine, outLine),

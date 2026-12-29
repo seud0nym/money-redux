@@ -1480,9 +1480,10 @@ memo, would be in the book twice, as nothing can tell the two are one.
     transactions are `cleared` and still ticked. These are counted apart (`made_unfinished` under `statement`), and told
     to the user with the confirmation, but are not in the number confirmed, as nothing of theirs is removed.
 - A transaction from Money that was moved to another account in the app (issue #635) goes back to Money's account, like
-  any other edit of it. One that was moved to an account made in the app leaves that account's statements first, and a
-  finished one that no longer balances without it is unfinished again and counted as above. The `external_id` that the
-  move cleared does not come back, as Money has none.
+  any other edit of it. The version of the other side of each of its transfers moves on too, as it shows that account.
+  One that was moved to an account made in the app leaves that account's statements first, and a finished one that no
+  longer balances without it is unfinished again and counted as above. The `external_id` that the move cleared does not
+  come back, as Money has none.
 
 How it is done (`server/.../imports/Reimport`, issue #27):
 
