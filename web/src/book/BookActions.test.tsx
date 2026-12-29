@@ -347,6 +347,22 @@ describe('renaming and deleting a book', () => {
     },
   )
 
+  it('asks for the name the book has now, if it was renamed meanwhile', async () => {
+    server.refuse['POST /api/books/a/delete'] = 'BOOK_NAME_WRONG'
+    mount()
+    const dialog = await fromSettings('Delete book')
+    await typeName(dialog, NAME)
+    server.books[0] = { id: 'a', name: 'CANARY_RENAMED', state: 'OPEN' }
+
+    await userEvent.click(submit(dialog, 'Delete for good'))
+
+    const field = await dialog.findByLabelText(/CANARY_RENAMED/)
+    expect(submit(dialog, 'Delete for good')).toBeDisabled()
+    await userEvent.clear(field)
+    await userEvent.type(field, 'CANARY_RENAMED')
+    expect(submit(dialog, 'Delete for good')).toBeEnabled()
+  })
+
   it('takes a name of 100 characters as the server counts them', async () => {
     mount()
     const dialog = await fromSettings('Rename')

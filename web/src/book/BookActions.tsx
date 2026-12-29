@@ -106,8 +106,11 @@ export function BookActionsMenu({
  */
 export function BookActions({ actions, onLeave }: { actions: Actions; onLeave?: () => void }) {
   const { chosen, close } = actions
+  const { data } = useBooks()
   if (!chosen) return null
-  const { action, book, standalone } = chosen
+  const { action, standalone } = chosen
+  // As the list has it now: another window may have renamed it. Gone from the list, as chosen.
+  const book = data?.books?.find((b) => b.id === chosen.book.id) ?? chosen.book
   if (action === 'rename') return <RenameBook book={book} onClose={close} />
   if (action === 'forget') return <ForgetBook book={book} onClose={close} />
   return <DeleteBook book={book} standalone={standalone} onClose={close} onLeave={onLeave} />
