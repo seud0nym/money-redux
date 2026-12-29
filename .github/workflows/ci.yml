@@ -42,11 +42,13 @@ jobs:
       # Only this job saves the cache: it alone runs Spotless as well as the build and tests, so what it saves is
       # complete. A saved cache is never updated, so a job that downloads less must not be able to save one under
       # this key. The others (here, container.yml and release.yml) restore it only.
+      # For the same reason, change the v2 in the key (in all three files) when this job starts downloading something
+      # new that no pom.xml change brings in: otherwise the existing cache is kept and never gains it.
       - name: Cache the Maven repository
         uses: actions/cache@v6
         with:
           path: ~/.m2/repository
-          key: maven-full-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          key: maven-full-${{ runner.os }}-v2-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-full-${{ runner.os }}-
 
       - name: Set up Node (version from web/.nvmrc)
@@ -93,6 +95,14 @@ jobs:
       - name: Privacy guard self-test
         run: python3 -I .claude/hooks/test_hooks.py
 
+      # The build above never downloads xerial's driver, which the sqlite-xerial job runs on, so fetch it for the cache
+      # this job saves. Otherwise that job downloads it from Maven Central on every run, and is refused when Central
+      # limits the rate. Maven fills in the version from pom.xml, hence the single quotes.
+      - name: Download xerial's driver into the Maven cache
+        run: >-
+          mvn -B -ntp -N org.apache.maven.plugins:maven-dependency-plugin:3.11.0:get
+          -Dartifact='org.xerial:sqlite-jdbc:${sqlite-jdbc.version}'
+
       # Handed to the container job, so the image is built from exactly the jar that was tested here.
       - uses: actions/upload-artifact@v7
         with:
@@ -118,7 +128,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.m2/repository
-          key: maven-full-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          key: maven-full-${{ runner.os }}-v2-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-full-${{ runner.os }}-
 
       - name: Set up Node (version from web/.nvmrc)
@@ -248,7 +258,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.m2/repository
-          key: maven-full-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          key: maven-full-${{ runner.os }}-v2-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-full-${{ runner.os }}-
 
       - name: Build and test the server on xerial's driver
