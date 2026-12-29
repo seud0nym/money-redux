@@ -236,6 +236,7 @@ final class AccountStore {
                 ACCOUNT.ID,
                 ACCOUNT.KIND,
                 ACCOUNT.CURRENCY_CODE,
+                ACCOUNT.ACCOUNT_NUMBER_LAST4,
                 ACCOUNT.UPDATED_AT_MS,
                 ACCOUNT.RELATED_ACCOUNT_ID,
                 ACCOUNT.NOTES)
@@ -318,6 +319,10 @@ final class AccountStore {
         .set(ACCOUNT.NOTES, in.notes())
         .where(ACCOUNT.ID.eq(id))
         .execute();
+    if (!Objects.equals(cur.get(ACCOUNT.ACCOUNT_NUMBER_LAST4), in.accountNumberLast4())) {
+      // The whole number the book has, if any, is not this account's any more.
+      dsl.update(ACCOUNT).setNull(ACCOUNT.ACCOUNT_NUMBER_SECRET).where(ACCOUNT.ID.eq(id)).execute();
+    }
     if (in.kind().equals("investment")
         && relatedId != null
         && !Objects.equals(relatedId, storedRelated)) {

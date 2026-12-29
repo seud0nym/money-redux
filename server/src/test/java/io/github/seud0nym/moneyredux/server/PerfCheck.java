@@ -621,7 +621,7 @@ public final class PerfCheck {
       long t = System.nanoTime();
       Path work = Files.createDirectory(dir.resolve("work"));
       try (Extraction extracted =
-              new MnyExtractor(dir.resolve("logs")).extract(sample, null, work);
+              new MnyExtractor(dir.resolve("logs")).extract(sample, null, false, work);
           Book book = Book.create(dir.resolve("book.sqlite"), key, log)) {
         MnyImport.run(
             book,

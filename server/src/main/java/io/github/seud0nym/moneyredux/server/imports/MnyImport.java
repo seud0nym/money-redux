@@ -1,5 +1,7 @@
 package io.github.seud0nym.moneyredux.server.imports;
 
+import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
+
 import io.github.seud0nym.moneyredux.common.log.Exceptions;
 import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
@@ -32,7 +34,7 @@ import org.jooq.DSLContext;
 public final class MnyImport {
 
   /** The staging schema version this build reads. */
-  public static final int STAGING_VERSION = 15;
+  public static final int STAGING_VERSION = 16;
 
   /**
    * Staging holds every amount in hundredths, so the book's base currency must have two decimal
@@ -41,6 +43,15 @@ public final class MnyImport {
   public static final int BASE_MINOR_UNITS = 2;
 
   private MnyImport() {}
+
+  /** Whether the book keeps whole account numbers (D11): off until its user turns it on. */
+  static boolean keepsFullAccountNumbers(DSLContext db) {
+    Long keep =
+        db.select(BOOK.KEEP_FULL_ACCOUNT_NUMBERS)
+            .from(BOOK)
+            .fetchOne(BOOK.KEEP_FULL_ACCOUNT_NUMBERS);
+    return keep != null && keep == 1;
+  }
 
   /**
    * What the user confirms with an import.

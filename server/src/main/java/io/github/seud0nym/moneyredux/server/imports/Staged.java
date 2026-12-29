@@ -62,7 +62,13 @@ record Staged(
       boolean paidInFull,
       Long statementDay,
       String accountNumberLast4,
-      boolean accountNumberLocked) {
+      boolean accountNumberLocked,
+      String accountNumberFull) {
+
+    @Override
+    public String toString() {
+      return "Account[]"; // it has the account's number: never in a log or an error
+    }
 
     /** An open card paid in full whose closing day Money does not tell (D20). */
     boolean paidInFullWithNoDay() {
@@ -172,11 +178,12 @@ record Staged(
             .map(r -> new Institution(lng(r, 0), str(r, 1), str(r, 2), bool(r, 3))),
         rows(
                 db,
-                "LSSSSLLLLLLSLLSL",
+                "LSSSSLLLLLLSLLSLS",
                 "select id, name, kind, opened_on, closed_on, opening_balance_cents,"
                     + " related_account_id, institution_id, is_favourite, credit_limit_cents,"
                     + " src_limit_cents, notes, is_paid_in_full, statement_day,"
-                    + " account_number_last4, account_number_state = 'locked'"
+                    + " account_number_last4, account_number_state = 'locked',"
+                    + " account_number_full"
                     + " from account order by id")
             .map(
                 r ->
@@ -196,7 +203,8 @@ record Staged(
                         bool(r, 12),
                         opt(r, 13),
                         str(r, 14),
-                        bool(r, 15))),
+                        bool(r, 15),
+                        str(r, 16))),
         rows(db, "LSLL", "select id, name, parent_id, is_hidden from payee order by id")
             .map(r -> new Payee(lng(r, 0), str(r, 1), opt(r, 2), bool(r, 3))),
         rows(

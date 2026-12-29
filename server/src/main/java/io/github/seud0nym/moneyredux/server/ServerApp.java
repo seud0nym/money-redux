@@ -341,6 +341,9 @@ public final class ServerApp {
             cfg.routes.post(AccountsHandler.LIST_PATH, open(AccountsHandler::create));
             cfg.routes.get(AccountsHandler.ITEM_PATH, open(AccountsHandler::get));
             cfg.routes.put(AccountsHandler.ITEM_PATH, open(AccountsHandler::update));
+            cfg.routes.get(AccountNumbersHandler.NUMBER_PATH, open(AccountNumbersHandler::reveal));
+            cfg.routes.get(AccountNumbersHandler.SETTING_PATH, open(AccountNumbersHandler::get));
+            cfg.routes.put(AccountNumbersHandler.SETTING_PATH, open(AccountNumbersHandler::put));
             cfg.routes.get(SettingsHandler.PATH, open(SettingsHandler::get));
             cfg.routes.put(SettingsHandler.PATH, open(SettingsHandler::put));
             cfg.routes.get(RegisterHandler.PATH, open(RegisterHandler::get));

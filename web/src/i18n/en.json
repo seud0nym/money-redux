@@ -153,6 +153,10 @@
       "stale": "This account was changed elsewhere after it was opened. Reload it to see the change.",
       "defaultGroup": "The kind's default group",
       "currencyLocked": "Fixed: this account came from Microsoft Money, or a transaction, a statement or a bill uses it.",
+      "fullNumber": "Full account number",
+      "showNumber": "Show",
+      "hideNumber": "Hide",
+      "last4Hint": "Changing these removes the full account number kept here.",
       "noGroup": "No group",
       "noRelated": "None",
       "relatedHint": "Linking a bank or cash account leaves it out of the forecast. To put it back, turn on Include in forecast on that account.",
@@ -515,7 +519,7 @@
     "BOOK_DAMAGED": "The book file is damaged, or it is not a book made with this app.",
     "UNLOCK_FAILED": "That is not the book's password or recovery key.",
     "UNLOCK_THROTTLED": "Too many wrong attempts. Wait {{seconds}} seconds, then try again.",
-    "SECRET_NEEDS_TLS": "This connection is not encrypted, so the server does not take a password, a key or a Money file over it, nor the choice to have no password. Open the app over HTTPS, through the household's reverse proxy, or in the app on the server itself.",
+    "SECRET_NEEDS_TLS": "This connection is not encrypted, so the server does not take a password, a key or a Money file over it, nor the choice to have no password, and does not show a full account number. Open the app over HTTPS, through the household's reverse proxy, or in the app on the server itself.",
     "BOOK_KEY_FILE_MISSING": "The book's key file is missing, so its password cannot open it. Unlock it with the recovery key.",
     "BOOK_KEY_FILE_INVALID": "The book's key file cannot be used: it is damaged or belongs to another book. Unlock it with the recovery key.",
     "RECOVERY_KEY_INVALID": "That recovery key is not complete or has a typing error. Check each group of four.",
@@ -588,7 +592,20 @@
     "localeHint": "A language tag such as en-AU. It sets the defaults for dates, numbers and money.",
     "fyStartMonth": "Financial year starts in",
     "fyStartDay": "Financial year starts on day",
-    "firstDayOfWeek": "First day of the week"
+    "firstDayOfWeek": "First day of the week",
+    "accountNumbers": {
+      "title": "Account numbers",
+      "intro": "This book keeps the last four digits of each account number. It can also keep the full numbers from your Money file, which stay hidden on an account until you choose to show them.",
+      "keep": "Keep full account numbers",
+      "importNext": "Import your Money file again to bring the full numbers in.",
+      "kept_one": "The full number is kept for {{number}} account. To see it, edit the account.",
+      "kept_other": "Full numbers are kept for {{number}} accounts. To see one, edit the account.",
+      "notEncrypted": "This book is not encrypted, so anyone who can open its file, or a copy of it, can read the full numbers.",
+      "remove_one": "This removes the full number of {{number}} account from this book. The last four digits stay. Backups you have already made keep it.",
+      "remove_other": "This removes the full numbers of {{number}} accounts from this book. The last four digits stay. Backups you have already made keep them.",
+      "removeConfirm": "Remove the full numbers",
+      "removeCancel": "Keep them"
+    }
   },
   "import": {
     "title": "Import from Money",
@@ -601,7 +618,7 @@
       "number": "Account number:",
       "copy": "Copy",
       "copied": "Copied",
-      "optional": "You can skip this: the import works without it, but account numbers are left empty."
+      "optional": "You can skip this: the import works without it, but account numbers are left empty. The book keeps their last four digits. To keep the full numbers, turn that on in the book’s Settings, then import the file again."
     },
     "reimportNotice": "Importing this book’s Money file again puts what came from Money back to what the file says. Any merges, renames, moves and added aliases made here to Money’s payees and categories are undone, so while you still import from Money, make those changes there. Balancing done here in Money’s accounts is undone too: their statements are removed, and what is cleared or reconciled is again what Money says.",
     "file": "Money file",

@@ -103,13 +103,15 @@ class ImportApiTest {
     final List<String> passwords = new CopyOnWriteArrayList<>();
     final List<byte[]> uploads = new CopyOnWriteArrayList<>();
     final List<Long> lastModifiedMs = new CopyOnWriteArrayList<>();
+    final List<Boolean> fullAccountNumbers = new CopyOnWriteArrayList<>();
     final CountDownLatch entered = new CountDownLatch(1);
     volatile CountDownLatch gate;
     volatile RuntimeException failure;
 
     @Override
-    public Extraction extract(Path money, String password, Path workDir) {
+    public Extraction extract(Path money, String password, boolean fullNumbers, Path workDir) {
       passwords.add(password);
+      fullAccountNumbers.add(fullNumbers);
       try {
         uploads.add(Files.readAllBytes(money));
         lastModifiedMs.add(Files.getLastModifiedTime(money).toMillis());
@@ -788,6 +790,16 @@ class ImportApiTest {
     assertEquals(202, postUpload().statusCode());
     assertEquals("DONE", awaitFinished().get("state").asText());
     assertEquals(List.of(LAST_MODIFIED), extractor.lastModifiedMs);
+  }
+
+  @Test
+  void wholeAccountNumbersAreReadFromTheFileOnlyWhenTheBookKeepsThem() throws Exception {
+    assertEquals(202, postUpload().statusCode());
+    assertEquals("DONE", awaitFinished().get("state").asText());
+    book.dsl().update(BOOK).set(BOOK.KEEP_FULL_ACCOUNT_NUMBERS, 1L).execute();
+    assertEquals(202, postUpload().statusCode());
+    assertEquals("DONE", awaitFinished().get("state").asText());
+    assertEquals(List.of(false, true), extractor.fullAccountNumbers);
   }
 
   @Test

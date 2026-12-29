@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.seud0nym.moneyredux.server.book.AccountNumberEnvelope;
 import io.github.seud0nym.moneyredux.server.book.Seed;
 import io.github.seud0nym.moneyredux.server.db.tables.records.AccountRecord;
 import io.github.seud0nym.moneyredux.server.db.tables.records.TxnRecord;
@@ -83,6 +84,7 @@ class MnyImportTest {
       String log = bk.logged();
       assertFalse(log.toUpperCase(Locale.ROOT).contains("CANARY"), "no canary text in the log");
       assertFalse((printed + log).contains("Q7Z9"), "no part of an account number logged");
+      assertFalse((printed + log).contains("KX55"), "no part of an account number logged");
       assertFalse(log.contains(tmp.toString()), "no path in the log");
       // An exception is logged by class name, and the driver's package is org.sqlite.
       assertFalse(log.replace("org.sqlite.", "").contains(".sqlite"), "no file name in the log");
@@ -411,6 +413,29 @@ class MnyImportTest {
     assertNull(card(103).getAccountNumberLast4());
     assertEquals(1L, r.count(ImportCount.ACCOUNT_NUMBER));
     assertEquals(1L, r.count(ImportCount.ACCOUNT_NUMBER_NOT_READ));
+  }
+
+  @Test
+  void aWholeAccountNumberIsKeptOnlyInABookThatKeepsThem() {
+    run(
+        staging()
+            .account(101, "CANARY_CARD_A", "credit_card", "2024-01-01", 0)
+            .accountNumber(101, "Q7Z9", "KX55 Q7Z9"));
+    assertEquals("Q7Z9", card(101).getAccountNumberLast4());
+    assertNull(card(101).getAccountNumberSecret(), "off unless turned on");
+  }
+
+  @Test
+  void aBookThatKeepsWholeAccountNumbersGetsThem() {
+    bk.dsl().update(BOOK).set(BOOK.KEEP_FULL_ACCOUNT_NUMBERS, 1L).execute();
+    run(
+        staging()
+            .account(101, "CANARY_CARD_A", "credit_card", "2024-01-01", 0)
+            .account(102, "CANARY_CARD_B", "credit_card", "2024-01-01", 0)
+            .accountNumber(101, "Q7Z9", "KX55 Q7Z9"));
+    assertEquals("Q7Z9", card(101).getAccountNumberLast4());
+    assertEquals("KX55 Q7Z9", AccountNumberEnvelope.open(card(101).getAccountNumberSecret()));
+    assertNull(card(102).getAccountNumberSecret());
   }
 
   @Test

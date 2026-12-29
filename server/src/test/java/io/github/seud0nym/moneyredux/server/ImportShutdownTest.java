@@ -44,7 +44,7 @@ class ImportShutdownTest {
 
   /** Ignores interrupts: waits until released, however often it is interrupted. */
   private final Extractor stubborn =
-      (file, password, workDir) -> {
+      (file, password, fullNumbers, workDir) -> {
         entered.countDown();
         while (true) {
           try {

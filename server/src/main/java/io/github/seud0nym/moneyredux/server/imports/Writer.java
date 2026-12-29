@@ -25,6 +25,7 @@ import io.github.seud0nym.moneyredux.common.log.Ident;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.Holdings;
 import io.github.seud0nym.moneyredux.server.ScheduleStore;
+import io.github.seud0nym.moneyredux.server.book.AccountNumberEnvelope;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.imports.ImportException.Reason;
 import io.github.seud0nym.moneyredux.server.log.Code;
@@ -246,6 +247,8 @@ final class Writer {
   }
 
   private void accounts(String base) {
+    // Asked of the book again: the user may have turned it off since the file was read.
+    boolean keepFull = MnyImport.keepsFullAccountNumbers(db);
     Set<Long> investmentCash = investmentCash();
     for (Staged.Account a : s.accounts()) {
       Long group = accountGroups.get(a.kind());
@@ -274,6 +277,11 @@ final class Writer {
               .set(ACCOUNT.CREDIT_LIMIT_CENTS, a.creditLimitCents())
               .set(ACCOUNT.NOTES, a.notes())
               .set(ACCOUNT.ACCOUNT_NUMBER_LAST4, a.accountNumberLast4())
+              .set(
+                  ACCOUNT.ACCOUNT_NUMBER_SECRET,
+                  keepFull && a.accountNumberFull() != null
+                      ? AccountNumberEnvelope.seal(a.accountNumberFull())
+                      : null)
               .set(ACCOUNT.MNY_ID, a.id())
               .returning(ACCOUNT.ID)
               .fetchOne(ACCOUNT.ID);

@@ -17,6 +17,7 @@ import { ApiError, errorText } from '../api/errors'
 import { BackupSettings } from '../book/BackupSettings'
 import { SecuritySettings } from '../book/SecuritySettings'
 import { PeopleSettings } from '../signin/PeopleSettings'
+import { AccountNumberSettings } from './AccountNumberSettings'
 import { type UserSettings, useFollowSettings, useSaveSettings, useSettings } from './useSettings'
 
 const FIELDS = ['locale', 'fyStartMonth', 'fyStartDay', 'firstDayOfWeek'] as const
@@ -189,6 +190,7 @@ export function SettingsPage() {
       ) : (
         <Form initial={data} reload={reload} />
       )}
+      <AccountNumberSettings />
       <PeopleSettings />
       <SecuritySettings />
       <BackupSettings />

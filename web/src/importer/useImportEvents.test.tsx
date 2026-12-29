@@ -220,6 +220,24 @@ describe('the window WebSocket', () => {
     ])
   })
 
+  it('reads the choice to keep full account numbers again when another window changes the book', () => {
+    const client = createQueryClient()
+    render(
+      <I18nextProvider i18n={createI18n('en')}>
+        <QueryClientProvider client={client}>
+          <Probe />
+        </QueryClientProvider>
+      </I18nextProvider>,
+    )
+    const keys = ['account-numbers', 'account', 'securities']
+    for (const key of keys) client.setQueryData([key], [])
+    const message = { type: 'change', entity: 'book', uid: 'CANARY-uid', action: 'updated' }
+
+    act(() => FakeSocket.all[0].onmessage?.({ data: JSON.stringify(message) }))
+
+    expect(keys.filter((k) => client.getQueryState([k])?.isInvalidated)).toEqual(keys.slice(0, 2))
+  })
+
   it('refetches bills, the forecast, registers and balances when a schedule changes', () => {
     const client = createQueryClient()
     render(

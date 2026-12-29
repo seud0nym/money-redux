@@ -31,6 +31,7 @@ import {
   toInput,
 } from './accountDraft'
 import type { AccountDetail, AccountDraft } from './accountDraft'
+import { FullAccountNumber } from './FullAccountNumber'
 import { useAccount, useAccounts, useSaveAccount } from './useAccounts'
 
 /** The API field names an input feeds (`creditLimit` is sent as `creditLimitCents`). */
@@ -246,7 +247,13 @@ function AccountForm({
           />
           {text('openedOn', t('errors.field.openedOn'), ['openedOn'], { type: 'date' })}
           {text('closedOn', t('errors.field.closedOn'), ['closedOn'], { type: 'date' })}
-          {text('accountNumberLast4', t('errors.field.accountNumberLast4'), ['accountNumberLast4'])}
+          {text(
+            'accountNumberLast4',
+            t('errors.field.accountNumberLast4'),
+            ['accountNumberLast4'],
+            account?.fullNumberKept ? { description: t('accounts.form.last4Hint') } : {},
+          )}
+          {account?.uid && account.fullNumberKept && <FullAccountNumber uid={account.uid} />}
           {s.related && (
             <NativeSelect
               label={t('errors.field.relatedAccountUid')}

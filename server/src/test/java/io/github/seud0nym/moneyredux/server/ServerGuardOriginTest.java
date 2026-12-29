@@ -87,7 +87,7 @@ class ServerGuardOriginTest {
     tracker = WindowTracker.counting();
     book = Book.create(tmp.resolve("synthetic-book.sqlite"), log);
     Extractor counting =
-        (money, password, workDir) -> {
+        (money, password, fullNumbers, workDir) -> {
           extractions.incrementAndGet();
           throw new ExtractFailed(ExtractFailed.Kind.FAILED);
         };

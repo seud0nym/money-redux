@@ -784,6 +784,9 @@ HTTP by the integration tests (`TransactionsApiTest`).
   in the new one (decision D21): `currencyCode` on a transaction, a valuation, a statement and a schedule that has an
   account, and `transferCurrencyCode` with a split's `transferAmountCents`. When it is not the account's currency now, the request is
   refused with `ACCOUNT_CURRENCY_CHANGED` (409; `field`, and `currency`, the one it is in now) and nothing is written.
+- Whole account numbers are kept only when the book's user has turned that on (`GET` and `PUT
+  /api/book/account-numbers`, `keepFull`); a Money import then brings them in, and turning it off removes them. `GET
+  /api/accounts/{uid}/number` reveals one, over a connection that is safe for secrets (`SECRET_NEEDS_TLS`).
 - Accounts are written with `POST /api/accounts` and `PUT /api/accounts/{uid}?version=` (the `version` on the account
   detail is its `updated_at_ms`, which the `account_updated` trigger moves on every change; a different one is
   `STALE`, 409). A `PUT` replaces every editable field; `kind` and `currencyCode` are sent and cannot change

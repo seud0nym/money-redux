@@ -57,14 +57,21 @@ public final class Main {
 
   private static final String NO_REPORT = "--no-report";
 
+  /**
+   * Stages whole account numbers too, which are otherwise left out (docs/schema-design.md, D11).
+   */
+  public static final String FULL_ACCOUNT_NUMBERS = "--full-account-numbers";
+
   /** Options that take no value. */
-  private static final Set<String> FLAGS = Set.of(NO_REPORT);
+  private static final Set<String> FLAGS = Set.of(NO_REPORT, FULL_ACCOUNT_NUMBERS);
 
   private static final Map<Command, Set<String>> OPTIONS =
       Map.of(
           Command.RAW, Set.of("--money", "--out", "--logs"),
-          Command.STAGE, Set.of("--raw", "--out", "--private", NO_REPORT, "--logs"),
-          Command.EXTRACT, Set.of("--money", "--out", "--private", NO_REPORT, "--logs"),
+          Command.STAGE,
+              Set.of("--raw", "--out", "--private", NO_REPORT, FULL_ACCOUNT_NUMBERS, "--logs"),
+          Command.EXTRACT,
+              Set.of("--money", "--out", "--private", NO_REPORT, FULL_ACCOUNT_NUMBERS, "--logs"),
           Command.COLUMNS, Set.of("--raw", "--tables", "--logs"));
   private static final Map<Command, Set<String>> REQUIRED =
       Map.of(
@@ -205,7 +212,8 @@ public final class Main {
         Path privateDir =
             opts.containsKey(NO_REPORT) ? null : Path.of(opts.getOrDefault("--private", "private"));
         Stager.Summary s =
-            new Stager(files, log).stage(rawFile, outDir, privateDir, LocalDate.now());
+            new Stager(files, opts.containsKey(FULL_ACCOUNT_NUMBERS), log)
+                .stage(rawFile, outDir, privateDir, LocalDate.now());
         exit = s.result() == Result.PASS ? EXIT_PASS : EXIT_VERIFY_FAILED;
       }
     } catch (Throwable t) {
