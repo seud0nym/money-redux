@@ -112,7 +112,8 @@ class ImportRunKeyTest {
     assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     byte[] key = madeUpKey(0x40);
 
-    Ended e = run((m, p, work) -> new Extraction(encryptedStaging(work, key), key), key);
+    Ended e =
+        run((m, p, fullNumbers, work) -> new Extraction(encryptedStaging(work, key), key), key);
 
     assertEquals(ImportStatus.DONE, e.status().state(), e.status().reason());
     assertArrayEquals(new byte[32], e.keyThen());
@@ -127,7 +128,10 @@ class ImportRunKeyTest {
     byte[] wrong = madeUpKey(0x60);
 
     Ended e =
-        run((m, p, work) -> new Extraction(encryptedStaging(work, madeUpKey(0x40)), wrong), wrong);
+        run(
+            (m, p, fullNumbers, work) ->
+                new Extraction(encryptedStaging(work, madeUpKey(0x40)), wrong),
+            wrong);
 
     assertEquals(ImportStatus.FAILED, e.status().state());
     assertEquals("STAGING_UNREADABLE", e.status().reason());
@@ -139,7 +143,8 @@ class ImportRunKeyTest {
   void keyIsZeroWhenARunFailsForWantOfStaging() throws Exception {
     byte[] key = madeUpKey(0x40);
 
-    Ended e = run((m, p, work) -> new Extraction(work.resolve("none.sqlite"), key), key);
+    Ended e =
+        run((m, p, fullNumbers, work) -> new Extraction(work.resolve("none.sqlite"), key), key);
 
     assertEquals(ImportStatus.FAILED, e.status().state());
     assertEquals("STAGING_NOT_FOUND", e.status().reason());
@@ -151,7 +156,8 @@ class ImportRunKeyTest {
   void plainStagingWithNoKeyStillImports() throws Exception {
     Ended e =
         run(
-            (m, p, work) -> new Extraction(StagingSamples.minimal(work, "staging.sqlite"), null),
+            (m, p, fullNumbers, work) ->
+                new Extraction(StagingSamples.minimal(work, "staging.sqlite"), null),
             new byte[0]);
 
     assertEquals(ImportStatus.DONE, e.status().state(), e.status().reason());

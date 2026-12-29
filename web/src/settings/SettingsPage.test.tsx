@@ -17,7 +17,11 @@ const get = vi.fn()
 const put = vi.fn()
 vi.mock('../api/client', () => ({
   api: {
-    GET: (...args: unknown[]) => get(...args),
+    // The account number section reads its own setting (AccountNumberSettings.test.tsx).
+    GET: (path: string, ...args: unknown[]) =>
+      path === '/api/book/account-numbers'
+        ? Promise.resolve({ data: { keepFull: false, accounts: 0 } })
+        : get(path, ...args),
     PUT: (...args: unknown[]) => put(...args),
   },
 }))

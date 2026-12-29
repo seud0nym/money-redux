@@ -277,7 +277,8 @@ public final class ImportService implements AutoCloseable {
       NewBookFile newFile) {
     ImportStatus outcome = ImportStatus.failed("INTERNAL_ERROR", null);
     // Closed, and so the run's key zeroed, before the finally block tells anyone the run ended.
-    try (Extraction extracted = extractor.extract(file, password, work)) {
+    try (Extraction extracted =
+        extractor.extract(file, password, keepsFullAccountNumbers(), work)) {
       publish(ImportStatus.running(ImportStatus.IMPORTING));
       // Only now, with the Money file read and so its password proved, is a new book made (D18.10).
       Book target = newFile == null ? book : newFile.create();
@@ -325,6 +326,11 @@ public final class ImportService implements AutoCloseable {
       turn.release();
       publish(outcome);
     }
+  }
+
+  /** Off for a book this import makes: only its owner can turn it on, and it has none yet. */
+  private boolean keepsFullAccountNumbers() {
+    return book != null && MnyImport.keepsFullAccountNumbers(book.dsl());
   }
 
   private void closeQuietly(NewBookFile newFile) {

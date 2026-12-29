@@ -202,7 +202,8 @@ class DeleteBookApiTest {
     app.start(c.host(), 0);
   }
 
-  private Extraction extract(Path money, String password, Path workDir) {
+  private Extraction extract(
+      Path money, String password, boolean fullAccountNumbers, Path workDir) {
     try {
       assertTrue(gate.await(20, TimeUnit.SECONDS), "the gate never opened");
       return new Extraction(Files.copy(staging, workDir.resolve("staging.sqlite")), null);

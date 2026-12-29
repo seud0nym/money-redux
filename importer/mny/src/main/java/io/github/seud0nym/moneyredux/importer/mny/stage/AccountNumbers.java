@@ -9,8 +9,8 @@ import java.util.Map;
  * Unscrambles account numbers (ACCT.mNum) with the marker account the user adds in Money
  * (docs/schema-design.md, D11a). Money XORs each UTF-16 unit of a number with a key that all of a
  * file's accounts share, so the one number that is known gives the key (docs/money-notes.md). Pure:
- * no I/O, no logging. Only the last four characters leave this class; neither they, the numbers nor
- * the key may be logged.
+ * no I/O, no logging. Neither a number, a part of one nor the key may be logged; {@link Stager}
+ * stages the last four characters, and the full number only when it is asked to.
  */
 public final class AccountNumbers {
 
@@ -57,10 +57,11 @@ public final class AccountNumbers {
 
   /**
    * @param last4 the number's last four letters and digits (fewer if it has fewer), when decoded
+   * @param full the whole number as Money shows it, with its dashes and spaces, when decoded
    */
-  record Number(State state, String last4) {
-    static final Number NONE = new Number(State.NONE, null);
-    static final Number LOCKED = new Number(State.LOCKED, null);
+  record Number(State state, String last4, String full) {
+    static final Number NONE = new Number(State.NONE, null, null);
+    static final Number LOCKED = new Number(State.LOCKED, null, null);
 
     @Override
     public String toString() {
@@ -145,7 +146,7 @@ public final class AccountNumbers {
       } else if (number.length() > key.length()) {
         tooLong++;
       } else {
-        read = last4(plain);
+        read = decoded(plain);
       }
       decoded.put(e.getKey(), read);
     }
@@ -158,12 +159,16 @@ public final class AccountNumbers {
         : new Result(Outcome.UNLOCKED, decoded, unread);
   }
 
-  private static Number last4(String plain) {
+  private static Number decoded(String plain) {
     StringBuilder kept = new StringBuilder();
     plain.chars().filter(Character::isLetterOrDigit).forEach(c -> kept.append((char) c));
-    return kept.isEmpty()
-        ? Number.NONE
-        : new Number(State.DECODED, kept.substring(Math.max(0, kept.length() - KEPT)));
+    if (kept.isEmpty()) {
+      return Number.NONE;
+    }
+    StringBuilder full = new StringBuilder();
+    plain.chars().filter(c -> !Character.isISOControl(c)).forEach(c -> full.append((char) c));
+    return new Number(
+        State.DECODED, kept.substring(Math.max(0, kept.length() - KEPT)), full.toString().strip());
   }
 
   /** As long as the shorter of the two. */

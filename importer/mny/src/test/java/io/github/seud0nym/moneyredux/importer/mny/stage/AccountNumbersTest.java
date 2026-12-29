@@ -55,6 +55,15 @@ class AccountNumbersTest {
   }
 
   @Test
+  void theWholeNumberIsAsMoneyShowsItAndNeverPrinted() {
+    Result r = decode("_MoneyRedux", MARKER, " 1234-567 89\r\n", "12", " - ");
+    assertEquals("1234-567 89", r.byAccount().get(1L).full());
+    assertEquals("12", r.byAccount().get(2L).full());
+    assertNull(r.byAccount().get(3L).full());
+    assertEquals("Number[]", r.byAccount().get(1L).toString());
+  }
+
+  @Test
   void theMarkersNameIsFoundWhateverItsCaseAndSpaces() {
     assertEquals(Outcome.UNLOCKED, decode(" _moneyredux ", MARKER, "1234").outcome());
   }

@@ -75,7 +75,7 @@ class MnyExtractorTest {
   void stagingOpensWithTheExtractionsKeyAndImports() throws Exception {
     assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     Path bookDir = workDir("book");
-    try (Extraction e = new MnyExtractor(logs()).extract(SAMPLE, null, workDir("run"));
+    try (Extraction e = new MnyExtractor(logs()).extract(SAMPLE, null, true, workDir("run"));
         BookFixture bk = BookFixture.create(bookDir, true)) {
       assertEquals(32, e.key().length);
       assertTrue(e.staging().startsWith(tmp.resolve("run").resolve("out")));
@@ -92,7 +92,7 @@ class MnyExtractorTest {
   void textThatIsInStagingIsNotInTheBytesOfAnyFileLeft() throws Exception {
     assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     Path work = workDir("run");
-    try (Extraction e = new MnyExtractor(logs()).extract(SAMPLE, null, work)) {
+    try (Extraction e = new MnyExtractor(logs()).extract(SAMPLE, null, false, work)) {
       // The control: read through the key, the text is there.
       try (var c = ReadOnlyFile.connect(e.staging(), e.key());
           var st = c.createStatement();
@@ -120,7 +120,7 @@ class MnyExtractorTest {
   void noPrivateReportIsWritten() throws Exception {
     assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     Path work = workDir("run");
-    try (Extraction _ = new MnyExtractor(logs()).extract(SAMPLE, null, work);
+    try (Extraction _ = new MnyExtractor(logs()).extract(SAMPLE, null, false, work);
         Stream<Path> all = Files.walk(work)) {
       List<String> names = all.map(p -> p.getFileName().toString()).toList();
       assertFalse(names.contains("report"), "a report folder was made");
@@ -132,8 +132,8 @@ class MnyExtractorTest {
   void eachRunMakesItsOwnRandomKey() throws Exception {
     assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     MnyExtractor extractor = new MnyExtractor(logs());
-    try (Extraction first = extractor.extract(SAMPLE, null, workDir("run1"));
-        Extraction second = extractor.extract(SAMPLE, null, workDir("run2"))) {
+    try (Extraction first = extractor.extract(SAMPLE, null, false, workDir("run1"));
+        Extraction second = extractor.extract(SAMPLE, null, false, workDir("run2"))) {
       assertEquals(32, first.key().length);
       assertEquals(32, second.key().length);
       assertFalse(Arrays.equals(first.key(), new byte[32]), "the key is all zero");
@@ -146,7 +146,7 @@ class MnyExtractorTest {
   void closingTheExtractionZeroesTheRunKey() throws Exception {
     assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     byte[] key = madeUpKey();
-    Extraction e = new MnyExtractor(logs(), () -> key).extract(SAMPLE, null, workDir("run"));
+    Extraction e = new MnyExtractor(logs(), () -> key).extract(SAMPLE, null, false, workDir("run"));
     assertArrayEquals(madeUpKey(), e.key(), "the supplied key is the run's key");
 
     e.close();
@@ -163,7 +163,7 @@ class MnyExtractorTest {
     Path work = workDir("run");
 
     ExtractFailed failed =
-        assertThrows(ExtractFailed.class, () -> extractor.extract(notMoney, null, work));
+        assertThrows(ExtractFailed.class, () -> extractor.extract(notMoney, null, false, work));
 
     assertEquals(ExtractFailed.Kind.FAILED, failed.kind());
     assertArrayEquals(new byte[32], key);
@@ -173,7 +173,8 @@ class MnyExtractorTest {
   void importersLogsNeverHoldTheKey() throws Exception {
     assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     byte[] key = madeUpKey();
-    try (Extraction _ = new MnyExtractor(logs(), () -> key).extract(SAMPLE, null, workDir("run"))) {
+    try (Extraction _ =
+        new MnyExtractor(logs(), () -> key).extract(SAMPLE, null, false, workDir("run"))) {
       List<Path> files = filesIn(logs());
       assertFalse(files.isEmpty(), "the importer logged");
       String hex = HexFormat.of().formatHex(madeUpKey());
@@ -191,7 +192,8 @@ class MnyExtractorTest {
     Path work = workDir("run");
 
     assertThrows(
-        ExtractFailed.class, () -> new MnyExtractor(logs(), () -> key).extract(SAMPLE, null, work));
+        ExtractFailed.class,
+        () -> new MnyExtractor(logs(), () -> key).extract(SAMPLE, null, false, work));
 
     for (Path f : filesIn(work)) {
       String name = f.getFileName().toString();

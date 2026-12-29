@@ -9,10 +9,12 @@ public interface Extractor {
   /**
    * @param money the Money file (a copy inside {@code workDir})
    * @param password the file's password, or null
+   * @param fullAccountNumbers whether staging is to hold whole account numbers (D11)
    * @param workDir an empty folder for the output; the caller deletes it afterwards
    * @return the staging file, inside {@code workDir}, and its key; the caller closes it when the
    *     run ends, whatever its outcome
    * @throws ExtractFailed when no staging file could be made
    */
-  Extraction extract(Path money, String password, Path workDir) throws ExtractFailed;
+  Extraction extract(Path money, String password, boolean fullAccountNumbers, Path workDir)
+      throws ExtractFailed;
 }

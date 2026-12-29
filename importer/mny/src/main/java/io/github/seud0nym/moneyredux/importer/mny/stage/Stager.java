@@ -70,8 +70,9 @@ public final class Stager {
           "/schema/0012_category_grouping.sql",
           "/schema/0013_schedule_line_transfer.sql",
           "/schema/0014_auto_enter_days.sql",
-          "/schema/0015_account_numbers.sql");
-  static final String SCHEMA_VERSION = "15";
+          "/schema/0015_account_numbers.sql",
+          "/schema/0016_full_account_numbers.sql");
+  static final String SCHEMA_VERSION = "16";
   private static final int MAX_CHECK_IDS = 20;
 
   /** Columns the transform reads. Names are Money's (see docs/money-notes.md). */
@@ -214,6 +215,7 @@ public final class Stager {
   }
 
   private final SqliteFiles files;
+  private final boolean fullAccountNumbers;
   private final Log log;
   private Map<Long, Map<BalanceComponents.Key, BalanceComponents.Sum>> lastComponents = Map.of();
   private List<BalanceSearch.ActRule> lastActRules = List.of();
@@ -229,9 +231,11 @@ public final class Stager {
 
   /**
    * @param files whether the raw archive is read, and staging written, plain or encrypted
+   * @param fullAccountNumbers whether whole account numbers are staged, not only their last four
    */
-  public Stager(SqliteFiles files, Log log) {
+  public Stager(SqliteFiles files, boolean fullAccountNumbers, Log log) {
     this.files = files;
+    this.fullAccountNumbers = fullAccountNumbers;
     this.log = log;
   }
 
@@ -618,7 +622,14 @@ public final class Stager {
         StepFailure.guard(
             Step.WRITE_STAGING,
             () -> {
-              write(conn, t, extractedAt, sourceSize, sourceMtime, sourceIdentity);
+              write(
+                  conn,
+                  t,
+                  fullAccountNumbers,
+                  extractedAt,
+                  sourceSize,
+                  sourceMtime,
+                  sourceIdentity);
               return null;
             });
         written = true;
@@ -1223,6 +1234,7 @@ public final class Stager {
   private static void write(
       Connection conn,
       Transformed t,
+      boolean fullAccountNumbers,
       String extractedAt,
       String sourceSize,
       String sourceMtime,
@@ -1275,8 +1287,8 @@ public final class Stager {
                 + " opening_balance_cents, related_account_id, src_type, institution_id,"
                 + " is_favourite, credit_limit_cents, src_limit_cents, notes, is_paid_in_full,"
                 + " statement_day, last_statement_on, src_cpm, account_number_state,"
-                + " account_number_last4)"
-                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                + " account_number_last4, account_number_full)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
       for (Accounts.Account a : t.accounts().accounts()) {
         ps.setLong(1, a.id());
         ps.setString(2, a.name());
@@ -1307,6 +1319,7 @@ public final class Stager {
         AccountNumbers.Number number = t.accountNumbers().byAccount().get(a.id());
         ps.setString(18, number.state().sql());
         setText(ps, 19, number.last4());
+        setText(ps, 20, fullAccountNumbers ? number.full() : null);
         ps.addBatch();
       }
       ps.executeBatch();

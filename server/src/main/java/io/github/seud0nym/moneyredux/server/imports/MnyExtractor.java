@@ -8,7 +8,9 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -50,11 +52,12 @@ public final class MnyExtractor implements Extractor {
   }
 
   @Override
-  public Extraction extract(Path money, String password, Path workDir) {
+  public Extraction extract(Path money, String password, boolean fullAccountNumbers, Path workDir) {
     byte[] key = keys.get();
     boolean handedOver = false;
     try {
-      Extraction made = new Extraction(extract(money, password, workDir, key), key);
+      Extraction made =
+          new Extraction(extract(money, password, fullAccountNumbers, workDir, key), key);
       handedOver = true;
       return made;
     } finally {
@@ -64,14 +67,12 @@ public final class MnyExtractor implements Extractor {
     }
   }
 
-  private Path extract(Path money, String password, Path workDir, byte[] key) {
+  private Path extract(
+      Path money, String password, boolean fullAccountNumbers, Path workDir, byte[] key) {
     Path out = workDir.resolve("out");
-    int exit;
-    try {
-      Files.createDirectories(out);
-      exit =
-          Main.run(
-              new String[] {
+    List<String> args =
+        new ArrayList<>(
+            List.of(
                 "extract",
                 "--money",
                 money.toString(),
@@ -79,8 +80,16 @@ public final class MnyExtractor implements Extractor {
                 out.toString(),
                 "--logs",
                 logDir.toString(),
-                "--no-report"
-              },
+                "--no-report"));
+    if (fullAccountNumbers) {
+      args.add(Main.FULL_ACCOUNT_NUMBERS);
+    }
+    int exit;
+    try {
+      Files.createDirectories(out);
+      exit =
+          Main.run(
+              args.toArray(String[]::new),
               password == null || password.isEmpty()
                   ? Map.of()
                   : Map.of(Main.PASSWORD_ENV, password),

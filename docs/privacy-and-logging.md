@@ -29,7 +29,8 @@ one exception: `TXN_RECONCILED` carries the dates of the statements to name in i
 These app database columns are never logged, never in an error parameter, an index, a view or a query predicate, and
 never exported in clear (`docs/schema-design.md`, D11):
 
-- `account.account_number_secret`: the full account number (opt-in), as an envelope.
+- `account.account_number_secret` (and staging's `account_number_full`): the full account number (opt-in), as an
+  envelope. Returned only by `GET /api/accounts/{uid}/number`.
 - `account.account_number_last4` (and staging's column of that name): shown in the UI and used for download matching, but never logged.
 - `loyalty_program.member_number`: a membership number the user enters (never imported). Stored as text, not an
   envelope; shown in the UI, never logged.

@@ -46,7 +46,7 @@ class BookRekeyBusyTest {
 
   /** Holds the run until released, then fails it: the import never reaches the book. */
   private final Extractor held =
-      (file, password, workDir) -> {
+      (file, password, fullNumbers, workDir) -> {
         entered.countDown();
         try {
           release.await(30, TimeUnit.SECONDS);

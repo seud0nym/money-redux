@@ -107,7 +107,7 @@ class StandaloneOriginTest {
     Path file = tmp.resolve("synthetic-book.sqlite");
     ownBook = Book.create(file, log);
     Extractor counting =
-        (money, password, workDir) -> {
+        (money, password, fullNumbers, workDir) -> {
           extractions.incrementAndGet();
           throw new ExtractFailed(ExtractFailed.Kind.FAILED);
         };

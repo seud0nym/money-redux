@@ -265,6 +265,40 @@ class StageTest {
   }
 
   @Test
+  void aWholeAccountNumberIsStagedOnlyWhenAsked() throws Exception {
+    String numbers =
+        "SELECT account_number_full FROM account WHERE account_number_full IS NOT NULL";
+    assertEquals(List.of(), rows(numbers));
+
+    Path[] d = alteredRaw("full_numbers");
+    TestRun.Result r =
+        TestRun.run(
+            Map.of(),
+            Faults.NONE,
+            d[0].resolve("logs-stage"),
+            "stage",
+            "--raw",
+            d[1].toString(),
+            "--out",
+            d[0].toString(),
+            "--logs",
+            d[0].resolve("logs-stage").toString(),
+            "--no-report",
+            "--full-account-numbers");
+    assertEquals(Main.EXIT_PASS, r.exit(), r.console());
+    assertFalse(r.all().contains(SyntheticMoney.ACCOUNT_NUMBER), "never logged");
+    assertFalse(r.all().contains("7310"), "never logged");
+    try (Connection c =
+            DriverManager.getConnection("jdbc:sqlite:" + d[0].resolve("staging.sqlite"));
+        Statement st = c.createStatement();
+        ResultSet rs = st.executeQuery(numbers)) {
+      assertTrue(rs.next());
+      assertEquals(SyntheticMoney.ACCOUNT_NUMBER, rs.getString(1));
+      assertFalse(rs.next());
+    }
+  }
+
+  @Test
   void withoutTheMarkerAccountNumbersAreLeftLocked() throws Exception {
     Path[] d = alteredRaw("no_marker", "UPDATE ACCT SET szFull = 'CANARY_OTHER' WHERE hacct = 9");
     TestRun.Result r = stage(d[0], d[1]);
@@ -409,7 +443,7 @@ class StageTest {
             "source_mtime",
             "source_size_bytes"),
         meta.stream().map(r -> r.get(0)).toList());
-    assertTrue(meta.contains(row("schema_version", "15")));
+    assertTrue(meta.contains(row("schema_version", "16")));
     String identity =
         (String)
             meta.stream().filter(r -> r.get(0).equals("source_identity")).findFirst().get().get(1);

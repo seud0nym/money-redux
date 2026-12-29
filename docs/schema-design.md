@@ -180,6 +180,10 @@ How V14 (`V14__schedule_auto_enter_days.sql`, issue #605) implements `schedule.a
   asks to be: until then what it pays is not known.
 - Bills already in the book get 0, the date they were entered on until then. A re-import gives them Money's number.
 
+How V15 (`V15__keep_full_account_numbers.sql`) implements `book.keep_full_account_numbers` (section 3.1, D11): 0, in
+every book until its user turns it on, or 1. No `CHECK` ties it to `account.account_number_secret`, which is in another
+table: turning it off clears that column in the same transaction.
+
 ## 2. Diagrams
 
 ### 2.1 Whole schema (relationships only)
@@ -424,6 +428,7 @@ One row: settings of this set of books.
 | `name` | TEXT | no | |
 | `base_currency_code` | TEXT FK `currency` RESTRICT | no | reports and net worth convert to this |
 | `budget_start_month` | INTEGER | no | 1–12, default 1 |
+| `keep_full_account_numbers` | INTEGER | no | V15: 1 when the user has chosen to keep whole account numbers (D11); 0 by default |
 | `mny_identity` | TEXT | yes | the Money file the book was imported from (D15): staging's `meta.source_identity`, a SHA-256 in lowercase hex of the file's MSISAM salt, never its name; set by the first import, null before. Sensitive: the hash does not hide the salt, so never logged or returned (docs/privacy-and-logging.md) |
 | `created_at_ms`, `updated_at_ms` | INTEGER | no | |
 
@@ -1235,6 +1240,23 @@ verify an import and never joined on by app code. Other importers add their own 
   in the key file beside the book, not in this table. This table then holds one wrap of the account-number key, with
   holder `book`, wrapped by the data key. The rows above apply as written to a plain book.
 
+**Built (version 0): the opt-in.** Encrypting the envelope (version 1, with `book_key` and `book_key_wrap`) is not.
+
+- The choice is the book's (`book.keep_full_account_numbers`, V15), off by default: Settings, or `PUT
+  /api/book/account-numbers`. It is not a user's, as the numbers are in the book everyone who opens it shares.
+- Turning it on brings nothing in by itself: the next Money import does. The server then asks the extractor for whole
+  numbers (`--full-account-numbers`); otherwise staging does not have them, and its file is encrypted on every server
+  import (D18.7). A new book cannot have it on yet, so its owner turns it on and imports again.
+- A version 0 envelope has no nonce: a zero byte, 16 zero bytes, and the number in UTF-8, as Money shows it.
+- `GET /api/accounts/{uid}/number` is the one reveal call. It is sent `no-store` and, like a password, only over a
+  connection that is safe for secrets (D18.5). The account itself says only whether there is a number
+  (`fullNumberKept`). Everyone who may open the book may reveal it, until version 1 gives each user a wrap (question 13).
+- Turning it off clears every number in the same transaction. As with anything deleted from a plain book, the bytes can
+  stay in unused parts of the file until SQLite writes over them, and earlier backups keep the numbers. It is a write to those
+  accounts, so a re-import that then changes one counts it as a replaced app edit.
+- Changing the last four in the app clears the number, which is then another account's.
+- In a book that is not encrypted the numbers can be read by whoever has the file; Settings says so (question 20).
+
 ### D11a. Importing account numbers (amendment, confirmed 2026-12-05, PR #12)
 
 Money scrambles account numbers with one key per file, shared by all its accounts (`importer/mny/docs/money-notes.md`).
@@ -1252,9 +1274,9 @@ One known number unlocks them all, so the import can recover them instead of lea
 Built (issue #13, 2026-12-28): step 1 and the check. The check differs: a number is nonsense if it has a character
 outside Latin-1 or one of `:;<=>?`, which is what a digit decoded with a wrong key becomes. None is kept if half the
 numbers or more are nonsense; otherwise only those are left out, as one unusual number in a real file must not cost
-the others. The last four are the last four letters and digits, without the dashes and spaces. Staging has only those
-(`account.account_number_last4`, with `account_number_state` for a number that could not be read); the full number and
-its opt-in, and the fallback, are not built. The app counts the numbers it filled in and those it could not read.
+the others. The last four are the last four letters and digits, without the dashes and spaces. Staging has those
+(`account.account_number_last4`, with `account_number_state` for a number that could not be read), and the full number
+(`account_number_full`) only when the run is asked for it. The fallback is not built. The app counts the numbers it filled in and those it could not read.
 
 What is kept follows D11: last four always; the full number only if the user opts in. Decoded numbers never appear in
 logs, error parameters or the staging verification report.
@@ -1545,7 +1567,9 @@ How it is done (`server/.../imports/Reimport`, issue #27):
   book, as it asks the user to set them. A fill on a row not otherwise written counts as an update.
 - Account numbers (issue #13): `account_number_last4` is Money's where the number was read (D11a), and replaces the
   app's. An account with no number in Money, or one that could not be read, keeps what the app has: Money says nothing
-  that contradicts it. A change on a row not otherwise written counts as an update.
+  that contradicts it. A change on a row not otherwise written counts as an update. The full number (D11) goes with
+  it, in a book that keeps them: a whole number whose last four change in Money is replaced, or cleared when the file was
+  read without whole numbers.
 - Schedule links (issue #106): a transaction's link to the schedule occurrence it paid is the app's, but Money's
   link fills one the book's imported transaction lacks (`schedule_id` null), once the schedules are written: a book
   imported before links were imported gets them, and a new Money payment arrives linked. A link the book has is
@@ -3042,7 +3066,7 @@ archive has the data) or stays empty:
 |---|---|---|
 | `account.currency_code`, `security.currency_code`, `exchange_rate` | `CRNC`, `CRNC_EXCHG`, `ACCT`/`SEC` currency | every account in the base currency |
 | `institution.website`, `phone`, `contact_name` | `FI.haddr` into `ADDR` (unverified: empty in the sample) | empty |
-| `account_number_last4`, `account_number_secret` | `ACCT.mNum`, scrambled with one key per file (D11a) | last four since staging 15, with the marker account (D11a, #13); the full number, only on opt-in, is not built |
+| `account_number_last4`, `account_number_secret` | `ACCT.mNum`, scrambled with one key per file (D11a) | last four since staging 15, with the marker account (D11a, #13); the full number since staging 16, only on opt-in (D11) |
 | `category.is_tax_related`, `expense_type`, `is_hidden` | `CAT.fTax`, `lType`, `fHidden` | not tax-related, no expense type, hidden categories shown |
 | `txn.schedule_id`, `schedule_occurrence_on` where staging has no occurrence date | `TRN.iinst` (negative, or no date the rule gives) | that payment not linked (counted); imported since staging 9 (#6, #106) otherwise |
 | `schedule_exception` | per-occurrence `BILL` rows: not yet told apart from series edits; staging 9 counts them (#6) | none (Money's next date is still right) |

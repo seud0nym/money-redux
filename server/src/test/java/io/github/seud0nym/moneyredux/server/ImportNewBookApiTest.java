@@ -91,7 +91,8 @@ class ImportNewBookApiTest {
     volatile CountDownLatch gate = new CountDownLatch(0);
 
     @Override
-    public Extraction extract(Path money, String password, Path workDir) {
+    public Extraction extract(
+        Path money, String password, boolean fullAccountNumbers, Path workDir) {
       passwords.add(password);
       try {
         gate.await();

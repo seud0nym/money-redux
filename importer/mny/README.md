@@ -64,8 +64,8 @@ the text with U+FFFD in place of each unit SQLite cannot hold.
 ## `stage`: build staging from the raw archive
 
 ```
-java -jar importer/mny/target/importer-mny.jar stage   --out <dir> [--raw <file>] [--private <dir> | --no-report] [--logs <dir>]
-java -jar importer/mny/target/importer-mny.jar extract --money <file.mny> --out <dir> [--private <dir> | --no-report] [--logs <dir>]
+java -jar importer/mny/target/importer-mny.jar stage   --out <dir> [--raw <file>] [--private <dir> | --no-report] [--full-account-numbers] [--logs <dir>]
+java -jar importer/mny/target/importer-mny.jar extract --money <file.mny> --out <dir> [--private <dir> | --no-report] [--full-account-numbers] [--logs <dir>]
 ```
 
 `stage` reads `<dir>/raw.sqlite` (or `--raw`) read-only and builds `<dir>/staging.sqlite` to the contract in
@@ -153,7 +153,7 @@ an investment account stays in `txn`, so an investment account's own cash is sti
 | `holding` | Per account and security: the sum over non-void investment transactions of `effect(act) x qty`. Effects found on the real file by the value search: 1, 9, 10 and 32 add; 2, 13 and 33 remove; others none (6, assumed to add, does not occur and is **(unverified)**). Holdings below zero are not staged: they are logged by id and listed in the report. |
 | `investment_lot` | One row per `LOT` row (open lots have no close transaction). |
 | `holding` value | Schema `0010_holding_values.sql`: each holding's `price_as_of` (its security's latest price date) and `value_cents` (quantity times that price, exact in Java, rounded half away from zero to the cent; NULL with no price or when too large for 64-bit cents). `v_chk_holding_value` checks the date is the latest. |
-| `account` number | Schema `0015_account_numbers.sql`: `account_number_state`, and `account_number_last4` from `ACCT.mNum`, unscrambled with the `_MoneyRedux` account's number (`AccountNumbers`). Logged as `stage.account_numbers account_numbers=UNLOCKED decoded=N locked=N too_long=N key_symbols=N not_latin=N` (the last three say why a number was not read); other outcomes are `NO_MARKER`, `MARKER_WITHOUT_NUMBER` and `MARKER_NUMBER_WRONG`. |
+| `account` number | Schema `0015_account_numbers.sql`: `account_number_state`, and `account_number_last4` from `ACCT.mNum`, unscrambled with the `_MoneyRedux` account's number (`AccountNumbers`). Logged as `stage.account_numbers account_numbers=UNLOCKED decoded=N locked=N too_long=N key_symbols=N not_latin=N` (the last three say why a number was not read); other outcomes are `NO_MARKER`, `MARKER_WITHOUT_NUMBER` and `MARKER_NUMBER_WRONG`. With `--full-account-numbers`, schema `0016_full_account_numbers.sql` also has the whole number (`account_number_full`): on the command line staging is a plain file, so anyone who can read it can read them. |
 | `account` card payment | Schema `0011_card_payment.sql`: `is_paid_in_full` (`ACCT.cpm`), and `statement_day` from the statement the card was last balanced against (`dtOpenRec`, `dtEndRec`). Logged per code as `stage.card_payment src_type=N count=N with_spending=N with_statement_day=N`. |
 | `v_account_value` | As Money shows it: own cash plus the stored holding values, plus, for an investment account, the cash of its linked cash account (`related_account_id`, either direction). NULL when a holding has no usable value. |
 

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.AccountNumberEnvelope;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.javalin.Javalin;
@@ -118,6 +119,82 @@ class AccountsWriteApiTest {
       assertFalse(r.body().contains("CANARY"), "an error must not echo a value");
     }
     return new Reply(r.statusCode(), r.body().isEmpty() ? null : json.readTree(r.body()));
+  }
+
+  @Test
+  void wholeAccountNumbersAreOffRevealedOneByOneAndRemovedWhenTurnedOff() throws Exception {
+    currency();
+    Reply none = send("GET", "/api/book/account-numbers", "");
+    assertEquals(409, none.status(), "the book's setup is not finished");
+    assertEquals(409, send("PUT", "/api/book/account-numbers", "{\"keepFull\":true}").status());
+    exec(
+        "insert into book(id, uid, name, base_currency_code) values (1, ?, 'CANARY_BOOK',"
+            + " 'AUD')",
+        Uid.next());
+    JsonNode off = send("GET", "/api/book/account-numbers", "").body();
+    assertFalse(off.get("keepFull").asBoolean());
+    assertEquals(0, off.get("accounts").asInt());
+    assertEquals(400, send("PUT", "/api/book/account-numbers", "{}").status());
+    assertEquals(
+        400, send("PUT", "/api/book/account-numbers", "{\"keepFull\":\"CANARY\"}").status());
+
+    assertTrue(
+        send("PUT", "/api/book/account-numbers", "{\"keepFull\":true}")
+            .body()
+            .get("keepFull")
+            .asBoolean());
+    String body = body("CANARY_P", "bank", ",\"accountNumberLast4\":\"0042\"");
+    String uid = create(body).body().get("uid").asText();
+    String other = create(body("CANARY_Q", "bank", "")).body().get("uid").asText();
+    setNumber(uid, "CANARY-12 0042");
+
+    assertEquals(1, send("GET", "/api/book/account-numbers", "").body().get("accounts").asInt());
+    JsonNode detail = send("GET", "/api/accounts/" + uid, "").body();
+    assertTrue(detail.get("fullNumberKept").asBoolean());
+    assertFalse(detail.toString().contains("CANARY-12"), "the detail only says there is one");
+    assertFalse(send("GET", "/api/accounts/" + other, "").body().get("fullNumberKept").asBoolean());
+    assertEquals(
+        "CANARY-12 0042",
+        send("GET", "/api/accounts/" + uid + "/number", "").body().get("accountNumber").asText());
+    assertEquals(404, send("GET", "/api/accounts/" + other + "/number", "").status());
+    assertEquals(404, send("GET", "/api/accounts/" + Uid.next() + "/number", "").status());
+
+    // Another edit keeps the number; another ending is another account number.
+    String edit = body("CANARY_R", "bank", ",\"accountNumberLast4\":\"0042\"");
+    Reply kept = put(uid, detail.get("version").asLong(), edit);
+    assertEquals(200, kept.status());
+    assertTrue(kept.body().get("fullNumberKept").asBoolean());
+    Reply changed = put(uid, kept.body().get("version").asLong(), edit.replace("0042", "0043"));
+    assertEquals(200, changed.status());
+    assertFalse(changed.body().get("fullNumberKept").asBoolean());
+
+    setNumber(uid, "CANARY-12 0043");
+    JsonNode removed = send("PUT", "/api/book/account-numbers", "{\"keepFull\":false}").body();
+    assertFalse(removed.get("keepFull").asBoolean());
+    assertEquals(0, removed.get("accounts").asInt());
+    assertEquals(404, send("GET", "/api/accounts/" + uid + "/number", "").status());
+    assertEquals(
+        "0043", send("GET", "/api/accounts/" + uid, "").body().get("accountNumberLast4").asText());
+  }
+
+  @Test
+  void aNumberThisBuildCannotReadIsAnErrorThatSaysNothingOfIt() throws Exception {
+    currency();
+    String uid = create(body("CANARY_P", "bank", "")).body().get("uid").asText();
+    exec(
+        "update account set account_number_secret = ? where uid = ?",
+        "\u0001CANARY-of-a-later-version".getBytes(StandardCharsets.UTF_8),
+        uid);
+    Reply r = send("GET", "/api/accounts/" + uid + "/number", "");
+    assertEquals(500, r.status());
+    assertEquals("INTERNAL_ERROR", r.code());
+  }
+
+  private void setNumber(String uid, String number) throws SQLException {
+    exec(
+        "update account set account_number_secret = ? where uid = ?",
+        AccountNumberEnvelope.seal(number),
+        uid);
   }
 
   private Reply create(String body) throws Exception {

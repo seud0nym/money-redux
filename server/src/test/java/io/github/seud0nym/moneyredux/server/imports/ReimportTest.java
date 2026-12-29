@@ -42,6 +42,7 @@ import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.InvestmentEntries;
 import io.github.seud0nym.moneyredux.server.ScheduleStore;
 import io.github.seud0nym.moneyredux.server.Tidying;
+import io.github.seud0nym.moneyredux.server.book.AccountNumberEnvelope;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.book.Users;
 import io.github.seud0nym.moneyredux.server.db.tables.records.CategoryRecord;
@@ -136,6 +137,7 @@ class ReimportTest {
       String log = bk.logged();
       assertFalse(log.toUpperCase(Locale.ROOT).contains("CANARY"), "no canary text in the log");
       assertFalse((printed + log).contains("Q7Z9"), "no part of an account number logged");
+      assertFalse((printed + log).contains("KX55"), "no part of an account number logged");
       assertFalse(log.contains(tmp.toString()), "no path in the log");
       assertFalse(log.contains(StagingFixture.IDENTITY), "no file identity in the log");
       assertFalse(log.replace("org.sqlite.", "").contains(".sqlite"), "no file name in the log");
@@ -2648,6 +2650,42 @@ class ReimportTest {
     ImportResult r = run(moneyWithCard().set("account", 107, "account_number_state", "locked"));
     assertEquals("Q7Z9", cardNumber(), "not read");
     assertEquals(1L, r.count(ImportCount.ACCOUNT_NUMBER_NOT_READ));
+  }
+
+  @Test
+  void aReimportFillsWholeAccountNumbersOnceTheBookKeepsThem() {
+    run(moneyWithCard().accountNumber(107, "Q7Z9", "KX55 Q7Z9"));
+    assertNull(cardFullNumber(), "off unless turned on");
+
+    bk.dsl().update(BOOK).set(BOOK.KEEP_FULL_ACCOUNT_NUMBERS, 1L).execute();
+    ImportResult r = run(moneyWithCard().accountNumber(107, "Q7Z9", "KX55 Q7Z9"));
+    assertEquals("KX55 Q7Z9", cardFullNumber());
+    assertEquals(1L, r.synced("account", SyncAction.UPDATED));
+    assertEquals(0L, r.synced("account", SyncAction.REPLACED_APP_EDITS));
+
+    ImportResult again = run(moneyWithCard().accountNumber(107, "Q7Z9", "KX55 Q7Z9"));
+    assertEquals(0L, again.synced(SyncAction.UPDATED), "nothing left to write");
+
+    run(moneyWithCard());
+    assertEquals("KX55 Q7Z9", cardFullNumber(), "none in Money keeps the book's");
+    run(moneyWithCard().accountNumber(107, "Q7Z9"));
+    assertEquals("KX55 Q7Z9", cardFullNumber(), "a file read without whole numbers says nothing");
+
+    run(moneyWithCard().accountNumber(107, "Q7Z8", "KX55 Q7Z8"));
+    assertEquals("KX55 Q7Z8", cardFullNumber(), "another number in Money");
+    run(moneyWithCard().accountNumber(107, "Q7Z9"));
+    assertNull(cardFullNumber(), "a whole number never outlives its last four");
+  }
+
+  private String cardFullNumber() {
+    byte[] secret =
+        bk.dsl()
+            .select(ACCOUNT.ACCOUNT_NUMBER_SECRET)
+            .from(ACCOUNT)
+            .where(ACCOUNT.MNY_ID.eq(107L))
+            .fetchSingle()
+            .value1();
+    return secret == null ? null : AccountNumberEnvelope.open(secret);
   }
 
   @Test

@@ -43,7 +43,7 @@ class AutoEnterTest extends ScheduleApiTestBase {
     imports =
         new ImportService(
             book,
-            (money, password, workDir) -> {
+            (money, password, fullNumbers, workDir) -> {
               try {
                 extract.await(20, TimeUnit.SECONDS);
               } catch (InterruptedException e) {

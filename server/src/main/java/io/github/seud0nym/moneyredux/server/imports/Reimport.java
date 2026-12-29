@@ -1699,10 +1699,10 @@ final class Reimport {
   }
 
   /**
-   * The end of the account number, on each imported account whose number was read from Money (D15).
-   * One with no number in Money, or one that could not be read, keeps what the app has. A change on
-   * a row not otherwise written counts as an update, and as a replaced app edit where the row was
-   * edited in the app and had a number.
+   * The end of the account number, and the whole one when the book keeps them, on each imported
+   * account whose number was read from Money (D15). One with no number in Money, or one that could
+   * not be read, keeps what the app has. A change on a row not otherwise written counts as an
+   * update, and as a replaced app edit where the row was edited in the app and had a number.
    *
    * @return the ids of the rows counted here
    */
@@ -1710,9 +1710,14 @@ final class Reimport {
     Spec s = spec(ACCOUNT);
     // Compared in Java: the column is never in a query predicate (docs/privacy-and-logging.md).
     var now =
-        db.select(ACCOUNT.ID, ACCOUNT.ACCOUNT_NUMBER_LAST4, ACCOUNT.UPDATED_AT_MS)
+        db.select(
+                ACCOUNT.ID,
+                ACCOUNT.ACCOUNT_NUMBER_LAST4,
+                ACCOUNT.ACCOUNT_NUMBER_SECRET,
+                ACCOUNT.UPDATED_AT_MS)
             .from(ACCOUNT)
             .fetchMap(ACCOUNT.ID);
+    boolean keepFull = MnyImport.keepsFullAccountNumbers(db);
     Set<Long> counted = new HashSet<>();
     for (Row f : fresh.owned(s).values()) {
       String last4 = f.rec.get(ACCOUNT.ACCOUNT_NUMBER_LAST4);
@@ -1721,17 +1726,26 @@ final class Reimport {
       }
       Record book = now.get(f.bookId);
       String old = book.get(ACCOUNT.ACCOUNT_NUMBER_LAST4);
-      if (last4.equals(old)) {
+      boolean same = last4.equals(old);
+      byte[] oldFull = book.get(ACCOUNT.ACCOUNT_NUMBER_SECRET);
+      byte[] full = keepFull ? f.rec.get(ACCOUNT.ACCOUNT_NUMBER_SECRET) : null;
+      if (keepFull && full == null && same) {
+        // The file was read before the user chose to keep whole numbers: it says nothing of this
+        // one.
+        full = oldFull;
+      }
+      if (same && Arrays.equals(full, oldFull)) {
         continue;
       }
       db.update(ACCOUNT)
           .set(ACCOUNT.ACCOUNT_NUMBER_LAST4, last4)
+          .set(ACCOUNT.ACCOUNT_NUMBER_SECRET, full)
           .where(ACCOUNT.ID.eq(f.bookId))
           .execute();
       if (!p.inserts.contains(f.key) && !p.updates.containsKey(f.key)) {
         add(s, SyncAction.UPDATED);
         counted.add(f.bookId);
-        if (old != null && book.get(ACCOUNT.UPDATED_AT_MS) > lastFinish) {
+        if (!same && old != null && book.get(ACCOUNT.UPDATED_AT_MS) > lastFinish) {
           add(s, SyncAction.REPLACED_APP_EDITS);
         }
       }

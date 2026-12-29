@@ -121,7 +121,8 @@ class ImportProtectedBookApiTest {
     volatile RuntimeException failure;
 
     @Override
-    public Extraction extract(Path money, String password, Path workDir) {
+    public Extraction extract(
+        Path money, String password, boolean fullAccountNumbers, Path workDir) {
       passwords.add(password);
       entered.countDown();
       CountDownLatch g = gate;

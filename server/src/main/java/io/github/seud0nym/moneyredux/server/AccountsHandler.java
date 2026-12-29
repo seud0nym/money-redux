@@ -330,7 +330,7 @@ final class AccountsHandler {
   /** One account's detail; 404 when there is none. */
   static AccountDetail detail(DSLContext dsl, String uid, LocalDate today) {
     var related = ACCOUNT.as("related");
-    // The secret number column is never selected.
+    // Of the secret number, only whether there is one.
     Record r =
         dsl.select(
                 ACCOUNT.ID,
@@ -348,6 +348,7 @@ final class AccountsHandler {
                 INSTITUTION.UID,
                 INSTITUTION.NAME,
                 ACCOUNT.ACCOUNT_NUMBER_LAST4,
+                AccountNumbersHandler.KEPT,
                 ACCOUNT.CREDIT_LIMIT_CENTS,
                 ACCOUNT.MINIMUM_PAYMENT_CENTS,
                 ACCOUNT.PAYMENT_DUE_DAY,
@@ -396,6 +397,7 @@ final class AccountsHandler {
         r.get(INSTITUTION.UID),
         r.get(INSTITUTION.NAME),
         r.get(ACCOUNT.ACCOUNT_NUMBER_LAST4),
+        r.get(AccountNumbersHandler.KEPT),
         r.get(ACCOUNT.CREDIT_LIMIT_CENTS),
         r.get(ACCOUNT.MINIMUM_PAYMENT_CENTS),
         r.get(ACCOUNT.PAYMENT_DUE_DAY),
