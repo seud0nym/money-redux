@@ -681,6 +681,22 @@ paged and filtered by date as the register is. The register shows only their cas
 - **Other sides**: `transfer` names the other account of a transfer of shares, and `cash` the transaction that holds
   the activity's cash.
 
+Investment transactions are entered with `POST` on that path, and read, changed and deleted with `GET`, `PUT` and `DELETE`
+on `/api/investment-transactions/{uid}` (`InvestmentTxnHandler`, `InvestmentTxnStore`). The rules are decision D24 in
+`docs/schema-design.md`:
+
+- **Figures**: which ones each activity needs is in D24 and in the operation's description. Quantity, price,
+  commission and total must agree (`INVESTMENT_TOTAL_MISMATCH`). Short sales and transfers of shares cannot be written
+  (`INVESTMENT_TXN`).
+- **Cash**: written, changed and deleted with the transaction, in `cashAccountUid`, else the linked cash account, else the
+  investment account itself. Another currency is refused (`INVESTMENT_CASH_CURRENCY`).
+- **Tax lots**: `LotStore` keeps them in step, first in first out, for a holding whose lots account for its units. Others stay
+  on average cost.
+- **Too little held**: a write that leaves less than nothing at the end of a day is refused (`HOLDING_TOO_SMALL`), a purchase
+  deleted after its sale included.
+- `version`, `uid` and `confirmReconciled` work as for transactions, below. The account must be an investment account that is
+  not value-only (`NOT_INVESTMENT_ACCOUNT`).
+
 `GET /api/portfolio` combines the open accounts that are not value-only into one portfolio, for the Home page
 (`PortfolioHandler`). It adds up the accounts' figures above, so the two agree:
 
@@ -773,7 +789,7 @@ HTTP by the integration tests (`TransactionsApiTest`).
   record of the key, so no table is needed and it survives a restart. The register makes one uid per new entry and
   sends it with every save of that entry.
 - Imported rows are edited like any other and keep their Money id; a re-import replaces app edits (D15). Investment
-  activities and their cash legs are refused (`INVESTMENT_TXN`, 409) until the investment work.
+  activities and their cash legs are refused here (`INVESTMENT_TXN`, 409): they are written together, as said above.
 - Each line of a transaction read gives its category's `categoryPath` (names from the top level down; empty for none),
   so an editor can show the lines without reading the categories.
 - `GET /api/payees/{uid}/last?account={uid}` gives what entry fills in when a payee is picked for a new transaction.

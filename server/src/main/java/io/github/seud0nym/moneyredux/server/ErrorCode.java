@@ -133,8 +133,25 @@ public enum ErrorCode {
    * split transaction: edit it from that transaction.
    */
   TRANSFER_IN_SPLIT,
-  /** An investment activity, or a transaction holding one's cash, cannot be changed here. */
+  /**
+   * An investment activity, or a transaction holding one's cash, cannot be changed here. Nor can a
+   * short sale or a transfer of shares as an investment transaction: they only come from Money.
+   */
   INVESTMENT_TXN,
+  /**
+   * Investment transactions: the account is not an investment account, or is kept by valuation, so
+   * it holds no securities. HTTP 409.
+   */
+  NOT_INVESTMENT_ACCOUNT,
+  /** Investment transactions: the total is not quantity x price with the commission. */
+  INVESTMENT_TOTAL_MISMATCH,
+  /** Investment transactions: the account named for the cash is in another currency. */
+  INVESTMENT_CASH_CURRENCY,
+  /**
+   * Investment transactions: the change would leave fewer than no units held at the end of a day,
+   * such as a sale of more than is held or the removal of a purchase sold since. HTTP 409.
+   */
+  HOLDING_TOO_SMALL,
   /**
    * The transaction changed after the editor read it: the version sent is not its current version.
    * Nothing was written; read it again.
@@ -207,8 +224,9 @@ public enum ErrorCode {
    */
   SECURITY_CURRENCY_LOCKED,
   /**
-   * Securities: a price was entered in a currency ({@code currencyCode}) that the security is no
-   * longer in; parameter {@code currency} is the one it is in now. Nothing was written. HTTP 409.
+   * Securities, and investment transactions: a price was entered in a currency (the {@code field}
+   * named) that the security is not in, or no longer; parameter {@code currency} is the one it is
+   * in now. Nothing was written. HTTP 409.
    */
   SECURITY_CURRENCY_CHANGED,
   /**

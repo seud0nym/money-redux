@@ -232,9 +232,8 @@ final class InvestmentTxnsHandler {
       Record r, List<Holdings.Split> splits, RegisterTransfer cash) {
     String postedOn = r.get(TXN.POSTED_ON);
     String activity = r.get(INVESTMENT_TXN.ACTIVITY);
-    boolean withoutAmount = WITHOUT_AMOUNT.contains(activity);
     Long quantity = r.get(INVESTMENT_TXN.QUANTITY_E8);
-    Long price = amount(r.get(INVESTMENT_TXN.PRICE_E10), withoutAmount);
+    Long price = amount(activity, r.get(INVESTMENT_TXN.PRICE_E10));
     Holdings.Units units = new Holdings.Units(splits);
     boolean adjusted = (quantity != null || price != null) && units.adjusts(postedOn);
     if (adjusted && quantity != null) {
@@ -257,7 +256,7 @@ final class InvestmentTxnsHandler {
         quantity,
         price,
         r.get(INVESTMENT_TXN.COMMISSION_CENTS),
-        amount(r.get(INVESTMENT_TXN.TOTAL_CENTS), withoutAmount),
+        amount(activity, r.get(INVESTMENT_TXN.TOTAL_CENTS)),
         adjusted,
         r.get(TXN.MEMO),
         r.get(OTHER_TXN.UID) == null
@@ -267,8 +266,8 @@ final class InvestmentTxnsHandler {
         cash);
   }
 
-  /** The import stores 0 where Money has no amount for the activity. */
-  private static Long amount(Long stored, boolean withoutAmount) {
-    return withoutAmount && stored != null && stored == 0 ? null : stored;
+  /** A price or total: 0 is stored where Money, or the app, has none for the activity. */
+  static Long amount(String activity, Long stored) {
+    return stored != null && stored == 0 && WITHOUT_AMOUNT.contains(activity) ? null : stored;
   }
 }
