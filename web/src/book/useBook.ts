@@ -290,7 +290,9 @@ function useTakeOffList<T extends { id: string }>(send: (input: T) => Promise<vo
     mutationFn: async (input: T) => {
       const shown = input.id === shownBook()
       const gone = () => {
-        if (!shown) return
+        // The window may have turned by itself meanwhile: a book it has found since is left.
+        const now = shownBook()
+        if (!shown || (now && now !== input.id)) return
         void navigate('/', { replace: true })
         turnToBook(null, true)
       }
@@ -313,7 +315,7 @@ function useTakeOffList<T extends { id: string }>(send: (input: T) => Promise<vo
 export function useDeleteBook() {
   return useTakeOffList(
     async ({ id, name, password }: { id: string; name?: string; password?: Secret }) => {
-      const { error } = await api.POST('/api/books/{id}/delete', {
+      const { error } = await api.POST_OUTLIVING_BOOK('/api/books/{id}/delete', {
         params: { path: { id } },
         body: { name, password: password?.take() },
       })
@@ -326,7 +328,9 @@ export function useDeleteBook() {
 /** Standalone: takes a book off the list, and leaves its files alone. */
 export function useForgetBook() {
   return useTakeOffList(async ({ id }: { id: string }) => {
-    const { error } = await api.POST('/api/books/{id}/forget', { params: { path: { id } } })
+    const { error } = await api.POST_OUTLIVING_BOOK('/api/books/{id}/forget', {
+      params: { path: { id } },
+    })
     if (error) throw apiError(error)
   })
 }

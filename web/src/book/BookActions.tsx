@@ -20,6 +20,7 @@ import { ApiError, errorText } from '../api/errors'
 import { shownBook } from '../api/whichBook'
 import { ICON } from '../app/iconButton'
 import { useAskUnsaved } from '../app/useAskUnsaved'
+import { useFormatLocale } from '../settings/FormatSettings'
 import { SecretsBlockedNotice } from './SecretsBlockedNotice'
 import {
   type BookItem,
@@ -211,6 +212,9 @@ function Failure({ error }: { error: unknown }) {
   ) : null
 }
 
+/** The server's limit on a book's name. */
+const NAME_MAX = 100
+
 function RenameBook({ book, onClose }: { book: BookItem; onClose: () => void }) {
   const { t } = useTranslation()
   const rename = useRenameBook()
@@ -229,8 +233,8 @@ function RenameBook({ book, onClose }: { book: BookItem; onClose: () => void }) 
             label={t('book.rename.name')}
             description={t('book.rename.notice')}
             value={name}
-            maxLength={100}
-            onChange={(e) => setName(e.currentTarget.value)}
+            // By code points, as the server counts: maxLength would count an emoji as two.
+            onChange={(e) => setName([...e.currentTarget.value].slice(0, NAME_MAX).join(''))}
             data-autofocus
           />
           <Buttons
@@ -304,6 +308,7 @@ function DeleteBook({
   const [ask, question] = useAskUnsaved()
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
+  const locale = useFormatLocale()
 
   const info = check.data
   // The list has no name for a book that was locked ever since it was made; the server then asks
@@ -368,7 +373,12 @@ function DeleteBook({
             <>
               <Text>{t('book.delete.gone')}</Text>
               <Text>{t('book.delete.backups')}</Text>
-              <Text>{t('book.delete.setAside', { count: info.setAside ?? 0 })}</Text>
+              <Text>
+                {t('book.delete.setAside', {
+                  count: info.setAside ?? 0,
+                  number: new Intl.NumberFormat(locale).format(info.setAside ?? 0),
+                })}
+              </Text>
               {!info.passwordNeeded && <Text>{t('book.delete.residue')}</Text>}
               {!info.secretsAllowed ? (
                 <SecretsBlockedNotice />

@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter, useLocation } from 'react-router-dom'
@@ -25,6 +25,8 @@ const server = vi.hoisted(() => {
     refuse: {} as Record<string, string>,
     /** Each request but the reads, as `METHOD path`, with its body. */
     sent: [] as [string, unknown][],
+    /** Held back until it resolves: the answers of these requests. */
+    held: new Map<string, Promise<void>>(),
   }
   const answer = (status: number, body: unknown) =>
     new Response(status === 204 ? null : JSON.stringify(body), {
@@ -45,6 +47,7 @@ const server = vi.hoisted(() => {
     const body: unknown =
       input.method === 'GET' ? undefined : await input.text().then((t) => t && JSON.parse(t))
     if (input.method !== 'GET') fake.sent.push([what, body])
+    await fake.held.get(what)
     const code = fake.refuse[what]
     const [, id, action] = /^\/api\/books\/([^/]+)\/(\w+)$/.exec(path) ?? []
     const off = () => (fake.books = fake.books.filter((b) => b.id !== id))
@@ -175,6 +178,7 @@ describe('renaming and deleting a book', () => {
       setAside: 0,
       refuse: {},
       sent: [],
+      held: new Map(),
     })
   })
   afterEach(() => vi.unstubAllGlobals())
@@ -316,6 +320,41 @@ describe('renaming and deleting a book', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('some of its files could not be deleted')
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['all went', undefined, 0],
+    ['files were left', 'BOOK_DELETE_PENDING', 1],
+  ])(
+    'hears how a deletion went after the window has turned by itself (%s)',
+    async (_, code, warnings) => {
+      const what = 'POST /api/books/a/delete'
+      if (code) server.refuse[what] = code
+      let release = () => {}
+      server.held.set(what, new Promise<void>((resolve) => (release = resolve)))
+      mount()
+      const dialog = await fromSettings('Delete book')
+      await typeName(dialog, NAME)
+      await userEvent.click(submit(dialog, 'Delete for good'))
+      await waitFor(() => expect(server.sent).toHaveLength(1))
+
+      // As when the server has closed the book's windows, and this one finds no book to show.
+      act(() => turnToBook(null))
+      release()
+
+      await screen.findByRole('heading', { name: 'Your books' })
+      await waitFor(() => expect(screen.queryAllByRole('alert')).toHaveLength(warnings))
+    },
+  )
+
+  it('takes a name of 100 characters as the server counts them', async () => {
+    mount()
+    const dialog = await fromSettings('Rename')
+    const field = dialog.getByLabelText('Name')
+
+    fireEvent.change(field, { target: { value: '\u{1F4B0}'.repeat(101) } })
+
+    expect(field).toHaveValue('\u{1F4B0}'.repeat(100))
   })
 
   it('says that the last book is gone, without telling of sharing', async () => {
