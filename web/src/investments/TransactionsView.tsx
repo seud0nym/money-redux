@@ -1,7 +1,8 @@
 import { Text } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
 import { createColumnHelper } from '@tanstack/react-table'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef } from 'react'
+import type { RefObject } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import type { components } from '../api/schema'
 import { useMinorUnits } from '../api/useCurrencies'
@@ -12,10 +13,11 @@ import gridClasses from '../register/RegisterGrid.module.css'
 import type { Start } from '../register/place'
 import { ListControls, usePagedList } from '../register/usePagedList'
 import { useFormatLocale } from '../settings/FormatSettings'
-import { TransactionDetails } from './TransactionDetails'
 import { SplitMark, activityName, priceText, quantityText } from './txnText'
 import { INVESTMENT_TXNS } from './useInvestmentTxns'
 import type { InvestmentTxn } from './useInvestmentTxns'
+import { useInvestmentPanel } from './useInvestmentPanel'
+import type { InvestmentPanel } from './useInvestmentPanel'
 
 type Account = components['schemas']['AccountSummary']
 
@@ -40,7 +42,9 @@ const TWO_LINES = 48
 const NUMERIC = new Set(['quantity', 'price', 'total'])
 
 /**
- * An investment account's transactions, the account's value, and the details of the one selected.
+ * An investment account's transactions, the account's value, and the form under them: a new
+ * transaction, the row selected, or the row being edited (Enter or a double click on a row; Delete
+ * deletes one).
  *
  * @param start the transaction to open at, rather than the newest
  */
@@ -50,14 +54,12 @@ export function TransactionsView({ account, start }: { account: Account; start?:
   const units = useMinorUnits().data
   const list = usePagedList(INVESTMENT_TXNS, account.uid ?? '', start)
   const { currency, rows, shownKey } = list
-  // The row shown below: the one the grid opens at, until another is selected.
-  const [selected, setSelected] = useState<{ key: string; uid?: string }>()
-  if (currency !== undefined && selected?.key !== shownKey) {
-    const { startAt, landing } = list.grid
-    const at = rows.find((r) => r.uid === startAt) ?? rows.at(landing === 'end' ? -1 : 0)
-    setSelected({ key: shownKey, uid: at?.uid })
-  }
-  const shown = rows.find((r) => r.uid === selected?.uid)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const panel = useInvestmentPanel(account, gridRef, rows, {
+    units,
+    locale,
+    show: start && start !== 'not-found' ? start.uid : undefined,
+  })
 
   return (
     <>
@@ -70,7 +72,8 @@ export function TransactionsView({ account, start }: { account: Account; start?:
             currency={currency}
             digits={units(currency)}
             locale={locale}
-            onSelect={(row) => setSelected({ key: shownKey, uid: row.uid })}
+            panel={panel}
+            gridRef={gridRef}
           />
           {list.empty && <Text c="dimmed">{t('investments.txns.empty')}</Text>}
           {rows.some((r) => r.splitAdjusted) && (
@@ -93,11 +96,9 @@ export function TransactionsView({ account, start }: { account: Account; start?:
               ]}
             />
           </Text>
-          {shown && (
-            <TransactionDetails row={shown} currency={currency} units={units} locale={locale} />
-          )}
         </>
       )}
+      {panel.element}
     </>
   )
 }
@@ -107,13 +108,15 @@ function Grid({
   currency,
   digits,
   locale,
-  onSelect,
+  panel,
+  gridRef,
 }: {
   list: ReturnType<typeof usePagedList<InvestmentTxn>>
   currency: string
   digits: number
   locale?: string
-  onSelect: (row: InvestmentTxn) => void
+  panel: InvestmentPanel
+  gridRef: RefObject<HTMLDivElement | null>
 }) {
   const { t } = useTranslation()
   // Read before the first paint, not after it: the columns would jump.
@@ -207,7 +210,10 @@ function Grid({
       }
       rowHeight={narrow ? TWO_LINES : undefined}
       className={narrow ? gridClasses.compact : undefined}
-      onSelect={onSelect}
+      onSelect={panel.select}
+      onEdit={panel.edit}
+      onDelete={panel.remove}
+      gridRef={gridRef}
     />
   )
 }

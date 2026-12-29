@@ -195,6 +195,7 @@ final class InvestmentTxnsHandler {
             TXN.MEMO,
             TXN.CLEARED_STATE,
             TXN.IS_VOID,
+            TXN.REVISION,
             INVESTMENT_TXN.SECURITY_ID,
             INVESTMENT_TXN.ACTIVITY,
             INVESTMENT_TXN.QUANTITY_E8,
@@ -263,7 +264,8 @@ final class InvestmentTxnsHandler {
             ? null
             : new RegisterTransfer(
                 r.get(OTHER_ACCOUNT.UID), r.get(OTHER_ACCOUNT.NAME), r.get(OTHER_TXN.UID)),
-        cash);
+        cash,
+        r.get(TXN.REVISION));
   }
 
   /** A price or total: 0 is stored where Money, or the app, has none for the activity. */

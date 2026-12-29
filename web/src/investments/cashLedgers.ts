@@ -37,3 +37,33 @@ export function cashLedgers(
   const own = listed ? [{ account: investment, own: true, newEntries: open.length === 0 }] : []
   return investment.closed ? [...open, ...closed, ...own] : [...open, ...own, ...closed]
 }
+
+/**
+ * The accounts that the cash of an investment transaction can come from or go to: open ones in the
+ * same currency, and the investment account itself while no open cash account is linked to it.
+ *
+ * @param current where it is now, which is always one of them
+ */
+export function cashChoices(investment: Account, all: Account[], current?: string): Account[] {
+  const linked = linkedCash(investment, all).some((a) => !a.closed)
+  return all.filter(
+    (a) =>
+      a.uid === current ||
+      (a.uid === investment.uid
+        ? !linked
+        : !a.closed &&
+          !a.valueOnly &&
+          a.kind !== 'investment' &&
+          a.currency === investment.currency),
+  )
+}
+
+/**
+ * Where the cash of a new investment transaction starts: the linked cash account that the Cash view
+ * opens at, or the investment account itself. Empty if the linked one is in another currency, as
+ * the user must then choose.
+ */
+export function startingCash(investment: Account, all: Account[]): string {
+  const [cash = investment] = linkedCash(investment, all).filter((a) => !a.closed)
+  return cash.currency === investment.currency ? (cash.uid ?? '') : ''
+}
