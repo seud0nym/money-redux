@@ -107,22 +107,30 @@ final class AccountNumbersHandler {
     if (keep == null) {
       throw RequestBody.badRequest(KEEP_FULL);
     }
-    ctx.json(
+    Saved saved =
         ServerApp.dsl(ctx)
             .transactionResult(
                 tx -> {
                   DSLContext db = tx.dsl();
                   // A write comes first, so that the transaction waits for its turn.
-                  db.update(BOOK).set(BOOK.KEEP_FULL_ACCOUNT_NUMBERS, keep ? 1L : 0L).execute();
+                  String uid =
+                      db.update(BOOK)
+                          .set(BOOK.KEEP_FULL_ACCOUNT_NUMBERS, keep ? 1L : 0L)
+                          .returning(BOOK.UID)
+                          .fetchOne(BOOK.UID);
                   if (!keep) {
                     db.update(ACCOUNT)
                         .setNull(ACCOUNT.ACCOUNT_NUMBER_SECRET)
                         .where(ACCOUNT.ID.in(withNumber(db)))
                         .execute();
                   }
-                  return read(db);
-                }));
+                  return new Saved(uid, read(db));
+                });
+    ServerApp.changed(ctx, ChangeMessage.BOOK, saved.bookUid(), ChangeMessage.UPDATED);
+    ctx.json(saved.setting());
   }
+
+  private record Saved(String bookUid, AccountNumberSetting setting) {}
 
   @OpenApi(
       path = NUMBER_PATH,

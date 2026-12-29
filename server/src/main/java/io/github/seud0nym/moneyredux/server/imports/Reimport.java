@@ -1702,7 +1702,8 @@ final class Reimport {
    * The end of the account number, and the whole one when the book keeps them, on each imported
    * account whose number was read from Money (D15). One with no number in Money, or one that could
    * not be read, keeps what the app has. A change on a row not otherwise written counts as an
-   * update, and as a replaced app edit where the row was edited in the app and had a number.
+   * update, and as a replaced app edit where the row was edited in the app and had other last four;
+   * a whole number filled in or removed replaces no edit.
    *
    * @return the ids of the rows counted here
    */

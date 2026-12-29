@@ -1253,7 +1253,8 @@ verify an import and never joined on by app code. Other importers add their own 
   (`fullNumberKept`). Everyone who may open the book may reveal it, until version 1 gives each user a wrap (question 13).
 - Turning it off clears every number in the same transaction. As with anything deleted from a plain book, the bytes can
   stay in unused parts of the file until SQLite writes over them, and earlier backups keep the numbers. It is a write to those
-  accounts, so a re-import that then changes one counts it as a replaced app edit.
+  accounts, so a re-import that then changes one of their other
+  fields counts a replaced app edit. Filling a whole number in again does not count as one: it replaces nothing.
 - Changing the last four in the app clears the number, which is then another account's.
 - In a book that is not encrypted the numbers can be read by whoever has the file; Settings says so (question 20).
 

@@ -13,6 +13,7 @@ import {
 import { BUILD_HEADER, webBuild } from '../api/webBuild'
 import { bookHeaders, bookQuery, bookTurnedLater, noteShownBook, shownBook } from '../api/whichBook'
 import { refreshAfterBill } from '../bills/useBills'
+import { ACCOUNT_NUMBERS_KEY } from '../settings/useAccountNumbers'
 import {
   applyBookStatus,
   BOOK_STATE_KEY,
@@ -354,9 +355,11 @@ export function useImportEvents(): boolean {
           }
           return
         }
-        // The book was renamed.
+        // The book was renamed, or its choice to keep full account numbers changed.
         if (message.type === 'change' && message.entity === 'book') {
-          void client.invalidateQueries({ queryKey: BOOKS_KEY })
+          for (const key of [BOOKS_KEY, ACCOUNT_NUMBERS_KEY, ['account']]) {
+            void client.invalidateQueries({ queryKey: key })
+          }
           return
         }
         // A statement changed, and with it the cleared state of its account's transactions.

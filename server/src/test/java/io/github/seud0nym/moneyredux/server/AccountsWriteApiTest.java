@@ -1,5 +1,6 @@
 package io.github.seud0nym.moneyredux.server;
 
+import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -138,11 +139,14 @@ class AccountsWriteApiTest {
     assertEquals(
         400, send("PUT", "/api/book/account-numbers", "{\"keepFull\":\"CANARY\"}").status());
 
+    List<String> seen = listen();
     assertTrue(
         send("PUT", "/api/book/account-numbers", "{\"keepFull\":true}")
             .body()
             .get("keepFull")
             .asBoolean());
+    String bookUid = book.dsl().select(BOOK.UID).from(BOOK).fetchOne(BOOK.UID);
+    awaitMessageAbout(seen, bookUid);
     String body = body("CANARY_P", "bank", ",\"accountNumberLast4\":\"0042\"");
     String uid = create(body).body().get("uid").asText();
     String other = create(body("CANARY_Q", "bank", "")).body().get("uid").asText();
