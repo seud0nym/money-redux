@@ -18,16 +18,16 @@ public final class AccountNumbers {
   public static final String MARKER_NAME = "_MoneyRedux";
 
   /**
-   * The number the user gives the marker account. Longer than any number Money is known to hold:
-   * Money may keep only the start of it, which then still covers every other account's number.
+   * The number the user gives the marker account: 40 digits, the most Money keeps, so it covers
+   * every other account's number.
    */
-  public static final String MARKER_NUMBER = "01234567890123456789012345678901234567890123456789";
+  public static final String MARKER_NUMBER = "0123456789012345678901234567890123456789";
 
   /**
-   * Punctuation a real number can have. {@code :;<=>?} are left out on purpose: a digit unscrambled
-   * with a wrong key turns into one of them, or into another digit.
+   * What a digit turns into when unscrambled with a wrong digit in the key, if not into another
+   * digit.
    */
-  private static final String PUNCTUATION = " -./()#*_,+&\\'";
+  private static final String KEY_SYMBOLS = ":;<=>?";
 
   private static final int KEPT = 4;
 
@@ -37,7 +37,7 @@ public final class AccountNumbers {
     NO_MARKER,
     /** The marker account has no number, so there is no key. */
     MARKER_WITHOUT_NUMBER,
-    /** The marker's number is not the one given: some other number unscrambles to nonsense. */
+    /** The marker's number is not the one given: half the numbers or more turn to nonsense. */
     MARKER_NUMBER_WRONG,
     UNLOCKED
   }
@@ -47,7 +47,7 @@ public final class AccountNumbers {
     /** Money has no number for the account. */
     NONE,
     DECODED,
-    /** Money has a number, but it could not be unscrambled (up to its end). */
+    /** Money has a number, but it could not be read (up to its end). */
     LOCKED;
 
     String sql() {
@@ -68,8 +68,19 @@ public final class AccountNumbers {
     }
   }
 
+  /**
+   * Why numbers were not read, though there is a key: counts, to tell the causes apart from a log.
+   *
+   * @param tooLong longer than the marker's number
+   * @param keySymbols with one of {@link #KEY_SYMBOLS}, as a wrong key gives
+   * @param notLatin with a character outside Latin-1, as another way of scrambling would give
+   */
+  record Unread(int tooLong, int keySymbols, int notLatin) {
+    static final Unread NONE = new Unread(0, 0, 0);
+  }
+
   /** {@code byAccount} has every account but the key holders, by hacct. */
-  record Result(Outcome outcome, Map<Long, Number> byAccount) {
+  record Result(Outcome outcome, Map<Long, Number> byAccount, Unread unread) {
     int count(State state) {
       return (int) byAccount.values().stream().filter(n -> n.state() == state).count();
     }
@@ -106,27 +117,45 @@ public final class AccountNumbers {
       }
     }
     if (key == null) {
-      return new Result(marker ? Outcome.MARKER_WITHOUT_NUMBER : Outcome.NO_MARKER, out);
+      return new Result(
+          marker ? Outcome.MARKER_WITHOUT_NUMBER : Outcome.NO_MARKER, out, Unread.NONE);
     }
     if (key.length() > markerNumber.length()) {
-      return new Result(Outcome.MARKER_NUMBER_WRONG, out);
+      return new Result(Outcome.MARKER_NUMBER_WRONG, out, Unread.NONE);
     }
     key = xor(key, markerNumber);
     Map<Long, Number> decoded = new HashMap<>();
+    int scrambledNumbers = 0;
+    int tooLong = 0;
+    int keySymbols = 0;
+    int notLatin = 0;
     for (Map.Entry<Long, Number> e : out.entrySet()) {
       if (e.getValue().state() == State.NONE) {
         decoded.put(e.getKey(), Number.NONE);
         continue;
       }
+      scrambledNumbers++;
       String number = scrambled.get(e.getKey());
       String plain = xor(number, key);
-      if (!plausible(plain)) {
-        // One that is nonsense means the key is wrong, so the others cannot be trusted either.
-        return new Result(Outcome.MARKER_NUMBER_WRONG, out);
+      Number read = Number.LOCKED;
+      if (plain.chars().anyMatch(c -> c > 0xFF)) {
+        notLatin++;
+      } else if (plain.chars().anyMatch(c -> KEY_SYMBOLS.indexOf(c) >= 0)) {
+        keySymbols++;
+      } else if (number.length() > key.length()) {
+        tooLong++;
+      } else {
+        read = last4(plain);
       }
-      decoded.put(e.getKey(), number.length() > key.length() ? Number.LOCKED : last4(plain));
+      decoded.put(e.getKey(), read);
     }
-    return new Result(Outcome.UNLOCKED, decoded);
+    Unread unread = new Unread(tooLong, keySymbols, notLatin);
+    // One number of nonsense is that number's own oddity. With a wrong key most are nonsense, and
+    // those that are not cannot be trusted either.
+    int nonsense = keySymbols + notLatin;
+    return nonsense > 0 && nonsense * 2 >= scrambledNumbers
+        ? new Result(Outcome.MARKER_NUMBER_WRONG, out, unread)
+        : new Result(Outcome.UNLOCKED, decoded, unread);
   }
 
   private static Number last4(String plain) {
@@ -135,12 +164,6 @@ public final class AccountNumbers {
     return kept.isEmpty()
         ? Number.NONE
         : new Number(State.DECODED, kept.substring(Math.max(0, kept.length() - KEPT)));
-  }
-
-  private static boolean plausible(String plain) {
-    return plain
-        .chars()
-        .allMatch(c -> (c < 0x100 && Character.isLetterOrDigit(c)) || PUNCTUATION.indexOf(c) >= 0);
   }
 
   /** As long as the shorter of the two. */

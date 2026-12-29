@@ -484,6 +484,9 @@ public final class Stager {
         .with(Field.ACCOUNT_NUMBERS, t.accountNumbers().outcome())
         .with(Field.DECODED, t.accountNumbers().count(AccountNumbers.State.DECODED))
         .with(Field.LOCKED, t.accountNumbers().count(AccountNumbers.State.LOCKED))
+        .with(Field.TOO_LONG, t.accountNumbers().unread().tooLong())
+        .with(Field.KEY_SYMBOLS, t.accountNumbers().unread().keySymbols())
+        .with(Field.NOT_LATIN, t.accountNumbers().unread().notLatin())
         .emit();
     for (Map.Entry<Long, CardPayments.CodeCount> e : t.cardPayments().byCode().entrySet()) {
       log.event(Code.STAGE_CARD_PAYMENT)

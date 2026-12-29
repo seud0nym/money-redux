@@ -85,7 +85,7 @@ One row per Money account (`ACCT`), open or closed. The `_MoneyRedux` marker acc
 | `statement_day` | yes | Version 11. The day of the month a credit card's statement closes, 1 to 31 (a shorter month closes on its last day) or -1 for the last day of every month. Money has no such setting: it is worked out from the statement the card was last balanced against, so it is null for a card never balanced (counted when the card is paid in full) and on other kinds |
 | `last_statement_on` | yes | Version 11. The end date of that statement (`ACCT.dtEndRec`). Null exactly when `statement_day` is |
 | `src_cpm` | yes | Version 11. Raw `ACCT.cpm`, on every kind; null when the file has no such column |
-| `account_number_state` | no | Version 15. `none`: Money has no number for the account. `decoded`: `account_number_last4` has its end. `locked`: Money has one that could not be read, as the file has no `_MoneyRedux` account, or that account has the wrong number or a shorter one |
+| `account_number_state` | no | Version 15. `none`: Money has no number for the account. `decoded`: `account_number_last4` has its end. `locked`: Money has one that could not be read, as the file has no `_MoneyRedux` account, that account has the wrong number, or this number is unusual (a character outside Latin-1, or one of `:;<=>?`) |
 | `account_number_last4` | yes | Version 15. **Sensitive: never log or report it.** The last four letters and digits of the account number (`ACCT.mNum`), fewer if it has fewer. Set exactly when the state is `decoded`. The full number is not staged |
 
 The cash balance of an account is `opening_balance_cents` plus every non-void `txn.amount_cents`

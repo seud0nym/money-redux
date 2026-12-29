@@ -78,6 +78,19 @@ class AccountNumbersTest {
   }
 
   @Test
+  void anOddNumberOrTwoDoNotStopTheOthers() {
+    Result r =
+        decode("_MoneyRedux", MARKER, "1234", "No: 5678", "12\u4e2d4", "9876", "A@b, 4321\r\n");
+    assertEquals(Outcome.UNLOCKED, r.outcome());
+    assertEquals("1234", r.byAccount().get(1L).last4());
+    assertEquals(State.LOCKED, r.byAccount().get(2L).state());
+    assertEquals(State.LOCKED, r.byAccount().get(3L).state());
+    assertEquals("9876", r.byAccount().get(4L).last4());
+    assertEquals("4321", r.byAccount().get(5L).last4());
+    assertEquals(new AccountNumbers.Unread(0, 1, 1), r.unread());
+  }
+
+  @Test
   void withoutAMarkerOrItsNumberNumbersStayLocked() {
     assertLocked(Outcome.NO_MARKER, 2, decode("CANARY_0", MARKER, "1234"));
     assertLocked(Outcome.MARKER_WITHOUT_NUMBER, 1, decode("_MoneyRedux", null, "1234"));
