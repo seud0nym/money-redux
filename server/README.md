@@ -786,7 +786,8 @@ HTTP by the integration tests (`TransactionsApiTest`).
   is, whatever the version sent, so a retry after a lost answer is safe. Refused (409): `TXN_MOVE_KIND` (an opening
   balance or a valuation), `INVESTMENT_TXN`, `TXN_MOVE_ACCOUNT` (either account is an investment account or kept by
   valuation), `TXN_MOVE_CLOSED` and `TXN_MOVE_CURRENCY`; and `TRANSFER_SAME_ACCOUNT` (400) when the account is at the
-  other side of one of its transfers. A `reconciled` one asks as above, and leaves its statement (decision D22).
+  other side of one of its transfers. A `reconciled` one asks as above, and leaves its statement (decision D22): one
+  that a statement in the app reconciled is then `cleared`, and one that Money reconciled stays `reconciled`.
 - An amount names the currency it was entered in, so that one begun before its account's currency changed is not saved
   in the new one (decision D21): `currencyCode` on a transaction, a valuation, a statement and a schedule that has an
   account, and `transferCurrencyCode` with a split's `transferAmountCents`. When it is not the account's currency now, the request is
