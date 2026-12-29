@@ -1,6 +1,6 @@
 import { Autocomplete, Group, Text } from '@mantine/core'
 import type { AutocompleteProps } from '@mantine/core'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PickedSecurity } from './entryDraft'
@@ -71,6 +71,7 @@ export function SecurityPicker({
   const all = securities.data
   // The name the dialog starts with, while it is open.
   const [creating, setCreating] = useState<string>()
+  const field = useRef<HTMLInputElement>(null)
   const query = text === picked?.name ? '' : text.trim()
   const matches = useMemo(() => matchSecurities(all ?? [], query), [all, query])
   const byUid = useMemo(() => new Map(matches.map((s) => [s.uid, s])), [matches])
@@ -90,6 +91,7 @@ export function SecurityPicker({
   return (
     <>
       <Autocomplete
+        ref={field}
         label={label}
         value={text}
         data={data}
@@ -113,7 +115,8 @@ export function SecurityPicker({
           return (
             <Group gap="xs">
               <span>{s.name}</span>
-              <Text span size="xs" c="dimmed">
+              {/* Not dimmed, which cannot be read on the option selected. */}
+              <Text span size="xs" opacity={0.8}>
                 {[s.symbol, tag && t(`securities.${tag}`)].filter(Boolean).join(' ')}
               </Text>
             </Group>
@@ -126,7 +129,10 @@ export function SecurityPicker({
             security={null}
             start={{ name: creating, currencyCode: currency }}
             onSaved={pick}
-            onClose={() => setCreating(undefined)}
+            onClose={() => {
+              setCreating(undefined)
+              field.current?.focus()
+            }}
           />
         </div>
       )}

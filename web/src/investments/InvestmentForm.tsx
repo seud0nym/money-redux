@@ -191,8 +191,7 @@ function Fields({
     return (
       <TextInput
         key={which}
-        className={classes.figure}
-        data-figure={which}
+        className={`${classes.figure} ${classes[which]}`}
         label={label}
         inputMode="decimal"
         value={value && value + marked}

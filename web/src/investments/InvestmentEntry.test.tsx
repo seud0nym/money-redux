@@ -414,6 +414,7 @@ describe('finding the investment', () => {
     expect(within(dialog).getByLabelText('Currency')).toHaveValue('USD')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save security' }))
     await waitFor(() => expect(field('Investment')).toHaveValue('Canary New'))
+    expect(field('Investment')).toHaveFocus()
     expect(sent('POST').path).toBe('/api/securities')
 
     await fill({ Quantity: '1', Price: '2' })

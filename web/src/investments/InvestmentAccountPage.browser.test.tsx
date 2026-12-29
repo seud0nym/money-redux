@@ -1,7 +1,7 @@
 // An investment account's views on a phone, in a real browser. InvestmentAccountPage.test.tsx covers
 // the behaviour.
 import { QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
@@ -159,6 +159,10 @@ describe('the form under the investment transactions', () => {
     const entry = await form('New investment transaction')
     const { height } = entry.getBoundingClientRect()
     const activity = entry.querySelector<HTMLSelectElement>('select')!
+    const total = () => within(entry).getByLabelText('Total').getBoundingClientRect().left
+    const place = total()
+    await userEvent.selectOptions(activity, 'interest')
+    expect(total()).toBe(place)
     for (const name of ['dividend', 'remove_shares', 'reinvest_interest', 'add_shares']) {
       await userEvent.selectOptions(activity, name)
       expect(entry.getBoundingClientRect().height).toBe(height)

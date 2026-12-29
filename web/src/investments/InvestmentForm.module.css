@@ -31,19 +31,19 @@
 }
 
 /* Each figure keeps its place when the activity has not the others. */
-.figure[data-figure='quantity'] {
+.quantity {
   grid-column: 2;
 }
 
-.figure[data-figure='price'] {
+.price {
   grid-column: 3;
 }
 
-.figure[data-figure='commission'] {
+.commission {
   grid-column: 4;
 }
 
-.figure[data-figure='total'] {
+.total {
   grid-column: 5;
 }
 
@@ -53,7 +53,7 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 
-  .figure[data-figure] {
+  .figure {
     grid-column: auto;
   }
 
