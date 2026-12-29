@@ -119,7 +119,10 @@ public enum ErrorCode {
   SPLITS_DO_NOT_SUM,
   /** The uid in {@code field} names no row of the kind the field needs. */
   UNKNOWN_REFERENCE,
-  /** A transfer line names its own transaction's account. */
+  /**
+   * A transfer line names its own transaction's account, or a transaction would move to the account
+   * at the other side of one of its transfers.
+   */
   TRANSFER_SAME_ACCOUNT,
   /**
    * A transfer's other amount is missing (the currencies differ), does not match (the currencies
@@ -133,6 +136,20 @@ public enum ErrorCode {
    * split transaction: edit it from that transaction.
    */
   TRANSFER_IN_SPLIT,
+  /**
+   * Moving a transaction: it is an opening balance or a valuation, which belongs to its account.
+   * HTTP 409.
+   */
+  TXN_MOVE_KIND,
+  /**
+   * Moving a transaction: the account it is in, or the one it would go to, is an investment account
+   * or is kept by valuation. HTTP 409.
+   */
+  TXN_MOVE_ACCOUNT,
+  /** Moving a transaction: the account it would go to is closed. HTTP 409. */
+  TXN_MOVE_CLOSED,
+  /** Moving a transaction: the account it would go to is in another currency. HTTP 409. */
+  TXN_MOVE_CURRENCY,
   /**
    * An investment activity, or a transaction holding one's cash, cannot be changed here. Nor can a
    * short sale or a transfer of shares as an investment transaction: they only come from Money.
@@ -166,14 +183,15 @@ public enum ErrorCode {
   UID_IN_USE,
   /**
    * Transactions, and discarding or undoing a statement: the request would change the amount, the
-   * void flag or the cleared state of a reconciled transaction, or delete one; it may be the other
-   * side of a transfer. Nothing was written. Ask the user, then send the request again with {@code
-   * confirmReconciled} set to {@code confirm}, a number that stands for these transactions on these
-   * statements: when they are no longer the same, the request is refused again. Other parameters:
-   * {@code count}, how many such transactions there are; {@code statementOn}, the dates of the
-   * finished statements they are on, which would become unfinished, separated by commas; {@code
-   * accountUid}, those statements' accounts in the same order; {@code withoutStatement}, how many
-   * of them are on no statement, as those that Money reconciled are. HTTP 409.
+   * void flag or the cleared state of a reconciled transaction, delete one or move one to another
+   * account; it may be the other side of a transfer. Nothing was written. Ask the user, then send
+   * the request again with {@code confirmReconciled} set to {@code confirm}, a number that stands
+   * for these transactions on these statements: when they are no longer the same, the request is
+   * refused again. Other parameters: {@code count}, how many such transactions there are; {@code
+   * statementOn}, the dates of the finished statements they are on, which would become unfinished,
+   * separated by commas; {@code accountUid}, those statements' accounts in the same order; {@code
+   * withoutStatement}, how many of them are on no statement, as those that Money reconciled are.
+   * HTTP 409.
    */
   TXN_RECONCILED,
   /** Statements: an investment account, or one kept by valuation, is not reconciled. HTTP 409. */

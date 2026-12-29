@@ -93,8 +93,10 @@ final class AppEntries {
    * both its sides: one between such an account and one made in the app takes its line out of the
    * transaction in the other account too, and so does one the app made from an imported line, which
    * Money's own line then replaces. An investment transaction and its cash go together too, and
-   * what it did to the tax lots is undone (D24). A finished statement in the other account that no
-   * longer balances without it is unfinished again.
+   * what it did to the tax lots is undone (D24). A transaction from Money that was moved to an
+   * account made in the app stays, for the re-import to move it back, but leaves that account's
+   * statements. A finished statement of an account made in the app that no longer balances is
+   * unfinished again.
    */
   void removeFromMoneysAccounts() {
     // What was ticked for one is on none from here (the schema's ON DELETE SET NULL). Money's
@@ -103,6 +105,13 @@ final class AppEntries {
         STATEMENT,
         db.deleteFrom(STATEMENT).where(STATEMENT.ACCOUNT_ID.in(moneysAccounts())).execute());
     Map<Long, Long> before = finishedDifferences();
+    StatementStore.leaveStatements(
+        db,
+        TXN.MNY_ID
+            .isNotNull()
+            .and(
+                TXN.ACCOUNT_ID.in(
+                    DSL.select(ACCOUNT.ID).from(ACCOUNT).where(ACCOUNT.MNY_ID.isNull()))));
     Set<Long> doomed =
         new LinkedHashSet<>(db.select(TXN.ID).from(TXN).where(inMoney()).fetchSet(TXN.ID));
     withTheirCash(doomed);

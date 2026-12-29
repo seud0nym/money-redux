@@ -651,6 +651,26 @@ public final class StatementStore {
     new StatementStore(dsl).setState(TXN.STATEMENT_ID.eq(id), CLEARED, id);
   }
 
+  /**
+   * Takes transactions that are leaving their account off its statements altogether (D22): what
+   * ticks them, the notes that they were cleared before, and the links to those a statement entered
+   * itself. Their cleared state stays, and no statement is made unfinished here.
+   */
+  public static void leaveStatements(DSLContext dsl, Condition txns) {
+    Select<Record1<Long>> ids = DSL.select(TXN.ID).from(TXN).where(txns);
+    dsl.deleteFrom(STATEMENT_CLEARED_BEFORE)
+        .where(STATEMENT_CLEARED_BEFORE.TXN_ID.in(ids))
+        .execute();
+    for (Entered e : Entered.values()) {
+      dsl.update(STATEMENT).setNull(e.link).where(e.link.in(ids)).execute();
+    }
+    dsl.update(TXN)
+        .setNull(TXN.STATEMENT_ID)
+        .where(txns)
+        .and(TXN.STATEMENT_ID.isNotNull())
+        .execute();
+  }
+
   // ---- the statement's own transactions --------------------------------------------------------
 
   /** Brings a transaction the statement enters in line with the details: null for none. */

@@ -2405,6 +2405,112 @@ class ReimportTest {
     assertEquals(0L, r.synced(SyncAction.MADE_UNFINISHED), "it was not finished");
   }
 
+  // ---- moved to another account in the app (issue #635) ----
+
+  /** What a move in the app leaves on the transaction: another account, later than the import. */
+  private void moveInApp(long txnId, long accountId) {
+    anHourSinceTheImport();
+    bk.dsl().update(TXN).set(TXN.ACCOUNT_ID, accountId).where(TXN.ID.eq(txnId)).execute();
+  }
+
+  private long accountOf(long txnId) {
+    return bk.dsl().fetchSingle(TXN, TXN.ID.eq(txnId)).getAccountId();
+  }
+
+  @Test
+  void aTransactionMovedInTheAppGoesBackToMoneysAccount() {
+    run(money());
+    long txn = id(TXN, 1006);
+    moveInApp(txn, id(ACCOUNT, 104));
+
+    ImportResult r = run(money());
+
+    assertEquals(id(ACCOUNT, 101), accountOf(txn));
+    assertEquals(1L, r.synced("txn", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(1L, countsJson(r.importRunId(), "$.replaced_app_edits"));
+  }
+
+  @Test
+  void aSideOfATransferMovedInTheAppGoesBackStillPaired() {
+    run(money());
+    long out = id(TXN, 1003);
+    long outLine = lineId(out, 0);
+    long inLine = lineId(id(TXN, 1004), 0);
+    moveInApp(out, id(ACCOUNT, 105));
+    long heldOther = revision(1004);
+    long heldElsewhere = revision(1006);
+
+    ImportResult r = run(money());
+
+    assertEquals(id(ACCOUNT, 101), accountOf(out));
+    // It names the account the transfer was moved to: saved, it would make the transfer again
+    // there.
+    assertNotEquals(heldOther, revision(1004), "an editor of the other side is refused");
+    assertEquals(heldElsewhere, revision(1006), "a transaction left unchanged keeps its version");
+    assertEquals(1L, r.synced("txn", SyncAction.REPLACED_APP_EDITS));
+    assertEquals(
+        List.of(inLine, outLine),
+        Stream.of(outLine, inLine)
+            .map(
+                line -> bk.dsl().fetchSingle(TXN_SPLIT, TXN_SPLIT.ID.eq(line)).getTransferSplitId())
+            .toList());
+  }
+
+  @Test
+  void aMovedTransactionLeavesTheFinishedStatementOfTheAppAccountItWasIn() {
+    run(money());
+    long own = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long txn = id(TXN, 1006);
+    moveInApp(txn, own);
+    long kept = appTxn(own, null, null, 40);
+    long finished = statement(own, "2024-02-29", -60, "done");
+    tick(txn, finished);
+    tick(kept, finished);
+    noteClearedBefore(txn, finished);
+
+    ImportResult r = run(money());
+
+    assertEquals(id(ACCOUNT, 101), accountOf(txn));
+    assertEquals(Arrays.asList("uncleared", null), clearedOf(txn));
+    assertEquals(0, bk.dsl().fetchCount(STATEMENT_CLEARED_BEFORE));
+    assertEquals("open", statementOf(finished).getStatus());
+    assertEquals(List.of("cleared", finished), clearedOf(kept));
+    assertEquals(1L, r.synced("statement", SyncAction.MADE_UNFINISHED));
+  }
+
+  @Test
+  void aMovedTransactionLeavesTheUnfinishedStatementOfTheAppAccountItWasIn() {
+    run(money());
+    long own = appAccount("CANARY_APP_ACCOUNT", "cash");
+    long txn = id(TXN, 1006);
+    moveInApp(txn, own);
+    long kept = appTxn(own, null, null, 40);
+    long open = statement(own, "2024-02-29", -60, "open");
+    tick(txn, open);
+    tick(kept, open);
+
+    ImportResult r = run(money());
+
+    assertEquals(id(ACCOUNT, 101), accountOf(txn));
+    assertEquals(Arrays.asList("uncleared", null), clearedOf(txn));
+    assertEquals("open", statementOf(open).getStatus());
+    assertEquals(List.of("cleared", open), clearedOf(kept));
+    assertEquals(0L, r.synced(SyncAction.MADE_UNFINISHED));
+  }
+
+  @Test
+  void aTransactionMovedIntoAnAccountSinceGoneFromMoneyComesBackAndTheAccountGoes() {
+    run(money());
+    long txn = id(TXN, 1006);
+    moveInApp(txn, id(ACCOUNT, 105));
+
+    ImportResult r = run(money().exec("delete from account where id = 105"));
+
+    assertEquals(id(ACCOUNT, 101), accountOf(txn));
+    assertEquals(1L, r.synced("account", SyncAction.DELETED));
+    assertEquals(0, bk.dsl().fetchCount(ACCOUNT, ACCOUNT.MNY_ID.eq(105L)));
+  }
+
   @Test
   void anAccountMadeInTheAppThatBecomesMoneysLosesItsStatements() {
     run(money());
