@@ -63,11 +63,12 @@ import org.jooq.impl.DSL;
  * are written together, by {@link InvestmentTxnStore}.
  *
  * <p>A {@code reconciled} transaction is what a statement or Money said (D22). A write that would
- * change its amount or whether it is void, delete it or take it out of that state is refused
- * ({@link ErrorCode#TXN_RECONCILED}) until the request confirms it, whether it is the transaction
- * named or the other side of one of its transfers. Then the finished statements those transactions
- * are on become unfinished in the same write ({@link StatementStore#makeUnfinished}). Every other
- * field changes freely. Only finishing a statement makes a transaction {@code reconciled}.
+ * change its amount or whether it is void, delete it, move it to another account or take it out of
+ * that state is refused ({@link ErrorCode#TXN_RECONCILED}) until the request confirms it, whether
+ * it is the transaction named or the other side of one of its transfers. Then the finished
+ * statements those transactions are on become unfinished in the same write ({@link
+ * StatementStore#makeUnfinished}). Every other field changes freely. Only finishing a statement
+ * makes a transaction {@code reconciled}.
  *
  * <p>Concurrency is optimistic. A transaction's version is its {@code revision}, which the {@code
  * txn_updated} trigger moves on every update of the row's data. An update or delete names the
@@ -96,6 +97,9 @@ public final class TxnStore {
     this.dsl = dsl;
     this.classifications = new ClassificationStore(dsl);
   }
+
+  /** An account as a move needs it. */
+  private record MoveAcct(long id, String currency, boolean closed, boolean takesMoves) {}
 
   /** An account as a transfer needs it. */
   private record Acct(long id, String currency) {}
@@ -676,6 +680,67 @@ public final class TxnStore {
     dsl.deleteFrom(TXN).where(TXN.ID.in(all.keySet())).execute();
   }
 
+  /**
+   * Moves the transaction to another open account, if it is still at the version given. Everything
+   * else about it stays, its uid, lines and classifications included, and so does the pair of each
+   * of its transfers: the other side is not changed, though its version moves on, as it shows this
+   * side's account. The transaction leaves every statement of the account it was in (D22), so one
+   * that a statement made reconciled is {@code cleared} after the move.
+   *
+   * <p>A transaction that is in the account already is returned as it is, whatever the version, so
+   * a retry after a lost answer is safe.
+   *
+   * @param confirmed as for {@link #update}
+   */
+  TxnDetail move(String uid, long version, String accountUid, Long confirmed) {
+    lockForWrite();
+    TxnRecord t = txn(uid);
+    MoveAcct to = moveAccount(ACCOUNT.UID.eq(accountUid));
+    if (to != null && to.id() == t.getAccountId()) {
+      return detail(t.getId());
+    }
+    requireVersion(t, version);
+    if (to == null) {
+      throw unknown("accountUid");
+    }
+    List<TxnSplitRecord> lines = linesOf(t);
+    refuseInvestment(t, lines);
+    if (!STANDARD.equals(t.getKind())) {
+      throw conflict(ErrorCode.TXN_MOVE_KIND);
+    }
+    MoveAcct from = moveAccount(ACCOUNT.ID.eq(t.getAccountId()));
+    if (!from.takesMoves() || !to.takesMoves()) {
+      throw conflict(ErrorCode.TXN_MOVE_ACCOUNT);
+    }
+    if (to.closed()) {
+      throw conflict(ErrorCode.TXN_MOVE_CLOSED);
+    }
+    if (!to.currency().equals(from.currency())) {
+      throw conflict(ErrorCode.TXN_MOVE_CURRENCY);
+    }
+    for (TxnSplitRecord s : lines) {
+      if (s.getTransferSplitId() == null) {
+        continue;
+      }
+      TxnRecord other = otherSide(s).txn();
+      refuseInvestment(other, linesOf(other));
+      if (other.getAccountId() == to.id()) {
+        throw new ApiException(400, ErrorCode.TRANSFER_SAME_ACCOUNT, Map.of("field", "accountUid"));
+      }
+    }
+    changeReconciled(isReconciled(t) ? List.of(t) : List.of(), confirmed);
+
+    StatementStore.leaveStatements(dsl, TXN.ID.eq(t.getId()));
+    t.refresh();
+    t.setAccountId(to.id());
+    // The id its old account's institution gave it means nothing in another account, and could be
+    // the id of another transaction there.
+    put(t, TXN.EXTERNAL_ID, null);
+    t.update();
+    touch(t.getId());
+    return detail(t.getId());
+  }
+
   /** The uids of the finished statements that this store's writes made unfinished. */
   Set<String> madeUnfinished() {
     return madeUnfinished;
@@ -1033,6 +1098,24 @@ public final class TxnStore {
                 .from(ACCOUNT)
                 .where(ACCOUNT.UID.eq(u))
                 .fetchOne(r -> new Acct(r.value1(), r.value2())));
+  }
+
+  private MoveAcct moveAccount(Condition which) {
+    return dsl.select(
+            ACCOUNT.ID,
+            ACCOUNT.CURRENCY_CODE,
+            ACCOUNT.CLOSED_ON,
+            ACCOUNT.KIND,
+            ACCOUNT.IS_VALUE_ONLY)
+        .from(ACCOUNT)
+        .where(which)
+        .fetchOne(
+            r ->
+                new MoveAcct(
+                    r.value1(),
+                    r.value2(),
+                    r.value3() != null,
+                    !INVESTMENT.equals(r.value4()) && r.value5() == 0));
   }
 
   /**

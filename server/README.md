@@ -772,7 +772,7 @@ HTTP by the integration tests (`TransactionsApiTest`).
   included, moves on the version of the transaction and of the other side of each of its transfers, so an edit to
   either side makes an editor of the other side stale; an update that changes nothing keeps the version.
 - A `reconciled` transaction is changed only once the user confirms it (decision D22). A `PUT` or `DELETE` that would
-  change its amount, void or un-void it, delete it, or send another `clearedState` for it is refused with
+  change its amount, void or un-void it, delete it, move it to another account, or send another `clearedState` for it is refused with
   `TXN_RECONCILED` (409), whether it is the one named or the other side of one of its transfers. The parameters say what
   to ask: `count` transactions, on the finished statements dated `statementOn` in the accounts `accountUid` (lists
   separated by commas, in one order), and `withoutStatement` of them on none, as those that Money reconciled are. Send
@@ -780,6 +780,13 @@ HTTP by the integration tests (`TransactionsApiTest`).
   statements: the change and the statements becoming unfinished are one write, and each statement is announced. If they
   are no longer the same, the request is refused again with the new question. Other fields change with no question, and the
   transaction stays reconciled. No `POST` or `PUT` makes one `reconciled`; only finishing a statement does.
+- `POST /api/transactions/{uid}/move?version=` with `{"accountUid"}` moves a transaction to another open account. Its uid,
+  lines, classifications and every other field stay, except `external_id`, the old account's institution's own id. Both
+  sides of a transfer stay paired: the other side only moves its version on. One already in that account is answered as it
+  is, whatever the version sent, so a retry after a lost answer is safe. Refused (409): `TXN_MOVE_KIND` (an opening
+  balance or a valuation), `INVESTMENT_TXN`, `TXN_MOVE_ACCOUNT` (either account is an investment account or kept by
+  valuation), `TXN_MOVE_CLOSED` and `TXN_MOVE_CURRENCY`; and `TRANSFER_SAME_ACCOUNT` (400) when the account is at the
+  other side of one of its transfers. A `reconciled` one asks as above, and leaves its statement (decision D22).
 - An amount names the currency it was entered in, so that one begun before its account's currency changed is not saved
   in the new one (decision D21): `currencyCode` on a transaction, a valuation, a statement and a schedule that has an
   account, and `transferCurrencyCode` with a split's `transferAmountCents`. When it is not the account's currency now, the request is

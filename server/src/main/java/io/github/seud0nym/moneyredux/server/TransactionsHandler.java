@@ -12,19 +12,21 @@ import java.util.Set;
 
 /**
  * The write side of the register: {@code POST /api/accounts/{uid}/transactions} and {@code GET},
- * {@code PUT} and {@code DELETE} on {@code /api/transactions/{uid}}. Each request is one database
- * transaction, so a refused or failed request writes nothing. The rules, transfers and versions
- * included, are in {@link TxnStore}. {@code PUT} and {@code DELETE} take the version the editor
- * read ({@link TxnDetail#version()}) in the {@code version} query parameter, and refuse a stale
- * one. {@code POST} may carry the new transaction's uid, made by the client, so that a retry after
- * a lost response writes nothing new and gets the same answer ({@link TxnInput#uid()}). A {@code
- * PUT} or {@code DELETE} that would change a reconciled transaction is refused with {@link
+ * {@code PUT} and {@code DELETE} on {@code /api/transactions/{uid}}, and {@code POST
+ * /api/transactions/{uid}/move}. Each request is one database transaction, so a refused or failed
+ * request writes nothing. The rules, transfers and versions included, are in {@link TxnStore}.
+ * {@code PUT}, {@code DELETE} and a move take the version the editor read ({@link
+ * TxnDetail#version()}) in the {@code version} query parameter, and refuse a stale one. {@code
+ * POST} may carry the new transaction's uid, made by the client, so that a retry after a lost
+ * response writes nothing new and gets the same answer ({@link TxnInput#uid()}). A {@code PUT},
+ * {@code DELETE} or move that would change a reconciled transaction is refused with {@link
  * ErrorCode#TXN_RECONCILED} until {@code confirmReconciled} confirms it.
  */
 final class TransactionsHandler {
 
   static final String CREATE_PATH = "/api/accounts/{uid}/transactions";
   static final String ITEM_PATH = "/api/transactions/{uid}";
+  static final String MOVE_PATH = "/api/transactions/{uid}/move";
   static final String VERSION = "version";
   static final String CONFIRM_RECONCILED = "confirmReconciled";
 
@@ -193,6 +195,66 @@ final class TransactionsHandler {
             });
     madeUnfinished(ctx, unfinished);
     ctx.status(204);
+  }
+
+  @OpenApi(
+      path = MOVE_PATH,
+      methods = HttpMethod.POST,
+      operationId = "moveTransaction",
+      summary = "Move a transaction to another open account, keeping its lines and transfers",
+      tags = {"Transactions"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      queryParams = {
+        @OpenApiParam(
+            name = VERSION,
+            type = Long.class,
+            required = true,
+            description =
+                "The version read; a stale one is refused with STALE, unless the transaction is in"
+                    + " that account already"),
+        @OpenApiParam(
+            name = CONFIRM_RECONCILED,
+            type = Long.class,
+            description = CONFIRM_DESCRIPTION)
+      },
+      requestBody =
+          @OpenApiRequestBody(
+              required = true,
+              content = {@OpenApiContent(from = TxnMoveInput.class)}),
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = TxnDetail.class)}),
+        @OpenApiResponse(
+            status = "400",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "409",
+            content = {@OpenApiContent(from = ErrorBody.class)}),
+        @OpenApiResponse(
+            status = "415",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void move(Context ctx) {
+    String accountUid = RequestBody.read(ctx, TxnMoveInput.FIELDS).requiredString("accountUid");
+    long version = version(ctx);
+    Long confirmed = confirmReconciled(ctx);
+    String uid = ctx.pathParam("uid");
+    Set<String> unfinished = new LinkedHashSet<>();
+    TxnDetail out =
+        ServerApp.dsl(ctx)
+            .transactionResult(
+                tx -> {
+                  TxnStore store = new TxnStore(tx.dsl());
+                  TxnDetail t = store.move(uid, version, accountUid, confirmed);
+                  unfinished.addAll(store.madeUnfinished());
+                  return t;
+                });
+    madeUnfinished(ctx, unfinished);
+    ctx.json(out);
   }
 
   /** Tells the windows of the statements a committed write made unfinished. */

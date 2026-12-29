@@ -1479,6 +1479,10 @@ memo, would be in the book twice, as nothing can tell the two are one.
     longer balances without it, the statement is unfinished again, as D22 says for a changed transaction: its other
     transactions are `cleared` and still ticked. These are counted apart (`made_unfinished` under `statement`), and told
     to the user with the confirmation, but are not in the number confirmed, as nothing of theirs is removed.
+- A transaction from Money that was moved to another account in the app (issue #635) goes back to Money's account, like
+  any other edit of it. One that was moved to an account made in the app leaves that account's statements first, and a
+  finished one that no longer balances without it is unfinished again and counted as above. The `external_id` that the
+  move cleared does not come back, as Money has none.
 
 How it is done (`server/.../imports/Reimport`, issue #27):
 
@@ -2812,12 +2816,16 @@ account can be) and not accounts kept by valuation (`is_value_only`).
   again.
 - Only finishing a statement makes a transaction `reconciled`.
 - One moved to another account leaves the statement altogether: its `statement_id`, its `statement_cleared_before` row and
-  any fee, interest or adjustment link to it go with the move (`v_chk_statement_links`).
+  any fee, interest or adjustment link to it go with the move (`v_chk_statement_links`). It is `cleared` in its new
+  account, ready to be ticked there, unless Money had reconciled it (below).
 - The statement is then as if postponed: its other transactions are `cleared` and still ticked. Later finished statements
   are not touched. If another statement of the account is already unfinished, both are, and the older is opened first.
 - A statement unfinished again compares its opening balance with what is reconciled apart from later finished statements.
 - One that Money had reconciled is on no statement. The app still asks, nothing becomes unfinished, it stays
   `reconciled`, and the next statement's opening balance shows the difference.
+- What can be moved (issue #635): a `standard` transaction that holds no investment cash, between two accounts in one
+  currency that are neither investment accounts nor kept by valuation, into one that is open. Not to the account at the
+  other side of one of its transfers. The other side is not changed, so one that is reconciled is not asked about.
 
 **Paying a card.** After finishing a card's statement: pay now, or later, which does nothing. The amount is the closing balance for a card paid
 in full, else the minimum payment if one was entered, else what the user types, less payments made since the statement

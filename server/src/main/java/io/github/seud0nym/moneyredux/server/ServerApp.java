@@ -409,6 +409,7 @@ public final class ServerApp {
             cfg.routes.get(TransactionsHandler.ITEM_PATH, open(TransactionsHandler::get));
             cfg.routes.put(TransactionsHandler.ITEM_PATH, open(TransactionsHandler::update));
             cfg.routes.delete(TransactionsHandler.ITEM_PATH, open(TransactionsHandler::delete));
+            cfg.routes.post(TransactionsHandler.MOVE_PATH, open(TransactionsHandler::move));
           }
           cfg.routes.ws(
               WS_PATH,
