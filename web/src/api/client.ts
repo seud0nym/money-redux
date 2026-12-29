@@ -10,7 +10,7 @@ import {
 import { ApiError } from './errors'
 import type { paths } from './schema'
 import { BUILD_HEADER, webBuild } from './webBuild'
-import { bookHeaders, bookTurnedLater } from './whichBook'
+import { bookForgottenLater, bookHeaders, bookTurnedLater } from './whichBook'
 
 const client = createClient<paths>({ baseUrl: '' })
 
@@ -34,13 +34,14 @@ function forTheseScreens<F extends (...args: never[]) => Promise<unknown>>(send:
 /**
  * For a request that takes the window's own book away: the server closes the book's windows before
  * it answers, so the window may have turned by then, and what came of the request must still be
- * heard. An answer for another sign-in is refused, as ever.
+ * heard. An answer that comes after the session has ended, or for another sign-in, is refused.
  */
 function forThisSignIn<F extends (...args: never[]) => Promise<unknown>>(send: F): F {
   return (async (...args: Parameters<F>) => {
     const signedInAgain = signedInAgainLater()
+    const sessionEnded = bookForgottenLater()
     const answer = await send(...args)
-    if (signedInAgain()) throw new ApiError('UNAUTHORIZED')
+    if (signedInAgain() || sessionEnded()) throw new ApiError('UNAUTHORIZED')
     return answer
   }) as F
 }

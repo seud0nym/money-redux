@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { createQueryClient } from '../api/queryClient'
-import { shownBook, turnToBook } from '../api/whichBook'
+import { forgetShownBook, shownBook, turnToBook } from '../api/whichBook'
 import { createI18n } from '../i18n'
 import { BookGate } from './BookGate'
 import { BookSettings } from './BookActions'
@@ -346,6 +346,35 @@ describe('renaming and deleting a book', () => {
       await waitFor(() => expect(screen.queryAllByRole('alert')).toHaveLength(warnings))
     },
   )
+
+  it('leaves the next sign-in alone when the answer comes after the session has ended', async () => {
+    const what = 'POST /api/books/a/delete'
+    let release = () => {}
+    server.held.set(what, new Promise<void>((resolve) => (release = resolve)))
+    mount()
+    const dialog = await fromSettings('Delete book')
+    await typeName(dialog, NAME)
+    await userEvent.click(submit(dialog, 'Delete for good'))
+    await waitFor(() => expect(server.sent).toHaveLength(1))
+
+    act(() => forgetShownBook())
+    release()
+
+    await waitFor(() => expect(dialog.getByRole('alert')).toBeInTheDocument())
+    expect(shownBook()).toBeUndefined()
+  })
+
+  it('asks for the password of a book encrypted since the dialog asked', async () => {
+    server.refuse['POST /api/books/a/delete'] = 'BOOK_PASSWORD_NEEDED'
+    mount()
+    const dialog = await fromSettings('Delete book')
+    await typeName(dialog, NAME)
+    server.passwordNeeded = true
+
+    await userEvent.click(submit(dialog, 'Delete for good'))
+
+    expect(await dialog.findByLabelText("The book's password")).toBeInTheDocument()
+  })
 
   it('asks for the name the book has now, if it was renamed meanwhile', async () => {
     server.refuse['POST /api/books/a/delete'] = 'BOOK_NAME_WRONG'

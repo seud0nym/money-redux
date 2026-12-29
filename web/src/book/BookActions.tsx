@@ -332,7 +332,14 @@ function DeleteBook({
         name: named === undefined ? undefined : name,
         password: info.passwordNeeded ? new Secret(password) : undefined,
       },
-      { onSuccess: onClose, onSettled: () => setPassword('') },
+      {
+        onSuccess: onClose,
+        onSettled: () => setPassword(''),
+        // Such as one encrypted since this asked: ask again, for the password field.
+        onError: (e) => {
+          if (e instanceof ApiError && e.code === 'BOOK_PASSWORD_NEEDED') void check.refetch()
+        },
+      },
     )
   }
 
