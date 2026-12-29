@@ -6,6 +6,7 @@ import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.BookFiles;
 import io.github.seud0nym.moneyredux.server.book.BookLock;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
 import io.github.seud0nym.moneyredux.server.book.ReadOnlyFile;
@@ -22,6 +23,7 @@ import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -47,22 +49,19 @@ final class UnfinishedBook {
   static final String MARKER = "setup-unfinished";
   static final String FINISHED = "setup-finished";
 
-  /** Of the book, or of one that a restore over it kept ({@code .replaced-}). */
-  private static final String OWN_BOOK =
-      Pattern.quote(Config.DEFAULT_BOOK_FILE) + "(\\.replaced-\\d{8}T\\d{9}Z)?";
-
   /**
-   * The names of what a setup, an import or a restore makes: the book, its logs, its key file with
-   * the copies and marks beside that, and unfinished copies. Not its lock file, which is deleted
-   * once it is let go, nor a book set aside by a restore, which the app never deletes.
+   * The names of what a setup, an import or a restore makes: what goes with a book ({@link
+   * BookFiles#namesOf}), and a key file of an earlier try, set aside. Not its lock file, which is
+   * deleted once it is let go.
    */
-  private static final Pattern OWN_FILE =
-      Pattern.compile(
-          OWN_BOOK
-              + "(-wal|-shm|-journal|\\.keys(\\.(tmp|new|unsaved|unused(\\.\\d+)?))?)?"
-              + "|"
-              + Pattern.quote(Config.DEFAULT_BOOK_FILE)
-              + "(\\.rekey(-wal|-shm|-journal)?|\\.kept\\.tmp)");
+  private static final Predicate<String> OWN_FILE =
+      BookFiles.namesOf(Config.DEFAULT_BOOK_FILE)
+          .or(
+              Pattern.compile(
+                      "("
+                          + Pattern.quote(Config.DEFAULT_BOOK_FILE)
+                          + ")(\\.replaced-\\d{8}T\\d{9}Z)?\\.keys\\.unused(\\.\\d+)?")
+                  .asMatchPredicate());
 
   private enum Stage {
     /** No marker: nothing is made yet, or the book is an ordinary one. */
@@ -289,8 +288,57 @@ final class UnfinishedBook {
     }
   }
 
+  /**
+   * The list on disk no longer has this book: deletes the markers in its folder, so that no start
+   * takes it in again.
+   */
+  static void unmark(Path file) throws IOException {
+    for (String marker : List.of(FINISHED, MARKER)) {
+      if (isMarked(file.getParent(), marker)) {
+        Files.deleteIfExists(file.resolveSibling(marker));
+      }
+    }
+  }
+
+  /**
+   * Deletes a listed book, closed and locked by the caller, with its markers. Its lock file and its
+   * own folder are left for {@link #deleteFolder}.
+   *
+   * @param isOwnFolder whether it has a folder for itself, so that the markers there are its own
+   * @throws IOException if something could not be deleted
+   */
+  static void deleteBook(Path file, Collection<Path> others, boolean isOwnFolder)
+      throws IOException {
+    BookFiles.delete(file, others);
+    if (isOwnFolder) {
+      unmark(file);
+    }
+  }
+
+  /**
+   * Once the lock of a deleted book that had a folder for itself is let go: deletes the lock file,
+   * and the folder if it is empty. Elsewhere the lock file stays, as {@link BookLock} has it: an
+   * app that has taken the lock by now would lose it to the next one, and both write to a book put
+   * there. No other book is ever put in this folder, whose name is the book's id.
+   */
+  static void deleteFolder(Path file) throws IOException {
+    Path lock = BookLock.pathFor(file);
+    // It is empty, if it is a lock file.
+    if (Files.isRegularFile(lock, LinkOption.NOFOLLOW_LINKS) && Files.size(lock) == 0) {
+      Files.deleteIfExists(lock);
+    }
+    Path folder = file.getParent();
+    if (Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) {
+      try {
+        Files.delete(folder);
+      } catch (DirectoryNotEmptyException e) {
+        // What is in it stays: a book set aside, or what is not the app's.
+      }
+    }
+  }
+
   private static boolean isMadeBySetup(String name) {
-    return OWN_FILE.matcher(name).matches() || Book.isTemporaryName(name);
+    return OWN_FILE.test(name) || Book.isTemporaryName(name);
   }
 
   private static void cleanupFailed(Log log, Exception e) {

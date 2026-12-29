@@ -275,6 +275,23 @@ public enum ErrorCode {
    * removed. Share the book first, or delete it. HTTP 409.
    */
   USER_LAST_ON_BOOK,
+  /**
+   * Deleting a book: someone else may open it too. Take them off its list first, or yourself. HTTP
+   * 409.
+   */
+  BOOK_SHARED,
+  /** Deleting a book: the name typed is not the book's. HTTP 400. */
+  BOOK_NAME_WRONG,
+  /**
+   * Deleting a book: its file is a symbolic link, which the app does not follow, so the book itself
+   * would stay. Nothing is deleted. HTTP 409.
+   */
+  BOOK_IS_LINK,
+  /**
+   * Deleting a book: it is off the list for good, but some of its files could not be deleted. The
+   * next start tries again; the log says why. HTTP 500.
+   */
+  BOOK_DELETE_PENDING,
   /** A book's people: the last one cannot be taken off it. HTTP 409. */
   BOOK_LAST_PERSON,
   /**

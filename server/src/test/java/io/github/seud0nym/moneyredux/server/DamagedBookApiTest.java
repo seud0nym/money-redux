@@ -36,6 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -342,8 +343,9 @@ class DamagedBookApiTest {
       for (JsonNode operation : path) {
         String id = operation.path("operationId").asText();
         String description = operation.path("description").asText();
-        // A restore is what a damaged book is for.
-        if ((description.contains("BOOK_LOCKED") && !id.equals("restoreBook"))
+        // A restore is what a damaged book is for, and it can be deleted.
+        if ((description.contains("BOOK_LOCKED")
+                && !Set.of("restoreBook", "getBookDeletion", "deleteBook").contains(id))
             || id.equals("lockBook")) {
           assertTrue(description.contains("BOOK_DAMAGED"), id);
           assertTrue(operation.required("responses").has("423"), id);

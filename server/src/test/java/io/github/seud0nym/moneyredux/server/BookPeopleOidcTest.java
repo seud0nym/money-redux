@@ -222,6 +222,37 @@ class BookPeopleOidcTest extends OidcTestBase {
   }
 
   @Test
+  void aLockedBookIsNotDeletedBeforeTheOidcPeopleInItAreKnown() throws Exception {
+    assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
+    byte[] key = BookUnlock.newDataKey();
+    try (Book book = Book.create(bookFile, key, log)) {
+      addSignIn(book);
+    }
+    KeyFile.create(key, BOOK_PW.getBytes(UTF_8)).writeFirst(bookFile, log);
+    startServer();
+    String alice = localAccount();
+    String path = "/api/books/" + bookId();
+    String body = "{\"password\":\"" + BOOK_PW + "\"}";
+
+    Resp locked = post(path + "/delete", body, alice);
+    assertEquals(423, locked.status(), locked.body());
+    assertEquals("BOOK_LOCKED", locked.json().required("code").asText());
+    ok(post("/api/book/unlock", body, alice));
+    for (Resp shared :
+        List.of(post(path + "/delete", body, alice), get(path + "/deletion", alice))) {
+      assertEquals(409, shared.status(), shared.body());
+      assertEquals("BOOK_SHARED", shared.json().required("code").asText());
+    }
+    assertTrue(Files.isRegularFile(bookFile));
+    ok(change("/remove", NAME, PW, alice));
+
+    assertEquals(204, post(path + "/delete", body, alice).status());
+
+    assertFalse(Files.exists(bookFile));
+    assertEquals(0, booksSeen(alice));
+  }
+
+  @Test
   void someoneTakenOffALockedBookIsNotAddedAgainWhenItIsUnlocked() throws Exception {
     assumeTrue(Cipher.AVAILABLE, "needs sqlite-jdbc-crypt");
     byte[] key = BookUnlock.newDataKey();

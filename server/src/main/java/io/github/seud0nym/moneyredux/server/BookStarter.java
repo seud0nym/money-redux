@@ -4,6 +4,7 @@ import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.BookFiles;
 import io.github.seud0nym.moneyredux.server.book.BookKeyException;
 import io.github.seud0nym.moneyredux.server.book.BookLock;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
@@ -84,6 +85,37 @@ final class BookStarter {
       if (lock != null) {
         holder.holdUntilClosed(lock);
       }
+      return holder;
+    } catch (Throwable e) {
+      if (lock != null) {
+        lock.close();
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * For {@link BookHolder#delete} only: takes the lock of a book that the app does not have open,
+   * without opening it. It need not be one that can be: it may be damaged, made by a newer version
+   * of the app, or gone. What an interrupted write left beside it is not cleaned up, as at an open:
+   * the deletion may still be refused, and leaves links and the files of other books alone.
+   *
+   * @throws BookException {@code IN_USE} or {@code LOCK_FAILED}, or why the file could not be read:
+   *     already logged
+   */
+  static BookHolder toDelete(Path file, UnlockThrottle throttle, Log log) {
+    BookLock lock = Files.isDirectory(file.toAbsolutePath().getParent()) ? lock(file, log) : null;
+    try {
+      boolean encrypted;
+      try {
+        encrypted = BookFiles.needPassword(file, log);
+      } catch (BookException e) {
+        throw failed(log, e);
+      }
+      BookHolder holder =
+          new BookHolder(
+              file, log, Locale.ROOT, null, null, throttle, BookState.LOCKED, encrypted, null);
+      holder.holdToDelete(lock);
       return holder;
     } catch (Throwable e) {
       if (lock != null) {

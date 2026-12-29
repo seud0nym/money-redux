@@ -7,6 +7,7 @@ import io.github.seud0nym.moneyredux.server.book.Backup;
 import io.github.seud0nym.moneyredux.server.book.BackupException;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
+import io.github.seud0nym.moneyredux.server.book.BookFiles;
 import io.github.seud0nym.moneyredux.server.book.BookKeyException;
 import io.github.seud0nym.moneyredux.server.book.BookLock;
 import io.github.seud0nym.moneyredux.server.book.BookSetup;
@@ -115,6 +116,12 @@ public final class BookHolder implements AutoCloseable {
   private ImportService imports;
   private volatile boolean closed;
   private BookLock fileLock;
+
+  /**
+   * Its files are being deleted, or it was only opened for that: nothing else is to be cleaned up
+   * beside them.
+   */
+  private volatile boolean toDelete;
 
   /**
    * While there is no book, the service whose run makes it (D18.10); null once there is one. Made
@@ -477,6 +484,21 @@ public final class BookHolder implements AutoCloseable {
   private void requireOpenTo(String person) {
     if (!isOpenTo(person)) {
       throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+    }
+  }
+
+  /**
+   * For {@link BookStarter#toDelete}.
+   *
+   * @param lock as {@link #holdUntilClosed}; null if there is no folder to lock the book in
+   */
+  void holdToDelete(BookLock lock) {
+    attempts.lock();
+    try {
+      toDelete = true;
+      fileLock = lock;
+    } finally {
+      attempts.unlock();
     }
   }
 
@@ -2595,7 +2617,7 @@ public final class BookHolder implements AutoCloseable {
 
   /** With no book yet, whatever is there is not touched: the book's lock may not be held. */
   private boolean mayHoldCopy() {
-    return file != null && state != BookState.NO_BOOK;
+    return file != null && state != BookState.NO_BOOK && !toDelete;
   }
 
   /**
@@ -2737,7 +2759,99 @@ public final class BookHolder implements AutoCloseable {
    *     requests do not end in time: nothing has changed
    */
   void closeBook() {
-    closeBook(false);
+    closeBook(() -> {}, () -> {});
+  }
+
+  /** Whether {@link #delete} asks for a password; not under attempts, so only what to expect. */
+  boolean needsPasswordToDelete() {
+    return switch (state) {
+      // The file is not to be read while SQLite has it open: that would drop its locks.
+      case UNLOCKED, LOCKED, REKEYING, CLOSED -> encrypted;
+      case NO_BOOK, DAMAGED -> {
+        try {
+          yield BookFiles.needPassword(file, log);
+        } catch (BookException e) {
+          log.event(Code.BOOK_FAILED)
+              .with(Field.BOOK_REASON, e.reason())
+              .with(Field.EXCEPTION, e)
+              .emit();
+          throw internal();
+        }
+      }
+    };
+  }
+
+  /**
+   * Checks the password of an encrypted book, throttled as an unlock is, closes the book as {@link
+   * #closeBook} does, and has its files deleted before its lock is let go. The password only has to
+   * open the key file, not the book: an encrypted book that is damaged can be deleted too.
+   *
+   * @param typed the book's password, or a user's own; needed, whatever {@link Retyped#needed} says
+   * @param user the {@link KeyFile#userHolder} of the one whose own password it may be, or null
+   * @param begin runs once nothing stands in the way any more, and before the book is closed: if it
+   *     throws, nothing has changed
+   * @param deleteFiles runs once the book is closed
+   * @throws ApiException 400 {@code BOOK_PASSWORD_NEEDED}, 401 {@code UNLOCK_FAILED}, 409 {@code
+   *     BOOK_BUSY} as {@link #closeBook}, {@code BOOK_KEY_FILE_MISSING} or {@code
+   *     BOOK_KEY_FILE_INVALID}, 429 {@code UNLOCK_THROTTLED} or 500 {@code INTERNAL_ERROR}: nothing
+   *     has changed
+   */
+  void delete(Retyped typed, String user, Runnable begin, Runnable deleteFiles) {
+    if (state == BookState.REKEYING) {
+      throw conflict(ErrorCode.BOOK_BUSY);
+    }
+    requireAttemptsInTime();
+    try {
+      if (importing != null) {
+        throw conflict(ErrorCode.BOOK_BUSY);
+      }
+      requireNoImport();
+      if (needsPasswordToDelete()) {
+        requirePasswordToDelete(typed, user);
+      }
+      Runnable beginToDelete =
+          () -> {
+            begin.run();
+            toDelete = true;
+          };
+      if (!closeBook(beginToDelete, deleteFiles)) {
+        throw notOpen();
+      }
+    } finally {
+      attempts.unlock();
+    }
+  }
+
+  private void requirePasswordToDelete(Retyped typed, String user) {
+    if (typed.password() == null) {
+      throw new ApiException(400, ErrorCode.BOOK_PASSWORD_NEEDED, Map.of());
+    }
+    throttle(typed.client(), typed.exempt());
+    byte[] dataKey;
+    try {
+      dataKey = unwrapAsEither(BookFiles.keyFile(file, log), typed.password(), user);
+    } catch (BookKeyException e) {
+      if (e.reason() == BookKeyException.Reason.UNLOCK_FAILED) {
+        log.event(Code.BOOK_UNLOCK_FAILED).with(Field.BOOK_KEY_REASON, e.reason()).emit();
+      }
+      throw refused(e.reason(), typed.client(), typed.exempt());
+    }
+    Arrays.fill(dataKey, (byte) 0);
+    throttle.succeeded(typed.client());
+  }
+
+  /** The data key, from the book's password or else, if they have a wrap, from the user's own. */
+  private static byte[] unwrapAsEither(KeyFile keys, byte[] password, String user) {
+    try {
+      return keys.unwrap(KeyFile.PASSWORD, password);
+    } catch (BookKeyException e) {
+      if (e.reason() != BookKeyException.Reason.UNLOCK_FAILED
+          || user == null
+          || !keys.holders().contains(user)) {
+        throw e;
+      }
+      return keys.unwrap(user, password);
+    }
   }
 
   /**
@@ -2748,7 +2862,14 @@ public final class BookHolder implements AutoCloseable {
    *     finished: nothing has changed
    */
   void closeUnfinished() {
-    closeBook(true);
+    closeBook(
+        () -> {
+          // The row itself too: an import is done a moment before it is heard here.
+          if (finished || (book != null && !isNew(book))) {
+            throw conflict(ErrorCode.BOOK_EXISTS);
+          }
+        },
+        () -> {});
   }
 
   /** Once the book is closed: deletes what its setup has made, unless it is finished. */
@@ -2758,7 +2879,13 @@ public final class BookHolder implements AutoCloseable {
     }
   }
 
-  private void closeBook(boolean onlyUnfinished) {
+  /**
+   * @param begin runs under the write lock, just before the book is closed for good; if it throws,
+   *     nothing has changed
+   * @param whenClosed runs with the book closed and its file still locked
+   * @return false if it was closed already, and neither was run
+   */
+  private boolean closeBook(Runnable begin, Runnable whenClosed) {
     if (state == BookState.REKEYING) {
       throw conflict(ErrorCode.BOOK_BUSY);
     }
@@ -2767,18 +2894,16 @@ public final class BookHolder implements AutoCloseable {
       if (importing != null) {
         throw conflict(ErrorCode.BOOK_BUSY);
       }
-      boolean mayHoldCopy = mayHoldCopy();
       Lock write = writeLockInTime();
+      boolean mayHoldCopy;
       boolean done = false;
       try {
         if (closed) {
-          return;
+          return false;
         }
         requireNoImport();
-        // The row itself too: an import is done a moment before it is heard here.
-        if (onlyUnfinished && (finished || (book != null && !isNew(book)))) {
-          throw conflict(ErrorCode.BOOK_EXISTS);
-        }
+        begin.run();
+        mayHoldCopy = mayHoldCopy();
         closed = true;
         enter(BookState.CLOSED);
         done = true;
@@ -2804,8 +2929,10 @@ public final class BookHolder implements AutoCloseable {
       if (mayHoldCopy) {
         Rekey.removeLeftCopy(file, log);
       }
+      whenClosed.run();
       // Reached unless an import would not stop, as in close().
       releaseLock();
+      return true;
     } finally {
       attempts.unlock();
     }

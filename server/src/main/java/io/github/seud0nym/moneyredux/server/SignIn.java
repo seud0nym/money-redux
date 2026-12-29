@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -278,6 +279,12 @@ public final class SignIn {
   private static String person(Map<String, Object> attributes) {
     Sessions.Session session = session(attributes);
     return session == null ? null : session.user().person();
+  }
+
+  /** The holder of their wrap in a key file; null in standalone, and for someone from OIDC. */
+  static String holder(Context ctx) {
+    Sessions.Session session = session(ctx.attributeMap());
+    return session == null ? null : session.user().holder();
   }
 
   Sessions sessions() {
@@ -670,6 +677,30 @@ public final class SignIn {
       }
     }
     return people(ctx, bookId);
+  }
+
+  /**
+   * Before a book is deleted: nobody else may open it.
+   *
+   * @throws ApiException 409 {@code BOOK_SHARED}, or 423 {@code BOOK_LOCKED} if that cannot be told
+   *     before the book is unlocked: whoever has used it through OIDC is still to be read from it
+   * @return those on its list who cannot sign in any more, and so count as nobody; they stay so, as
+   *     an account made later is another person
+   */
+  synchronized Set<String> requireNobodyElse(Context ctx, ServedBook book) {
+    BookList list = books.list();
+    Set<String> gone = new HashSet<>(list.peopleOf(book.id()));
+    gone.remove(person(ctx));
+    if (gone.stream().anyMatch(this::isThere)) {
+      throw new ApiException(409, ErrorCode.BOOK_SHARED, Map.of());
+    }
+    if (oidc != null
+        && list.wantsSignIns(book.id())
+        && book.holderOrNull() instanceof BookHolder open
+        && open.state() == BookState.LOCKED) {
+      throw new ApiException(423, ErrorCode.BOOK_LOCKED, Map.of());
+    }
+    return gone;
   }
 
   /**

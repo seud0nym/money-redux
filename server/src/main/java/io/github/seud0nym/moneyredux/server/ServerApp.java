@@ -314,8 +314,14 @@ public final class ServerApp {
               if (books.isStandalone()) {
                 // On a server every book is open, to whoever is on its list.
                 cfg.routes.post(BooksHandler.OPEN_PATH, BooksHandler::open);
+                // There, only the operator could put it on the list again.
+                cfg.routes.post(BooksHandler.FORGET_PATH, BooksHandler::forget);
               }
               cfg.routes.post(BooksHandler.CLOSE_PATH, BooksHandler::close);
+              cfg.routes.get(BooksHandler.DELETION_PATH, ctx -> BooksHandler.deletion(ctx, signIn));
+              cfg.routes.post(
+                  BooksHandler.DELETE_PATH,
+                  BookHandler.masked(ctx -> BooksHandler.delete(ctx, signIn)));
             }
             cfg.routes.put(BooksHandler.NAME_PATH, open(BooksHandler::rename));
             cfg.routes.get(NewBookHandler.PATH, open(NewBookHandler::info));
