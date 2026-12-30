@@ -8,6 +8,9 @@ import java.util.List;
  * account's currency, signed from the account's point of view.
  *
  * @param postedOn {@code YYYY-MM-DD}
+ * @param paymentCents on a loan account, the whole payment, unsigned, of which {@code amountCents}
+ *     is the principal; null on any other account, and on a row that is not a payment (an opening
+ *     balance, interest charged) or whose payment cannot be told
  * @param voided a void row is shown but leaves the running balance unchanged
  * @param version the transaction's version, as in {@link TxnDetail}, for {@code DELETE}
  * @param runningBalanceCents the account's balance after this row
@@ -28,6 +31,7 @@ public record RegisterRow(
     @OpenApiNullable String payeeName,
     @OpenApiNullable String memo,
     long amountCents,
+    @OpenApiNullable Long paymentCents,
     String clearedState,
     boolean voided,
     long version,

@@ -765,6 +765,14 @@ HTTP by the integration tests (`TransactionsApiTest`).
   deletes both. A transfer whose other side is one line of a split transaction can change amount from either side,
   but is removed, voided or retargeted only from the split transaction, and its one-line side cannot itself be split
   (`TRANSFER_IN_SPLIT`, 409).
+- A loan account's register and statement rows have `paymentCents`, the whole payment of which `amountCents` is the
+  principal (`LoanPayments`; the rule is Money's, in the importer's `docs/money-notes.md`). Entered in the loan alone, it
+  is the sum of the lines that take something off the loan. Paid from another account, it is the principal and the
+  lines there that are not transfers, such as interest and charges; with several transfers to the loan, those lines go
+  with the first. When money comes in on one of those lines (a loan payment taken from pay), it is the principal
+  alone. It is null on every other account, and where nothing comes off the loan (an opening balance, interest charged,
+  more borrowed) or the payment cannot be told: a transaction with such lines that pays two loans, or that is in
+  another currency.
 - Concurrency is optimistic. A transaction read carries a `version` (its `revision`, migration V6; register rows
   carry it too), and `PUT` and `DELETE` must send the version read as `?version=` (missing or not a whole number:
   `BAD_REQUEST`). A different version is refused with `STALE` (409) before anything is written, so an editor open in

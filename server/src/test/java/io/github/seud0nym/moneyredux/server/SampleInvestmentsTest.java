@@ -1,19 +1,11 @@
 package io.github.seud0nym.moneyredux.server;
 
-import static io.github.seud0nym.moneyredux.server.db.Tables.BOOK;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import io.github.seud0nym.moneyredux.common.log.Log;
 import io.github.seud0nym.moneyredux.server.book.Book;
-import io.github.seud0nym.moneyredux.server.book.BookSetup;
-import io.github.seud0nym.moneyredux.server.book.Uid;
-import io.github.seud0nym.moneyredux.server.imports.MnyImport;
-import java.io.ByteArrayOutputStream;
-import java.io.PrintStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -38,8 +30,6 @@ import org.junit.jupiter.api.io.TempDir;
  * transactions (post-Telstra split).csv}).
  */
 class SampleInvestmentsTest {
-
-  private static final Path SAMPLES = Path.of("../importer/mny/src/test/resources/synthetic");
 
   /** The day after Money's reports were made. */
   private static final LocalDate TODAY = LocalDate.of(2026, 12, 7);
@@ -83,36 +73,7 @@ class SampleInvestmentsTest {
 
   @BeforeAll
   static void importTheSample() throws Exception {
-    Path out = Files.createDirectories(tmp.resolve("out"));
-    PrintStream quiet = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
-    int exit =
-        io.github.seud0nym.moneyredux.importer.mny.Main.run(
-            new String[] {
-              "extract",
-              "--money",
-              SAMPLES.resolve("sample.mny").toString(),
-              "--out",
-              out.toString(),
-              "--logs",
-              tmp.resolve("logs").toString(),
-              "--private",
-              tmp.resolve("private").toString()
-            },
-            Map.of(),
-            quiet);
-    assertEquals(0, exit);
-
-    Log log = Log.consoleOnly(quiet);
-    book = Book.create(tmp.resolve("book.db"), log);
-    BookSetup.forMoneyImport(book.dsl(), "en");
-    book.dsl()
-        .insertInto(BOOK)
-        .set(BOOK.ID, 1L)
-        .set(BOOK.UID, Uid.next())
-        .set(BOOK.NAME, "CANARY_BOOK")
-        .set(BOOK.BASE_CURRENCY_CODE, "AUD")
-        .execute();
-    MnyImport.run(book, out.resolve("staging.sqlite"), log);
+    book = SampleBook.create(tmp);
   }
 
   @AfterAll
@@ -243,7 +204,8 @@ class SampleInvestmentsTest {
     List<String> expected = new ArrayList<>();
     for (String line :
         Files.readAllLines(
-            SAMPLES.resolve("sample - investment transactions (post-Telstra split).csv"))) {
+            SampleBook.SAMPLES.resolve(
+                "sample - investment transactions (post-Telstra split).csv"))) {
       if (line.matches("[0-9]{4}-.*")) {
         expected.add(ofReport(line));
       }

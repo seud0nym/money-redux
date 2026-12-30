@@ -299,6 +299,19 @@ head row):
   does not count the days between its payments (15 or 16).
 - Staging applies these rules to the next due payment of every loan schedule (`LOAN_INTEREST_COMPUTED`: 8 of 8 on the
   sample). Daily loans have no rule and keep the template (`LOAN_SPLIT_UNSUPPORTED`), as does a loan with no rate.
+- A payment recorded in the loan account alone is a split there: a line for the whole payment (memo "Payment", category
+  the INCOME heading), and a negative line for the interest. The parent's amount is their sum, the principal. Money's
+  loan page shows the first as *Payment* and the parent's amount as *Principal*. Verified on the synthetic sample
+  (2026-12-30): the 12 payments of its Car Loan are as on Money's page, and all 53 payments of its eight loans have
+  their loan's regular payment (`amtPayment`) as that line.
+- The rule for the whole payment, from the lines (the app's `paymentCents`, `LoanPayments`):
+  - In the loan account: the sum of the positive lines. Interest and charges are negative lines, and so is the line
+    staging adds when the lines come to more than the total. Verified on the sample for regular payments. For a final
+    payment entered with the regular one (three lines, as in the real file, Splits above) it gives the two together
+    **(unverified)**, and for a payment that is all principal, its amount **(unverified)**: the sample has neither.
+  - Paid from another account: the principal is a transfer line of the transaction there, which has the interest and
+    charges too. The whole payment is the principal and those lines **(unverified)**: every payment in the sample is
+    in its loan account alone.
 - The Principal line of a loan payment's template is a split child (`TRN_SPLIT`) with no category, paired by `TRN_XFER`
   with a template row in the loan account; the template itself has no `TRN_XFER` row. Verified on the synthetic sample
   (2026-12-25) for all eight loan payment schedules, six of which have no "pay from" account. The Interest line has the

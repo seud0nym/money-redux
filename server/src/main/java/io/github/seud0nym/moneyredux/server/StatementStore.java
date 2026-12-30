@@ -170,7 +170,7 @@ public final class StatementStore {
         entryOf(s, Entered.FEE),
         entryOf(s, Entered.INTEREST),
         entryOf(s, Entered.ADJUSTMENT),
-        rows(s));
+        rows(s, LoanPayments.LOAN.equals(a.kind())));
   }
 
   /**
@@ -203,7 +203,7 @@ public final class StatementStore {
     return TXN.ACCOUNT_ID.eq(s.getAccountId()).and(TXN.IS_VOID.eq(0L)).and(listed);
   }
 
-  private List<StatementRow> rows(StatementRecord s) {
+  private List<StatementRow> rows(StatementRecord s, boolean loan) {
     List<? extends Record> found =
         RegisterHandler.rowsQuery(dsl, listed(s), Integer.MAX_VALUE, false).fetch();
     Set<Long> ticked = new HashSet<>();
@@ -213,7 +213,7 @@ public final class StatementStore {
     for (int from = 0; from < found.size(); from += RegisterHandler.MAX_LIMIT) {
       List<? extends Record> part =
           found.subList(from, Math.min(from + RegisterHandler.MAX_LIMIT, found.size()));
-      List<RegisterRow> shown = RegisterHandler.rowsOf(dsl, part, balance);
+      List<RegisterRow> shown = RegisterHandler.rowsOf(dsl, part, loan, balance);
       for (int i = 0; i < shown.size(); i++) {
         out.add(new StatementRow(ticked.contains(part.get(i).get(TXN.ID)), shown.get(i)));
       }
