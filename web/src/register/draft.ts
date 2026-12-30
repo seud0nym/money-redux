@@ -508,16 +508,19 @@ function keepingChosen(d: Draft, fill: Classified | undefined): Draft {
   return fill ? { ...d, classified: overlaid(fill, d.classified) } : d
 }
 
-/** A filled line of its own must not hide what the user chose for the transaction. */
+/** A filled line's own value must not hide what the user chose for the transaction. */
 function chosenOverLines(d: Draft, chosen: Classified | undefined): Draft {
-  const lines = entryLines(d)
-  const [line] = lines
-  if (lines.length > 1 || !line.classified || !chosen) return d
-  const own = Object.fromEntries(
-    Object.entries(line.classified).filter(([uid]) => chosen[uid] === undefined),
-  )
-  const kept = { ...line, classified: own }
-  return d.type === 'transfer' ? { ...d, transfer: kept } : { ...d, lines: [kept] }
+  if (!chosen) return d
+  const without = (line: LineDraft): LineDraft =>
+    line.classified
+      ? {
+          ...line,
+          classified: Object.fromEntries(
+            Object.entries(line.classified).filter(([uid]) => chosen[uid] === undefined),
+          ),
+        }
+      : line
+  return { ...d, transfer: without(d.transfer), lines: d.lines.map(without) }
 }
 
 function amount(text: string, currency: string, ctx: EntryContext, field: string): number {

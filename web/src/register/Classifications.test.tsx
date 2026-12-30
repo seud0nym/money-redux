@@ -468,6 +468,37 @@ describe('classifications', () => {
     expect(field(form, 'Canary Property')).toHaveValue('Canary House : Canary Shed')
   })
 
+  it('keeps a value chosen before the payee over those of a filled split’s lines', async () => {
+    const user = userEvent.setup()
+    const line = detail().splits[0]
+    handler = (c) =>
+      c.path === '/api/payees/{uid}/last'
+        ? {
+            data: fillAnswer('this_account', {
+              transaction: detail({
+                splits: [
+                  { ...line, amountCents: -1000, classifications: [HOUSE] },
+                  { ...line, uid: 's-2', amountCents: -234, classifications: [HOUSE, KIM] },
+                ],
+              }),
+            }),
+          }
+        : undefined
+    renderPage()
+    const form = await entryForm()
+    await screen.findByLabelText('Canary Property', { selector: 'input' })
+    await pick(user, field(form, 'Canary Property'), 'shed', 'Canary House : Canary Shed')
+    await pick(user, field(form, 'Payee'), 'shop', 'Canary Shop')
+    await waitFor(() => expect(field(form, 'Amount')).toHaveValue('12.34'))
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    const body = await saved()
+    expect(body.classifications).toEqual([{ classificationUid: 'k-property', valueUid: 'v-shed' }])
+    expect(body.splits[0].classifications).toEqual([])
+    expect(body.splits[1].classifications).toEqual([
+      { classificationUid: 'k-person', valueUid: 'v-kim' },
+    ])
+  })
+
   it('has fields on each split line', async () => {
     const user = userEvent.setup()
     renderPage()
