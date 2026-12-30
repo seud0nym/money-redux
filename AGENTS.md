@@ -9,10 +9,11 @@ differ on **which checks to run**, follow this file.
 Claude Code has hooks that block private files. You do not, so keep to these yourself:
 
 - Never open, search, list, copy, print or commit a `.mny` or `.mbf` file, an app data file or database, a key file
-  (`*.keys`), a backup (`*.age`), `books.json`, `sign-in.json`, `sign-in-code.txt`, a renamed copy of any of these, or
-  anything under `private/` or `data/`. The only `.mny`
-  files you may read are the samples in `importer/mny/src/test/resources/synthetic/` and synthetic samples the user
-  gives you, kept outside the repository in a directory named `synthetic/`. Leave ignored files out of searches.
+  (`*.keys`), a backup or export (`*.age`), `books.json`, `books-code.txt`, `sign-in.json`, `sign-in-code.txt`, a copy
+  of any of these under another name (such as `*.rekey`, `*.replaced-*` or `*.set-aside-*`), a Java crash file
+  (`crash/`, `hs_err_pid*`, `replay_pid*`), a core or heap dump, or anything under `private/` or `data/`. The only
+  `.mny` files you may read are the samples in `importer/mny/src/test/resources/synthetic/` and synthetic samples the
+  user gives you, kept outside the repository in a directory named `synthetic/`. Leave ignored files out of searches.
 - Log only through the typed event API in `common/`, and never a data value, file name or path. Never log a raw
   exception message or return one from the API (`docs/privacy-and-logging.md`).
 - Use only made-up data, with canary strings, in tests. If you need a real value, stop and ask the user.
@@ -30,6 +31,7 @@ failed.
 | Java | `mvn spotless:apply`, then the related test classes |
 | Web | In `web/`: the related test files, the type check, and ESLint and Prettier on the changed files |
 | The API (a handler or its `@OpenApi`) | The Java row, then the web row |
+| `.claude/hooks/` | `python3 -I .claude/hooks/test_hooks.py` |
 | The staging schema | `for t in importer/mny/schema/tests/test_schema*.py; do python3 -I "$t"; done` |
 
 ### Java
@@ -97,3 +99,4 @@ the tests pass with it. The figures were measured in December 2026; allow for gr
 ## Finishing
 
 In the pull request, list the checks you ran and leave the rest to CI. Do not tick a box for a check you did not run.
+`privacy-auditor` and `schema-steward` are Claude Code agents, so leave their boxes unticked and say so.
