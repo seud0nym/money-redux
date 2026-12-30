@@ -195,6 +195,8 @@ function defaults(c: Call): Answer {
       return {
         data: { payees: payees.filter((p) => p.name.toLowerCase().includes(q)) },
       }
+    case 'GET /api/classifications':
+      return { data: { classifications: [] } }
     case 'GET /api/categories':
       return {
         data: {

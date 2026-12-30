@@ -88,3 +88,18 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+.classifications {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: var(--mantine-spacing-xs);
+  align-items: end;
+}
+
+.classifications input {
+  scroll-margin-top: calc(var(--app-shell-header-offset, 0rem) + 2rem);
+}
+
+.classifications input[readonly] {
+  background: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-7));
+}

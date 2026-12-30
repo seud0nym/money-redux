@@ -359,6 +359,15 @@
       "viewHint": "In the register, Enter edits the selected row and Delete deletes it.",
       "hint": "Enter saves, Esc cancels. In the register, Enter edits the selected row and Delete deletes it."
     },
+    "classification": {
+      "offer": "Create “{{name}}” in {{classification}}…",
+      "title": "New {{classification}} value",
+      "name": "Name",
+      "parent": "Parent",
+      "noParent": "None (top level)",
+      "create": "Create",
+      "failed": "The classifications could not be read."
+    },
     "category": {
       "offer": "Create category “{{name}}”…",
       "title": "New category",
@@ -432,6 +441,7 @@
     "AMOUNT_NEGATIVE": "{{field}}: leave out the minus sign. The type says which way the money goes.",
     "TRANSFER_ACCOUNT_REQUIRED": "{{field}}: choose an account from the list.",
     "TARGET_UNKNOWN": "{{field}}: choose a category or transfer from the list.",
+    "VALUE_UNKNOWN": "{{field}}: choose a value from the list.",
     "BILL_ENDED": "This schedule has ended.",
     "BILL_NOT_DUE": "This occurrence is no longer the next one: the list has been refreshed.",
     "BILL_CHANGED": "This bill has changed since it was shown, so it was not entered or skipped. The list has been refreshed: check the bill, then try again.",
@@ -455,6 +465,7 @@
       "voided": "Void",
       "splits": "The split lines",
       "categoryUid": "Category",
+      "classifications": "Classification",
       "transferAccountUid": "Transfer account",
       "transferAmountCents": "Other amount",
       "transferCurrencyCode": "Other currency",

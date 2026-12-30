@@ -15,6 +15,8 @@ import {
   kindsOf,
   toSave,
 } from './draft'
+import { classifiedFrom, overlaid } from './classified'
+import { ClassificationsFailed } from './ClassificationFields'
 import type { Draft, RegisterContext } from './draft'
 import classes from './Entry.module.css'
 import { EntryFields, EntryHead } from './EntryFields'
@@ -23,7 +25,15 @@ import { reconciledChange, ReconciledModal } from './reconciled'
 import type { ReconciledChange } from './reconciled'
 import { SplitEditor } from './SplitEditor'
 import { focusType } from './TypeSelector'
-import { isStale, readLast, useRefresh, useSaveTxn, useTxn } from './useEntry'
+import {
+  isStale,
+  readLast,
+  useClassifications,
+  useRefresh,
+  useSaveTxn,
+  useShownTxn,
+  useTxn,
+} from './useEntry'
 import type { PayeeItem, Save, TxnDetail } from './useEntry'
 import type { RegisterRow } from './useRegister'
 
@@ -83,6 +93,8 @@ export function EntryForm({
   // The save refused because it changes reconciled transactions, while the user is asked.
   const [asking, setAsking] = useState<{ request: Save; change: ReconciledChange }>()
   const save = useSaveTxn(live.accountUid)
+  const classifications = useClassifications()
+  const classificationList = classifications.data ?? []
   // An amount typed keeps the currency it was typed in, even once the account is in another: the
   // server then refuses it, rather than taking the number in the new currency.
   const current = followEntry(draft, live)
@@ -194,6 +206,7 @@ export function EntryForm({
             draft={draft}
             ctx={ctx}
             dateRef={dateRef}
+            classifications={classificationList}
             changes={{
               accounts,
               update: setDraft,
@@ -202,6 +215,7 @@ export function EntryForm({
               onSplit: () => setSplitOpen(true),
             }}
           />
+          <ClassificationsFailed query={classifications} />
           {error !== undefined && (
             <Alert color="red">
               <Group justify="space-between">
@@ -253,6 +267,8 @@ export function EntryForm({
         ctx={live}
         accounts={accounts}
         kinds={kindsOf(draft.type)}
+        classifications={classificationList}
+        inherited={draft.classified}
         onClose={() => setSplitOpen(false)}
         onDone={({ amount, currency, lines }) => {
           setDraft((d) =>
@@ -350,7 +366,21 @@ export interface ViewEntryProps {
 /** The entry row showing the transaction selected in the register, read only. */
 export function ViewEntry({ row, ctx, onNew, onEdit, options }: ViewEntryProps) {
   const { t } = useTranslation()
-  const draft = useMemo(() => draftFromRow(row, ctx), [row, ctx])
+  const classifications = useClassifications()
+  const classificationList = classifications.data ?? []
+  // The row has no classification values: they are read where the book has any to show.
+  const txn = useShownTxn(row.uid ?? '', row.version, classificationList.length > 0)
+  const draft = useMemo(() => {
+    const shown = draftFromRow(row, ctx)
+    if (!txn.data) return shown
+    const { classifications: own, splits } = txn.data
+    const [line] = splits?.length === 1 ? splits : []
+    const classified = overlaid(
+      classifiedFrom(own, ctx.pathSeparator),
+      classifiedFrom(line?.classifications, ctx.pathSeparator),
+    )
+    return { ...shown, classified }
+  }, [row, ctx, txn.data])
   const title = t('register.entry.viewTitle')
   return (
     <Paper withBorder p="xs">
@@ -364,7 +394,9 @@ export function ViewEntry({ row, ctx, onNew, onEdit, options }: ViewEntryProps) 
             onEdit={() => onEdit(false)}
             options={options}
           />
-          <EntryFields draft={draft} ctx={ctx} />
+          <EntryFields draft={draft} ctx={ctx} classifications={classificationList} />
+          <ClassificationsFailed query={classifications} />
+          {txn.isError && <Alert color="red">{errorText(t, txn.error)}</Alert>}
           <Group justify="space-between" className={classes.foot}>
             <Group gap="md">
               <ClearedBox state={draft.clearedState} />
