@@ -93,9 +93,11 @@ function MoveCopyDialog({
   const [asking, setAsking] = useState<ReconciledChange>()
   const [error, setError] = useState<unknown>()
   const pending = move.isPending || copy.isPending
-  // Never a copy of an earlier read that is only cached.
-  const detail = txn.isFetchedAfterMount ? txn.data : undefined
+  // Never from an earlier read, which an editor open on it can have left cached.
+  const detail = txn.isFetchedAfterMount && txn.isSuccess ? txn.data : undefined
   const choices = detail ? offered(accounts, ctx, detail) : []
+  // The account list can change under the dialog: a choice no longer offered is none.
+  const chosen = choices.some((a) => a.uid === to) ? to : null
   const failure = error ?? txn.error
 
   function failed(err: unknown) {
@@ -105,18 +107,23 @@ function MoveCopyDialog({
   }
 
   function send() {
-    if (!detail || !to || !row.uid) return
+    if (!detail || !chosen || !row.uid) return
     setError(undefined)
     if (action === 'move') {
       move.mutate(
-        { uid: row.uid, version: row.version, accountUid: to, confirmReconciled: asking?.confirm },
+        {
+          uid: row.uid,
+          version: row.version,
+          accountUid: chosen,
+          confirmReconciled: asking?.confirm,
+        },
         { onSuccess: onDone, onError: failed },
       )
       return
     }
     try {
       copy.mutate(
-        { accountUid: to, input: copyInput(detail, copyUid, ctx) },
+        { accountUid: chosen, input: copyInput(detail, copyUid, ctx) },
         { onSuccess: onDone, onError: failed },
       )
     } catch (err) {
@@ -149,7 +156,7 @@ function MoveCopyDialog({
           <Select
             label={t('register.menu.account')}
             data={choices.map((a) => ({ value: a.uid ?? '', label: a.name ?? '' }))}
-            value={to}
+            value={chosen}
             onChange={(uid) => {
               setTo(uid)
               setError(undefined)
@@ -176,7 +183,7 @@ function MoveCopyDialog({
           {isStale(failure) || isUidInUse(failure) ? (
             <Button onClick={reload}>{t('register.entry.reload')}</Button>
           ) : (
-            <Button loading={pending} disabled={!detail || !to} onClick={send}>
+            <Button loading={pending} disabled={!chosen} onClick={send}>
               {asking
                 ? t('register.entry.reconciled.change')
                 : t(`register.menu.${action}.confirm`)}

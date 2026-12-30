@@ -224,8 +224,11 @@ function Visits() {
   return null
 }
 
+let lastClient: ReturnType<typeof createQueryClient>
+
 function renderPage(at = `/accounts/${ACCOUNT}`) {
   const client = createQueryClient()
+  lastClient = client
   seedCurrencies(client)
   client.setQueryData(FORMAT_SETTINGS_KEY, {
     locale: 'en-US',
@@ -1297,6 +1300,44 @@ describe('cut and paste, and copy, to another account', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Move' }))
     await user.click(await within(dialog).findByRole('button', { name: 'Reload' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('does not copy from an earlier read when reading afresh fails', async () => {
+    let failing = false
+    handler = (c) =>
+      failing && c.path === '/api/transactions/{uid}' ? { error: { code: 'NOT_FOUND' } } : undefined
+    const user = userEvent.setup()
+    renderPage()
+    fireEvent.doubleClick(await rowFor('Canary Uncleared'))
+    await screen.findByRole('form', { name: 'Edit transaction' })
+    await waitFor(() => expect(sent('GET', '/api/transactions/{uid}')).toHaveLength(1))
+    await screen.findByDisplayValue('101')
+    failing = true
+    const dialog = await ask(user, 'Canary Uncleared', COPY)
+    await within(dialog).findByRole('alert')
+    expect(within(dialog).getByRole('combobox', { name: 'Account' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Copy' })).toBeDisabled()
+  })
+
+  it('forgets an account chosen that can no longer take the transaction', async () => {
+    let closed = false
+    handler = (c) =>
+      closed && c.path === '/api/accounts'
+        ? {
+            data: {
+              groups: [],
+              accounts: accounts.map((a) => (a.uid === SAVINGS ? { ...a, closed: true } : a)),
+            },
+          }
+        : undefined
+    const user = userEvent.setup()
+    renderPage()
+    const dialog = await ask(user, 'Canary Uncleared', COPY)
+    await pick(user, dialog, 'Canary Savings')
+    closed = true
+    await act(() => lastClient.invalidateQueries({ queryKey: ['accounts'] }))
+    await within(dialog).findByText(/no other open account/)
+    expect(within(dialog).getByRole('button', { name: 'Copy' })).toBeDisabled()
   })
 
   it('offers neither for investment activity', async () => {
