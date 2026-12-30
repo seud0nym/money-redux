@@ -40,11 +40,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -119,11 +116,6 @@ class BookPeopleApiTest {
     JsonNode json() throws Exception {
       return JSON.readTree(body);
     }
-  }
-
-  private static final class Socket {
-    final CompletableFuture<Integer> closed = new CompletableFuture<>();
-    final AtomicInteger messages = new AtomicInteger();
   }
 
   @BeforeEach
@@ -493,34 +485,15 @@ class BookPeopleApiTest {
     return URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH + query);
   }
 
-  private Socket connect(String cookie, String book) throws Exception {
-    Socket s = new Socket();
-    sockets.add(
-        http.newWebSocketBuilder()
-            .header("Cookie", cookie)
-            .buildAsync(
-                socketUri(book),
-                new WebSocket.Listener() {
-                  @Override
-                  public CompletionStage<?> onText(WebSocket w, CharSequence text, boolean last) {
-                    s.messages.incrementAndGet();
-                    w.request(1);
-                    return null;
-                  }
-
-                  @Override
-                  public CompletionStage<?> onClose(WebSocket w, int status, String reason) {
-                    s.closed.complete(status);
-                    return null;
-                  }
-                })
-            .get(5, TimeUnit.SECONDS));
+  private TestSocket connect(String cookie, String book) throws Exception {
+    TestSocket s =
+        TestSocket.open(http.newWebSocketBuilder().header("Cookie", cookie), socketUri(book));
+    sockets.add(s.ws);
     return s;
   }
 
   private void assertUpgradeNotFound(String cookie, String book, int status) {
-    ExecutionException e =
-        assertThrows(ExecutionException.class, () -> connect(cookie, book).messages.get());
+    ExecutionException e = assertThrows(ExecutionException.class, () -> connect(cookie, book));
     assertEquals(
         status,
         assertInstanceOf(WebSocketHandshakeException.class, e.getCause())
@@ -528,10 +501,10 @@ class BookPeopleApiTest {
             .statusCode());
   }
 
-  private static void assertStillOpen(Socket s) throws Exception {
-    int wanted = s.messages.get() + 1;
+  private static void assertStillOpen(TestSocket s) throws Exception {
+    int wanted = s.messages.size() + 1;
     long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
-    while (s.messages.get() < wanted) {
+    while (s.messages.size() < wanted) {
       assertTrue(System.nanoTime() < deadline, "the socket is sent nothing more");
       Thread.sleep(20);
     }
@@ -587,7 +560,7 @@ class BookPeopleApiTest {
   void aRemovalThatCannotBeSavedChangesNothing() throws Exception {
     String[] c = aliceAndBob();
     share(c[0], ID_A, BOB);
-    Socket bobs = connect(c[1], ID_A);
+    TestSocket bobs = connect(c[1], ID_A);
     String body = json("id", personId(c[0], ID_A, BOB), "ownPassword", ALICE_PW);
     // A folder with something in it, where the new list is written before it takes its place.
     Path inTheWay = data.resolve("books.json.tmp").resolve("CANARY_IN_THE_WAY");
@@ -819,9 +792,9 @@ class BookPeopleApiTest {
     String[] c = aliceAndBob();
     share(c[0], ID_A, BOB);
     share(c[0], ID_B, BOB);
-    Socket bobOnA = connect(c[1], ID_A);
-    Socket bobOnB = connect(c[1], ID_B);
-    Socket aliceOnA = connect(c[0], ID_A);
+    TestSocket bobOnA = connect(c[1], ID_A);
+    TestSocket bobOnB = connect(c[1], ID_B);
+    TestSocket aliceOnA = connect(c[0], ID_A);
 
     unshare(c[0], ID_A, BOB);
 
@@ -1087,8 +1060,8 @@ class BookPeopleApiTest {
     String bob = addAccount(alice, BOB, BOB_PW);
     String id = listedIds(bob).get(0);
     unlogged.add(id);
-    Socket bobs = connect(bob, id);
-    Socket alices = connect(alice, id);
+    TestSocket bobs = connect(bob, id);
+    TestSocket alices = connect(alice, id);
 
     ok(post(alice, "/api/book/setup/plain", id, "{\"confirmNotEncrypted\":true}"));
 

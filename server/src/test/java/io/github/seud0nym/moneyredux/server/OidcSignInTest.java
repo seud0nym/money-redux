@@ -187,8 +187,8 @@ class OidcSignInTest extends OidcTestBase {
     Resp mine = get("/api/settings", cookie);
     assertEquals(200, mine.status(), mine.body());
     assertTrue(mine.headers().firstValue(SignIn.SESSION_HEADER).isPresent());
-    Socket s = connect(cookie);
-    assertTrue(s.firstMessage.get(5, TimeUnit.SECONDS).contains("UNLOCKED"));
+    TestSocket s = connect(cookie);
+    assertTrue(s.messages.get(0).contains("UNLOCKED"));
     assertUpgradeRefused(null);
 
     assertEquals(200, post("/api/sign-out", null, cookie).status());

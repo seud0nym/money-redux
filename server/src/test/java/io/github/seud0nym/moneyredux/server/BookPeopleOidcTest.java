@@ -339,8 +339,7 @@ class BookPeopleOidcTest extends OidcTestBase {
     String alice = localAccount();
     provider.claims = b -> b.claim("name", NAME);
     String cookie = signInAs(SUB);
-    Socket s = connect(cookie);
-    s.firstMessage.get(5, TimeUnit.SECONDS);
+    TestSocket s = connect(cookie);
 
     ok(change("/remove", NAME, PW, alice));
 

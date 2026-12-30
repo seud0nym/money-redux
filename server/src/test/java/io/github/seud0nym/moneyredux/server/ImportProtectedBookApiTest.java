@@ -48,7 +48,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -451,31 +450,12 @@ class ImportProtectedBookApiTest {
   }
 
   private void connect(List<String> messages) throws Exception {
-    WebSocket ws =
-        http.newWebSocketBuilder()
-            .buildAsync(
+    sockets.add(
+        TestSocket.open(
+                http.newWebSocketBuilder(),
                 URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH),
-                new WebSocket.Listener() {
-                  private final StringBuilder part = new StringBuilder();
-
-                  @Override
-                  public void onOpen(WebSocket w) {
-                    w.request(1);
-                  }
-
-                  @Override
-                  public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
-                    part.append(data);
-                    if (last) {
-                      messages.add(part.toString());
-                      part.setLength(0);
-                    }
-                    w.request(1);
-                    return null;
-                  }
-                })
-            .get(5, TimeUnit.SECONDS);
-    sockets.add(ws);
+                messages)
+            .ws);
   }
 
   // ---- GET /api/import -------------------------------------------------------------------------

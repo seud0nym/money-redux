@@ -19,7 +19,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -694,24 +693,11 @@ class TxnMoveApiTest extends ScheduleApiTestBase {
   }
 
   private WebSocket listen() throws Exception {
-    return http.newWebSocketBuilder()
-        .buildAsync(
+    return TestSocket.open(
+            http.newWebSocketBuilder(),
             URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH),
-            new WebSocket.Listener() {
-              private final StringBuilder partial = new StringBuilder();
-
-              @Override
-              public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
-                partial.append(data);
-                if (last) {
-                  messages.add(partial.toString());
-                  partial.setLength(0);
-                }
-                w.request(1);
-                return null;
-              }
-            })
-        .get(5, TimeUnit.SECONDS);
+            messages)
+        .ws;
   }
 
   private void await(BooleanSupplier condition) throws Exception {

@@ -34,10 +34,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
@@ -116,11 +113,6 @@ abstract class OidcTestBase {
 
   /** A sign-in the app has started: where it sends the browser, and the browser's cookie. */
   record Flow(String url, String cookie) {}
-
-  static final class Socket {
-    final CompletableFuture<Integer> closed = new CompletableFuture<>();
-    final CompletableFuture<String> firstMessage = new CompletableFuture<>();
-  }
 
   @BeforeEach
   void setUp() throws Exception {
@@ -358,37 +350,15 @@ abstract class OidcTestBase {
     return sql("select count(*) from app_user where subject like 'OIDC:%'");
   }
 
-  Socket connect(String cookie) throws Exception {
-    Socket s = new Socket();
+  TestSocket connect(String cookie) throws Exception {
     WebSocket.Builder b = http.newWebSocketBuilder();
     if (cookie != null) {
       b.header("Cookie", cookie);
     }
     headers.forEach(b::header);
-    sockets.add(
-        b.buildAsync(
-                URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH),
-                new WebSocket.Listener() {
-                  private final StringBuilder part = new StringBuilder();
-
-                  @Override
-                  public CompletionStage<?> onText(WebSocket w, CharSequence text, boolean last) {
-                    part.append(text);
-                    if (last) {
-                      s.firstMessage.complete(part.toString());
-                      part.setLength(0);
-                    }
-                    w.request(1);
-                    return null;
-                  }
-
-                  @Override
-                  public CompletionStage<?> onClose(WebSocket w, int status, String reason) {
-                    s.closed.complete(status);
-                    return null;
-                  }
-                })
-            .get(5, TimeUnit.SECONDS));
+    TestSocket s =
+        TestSocket.open(b, URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH));
+    sockets.add(s.ws);
     return s;
   }
 

@@ -11,6 +11,7 @@ import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.ImportStarter;
 import io.github.seud0nym.moneyredux.server.Mode;
 import io.github.seud0nym.moneyredux.server.ServerApp;
+import io.github.seud0nym.moneyredux.server.TestSocket;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookUnlock;
 import io.github.seud0nym.moneyredux.server.book.Cipher;
@@ -143,12 +144,10 @@ class StandaloneTest {
 
   private WebSocket connect(int port, String cookie) throws Exception {
     WebSocket ws =
-        http.newWebSocketBuilder()
-            .header("Cookie", cookie)
-            .buildAsync(
-                URI.create("ws://127.0.0.1:" + port + ServerApp.WS_PATH),
-                new WebSocket.Listener() {})
-            .get(5, TimeUnit.SECONDS);
+        TestSocket.open(
+                http.newWebSocketBuilder().header("Cookie", cookie),
+                URI.create("ws://127.0.0.1:" + port + ServerApp.WS_PATH))
+            .ws;
     sockets.add(ws);
     return ws;
   }

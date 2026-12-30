@@ -40,9 +40,6 @@ import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -78,7 +75,7 @@ class ServerSignInTest {
   private final HttpClient http = HttpClient.newHttpClient();
   private final List<String> secrets =
       new ArrayList<>(List.of(ALICE, BOB, PW, BOB_PW, WRONG_PW, NEW_PW));
-  private final List<Socket> sockets = new ArrayList<>();
+  private final List<TestSocket> sockets = new ArrayList<>();
 
   private volatile long millis = Instant.parse("2001-02-03T04:05:06Z").toEpochMilli();
   private volatile long nanos = 1_000 * SECOND_NANOS;
@@ -116,12 +113,6 @@ class ServerSignInTest {
       assertEquals(1, all.size(), "one session cookie set, status " + status);
       return all.get(0);
     }
-  }
-
-  private static final class Socket {
-    final List<String> messages = new CopyOnWriteArrayList<>();
-    final CompletableFuture<Integer> closed = new CompletableFuture<>();
-    WebSocket ws;
   }
 
   @BeforeEach
@@ -331,41 +322,13 @@ class ServerSignInTest {
     return out.stream().sorted().toList();
   }
 
-  private Socket connect(String cookie) throws Exception {
-    Socket s = new Socket();
+  private TestSocket connect(String cookie) throws Exception {
     WebSocket.Builder b = http.newWebSocketBuilder();
     if (cookie != null) {
       b.header("Cookie", cookie);
     }
-    s.ws =
-        b.buildAsync(
-                URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH),
-                new WebSocket.Listener() {
-                  private final StringBuilder part = new StringBuilder();
-
-                  @Override
-                  public CompletionStage<?> onText(WebSocket w, CharSequence text, boolean last) {
-                    part.append(text);
-                    if (last) {
-                      s.messages.add(part.toString());
-                      part.setLength(0);
-                    }
-                    w.request(1);
-                    return null;
-                  }
-
-                  @Override
-                  public CompletionStage<?> onClose(WebSocket w, int status, String reason) {
-                    s.closed.complete(status);
-                    return null;
-                  }
-
-                  @Override
-                  public void onError(WebSocket w, Throwable error) {
-                    s.closed.completeExceptionally(error);
-                  }
-                })
-            .get(5, TimeUnit.SECONDS);
+    TestSocket s =
+        TestSocket.open(b, URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH));
     sockets.add(s);
     return s;
   }
@@ -386,7 +349,7 @@ class ServerSignInTest {
     }
   }
 
-  private static void assertClosedForSessionEnd(Socket s) throws Exception {
+  private static void assertClosedForSessionEnd(TestSocket s) throws Exception {
     assertEquals(4401, s.closed.get(8, TimeUnit.SECONDS));
   }
 
@@ -836,9 +799,9 @@ class ServerSignInTest {
     String alice = firstAccount();
     String bob = addBob(alice);
     String aliceAgain = signIn(ALICE, PW);
-    Socket here = connect(alice);
-    Socket elsewhere = connect(aliceAgain);
-    Socket bobs = connect(bob);
+    TestSocket here = connect(alice);
+    TestSocket elsewhere = connect(aliceAgain);
+    TestSocket bobs = connect(bob);
 
     Resp changed = post("/api/users/password", passwordChange(NEW_PW, PW), alice);
     assertEquals(200, changed.status(), changed.body());
@@ -982,7 +945,7 @@ class ServerSignInTest {
     String cookie = firstAccount();
     assertUpgradeRefused(null);
     assertUpgradeRefused("mr_session_" + app.port() + "=CANARY_FORGED_TOKEN");
-    Socket s = connect(cookie);
+    TestSocket s = connect(cookie);
     await(() -> !s.messages.isEmpty());
     assertTrue(s.messages.get(0).contains("UNLOCKED"), "the book state comes first");
   }
@@ -993,9 +956,9 @@ class ServerSignInTest {
     String alice = firstAccount();
     String bob = addBob(alice);
     String aliceAgain = signIn(ALICE, PW);
-    Socket leaving = connect(aliceAgain);
-    Socket staying = connect(alice);
-    Socket removed = connect(bob);
+    TestSocket leaving = connect(aliceAgain);
+    TestSocket staying = connect(alice);
+    TestSocket removed = connect(bob);
 
     assertEquals(200, post("/api/sign-out", null, aliceAgain).status());
     Resp payee = post("/api/payees", "{\"name\":\"CANARY_PAYEE\"}", alice);
@@ -1020,7 +983,7 @@ class ServerSignInTest {
   void anExpiredSessionsSocketIsClosedWithoutAnyRequest() throws Exception {
     startWithPlainBook();
     String cookie = firstAccount();
-    Socket s = connect(cookie);
+    TestSocket s = connect(cookie);
     millis += 12 * HOUR + 1000;
     assertClosedForSessionEnd(s);
     assertUpgradeRefused(cookie);
