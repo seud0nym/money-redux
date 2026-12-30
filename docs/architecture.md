@@ -404,8 +404,8 @@ open at once: each person picks their own, and each book lists who may open it.
     done, so a finished book is never taken for an unfinished one. A crash between the two leaves no book, except that an
     encrypted one, which cannot be looked into, is kept and listed; opened, it asks for its name.
   - A start looks for these files in `books/` only. A book being made in a folder the user chose is therefore noted in
-    `books.json` (`making`) before its folder is made, and until the book is listed or its folder is gone. If its drive is
-    not there, the note stays for a later start.
+    `books.json` (`making`) before its folder is made, and until the book is listed or given up. A start that finds no
+    folder there keeps the note for a later one: the drive may only not be there now.
   - That file is deleted once the list with the book is on disk. If the list cannot be written, the next start adds the
     book. On a server nobody is on its list then: whoever has the code from the data folder opens it, as after a lost
     list.

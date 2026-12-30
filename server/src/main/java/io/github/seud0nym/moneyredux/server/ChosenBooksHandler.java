@@ -91,8 +91,10 @@ final class ChosenBooksHandler {
     RequestBody body = RequestBody.read(ctx, Set.of(CHOICE, WITHOUT_KEY_FILE));
     String choice = body.requiredString(CHOICE);
     boolean withoutKeyFile = withoutKeyFile(body);
-    String id = books.openFile(books.choices().path(choice, FileDialog.Kind.BOOK), withoutKeyFile);
-    books.choices().used(choice);
+    String id =
+        books
+            .choices()
+            .use(choice, FileDialog.Kind.BOOK, file -> books.openFile(file, withoutKeyFile));
     ctx.json(new BooksHandler.AddedBook(id));
   }
 
@@ -131,8 +133,7 @@ final class ChosenBooksHandler {
   static void inFolder(Context ctx) {
     Books books = ctx.appData(ServerApp.BOOKS);
     String choice = RequestBody.read(ctx, Set.of(CHOICE)).requiredString(CHOICE);
-    String id = books.addIn(books.choices().path(choice, FileDialog.Kind.FOLDER));
-    books.choices().used(choice);
+    String id = books.choices().use(choice, FileDialog.Kind.FOLDER, books::addIn);
     ctx.status(201).json(new BooksHandler.AddedBook(id));
   }
 
@@ -172,9 +173,17 @@ final class ChosenBooksHandler {
     RequestBody body = RequestBody.read(ctx, Set.of(CHOICE, WITHOUT_KEY_FILE));
     String choice = body.requiredString(CHOICE);
     boolean withoutKeyFile = withoutKeyFile(body);
-    books.found(id, books.choices().path(choice, FileDialog.Kind.BOOK), withoutKeyFile);
-    books.choices().used(choice);
-    ctx.json(new BooksHandler.AddedBook(id));
+    String found =
+        books
+            .choices()
+            .use(
+                choice,
+                FileDialog.Kind.BOOK,
+                file -> {
+                  books.found(id, file, withoutKeyFile);
+                  return id;
+                });
+    ctx.json(new BooksHandler.AddedBook(found));
   }
 
   private static boolean withoutKeyFile(RequestBody body) {

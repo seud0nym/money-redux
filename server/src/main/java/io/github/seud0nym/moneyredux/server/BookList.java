@@ -507,11 +507,12 @@ final class BookList {
         add(m.id(), nameIn(book), book, null);
         takenIn.add(book);
         unsaved = true;
-      } else if (Files.exists(folder, LinkOption.NOFOLLOW_LINKS)
-          || Files.isDirectory(folder.getParent())) {
-        // Given up, or stopped before it had begun. Otherwise its drive may not be there now.
+      } else if (Files.exists(folder, LinkOption.NOFOLLOW_LINKS)) {
+        // Something else has the place now.
         dropMaking(m);
       }
+      // With no folder the note stays: its drive may only not be there now, which cannot be told
+      // from a setup that had not begun, as the folder a drive is mounted on stays behind.
     }
   }
 

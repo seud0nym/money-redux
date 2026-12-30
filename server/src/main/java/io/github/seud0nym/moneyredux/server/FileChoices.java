@@ -9,7 +9,9 @@ import io.github.seud0nym.moneyredux.server.standalone.PlaceRisk;
 import io.github.seud0nym.moneyredux.server.standalone.PlaceRisks;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * Standalone: what the user chooses in the system's file dialog, one at a time. A page is told what
@@ -36,11 +38,21 @@ final class FileChoices implements AutoCloseable {
     }
   }
 
+  private static final Duration DISMISS_PAUSE = Duration.ofMillis(20);
+  private static final Duration DISMISS_WAIT = Duration.ofSeconds(3);
+
   private final FileDialog dialog;
   private final Log log;
 
   // Guarded by this.
   private Choice last;
+
+  /** The choice that a request is using, which no other may then use. */
+  private Choice inUse;
+
+  /** The last one, while its dialog is shown or on its way, is no longer wanted. */
+  private boolean dismissed;
+
   private boolean stopped;
 
   FileChoices(FileDialog dialog, Log log) {
@@ -62,6 +74,7 @@ final class FileChoices implements AutoCloseable {
     }
     Choice asked = new Choice(Uid.next(), kind, FileChoiceState.ASKING, null, null);
     last = asked;
+    dismissed = false;
     // A platform thread: the dialog is the system's, and holds on to the thread that shows it.
     Thread.ofPlatform().daemon().name("file-dialog").start(() -> answer(asked));
     return asked.view();
@@ -72,8 +85,9 @@ final class FileChoices implements AutoCloseable {
     Path path = null;
     PlaceRisk risk = null;
     try {
-      path = dialog.ask(asked.kind());
-      if (path == null) {
+      path = isDismissed() ? null : dialog.ask(asked.kind());
+      if (path == null || isDismissed()) {
+        path = null;
         state = FileChoiceState.CANCELLED;
       } else {
         path = path.toAbsolutePath();
@@ -92,7 +106,11 @@ final class FileChoices implements AutoCloseable {
     }
   }
 
-  private boolean isAsking() {
+  private synchronized boolean isDismissed() {
+    return dismissed;
+  }
+
+  private synchronized boolean isAsking() {
     return last != null && last.state() == FileChoiceState.ASKING;
   }
 
@@ -110,11 +128,39 @@ final class FileChoices implements AutoCloseable {
    */
   void cancel(String id) {
     synchronized (this) {
-      if (known(id).state() != FileChoiceState.ASKING) {
+      if (known(id).state() != FileChoiceState.ASKING || dismissed) {
         return;
       }
+      dismissed = true;
     }
-    dialog.dismiss();
+    dismiss();
+  }
+
+  /**
+   * Closes the dialog, and waits a little for it to be gone. It may only be on its way, with no
+   * window yet to close: so this is tried until there is an answer, however long that takes.
+   */
+  private void dismiss() {
+    Thread closing =
+        Thread.ofPlatform()
+            .daemon()
+            .name("file-dialog-close")
+            .start(
+                () -> {
+                  try {
+                    while (isDismissed() && isAsking()) {
+                      dialog.dismiss();
+                      Thread.sleep(DISMISS_PAUSE);
+                    }
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                  }
+                });
+    try {
+      closing.join(DISMISS_WAIT);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   private Choice known(String id) {
@@ -125,25 +171,39 @@ final class FileChoices implements AutoCloseable {
   }
 
   /**
-   * The path chosen, which stays chosen: a request that is refused can be made again.
+   * Does this with the path chosen, once: if it fails, as a request that is refused, the path stays
+   * chosen, and the request can be made again.
    *
-   * @throws ApiException 409 {@code FILE_CHOICE_GONE} if this is not the last choice, was used, is
-   *     of another kind, or nothing is chosen
+   * @throws ApiException 409 {@code FILE_CHOICE_GONE} if this is not the last choice, was used or
+   *     is being used, is of another kind, or nothing is chosen
    */
-  synchronized Path path(String id, FileDialog.Kind kind) {
-    if (last == null
-        || !last.id().equals(id)
-        || last.kind() != kind
-        || last.state() != FileChoiceState.CHOSEN) {
-      throw new ApiException(409, ErrorCode.FILE_CHOICE_GONE, Map.of());
+  <T> T use(String id, FileDialog.Kind kind, Function<Path, T> action) {
+    Choice taken;
+    synchronized (this) {
+      if (last == null
+          || last == inUse
+          || !last.id().equals(id)
+          || last.kind() != kind
+          || last.state() != FileChoiceState.CHOSEN) {
+        throw new ApiException(409, ErrorCode.FILE_CHOICE_GONE, Map.of());
+      }
+      taken = last;
+      inUse = taken;
     }
-    return last.path();
-  }
-
-  /** It was used, and is not to be used again. */
-  synchronized void used(String id) {
-    if (last != null && last.id().equals(id)) {
-      last = null;
+    boolean used = false;
+    try {
+      T result = action.apply(taken.path());
+      used = true;
+      return result;
+    } finally {
+      synchronized (this) {
+        if (inUse == taken) {
+          inUse = null;
+        }
+        if (used && last == taken) {
+          last = null;
+        }
+      }
     }
   }
 
@@ -155,7 +215,8 @@ final class FileChoices implements AutoCloseable {
       if (!isAsking()) {
         return;
       }
+      dismissed = true;
     }
-    dialog.dismiss();
+    dismiss();
   }
 }

@@ -41,12 +41,17 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -108,12 +113,16 @@ class BookAnywhereApiTest {
     private volatile boolean fails;
     private volatile CountDownLatch hold = new CountDownLatch(0);
     private volatile Kind asked;
+    private volatile Runnable beforeWindow = () -> {};
+    private volatile boolean window;
     private final AtomicInteger shown = new AtomicInteger();
 
     @Override
     public Path ask(Kind kind) throws IOException {
       asked = kind;
       shown.incrementAndGet();
+      beforeWindow.run();
+      window = true;
       try {
         if (!hold.await(20, TimeUnit.SECONDS)) {
           throw new IOException("the dialog was never answered");
@@ -131,7 +140,9 @@ class BookAnywhereApiTest {
 
     @Override
     public void dismiss() {
-      hold.countDown();
+      if (window) {
+        hold.countDown();
+      }
     }
   }
 
@@ -535,6 +546,48 @@ class BookAnywhereApiTest {
   }
 
   @Test
+  void aDialogThatIsOnlyOnItsWayIsClosedToo() throws Exception {
+    oneBook();
+    dialog.hold = new CountDownLatch(1);
+    dialog.answer = elsewhere;
+    CountDownLatch begun = new CountDownLatch(1);
+    dialog.beforeWindow =
+        () -> {
+          begun.countDown();
+          LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(500));
+        };
+    String id = begin("FOLDER");
+    assertTrue(begun.await(10, TimeUnit.SECONDS));
+
+    assertEquals(204, post("/api/file-choices/" + id + "/cancel", null, null).status());
+
+    JsonNode answer = answered(id);
+    assertEquals("CANCELLED", answer.required("state").asText());
+    assertTrue(answer.required("folder").isNull());
+  }
+
+  @Test
+  void oneChoiceBeginsOneBookWhenItIsUsedTwiceAtOnce() throws Exception {
+    oneBook();
+    String choice = choose("FOLDER", elsewhere);
+    List<Resp> answers;
+    try (var threads = Executors.newFixedThreadPool(4)) {
+      Callable<Resp> use = () -> inFolder(choice);
+      answers =
+          threads.invokeAll(Collections.nCopies(4, use)).stream().map(Future::resultNow).toList();
+    }
+
+    assertEquals(List.of(201, 409, 409, 409), answers.stream().map(Resp::status).sorted().toList());
+    for (Resp r : answers) {
+      if (r.status() == 201) {
+        assertEquals("NO_BOOK", state(r.json().required("id").asText()));
+      } else {
+        assertError(r, 409, "FILE_CHOICE_GONE");
+      }
+    }
+  }
+
+  @Test
   void anUnknownKindOrChoiceIsRefused() throws Exception {
     oneBook();
 
@@ -791,6 +844,23 @@ class BookAnywhereApiTest {
     assertRefused(replaced, "PLACE_RESERVED");
     assertRefused(unfinished.resolve(FILE_NAME), "PLACE_RESERVED");
     assertRefused(temp.resolve(FILE_NAME), "PLACE_RESERVED");
+    for (Path file : List.of(replaced, unfinished.resolve(FILE_NAME), temp.resolve(FILE_NAME))) {
+      Path link = elsewhere.resolve("CANARY_LINK_617.sqlite");
+      Files.deleteIfExists(link);
+      if (canLink(link, file)) {
+        assertRefused(link, "PLACE_RESERVED");
+      }
+    }
+  }
+
+  /** Windows lets only some accounts make one. */
+  private static boolean canLink(Path link, Path file) {
+    try {
+      Files.createSymbolicLink(link, file);
+      return true;
+    } catch (IOException | UnsupportedOperationException e) {
+      return false;
+    }
   }
 
   // ---- a new book in a chosen folder ------------------------------------------------------------
@@ -973,8 +1043,11 @@ class BookAnywhereApiTest {
     byte[] list = Files.readAllBytes(data.resolve("books.json"));
     stop();
     Files.write(data.resolve("books.json"), list);
-    Files.delete(drive);
 
+    // The folder it is mounted on stays behind.
+    serve();
+    assertEquals(id, listFile().required("making").get(0).required("id").asText());
+    Files.delete(drive);
     serve();
     assertEquals(id, listFile().required("making").get(0).required("id").asText());
 

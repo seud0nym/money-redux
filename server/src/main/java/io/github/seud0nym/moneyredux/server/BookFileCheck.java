@@ -50,21 +50,27 @@ final class BookFileCheck {
   /**
    * Whether a book that the user chose is at a place where it would not last: it is one of the
    * app's own files, is named like one, is what a setup did not finish, or is where the app is
-   * installed. Also if that cannot be told.
+   * installed. So is a link to such a place. Also if that cannot be told.
    */
   static boolean isReservedForApp(Path book, Path dataDir, BookList list) {
     try {
-      Path folder = book.getParent();
-      return book.getFileName() == null
-          || BookFiles.isPassing(book.getFileName().toString())
-          || isOwnFile(book, dataDir)
-          || UnfinishedBook.isBegun(folder)
-          || list.isToBeDeleted(book)
-          || isInstalledIn(folder)
-          || isInOwnFolder(folder, dataDir);
+      return isReservedPlace(book, dataDir, list)
+          || (Files.exists(book) && isReservedPlace(book.toRealPath(), dataDir, list));
     } catch (IOException | RuntimeException e) {
       return true;
     }
+  }
+
+  private static boolean isReservedPlace(Path book, Path dataDir, BookList list)
+      throws IOException {
+    Path folder = book.getParent();
+    return book.getFileName() == null
+        || BookFiles.isPassing(book.getFileName().toString())
+        || isOwnFile(book, dataDir)
+        || UnfinishedBook.isBegun(folder)
+        || list.isToBeDeleted(book)
+        || isInstalledIn(folder)
+        || isInOwnFolder(folder, dataDir);
   }
 
   /**

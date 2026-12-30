@@ -18,6 +18,8 @@ const app = vi.hoisted(() => {
     choice: { state: 'CHOSEN' } as { state: string; folder?: string; risk?: string | null },
     /** How often the dialog is still open when asked. */
     asking: 0,
+    /** The app's answer that it shows the dialog waits for this. */
+    held: undefined as Promise<void> | undefined,
     /** The code each of these requests is refused with, as `METHOD path`, one after the other. */
     refuse: {} as Record<string, string[]>,
     /** Each request but the reads, as `METHOD path`, with its body. */
@@ -56,7 +58,10 @@ const app = vi.hoisted(() => {
       const listed = books.filter((b) => b.id !== 'new')
       return answer(200, { books: listed, current: null, oneAtATime: true, newBookFolder })
     }
-    if (what === 'POST /api/file-choices') return answer(201, { id: 'choice', state: 'ASKING' })
+    if (what === 'POST /api/file-choices') {
+      await fake.held
+      return answer(201, { id: 'choice', state: 'ASKING' })
+    }
     if (path === '/api/file-choices/choice') {
       return answer(200, {
         id: 'choice',
@@ -88,7 +93,7 @@ const APP = 'CANARY_APP'
 /** The window, showing this book, or the list. */
 function mount(shown: string | null = null) {
   turnToBook(shown)
-  render(
+  return render(
     <MantineProvider>
       <I18nextProvider i18n={createI18n('en')}>
         <QueryClientProvider client={createQueryClient()}>
@@ -119,6 +124,7 @@ describe('choosing a book or a folder on this computer', () => {
       newBookFolder: null,
       choice: { state: 'CHOSEN', folder: FOLDER, risk: null },
       asking: 0,
+      held: undefined,
       refuse: {},
       sent: [],
     })
@@ -155,6 +161,33 @@ describe('choosing a book or a folder on this computer', () => {
     await waitFor(() => expect(sent('POST /api/file-choices/choice/cancel')).toHaveLength(1))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(sent('POST /api/books/from-file')).toEqual([])
+  })
+
+  it('closes the dialog also when the user stops before the app has said that it is open', async () => {
+    app.asking = 1000
+    let answer = () => {}
+    app.held = new Promise<void>((resolve) => (answer = resolve))
+    mount()
+    await click('Open a book file…')
+    await click('Stop choosing')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(sent('POST /api/file-choices/choice/cancel')).toEqual([])
+
+    answer()
+
+    await waitFor(() => expect(sent('POST /api/file-choices/choice/cancel')).toHaveLength(1))
+    expect(sent('POST /api/books/from-file')).toEqual([])
+  })
+
+  it('closes the dialog when the screen that asked is left', async () => {
+    app.asking = 1000
+    const { unmount } = mount()
+    await click('Open a book file…')
+    await waitFor(() => expect(sent('POST /api/file-choices')).toHaveLength(1))
+
+    unmount()
+
+    await waitFor(() => expect(sent('POST /api/file-choices/choice/cancel')).toHaveLength(1))
   })
 
   it.each([

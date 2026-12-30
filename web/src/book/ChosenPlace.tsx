@@ -2,13 +2,7 @@ import { Alert, Button, Group, Loader, Modal, Stack, Text } from '@mantine/core'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError, errorText } from '../api/errors'
-import {
-  type FileChoice,
-  type PlaceWanted,
-  useCancelChoice,
-  useChoosePlace,
-  useChosenPlace,
-} from './useBook'
+import { type FileChoice, type PlaceWanted, useChoosePlace, useChosenPlace } from './useBook'
 
 /**
  * Standalone: lets the user choose a book's file, or a folder for a new book, in the system's own
@@ -22,44 +16,30 @@ export function useChosenBook(): [(wanted: PlaceWanted) => void, ReactNode] {
   const [wanted, setWanted] = useState<PlaceWanted>()
   /** What was chosen, once it is; the user may still be asked about it. */
   const [choice, setChoice] = useState<FileChoice>()
-  // Read by a request that waits: whether its answer still matters.
-  const asking = useRef<{ id?: string } | null>(null)
-  const choose = useChoosePlace(
-    () => asking.current !== null,
-    (id) => {
-      if (asking.current) asking.current.id = id
-    },
-  )
-  const cancel = useCancelChoice()
+  // Aborted once the answer no longer matters, which also closes a dialog that is still open.
+  const asking = useRef<AbortController>(undefined)
+  const choose = useChoosePlace()
   const use = useChosenPlace()
-  useEffect(
-    () => () => {
-      asking.current = null
-    },
-    [],
-  )
+  useEffect(() => () => asking.current?.abort(), [])
 
   const close = () => {
-    asking.current = null
+    asking.current?.abort()
     setWanted(undefined)
     setChoice(undefined)
     choose.reset()
     use.reset()
   }
-  const stop = () => {
-    const id = asking.current?.id
-    if (id) cancel.mutate(id)
-    close()
-  }
   const start = (next: PlaceWanted) => {
-    const mine = {}
+    asking.current?.abort()
+    const mine = new AbortController()
     asking.current = mine
     setWanted(next)
     setChoice(undefined)
     use.reset()
-    choose.mutate(next, {
+    const asked = { wanted: next, signal: mine.signal }
+    choose.mutate(asked, {
       onSuccess: (chosen) => {
-        if (asking.current !== mine) return
+        if (mine.signal.aborted) return
         if (chosen.state !== 'CHOSEN') return close()
         setChoice(chosen)
         if (!chosen.risk) use.mutate({ wanted: next, choice: chosen.id })
@@ -91,7 +71,7 @@ export function useChosenBook(): [(wanted: PlaceWanted) => void, ReactNode] {
     <Modal
       key="chosen-place"
       opened={wanted !== undefined}
-      onClose={choose.isPending ? stop : close}
+      onClose={close}
       title={title()}
       closeButtonProps={{ 'aria-label': t('book.choose.close'), disabled: use.isPending }}
       closeOnEscape={!use.isPending}
@@ -128,7 +108,7 @@ export function useChosenBook(): [(wanted: PlaceWanted) => void, ReactNode] {
         )}
         <Group justify="flex-end">
           {choose.isPending ? (
-            <Button variant="default" onClick={stop}>
+            <Button variant="default" onClick={close}>
               {t('book.choose.stop')}
             </Button>
           ) : (

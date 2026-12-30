@@ -413,24 +413,34 @@ const CHOICE_REFRESH_MS = 500
 
 /**
  * Standalone: has the app show the system's dialog, and waits for what the user does there. The app
- * keeps the path, and gives the folder to show.
- *
- * @param isWanted asked while it waits: whether to go on, as the screen that asks is still there
- * @param onAsking told the choice's id once the dialog is on its way, for {@link useCancelChoice}
+ * keeps the path, and gives the folder to show. Once the signal is aborted, it closes the dialog, as
+ * if the user had cancelled it there.
  */
-export function useChoosePlace(isWanted: () => boolean, onAsking: (id: string) => void) {
+export function useChoosePlace() {
   return useMutation({
     ...ALWAYS,
-    mutationFn: async (wanted: PlaceWanted): Promise<FileChoice> => {
+    mutationFn: async ({
+      wanted,
+      signal,
+    }: {
+      wanted: PlaceWanted
+      signal: AbortSignal
+    }): Promise<FileChoice> => {
       const { data, error } = await api.POST('/api/file-choices', {
         body: { kind: wanted.what === 'make' ? 'FOLDER' : 'BOOK' },
       })
       if (error || !data?.id) throw apiError(error)
       const id = data.id
-      onAsking(id)
       let choice = data as FileChoice
-      while (choice.state === 'ASKING' && isWanted()) {
-        await new Promise((resolve) => setTimeout(resolve, CHOICE_REFRESH_MS))
+      while (choice.state === 'ASKING') {
+        await pause(CHOICE_REFRESH_MS, signal)
+        if (signal.aborted) {
+          const { error } = await api.POST('/api/file-choices/{id}/cancel', {
+            params: { path: { id } },
+          })
+          if (error) throw apiError(error)
+          return { ...choice, state: 'CANCELLED' }
+        }
         const answer = await api.GET('/api/file-choices/{id}', { params: { path: { id } } })
         if (answer.error || !answer.data) throw apiError(answer.error)
         choice = answer.data as FileChoice
@@ -441,16 +451,17 @@ export function useChoosePlace(isWanted: () => boolean, onAsking: (id: string) =
   })
 }
 
-/** Closes the system's dialog, as if the user had cancelled it there. */
-export function useCancelChoice() {
-  return useMutation({
-    ...ALWAYS,
-    mutationFn: async (id: string) => {
-      const { error } = await api.POST('/api/file-choices/{id}/cancel', {
-        params: { path: { id } },
-      })
-      if (error) throw apiError(error)
-    },
+/** Waits this long, or until the signal is aborted. */
+function pause(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve()
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal.addEventListener('abort', done)
   })
 }
 

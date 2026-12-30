@@ -26,7 +26,10 @@ public interface FileDialog {
    */
   Path ask(Kind kind) throws IOException;
 
-  /** Closes a dialog that is open, as if cancelled: the app stops. May be called at any time. */
+  /**
+   * Closes a dialog that is open, as if cancelled. May be called at any time, and again: one that
+   * is still on its way has no window to close yet.
+   */
   default void dismiss() {}
 
   /** What a book's file is named, which a dialog shows first. */
