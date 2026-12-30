@@ -777,6 +777,10 @@ class RekeyTest {
         assertEquals(-1, indexOf(written, key), "a key's bytes");
       }
     }
+    String exceptions = String.join("\n", thrown);
+    for (String secret : secrets) {
+      assertFalse(exceptions.contains(secret), "an exception has a secret: " + secret.length());
+    }
   }
 
   // ---- crash recovery (D18.6) ------------------------------------------------------------------
