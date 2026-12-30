@@ -283,3 +283,48 @@ export function useMarkTxn() {
     onSuccess: () => refresh(client),
   })
 }
+
+/** A transaction to move to another account, at the version of the row shown. */
+export interface Move {
+  uid: string
+  version: number
+  accountUid: string
+  /** As for a save. */
+  confirmReconciled?: number
+}
+
+/** Moves a transaction to another account. */
+export function useMoveTxn() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ uid, version, accountUid, confirmReconciled }: Move) => {
+      const { data, error } = await api.POST('/api/transactions/{uid}/move', {
+        params: { path: { uid }, query: { version, confirmReconciled } },
+        body: { accountUid },
+      })
+      if (error || !data) throw apiError(error)
+      return data
+    },
+    onSuccess: () => refresh(client),
+  })
+}
+
+/** Creates a copy of a transaction in an account: `input.uid` as for a save. */
+export function useCopyTxn() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ accountUid, input }: { accountUid: string; input: TxnInput }) => {
+      const { data, error } = await api.POST('/api/accounts/{uid}/transactions', {
+        params: { path: { uid: accountUid } },
+        body: input,
+      })
+      if (error || !data) throw apiError(error)
+      return data
+    },
+    onSuccess: () => refresh(client),
+    onError: (err) => {
+      // The earlier save may have made it.
+      if (isCurrencyChanged(err) || isUidInUse(err)) refresh(client)
+    },
+  })
+}

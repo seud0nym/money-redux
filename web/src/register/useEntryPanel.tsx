@@ -17,6 +17,7 @@ import { TxnMenu } from './TxnMenu'
 import type { Box } from './TxnMenu'
 import { useDeleteTxn, useRefresh } from './useEntry'
 import { useMarkAs } from './useMarkAs'
+import { takesMoves, useMoveCopy } from './useMoveCopy'
 import { useRowForm } from './useRowForm'
 import type { RegisterRow } from './useRegister'
 
@@ -131,6 +132,9 @@ export function useEntryPanel(
   const [askUnsaved, unsavedQuestion] = useAskUnsaved(form.focusLast)
   // An editor open on it would be refused as stale. One with something typed is left to say so.
   const [markAs, canMark, markDialogs] = useMarkAs(ctx, accountList, form.reread)
+  const [askMoveCopy, moveCopyDialog] = useMoveCopy(ctx, accountList, () =>
+    gridRef.current?.focus(),
+  )
 
   function openMenu(row: RegisterRow, at: Box, from: HTMLElement | null) {
     setMenu({ uid: row.uid, at, from })
@@ -140,6 +144,18 @@ export function useEntryPanel(
   function editRow(row: RegisterRow) {
     setStartSplit(false)
     form.edit(row)
+  }
+
+  /** A move takes the transaction from under an editor open on it. */
+  function moveOrCopy(row: RegisterRow, action: 'move' | 'copy') {
+    if (action === 'move' && form.editing === row.uid) {
+      askUnsaved(() => {
+        form.endEdit()
+        askMoveCopy(row, action)
+      })
+    } else {
+      askMoveCopy(row, action)
+    }
   }
 
   const options = onFind && (
@@ -234,11 +250,14 @@ export function useEntryPanel(
             askUnsaved(() => void navigate(atTransaction(accountUid, txnUid)))
           }
           onMark={markAs}
+          onMoveCopy={moveOrCopy}
+          canMove={takesMoves(accountList.find((a) => a.uid === uid))}
           canMark={canMark}
           onFind={onFind}
         />
       )}
       {markDialogs}
+      {moveCopyDialog}
       {unsavedQuestion}
       {form.dialogs}
     </>
