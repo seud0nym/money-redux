@@ -44,8 +44,9 @@ jobs:
       # this key. The others (here, container.yml and release.yml) restore it only.
       # For the same reason, change the v2 in the key (in all three files) when this job starts downloading something
       # new that no pom.xml change brings in: otherwise the existing cache is kept and never gains it.
-      - name: Cache the Maven repository
-        uses: actions/cache@v6
+      - name: Restore the Maven repository
+        id: maven-cache
+        uses: actions/cache/restore@v6
         with:
           path: ~/.m2/repository
           key: maven-full-${{ runner.os }}-v2-${{ hashFiles('**/pom.xml') }}
@@ -98,7 +99,10 @@ jobs:
       # The build above never downloads xerial's driver, which the sqlite-xerial job runs on, so fetch it for the cache
       # this job saves. Otherwise that job downloads it from Maven Central on every run, and is refused when Central
       # limits the rate. Maven fills in the version from pom.xml, hence the single quotes.
+      # A refused download does not fail this required job; it only leaves the cache unsaved (the last step).
       - name: Download xerial's driver into the Maven cache
+        id: xerial-driver
+        continue-on-error: true
         run: >-
           mvn -B -ntp -N org.apache.maven.plugins:maven-dependency-plugin:3.11.0:get
           -Dartifact='org.xerial:sqlite-jdbc:${sqlite-jdbc.version}'
@@ -109,6 +113,14 @@ jobs:
           name: jar
           path: server/target/money-redux.jar
           if-no-files-found: error
+
+      # The last step, so that only a passing job saves, and only with the driver in it.
+      - name: Save the Maven repository
+        if: steps.xerial-driver.outcome == 'success' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   # The web UI's lint, unit tests and layout tests, beside the build job rather than inside it, so that they do not
   # add to its time. The build job still type-checks and bundles the web UI into the jar.
