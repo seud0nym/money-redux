@@ -240,7 +240,7 @@ export function EntryForm({
                 {t('register.entry.hint')}
               </Text>
             </Group>
-            <Group gap="xs">
+            <Group gap="xs" justify="flex-end">
               {save.isPending && <Loader size="xs" aria-label={t('register.entry.saving')} />}
               {isNew && draft.type && (
                 <CommonMenu
