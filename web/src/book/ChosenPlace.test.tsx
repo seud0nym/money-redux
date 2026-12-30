@@ -148,6 +148,7 @@ describe('choosing a book or a folder on this computer', () => {
     app.choice = { state: 'CANCELLED' }
     mount()
     await click('Open a book file…')
+    await screen.findByRole('dialog')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument(), {
       timeout: 3000,
     })
