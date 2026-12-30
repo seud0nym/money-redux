@@ -7,12 +7,13 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
 import io.github.seud0nym.moneyredux.server.db.tables.Account;
 import io.github.seud0nym.moneyredux.server.db.tables.Txn;
 import io.github.seud0nym.moneyredux.server.db.tables.TxnSplit;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.jooq.DSLContext;
-import org.jooq.impl.DSL;
 
 /**
  * The whole payment behind each transaction of a loan account, whose own amount is only what the
@@ -33,6 +34,9 @@ final class LoanPayments {
   /** The kind of account whose rows have a payment. */
   static final String LOAN = "loan";
 
+  /** A line of a loan transaction, and whether it is a transfer. */
+  private record OwnLine(long cents, boolean transfer) {}
+
   /** The one line of a loan transaction, and the account it is in. */
   private record Principal(long cents, long accountId, String currency) {}
 
@@ -51,7 +55,8 @@ final class LoanPayments {
   /**
    * The whole payment, in cents, by transaction id. A transaction that pays nothing (interest
    * charged, more borrowed) has none, and nor does one whose payment cannot be told: made in
-   * another currency, or by a transaction that pays two loans and has interest or charges.
+   * another currency, by a transaction that pays two loans and has interest or charges, or too
+   * large for 64 bits.
    *
    * @param txnIds transactions of loan accounts, opening balances left out
    */
@@ -60,28 +65,25 @@ final class LoanPayments {
     if (txnIds.isEmpty()) {
       return out;
     }
-    List<Long> transfers = new ArrayList<>();
-    // The sum is of integers, which SQLite refuses to overflow.
-    dsl.select(
-            TXN_SPLIT.TXN_ID,
-            DSL.count(),
-            DSL.count(TXN_SPLIT.TRANSFER_SPLIT_ID),
-            DSL.sum(TXN_SPLIT.AMOUNT_CENTS)
-                .filterWhere(TXN_SPLIT.AMOUNT_CENTS.gt(0L))
-                .coerce(Long.class))
+    Map<Long, List<OwnLine>> own = new HashMap<>();
+    dsl.select(TXN_SPLIT.TXN_ID, TXN_SPLIT.AMOUNT_CENTS, TXN_SPLIT.TRANSFER_SPLIT_ID)
         .from(TXN_SPLIT)
         .where(TXN_SPLIT.TXN_ID.in(txnIds))
-        .groupBy(TXN_SPLIT.TXN_ID)
         .fetch()
         .forEach(
-            r -> {
-              if (r.value2() == 1 && r.value3() == 1) {
-                // Whatever its amount: a payment of interest alone moves nothing to the loan.
-                transfers.add(r.value1());
-              } else if (r.value4() != null) {
-                out.put(r.value1(), r.value4());
-              }
-            });
+            r ->
+                own.computeIfAbsent(r.value1(), _ -> new ArrayList<>())
+                    .add(new OwnLine(r.value2(), r.value3() != null)));
+    List<Long> transfers = new ArrayList<>();
+    own.forEach(
+        (txnId, lines) -> {
+          if (lines.size() == 1 && lines.getFirst().transfer()) {
+            // Whatever its amount: a payment of interest alone moves nothing to the loan.
+            transfers.add(txnId);
+          } else {
+            put(out, txnId, sum(lines.stream().map(OwnLine::cents).filter(c -> c > 0)));
+          }
+        });
     addTransfers(dsl, transfers, out);
     return out;
   }
@@ -160,9 +162,9 @@ final class LoanPayments {
             });
     principals.forEach(
         (txnId, p) -> {
-          Long payment = payment(p, lines.get(txnId));
-          if (payment != null && payment > 0) {
-            out.put(txnId, payment);
+          BigInteger payment = payment(p, lines.get(txnId));
+          if (payment != null) {
+            put(out, txnId, payment);
           }
         });
   }
@@ -171,27 +173,40 @@ final class LoanPayments {
    * The whole payment of which {@code p} came off the loan, or null when it cannot be told. Zero or
    * less when nothing was paid.
    */
-  private static Long payment(Principal p, List<PayingLine> lines) {
+  private static BigInteger payment(Principal p, List<PayingLine> lines) {
+    BigInteger principal = BigInteger.valueOf(p.cents());
     List<PayingLine> charges = lines.stream().filter(l -> !l.transfer()).toList();
-    // With money in among its lines (a pay that a loan payment is taken from), the other lines are
-    // about that money, not the loan.
-    if (charges.isEmpty() || charges.stream().anyMatch(l -> l.cents() > 0)) {
-      return p.cents();
-    }
     List<PayingLine> toLoans = lines.stream().filter(l -> l.loanId() != null).toList();
+    BigInteger charged = sum(charges.stream().map(PayingLine::cents));
+    // With more money in than out (a pay that a loan payment is taken from), the other lines are
+    // about that money, not the loan. A fee refunded in a payment leaves it money out.
+    if (charges.isEmpty()
+        || sum(toLoans.stream().map(PayingLine::cents)).add(charged).signum() >= 0) {
+      return principal;
+    }
     if (toLoans.stream().anyMatch(l -> l.loanId() != p.accountId())) {
       return null;
     }
     if (!toLoans.getFirst().pays()) {
-      return p.cents();
+      return principal;
     }
     if (!charges.getFirst().currency().equals(p.currency())) {
       return null;
     }
-    long payment = p.cents();
-    for (PayingLine l : charges) {
-      payment = Math.subtractExact(payment, l.cents());
+    return principal.subtract(charged);
+  }
+
+  private static BigInteger sum(Stream<Long> cents) {
+    return cents.map(BigInteger::valueOf).reduce(BigInteger.ZERO, BigInteger::add);
+  }
+
+  /**
+   * Adds a payment, if anything was paid. One too large for the API is left out, not an error: the
+   * payment is only shown, and must not keep the account's other rows from being read.
+   */
+  private static void put(Map<Long, Long> out, long txnId, BigInteger payment) {
+    if (payment.signum() > 0 && payment.bitLength() < Long.SIZE) {
+      out.put(txnId, payment.longValue());
     }
-    return payment;
   }
 }

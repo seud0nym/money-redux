@@ -5,9 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.github.seud0nym.moneyredux.server.book.Uid;
-import java.net.URI;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.sql.SQLException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -96,6 +93,15 @@ class LoanPaymentsApiTest extends ScheduleApiTestBase {
 
   private JsonNode rows(String account) throws Exception {
     return get("/api/accounts/" + account + "/register", 200).get("rows");
+  }
+
+  /** A statement of the loan, begun now. */
+  private JsonNode statement() throws Exception {
+    return post(
+        "/api/accounts/" + loan + "/statements",
+        "{\"statementOn\":\"2025-01-05\",\"openingBalanceCents\":0,"
+            + "\"closingBalanceCents\":0,\"currencyCode\":\"AUD\"}",
+        201);
   }
 
   /** The loan has one row, with this principal and this whole payment (null: none). */
@@ -261,6 +267,20 @@ class LoanPaymentsApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void aFeeRefundedInAPaymentIsTakenOffIt() throws Exception {
+    enter(cheque, 1, to(loan, -14_966), cat(-7_486, interest), cat(500, fees));
+
+    assertRow(loan, 14_966, 21_952L);
+  }
+
+  @Test
+  void aRefundLargerThanTheInterestIsTakenOffThePayment() throws Exception {
+    enter(cheque, 1, to(loan, -14_966), cat(-486, interest), cat(2_000, fees));
+
+    assertRow(loan, 14_966, 13_452L);
+  }
+
+  @Test
   void aLoanPaymentTakenFromPayIsOnlyItsOwnLine() throws Exception {
     enter(cheque, 1, cat(300_000, fees), cat(-80_000, fees), to(loan, -14_966));
 
@@ -334,33 +354,27 @@ class LoanPaymentsApiTest extends ScheduleApiTestBase {
   void aLoansStatementHasThePaymentToo() throws Exception {
     enter(cheque, 1, to(loan, -14_966), cat(-7_486, interest));
 
-    JsonNode statement =
-        post(
-            "/api/accounts/" + loan + "/statements",
-            "{\"statementOn\":\"2025-01-05\",\"openingBalanceCents\":0,"
-                + "\"closingBalanceCents\":0,\"currencyCode\":\"AUD\"}",
-            201);
-
-    JsonNode rows = statement.get("transactions");
+    JsonNode rows = statement().get("transactions");
     assertEquals(1, rows.size());
     assertRow(rows.get(0).get("transaction"), 14_966, 22_452L);
   }
 
+  /** Its principal fits, so the register and a statement are read as they would be without it. */
   @Test
-  void aPaymentTooLargeToAddFailsWithoutLeakingData() throws Exception {
-    enter(cheque, 1, to(loan, -Long.MAX_VALUE), cat(-1, interest));
+  void aPaymentTooLargeForTheApiIsLeftOutAndTheOtherRowsAreShown() throws Exception {
+    long huge = Long.MAX_VALUE;
+    enter(loan, 1, none(huge), cat(-huge, interest), none(500));
+    enter(cheque, 1, to(loan, -100), cat(-huge, interest), cat(99, fees));
+    enter(cheque, 1, to(loan, -14_966), cat(-7_486, interest));
 
-    HttpResponse<String> r =
-        http.send(
-            HttpRequest.newBuilder(
-                    URI.create(
-                        "http://127.0.0.1:" + app.port() + "/api/accounts/" + loan + "/register"))
-                .build(),
-            HttpResponse.BodyHandlers.ofString());
-
-    assertEquals(500, r.statusCode());
-    assertErrorBodyHasNoCanary(r);
-    assertLogHasNoCanary();
+    JsonNode rows = rows(loan);
+    assertEquals(3, rows.size());
+    assertRow(rows.get(0), 500, null);
+    assertRow(rows.get(1), 100, null);
+    assertRow(rows.get(2), 14_966, 22_452L);
+    JsonNode listed = statement().get("transactions");
+    assertEquals(3, listed.size());
+    assertRow(listed.get(0).get("transaction"), 500, null);
   }
 
   @Test

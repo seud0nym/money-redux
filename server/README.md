@@ -769,10 +769,11 @@ HTTP by the integration tests (`TransactionsApiTest`).
   principal (`LoanPayments`; the rule is Money's, in the importer's `docs/money-notes.md`). Entered in the loan alone, it
   is the sum of the lines that take something off the loan. Paid from another account, it is the principal and the
   lines there that are not transfers, such as interest and charges; with several transfers to the loan, those lines go
-  with the first. When money comes in on one of those lines (a loan payment taken from pay), it is the principal
-  alone. It is null on every other account, and where nothing is paid (an opening balance, interest charged, more
-  borrowed) or the payment cannot be told: a transaction with such lines that pays two loans, or that is in
-  another currency.
+  with the first, and a refund among them is taken off. When more money comes in than goes out (a loan payment taken
+  from pay), it is the principal alone. It is null on every other account, and where nothing is paid (an opening
+  balance, interest charged, more borrowed) or the payment cannot be told: a transaction with such lines that pays two
+  loans, or that is in another currency. One too large for 64 bits is null too, not an error, so that the account's
+  other rows and its statements can still be read.
 - Concurrency is optimistic. A transaction read carries a `version` (its `revision`, migration V6; register rows
   carry it too), and `PUT` and `DELETE` must send the version read as `?version=` (missing or not a whole number:
   `BAD_REQUEST`). A different version is refused with `STALE` (409) before anything is written, so an editor open in
