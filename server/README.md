@@ -770,8 +770,8 @@ HTTP by the integration tests (`TransactionsApiTest`).
   is the sum of the lines that take something off the loan. Paid from another account, it is the principal and the
   lines there that are not transfers, such as interest and charges; with several transfers to the loan, those lines go
   with the first. When money comes in on one of those lines (a loan payment taken from pay), it is the principal
-  alone. It is null on every other account, and where nothing comes off the loan (an opening balance, interest charged,
-  more borrowed) or the payment cannot be told: a transaction with such lines that pays two loans, or that is in
+  alone. It is null on every other account, and where nothing is paid (an opening balance, interest charged, more
+  borrowed) or the payment cannot be told: a transaction with such lines that pays two loans, or that is in
   another currency.
 - Concurrency is optimistic. A transaction read carries a `version` (its `revision`, migration V6; register rows
   carry it too), and `PUT` and `DELETE` must send the version read as `?version=` (missing or not a whole number:

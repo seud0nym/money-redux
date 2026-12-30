@@ -49,9 +49,9 @@ final class LoanPayments {
   private LoanPayments() {}
 
   /**
-   * The whole payment, in cents, by transaction id. A transaction that takes nothing off the loan
-   * (interest charged, more borrowed) has none, and nor does one whose payment cannot be told: made
-   * in another currency, or by a transaction that pays two loans and has interest or charges.
+   * The whole payment, in cents, by transaction id. A transaction that pays nothing (interest
+   * charged, more borrowed) has none, and nor does one whose payment cannot be told: made in
+   * another currency, or by a transaction that pays two loans and has interest or charges.
    *
    * @param txnIds transactions of loan accounts, opening balances left out
    */
@@ -75,12 +75,10 @@ final class LoanPayments {
         .fetch()
         .forEach(
             r -> {
-              if (r.value4() == null) {
-                return;
-              }
               if (r.value2() == 1 && r.value3() == 1) {
+                // Whatever its amount: a payment of interest alone moves nothing to the loan.
                 transfers.add(r.value1());
-              } else {
+              } else if (r.value4() != null) {
                 out.put(r.value1(), r.value4());
               }
             });
@@ -163,13 +161,16 @@ final class LoanPayments {
     principals.forEach(
         (txnId, p) -> {
           Long payment = payment(p, lines.get(txnId));
-          if (payment != null) {
+          if (payment != null && payment > 0) {
             out.put(txnId, payment);
           }
         });
   }
 
-  /** The whole payment of which {@code p} came off the loan, or null when it cannot be told. */
+  /**
+   * The whole payment of which {@code p} came off the loan, or null when it cannot be told. Zero or
+   * less when nothing was paid.
+   */
   private static Long payment(Principal p, List<PayingLine> lines) {
     List<PayingLine> charges = lines.stream().filter(l -> !l.transfer()).toList();
     // With money in among its lines (a pay that a loan payment is taken from), the other lines are

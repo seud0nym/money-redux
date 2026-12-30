@@ -202,6 +202,28 @@ class LoanPaymentsApiTest extends ScheduleApiTestBase {
   }
 
   @Test
+  void aPaymentOfInterestAloneFromABankAccountIsAPayment() throws Exception {
+    enter(cheque, 1, to(loan, 0), cat(-7_486, interest));
+
+    assertRow(loan, 0, 7_486L);
+  }
+
+  /** The interest not paid is added to the loan. */
+  @Test
+  void aPaymentFromABankAccountSmallerThanItsInterestIsAPayment() throws Exception {
+    enter(cheque, 1, to(loan, 2_486), cat(-7_486, interest));
+
+    assertRow(loan, -2_486, 5_000L);
+  }
+
+  @Test
+  void borrowingMoreWithAFeeIsNotAPayment() throws Exception {
+    enter(cheque, 1, to(loan, 20_000), cat(-500, fees));
+
+    assertRow(loan, -20_000, null);
+  }
+
+  @Test
   void aTransferToTheLoanAloneIsThePayment() throws Exception {
     enter(cheque, 1, to(loan, -50_000));
 
