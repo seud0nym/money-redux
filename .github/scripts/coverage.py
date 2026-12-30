@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Works out test coverage and the number of tests for the README's badges (ci.yml).
+"""Works out test coverage and the number of tests for the README's badges (coverage.yml).
 
     coverage.py java <out.json>              from the JaCoCo and Surefire reports of every module
     coverage.py web <out.json>               from Vitest's coverage summary and JUnit reports

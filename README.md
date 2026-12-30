@@ -7,8 +7,8 @@
 
 [![Latest release](https://img.shields.io/github/v/release/seud0nym/money-redux?label=release)](https://github.com/seud0nym/money-redux/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/seud0nym/money-redux/ci.yml?branch=main&label=CI)](https://github.com/seud0nym/money-redux/actions/workflows/ci.yml?query=branch%3Amain)
-[![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fseud0nym%2Fmoney-redux%2Fbadges%2Ftests.json)](https://github.com/seud0nym/money-redux/actions/workflows/ci.yml?query=branch%3Amain)
-[![Test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fseud0nym%2Fmoney-redux%2Fbadges%2Fcoverage.json)](https://github.com/seud0nym/money-redux/actions/workflows/ci.yml?query=branch%3Amain)
+[![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fseud0nym%2Fmoney-redux%2Fbadges%2Ftests.json)](https://github.com/seud0nym/money-redux/actions/workflows/coverage.yml)
+[![Test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fseud0nym%2Fmoney-redux%2Fbadges%2Fcoverage.json)](https://github.com/seud0nym/money-redux/actions/workflows/coverage.yml)
 ![Java version](https://img.shields.io/badge/dynamic/xml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fseud0nym%2Fmoney-redux%2Fmain%2Fpom.xml&query=%2F%2F*%5Blocal-name()%3D%27maven.compiler.release%27%5D&label=Java)
 [![Licence](https://img.shields.io/github/license/seud0nym/money-redux?label=licence)](LICENSE)
 ![Last commit](https://img.shields.io/github/last-commit/seud0nym/money-redux/main)
@@ -70,8 +70,8 @@ you made here.
 Java 25 (Javalin, jOOQ, Flyway) with SQLite, and a React + TypeScript web UI. The Money importer reads `.mny` files
 with [Jackcess](https://jackcess.sourceforge.io/). See [`docs/architecture.md`](docs/architecture.md).
 
-The coverage badge is the share of hand-written Java and TypeScript lines that the automated tests run. CI measures it
-on every push to `main`. The `coverage` profile in [`pom.xml`](pom.xml) says how to measure the Java part yourself.
+The coverage badge is the share of hand-written Java and TypeScript lines that the automated tests run,
+measured after each change to the code on `main`. The `coverage` profile in [`pom.xml`](pom.xml) says how to measure the Java part yourself.
 
 **Privacy by design:** logs and errors never contain payees, memos, amounts or file names, so problems can be
 diagnosed, including with AI coding assistants, without exposing anyone's finances. See

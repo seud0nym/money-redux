@@ -65,7 +65,7 @@ export default defineConfig(({ command }) => ({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     css: false,
-    // Measured only with --coverage, as CI does: which lines of the app the unit tests run.
+    // Measured only with --coverage, as coverage.yml does: which lines of the app the unit tests run.
     coverage: {
       include: ['src/**/*.{ts,tsx}'],
       exclude: ['src/**/*.test.{ts,tsx}', 'src/test/**', 'src/**/*.d.ts'],
