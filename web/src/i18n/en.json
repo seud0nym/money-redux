@@ -419,6 +419,8 @@
     "TXN_MOVE_ACCOUNT": "Transactions cannot be moved into or out of an investment account or an account kept by valuation.",
     "TXN_MOVE_CLOSED": "That account is closed, so the transaction cannot be moved there.",
     "TXN_MOVE_CURRENCY": "That account is in another currency, so the transaction cannot be moved there.",
+    "TXN_COPY_ACCOUNT": "Transactions cannot be copied into an investment account or an account kept by valuation.",
+    "TXN_COPY_CLOSED": "That account is closed, so the transaction cannot be copied there.",
     "INVESTMENT_TXN": "Investment activity cannot be changed here.",
     "NOT_INVESTMENT_ACCOUNT": "Only an investment account that holds securities takes investment transactions.",
     "INVESTMENT_TOTAL_MISMATCH": "The total is not the quantity times the price, with the commission.",

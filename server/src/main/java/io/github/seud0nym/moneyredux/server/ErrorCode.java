@@ -151,6 +151,13 @@ public enum ErrorCode {
   /** Moving a transaction: the account it would go to is in another currency. HTTP 409. */
   TXN_MOVE_CURRENCY,
   /**
+   * Copying a transaction: the account the copy would go to is an investment account or is kept by
+   * valuation. HTTP 409.
+   */
+  TXN_COPY_ACCOUNT,
+  /** Copying a transaction: the account the copy would go to is closed. HTTP 409. */
+  TXN_COPY_CLOSED,
+  /**
    * An investment activity, or a transaction holding one's cash, cannot be changed here. Nor can a
    * short sale or a transfer of shares as an investment transaction: they only come from Money.
    */

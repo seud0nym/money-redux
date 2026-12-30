@@ -1259,7 +1259,7 @@ describe('cut and paste, and copy, to another account', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Copy' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(copies()).toHaveLength(1)
-    expect((copies()[0].init.params as { path: { uid: string } }).path.uid).toBe(SAVINGS)
+    expect(copies()[0].init.params).toEqual({ path: { uid: SAVINGS }, query: { copy: true } })
     expect(copies()[0].init.body).toMatchObject({
       uid: expect.stringMatching(/^[0-9a-f-]{36}$/),
       postedOn: '2024-03-01',
@@ -1340,6 +1340,19 @@ describe('cut and paste, and copy, to another account', () => {
     await act(() => lastClient.invalidateQueries({ queryKey: ['accounts'] }))
     await within(dialog).findByText(/no other open account/)
     expect(within(dialog).getByRole('button', { name: 'Copy' })).toBeDisabled()
+  })
+
+  it('reads the accounts again when the server refuses the copy', async () => {
+    handler = (c) =>
+      c.method === 'POST' ? { status: 409, error: { code: 'TXN_COPY_CLOSED' } } : undefined
+    const user = userEvent.setup()
+    renderPage()
+    const dialog = await ask(user, 'Canary Uncleared', COPY)
+    await pick(user, dialog, 'Canary Savings')
+    const reads = sent('GET', '/api/accounts').length
+    await user.click(within(dialog).getByRole('button', { name: 'Copy' }))
+    await within(dialog).findByText(/cannot be copied there/)
+    await waitFor(() => expect(sent('GET', '/api/accounts').length).toBeGreaterThan(reads))
   })
 
   it('offers a reload for a transaction that has left the account', async () => {

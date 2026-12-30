@@ -361,7 +361,8 @@ export function useCopyTxn() {
   return useMutation({
     mutationFn: async ({ accountUid, input }: { accountUid: string; input: TxnInput }) => {
       const { data, error } = await api.POST('/api/accounts/{uid}/transactions', {
-        params: { path: { uid: accountUid } },
+        // The server then holds the copy to the accounts a move may go to.
+        params: { path: { uid: accountUid }, query: { copy: true } },
         body: input,
       })
       if (error || !data) throw apiError(error)
@@ -370,7 +371,9 @@ export function useCopyTxn() {
     onSuccess: () => refresh(client),
     onError: (err) => {
       // The earlier save may have made it.
-      if (isCurrencyChanged(err) || isUidInUse(err)) refresh(client)
+      // Or the account is not what the list offering it showed.
+      const refused = err instanceof ApiError && err.code.startsWith('TXN_COPY_')
+      if (refused || isCurrencyChanged(err) || isUidInUse(err)) refresh(client)
     },
   })
 }
