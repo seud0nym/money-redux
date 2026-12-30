@@ -453,3 +453,36 @@ it('is offered only for a new transaction', async () => {
   const shown = await entryForm('Selected transaction')
   expect(within(shown).queryByRole('button', { name: /^Common/ })).not.toBeInTheDocument()
 })
+
+it('closes only the review on Esc, keeping what is typed', async () => {
+  const user = userEvent.setup()
+  renderPage()
+  const form = await entryForm()
+  await user.type(within(form).getByLabelText('Memo'), 'Canary typed')
+  const menu = await openCommon(user, form, 'Common payments')
+  await user.click(await within(menu).findByRole('menuitem', { name: /Canary Payee 1/ }))
+  await screen.findByRole('dialog')
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(within(form).getByLabelText('Memo')).toHaveValue('Canary typed')
+})
+
+it('keeps the review open until the bill is entered or refused', async () => {
+  const user = userEvent.setup()
+  let answer: (a: Answer) => void = () => undefined
+  handler = (c) =>
+    c.method === 'POST' ? new Promise<Answer>((done) => (answer = done)) : undefined
+  renderPage()
+  const menu = await openCommon(user, await entryForm(), 'Common payments')
+  await user.click(await within(menu).findByRole('menuitem', { name: /Canary Payee 1/ }))
+  const dialog = await screen.findByRole('dialog')
+  await user.click(within(dialog).getByRole('button', { name: 'Enter bill' }))
+  expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+  await user.keyboard('{Escape}')
+  await user.click(within(dialog).getByRole('button', { name: 'Close' }))
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+  answer({ error: { code: 'STALE' }, status: 409 })
+  expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+  expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeEnabled()
+})

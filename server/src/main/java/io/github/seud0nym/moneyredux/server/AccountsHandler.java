@@ -25,7 +25,6 @@ import java.util.Set;
 import org.jooq.DSLContext;
 import org.jooq.Record;
 import org.jooq.Select;
-import org.jooq.impl.DSL;
 
 /**
  * {@code GET /api/accounts}, {@code GET /api/accounts/{uid}}, {@code GET
@@ -256,8 +255,9 @@ final class AccountsHandler {
     var own = TXN_SPLIT.as("own");
     var other = TXN_SPLIT.as("other");
     var otherTxn = TXN.as("other_txn");
-    // Money out of this account: the sign of its own side of the transfer.
-    return new TransferTargets(
+    // Money out of this account (its own side says which way), the latest transaction first. An
+    // account comes in the place of its latest one: only its first row is kept.
+    List<String> latestFirst =
         dsl.select(ACCOUNT.UID)
             .from(TXN)
             .join(own)
@@ -269,9 +269,9 @@ final class AccountsHandler {
             .join(ACCOUNT)
             .on(ACCOUNT.ID.eq(otherTxn.ACCOUNT_ID))
             .where(TXN.ACCOUNT_ID.eq(id), TXN.IS_VOID.eq(0L), own.AMOUNT_CENTS.lt(0L))
-            .groupBy(ACCOUNT.ID, ACCOUNT.UID)
-            .orderBy(DSL.max(TXN.POSTED_ON).desc(), DSL.max(TXN.ID).desc())
-            .fetch(ACCOUNT.UID));
+            .orderBy(TXN.POSTED_ON.desc(), TXN.ID.desc())
+            .fetch(ACCOUNT.UID);
+    return new TransferTargets(latestFirst.stream().distinct().toList());
   }
 
   @OpenApi(

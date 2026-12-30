@@ -40,11 +40,18 @@ export function CommonMenu({ type, ctx, accounts, onTransferTo }: CommonMenuProp
   // The bill being reviewed, as it was chosen.
   const [chosen, setChosen] = useState<Bill>()
   const button = useRef<HTMLButtonElement>(null)
+  // Held here so that the review stays open until the answer is in: a refusal is shown in it.
+  const enter = useAdvanceBill('enter')
   const transfer = type === 'transfer'
   const bills = useBills(undefined, !transfer && (opened || chosen !== undefined))
   const units = useMinorUnits().data
   const names = typeNames(ctx.kind)
   if (!names) return null
+
+  function review(bill: Bill) {
+    enter.reset()
+    setChosen(bill)
+  }
 
   function close() {
     setChosen(undefined)
@@ -86,29 +93,35 @@ export function CommonMenu({ type, ctx, accounts, onTransferTo }: CommonMenuProp
               incoming={type === 'in'}
               units={units}
               locale={ctx.locale}
-              onPick={setChosen}
+              onPick={review}
             />
           )}
         </Menu.Dropdown>
       </Menu>
-      <Modal
-        opened={chosen !== undefined}
-        onClose={close}
-        returnFocus={false}
-        title={t('register.common.reviewTitle')}
-        closeButtonProps={{ 'aria-label': t('register.entry.close') }}
-      >
-        {chosen && units && (
-          <Review
-            key={`${chosen.scheduleUid}:${chosen.occurrenceOn}`}
-            chosen={chosen}
-            bills={bills.data}
-            units={units}
-            locale={ctx.locale}
-            onClose={close}
-          />
-        )}
-      </Modal>
+      {/* Keys pressed in the dialog must not reach the form: Esc there would cancel the entry. */}
+      <div style={{ display: 'contents' }} onKeyDown={(e) => e.stopPropagation()}>
+        <Modal
+          opened={chosen !== undefined}
+          onClose={() => {
+            if (!enter.isPending) close()
+          }}
+          returnFocus={false}
+          title={t('register.common.reviewTitle')}
+          closeButtonProps={{ 'aria-label': t('register.entry.close') }}
+        >
+          {chosen && units && (
+            <Review
+              key={`${chosen.scheduleUid}:${chosen.occurrenceOn}`}
+              chosen={chosen}
+              enter={enter}
+              bills={bills.data}
+              units={units}
+              locale={ctx.locale}
+              onClose={close}
+            />
+          )}
+        </Modal>
+      </div>
     </>
   )
 }
@@ -218,19 +231,20 @@ function Note({ text }: { text: string }) {
 /** The occurrence chosen, as the Bills page shows it, with the button that enters it. */
 function Review({
   chosen,
+  enter,
   bills,
   units,
   locale,
   onClose,
 }: {
   chosen: Bill
+  enter: ReturnType<typeof useAdvanceBill>
   bills: Bill[] | undefined
   units: MinorUnits
   locale?: string
   onClose: () => void
 }) {
   const { t } = useTranslation()
-  const enter = useAdvanceBill('enter')
   // As last read, so that a bill changed elsewhere is shown, and entered, as it now is.
   const current = bills?.find(
     (b) => b.scheduleUid === chosen.scheduleUid && b.occurrenceOn === chosen.occurrenceOn,
@@ -273,7 +287,7 @@ function Review({
       )}
       {gone && <Alert color="yellow">{t('register.common.gone')}</Alert>}
       <Group justify="end">
-        <Button variant="default" onClick={onClose}>
+        <Button variant="default" disabled={enter.isPending} onClick={onClose}>
           {t('register.entry.cancel')}
         </Button>
         <Button

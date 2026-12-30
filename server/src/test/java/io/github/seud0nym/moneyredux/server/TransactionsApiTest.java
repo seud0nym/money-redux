@@ -423,6 +423,19 @@ class TransactionsApiTest {
   }
 
   @Test
+  void transferTargetsOfOneDayGoByTheLaterTransactionNotALaterEnteredOlderOne() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String savings = account("CANARY_SAVINGS", "bank");
+    String card = account("CANARY_CARD", "credit_card");
+    seedTransfer(a, savings, "2024-02-01", 100);
+    seedTransfer(a, card, "2024-02-01", 100);
+    // Entered last, so with the highest id, but dated before both.
+    seedTransfer(a, savings, "2024-01-01", 100);
+
+    assertEquals(List.of(card, savings), targets(a));
+  }
+
+  @Test
   void transferTargetsOfAnUnknownAccountAreNotFound() throws Exception {
     Resp r = send("GET", "/api/accounts/" + Uid.next() + "/transfer-targets", null);
 
