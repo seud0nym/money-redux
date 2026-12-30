@@ -8,8 +8,9 @@ import type { ForecastSet } from './forecast'
 export type Bill = components['schemas']['Bill']
 
 /** Each active schedule's next occurrence, or every occurrence due by `until` when given. */
-export function useBills(until?: string) {
+export function useBills(until?: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['bills', until ?? null],
     queryFn: async ({ signal }) => {
       const { data, error } = await api.GET('/api/bills', {
@@ -51,6 +52,9 @@ export function refreshAfterBill(client: QueryClient) {
   void client.invalidateQueries({ queryKey: ['accounts'] })
   void client.invalidateQueries({ queryKey: ['account'] })
   void client.invalidateQueries({ queryKey: ['register'] })
+  // One entered while its account is being reconciled can be on the statement.
+  void client.invalidateQueries({ queryKey: ['statement'] })
+  void client.invalidateQueries({ queryKey: ['statements'] })
 }
 
 /** Enters or skips the schedule's next occurrence, then reads bills, forecasts and balances afresh. */

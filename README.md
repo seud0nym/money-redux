@@ -29,7 +29,8 @@ backups. This page describes the latest code on `main`; the newest
   scheduled bills and budgets. Import a newer copy of the file later, and the book follows it.
 - **Accounts and transactions:** a register with keyboard entry, a filter and a menu on each transaction; add, edit
   and close accounts; tidy payees and categories.
-- **Bills and deposits,** entered by you or automatically when due, and a cash-flow forecast over several accounts.
+- **Bills and deposits,** entered by you or automatically when due, also from an account's entry form, and a cash-flow
+  forecast over several accounts.
 - **Balance** an account against a bank or card statement, and enter the card's payment when it is done.
 - **Investments:** holdings, gains and market value, with prices you type in, and for each account its investment
   transactions beside its cash, entered and changed there: purchases, sales, dividends and the like.

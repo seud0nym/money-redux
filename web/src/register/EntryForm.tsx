@@ -13,10 +13,12 @@ import {
   followEntry,
   isChanged,
   kindsOf,
+  pickAccount,
   toSave,
 } from './draft'
 import { classifiedFrom, overlaid } from './classified'
 import { ClassificationsFailed } from './ClassificationFields'
+import { CommonMenu } from './CommonMenu'
 import type { Draft, RegisterContext } from './draft'
 import classes from './Entry.module.css'
 import { EntryFields, EntryHead } from './EntryFields'
@@ -240,6 +242,14 @@ export function EntryForm({
             </Group>
             <Group gap="xs">
               {save.isPending && <Loader size="xs" aria-label={t('register.entry.saving')} />}
+              {isNew && draft.type && (
+                <CommonMenu
+                  type={draft.type}
+                  ctx={ctx}
+                  accounts={accounts}
+                  onTransferTo={(uid) => setDraft((d) => pickAccount(d, 'to', uid, live))}
+                />
+              )}
               {draft.type !== 'transfer' && (
                 <Button variant="default" onClick={() => setSplitOpen(true)}>
                   {t('register.entry.split')}

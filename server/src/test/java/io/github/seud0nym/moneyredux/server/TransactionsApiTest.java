@@ -393,6 +393,42 @@ class TransactionsApiTest {
     return body(date, cents, line(cents));
   }
 
+  // ---- transfer targets ------------------------------------------------------------------------
+
+  private List<String> targets(String accountUid) throws Exception {
+    JsonNode body = get("/api/accounts/" + accountUid + "/transfer-targets", 200);
+    List<String> uids = new ArrayList<>();
+    body.get("accountUids").forEach(n -> uids.add(n.asText()));
+    return uids;
+  }
+
+  @Test
+  void transferTargetsAreTheAccountsMoneyWentToTheLatestFirst() throws Exception {
+    String a = account("CANARY_CHEQUE", "bank");
+    String savings = account("CANARY_SAVINGS", "bank");
+    String card = account("CANARY_CARD", "credit_card");
+    String usd = accountIn("CANARY_USD", "bank", "USD");
+    String shares = account("CANARY_SHARES", "bank");
+    seedTransfer(a, savings, "2024-01-01", 100);
+    seedTransfer(a, card, "2024-02-01", 100);
+    seedTransfer(a, savings, "2024-03-01", 100);
+    // Money received is not a transfer to the sender, and a void one does not count.
+    seedTransfer(usd, a, "2024-04-01", 100);
+    String[] voided = seedTransfer(a, shares, "2024-05-01", 100);
+    exec("update txn set is_void = 1 where uid in (?, ?)", voided[0], voided[2]);
+
+    assertEquals(List.of(savings, card), targets(a));
+    assertEquals(List.of(a), targets(usd));
+    assertEquals(List.of(), targets(card));
+  }
+
+  @Test
+  void transferTargetsOfAnUnknownAccountAreNotFound() throws Exception {
+    Resp r = send("GET", "/api/accounts/" + Uid.next() + "/transfer-targets", null);
+
+    assertError(r, 404, "NOT_FOUND", null);
+  }
+
   // ---- 1. create with splits -------------------------------------------------------------------
 
   @Test

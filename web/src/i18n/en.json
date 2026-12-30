@@ -254,6 +254,28 @@
       "transfer": "Transfer"
     },
     "pathSeparator": " : ",
+    "common": {
+      "button": {
+        "payment": "Common payments",
+        "deposit": "Common deposits",
+        "charge": "Common charges",
+        "credit": "Common credits",
+        "increase": "Common increases",
+        "decrease": "Common decreases",
+        "transfer": "Common transfers"
+      },
+      "bills": "Scheduled bills",
+      "noBills": "No scheduled bills of this type for this account.",
+      "billsFailed": "The scheduled bills could not be loaded.",
+      "to": "To {{account}}",
+      "otherAccounts": "Other accounts",
+      "noAccounts": "There is no other account to transfer to.",
+      "accountsFailed": "Recent transfers could not be loaded.",
+      "loading": "Loading",
+      "reviewTitle": "Enter scheduled bill",
+      "enter": "Enter bill",
+      "gone": "This occurrence is no longer waiting to be entered."
+    },
     "state": {
       "uncleared": {
         "name": "Unreconciled"
