@@ -419,6 +419,8 @@ describe('register columns', () => {
         row(4, { ...none, number: '4', amountCents: 900, splitCount: 3, splitTransfer }),
         row(5, { number: '5', amountCents: -500, transfer }),
         row(6, { ...none, number: '6', categoryPath: ['Canary Food'] }),
+        // A buy or a dividend: its cash went out of or into the other account, which is not said.
+        row(7, { ...none, number: '7', kind: 'investment', amountCents: 0, transfer }),
       ]),
     )
     renderPage()
@@ -432,6 +434,7 @@ describe('register columns', () => {
       'Transfer to Canary Loan and more',
       'Canary Payee 005',
       '',
+      'Cash in Canary Saver',
     ])
   })
 

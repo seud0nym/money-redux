@@ -19,12 +19,16 @@ export function transferName(
   return more ? t('register.transferAndMore', { transfer }) : transfer
 }
 
-/** What stands in for the payee of a transaction without one: its transfer; often there is none. */
+/** What stands in for the payee of a transaction without one: its transfer, or nothing. */
 export function payeeStandIn(t: TFunction, row: RegisterRow): string {
   if (row.kind === 'valuation') return t('register.valuation')
   const { transfer, splitTransfer } = row
   if (splitTransfer) {
     return transferName(t, splitTransfer.accountName ?? '', splitTransfer.amountCents, true)
+  }
+  // The cash of an activity is in another account, and the row does not say which way it went.
+  if (transfer && row.kind === 'investment' && row.amountCents === 0) {
+    return t('register.cashIn', { account: transfer.accountName })
   }
   return transfer ? transferName(t, transfer.accountName ?? '', row.amountCents, false) : ''
 }

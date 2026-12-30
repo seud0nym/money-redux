@@ -146,12 +146,7 @@
     'cleared first second balance';
 }
 
-/* A figure is never cut off: one too wide for its column goes over its start, where most rows have
-   the empty one of the two amounts. */
 .twoLines .row > .numeric {
-  display: flex;
-  justify-content: flex-end;
-  overflow: visible;
   font-size: var(--mantine-font-size-xs);
 }
 
@@ -166,6 +161,8 @@
 
 .twoLines [data-column='payee'] {
   grid-area: payee;
+  /* Cut off where it is too long: only the figures widen the columns. */
+  contain: inline-size;
 }
 
 .twoLines [data-column='cleared'] {

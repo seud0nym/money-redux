@@ -242,6 +242,7 @@
     },
     "endingBalance": "Ending balance: <0/>",
     "youOwe": "You owe: <0/>",
+    "cashIn": "Cash in {{account}}",
     "transferTo": "Transfer to {{account}}",
     "transferFrom": "Transfer from {{account}}",
     "transferAndMore": "{{transfer}} and more",

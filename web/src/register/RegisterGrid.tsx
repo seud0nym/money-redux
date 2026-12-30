@@ -42,7 +42,9 @@ const LOAN: Layout = {
  * them the two amounts and the balance. The number and C are in the form.
  */
 const NARROW: readonly ColumnId[] = ['date', 'payee', 'first', 'second', 'balance']
-const NARROW_TEMPLATE = 'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr)'
+/** A row whose figures are too wide for this takes more room for them, so none is cut off or overlaid. */
+const NARROW_TEMPLATE =
+  'minmax(max-content, 1fr) minmax(max-content, 1fr) minmax(max-content, 1.2fr)'
 const TWO_LINES = 48
 /** While reconciling, C comes first, so that it is in view however narrow the window. */
 const TICK_TRACK = '3rem'

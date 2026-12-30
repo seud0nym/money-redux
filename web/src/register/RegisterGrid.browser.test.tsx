@@ -121,15 +121,28 @@ describe.each([
   })
 })
 
-it('shows all of a figure too wide for its column', async () => {
+// More than the columns have room for, in all of them, under a payee longer than the row.
+it.each([
+  ['fits', false, 123456789],
+  ['scrolls', true, 123456789012],
+])('draws no figure of a loan over another, however wide: %s', async (_, ticking, cents) => {
   await page.viewport(360, 740)
-  const cents = 123456789012
-  show('bank', true, [{ ...rows[0]!, uid: 't-wide', amountCents: cents }])
-  const figure = await screen.findByText('A$1,234,567,890.12')
-  const cell = figure.closest('[role="gridcell"]')!.getBoundingClientRect()
-  expect(figure.getBoundingClientRect().right).toBeCloseTo(cell.right, 0)
-  expect(figure.getBoundingClientRect().left).toBeLessThan(cell.left)
-  expect(getComputedStyle(figure.closest('[role="gridcell"]')!).overflow).toBe('visible')
+  const payeeName = `${PAYEE} and his very long name, Proprietary Limited`
+  const wide = { amountCents: cents, paymentCents: cents, runningBalanceCents: cents }
+  show('loan', ticking, [{ ...rows[0]!, uid: 't-wide', payeeName, ...wide }])
+  const row = (await screen.findByText(payeeName)).closest<HTMLElement>('[role="row"]')!
+  await settle()
+  const [payment, principal, balance] = within(row).getAllByRole('gridcell').slice(-3)
+  for (const cell of [payment!, principal!, balance!]) {
+    expect(cell.scrollWidth, cell.textContent).toBeLessThanOrEqual(cell.clientWidth)
+  }
+  const [first, second, third] = [payment!, principal!, balance!].map((c) =>
+    c.getBoundingClientRect(),
+  )
+  expect(first!.right).toBeLessThanOrEqual(second!.left)
+  expect(second!.right).toBeLessThanOrEqual(third!.left)
+  const grid = screen.getByRole('grid')
+  expect(grid.scrollWidth > grid.clientWidth).toBe(ticking)
 })
 
 it('keeps the newest row in view as the window narrows and widens again', async () => {
