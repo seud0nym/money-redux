@@ -290,6 +290,18 @@
       "markAs": "Mark as",
       "markFailed": "The transaction was not changed",
       "find": "Find a transaction",
+      "move": {
+        "item": "Cut and paste to account…",
+        "title": "Cut and paste to account",
+        "confirm": "Move"
+      },
+      "copy": {
+        "item": "Copy to account…",
+        "title": "Copy to account",
+        "confirm": "Copy"
+      },
+      "account": "Account",
+      "noAccount": "There is no other open account in the same currency that can take this transaction.",
       "keys": {
         "edit": "Enter",
         "delete": "Delete",

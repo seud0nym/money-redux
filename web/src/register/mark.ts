@@ -51,3 +51,32 @@ export function markedInput(t: TxnDetail, mark: Mark, ctx: EntryContext): TxnInp
     }),
   }
 }
+
+/**
+ * A new transaction with the same details as one read, for another account in the same currency:
+ * uncleared, so on no statement, and from no bill.
+ *
+ * @param uid the new transaction's
+ * @throws ApiError if an amount is too large to have been read exactly
+ */
+export function copyInput(t: TxnDetail, uid: string, ctx: EntryContext): TxnInput {
+  const input = markedInput(t, 'uncleared', ctx)
+  return {
+    ...input,
+    uid,
+    voided: t.voided,
+    classifications: valuesOf(t.classifications),
+    splits: input.splits.map((s, i) => ({
+      ...s,
+      uid: null,
+      classifications: valuesOf(t.splits?.[i].classifications),
+    })),
+  }
+}
+
+function valuesOf(assigned: TxnDetail['classifications']): TxnInput['classifications'] {
+  return (assigned ?? []).map((c) => ({
+    classificationUid: c.classificationUid ?? '',
+    valueUid: c.valueUid ?? '',
+  }))
+}

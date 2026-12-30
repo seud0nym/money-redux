@@ -197,6 +197,10 @@ function defaults(c: Call): Answer {
       return { data: detail(pathUid(c)) }
     case 'PUT /api/transactions/{uid}':
       return { data: detail(pathUid(c)) }
+    case 'POST /api/transactions/{uid}/move':
+      return { data: detail(pathUid(c)) }
+    case 'POST /api/accounts/{uid}/transactions':
+      return { data: detail('t-open') }
     case 'DELETE /api/transactions/{uid}':
       return { status: 204 }
   }
@@ -222,8 +226,11 @@ function Visits() {
   return null
 }
 
+let lastClient: ReturnType<typeof createQueryClient>
+
 function renderPage(at = `/accounts/${ACCOUNT}`) {
   const client = createQueryClient()
+  lastClient = client
   seedCurrencies(client)
   client.setQueryData(FORMAT_SETTINGS_KEY, {
     locale: 'en-US',
@@ -1140,5 +1147,218 @@ describe('Go to account', () => {
     expect(await screen.findByText(NOT_FOUND)).toBeInTheDocument()
     await rowFor('Canary Later')
     expect(registerReads().filter((c) => query(c).from)).toHaveLength(0)
+  })
+})
+
+describe('cut and paste, and copy, to another account', () => {
+  const MOVE = 'Cut and paste to account…'
+  const COPY = 'Copy to account…'
+  const moves = () => sent('POST', '/api/transactions/{uid}/move')
+  const copies = () => sent('POST', '/api/accounts/{uid}/transactions')
+
+  async function ask(user: User, payee: string, name: string) {
+    const menu = await openMenu('mouse', user, payee)
+    await user.click(item(menu, name))
+    return screen.findByRole('dialog')
+  }
+
+  async function pick(user: User, dialog: HTMLElement, name: string) {
+    const select = within(dialog).getByRole('combobox', { name: 'Account' })
+    await waitFor(() => expect(select).toBeEnabled())
+    await user.click(select)
+    await user.click(await screen.findByRole('option', { name }))
+  }
+
+  const offered = async (user: User, dialog: HTMLElement) => {
+    const select = within(dialog).getByRole('combobox', { name: 'Account' })
+    await waitFor(() => expect(select).toBeEnabled())
+    await user.click(select)
+    return (await screen.findAllByRole('option')).map((o) => o.textContent)
+  }
+
+  it('offers only open accounts of the currency that take moves', async () => {
+    const extra = [
+      { uid: 'a-closed', name: 'Canary Closed', closed: true },
+      { uid: 'a-house', name: 'Canary House', valueOnly: true },
+      { uid: 'a-card', name: 'Canary Card', kind: 'credit_card' },
+    ].map((a) => ({ ...accounts[0], ...a }))
+    handler = (c) =>
+      c.path === '/api/accounts'
+        ? { data: { groups: [], accounts: [...accounts, ...extra] } }
+        : undefined
+    const user = userEvent.setup()
+    renderPage()
+    const dialog = await ask(user, 'Canary Uncleared', COPY)
+    expect(await offered(user, dialog)).toEqual(['Canary Savings', 'Canary Card'])
+  })
+
+  it('does not offer the account at the other side of a transfer', async () => {
+    handler = (c) =>
+      c.path === '/api/transactions/{uid}'
+        ? {
+            data: detail('t-xfer', {
+              splits: [splitOf('s', -1234, { transferAccountUid: SAVINGS })],
+            }),
+          }
+        : undefined
+    const user = userEvent.setup()
+    renderPage()
+    const dialog = await ask(user, 'Canary Mover', MOVE)
+    expect(await within(dialog).findByText(/no other open account/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Move' })).toBeDisabled()
+  })
+
+  it('moves at the version of the row and reads the registers again', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const dialog = await ask(user, 'Canary Uncleared', MOVE)
+    await pick(user, dialog, 'Canary Savings')
+    const reads = registerReads().length
+    await user.click(within(dialog).getByRole('button', { name: 'Move' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(moves()).toHaveLength(1)
+    expect(moves()[0].init.body).toEqual({ accountUid: SAVINGS })
+    expect(query(moves()[0])).toEqual({ version: 101, confirmReconciled: undefined })
+    await waitFor(() => expect(registerReads().length).toBeGreaterThan(reads))
+  })
+
+  it('asks before moving a reconciled transaction', async () => {
+    handler = (c) =>
+      c.path === '/api/transactions/{uid}/move' && query(c).confirmReconciled === undefined
+        ? {
+            status: 409,
+            error: {
+              code: 'TXN_RECONCILED',
+              params: { confirm: '77', count: '1', withoutStatement: '1' },
+            },
+          }
+        : undefined
+    const user = userEvent.setup()
+    renderPage()
+    const dialog = await ask(user, 'Canary Balanced', MOVE)
+    await pick(user, dialog, 'Canary Savings')
+    await user.click(within(dialog).getByRole('button', { name: 'Move' }))
+    await user.click(await within(dialog).findByRole('button', { name: /change/i }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(moves().map((c) => query(c).confirmReconciled)).toEqual([undefined, 77])
+  })
+
+  it('copies as a new uncleared transaction with the same details', async () => {
+    handler = (c) =>
+      c.path === '/api/transactions/{uid}'
+        ? {
+            data: detail('t-rec', {
+              classifications: [{ classificationUid: 'k', valueUid: 'v', valuePath: ['Canary'] }],
+            }),
+          }
+        : undefined
+    const user = userEvent.setup()
+    renderPage()
+    const dialog = await ask(user, 'Canary Balanced', COPY)
+    await pick(user, dialog, 'Canary Savings')
+    await user.click(within(dialog).getByRole('button', { name: 'Copy' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(copies()).toHaveLength(1)
+    expect((copies()[0].init.params as { path: { uid: string } }).path.uid).toBe(SAVINGS)
+    expect(copies()[0].init.body).toMatchObject({
+      uid: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      postedOn: '2024-03-01',
+      number: '101',
+      payeeUid: 'p-t-rec',
+      memo: 'Canary Balanced memo',
+      amountCents: -1234,
+      clearedState: 'uncleared',
+      voided: false,
+      classifications: [{ classificationUid: 'k', valueUid: 'v' }],
+      splits: [{ uid: null, amountCents: -1234, categoryUid: 'c-power', memo: 'Canary line' }],
+    })
+  })
+
+  it('sends a copy again with the same uid after a failure', async () => {
+    handler = (c) =>
+      c.method === 'POST' && copies().length === 1 ? { error: { code: 'INTERNAL' } } : undefined
+    const user = userEvent.setup()
+    renderPage()
+    const dialog = await ask(user, 'Canary Uncleared', COPY)
+    await pick(user, dialog, 'Canary Savings')
+    const send = within(dialog).getByRole('button', { name: 'Copy' })
+    await user.click(send)
+    await within(dialog).findByRole('alert')
+    await user.click(send)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const uids = copies().map((c) => (c.init.body as { uid: string }).uid)
+    expect(uids).toEqual([uids[0], uids[0]])
+  })
+
+  it('offers to reload after a move of a stale row', async () => {
+    handler = (c) =>
+      c.path === '/api/transactions/{uid}/move'
+        ? { status: 409, error: { code: 'STALE' } }
+        : undefined
+    const user = userEvent.setup()
+    renderPage()
+    const dialog = await ask(user, 'Canary Uncleared', MOVE)
+    await pick(user, dialog, 'Canary Savings')
+    await user.click(within(dialog).getByRole('button', { name: 'Move' }))
+    await user.click(await within(dialog).findByRole('button', { name: 'Reload' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('does not copy from an earlier read when reading afresh fails', async () => {
+    let failing = false
+    handler = (c) =>
+      failing && c.path === '/api/transactions/{uid}' ? { error: { code: 'NOT_FOUND' } } : undefined
+    const user = userEvent.setup()
+    renderPage()
+    fireEvent.doubleClick(await rowFor('Canary Uncleared'))
+    await screen.findByRole('form', { name: 'Edit transaction' })
+    await waitFor(() => expect(sent('GET', '/api/transactions/{uid}')).toHaveLength(1))
+    await screen.findByDisplayValue('101')
+    failing = true
+    const dialog = await ask(user, 'Canary Uncleared', COPY)
+    await within(dialog).findByRole('alert')
+    expect(within(dialog).getByRole('combobox', { name: 'Account' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Copy' })).toBeDisabled()
+  })
+
+  it('forgets an account chosen that can no longer take the transaction', async () => {
+    let closed = false
+    handler = (c) =>
+      closed && c.path === '/api/accounts'
+        ? {
+            data: {
+              groups: [],
+              accounts: accounts.map((a) => (a.uid === SAVINGS ? { ...a, closed: true } : a)),
+            },
+          }
+        : undefined
+    const user = userEvent.setup()
+    renderPage()
+    const dialog = await ask(user, 'Canary Uncleared', COPY)
+    await pick(user, dialog, 'Canary Savings')
+    closed = true
+    await act(() => lastClient.invalidateQueries({ queryKey: ['accounts'] }))
+    await within(dialog).findByText(/no other open account/)
+    expect(within(dialog).getByRole('button', { name: 'Copy' })).toBeDisabled()
+  })
+
+  it('offers a reload for a transaction that has left the account', async () => {
+    handler = (c) =>
+      c.path === '/api/transactions/{uid}'
+        ? { data: detail('t-open', { accountUid: SAVINGS }) }
+        : undefined
+    const user = userEvent.setup()
+    renderPage()
+    const dialog = await ask(user, 'Canary Uncleared', COPY)
+    await within(dialog).findByRole('button', { name: 'Reload' })
+    expect(within(dialog).getByRole('combobox', { name: 'Account' })).toBeDisabled()
+  })
+
+  it('offers neither for investment activity', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const menu = await openMenu('mouse', user, 'Canary Dividend')
+    expect(isDisabled(item(menu, MOVE))).toBe(true)
+    expect(isDisabled(item(menu, COPY))).toBe(true)
   })
 })

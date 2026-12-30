@@ -3,6 +3,7 @@ import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { stateOf } from './mark'
 import type { Mark } from './mark'
+import type { MoveOrCopy } from './useMoveCopy'
 import type { RegisterRow } from './useRegister'
 
 /** A box in the window for a menu to open beside; with no size, a point. */
@@ -20,7 +21,10 @@ export interface TxnMenuProps {
   /** Opens the account at the other side of the row's transfer. */
   onGoTo: (accountUid: string, txnUid: string) => void
   onMark: (row: RegisterRow, mark: Mark) => void
-  /** Whether a transaction can be marked yet. */
+  onMoveCopy: (row: RegisterRow, action: MoveOrCopy) => void
+  /** Whether its account's transactions can be moved out of it. */
+  canMove: boolean
+  /** Whether a transaction can be marked, moved or copied yet. */
   canMark: boolean
   onFind: () => void
 }
@@ -38,6 +42,8 @@ export function TxnMenu({
   onDelete,
   onGoTo,
   onMark,
+  onMoveCopy,
+  canMove,
   canMark,
   onFind,
 }: TxnMenuProps) {
@@ -60,6 +66,8 @@ export function TxnMenu({
   const { left, top, width, height } = at
   const { accountUid, accountName, txnUid } = row.transfer ?? {}
   const state = stateOf(row)
+  // An opening balance or a valuation belongs to its account.
+  const canCopy = canMark && !row.investment && row.kind === 'standard'
   const marks = ['uncleared', 'cleared', ...(state === 'reconciled' ? [state] : []), 'void']
   return (
     <Menu
@@ -102,6 +110,12 @@ export function TxnMenu({
           onClick={does(() => onDelete(row))}
         >
           {t('register.entry.delete')}
+        </Menu.Item>
+        <Menu.Item disabled={!canCopy || !canMove} onClick={does(() => onMoveCopy(row, 'move'))}>
+          {t('register.menu.move.item')}
+        </Menu.Item>
+        <Menu.Item disabled={!canCopy} onClick={does(() => onMoveCopy(row, 'copy'))}>
+          {t('register.menu.copy.item')}
         </Menu.Item>
         {accountUid && txnUid && (
           <Menu.Item
