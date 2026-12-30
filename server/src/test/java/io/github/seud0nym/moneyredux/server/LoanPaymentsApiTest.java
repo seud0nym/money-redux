@@ -201,6 +201,17 @@ class LoanPaymentsApiTest extends ScheduleApiTestBase {
     assertRow(loan, 14_966, 22_952L);
   }
 
+  /**
+   * Money's page showed Payment 71.89 for a final payment whose lines came to 0.10 less than its
+   * total; the importer adds a line for the difference.
+   */
+  @Test
+  void aDifferenceMoneyLeftInAPaymentFromABankAccountIsPartOfIt() throws Exception {
+    enter(cheque, 1, to(loan, -7_169), cat(-10, interest), none(-10));
+
+    assertRow(loan, 7_169, 7_189L);
+  }
+
   @Test
   void aPaymentOfInterestAloneFromABankAccountIsAPayment() throws Exception {
     enter(cheque, 1, to(loan, 0), cat(-7_486, interest));

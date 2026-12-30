@@ -308,10 +308,15 @@ head row):
   - In the loan account: the sum of the positive lines. Interest and charges are negative lines, and so is the line
     staging adds when the lines come to more than the total. Verified on the sample for regular payments. For a final
     payment entered with the regular one (three lines, as in the real file, Splits above) it gives the two together
-    **(unverified)**, and for a payment that is all principal, its amount **(unverified)**: the sample has neither.
+    **(unverified)**.
   - Paid from another account: the principal is a transfer line of the transaction there, which has the interest and
-    charges too. The whole payment is the principal and those lines **(unverified)**: every payment in the sample is
-    in its loan account alone.
+    charges too. The whole payment is the principal and those lines. Verified against Money's own *Principal* and
+    *Payment* (2026-12-30) on a copy of the synthetic sample, not committed, with payments from a cheque account added
+    to the weekly loan: a regular one (75.46 and 0.63 interest, *Payment* 76.09), an extra one, which is a plain
+    transfer (80.00 for both), and a final one that leaves nothing owing (*Principal* 71.69, *Payment* 71.89).
+  - That final payment was entered by hand, as Money has no option for one. Its lines are 71.69 and 0.10 interest,
+    which is 0.10 less than its total, and Money kept the gap (as in Splits above). Money's *Payment* is the total, so
+    the line staging adds for the gap counts as part of the payment.
 - The Principal line of a loan payment's template is a split child (`TRN_SPLIT`) with no category, paired by `TRN_XFER`
   with a template row in the loan account; the template itself has no `TRN_XFER` row. Verified on the synthetic sample
   (2026-12-25) for all eight loan payment schedules, six of which have no "pay from" account. The Interest line has the
