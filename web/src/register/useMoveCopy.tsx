@@ -2,7 +2,7 @@ import { Alert, Button, Group, Modal, Select, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { errorText } from '../api/errors'
+import { ApiError, errorText } from '../api/errors'
 import { newUid } from '../lib/uid'
 import type { EntryContext } from './draft'
 import { copyInput } from './mark'
@@ -94,11 +94,14 @@ function MoveCopyDialog({
   const [error, setError] = useState<unknown>()
   const pending = move.isPending || copy.isPending
   // Never from an earlier read, which an editor open on it can have left cached.
-  const detail = txn.isFetchedAfterMount && txn.isSuccess ? txn.data : undefined
+  const read = txn.isFetchedAfterMount && txn.isSuccess ? txn.data : undefined
+  // Moved by another window since the row was read: what takes it cannot be told from here.
+  const gone = read !== undefined && read.accountUid !== ctx.accountUid
+  const detail = gone ? undefined : read
   const choices = detail ? offered(accounts, ctx, detail) : []
   // The account list can change under the dialog: a choice no longer offered is none.
   const chosen = choices.some((a) => a.uid === to) ? to : null
-  const failure = error ?? txn.error
+  const failure = gone ? new ApiError('STALE') : (error ?? txn.error)
 
   function failed(err: unknown) {
     const change = reconciledChange(err)

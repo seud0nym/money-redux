@@ -1340,6 +1340,18 @@ describe('cut and paste, and copy, to another account', () => {
     expect(within(dialog).getByRole('button', { name: 'Copy' })).toBeDisabled()
   })
 
+  it('offers a reload for a transaction that has left the account', async () => {
+    handler = (c) =>
+      c.path === '/api/transactions/{uid}'
+        ? { data: detail('t-open', { accountUid: SAVINGS }) }
+        : undefined
+    const user = userEvent.setup()
+    renderPage()
+    const dialog = await ask(user, 'Canary Uncleared', COPY)
+    await within(dialog).findByRole('button', { name: 'Reload' })
+    expect(within(dialog).getByRole('combobox', { name: 'Account' })).toBeDisabled()
+  })
+
   it('offers neither for investment activity', async () => {
     const user = userEvent.setup()
     renderPage()
