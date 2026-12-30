@@ -274,7 +274,7 @@ jobs:
           restore-keys: maven-full-${{ runner.os }}-
 
       - name: Build and test the server on xerial's driver
-        run: mvn -B verify -pl server -am -Psqlite-xerial -Dweb.skip=true -DforkCount=1C
+        run: mvn -B -ntp verify -pl server -am -Psqlite-xerial -Dweb.skip=true -DforkCount=1C
 
   # The app is aimed at Windows desktops, where file permissions, instance locks and data-folder handling behave
   # differently (the owner-only ACL checks run only here; on Linux they are skipped). Java modules only: the web
