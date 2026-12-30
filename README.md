@@ -1,11 +1,17 @@
-# Money Redux
-
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
     <img src="docs/brand/logo-light.svg" alt="Money Redux" width="360">
   </picture>
 </p>
+
+[![Latest release](https://img.shields.io/github/v/release/seud0nym/money-redux?label=release)](https://github.com/seud0nym/money-redux/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/seud0nym/money-redux/ci.yml?branch=main&label=CI)](https://github.com/seud0nym/money-redux/actions/workflows/ci.yml?query=branch%3Amain)
+[![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fseud0nym%2Fmoney-redux%2Fbadges%2Ftests.json)](https://github.com/seud0nym/money-redux/actions/workflows/ci.yml?query=branch%3Amain)
+[![Test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fseud0nym%2Fmoney-redux%2Fbadges%2Fcoverage.json)](https://github.com/seud0nym/money-redux/actions/workflows/ci.yml?query=branch%3Amain)
+![Java version](https://img.shields.io/badge/dynamic/xml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fseud0nym%2Fmoney-redux%2Fmain%2Fpom.xml&query=%2F%2F*%5Blocal-name()%3D%27maven.compiler.release%27%5D&label=Java)
+[![Licence](https://img.shields.io/github/license/seud0nym/money-redux?label=licence)](LICENSE)
+![Last commit](https://img.shields.io/github/last-commit/seud0nym/money-redux/main)
 
 An open-source personal finance app for people who outgrew, or lost, Microsoft Money.
 
@@ -14,21 +20,22 @@ without losing any history: import your `.mny` file, then carry on recording, re
 PC or from your phone.
 
 **Status: early development.** It can already hold and run your books, but it is young: keep your Money file, and make
-backups.
+backups. This page describes the latest code on `main`; the newest
+[release](https://github.com/seud0nym/money-redux/releases) can lack some of it.
 
 ## What works now
 
 - **Import from Microsoft Money:** accounts, transactions, splits, transfers, categories, payees, investments, loans,
   scheduled bills and budgets. Import a newer copy of the file later, and the book follows it.
-- **Accounts and transactions:** a register with keyboard entry and a menu on each transaction; add, edit and close
-  accounts; tidy payees and categories.
-- **Bills and deposits,** and a cash-flow forecast over several accounts.
-- **Balance** an account against a bank or card statement.
+- **Accounts and transactions:** a register with keyboard entry, a filter and a menu on each transaction; add, edit
+  and close accounts; tidy payees and categories.
+- **Bills and deposits,** entered by you or automatically when due, and a cash-flow forecast over several accounts.
+- **Balance** an account against a bank or card statement, and enter the card's payment when it is done.
 - **Investments:** holdings, gains and market value, with prices you type in, and for each account its investment
   transactions beside its cash, entered and changed there: purchases, sales, dividends and the like.
 - **A Home page** with favourite accounts, coming bills, the forecast, spending and investments.
-- **Several books,** each with its own password: open one, switch to another, or start a new one. On a server, each person
-  sees only the books they may open.
+- **Several books,** each with its own password: open one, switch to another, start a new one, or rename or
+  delete one. On a server, each person sees only the books they may open, and can share them with others.
 - **An encrypted book,** opened with a password or a recovery key, and encrypted backups you make and restore in the
   app. An encrypted export holds the whole book as JSON, so your records do not depend on the app.
 - **On one PC, or on a home server** (an early preview, see below) that the household signs in to from a browser.
@@ -47,9 +54,11 @@ The [milestones](https://github.com/seud0nym/money-redux/milestones) show what i
 
 1. In Money, make a copy of your file (a backup is a different format: copy the `.mny` file itself), and close Money.
 2. Start Money Redux. When it asks you to set up your book, choose *Import from Microsoft Money*. Do this before you
-   set up an empty book: a Money file cannot be imported into a book that already has its own categories.
+   set up an empty book: a Money file cannot be imported into a book that already has its own categories. If you
+   have a book already, make another one from the Money file in the list of books.
 3. Choose the file, type its password if it has one, and choose how to protect the new book. The page also explains an
-   optional step, done in Money first, that lets the import recover your account numbers.
+   optional step, done in Money first, that lets the import recover your account numbers. The book keeps the last four
+   digits, or the full numbers if you turn that on under *Settings* and import the file again.
 4. Save the recovery key you are shown. It is the only other way into the book if you forget the password.
 
 The Money file is only read, never changed. You can go on using Money and import the file again under *Import*: the
@@ -60,6 +69,9 @@ you made here.
 
 Java 25 (Javalin, jOOQ, Flyway) with SQLite, and a React + TypeScript web UI. The Money importer reads `.mny` files
 with [Jackcess](https://jackcess.sourceforge.io/). See [`docs/architecture.md`](docs/architecture.md).
+
+The coverage badge is the share of hand-written Java and TypeScript lines that the automated tests run. CI measures it
+on every push to `main`. The `coverage` profile in [`pom.xml`](pom.xml) says how to measure the Java part yourself.
 
 **Privacy by design:** logs and errors never contain payees, memos, amounts or file names, so problems can be
 diagnosed, including with AI coding assistants, without exposing anyone's finances. See
@@ -236,10 +248,11 @@ docker exec money-redux cat /data/sign-in-code.txt
 ```
 
 Type it with a name and a password. Add the rest of the household in *Settings → People*, where each person can
-also change their own password. A person you add can open no book until someone shares one with them, which has no screen
-yet: [Who may open a book](server/README.md#who-may-open-a-book). If you upgrade from a version without a sign-in, your books are kept, and the first start
-asks for this first account too. If you upgrade from one with a sign-in, everyone who has an account can still open your book. More, including forgotten passwords and monitoring:
-[Sign-in](server/README.md#sign-in).
+also change their own password. A person you add can open no book until someone who can open it shares it with
+them, also in *Settings → People*: [Who may open a book](server/README.md#who-may-open-a-book). If you upgrade from a
+version without a sign-in, your books are kept, and the first start asks for this first account too. If you upgrade
+from one with a sign-in, everyone who has an account can still open your book. More, including forgotten passwords and
+monitoring: [Sign-in](server/README.md#sign-in).
 
 **Single sign-on.** If the household already signs in through an OpenID Connect provider, such as Authelia, Authentik or
 Keycloak, the app can use it too, beside its own accounts. It is off unless you set it up:
@@ -279,6 +292,25 @@ group 10001 and not writable by others (`chown 10001:10001 <folder> && chmod 700
 
 To build the image yourself, build the jar first (`mvn -B verify`), then `docker build -t money-redux .` from the
 repository root.
+
+## Disclaimers
+
+### Use of AI
+
+Most of this app is written with AI coding assistants, mainly Claude Code, under the direction of the maintainer, who
+decides what is built and what is merged. They write code, tests and documentation, and investigate issues.
+
+- Each change is a pull request that has to pass the automated tests, and AI reviewers comment on it too.
+- The rules the assistants work under are in the repository: [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md).
+  They forbid reading real financial data: tests and examples use made-up data.
+- The app itself contains no AI, and sends none of your data to an AI service.
+
+Contributors may use AI tools too, if they check the result and include tests.
+
+### Your records
+
+This is young software, provided without warranty (see the [licence](LICENSE)), and it is not financial or tax advice.
+Check its figures against your bank's before you rely on them, keep your Money file, and make backups.
 
 ## Licence
 
