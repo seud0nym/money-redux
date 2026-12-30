@@ -49,7 +49,8 @@ class RegisterApiTest {
     "CANARY_CHEQUE",
     "CANARY_SAVINGS",
     "CANARY_SHARES",
-    "CANARY_OTHER"
+    "CANARY_OTHER",
+    "CANARY_LOAN"
   };
 
   @TempDir Path tmp;
