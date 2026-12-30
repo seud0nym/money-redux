@@ -22,7 +22,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -1168,27 +1167,12 @@ class StatementsApiTest extends ScheduleApiTestBase {
   // ---- change messages and OpenAPI -------------------------------------------------------------
 
   private void connect() throws Exception {
-    WebSocket ws =
-        http.newWebSocketBuilder()
-            .buildAsync(
+    sockets.add(
+        TestSocket.open(
+                http.newWebSocketBuilder(),
                 URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH),
-                new WebSocket.Listener() {
-                  private final StringBuilder partial = new StringBuilder();
-
-                  @Override
-                  public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
-                    partial.append(data);
-                    if (last) {
-                      messages.add(partial.toString());
-                      partial.setLength(0);
-                    }
-                    w.request(1);
-                    return null;
-                  }
-                })
-            .get(5, TimeUnit.SECONDS);
-    sockets.add(ws);
-    await(() -> !messages.isEmpty());
+                messages)
+            .ws);
   }
 
   private void await(BooleanSupplier condition) throws Exception {

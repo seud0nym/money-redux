@@ -12,6 +12,7 @@ import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.Mode;
 import io.github.seud0nym.moneyredux.server.ServerApp;
 import io.github.seud0nym.moneyredux.server.SignedInServer;
+import io.github.seud0nym.moneyredux.server.TestSocket;
 import io.github.seud0nym.moneyredux.server.WindowTracker;
 import io.javalin.Javalin;
 import java.io.ByteArrayOutputStream;
@@ -343,9 +344,7 @@ class GuardTest {
     for (int i = 0; i + 1 < headers.length; i += 2) {
       b.header(headers[i], headers[i + 1]);
     }
-    return b.buildAsync(
-            URI.create("ws://127.0.0.1:" + port + ServerApp.WS_PATH), new WebSocket.Listener() {})
-        .get(5, TimeUnit.SECONDS);
+    return TestSocket.open(b, URI.create("ws://127.0.0.1:" + port + ServerApp.WS_PATH)).ws;
   }
 
   /** The status the server refused the WebSocket with. */

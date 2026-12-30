@@ -19,7 +19,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.net.http.WebSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -30,9 +29,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletionStage;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -562,28 +558,7 @@ class AccountsWriteApiTest {
 
   @Test
   void changesAreAnnouncedToOtherWindows() throws Exception {
-    List<String> seen = new CopyOnWriteArrayList<>();
-    HttpClient ws = HttpClient.newHttpClient();
-    ws.newWebSocketBuilder()
-        .buildAsync(
-            URI.create("ws://127.0.0.1:" + app.port() + "/api/ws"),
-            new WebSocket.Listener() {
-              @Override
-              public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
-                seen.add(data.toString());
-                w.request(1);
-                return null;
-              }
-            })
-        .get(5, TimeUnit.SECONDS)
-        .request(1);
-    // The handshake can finish before the server has added the window. The book's state is what
-    // it sends once it has, so wait for that before changing anything.
-    long connected = System.currentTimeMillis() + 5_000;
-    while (seen.isEmpty() && System.currentTimeMillis() < connected) {
-      Thread.sleep(10);
-    }
-    assertFalse(seen.isEmpty());
+    List<String> seen = listen();
     String a = created("CANARY_W", "bank", "");
     long v = send("GET", "/api/accounts/" + a, "").body().get("version").asLong();
     put(a, v, body("CANARY_W2", "bank", ""));
@@ -621,27 +596,10 @@ class AccountsWriteApiTest {
 
   /** The messages a window receives from now on. */
   private List<String> listen() throws Exception {
-    List<String> seen = new CopyOnWriteArrayList<>();
-    HttpClient.newHttpClient()
-        .newWebSocketBuilder()
-        .buildAsync(
-            URI.create("ws://127.0.0.1:" + app.port() + "/api/ws"),
-            new WebSocket.Listener() {
-              @Override
-              public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
-                seen.add(data.toString());
-                w.request(1);
-                return null;
-              }
-            })
-        .get(5, TimeUnit.SECONDS)
-        .request(1);
-    long deadline = System.currentTimeMillis() + 5_000;
-    while (seen.isEmpty() && System.currentTimeMillis() < deadline) {
-      Thread.sleep(10);
-    }
-    assertFalse(seen.isEmpty());
-    return seen;
+    return TestSocket.open(
+            HttpClient.newHttpClient().newWebSocketBuilder(),
+            URI.create("ws://127.0.0.1:" + app.port() + "/api/ws"))
+        .messages;
   }
 
   private List<JsonNode> accountMessages(List<String> seen) throws Exception {
