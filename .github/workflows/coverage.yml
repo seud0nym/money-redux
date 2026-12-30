@@ -1,0 +1,171 @@
+name: Coverage
+
+# Measures the tests' coverage and counts them, for the README's badges. Apart from CI, so that no pull request or
+# build waits for it: it runs the tests again after a merge to main, and nothing depends on it. If it fails, the
+# badges keep their last numbers.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'common/**'
+      - 'importer/**'
+      - 'server/**'
+      - 'web/**'
+      - 'pom.xml'
+      - '.github/scripts/coverage.py'
+      - '.github/workflows/coverage.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MAVEN_ARGS: -Daether.connector.http.retryHandler.count=6 # as in ci.yml
+
+# A run is never cancelled, or a busy day of merges would never finish one. Only the newest waits its turn.
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  java:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      # Restore only: CI's build job saves this cache (see ci.yml).
+      - name: Restore the Maven repository
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-full-${{ runner.os }}-v2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-full-${{ runner.os }}-
+
+      # For the tests that are skipped without it.
+      - name: Install the SQLCipher CLI
+        run: sudo apt-get update -q && sudo apt-get install -y -q sqlcipher
+
+      - name: Run the tests
+        run: mvn -B -ntp verify -Pcoverage -Dweb.skip=true -DforkCount=1C
+
+      - name: Work out the coverage
+        run: |
+          mvn -B -ntp -Pcoverage org.jacoco:jacoco-maven-plugin:report
+          python3 -I .github/scripts/coverage.py java coverage-java.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-java
+          path: coverage-java.json
+          if-no-files-found: error
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Restore the Maven repository
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-full-${{ runner.os }}-v2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-full-${{ runner.os }}-
+
+      - name: Set up Node (version from web/.nvmrc)
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # Compiling the server writes the OpenAPI description, which the web's API types are generated from.
+      - name: Compile the server
+        run: mvn -B -ntp process-classes -pl server -am -Dweb.skip=true
+
+      # Lines are measured in the unit tests only; the layout tests count as tests.
+      - name: Run the tests
+        working-directory: web
+        run: |
+          npm ci
+          npm run generate:api
+          npm test -- --coverage --reporter=default --reporter=junit --outputFile.junit=coverage/junit-unit.xml
+          npx playwright install --with-deps chromium
+          npm run test:layout -- --reporter=default --reporter=junit --outputFile.junit=coverage/junit-layout.xml
+
+      - name: Work out the coverage
+        run: python3 -I .github/scripts/coverage.py web coverage-web.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-web
+          path: coverage-web.json
+          if-no-files-found: error
+
+  # Adds up both parts, and shows them on the run's page.
+  total:
+    needs: [java, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+
+      - name: Summary
+        run: |
+          python3 -I .github/scripts/coverage.py badges badges coverage-java.json coverage-web.json > summary.md
+          cat summary.md | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: badges
+          path: badges
+          if-no-files-found: error
+
+  # Publishes the two numbers, which shields.io reads from the `badges` branch. That branch holds nothing else and one
+  # commit, replaced each time: `main` is protected, and gets no commits from CI. Only this job may write to the
+  # repository, and it runs none of the repository's code.
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: total
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: badges
+          path: badges
+
+      - name: Publish to the badges branch
+        working-directory: badges
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q -b badges
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add coverage.json tests.json
+          git commit -q -m "Badges for ${GITHUB_SHA}"
+          gh auth setup-git
+          git push -q --force "https://github.com/${GITHUB_REPOSITORY}.git" badges

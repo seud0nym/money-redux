@@ -72,6 +72,7 @@
     <ecj.version>3.47.0</ecj.version>
     <!-- -Dunused.check.skip=true skips the unused-code check (see maven-antrun-plugin below). -->
     <unused.check.skip>false</unused.check.skip>
+    <jacoco.version>0.8.16</jacoco.version>
   </properties>
 
   <profiles>
@@ -86,6 +87,52 @@
       <properties>
         <unused.check.skip>true</unused.check.skip>
       </properties>
+    </profile>
+    <!--
+      -Pcoverage measures which lines the tests run. All modules share one data file, so that code of one module run by
+      another's tests counts, and each module's report is made afterwards, by a second command:
+        mvn -B verify -Pcoverage && mvn -B -Pcoverage org.jacoco:jacoco-maven-plugin:report
+      Reports: <module>/target/site/jacoco. Generated code (jOOQ classes) is left out.
+    -->
+    <profile>
+      <id>coverage</id>
+      <build>
+        <pluginManagement>
+          <plugins>
+            <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-surefire-plugin</artifactId>
+              <configuration>
+                <!-- "@{...}": read when the tests start, after JaCoCo has set it. -->
+                <argLine>@{jacoco.agent} --enable-native-access=ALL-UNNAMED</argLine>
+              </configuration>
+            </plugin>
+          </plugins>
+        </pluginManagement>
+        <plugins>
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <version>${jacoco.version}</version>
+            <configuration>
+              <propertyName>jacoco.agent</propertyName>
+              <destFile>${maven.multiModuleProjectDirectory}/target/jacoco.exec</destFile>
+              <dataFile>${maven.multiModuleProjectDirectory}/target/jacoco.exec</dataFile>
+              <includes>
+                <include>io/github/seud0nym/**</include>
+              </includes>
+              <excludes>
+                <exclude>io/github/seud0nym/moneyredux/server/db/**</exclude>
+              </excludes>
+            </configuration>
+            <executions>
+              <execution>
+                <goals><goal>prepare-agent</goal></goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
     </profile>
   </profiles>
 
