@@ -59,7 +59,7 @@ final class WindowsDesktop {
   private static final int GW_OWNER = 4;
   private static final int GA_ROOTOWNER = 3;
   private static final int SW_RESTORE = 9;
-  private static final int COINIT_APARTMENTTHREADED = 2;
+  static final int COINIT_APARTMENTTHREADED = 2;
   private static final short VT_LPWSTR = 31;
 
   /** {@code INPUT} on 64-bit Windows; all zeros is a mouse event that moves and presses nothing. */
@@ -70,11 +70,10 @@ final class WindowsDesktop {
 
   private static final int PROPVARIANT_VALUE = 8;
 
-  // Slots in IPropertyStore's method table.
-  private static final int RELEASE = 2;
+  // Slots in IPropertyStore's method table; the first three are every COM object's.
+  static final int RELEASE = 2;
   private static final int GET_VALUE = 5;
   private static final int SET_VALUE = 6;
-  private static final int PROPERTY_STORE_METHODS = 8;
 
   private static final UUID IID_PROPERTY_STORE =
       UUID.fromString("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99");
@@ -94,10 +93,10 @@ final class WindowsDesktop {
   private static final Duration FOREGROUND_WAIT = Duration.ofSeconds(1);
   private static final long POLL_MILLIS = 20;
 
-  private static final AddressLayout PTR = ValueLayout.ADDRESS;
+  static final AddressLayout PTR = ValueLayout.ADDRESS;
   // A window handle is as wide as a pointer and is only ever passed back to Windows.
-  private static final ValueLayout.OfLong HWND = ValueLayout.JAVA_LONG;
-  private static final ValueLayout.OfInt INT = ValueLayout.JAVA_INT;
+  static final ValueLayout.OfLong HWND = ValueLayout.JAVA_LONG;
+  static final ValueLayout.OfInt INT = ValueLayout.JAVA_INT;
 
   private final MethodHandle findWindowEx;
   private final MethodHandle getWindowThreadProcessId;
@@ -142,7 +141,7 @@ final class WindowsDesktop {
     propVariantClear = bind(ole32, "PropVariantClear", INT, PTR);
   }
 
-  private static MethodHandle bind(
+  static MethodHandle bind(
       SymbolLookup library, String name, MemoryLayout result, MemoryLayout... args) {
     return Linker.nativeLinker()
         .downcallHandle(
@@ -177,6 +176,15 @@ final class WindowsDesktop {
       callInt(sendInput, 1, arena.allocate(INPUT_SIZE, 8), INPUT_SIZE);
     }
     return activate(window);
+  }
+
+  /**
+   * The topmost window titled {@code title} of the browser running on {@code profile}, for a dialog
+   * to belong to; 0 if there is none.
+   */
+  long topmost(Path profile, String title) {
+    List<Long> windows = windows(profile, title);
+    return windows.isEmpty() ? 0 : windows.get(0);
   }
 
   /** Asks for the foreground and waits until the window has it and is not minimised. */
@@ -284,13 +292,10 @@ final class WindowsDesktop {
     }
   }
 
-  /** A method of a property store, by its slot in the method table. */
-  private static MethodHandle method(MemorySegment store, int slot, MemoryLayout... args) {
+  /** A method of a COM object, by its slot in the method table. */
+  static MethodHandle method(MemorySegment object, int slot, MemoryLayout... args) {
     MemorySegment table =
-        store
-            .reinterpret(PTR.byteSize())
-            .get(PTR, 0)
-            .reinterpret(PTR.byteSize() * PROPERTY_STORE_METHODS);
+        object.reinterpret(PTR.byteSize()).get(PTR, 0).reinterpret(PTR.byteSize() * (slot + 1));
     return Linker.nativeLinker()
         .downcallHandle(table.getAtIndex(PTR, slot), FunctionDescriptor.of(INT, args));
   }
@@ -336,7 +341,7 @@ final class WindowsDesktop {
     return pid.get(INT, 0);
   }
 
-  private static MemorySegment wide(Arena arena, String text) {
+  static MemorySegment wide(Arena arena, String text) {
     return arena.allocateFrom(text, StandardCharsets.UTF_16LE);
   }
 
@@ -348,7 +353,7 @@ final class WindowsDesktop {
   }
 
   /** A {@code GUID}: its first three fields are little-endian, the last eight bytes in order. */
-  private static MemorySegment guid(Arena arena, UUID id) {
+  static MemorySegment guid(Arena arena, UUID id) {
     MemorySegment guid = arena.allocate(16, 4);
     long high = id.getMostSignificantBits();
     guid.set(INT, 0, (int) (high >>> 32));
@@ -365,15 +370,15 @@ final class WindowsDesktop {
     return callInt(function, window) != 0;
   }
 
-  private static int callInt(MethodHandle function, Object... args) {
+  static int callInt(MethodHandle function, Object... args) {
     return (int) call(function, args);
   }
 
-  private static long callLong(MethodHandle function, Object... args) {
+  static long callLong(MethodHandle function, Object... args) {
     return (long) call(function, args);
   }
 
-  private static Object call(MethodHandle function, Object... args) {
+  static Object call(MethodHandle function, Object... args) {
     try {
       return function.invokeWithArguments(args);
     } catch (RuntimeException | Error e) {

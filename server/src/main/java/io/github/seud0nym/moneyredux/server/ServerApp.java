@@ -320,6 +320,9 @@ public final class ServerApp {
                 cfg.routes.post(BooksHandler.OPEN_PATH, BooksHandler::open);
                 // There, only the operator could put it on the list again.
                 cfg.routes.post(BooksHandler.FORGET_PATH, BooksHandler::forget);
+                // Only here does the user sit at the machine whose files these are.
+                FileChoicesHandler.install(cfg);
+                ChosenBooksHandler.install(cfg);
               }
               cfg.routes.post(BooksHandler.CLOSE_PATH, BooksHandler::close);
               cfg.routes.get(BooksHandler.DELETION_PATH, ctx -> BooksHandler.deletion(ctx, signIn));

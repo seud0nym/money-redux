@@ -1,6 +1,7 @@
 package io.github.seud0nym.moneyredux.server;
 
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookException;
 import io.github.seud0nym.moneyredux.server.book.BookFiles;
 import io.github.seud0nym.moneyredux.server.book.KeyFile;
@@ -11,6 +12,7 @@ import io.github.seud0nym.moneyredux.server.imports.ImportTurn;
 import io.github.seud0nym.moneyredux.server.imports.MnyExtractor;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
+import io.github.seud0nym.moneyredux.server.standalone.FileDialog;
 import io.javalin.http.Context;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -82,6 +84,9 @@ public final class Books implements AutoCloseable {
   /** Under {@code changing}: the app stops, and no book is added any more. */
   private boolean stopped;
 
+  /** Standalone's; null on a server. */
+  private volatile FileChoices choices;
+
   /** What {@link #connect} was given, for the books added later. */
   private Clock clock;
 
@@ -143,6 +148,12 @@ public final class Books implements AutoCloseable {
     served.forEach(b -> ImportStarter.check(config.dataDir(), b.file()));
     Path spool = ImportStarter.prepare(config.dataDir(), log);
     Books books = new Books(config, log, locale, throttles, extractor, spool, list);
+    if (!server) {
+      books.askWith(
+          _ -> {
+            throw new IOException();
+          });
+    }
     for (BookList.Listed b : served) {
       // By the path the operator gave now, where the list may have another to the same file.
       Path file = b.id().equals(named) ? config.bookFile() : b.file();
@@ -184,6 +195,18 @@ public final class Books implements AutoCloseable {
     books.put(only);
     books.configured = only;
     return books;
+  }
+
+  /**
+   * Standalone: has the user asked for files and folders with this dialog. Called before the first
+   * request; without it every dialog fails.
+   */
+  public void askWith(FileDialog dialog) {
+    choices = new FileChoices(dialog, log);
+  }
+
+  FileChoices choices() {
+    return choices;
   }
 
   private void put(ServedBook book) {
@@ -385,38 +408,249 @@ public final class Books implements AutoCloseable {
    */
   String add(String person) {
     synchronized (changing) {
-      if (stopped) {
-        throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
-      }
+      requireNotStopped();
       String id = Uid.next();
-      ServedBook book = new ServedBook(id, list.placeFor(id), throttles.get());
-      BookHolder holder;
-      try {
-        holder = started(book);
-      } catch (BookException e) {
-        // Logged with its reason.
-        throw new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
+      return add(id, list.placeFor(id), null, person);
+    }
+  }
+
+  /**
+   * Standalone: as {@link #add}, in a folder of its own in one that the user chose. Until the book
+   * is finished the list notes where it is, as a start would not look there.
+   *
+   * @throws ApiException as {@link #add}, and 409 {@code PLACE_RESERVED} or {@code
+   *     FOLDER_NOT_WRITABLE}
+   */
+  String addIn(Path chosen) {
+    synchronized (changing) {
+      requireNotStopped();
+      if (BookFileCheck.isFolderReserved(chosen, list)) {
+        throw new ApiException(409, ErrorCode.PLACE_RESERVED, Map.of());
       }
-      holder.makeIn(new UnfinishedBook(book.file(), log), person);
-      holder.listIn(list, id);
-      try {
-        ServedBook before = isStandalone() ? openOne() : unfinishedOf(person);
-        if (before != null) {
-          leave(before);
-        }
-      } catch (RuntimeException e) {
-        holder.close();
-        throw e;
+      requireWritable(chosen);
+      String id = Uid.next();
+      Path place = list.freePlaceIn(chosen);
+      return add(
+          id,
+          place,
+          new UnfinishedBook.Elsewhere() {
+            @Override
+            public void begin() {
+              list.startMaking(id, place);
+            }
+
+            @Override
+            public void done() {
+              list.doneMaking(id);
+            }
+          },
+          null);
+    }
+  }
+
+  /** Tries it: neither permissions nor a drive's kind tell for sure. */
+  private static void requireWritable(Path folder) {
+    try {
+      Files.delete(Files.createTempFile(folder, ".money-redux-", null));
+    } catch (IOException | RuntimeException e) {
+      throw new ApiException(409, ErrorCode.FOLDER_NOT_WRITABLE, Map.of());
+    }
+  }
+
+  private void requireNotStopped() {
+    if (stopped) {
+      throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
+    }
+  }
+
+  /** Under {@code changing}. */
+  private String add(String id, Path place, UnfinishedBook.Elsewhere elsewhere, String person) {
+    ServedBook book = new ServedBook(id, place, throttles.get());
+    BookHolder holder;
+    try {
+      holder = started(book);
+    } catch (BookException e) {
+      // Logged with its reason.
+      throw new ApiException(500, ErrorCode.INTERNAL_ERROR, Map.of());
+    }
+    holder.makeIn(new UnfinishedBook(place, log, elsewhere), person);
+    holder.listIn(list, id);
+    try {
+      ServedBook before = isStandalone() ? openOne() : unfinishedOf(person);
+      if (before != null) {
+        leave(before);
+      }
+    } catch (RuntimeException e) {
+      holder.close();
+      throw e;
+    }
+    connect(book);
+    book.opened(holder);
+    put(book);
+    if (person != null && barred.contains(person)) {
+      drop(book);
+      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+    }
+    return id;
+  }
+
+  // ---- a book the user chose --------------------------------------------------------------------
+
+  /**
+   * Standalone: opens the book with this file, wherever it is, and puts it on the list; the book
+   * that was open is closed, in every window. One of the list is opened as by {@link #open}.
+   *
+   * @param withoutKeyFile whether to go on with what may be an encrypted book without its key file
+   * @return its id
+   * @throws ApiException 409 as {@link #requireBook}, {@link #startedAt} and {@link #open}: nothing
+   *     has changed
+   */
+  String openFile(Path file, boolean withoutKeyFile) {
+    synchronized (changing) {
+      requireNotStopped();
+      ServedBook known = servedAt(file);
+      if (known != null && (list.isListed(known.id()) || known.isUnfinished())) {
+        open(known.id());
+        return known.id();
+      }
+      requireBook(file, withoutKeyFile);
+      if (known != null) {
+        // The place of the first book, where there was none at the start.
+        leave(known);
+      }
+      ServedBook book = new ServedBook(Uid.next(), file, throttles.get());
+      BookHolder holder = startedAt(book);
+      replaceOpenOne(holder);
+      if (known != null) {
+        remove(known);
       }
       connect(book);
+      holder.listIn(list, book.id());
       book.opened(holder);
       put(book);
-      if (person != null && barred.contains(person)) {
-        drop(book);
-        throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
-      }
-      return id;
+      list.usedBy(Users.LOCAL, book.id());
+      log.event(Code.BOOKS_FILE_ADDED).emit();
+      return book.id();
     }
+  }
+
+  /**
+   * Standalone: a book of the list that is missing is at this place now. It is opened there, under
+   * its id.
+   *
+   * @throws ApiException as {@link #listed} and {@link #openFile}, 409 {@code BOOK_EXISTS} if it is
+   *     not missing, or {@code BOOK_FILE_LISTED} if the file is another book's: nothing has changed
+   */
+  void found(String id, Path file, boolean withoutKeyFile) {
+    synchronized (changing) {
+      requireNotStopped();
+      ServedBook book = listed(id, null);
+      if (!Files.notExists(book.file(), LinkOption.NOFOLLOW_LINKS)) {
+        throw new ApiException(409, ErrorCode.BOOK_EXISTS, Map.of());
+      }
+      ServedBook other = servedAt(file);
+      if (other != null && other != book) {
+        throw new ApiException(409, ErrorCode.BOOK_FILE_LISTED, Map.of());
+      }
+      requireBook(file, withoutKeyFile);
+      BookHolder holder = startedAt(new ServedBook(id, file, book.throttle()));
+      replaceOpenOne(holder);
+      if (book == configured) {
+        configured = null;
+      }
+      book.moveTo(file);
+      list.moveTo(id, file);
+      holder.listIn(list, id);
+      book.opened(holder);
+      list.usedBy(Users.LOCAL, id);
+      log.event(Code.BOOKS_FOUND).emit();
+    }
+  }
+
+  private ServedBook servedAt(Path file) {
+    return books.values().stream()
+        .filter(b -> BookList.isSame(b.file().toAbsolutePath(), file))
+        .findFirst()
+        .orElse(null);
+  }
+
+  /** Closes the open book, if there is one, for the one just started, or else closes that. */
+  private void replaceOpenOne(BookHolder started) {
+    try {
+      if (openOne() instanceof ServedBook before) {
+        leave(before);
+      }
+    } catch (RuntimeException e) {
+      started.close();
+      throw e;
+    }
+  }
+
+  /**
+   * Before a file that the user chose is locked, or anything beside it cleaned up: whether it is a
+   * book, as far as that can be told. It is only read.
+   *
+   * @throws ApiException 409 {@code PLACE_RESERVED}, {@code BOOK_FILE_NO_KEYS}, or as {@link
+   *     #refused}
+   */
+  private void requireBook(Path file, boolean withoutKeyFile) {
+    if (BookFileCheck.isReservedForApp(file, config.dataDir(), list)) {
+      throw new ApiException(409, ErrorCode.PLACE_RESERVED, Map.of());
+    }
+    boolean isBook;
+    try {
+      isBook =
+          !BookFileCheck.isMoneyFile(file)
+              && (Book.encryptedOnDisk(file) || Book.isOurs(file, log));
+      if (isBook && !withoutKeyFile && Book.encryptedOnDisk(file) && !BookFiles.hasKeyFile(file)) {
+        throw new ApiException(409, ErrorCode.BOOK_FILE_NO_KEYS, Map.of());
+      }
+    } catch (BookException e) {
+      throw refused(e, file);
+    } catch (IOException e) {
+      throw refused(new BookException(BookException.Reason.OPEN_FAILED, e), file);
+    }
+    if (!isBook) {
+      throw new ApiException(409, ErrorCode.BOOK_FILE_NOT_A_BOOK, Map.of());
+    }
+  }
+
+  /**
+   * @throws ApiException as {@link #refused}
+   */
+  private BookHolder startedAt(ServedBook book) {
+    BookHolder holder;
+    try {
+      holder = started(book);
+    } catch (BookException e) {
+      // Logged with its reason.
+      throw refused(e, book.file());
+    }
+    BookState state = holder.state();
+    if (state == BookState.DAMAGED || state == BookState.NO_BOOK) {
+      // Changed since it was looked at, or damaged where that does not look.
+      holder.close();
+      throw new ApiException(
+          409,
+          state == BookState.DAMAGED
+              ? ErrorCode.BOOK_FILE_NOT_A_BOOK
+              : ErrorCode.BOOK_FILE_UNREADABLE,
+          Map.of());
+    }
+    return holder;
+  }
+
+  /** 409 {@code BOOK_FILE_IN_USE}, {@code _NOT_A_BOOK} or {@code _UNREADABLE}. */
+  private static ApiException refused(BookException e, Path file) {
+    ErrorCode code;
+    if (e.reason() == BookException.Reason.IN_USE || Book.busy(e)) {
+      code = ErrorCode.BOOK_FILE_IN_USE;
+    } else if (e.reason() == BookException.Reason.NOT_A_BOOK || Book.damaged(file, e)) {
+      code = ErrorCode.BOOK_FILE_NOT_A_BOOK;
+    } else {
+      code = ErrorCode.BOOK_FILE_UNREADABLE;
+    }
+    return new ApiException(409, code, Map.of());
   }
 
   /**
@@ -598,9 +832,7 @@ public final class Books implements AutoCloseable {
       String person,
       Set<String> gone) {
     synchronized (changing) {
-      if (stopped) {
-        throw new ApiException(503, ErrorCode.SHUTTING_DOWN, Map.of());
-      }
+      requireNotStopped();
       ServedBook book = listed(id, person);
       requireDeletable(book);
       requireName(book, name);
@@ -811,8 +1043,24 @@ public final class Books implements AutoCloseable {
    */
   private ServedBook only(String person) {
     List<ServedBook> open =
-        books.values().stream().filter(b -> !b.isUnfinished() && isOpenTo(b, person)).toList();
+        books.values().stream()
+            .filter(b -> !b.isUnfinished() && !isVacant(b) && isOpenTo(b, person))
+            .toList();
     return open.size() == 1 ? open.getFirst() : null;
+  }
+
+  /**
+   * Whether this is only the place of the first book, which was never made there, as the user made
+   * or opened one elsewhere instead: it is not offered beside that one. Unlike a place that the
+   * {@code book-file} setting names.
+   */
+  boolean isVacant(ServedBook book) {
+    return book == configured
+        && isStandalone()
+        && !config.bookFileConfigured()
+        && book.holderOrNull() == null
+        && !list.isListed(book.id())
+        && !list.books().isEmpty();
   }
 
   /**
@@ -922,6 +1170,10 @@ public final class Books implements AutoCloseable {
    */
   @Override
   public void close() {
+    if (choices != null) {
+      // First: it leaves the app's window usable again.
+      choices.close();
+    }
     RuntimeException first = null;
     synchronized (changing) {
       stopped = true;

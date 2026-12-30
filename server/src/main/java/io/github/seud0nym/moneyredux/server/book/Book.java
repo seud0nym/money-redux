@@ -3,6 +3,7 @@ package io.github.seud0nym.moneyredux.server.book;
 import io.github.seud0nym.moneyredux.common.fs.OwnerOnly;
 import io.github.seud0nym.moneyredux.common.log.FailureWrapper;
 import io.github.seud0nym.moneyredux.common.log.Log;
+import io.github.seud0nym.moneyredux.server.db.Tables;
 import io.github.seud0nym.moneyredux.server.log.Code;
 import io.github.seud0nym.moneyredux.server.log.Field;
 import java.io.IOException;
@@ -38,6 +39,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.IntPredicate;
 import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
@@ -398,10 +400,23 @@ public final class Book implements AutoCloseable {
     if (failure.reason() == BookException.Reason.NOT_A_BOOK) {
       return !writtenByNewerSqlite(file);
     }
+    return hasCode(failure, DAMAGE_CODES::contains) && !writtenByNewerSqlite(file);
+  }
+
+  /** SQLite's result codes for a file that another connection holds: busy, and locked. */
+  private static final Set<Integer> BUSY_CODES = Set.of(5, 6);
+
+  /** Whether a plain book could not be opened because another app has its file locked. */
+  public static boolean busy(BookException failure) {
+    // The low byte: SQLite's extended codes say more in the others.
+    return hasCode(failure, code -> BUSY_CODES.contains(code & 0xff));
+  }
+
+  private static boolean hasCode(BookException failure, IntPredicate codes) {
     Throwable t = failure;
     for (int depth = 0; t != null && depth < 16; depth++) {
-      if (t instanceof SQLException s && DAMAGE_CODES.contains(s.getErrorCode())) {
-        return !writtenByNewerSqlite(file);
+      if (t instanceof SQLException s && codes.test(s.getErrorCode())) {
+        return true;
       }
       t = t instanceof FailureWrapper w ? w.original() : t.getCause();
     }
@@ -993,9 +1008,26 @@ public final class Book implements AutoCloseable {
    * migrated, so that a damaged book fails here, before anything is written to it. Damage elsewhere
    * is not looked for, since the rest of the book can still be used.
    */
+  private static boolean looksLikeABook(Path file, byte[] dataKey, Log log) {
+    return looksLikeABook(file, dataKey, Set.of(HISTORY), log);
+  }
+
+  /**
+   * Whether a plain file that the app knows nothing of is one of its books: as every open looks,
+   * and also for tables of its own, since other apps may keep a migration history of the same name.
+   * The file is only read.
+   *
+   * @throws BookException {@code INVALID_PATH} or {@code OPEN_FAILED}, already logged
+   */
+  public static boolean isOurs(Path file, Log log) {
+    requireUsable(file, log);
+    return looksLikeABook(
+        file, null, Set.of(HISTORY, Tables.BOOK.getName(), Tables.APP_USER.getName()), log);
+  }
+
   // Raw SQL is deliberate and limited to this check: the jOOQ generator excludes
   // flyway_schema_history, and a book to be migrated has the tables of an earlier schema.
-  private static boolean looksLikeABook(Path file, byte[] dataKey, Log log) {
+  private static boolean looksLikeABook(Path file, byte[] dataKey, Set<String> required, Log log) {
     DataSource readOnly = null;
     try {
       readOnly = ConnectionFactory.readOnlyForFile(file, dataKey);
@@ -1004,7 +1036,7 @@ public final class Book implements AutoCloseable {
         List<String> tables =
             db.fetch("select name from sqlite_master where type = 'table'")
                 .getValues(0, String.class);
-        if (!tables.contains(HISTORY)) {
+        if (!tables.containsAll(required)) {
           return false;
         }
         Object version =

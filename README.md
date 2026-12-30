@@ -35,7 +35,8 @@ backups. This page describes the latest code on `main`; the newest
   transactions beside its cash, entered and changed there: purchases, sales, dividends and the like.
 - **A Home page** with favourite accounts, coming bills, the forecast, spending and investments.
 - **Several books,** each with its own password: open one, switch to another, start a new one, or rename or
-  delete one. On a server, each person sees only the books they may open, and can share them with others.
+  delete one. On a PC, a book can be anywhere, such as on a USB drive. On a server, each person sees only the books they
+  may open, and can share them with others.
 - **An encrypted book,** opened with a password or a recovery key, and encrypted backups you make and restore in the
   app. An encrypted export holds the whole book as JSON, so your records do not depend on the app.
 - **On one PC, or on a home server** (an early preview, see below) that the household signs in to from a browser.
@@ -146,7 +147,7 @@ shortcut that starts `Money Redux.exe` with `--new-window=true`. An icon pinned 
 window beside it: unpin it and pin the app again.
 
 Uninstalling the app keeps your books: they are in the data folder, `%LOCALAPPDATA%\MoneyRedux`
-([Data folder](server/README.md#data-folder)). **Crash files** go to the `crash` folder there, and no memory dump is
+([Data folder](server/README.md#data-folder)), or in the folders you chose for them. **Crash files** go to the `crash` folder there, and no memory dump is
 written. **Never paste or attach anything from `crash/` to an issue.**
 
 To build the installer yourself, on Windows with JDK 25 and the [WiX Toolset](https://wixtoolset.org/), after

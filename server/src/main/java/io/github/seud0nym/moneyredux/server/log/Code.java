@@ -69,6 +69,11 @@ public enum Code implements LogCode {
   SERVER_CRASH_DIR_UNUSABLE("server.crash_dir_unusable", Level.WARN, EnumSet.of(EXCEPTION)),
   SERVER_STOPPED("server.stopped", Level.INFO, EnumSet.noneOf(Field.class)),
   SERVER_START_FAILED("server.start_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
+  /**
+   * Something failed on a thread where nothing waits for the result, such as one of the file
+   * dialog's. Java itself would print it with its message, which can hold a path.
+   */
+  SERVER_THREAD_FAILED("server.thread_failed", Level.ERROR, EnumSet.of(EXCEPTION)),
   /** The first screen's queries could not be prepared at start; the server carries on. */
   SERVER_WARM_UP_FAILED("server.warm_up_failed", Level.WARN, EnumSet.of(EXCEPTION)),
   /** {@code --version} could not read the build metadata (issue #470). */
@@ -98,6 +103,8 @@ public enum Code implements LogCode {
       "window.not_brought_forward", Level.WARN, EnumSet.noneOf(Field.class), EnumSet.of(EXCEPTION)),
   /** The window could not be put under the app's taskbar icon; it works under one of its own. */
   WINDOW_LABEL_FAILED("window.label_failed", Level.WARN, EnumSet.of(EXCEPTION)),
+  /** Standalone: the system's file dialog could not be shown, or failed. */
+  FILE_DIALOG_FAILED("window.file_dialog_failed", Level.WARN, EnumSet.of(EXCEPTION)),
   /**
    * The list of books ({@code books.json}) could not be read, or written. One that cannot be read
    * or made stops the start; after another failed write the app goes on, and writes it again with
@@ -128,6 +135,10 @@ public enum Code implements LogCode {
   BOOKS_DELETIONS_FINISHED("books.deletions_finished", Level.WARN, EnumSet.of(COUNT)),
   /** Standalone: the user took a book off the list; its files stay. */
   BOOKS_FORGOTTEN("books.forgotten", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** Standalone: the user added a book to the list by choosing its file. */
+  BOOKS_FILE_ADDED("books.file_added", Level.INFO, EnumSet.noneOf(Field.class)),
+  /** Standalone: the user chose the file of a book that was missing. */
+  BOOKS_FOUND("books.found", Level.INFO, EnumSet.noneOf(Field.class)),
   /** The connection of a window whose user may not open its book could not be closed. */
   BOOKS_SOCKET_CLOSE_FAILED("books.socket_close_failed", Level.WARN, EnumSet.of(EXCEPTION)),
   /**

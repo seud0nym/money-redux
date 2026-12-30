@@ -16,7 +16,10 @@ import java.util.function.Predicate;
 final class ServedBook {
 
   private final String id;
-  private final Path file;
+
+  /** Changes when a missing book is found again ({@link #moveTo}). */
+  private volatile Path file;
+
   private final UnlockThrottle throttle;
 
   /** Null while the book is closed, or could not be opened. */
@@ -46,6 +49,11 @@ final class ServedBook {
 
   Path file() {
     return file;
+  }
+
+  /** It was missing, and is at another place now. Called while it is not open. */
+  void moveTo(Path now) {
+    file = now;
   }
 
   UnlockThrottle throttle() {

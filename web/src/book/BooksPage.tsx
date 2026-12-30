@@ -5,6 +5,7 @@ import { errorText } from '../api/errors'
 import { shownBook } from '../api/whichBook'
 import { useAskUnsaved } from '../app/useAskUnsaved'
 import { BookActions, BookActionsMenu, useBookActions } from './BookActions'
+import { useChosenBook } from './ChosenPlace'
 import { Secret, setDeletionPending, useDeletionPending } from './useBook'
 import { useOpenBooksWithCode } from '../signin/useSignIn'
 import { type BookItem, useAddBook, useBooks, useShowBook } from './useBook'
@@ -24,7 +25,8 @@ export function BooksPage() {
 }
 
 /**
- * The books, each with its state and a button to open it, and a button to make another; on a server,
+ * The books, each with its state and a button to open it, and a button to make another; in standalone
+ * also one to open a book from anywhere on this computer, and to look for one that is missing; on a server,
  * those that whoever is signed in may open. A
  * book without a name yet is one that is locked and has not been unlocked since the list was made,
  * or one that is still to be made.
@@ -45,6 +47,7 @@ export function BookChoice({ inBook = false, onKeep }: { inBook?: boolean; onKee
   const busy = show.isPending || add.isPending
   const actions = useBookActions()
   const pending = useDeletionPending()
+  const [choosePlace, placeDialog] = useChosenBook()
 
   const open = (book: BookItem) => {
     add.reset()
@@ -126,12 +129,27 @@ export function BookChoice({ inBook = false, onKeep }: { inBook?: boolean; onKee
                 <Text size="sm" c="dimmed">
                   {t(`book.list.state.${book.state}`)}
                 </Text>
+                {book.folder && (
+                  <Text size="sm" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+                    {book.folder}
+                  </Text>
+                )}
               </div>
               <Group gap="xs" wrap="nowrap" flex="none">
                 {inBook && book.id === shownBook() ? (
                   <Badge color="gray" variant="light" flex="none">
                     {t('book.list.shown')}
                   </Badge>
+                ) : data.oneAtATime && book.state === 'MISSING' ? (
+                  <Button
+                    variant="light"
+                    flex="none"
+                    aria-label={t('book.list.findNamed', { name })}
+                    disabled={busy}
+                    onClick={() => ask(() => choosePlace({ what: 'find', book }))}
+                  >
+                    {t('book.list.find')}
+                  </Button>
                 ) : (
                   <Button
                     variant="light"
@@ -167,7 +185,21 @@ export function BookChoice({ inBook = false, onKeep }: { inBook?: boolean; onKee
           {t('book.list.new')}
         </Button>
       </Stack>
+      {data?.oneAtATime && (
+        <Stack gap="xs">
+          <Text size="sm">{t('book.list.fileIntro')}</Text>
+          <Button
+            variant="default"
+            w="fit-content"
+            disabled={busy}
+            onClick={() => ask(() => choosePlace({ what: 'open' }))}
+          >
+            {t('book.list.file')}
+          </Button>
+        </Stack>
+      )}
       {question}
+      {placeDialog}
       <BookActions actions={actions} onLeave={onKeep} />
     </Stack>
   )

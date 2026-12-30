@@ -26,7 +26,7 @@ public final class DataFolder {
    * Where the launch options of the container image (and of the installer) have the JVM write its
    * crash files (D18.7). Never the log folder: logs are safe to share and crash files are not.
    */
-  private static final String CRASH_FOLDER = "crash";
+  public static final String CRASH_FOLDER = "crash";
 
   private DataFolder() {}
 

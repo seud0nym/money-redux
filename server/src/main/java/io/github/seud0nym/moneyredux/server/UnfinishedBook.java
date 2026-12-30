@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -32,17 +33,21 @@ import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 
 /**
- * The folder of a further book, {@code books/<id>/}, while the book is made (docs/architecture.md,
- * Several books). It is made just before the first file in it, with an empty file {@link #MARKER}
- * that stays until the book gets its name and base currency. Whatever a setup made beside that file
- * was abandoned or interrupted, and is deleted: at once when the setup is given up, else by the
- * next start. An encrypted book could not be looked into to tell.
+ * The folder of a further book, {@code books/<id>/} or, in standalone, one of its own in a folder
+ * the user chose, while the book is made (docs/architecture.md, Several books). It is made just
+ * before the first file in it, with an empty file {@link #MARKER} that stays until the book gets
+ * its name and base currency. Whatever a setup made beside that file was abandoned or interrupted,
+ * and is deleted: at once when the setup is given up, else by the next start. An encrypted book
+ * could not be looked into to tell.
  *
  * <p>Just before the write that finishes the book, the file is renamed {@link #FINISHED}; if it
  * cannot be, the book is not finished either. So a finished book never has {@link #MARKER}, and a
  * crash between the two is told by the book, or, if it is encrypted, taken for a finished one. The
  * file goes once the list of books, with the book in it, is on disk. If that cannot be written, the
  * next start finds the book by that file.
+ *
+ * <p>A start only looks into {@code books/} by itself: a folder elsewhere is noted in the list of
+ * books, before it is made and until it is gone or its book is listed ({@link Elsewhere}).
  */
 final class UnfinishedBook {
 
@@ -63,6 +68,17 @@ final class UnfinishedBook {
                           + ")(\\.replaced-\\d{8}T\\d{9}Z)?\\.keys\\.unused(\\.\\d+)?")
                   .asMatchPredicate());
 
+  /** For a folder that is not in {@code books/}: the note by which the next start finds it. */
+  interface Elsewhere {
+    /**
+     * @throws BookListException it could not be written: already logged
+     */
+    void begin();
+
+    /** The folder is gone, or was not made. */
+    void done();
+  }
+
   private enum Stage {
     /** No marker: nothing is made yet, or the book is an ordinary one. */
     NONE,
@@ -75,6 +91,9 @@ final class UnfinishedBook {
   private final Path file;
   private final Log log;
 
+  /** Null in {@code books/}. */
+  private final Elsewhere elsewhere;
+
   /** Guarded by this. */
   private Stage stage = Stage.NONE;
 
@@ -82,12 +101,19 @@ final class UnfinishedBook {
    * @param file where the book will be, in a folder that does not exist yet
    */
   UnfinishedBook(Path file, Log log) {
+    this(file, log, null);
+  }
+
+  /** As above, for a folder that is not in {@code books/}. */
+  UnfinishedBook(Path file, Log log, Elsewhere elsewhere) {
     this.file = file;
     this.log = log;
+    this.elsewhere = elsewhere;
   }
 
   /**
-   * Makes the folder, owner-only, unless it was made here before.
+   * Makes the folder, unless it was made here before: owner-only, but for one in a folder the user
+   * chose on Windows, which has the permissions of that folder.
    *
    * @throws IOException also if there is something at its place already, which is left alone
    */
@@ -95,10 +121,46 @@ final class UnfinishedBook {
     if (stage != Stage.NONE) {
       return;
     }
+    if (elsewhere == null) {
+      OwnerOnly.createDirectory(file.getParent());
+      mark(OwnerOnly::createFile);
+    } else {
+      elsewhere.begin();
+      try {
+        createIn(file.getParent());
+        mark(Files::createFile);
+      } catch (IOException | RuntimeException e) {
+        elsewhere.done();
+        throw e;
+      }
+    }
+    stage = Stage.MAKING;
+  }
+
+  /**
+   * Unlike {@link OwnerOnly}, changes no permissions: a drive such as a USB stick may have none,
+   * and on Windows what the user chose for the folder applies, as for a {@code book-file}.
+   */
+  private static void createIn(Path folder) throws IOException {
+    if (folder.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+      Files.createDirectory(
+          folder,
+          PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+    } else {
+      Files.createDirectory(folder);
+    }
+  }
+
+  @FunctionalInterface
+  private interface Creator {
+    void create(Path file) throws IOException;
+  }
+
+  /** Makes the marker in the folder just made, or takes that away again. */
+  private void mark(Creator creator) throws IOException {
     Path folder = file.getParent();
-    OwnerOnly.createDirectory(folder);
     try {
-      OwnerOnly.createFile(folder.resolve(MARKER));
+      creator.create(folder.resolve(MARKER));
     } catch (IOException | RuntimeException e) {
       try {
         Files.deleteIfExists(folder.resolve(MARKER));
@@ -108,7 +170,6 @@ final class UnfinishedBook {
       }
       throw e;
     }
-    stage = Stage.MAKING;
   }
 
   /**
@@ -149,22 +210,30 @@ final class UnfinishedBook {
     }
   }
 
-  /** The list on disk has the finished book. A marker that cannot be deleted now does no harm. */
-  synchronized void listed() {
-    if (stage == Stage.UNLISTED) {
-      try {
-        Files.deleteIfExists(file.resolveSibling(FINISHED));
-      } catch (IOException | RuntimeException e) {
-        cleanupFailed(log, e);
-      }
-      stage = Stage.NONE;
+  /**
+   * The list on disk has the finished book. A marker that cannot be deleted now does no harm.
+   *
+   * @return whether that is news
+   */
+  synchronized boolean listed() {
+    if (stage != Stage.UNLISTED) {
+      return false;
     }
+    try {
+      Files.deleteIfExists(file.resolveSibling(FINISHED));
+    } catch (IOException | RuntimeException e) {
+      cleanupFailed(log, e);
+    }
+    stage = Stage.NONE;
+    return true;
   }
 
   /** The setup was given up, and the book is closed: deletes what it made. */
   synchronized void discard() {
     if (stage != Stage.NONE) {
-      delete(file, log);
+      if (delete(file, log) && elsewhere != null) {
+        elsewhere.done();
+      }
       stage = Stage.NONE;
     }
   }
@@ -185,6 +254,25 @@ final class UnfinishedBook {
   /** At start: whether the book in this folder was finished, but perhaps not listed. */
   static boolean isFinished(Path folder, Log log) {
     return isMarked(folder, FINISHED) && !isUnfinished(folder, log);
+  }
+
+  /** Whether a setup has begun a book in this folder, and it is not known to be finished. */
+  static boolean isBegun(Path folder) {
+    return isMarked(folder, MARKER);
+  }
+
+  /**
+   * At start: deletes what a setup that did not finish left in a folder that is not in {@code
+   * books/}.
+   *
+   * @return false if something is left to delete, which is logged
+   */
+  static boolean deleteElsewhere(Path file, Log log) {
+    if (!delete(file, log)) {
+      return false;
+    }
+    log.event(Code.BOOKS_UNFINISHED_DELETED).with(Field.COUNT, 1).emit();
+    return true;
   }
 
   private static boolean isMarked(Path folder, String marker) {

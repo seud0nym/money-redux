@@ -48,6 +48,33 @@ public enum ErrorCode {
    * problem}: {@code MISSING}, {@code IN_USE} or {@code UNREADABLE}, as in the list. HTTP 409.
    */
   BOOK_OPEN_FAILED,
+  /** Standalone: the system's file dialog is open already, and has no answer yet. HTTP 409. */
+  FILE_DIALOG_OPEN,
+  /**
+   * Standalone: the file or folder chosen is not known (any more), is not of the kind needed, or
+   * was used already: it is to be chosen again. HTTP 409.
+   */
+  FILE_CHOICE_GONE,
+  /** Standalone: the file chosen is no book, or one that is damaged. HTTP 409. */
+  BOOK_FILE_NOT_A_BOOK,
+  /**
+   * Standalone: the file chosen may be an encrypted book, but its key file is not beside it, so
+   * only its recovery key could unlock it. HTTP 409.
+   */
+  BOOK_FILE_NO_KEYS,
+  /** Standalone: another app has the book chosen open. HTTP 409. */
+  BOOK_FILE_IN_USE,
+  /** Standalone: the file chosen could not be read or opened; the log says why. HTTP 409. */
+  BOOK_FILE_UNREADABLE,
+  /** Standalone: the file chosen for a missing book is another book of the list. HTTP 409. */
+  BOOK_FILE_LISTED,
+  /**
+   * Standalone: the file or folder chosen is one that the app, or uninstalling it, may delete, or
+   * the folder is in the data folder. HTTP 409.
+   */
+  PLACE_RESERVED,
+  /** Standalone: nothing can be written in the folder chosen. HTTP 409. */
+  FOLDER_NOT_WRITABLE,
   /** Import: one into another book is running, and only one runs at a time. HTTP 409. */
   IMPORT_ELSEWHERE,
   /**

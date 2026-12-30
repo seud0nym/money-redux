@@ -249,14 +249,25 @@ class BookListTest {
     post("/api/book/unlock", "{\"password\":\"" + PASSWORD + "\"}");
   }
 
-  /** {@code GET /api/books}, which must give no path or file name, whatever the books' state. */
+  /**
+   * {@code GET /api/books}, which must give no path or file name, whatever the books' state, but
+   * for the folder of a standalone's book outside the data folder.
+   */
   private Map<String, JsonNode> apiBooks() throws Exception {
-    String body = get("/api/books", 200);
+    JsonNode answer = JSON.readTree(get("/api/books", 200));
+    for (JsonNode b : answer.required("books")) {
+      String folder = ((ObjectNode) b).remove("folder").textValue();
+      if (folder != null) {
+        assertEquals(Mode.STANDALONE, mode);
+        assertEquals(bookFile.getParent().toString(), folder);
+      }
+    }
+    String body = answer.toString();
     for (String secret : List.of(DATA_DIR, BOOK_DIR, "CANARY_BOOK_FILE", ".sqlite", "place")) {
       assertFalse(body.contains(secret), "a path or file name in the answer");
     }
     assertFalse(body.contains(tmp.getFileName().toString()), "a path in the answer");
-    Map<String, JsonNode> books = byId(JSON.readTree(body));
+    Map<String, JsonNode> books = byId(answer);
     for (JsonNode b : books.values()) {
       List<String> fields = new ArrayList<>();
       b.fieldNames().forEachRemaining(fields::add);
