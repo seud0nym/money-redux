@@ -336,7 +336,7 @@
         <!-- Fail early, with a clear message, on the wrong Java or Maven version. -->
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-enforcer-plugin</artifactId>
-        <version>3.7.0</version>
+        <version>3.8.0</version>
         <executions>
           <execution>
             <id>enforce-versions</id>
