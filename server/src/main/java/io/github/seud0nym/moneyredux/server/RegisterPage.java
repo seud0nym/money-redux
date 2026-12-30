@@ -7,6 +7,7 @@ import java.util.List;
  * A page of {@code GET /api/accounts/{uid}/register}. Its rows are in register order, whichever
  * direction it was read in.
  *
+ * @param kind the account's kind, as in {@link AccountSummary}, which names the amounts' columns
  * @param startBalanceCents the balance before the page's first row: the sum of every non-void
  *     transaction ordered before it, the opening balance and rows that do not match {@code q}
  *     included
@@ -20,6 +21,7 @@ import java.util.List;
  */
 public record RegisterPage(
     String accountUid,
+    String kind,
     String currency,
     long startBalanceCents,
     long totalRows,

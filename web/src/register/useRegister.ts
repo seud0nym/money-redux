@@ -25,6 +25,8 @@ export type PageParam =
 /** A page of any list of an account's transactions. */
 interface Page<Row> {
   rows?: Row[]
+  /** The kind of account, where the list gives it. */
+  kind?: string
   currency?: string
   prevCursor?: string | null
   nextCursor?: string | null

@@ -48,6 +48,8 @@ function row(i: number, overrides: Record<string, unknown> = {}) {
     categoryUid: null as string | null,
     categoryPath: [] as string[],
     transfer: null as { accountUid: string; accountName: string; txnUid: string } | null,
+    splitTransfer: null as { accountName: string; amountCents: number } | null,
+    paymentCents: null as number | null,
     ...overrides,
   }
 }
@@ -61,6 +63,7 @@ function rows(from: number, to: number): Row[] {
 function page(rs: Row[], extra: { prevCursor?: string | null; nextCursor?: string | null } = {}) {
   return {
     accountUid: 'a-1',
+    kind: account.kind,
     currency: 'USD',
     startBalanceCents: 100000,
     totalRows: rs.length,
@@ -72,17 +75,24 @@ function page(rs: Row[], extra: { prevCursor?: string | null; nextCursor?: strin
   }
 }
 
-const account = {
+const chequeAccount = {
   uid: 'a-1',
   name: 'Canary Cheque',
   kind: 'bank',
   currency: 'USD',
   balanceCents: 123456,
+  availableCents: 120050,
   clearedBalanceCents: 100000,
   reconciledBalanceCents: 100000,
   closed: false,
   favourite: false,
 }
+
+let account = chequeAccount
+
+beforeEach(() => {
+  account = chequeAccount
+})
 
 /** Routes the mocked API; the handler answers register reads with a page, or undefined for an error. */
 function mockApi(handler: (query: Query) => Page | undefined) {
@@ -91,6 +101,7 @@ function mockApi(handler: (query: Query) => Page | undefined) {
       const data = handler(init.params.query ?? {})
       return data ? { data, error: undefined } : { data: undefined, error: {} }
     }
+    if (path === '/api/accounts') return { data: { accounts: [account] }, error: undefined }
     return { data: account, error: undefined }
   })
 }
@@ -262,21 +273,43 @@ describe('register columns', () => {
     )
   })
 
-  it('has a header row with the eight columns in order', async () => {
-    renderPage()
-    const grid = await findGrid()
-    const names = within(grid)
+  function headings(grid: HTMLElement) {
+    return within(grid)
       .getAllByRole('columnheader')
-      .map((h) => h.getAttribute('aria-label') ?? h.textContent)
-    expect(names).toEqual([
-      'Date',
-      'Number',
-      'Payee',
-      'Category',
-      'Memo',
-      'Cleared',
-      'Amount',
-      'Balance',
+      .map((h) => [h.textContent, h.getAttribute('aria-label')])
+  }
+
+  // Issue 629: Money's columns, in its order.
+  it.each([
+    ['bank', 'Payment', 'Deposit'],
+    ['cash', 'Payment', 'Deposit'],
+    ['credit_card', 'Charge', 'Credit'],
+    ['asset', 'Decrease', 'Increase'],
+    ['liability', 'Increase', 'Decrease'],
+  ])('has the columns of a %s account in order', async (kind, out, into) => {
+    account = { ...chequeAccount, kind }
+    renderPage()
+    expect(headings(await findGrid())).toEqual([
+      ['Num', 'Number'],
+      ['Date', 'Date'],
+      ['Payee', 'Payee'],
+      ['C', 'Cleared'],
+      [out, out],
+      [into, into],
+      ['Balance', 'Balance'],
+    ])
+  })
+
+  it('has the columns of a loan, without C', async () => {
+    account = { ...chequeAccount, kind: 'loan' }
+    renderPage()
+    expect(headings(await findGrid())).toEqual([
+      ['Date', 'Date'],
+      ['Pmt Num', 'Payment number'],
+      ['Payee', 'Payee'],
+      ['Payment', 'Payment'],
+      ['Principal', 'Principal'],
+      ['Balance', 'Balance'],
     ])
   })
 
@@ -295,7 +328,7 @@ describe('register columns', () => {
     expect(registerQueries()[0].cursor).toBeUndefined()
   })
 
-  it('formats the date, number, payee, memo, amount and running balance', async () => {
+  it('formats the date, number, payee, amounts without a sign, and running balance', async () => {
     mockApi(() =>
       page([
         row(64, {
@@ -303,53 +336,103 @@ describe('register columns', () => {
           number: 'CK-9001',
           payeeName: 'Canary Grocer',
           memo: 'Canary memo',
+          categoryPath: ['Canary Food'],
           amountCents: -1234,
-          runningBalanceCents: 500000,
+          runningBalanceCents: -500000,
         }),
+        row(65, { payeeName: 'Canary Employer', amountCents: 700000, runningBalanceCents: 200000 }),
       ]),
     )
     renderPage()
     await findGrid()
     await screen.findByText('Canary Grocer')
     expect(cells(rowOf('Canary Grocer'))).toEqual([
-      '3/5/24',
       'CK-9001',
+      '3/5/24',
       'Canary Grocer',
       '',
-      'Canary memo',
+      '$12.34',
       '',
-      '-$12.34',
-      '$5,000.00',
+      '-$5,000.00',
     ])
+    expect(cells(rowOf('Canary Employer')).slice(4)).toEqual(['', '$7,000.00', '$2,000.00'])
+    // Only the balance is negative, so only it is red.
+    expect(
+      [...rowOf('Canary Grocer').querySelectorAll('[data-negative]')].map((e) => e.textContent),
+    ).toEqual(['-$5,000.00'])
   })
 
-  it('joins the category path with " : "', async () => {
+  it('shows the whole payment, the principal and what is owed on a loan', async () => {
+    account = { ...chequeAccount, kind: 'loan', availableCents: -1325792 }
     mockApi(() =>
-      page([row(1, { categoryUid: 'c-1', categoryPath: ['Canary Food', 'Canary Groceries'] })]),
+      page([
+        row(1, {
+          payeeName: 'Canary Fee',
+          amountCents: -1500,
+          runningBalanceCents: -1340758,
+        }),
+        row(2, {
+          payeeName: 'Canary Finance',
+          number: '12',
+          amountCents: 14966,
+          paymentCents: 22452,
+          runningBalanceCents: -1325792,
+        }),
+        row(3, { payeeName: 'Canary Overpaid', runningBalanceCents: 100 }),
+      ]),
     )
     renderPage()
     await findGrid()
-    expect(await screen.findByText('Canary Food : Canary Groceries')).toBeInTheDocument()
+    await screen.findByText('Canary Finance')
+    expect(cells(rowOf('Canary Finance'))).toEqual([
+      '1/3/24',
+      '12',
+      'Canary Finance',
+      '$224.52',
+      '$149.66',
+      '$13,257.92',
+    ])
+    // What is added to the loan is no payment, and takes nothing off it.
+    expect(cells(rowOf('Canary Fee')).slice(3)).toEqual(['', '-$15.00', '$13,407.58'])
+    expect(cells(rowOf('Canary Overpaid')).at(-1)).toBe('-$1.00')
+    expect(await screen.findByText(/^You owe:/)).toHaveTextContent('You owe: $13,257.92')
   })
 
-  it('shows Split when a transaction has more than one split', async () => {
-    mockApi(() => page([row(1, { splitCount: 3, categoryPath: ['Canary Ignored'] })]))
+  it('shows the ending balance under the list, whatever it is filtered by', async () => {
     renderPage()
     await findGrid()
-    await screen.findByText('Canary Payee 001')
-    expect(cells(rowOf('Canary Payee 001'))[3]).toBe('Split')
+    expect(await screen.findByText(/^Ending balance:/)).toHaveTextContent(
+      'Ending balance: $1,200.50',
+    )
   })
 
-  it('shows Transfer to for a negative transfer and Transfer from for a positive one', async () => {
+  it('shows a transfer in place of a payee, and only then', async () => {
     const transfer = { accountUid: 'a-2', accountName: 'Canary Saver', txnUid: 't-x' }
+    const splitTransfer = { accountName: 'Canary Loan', amountCents: -500 }
+    const none = { payeeUid: null, payeeName: null }
     mockApi(() =>
-      page([row(1, { amountCents: -500, transfer }), row(2, { amountCents: 500, transfer })]),
+      page([
+        row(1, { ...none, number: '1', amountCents: -500, transfer }),
+        row(2, { ...none, number: '2', amountCents: 500, transfer }),
+        row(3, { ...none, number: '3', amountCents: 0, transfer }),
+        // Money in, of which some goes on to the loan.
+        row(4, { ...none, number: '4', amountCents: 900, splitCount: 3, splitTransfer }),
+        row(5, { number: '5', amountCents: -500, transfer }),
+        row(6, { ...none, number: '6', categoryPath: ['Canary Food'] }),
+      ]),
     )
     renderPage()
-    await findGrid()
-    await screen.findByText('Canary Payee 001')
-    expect(cells(rowOf('Canary Payee 001'))[3]).toBe('Transfer to Canary Saver')
-    expect(cells(rowOf('Canary Payee 002'))[3]).toBe('Transfer from Canary Saver')
+    const grid = await findGrid()
+    await screen.findByText('Canary Payee 005')
+    const [, ...shown] = within(grid).getAllByRole('row')
+    expect(shown.map((r) => cells(r)[2])).toEqual([
+      'Transfer to Canary Saver',
+      'Transfer from Canary Saver',
+      'Transfer to Canary Saver',
+      'Transfer to Canary Loan and more',
+      'Canary Payee 005',
+      '',
+    ])
   })
 
   it('marks cleared C, reconciled R, voided V and leaves uncleared empty', async () => {
@@ -364,10 +447,10 @@ describe('register columns', () => {
     renderPage()
     await findGrid()
     await screen.findByText('Canary Payee 001')
-    expect(cells(rowOf('Canary Payee 001'))[5]).toBe('')
-    expect(cells(rowOf('Canary Payee 002'))[5]).toBe('C')
-    expect(cells(rowOf('Canary Payee 003'))[5]).toBe('R')
-    expect(cells(rowOf('Canary Payee 004'))[5]).toBe('V')
+    expect(cells(rowOf('Canary Payee 001'))[3]).toBe('')
+    expect(cells(rowOf('Canary Payee 002'))[3]).toBe('C')
+    expect(cells(rowOf('Canary Payee 003'))[3]).toBe('R')
+    expect(cells(rowOf('Canary Payee 004'))[3]).toBe('V')
   })
 
   it('formats a zero amount and a large balance in the page currency', async () => {
@@ -376,8 +459,7 @@ describe('register columns', () => {
     await findGrid()
     await screen.findByText('Canary Payee 001')
     const c = cells(rowOf('Canary Payee 001'))
-    expect(c[6]).toBe('$0.00')
-    expect(c[7]).toBe('$5,000.00')
+    expect(c.slice(4)).toEqual(['$0.00', '', '$5,000.00'])
   })
 
   it('renders only the rows in view when many are loaded', async () => {

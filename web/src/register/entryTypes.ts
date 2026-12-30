@@ -18,6 +18,16 @@ export function typeNames(kind: string): Record<EntryType, string> | undefined {
   return { out, in: into, transfer: 'transfer' }
 }
 
+/** Which way an amount moves money. One of nothing goes out, as a new transaction does. */
+export function directionOf(amountCents: number): 'out' | 'in' {
+  return amountCents > 0 ? 'in' : 'out'
+}
+
+/** A balance as an account's page shows it: with its sign, but what is owed on a loan has none. */
+export function shownBalance(kind: string, cents: number): number {
+  return kind === 'loan' && cents !== 0 ? -cents : cents
+}
+
 /**
  * The type a letter picks: the next after `current`, going round, whose name starts with it. So
  * with two names of one letter, the letter goes from one to the other.

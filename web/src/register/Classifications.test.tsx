@@ -48,7 +48,13 @@ const accounts = [
   { uid: SAVINGS, name: 'Canary Savings', kind: 'bank', currency: 'USD', closed: false },
   { uid: EURO, name: 'Canary Euro', kind: 'bank', currency: 'EUR', closed: false },
   { uid: 'a-old', name: 'Canary Closed', kind: 'bank', currency: 'USD', closed: true },
-].map((a) => ({ ...a, balanceCents: 0, clearedBalanceCents: 0, favourite: false }))
+].map((a) => ({
+  ...a,
+  balanceCents: 0,
+  availableCents: 0,
+  clearedBalanceCents: 0,
+  favourite: false,
+}))
 
 const categories = [
   {
@@ -340,7 +346,7 @@ async function saved(method = 'POST', path = '/api/accounts/{uid}/transactions')
 
 /** Selects the register's row, and waits for the form that shows it. */
 async function select(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole('gridcell', { name: 'Canary memo' }))
+  await user.click(await screen.findByRole('gridcell', { name: 'Canary Shop' }))
   return entryForm('Selected transaction')
 }
 

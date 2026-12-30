@@ -774,6 +774,9 @@ HTTP by the integration tests (`TransactionsApiTest`).
   balance, interest charged, more borrowed) or the payment cannot be told: a transaction with such lines that pays two
   loans, or that is in another currency. One too large for 64 bits is null too, not an error, so that the account's
   other rows and its statements can still be read.
+- A register or statement row with several lines has `splitTransfer`, the first of them that moves money to or from
+  another account, with that account's name and the line's amount. The web names the transaction by it when it has no
+  payee, as it does a bill.
 - Concurrency is optimistic. A transaction read carries a `version` (its `revision`, migration V6; register rows
   carry it too), and `PUT` and `DELETE` must send the version read as `?version=` (missing or not a whole number:
   `BAD_REQUEST`). A different version is refused with `STALE` (409) before anything is written, so an editor open in

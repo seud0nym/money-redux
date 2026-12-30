@@ -18,7 +18,14 @@ const ROWS = 120
 const accounts = [
   { uid: ACCOUNT, name: 'Canary Cheque', currency: 'USD' },
   { uid: 'a-euro', name: 'Canary Euro', currency: 'EUR' },
-].map((a) => ({ ...a, kind: 'bank', closed: false, balanceCents: 0, favourite: false }))
+].map((a) => ({
+  ...a,
+  kind: 'bank',
+  closed: false,
+  balanceCents: 0,
+  availableCents: 0,
+  favourite: false,
+}))
 
 /** Row i is dated 2024-01-01 plus i days. */
 const day = (i: number) => new Date(Date.UTC(2024, 0, 1 + i)).toISOString().slice(0, 10)
@@ -251,7 +258,7 @@ describe("a transaction's menu", () => {
 
   it('opens beside the selected row by its keys', async () => {
     await open(1366, 650)
-    const row = screen.getByText(payee(ROWS - 3)).closest<HTMLElement>('[role="row"]')!
+    const row = screen.getByText(payee(ROWS - 1)).closest<HTMLElement>('[role="row"]')!
     await userEvent.click(row)
     await userEvent.keyboard('{Shift>}{F10}{/Shift}')
     const box = await menuBox()

@@ -1,9 +1,9 @@
 .grid {
   position: relative;
   overflow: auto;
-  /* The height that the rest of the page leaves, and at least the heading and a few rows: with a
+  /* The height that the rest of the page leaves, and at least the heading and three rows: with a
      notice above, a laptop's window has room for no more. */
-  flex: 1 0 10rem;
+  flex: 1 0 8.5rem;
   border: 1px solid var(--mantine-color-default-border);
   border-radius: var(--mantine-radius-sm);
   font-size: var(--mantine-font-size-sm);
@@ -121,14 +121,67 @@
   font-weight: 700;
 }
 
-/* In a narrow window the ticking list shows fewer columns, so it need not scroll sideways. */
-@media (max-width: 48em) {
-  .ticking .header,
-  .ticking .row {
-    min-width: 29rem;
-    column-gap: var(--mantine-spacing-xs);
-    padding-inline: var(--mantine-spacing-xs);
-  }
+/* A register: what its columns need at the least. */
+.oneLine .header,
+.oneLine .row {
+  min-width: 48rem;
+}
+
+/* A register in a narrow window: the date and payee, and under them the two amounts and the balance,
+   so that all of them are read without scrolling sideways. A box to tick is beside both lines. */
+.twoLines .header,
+.twoLines .row {
+  min-width: 0;
+  column-gap: 0.375rem;
+  padding-inline: var(--mantine-spacing-xs);
+  grid-template-areas:
+    'date payee payee'
+    'first second balance';
+}
+
+.twoLines:has([data-column='cleared']) .header,
+.twoLines:has([data-column='cleared']) .row {
+  grid-template-areas:
+    'cleared date payee payee'
+    'cleared first second balance';
+}
+
+/* A figure is never cut off: one too wide for its column goes over its start, where most rows have
+   the empty one of the two amounts. */
+.twoLines .row > .numeric {
+  display: flex;
+  justify-content: flex-end;
+  overflow: visible;
+  font-size: var(--mantine-font-size-xs);
+}
+
+.twoLines .header {
+  font-size: var(--mantine-font-size-xs);
+  line-height: 1.25;
+}
+
+.twoLines [data-column='date'] {
+  grid-area: date;
+}
+
+.twoLines [data-column='payee'] {
+  grid-area: payee;
+}
+
+.twoLines [data-column='cleared'] {
+  grid-area: cleared;
+}
+
+.twoLines [data-column='first'] {
+  grid-area: first;
+}
+
+.twoLines [data-column='second'] {
+  grid-area: second;
+}
+
+.twoLines [data-column='balance'] {
+  grid-area: balance;
 }
 
 /* A list with a column for a phone's width, whose cells hold two lines. */
