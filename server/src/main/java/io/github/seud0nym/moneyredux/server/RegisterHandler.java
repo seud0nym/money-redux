@@ -211,7 +211,7 @@ final class RegisterHandler {
       Direction direction,
       int limit) {
     Record account =
-        dsl.select(ACCOUNT.ID, ACCOUNT.UID, ACCOUNT.CURRENCY_CODE)
+        dsl.select(ACCOUNT.ID, ACCOUNT.UID, ACCOUNT.KIND, ACCOUNT.CURRENCY_CODE)
             .from(ACCOUNT)
             .where(ACCOUNT.UID.eq(uid))
             .fetchOne();
@@ -227,7 +227,8 @@ final class RegisterHandler {
             : matchingSlice(dsl, accountId, inRange, from, q, cursor, direction, limit);
 
     List<? extends Record> txns = page.txns();
-    List<RegisterRow> rows = rowsOf(dsl, txns, page.start(), page.between());
+    boolean loan = LoanPayments.LOAN.equals(account.get(ACCOUNT.KIND));
+    List<RegisterRow> rows = rowsOf(dsl, txns, loan, page.start(), page.between());
     Cursors cursors = cursors(txns, page.firstIndex(), page.totalRows());
     return new RegisterPage(
         account.get(ACCOUNT.UID),
@@ -382,16 +383,22 @@ final class RegisterHandler {
   /**
    * Rows read by {@link #rowsQuery} as the API gives them, each with the balance after it.
    *
-   * @param txns at most {@link #MAX_LIMIT} rows, in the order given
+   * @param txns at most {@link #MAX_LIMIT} rows of one account, in the order given
+   * @param loan whether that is a loan account, whose rows have a payment
    * @param start the balance before the first
    */
-  static List<RegisterRow> rowsOf(DSLContext dsl, List<? extends Record> txns, long start) {
-    return rowsOf(dsl, txns, start, Map.of());
+  static List<RegisterRow> rowsOf(
+      DSLContext dsl, List<? extends Record> txns, boolean loan, long start) {
+    return rowsOf(dsl, txns, loan, start, Map.of());
   }
 
   /** As above, with what the rows left out before each row add to the balance, by its id. */
   private static List<RegisterRow> rowsOf(
-      DSLContext dsl, List<? extends Record> txns, long start, Map<Long, Long> between) {
+      DSLContext dsl,
+      List<? extends Record> txns,
+      boolean loan,
+      long start,
+      Map<Long, Long> between) {
     List<Long> ids = txns.stream().map(r -> r.get(TXN.ID)).toList();
     Map<Long, SplitInfo> splits = splits(dsl, ids);
     Map<Long, RegisterTransfer> cashLegs =
@@ -402,6 +409,15 @@ final class RegisterHandler {
                     r -> "investment".equals(r.get(TXN.KIND)) && !splits.containsKey(r.get(TXN.ID)))
                 .map(r -> r.get(TXN.ID))
                 .toList());
+    Map<Long, Long> payments =
+        loan
+            ? LoanPayments.of(
+                dsl,
+                txns.stream()
+                    .filter(r -> TxnStore.STANDARD.equals(r.get(TXN.KIND)))
+                    .map(r -> r.get(TXN.ID))
+                    .toList())
+            : Map.of();
 
     List<RegisterRow> rows = new ArrayList<>(txns.size());
     long balance = start;
@@ -425,6 +441,7 @@ final class RegisterHandler {
               r.get(PAYEE.NAME),
               r.get(TXN.MEMO),
               amount,
+              payments.get(id),
               r.get(TXN.CLEARED_STATE),
               voided,
               r.get(TXN.REVISION),
