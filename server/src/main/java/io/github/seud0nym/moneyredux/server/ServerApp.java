@@ -28,6 +28,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import org.eclipse.jetty.ee10.servlet.HttpInput;
 import org.jooq.DSLContext;
 
 /** Builds the Javalin app: API routes, OpenAPI description, error mapping and the web UI. */
@@ -77,30 +78,32 @@ public final class ServerApp {
 
   private ServerApp() {}
 
-  /** The most of a refused request's body that is received before the refusal is sent. */
-  private static final int MAX_REFUSED_BODY_BYTES = 64 * 1024;
+  /** The most of a request's unread body that is received before the answer is sent. */
+  private static final int MAX_UNREAD_BODY_BYTES = 64 * 1024;
 
-  /** The longest a refusal waits for that body, so a slow sender cannot hold a worker. */
-  private static final long MAX_REFUSED_BODY_WAIT_NANOS = TimeUnit.SECONDS.toNanos(5);
+  /** The longest an answer waits for that body, so a slow sender cannot hold a worker. */
+  private static final long MAX_UNREAD_BODY_WAIT_NANOS = TimeUnit.SECONDS.toNanos(5);
 
   /**
-   * Receives the body of a request that is being refused, if it is small and arrives soon. A
-   * refusal can be decided on the headers alone; if the connection then closes before the body has
-   * arrived, Windows resets it and the client loses the response (#407). Nothing of the body is
-   * kept or used.
+   * Receives what is left of a request's body, if it is small and arrives soon. An answer can be
+   * decided before the body has arrived: a refusal on the headers alone, a path that has no route,
+   * or a handler that takes no body. If the connection then closes, Windows resets it when the body
+   * arrives and the client loses the answer (#407, #670). So this runs after every request, however
+   * it was answered, and before the answer is sent. Nothing of the body is kept or used.
    */
   private static void receiveSmallBody(Context ctx) {
     long left = ctx.req().getContentLengthLong();
-    if (left <= 0 || left > MAX_REFUSED_BODY_BYTES) {
+    if (left <= 0 || left > MAX_UNREAD_BODY_BYTES) {
       return;
     }
-    long deadline = System.nanoTime() + MAX_REFUSED_BODY_WAIT_NANOS;
+    long deadline = System.nanoTime() + MAX_UNREAD_BODY_WAIT_NANOS;
     byte[] discarded = new byte[4096];
     try {
       ServletInputStream in = ctx.req().getInputStream();
       while (left > 0 && !in.isFinished() && System.nanoTime() - deadline < 0) {
-        // Read only what has arrived: a blocking read would have no total time limit.
-        if (in.available() > 0) {
+        // Read only what has arrived: a blocking read would have no total time limit. The end
+        // of a body counts as arrived but not as available, and is left unread by a form's parser.
+        if (in.available() > 0 || (in instanceof HttpInput input && input.hasContent())) {
           int read = in.read(discarded);
           left -= Math.max(read, 0);
         } else {
@@ -275,6 +278,7 @@ public final class ServerApp {
           // Before the guard, so that what it refuses is not stored either.
           cfg.routes.before(ServerApp::noStore);
           cfg.routes.wsBeforeUpgrade(ServerApp::noStore);
+          cfg.routes.after(ServerApp::receiveSmallBody);
 
           if (guard != null) {
             guard.install(cfg);
@@ -444,7 +448,6 @@ public final class ServerApp {
           cfg.routes.exception(
               ApiException.class,
               (e, ctx) -> {
-                receiveSmallBody(ctx);
                 ctx.status(e.status()).json(new ErrorBody(e.code().name(), e.params()));
               });
           cfg.routes.exception(
