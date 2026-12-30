@@ -11,6 +11,7 @@ import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.Uid;
 import io.github.seud0nym.moneyredux.server.imports.ImportService;
 import io.javalin.Javalin;
+import io.javalin.config.JavalinConfig;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.net.URI;
@@ -94,6 +95,9 @@ abstract class ScheduleApiTestBase {
     return null;
   }
 
+  /** Adds a test's own routes to the server; none unless overridden. */
+  void routes(JavalinConfig cfg) {}
+
   @TempDir Path tmp;
 
   final ByteArrayOutputStream logBuffer = new ByteArrayOutputStream();
@@ -119,7 +123,8 @@ abstract class ScheduleApiTestBase {
             true,
             Path.of("canary-data-dir").resolve("logs"),
             Duration.ofSeconds(15));
-    app = SignedInServer.create(c, log, tracker, null, book, clock, importService(log), null);
+    app =
+        SignedInServer.create(c, log, tracker, null, book, clock, importService(log), this::routes);
     app.start(c.host(), c.port());
   }
 
