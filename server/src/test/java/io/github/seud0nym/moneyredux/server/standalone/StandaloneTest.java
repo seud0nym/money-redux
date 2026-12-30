@@ -1017,6 +1017,35 @@ class StandaloneTest {
     assertEquals(List.of(0), p.exits);
   }
 
+  @Test
+  void aSlowStartAfterTheLockFileIsPublishedDoesNotUseUpTheFirstConnectAllowance()
+      throws Exception {
+    // server.started is logged between the lock file and the launch code (issue #584).
+    PrintStream slow =
+        new PrintStream(buffer, true, StandardCharsets.UTF_8) {
+          @Override
+          public void println(String line) {
+            super.println(line);
+            if (line.contains("server.started")) {
+              sleep(Duration.ofMillis(900));
+            }
+          }
+        };
+    Probe p = new Probe();
+    Standalone.Launch l =
+        Standalone.launch(
+            config(),
+            Log.consoleOnly(slow),
+            p.opener,
+            new Standalone.Timing(Duration.ofSeconds(5), Duration.ofMillis(300)),
+            p.exits::add,
+            null);
+    started.add(assertInstanceOf(Standalone.Started.class, l));
+    assertEquals(1, p.urls.size(), "the window was opened");
+    await("exit", () -> !p.exits.isEmpty());
+    assertEquals(List.of(0), p.exits);
+  }
+
   private static void sleep(Duration time) {
     try {
       Thread.sleep(time.toMillis());
