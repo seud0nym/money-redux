@@ -140,6 +140,20 @@ function Invoke-FileDialog([IntPtr]$Window, [string]$Kind, [uint32]$Message, [in
     return $script:answer
 }
 
+# Has the app ask for a file and close its dialog itself, once that is open or while it is only on its way.
+function Test-DialogCancel([IntPtr]$Window, [bool]$Open) {
+    $choice = Invoke-App @{
+        Uri = "$base/api/file-choices"; Method = "Post"; Body = "{`"kind`":`"BOOK`"}"; ContentType = "application/json"
+    }
+    if ($Open) { Wait-Until "no dialog to cancel opened" 30 { [Desk]::DialogsOf($Window).Count -eq 1 } }
+    [void](Invoke-App @{ Uri = "$base/api/file-choices/$($choice.id)/cancel"; Method = "Post" })
+    Wait-Until "a cancelled dialog has no answer (open: $Open)" 20 {
+        (Invoke-App @{ Uri = "$base/api/file-choices/$($choice.id)" }).state -eq "CANCELLED"
+    }
+    Wait-Until "a cancelled dialog is still open (open: $Open)" 5 { [Desk]::DialogsOf($Window).Count -eq 0 }
+    Wait-Until "a cancelled dialog left the window without input" 5 { [Desk]::IsWindowEnabled($Window) }
+}
+
 $shell = New-Object -ComObject Shell.Application
 $links = @(
     (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Money Redux"), [Environment]::GetFolderPath("Desktop")
@@ -166,6 +180,8 @@ try {
     $answer = Invoke-FileDialog $window "FOLDER" 0x111 1 # WM_COMMAND, IDOK: the folder it shows
     if ($answer.state -ne "CHOSEN") { throw "FAIL: a folder that was chosen ended in $($answer.state)" }
     if (-not (Test-Path -PathType Container $answer.folder)) { throw "FAIL: the folder chosen is no folder" }
+    Test-DialogCancel $window $true
+    Test-DialogCancel $window $false
 
     [void][Desk]::ShowWindow($window, 6) # minimise
     Wait-Until "the window was not minimised" 10 { [Desk]::IsIconic($window) }
