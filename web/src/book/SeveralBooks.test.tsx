@@ -205,7 +205,7 @@ describe('a window with several books on the server', () => {
     expect(screen.getByRole('button', { name: 'Open CANARY_NAME_d' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Open CANARY_NAME_e' })).toBeDisabled()
 
-    await userEvent.click(within(second).getByRole('button'))
+    await userEvent.click(within(second).getByRole('button', { name: /^Open / }))
 
     await screen.findByText('CANARY_ACCOUNT_OF_b')
     expect(screen.getByText('/')).toBeInTheDocument()
@@ -217,11 +217,15 @@ describe('a window with several books on the server', () => {
     server.oneAtATime = true
     server.books = [book('a', 'CLOSED'), book('b', 'MISSING')]
     mount()
-    await userEvent.click(within(await row('CANARY_NAME_b')).getByRole('button'))
+    await userEvent.click(
+      within(await row('CANARY_NAME_b')).getByRole('button', { name: /^Open / }),
+    )
     expect(await screen.findByRole('alert')).toHaveTextContent('could not be opened')
     expect(screen.getByText('Its file is missing')).toBeInTheDocument()
 
-    await userEvent.click(within(await row('CANARY_NAME_a')).getByRole('button'))
+    await userEvent.click(
+      within(await row('CANARY_NAME_a')).getByRole('button', { name: /^Open / }),
+    )
     await screen.findByText('CANARY_ACCOUNT_OF_a')
     expect(server.requests.filter(([what]) => what.startsWith('POST'))).toEqual([
       ['POST /api/books/b/open', null],
@@ -240,7 +244,9 @@ describe('a window with several books on the server', () => {
     const closed = { type: 'book', id: 'a', state: 'CLOSED', encrypted: false }
     act(() => FakeSocket.all.at(-1)!.onmessage?.({ data: JSON.stringify(closed) }))
 
-    await userEvent.click(within(await row('CANARY_NAME_b')).getByRole('button'))
+    await userEvent.click(
+      within(await row('CANARY_NAME_b')).getByRole('button', { name: /^Open / }),
+    )
 
     await screen.findByText('CANARY_ACCOUNT_OF_b')
     expect(screen.queryByText('CANARY_ACCOUNT_OF_a')).not.toBeInTheDocument()

@@ -1167,7 +1167,8 @@
         "IN_USE": "In use by another app",
         "NOT_SERVED": "Outside the server's data folder, so the server does not open it",
         "NOT_MADE": "Not made yet"
-      }
+      },
+      "noneLeft": "There is no book in the list. You can make one."
     },
     "menu": {
       "named": "Book: {{name}}",
@@ -1389,6 +1390,40 @@
       "failed": "The export could not be made. The server's disk may be full, or the book may be damaged: the server's log has the reason.",
       "tooLarge": "The export would be too large for the app to restore, so none was made.",
       "unchecked": "This book was opened with its recovery key, so the app cannot tell whether its password would restore the export. Lock the book and unlock it with its password, or change the password in Security above. Then make the export."
+    },
+    "actions": {
+      "label": "Rename or delete {{name}}",
+      "rename": "Rename",
+      "delete": "Delete book",
+      "forget": "Remove from list",
+      "title": "This book",
+      "cancel": "Cancel"
+    },
+    "rename": {
+      "title": "Rename the book",
+      "name": "Name",
+      "notice": "Book names are not encrypted, even for an encrypted book: the name shows in the list of books while the book is locked.",
+      "submit": "Rename"
+    },
+    "delete": {
+      "title": "Delete {{name}}?",
+      "loading": "Checking the book",
+      "gone": "The book's files are deleted for good. This cannot be undone.",
+      "backups": "Backups of the book stay.",
+      "setAside_zero": "There are no books set aside by a restore.",
+      "setAside_one": "{{number}} book that a restore set aside stays.",
+      "setAside_other": "{{number}} books that a restore set aside stay.",
+      "residue": "The files are not overwritten, so the contents of a book that is not encrypted may be recoverable from the disk.",
+      "typeName": "Type the book's name, {{name}}, to confirm",
+      "password": "The book's password",
+      "serverPassword": "The book's password, or your sign-in password if it unlocks the book",
+      "submit": "Delete for good",
+      "shared": "See who can open it"
+    },
+    "forget": {
+      "title": "Remove {{name}} from the list?",
+      "body": "Its files stay where they are. The book is closed and no longer listed.",
+      "submit": "Remove from list"
     }
   },
   "unsaved": {

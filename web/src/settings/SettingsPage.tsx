@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next'
 import { useUnsaved } from '../app/unsaved'
 import { ApiError, errorText } from '../api/errors'
 import { BackupSettings } from '../book/BackupSettings'
+import { BookSettings } from '../book/BookActions'
 import { SecuritySettings } from '../book/SecuritySettings'
 import { PeopleSettings } from '../signin/PeopleSettings'
 import { AccountNumberSettings } from './AccountNumberSettings'
@@ -194,6 +195,7 @@ export function SettingsPage() {
       <PeopleSettings />
       <SecuritySettings />
       <BackupSettings />
+      <BookSettings />
     </Stack>
   )
 }

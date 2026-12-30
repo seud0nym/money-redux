@@ -262,7 +262,8 @@ books in it, with requests and windows that name theirs (issue #612: `Books`, `S
 `src/api/whichBook.ts`), the people who may open each (issue #613: `BookList`, `SignIn`, `BookPeopleHandler`), and
 making another and renaming one (issue #614: `Books`, `UnfinishedBook`, `BooksHandler`), and the screens to open, switch,
 close and make one (issue #618: `BookMenu`, `BooksPage`, `WhichBook` in `web/src/book`), and deleting one or taking it off
-the list (issue #615: `Books`, `BookFiles`). Not built yet: the screens to rename a book and to delete one, and several
+the list (issue #615: `Books`, `BookFiles`), and the screens to rename, delete and take one off the list (issue #619:
+`BookActions` in `web/src/book`). Not built yet: several
 machine keys. In standalone one book is open at a time, as in Money. A server has several
 open at once: each person picks their own, and each book lists who may open it.
 

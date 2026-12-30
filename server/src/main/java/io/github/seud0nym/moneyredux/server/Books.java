@@ -556,7 +556,7 @@ public final class Books implements AutoCloseable {
    *
    * @throws ApiException as {@link #listed} and {@link #requireDeletable}
    */
-  BookDeletion deletion(String id, String person) {
+  BookDeletion deletion(String id, String person, boolean secretsAllowed) {
     // Not while the book is being opened: see BookHolder.needsPasswordToDelete.
     synchronized (changing) {
       ServedBook book = listed(id, person);
@@ -565,7 +565,8 @@ public final class Books implements AutoCloseable {
       try {
         return new BookDeletion(
             open != null ? open.needsPasswordToDelete() : BookFiles.needPassword(book.file(), log),
-            BookFiles.countSetAside(book.file()));
+            BookFiles.countSetAside(book.file()),
+            secretsAllowed);
       } catch (IOException e) {
         throw cannotOpen(failed(BookException.Reason.OPEN_FAILED, e), book);
       } catch (BookException e) {

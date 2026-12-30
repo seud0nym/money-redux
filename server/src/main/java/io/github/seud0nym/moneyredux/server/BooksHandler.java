@@ -301,7 +301,7 @@ final class BooksHandler {
     if (signIn != null) {
       signIn.requireNobodyElse(ctx, book);
     }
-    ctx.json(books.deletion(id, SignIn.person(ctx)));
+    ctx.json(books.deletion(id, SignIn.person(ctx), BookHandler.safeForSecrets(ctx)));
   }
 
   /**

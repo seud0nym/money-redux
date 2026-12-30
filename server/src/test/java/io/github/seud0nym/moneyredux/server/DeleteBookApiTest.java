@@ -419,6 +419,7 @@ class DeleteBookApiTest {
     JsonNode answer = ok(deletion(null, id));
     assertEquals(passwordNeeded, answer.required("passwordNeeded").asBoolean());
     assertEquals(setAside, answer.required("setAside").asInt());
+    assertTrue(answer.required("secretsAllowed").asBoolean());
   }
 
   /** No body: a route that reads none may reset a connection that sends one. */

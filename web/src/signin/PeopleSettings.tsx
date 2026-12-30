@@ -10,8 +10,9 @@ import {
   TextInput,
   Title,
 } from '@mantine/core'
-import { useState, type SyntheticEvent } from 'react'
+import { useEffect, useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useLocation } from 'react-router-dom'
 import { errorText } from '../api/errors'
 import { markUnauthorized } from '../api/session'
 import { SecretsBlockedNotice } from '../book/SecretsBlockedNotice'
@@ -147,9 +148,16 @@ function BookPeople({
   const [adding, setAdding] = useState<BookPersonItem | null>(null)
   const [removing, setRemoving] = useState<BookPersonItem | null>(null)
   const canChange = !hasPassword || !blocked
+  const { hash } = useLocation()
+  const loaded = data !== undefined
+
+  // A book that cannot be deleted because it is shared leads here.
+  useEffect(() => {
+    if (loaded && hash === '#people') document.getElementById('people')?.scrollIntoView?.()
+  }, [loaded, hash])
 
   return (
-    <Stack gap="sm" maw={420}>
+    <Stack gap="sm" maw={420} id="people">
       <Title order={3}>{t('signIn.people.bookTitle')}</Title>
       {error && (
         <Alert color="red" role="alert">
