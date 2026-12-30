@@ -2,6 +2,8 @@ import { ApiError } from '../api/errors'
 import { formatAmountInput, parseAmount } from '../lib/amount'
 import type { MinorUnits } from '../lib/currency'
 import { newUid } from '../lib/uid'
+import { classifiedFrom, hasValues, overlaid, toAssigned, withValue } from './classified'
+import type { Classified, ClassValue } from './classified'
 import { typeNames } from './entryTypes'
 import type { EntryType } from './entryTypes'
 import type { CategoryKind, PayeeLast, Save, TxnDetail, TxnInput } from './useEntry'
@@ -29,6 +31,8 @@ export interface LineDraft {
   otherAmount: string
   /** The other account's currency when it was picked or read: the one `otherAmount` is typed in. */
   otherCurrency?: string
+  /** The line's own classification values, each in place of the transaction's. */
+  classified?: Classified
 }
 
 /**
@@ -78,6 +82,8 @@ export interface Draft {
   incoming: boolean
   /** What is typed where a transfer has this account, while that is not its name. */
   ownText?: string
+  /** The transaction's classification values. */
+  classified?: Classified
 }
 
 /** What turning text into a request, or a transaction into text, needs to know. */
@@ -166,7 +172,13 @@ export function kindOfAmount(text: string, ctx: EntryContext, kinds: KindBySign)
 
 /** A line with nothing typed in it, which a split drops. */
 export function isBlankLine(l: LineDraft): boolean {
-  return l.target.kind === 'none' && !l.targetText.trim() && !l.memo.trim() && !l.amount.trim()
+  return (
+    l.target.kind === 'none' &&
+    !l.targetText.trim() &&
+    !l.memo.trim() &&
+    !l.amount.trim() &&
+    !hasValues(l.classified)
+  )
 }
 
 /** The amounts typed, and the currency they are typed in. */
@@ -202,6 +214,32 @@ export function followEntry(d: Draft, ctx: EntryContext): Draft {
 /** The lines a draft saves: a transfer's one, or the others. */
 export function entryLines(d: Draft): LineDraft[] {
   return d.type === 'transfer' ? [d.transfer] : d.lines
+}
+
+/**
+ * The values the form shows for the transaction. With one line, that line's own values are what
+ * counts for it, so they show here; a split shows only the transaction's.
+ */
+export function shownValues(d: Draft): Classified | undefined {
+  const lines = entryLines(d)
+  return lines.length === 1 ? overlaid(d.classified, lines[0].classified) : d.classified
+}
+
+/**
+ * The draft with a classification's value set, or removed, for the transaction. With one line, its
+ * own value of that classification is dropped, so that the one set counts.
+ */
+export function setValue(d: Draft, classificationUid: string, value?: ClassValue): Draft {
+  const without = (l: LineDraft): LineDraft =>
+    l.classified?.[classificationUid]
+      ? { ...l, classified: withValue(l.classified, classificationUid, undefined) }
+      : l
+  return {
+    ...d,
+    classified: withValue(d.classified, classificationUid, value),
+    transfer: without(d.transfer),
+    lines: d.lines.length === 1 ? [without(d.lines[0])] : d.lines,
+  }
 }
 
 /** An amount in the direction of the draft's type as the account counts it. */
@@ -254,7 +292,13 @@ export function pickAccount(d: Draft, side: Side, uid: string, ctx: RegisterCont
 export function isChanged(d: Draft, start: Draft): boolean {
   const ignored = new Set(['key', 'typePicked', 'currency', 'otherCurrency'])
   if (!d.uid) ignored.add('type')
-  const typed = (x: Draft) => JSON.stringify(x, (k, v: unknown) => (ignored.has(k) ? undefined : v))
+  // A new entry's values typed and cleared again are none.
+  const typed = (x: Draft) =>
+    JSON.stringify(x, (k, v: unknown) =>
+      ignored.has(k) || (!d.uid && k === 'classified' && !hasValues(v as Classified))
+        ? undefined
+        : v,
+    )
   return d !== start && typed(d) !== typed(start)
 }
 
@@ -296,7 +340,7 @@ type Entered = Pick<Draft, 'type' | 'incoming' | 'amount' | 'lines' | 'transfer'
 
 /** An empty line that would replace a line, when the type changes between a transfer and another. */
 function inPlaceOf(l: LineDraft): LineDraft {
-  return { ...emptyLine(), uid: l.uid, memo: l.memo }
+  return { ...emptyLine(), uid: l.uid, memo: l.memo, classified: l.classified }
 }
 
 /** A draft whose only line is a transfer, as its type: a transfer, which has no other lines. */
@@ -360,6 +404,7 @@ function linesOf(
       amount: formatAmountInput(direct(s.amountCents), digits, ctx.locale),
       otherAmount: '',
       otherCurrency: target.kind === 'transfer' ? ctx.currencyOf(target.accountUid) : undefined,
+      classified: classifiedFrom(s.classifications, ctx.pathSeparator),
     }
     const other = otherCurrency(line, ctx.currency)
     return other && s.transferAmountCents != null
@@ -394,6 +439,7 @@ export function draftFromTxn(t: TxnDetail, ctx: RegisterContext): Draft {
     currency: ctx.currency,
     clearedState: t.clearedState as TxnInput['clearedState'],
     voided: t.voided,
+    classified: classifiedFrom(t.classifications, ctx.pathSeparator),
     ...enteredFrom(t, ctx, false),
   }
 }
@@ -410,10 +456,12 @@ export function draftFromRow(r: RegisterRow, ctx: RegisterContext): Draft {
     categoryPath: r.categoryPath,
     transferAccountUid: r.transfer?.accountUid,
     investmentCash: false,
+    classifications: [],
   }
   const splits = Array.from({ length: Math.max(1, r.splitCount) }, () => line)
   return {
-    ...draftFromTxn({ ...r, imported: false, splits }, ctx),
+    // A row has no classification values: the form reads the transaction for those.
+    ...draftFromTxn({ ...r, imported: false, classifications: [], splits }, ctx),
     payeeText: r.payeeName ?? '',
   }
 }
@@ -436,15 +484,40 @@ export function canFill(d: Draft): boolean {
  */
 export function fillFrom(d: Draft, last: PayeeLast, ctx: RegisterContext): Draft {
   let target: Target = NO_TARGET
+  let filled = d
   if (last.transaction) {
     const entered = enteredFrom(last.transaction, ctx, true)
-    if (!d.typePicked || entered.type === d.type) return { ...d, ...entered }
-    if (entered.lines.length === 1) target = entered.lines[0].target
+    filled = keepingChosen(d, classifiedFrom(last.transaction.classifications, ctx.pathSeparator))
+    if (!d.typePicked || entered.type === d.type)
+      return chosenOverLines({ ...filled, ...entered }, d.classified)
+    if (entered.lines.length === 1) {
+      const [line] = entered.lines
+      target = line.target
+      // The line's own values count for the transaction, whose only line it is.
+      filled = keepingChosen(d, overlaid(filled.classified, line.classified))
+    }
   } else if (last.category?.uid) {
     target = categoryTarget(last.category.uid, last.category.path, ctx)
   }
-  if (target.kind !== 'category' || d.type === 'transfer') return d
-  return { ...d, lines: [pickTarget(d.lines[0], target, ctx)] }
+  if (target.kind !== 'category' || d.type === 'transfer') return filled
+  return { ...filled, lines: [pickTarget(filled.lines[0], target, ctx)] }
+}
+
+/** The draft with a fill's values, but for those the user has chosen. */
+function keepingChosen(d: Draft, fill: Classified | undefined): Draft {
+  return fill ? { ...d, classified: overlaid(fill, d.classified) } : d
+}
+
+/** A filled line of its own must not hide what the user chose for the transaction. */
+function chosenOverLines(d: Draft, chosen: Classified | undefined): Draft {
+  const lines = entryLines(d)
+  const [line] = lines
+  if (lines.length > 1 || !line.classified || !chosen) return d
+  const own = Object.fromEntries(
+    Object.entries(line.classified).filter(([uid]) => chosen[uid] === undefined),
+  )
+  const kept = { ...line, classified: own }
+  return d.type === 'transfer' ? { ...d, transfer: kept } : { ...d, lines: [kept] }
 }
 
 function amount(text: string, currency: string, ctx: EntryContext, field: string): number {
@@ -484,7 +557,12 @@ export function toSave(d: Draft, ctx: EntryContext): Save {
       ? signed(amount(l.amount, d.currency, ctx, `splits[${i}].amountCents`), d)
       : total
     const other = otherCurrency(l, d.currency)
+    const values = toAssigned(
+      l.classified,
+      split ? `splits[${i}].classifications` : 'classifications',
+    )
     return {
+      ...(values && { classifications: values }),
       uid: l.uid ?? null,
       amountCents: cents,
       categoryUid: l.target.kind === 'category' ? l.target.uid : null,
@@ -509,6 +587,7 @@ export function toSave(d: Draft, ctx: EntryContext): Save {
     throw new ApiError('SPLITS_DO_NOT_SUM')
   }
 
+  const values = toAssigned(d.classified, 'classifications')
   const payeeText = d.payeeText.trim()
   const picked = d.payeeUid && payeeText === (d.payeeName ?? '').trim()
   return {
@@ -525,6 +604,7 @@ export function toSave(d: Draft, ctx: EntryContext): Save {
       currencyCode: d.currency,
       clearedState: d.clearedState,
       voided: d.voided,
+      ...(values && { classifications: values }),
       splits,
     },
   }

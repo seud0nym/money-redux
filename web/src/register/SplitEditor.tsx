@@ -15,9 +15,14 @@ import {
   pickTarget,
 } from './draft'
 import type { Amounts, EntryContext, KindBySign, LineDraft, Target } from './draft'
+import { ClassificationFields } from './ClassificationFields'
+import { withValue } from './classified'
+import type { Classified, ClassificationItem } from './classified'
 import { TargetPicker } from './pickers'
 import type { AccountSummary } from './pickers'
 import classes from './Entry.module.css'
+
+const NO_CLASSIFICATIONS: ClassificationItem[] = []
 
 export interface SplitEditorProps {
   opened: boolean
@@ -30,6 +35,10 @@ export interface SplitEditorProps {
   accounts: AccountSummary[]
   /** The kinds the amounts' signs suggest for a new category. */
   kinds: KindBySign
+  /** The book's classifications, one field each on each line; none for a bill. */
+  classifications?: ClassificationItem[]
+  /** The transaction's values, which a line without its own takes. */
+  inherited?: Classified
   /** The amount and the lines kept (blank ones dropped), once they add up, and their currency. */
   onDone: (done: Amounts) => void
   onClose: () => void
@@ -63,6 +72,8 @@ function SplitLines({
   ctx: live,
   accounts,
   kinds,
+  classifications = NO_CLASSIFICATIONS,
+  inherited,
   onDone,
   onClose,
   onCreating,
@@ -136,70 +147,83 @@ function SplitLines({
         {lines.map((l, i) => {
           const other = needsOtherAmount(l, ctx)
           return (
-            <Group key={l.key} align="end" wrap="nowrap" gap="xs">
-              <TargetPicker
-                className={classes.grow}
-                aria-label={lineLabel(i, 'category')}
-                text={l.targetText}
-                target={l.target}
-                ctx={ctx}
-                accounts={accounts}
-                newKind={kindOfAmount(l.amount.trim() ? l.amount : amount, ctx, kinds)}
-                onCreating={onCreating}
-                onText={(text) =>
-                  update(l.key, (x) => ({
-                    ...x,
-                    targetText: text,
-                    target:
-                      x.target.kind !== 'none' && text === x.target.label ? x.target : NO_TARGET,
-                  }))
-                }
-                onPick={(target: Target) => update(l.key, (x) => pickTarget(x, target, ctx))}
-              />
-              <TextInput
-                className={classes.grow}
-                aria-label={lineLabel(i, 'memo')}
-                value={l.memo}
-                onChange={(e) => {
-                  const memo = e.currentTarget.value
-                  update(l.key, (x) => ({ ...x, memo }))
-                }}
-              />
-              <TextInput
-                className={classes.amount}
-                aria-label={lineLabel(i, 'amount')}
-                value={l.amount}
-                inputMode="decimal"
-                onChange={(e) => {
-                  const value = e.currentTarget.value
-                  update(l.key, (x) => ({ ...x, amount: value }))
-                }}
-              />
-              {other && (
+            <Stack key={l.key} gap={4}>
+              <Group align="end" wrap="nowrap" gap="xs">
+                <TargetPicker
+                  className={classes.grow}
+                  aria-label={lineLabel(i, 'category')}
+                  text={l.targetText}
+                  target={l.target}
+                  ctx={ctx}
+                  accounts={accounts}
+                  newKind={kindOfAmount(l.amount.trim() ? l.amount : amount, ctx, kinds)}
+                  onCreating={onCreating}
+                  onText={(text) =>
+                    update(l.key, (x) => ({
+                      ...x,
+                      targetText: text,
+                      target:
+                        x.target.kind !== 'none' && text === x.target.label ? x.target : NO_TARGET,
+                    }))
+                  }
+                  onPick={(target: Target) => update(l.key, (x) => pickTarget(x, target, ctx))}
+                />
+                <TextInput
+                  className={classes.grow}
+                  aria-label={lineLabel(i, 'memo')}
+                  value={l.memo}
+                  onChange={(e) => {
+                    const memo = e.currentTarget.value
+                    update(l.key, (x) => ({ ...x, memo }))
+                  }}
+                />
                 <TextInput
                   className={classes.amount}
-                  aria-label={t('register.entry.lineField', {
-                    line: i + 1,
-                    field: t('register.entry.otherAmount', { currency: other }),
-                  })}
-                  value={l.otherAmount}
+                  aria-label={lineLabel(i, 'amount')}
+                  value={l.amount}
                   inputMode="decimal"
                   onChange={(e) => {
                     const value = e.currentTarget.value
-                    update(l.key, (x) => ({ ...x, otherAmount: value }))
+                    update(l.key, (x) => ({ ...x, amount: value }))
                   }}
                 />
-              )}
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                size="lg"
-                aria-label={t('register.entry.removeLine', { line: i + 1 })}
-                onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}
-              >
-                {t('register.entry.removeMark')}
-              </ActionIcon>
-            </Group>
+                {other && (
+                  <TextInput
+                    className={classes.amount}
+                    aria-label={t('register.entry.lineField', {
+                      line: i + 1,
+                      field: t('register.entry.otherAmount', { currency: other }),
+                    })}
+                    value={l.otherAmount}
+                    inputMode="decimal"
+                    onChange={(e) => {
+                      const value = e.currentTarget.value
+                      update(l.key, (x) => ({ ...x, otherAmount: value }))
+                    }}
+                  />
+                )}
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  size="lg"
+                  aria-label={t('register.entry.removeLine', { line: i + 1 })}
+                  onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}
+                >
+                  {t('register.entry.removeMark')}
+                </ActionIcon>
+              </Group>
+              <ClassificationFields
+                classifications={classifications}
+                values={l.classified}
+                inherited={inherited}
+                pathSeparator={ctx.pathSeparator}
+                line={i + 1}
+                onCreating={onCreating}
+                onChange={(uid, value) =>
+                  update(l.key, (x) => ({ ...x, classified: withValue(x.classified, uid, value) }))
+                }
+              />
+            </Stack>
           )
         })}
         <Group justify="space-between">

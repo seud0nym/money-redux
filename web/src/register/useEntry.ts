@@ -48,6 +48,37 @@ export function useCategorySearch(q: string) {
   })
 }
 
+/** The book's classifications, each with its values that are not hidden. */
+export function useClassifications() {
+  return useQuery({
+    queryKey: ['classifications'],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await api.GET('/api/classifications', { signal })
+      if (error || !data) throw apiError(error)
+      return data.classifications ?? []
+    },
+  })
+}
+
+/** Creates a value of a classification. */
+export function useCreateValue() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({
+      classificationUid,
+      ...body
+    }: components['schemas']['NewClassificationValue'] & { classificationUid: string }) => {
+      const { data, error } = await api.POST('/api/classifications/{uid}/values', {
+        params: { path: { uid: classificationUid } },
+        body,
+      })
+      if (error || !data) throw apiError(error)
+      return data
+    },
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['classifications'] }),
+  })
+}
+
 export type CategoryKind = 'income' | 'expense'
 
 /** The server's limit on a list, for the parents offered to a new category. */
@@ -112,6 +143,21 @@ export function useTxn(uid: string) {
     gcTime: 0,
     staleTime: 0,
     retry: false,
+  })
+}
+
+/**
+ * A transaction shown, not edited, for what its register row does not hold. The row's version is
+ * part of the key, so a changed row is read again. Apart from {@link useTxn}'s read, as
+ * {@link useTxnPlace} is.
+ */
+export function useShownTxn(uid: string, version: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ['transactionShown', uid, version],
+    queryFn: ({ signal }) => readTxn(uid, signal),
+    enabled,
+    gcTime: 0,
+    staleTime: Infinity,
   })
 }
 

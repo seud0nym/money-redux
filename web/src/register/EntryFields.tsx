@@ -6,6 +6,8 @@ import {
   accountText,
   entryLines,
   kindOfAmount,
+  setValue,
+  shownValues,
   kindsOf,
   needsOtherAmount,
   NO_TARGET,
@@ -14,6 +16,8 @@ import {
   typeAccount,
 } from './draft'
 import type { Draft, LineDraft, RegisterContext, Side, Target } from './draft'
+import type { ClassificationItem } from './classified'
+import { ClassificationFields } from './ClassificationFields'
 import classes from './Entry.module.css'
 import { typeNames } from './entryTypes'
 import type { EntryType } from './entryTypes'
@@ -83,10 +87,12 @@ export interface EntryFieldsProps {
   ctx: RegisterContext
   changes?: EntryChanges
   dateRef?: Ref<HTMLInputElement>
+  /** The book's classifications, one field each. */
+  classifications: ClassificationItem[]
 }
 
 /** The fields of a transaction, in the order Tab goes through them. */
-export function EntryFields({ draft, ctx, changes, dateRef }: EntryFieldsProps) {
+export function EntryFields({ draft, ctx, changes, dateRef, classifications }: EntryFieldsProps) {
   const { t } = useTranslation()
   const loan = typeNames(ctx.kind) === undefined
   const transfer = draft.type === 'transfer'
@@ -234,6 +240,12 @@ export function EntryFields({ draft, ctx, changes, dateRef }: EntryFieldsProps) 
           />
         </Group>
       )}
+      <ClassificationFields
+        classifications={classifications}
+        values={shownValues(draft)}
+        pathSeparator={ctx.pathSeparator}
+        onChange={changes && ((uid, value) => changes.update((d) => setValue(d, uid, value)))}
+      />
     </>
   )
 }

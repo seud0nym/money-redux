@@ -189,6 +189,8 @@ function defaults(c: Call): Answer {
       }
     case 'GET /api/payees':
       return { data: { payees: [] } }
+    case 'GET /api/classifications':
+      return { data: { classifications: [] } }
     case 'GET /api/categories':
       return { data: { categories: [] } }
     case 'GET /api/transactions/{uid}':

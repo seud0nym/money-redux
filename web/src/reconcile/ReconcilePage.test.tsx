@@ -142,6 +142,8 @@ async function answer(c: Call): Promise<Answer> {
       return { data: account }
     case 'GET /api/accounts/{uid}/register':
       return { data: { currency: 'USD', rows: [], prevCursor: null, nextCursor: null } }
+    case 'GET /api/classifications':
+      return { data: { classifications: [] } }
     case 'GET /api/categories':
       return {
         data: {

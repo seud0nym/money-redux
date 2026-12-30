@@ -135,7 +135,7 @@ export interface TargetPickerProps extends InputProps {
 const CREATE = 'new'
 
 /** The search a category path's text makes: its names joined by ":", as the server matches them. */
-function pathQuery(text: string, separator: string): string {
+export function pathQuery(text: string, separator: string): string {
   return text
     .split(separator.trim() || separator)
     .map((s) => s.trim())
