@@ -28,6 +28,7 @@ final class TransactionsHandler {
   static final String ITEM_PATH = "/api/transactions/{uid}";
   static final String MOVE_PATH = "/api/transactions/{uid}/move";
   static final String VERSION = "version";
+  private static final String COPY = "copy";
   static final String CONFIRM_RECONCILED = "confirmReconciled";
 
   static final String CONFIRM_DESCRIPTION =
@@ -43,6 +44,14 @@ final class TransactionsHandler {
       summary = "Create a transaction, with its splits and the other side of each transfer",
       tags = {"Transactions"},
       pathParams = {@OpenApiParam(name = "uid", required = true, description = "The account")},
+      queryParams = {
+        @OpenApiParam(
+            name = COPY,
+            type = Boolean.class,
+            description =
+                "The new transaction is a copy of one: it is refused for a closed account, an"
+                    + " investment account and an account kept by valuation")
+      },
       requestBody =
           @OpenApiRequestBody(
               required = true,
@@ -66,9 +75,11 @@ final class TransactionsHandler {
       })
   static void create(Context ctx) {
     TxnInput in = TxnInputParser.parse(ctx, true);
+    boolean copy = copy(ctx);
     String accountUid = ctx.pathParam("uid");
     TxnDetail out =
-        ServerApp.dsl(ctx).transactionResult(tx -> new TxnStore(tx.dsl()).create(accountUid, in));
+        ServerApp.dsl(ctx)
+            .transactionResult(tx -> new TxnStore(tx.dsl()).create(accountUid, in, copy));
     ctx.status(201).json(out);
   }
 
@@ -262,6 +273,15 @@ final class TransactionsHandler {
     for (String uid : statementUids) {
       ServerApp.changed(ctx, ChangeMessage.STATEMENT, uid, ChangeMessage.UPDATED);
     }
+  }
+
+  /** The optional {@code copy} query parameter. */
+  private static boolean copy(Context ctx) {
+    String v = ctx.queryParam(COPY);
+    if (v != null && !v.equals("true") && !v.equals("false")) {
+      throw RequestBody.badRequest(COPY);
+    }
+    return "true".equals(v);
   }
 
   /** The required {@code version} query parameter: a whole number. */

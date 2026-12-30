@@ -692,6 +692,82 @@ class TxnMoveApiTest extends ScheduleApiTestBase {
         updated);
   }
 
+  // ---- a copy -----------------------------------------------------------------------------------
+
+  /** A new transaction, as a copy sends it. */
+  private ObjectNode copy() {
+    ObjectNode body =
+        json.createObjectNode()
+            .put("uid", Uid.next())
+            .put("postedOn", END)
+            .put("memo", "CANARY_MEMO")
+            .put("amountCents", -700)
+            .put("currencyCode", "AUD");
+    body.putArray("splits").addObject().put("amountCents", -700);
+    return body;
+  }
+
+  private JsonNode create(String accountUid, String query, ObjectNode body, int status)
+      throws Exception {
+    HttpRequest r =
+        HttpRequest.newBuilder(
+                URI.create(
+                    "http://127.0.0.1:"
+                        + app.port()
+                        + "/api/accounts/"
+                        + accountUid
+                        + "/transactions"
+                        + query))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+            .build();
+    HttpResponse<String> out = http.send(r, HttpResponse.BodyHandlers.ofString());
+    assertEquals(status, out.statusCode(), query + ": " + out.body());
+    assertLogHasNoCanary();
+    assertErrorBodyHasNoCanary(out);
+    return json.readTree(out.body());
+  }
+
+  private void assertNoCopy(String accountUid, String code) throws Exception {
+    String transactions = "select count(*) from txn";
+    long before = queryLong(transactions);
+    JsonNode e = create(accountUid, "?copy=true", copy(), 409);
+    assertEquals(code, e.get("code").asText(), e.toString());
+    assertEquals(before, queryLong(transactions), code);
+  }
+
+  @Test
+  void aCopyIsNotMadeInAnAccountThatCouldNotTakeAMove() throws Exception {
+    exec("update account set closed_on = ? where uid = ?", END, sav);
+    String inv = account("CANARY_OTHER", "investment");
+    String valued = account("CANARY_VALUED", "asset");
+    exec("update account set is_value_only = 1 where uid = ?", valued);
+
+    assertNoCopy(sav, "TXN_COPY_CLOSED");
+    assertNoCopy(inv, "TXN_COPY_ACCOUNT");
+    assertNoCopy(valued, "TXN_COPY_ACCOUNT");
+    // Ordinary entry is as it was.
+    create(sav, "", copy(), 201);
+    create(chq, "?copy=true", copy(), 201);
+  }
+
+  @Test
+  void aCopySentAgainIsStillAnsweredOnceItsAccountHasClosed() throws Exception {
+    ObjectNode body = copy();
+    JsonNode made = create(sav, "?copy=true", body, 201);
+    exec("update account set closed_on = ? where uid = ?", END, sav);
+
+    assertEquals(made, create(sav, "?copy=true", body, 201));
+  }
+
+  @Test
+  void aCopyParameterThatIsNeitherTrueNorFalseIsABadRequest() throws Exception {
+    JsonNode e = create(chq, "?copy=CANARY", copy(), 400);
+
+    assertEquals("BAD_REQUEST", e.get("code").asText());
+    assertEquals("copy", e.get("params").get("field").asText());
+  }
+
   private WebSocket listen() throws Exception {
     return TestSocket.open(
             http.newWebSocketBuilder(),

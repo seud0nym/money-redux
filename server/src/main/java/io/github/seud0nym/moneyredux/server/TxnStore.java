@@ -346,6 +346,15 @@ public final class TxnStore {
    * of the key, so the key lasts as long as the transaction and its tombstone do, across restarts.
    */
   TxnDetail create(String accountUid, TxnInput in) {
+    return create(accountUid, in, false);
+  }
+
+  /**
+   * As {@link #create(String, TxnInput)}. A {@code copy} of a transaction goes only where a move
+   * could: not to a closed account, an investment account or one kept by valuation. A retry of one
+   * made already is answered all the same.
+   */
+  TxnDetail create(String accountUid, TxnInput in, boolean copy) {
     // Two copies of one request in flight: the second waits here and then finds the first's. The
     // lock also keeps the account's currency from changing between its check and the insert.
     lockForWrite();
@@ -359,6 +368,9 @@ public final class TxnStore {
       if (existing != null) {
         return replay(existing, account, in);
       }
+    }
+    if (copy) {
+      requireTakesCopy(account);
     }
     Long payeeId = payeeId(in);
     Map<Long, Long> classified = classifications.resolve(in.classifications(), "");
@@ -1098,6 +1110,16 @@ public final class TxnStore {
                 .from(ACCOUNT)
                 .where(ACCOUNT.UID.eq(u))
                 .fetchOne(r -> new Acct(r.value1(), r.value2())));
+  }
+
+  private void requireTakesCopy(Acct account) {
+    MoveAcct to = moveAccount(ACCOUNT.ID.eq(account.id()));
+    if (!to.takesMoves()) {
+      throw conflict(ErrorCode.TXN_COPY_ACCOUNT);
+    }
+    if (to.closed()) {
+      throw conflict(ErrorCode.TXN_COPY_CLOSED);
+    }
   }
 
   private MoveAcct moveAccount(Condition which) {
