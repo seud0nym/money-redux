@@ -28,6 +28,10 @@ public final class WindowTracker implements AutoCloseable {
   private long expectedUntil;
 
   private boolean expecting;
+
+  /** The announced window's allowance has not started, so {@code expectedUntil} is not set. */
+  private boolean unstarted;
+
   private boolean done;
 
   private WindowTracker(Duration grace, Duration windowAllowance, Runnable onIdle) {
@@ -53,7 +57,7 @@ public final class WindowTracker implements AutoCloseable {
   /**
    * Standalone mode: runs {@code onIdle} once, on the tracker's own thread, when no window has been
    * open for {@code grace}. Until the first window connects, the allowance is {@code firstConnect}.
-   * Nothing is timed until {@link #awaitFirstWindow}, or an announced or connected window.
+   * Nothing is timed until {@link #awaitFirstWindow}, {@link #expectWindow} or a connected window.
    */
   public static WindowTracker withIdleShutdown(
       Duration grace, Duration firstConnect, Runnable onIdle) {
@@ -88,8 +92,20 @@ public final class WindowTracker implements AutoCloseable {
     }
     if (open == 0 && timer != null) {
       // A window announced by expectWindow but not yet connected keeps its allowance.
-      long left = expecting ? expectedUntil - System.nanoTime() : 0;
+      long left = expecting && !unstarted ? expectedUntil - System.nanoTime() : 0;
       arm(left > grace.toNanos() ? Duration.ofNanos(left) : grace);
+    }
+  }
+
+  /**
+   * The server means to open its first window but cannot take it yet: {@link #openWindows} reports
+   * it as expected, and nothing is timed until {@link #expectWindow}. A slow start must not use the
+   * window's allowance up.
+   */
+  public synchronized void announceWindow() {
+    if (windowAllowance != null) {
+      expecting = true;
+      unstarted = true;
     }
   }
 
@@ -108,6 +124,7 @@ public final class WindowTracker implements AutoCloseable {
     }
     if (windowAllowance != null) {
       expecting = true;
+      unstarted = false;
       expectedUntil = System.nanoTime() + windowAllowance.toNanos();
     }
     if (open == 0
@@ -119,11 +136,13 @@ public final class WindowTracker implements AutoCloseable {
   }
 
   /**
-   * The windows connected now, and whether one announced by {@link #expectWindow} is still to
-   * connect. Read together, so a window that connects meanwhile is always in one or the other.
+   * The windows connected now, and whether one announced by {@link #announceWindow} or {@link
+   * #expectWindow} is still to connect. Read together, so a window that connects meanwhile is
+   * always in one or the other.
    */
   public synchronized OpenWindows openWindows() {
-    return new OpenWindows(open, expecting && expectedUntil - System.nanoTime() > 0);
+    boolean expected = expecting && (unstarted || expectedUntil - System.nanoTime() > 0);
+    return new OpenWindows(open, expected);
   }
 
   /** Windows connected now. */

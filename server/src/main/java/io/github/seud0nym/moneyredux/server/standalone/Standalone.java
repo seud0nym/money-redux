@@ -401,9 +401,10 @@ public final class Standalone {
     }
     int port = started.port();
     // Before the lock file is published: a second launch that reads it at once must find that this
-    // one is about to open a window, or it would open another.
+    // one is about to open a window, or it would open another. Its allowance starts only with the
+    // launch code below, so a slow publish cannot use it up.
     if (config.openWindow()) {
-      windows.expectWindow();
+      windows.announceWindow();
     }
     try {
       lock.publish(new InstanceLock.Instance(port, ProcessHandle.current().pid(), guard.token()));

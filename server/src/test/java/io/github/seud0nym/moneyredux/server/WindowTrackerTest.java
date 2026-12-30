@@ -66,6 +66,20 @@ class WindowTrackerTest {
   }
 
   @Test
+  void aWindowAnnouncedAheadIsExpectedButNotTimedUntilItsLaunchCode() throws Exception {
+    // Not the helper, which starts the first window's allowance.
+    tracker = WindowTracker.withIdleShutdown(LONG, Duration.ofMillis(200), idle::incrementAndGet);
+    WindowTracker t = tracker;
+    t.announceWindow();
+    sleep(500);
+    assertEquals(new OpenWindows(0, true), t.openWindows());
+    assertEquals(0, idle.get(), "nothing is timed yet");
+    assertTrue(t.expectWindow());
+    awaitAtLeast(idle::get, 1);
+    assertEquals(new OpenWindows(0, false), t.openWindows());
+  }
+
+  @Test
   void anAnnouncedWindowIsExpectedUntilItConnectsOrItsAllowanceEnds() throws Exception {
     WindowTracker t = standalone(LONG, Duration.ofMillis(300));
     assertEquals(new OpenWindows(0, false), t.openWindows(), "none announced");
