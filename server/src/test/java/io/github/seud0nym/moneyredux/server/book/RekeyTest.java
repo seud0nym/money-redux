@@ -719,6 +719,66 @@ class RekeyTest {
     }
   }
 
+  @Test
+  void aRollbackThatFailsLogsNoCanaryPathOrKeyInTheRekeyOrAtStart() throws Exception {
+    byte[] oldKey = makeEncrypted(file);
+    Snapshot before = Snapshot.of(file);
+    byte[] newKey = BookUnlock.newDataKey();
+    KeyFile newKeys = keysFor(newKey, NEW_PASSWORD);
+    Path copy = Rekey.copyPathFor(file);
+    Path keysNew = Rekey.newKeyFilePathFor(file);
+
+    // A folder with something in it, at .keys.new: the key file cannot be written there, and the
+    // rollback cannot delete it. The file system's own error names its whole path.
+    RekeyException failure =
+        attempt(
+            () ->
+                Rekey.run(
+                    file,
+                    oldKey,
+                    newKey,
+                    newKeys,
+                    log,
+                    step -> {
+                      if (step == Step.VERIFIED) {
+                        assertDoesNotThrow(
+                            () -> {
+                              Files.createDirectory(keysNew);
+                              Files.createFile(keysNew.resolve("blocks-deletion"));
+                            });
+                      }
+                    }));
+    assertEquals(Reason.SWAP_FAILED, failure.reason());
+    assertFailedRollbackLoggedNoSecret(List.of(oldKey, newKey));
+
+    out.reset();
+    console.reset();
+    assertEquals(Recovery.NOTHING, Rekey.recover(file, log));
+    assertFailedRollbackLoggedNoSecret(List.of(oldKey, newKey));
+
+    assertTrue(Files.exists(copy), "the copy stays while the rollback fails");
+    assertTrue(Files.isDirectory(keysNew));
+    before.assertUnchanged(file);
+  }
+
+  /** The rollback's failed deletion is logged, and neither the log nor the console says where. */
+  private void assertFailedRollbackLoggedNoSecret(List<byte[]> keys) {
+    String logged = out.toString(UTF_8);
+    assertTrue(logged.contains("book.cleanup_failed"), "the failed rollback is logged");
+    assertTrue(logged.contains("DirectoryNotEmptyException"), "by the failed deletion's type");
+    List<String> secrets = forbidden(keys);
+    secrets.add(tmp.toString());
+    for (byte[] written : List.of(out.toByteArray(), console.toByteArray())) {
+      String text = new String(written, UTF_8);
+      for (String secret : secrets) {
+        assertFalse(text.contains(secret), "a secret of length " + secret.length());
+      }
+      for (byte[] key : keys) {
+        assertEquals(-1, indexOf(written, key), "a key's bytes");
+      }
+    }
+  }
+
   // ---- crash recovery (D18.6) ------------------------------------------------------------------
 
   enum Op {
