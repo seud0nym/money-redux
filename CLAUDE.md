@@ -17,7 +17,8 @@ non-negotiable.
    and copies of any of these under another name. `.claude/settings.json` and `.claude/hooks/guard_private.py` block the
    obvious ways. They are guards, not guarantees: do not work around them.
    - They do not cover Java crash files (`crash/`, `hs_err_pid*`, `replay_pid*`), core dumps or heap dumps, which can
-     hold a book's data and its key. Never read or commit one, and never turn on a heap dump option for a real book.
+     hold a book's data and its key. Never read, print, share or commit one, and never turn on a heap dump option for
+     a real book.
 2. **Never run ad-hoc queries against real data to "see what's in it".** Diagnose from structure: table and column
    names, types, null patterns, flag bits, counts, Money ids.
 3. **All logging goes through the typed event API** (`docs/privacy-and-logging.md`). No string interpolation of data
@@ -116,8 +117,7 @@ Importer: `java -jar importer/mny/target/importer-mny.jar extract --money <file.
   (loans, forecasts, holdings), the register grid and anything ambiguous; `model:sonnet` for well-specified
   endpoints, screens and tests.
 - Greptile reviews every push: wait for it and for CI. **Do not request a CodeRabbit review unless the user asks for
-  one on that PR.** This wins over `/issue`: skip its step 8, and a PR can be clean without that review. Codex
-  reviews when the user triggers it. Address each reviewer's comments or explain why not.
+  one on that PR.** Codex reviews when the user triggers it. Address each reviewer's comments or explain why not.
 - Record each newly verified Money fact in `importer/mny/docs/money-notes.md`, marked as verified on a real file
   or a synthetic sample.
 
