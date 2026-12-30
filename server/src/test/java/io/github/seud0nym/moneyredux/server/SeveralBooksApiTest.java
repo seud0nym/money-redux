@@ -51,7 +51,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -403,27 +402,9 @@ class SeveralBooksApiTest {
 
   /** A window's socket; returns what it is sent, as it arrives. */
   private List<String> connect(String id) throws Exception {
-    List<String> messages = new CopyOnWriteArrayList<>();
-    sockets.add(
-        socket()
-            .buildAsync(
-                socketUri(id),
-                new WebSocket.Listener() {
-                  private final StringBuilder part = new StringBuilder();
-
-                  @Override
-                  public CompletionStage<?> onText(WebSocket w, CharSequence text, boolean last) {
-                    part.append(text);
-                    if (last) {
-                      messages.add(part.toString());
-                      part.setLength(0);
-                    }
-                    w.request(1);
-                    return null;
-                  }
-                })
-            .get(5, TimeUnit.SECONDS));
-    return messages;
+    TestSocket s = TestSocket.open(socket(), socketUri(id));
+    sockets.add(s.ws);
+    return s.messages;
   }
 
   private void assertHandshakeRefused(String id, int status) {

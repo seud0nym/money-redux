@@ -287,7 +287,9 @@ class StageTest {
             "--full-account-numbers");
     assertEquals(Main.EXIT_PASS, r.exit(), r.console());
     assertFalse(r.all().contains(SyntheticMoney.ACCOUNT_NUMBER), "never logged");
-    assertFalse(r.all().contains("7310"), "never logged");
+    // Without its timings: a run lasting ms=7310 is not a leak.
+    String untimed = CanaryTest.withoutTimings(r.all());
+    assertFalse(untimed.contains("7310"), "never logged:\n" + untimed);
     try (Connection c =
             DriverManager.getConnection("jdbc:sqlite:" + d[0].resolve("staging.sqlite"));
         Statement st = c.createStatement();

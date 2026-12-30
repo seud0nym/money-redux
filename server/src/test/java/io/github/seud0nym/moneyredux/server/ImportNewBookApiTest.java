@@ -26,7 +26,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.net.http.WebSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -43,10 +42,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
@@ -458,7 +455,8 @@ class ImportNewBookApiTest {
     assertFalse(bookState().get("newBook").asBoolean());
     await("the filled book, in the open window", () -> toldNewBook(before, false));
     List<String> after = connect();
-    await("the filled book on connect", () -> toldNewBook(after, false));
+    // A socket has its first message once connected, so a failure shows it (issue #529).
+    await("the filled book on connect, in " + after, () -> toldNewBook(after, false));
     assertFalse(toldNewBook(after, true));
   }
 
@@ -491,20 +489,10 @@ class ImportNewBookApiTest {
 
   /** A window's socket, and the messages it is sent. */
   private List<String> connect() throws Exception {
-    List<String> messages = new CopyOnWriteArrayList<>();
-    http.newWebSocketBuilder()
-        .buildAsync(
-            URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH),
-            new WebSocket.Listener() {
-              @Override
-              public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
-                messages.add(data.toString());
-                w.request(1);
-                return null;
-              }
-            })
-        .get(5, TimeUnit.SECONDS);
-    return messages;
+    return TestSocket.open(
+            http.newWebSocketBuilder(),
+            URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH))
+        .messages;
   }
 
   private static boolean toldNewBook(List<String> messages, boolean newBook) {

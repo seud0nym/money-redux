@@ -45,7 +45,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -543,24 +542,14 @@ class DeleteBookApiTest {
 
   /** A window on a book: completes with the code its socket is closed with. */
   private CompletableFuture<Integer> connect(String book) throws Exception {
-    CompletableFuture<Integer> closed = new CompletableFuture<>();
     WebSocket.Builder b = http.newWebSocketBuilder();
     if (guard != null) {
       b.header("Cookie", Guard.cookieName(app.port()) + "=" + guard.token());
     }
     URI uri = URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH + "?book=" + book);
-    sockets.add(
-        b.buildAsync(
-                uri,
-                new WebSocket.Listener() {
-                  @Override
-                  public CompletionStage<?> onClose(WebSocket w, int status, String reason) {
-                    closed.complete(status);
-                    return null;
-                  }
-                })
-            .get(5, TimeUnit.SECONDS));
-    return closed;
+    TestSocket s = TestSocket.open(b, uri);
+    sockets.add(s.ws);
+    return s.closed;
   }
 
   // ---- what is removed --------------------------------------------------------------------------

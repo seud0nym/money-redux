@@ -11,6 +11,7 @@ import io.github.seud0nym.moneyredux.server.Config;
 import io.github.seud0nym.moneyredux.server.ImportStarter;
 import io.github.seud0nym.moneyredux.server.Mode;
 import io.github.seud0nym.moneyredux.server.ServerApp;
+import io.github.seud0nym.moneyredux.server.TestSocket;
 import io.github.seud0nym.moneyredux.server.book.Book;
 import io.github.seud0nym.moneyredux.server.book.BookUnlock;
 import io.github.seud0nym.moneyredux.server.book.Cipher;
@@ -143,12 +144,10 @@ class StandaloneTest {
 
   private WebSocket connect(int port, String cookie) throws Exception {
     WebSocket ws =
-        http.newWebSocketBuilder()
-            .header("Cookie", cookie)
-            .buildAsync(
-                URI.create("ws://127.0.0.1:" + port + ServerApp.WS_PATH),
-                new WebSocket.Listener() {})
-            .get(5, TimeUnit.SECONDS);
+        TestSocket.open(
+                http.newWebSocketBuilder().header("Cookie", cookie),
+                URI.create("ws://127.0.0.1:" + port + ServerApp.WS_PATH))
+            .ws;
     sockets.add(ws);
     return ws;
   }
@@ -1011,6 +1010,35 @@ class StandaloneTest {
             new Standalone.Timing(Duration.ofSeconds(5), Duration.ofMillis(300)),
             p.exits::add,
             cfg -> sleep(Duration.ofMillis(900)));
+    started.add(assertInstanceOf(Standalone.Started.class, l));
+    assertEquals(1, p.urls.size(), "the window was opened");
+    await("exit", () -> !p.exits.isEmpty());
+    assertEquals(List.of(0), p.exits);
+  }
+
+  @Test
+  void aSlowStartAfterTheLockFileIsPublishedDoesNotUseUpTheFirstConnectAllowance()
+      throws Exception {
+    // server.started is logged between the lock file and the launch code (issue #584).
+    PrintStream slow =
+        new PrintStream(buffer, true, StandardCharsets.UTF_8) {
+          @Override
+          public void println(String line) {
+            super.println(line);
+            if (line.contains("server.started")) {
+              sleep(Duration.ofMillis(900));
+            }
+          }
+        };
+    Probe p = new Probe();
+    Standalone.Launch l =
+        Standalone.launch(
+            config(),
+            Log.consoleOnly(slow),
+            p.opener,
+            new Standalone.Timing(Duration.ofSeconds(5), Duration.ofMillis(300)),
+            p.exits::add,
+            null);
     started.add(assertInstanceOf(Standalone.Started.class, l));
     assertEquals(1, p.urls.size(), "the window was opened");
     await("exit", () -> !p.exits.isEmpty());

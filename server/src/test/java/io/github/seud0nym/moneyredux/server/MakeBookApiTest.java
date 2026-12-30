@@ -39,8 +39,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.CompletionStage;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -491,7 +489,6 @@ class MakeBookApiTest {
   // ---- sockets ----------------------------------------------------------------------------------
 
   private List<String> connect(String cookie, String book) throws Exception {
-    List<String> messages = new CopyOnWriteArrayList<>();
     WebSocket.Builder b = http.newWebSocketBuilder();
     if (guard != null) {
       b.header("Cookie", Guard.cookieName(app.port()) + "=" + guard.token());
@@ -500,25 +497,9 @@ class MakeBookApiTest {
       b.header("Cookie", cookie);
     }
     URI uri = URI.create("ws://127.0.0.1:" + app.port() + ServerApp.WS_PATH + "?book=" + book);
-    sockets.add(
-        b.buildAsync(
-                uri,
-                new WebSocket.Listener() {
-                  private final StringBuilder part = new StringBuilder();
-
-                  @Override
-                  public CompletionStage<?> onText(WebSocket w, CharSequence text, boolean last) {
-                    part.append(text);
-                    if (last) {
-                      messages.add(part.toString());
-                      part.setLength(0);
-                    }
-                    w.request(1);
-                    return null;
-                  }
-                })
-            .get(5, TimeUnit.SECONDS));
-    return messages;
+    TestSocket s = TestSocket.open(b, uri);
+    sockets.add(s.ws);
+    return s.messages;
   }
 
   // ---- making a book beside another -------------------------------------------------------------

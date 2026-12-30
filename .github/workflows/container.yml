@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.m2/repository
-          key: maven-full-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          key: maven-full-${{ runner.os }}-v2-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-full-${{ runner.os }}-
 
       - name: Set up Node (version from web/.nvmrc)
