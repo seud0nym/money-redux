@@ -68,6 +68,11 @@ export function PayeePicker({ text, pickedName, onText, onPick, ...rest }: Payee
   )
 }
 
+/** Whether an account is offered at an end of a transfer: open, and not an investment account. */
+export function takesTransfers(a: AccountSummary): boolean {
+  return Boolean(a.uid) && !a.closed && a.kind !== 'investment'
+}
+
 export interface AccountPickerProps extends InputProps {
   text: string
   /** The account chosen, if any: while the text reads its name, all accounts are offered. */
@@ -94,11 +99,7 @@ export function AccountPicker({
     const needle = all ? '' : text.trim().toLocaleLowerCase(ctx.locale)
     return accounts
       .filter(
-        (a) =>
-          a.uid &&
-          !a.closed &&
-          a.kind !== 'investment' &&
-          (a.name ?? '').toLocaleLowerCase(ctx.locale).includes(needle),
+        (a) => takesTransfers(a) && (a.name ?? '').toLocaleLowerCase(ctx.locale).includes(needle),
       )
       .map((a) => ({ value: a.uid ?? '', label: a.name ?? '' }))
   }, [text, chosen, ctx, accounts])

@@ -48,6 +48,25 @@ export function useCategorySearch(q: string) {
   })
 }
 
+/**
+ * The accounts an account has transferred money to, the latest first. Under the account's own key,
+ * so that a save reads it again.
+ */
+export function useTransferTargets(accountUid: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['account', accountUid, 'transferTargets'],
+    enabled,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await api.GET('/api/accounts/{uid}/transfer-targets', {
+        params: { path: { uid: accountUid } },
+        signal,
+      })
+      if (error || !data) throw apiError(error)
+      return data.accountUids ?? []
+    },
+  })
+}
+
 /** The book's classifications, each with its values that are not hidden. */
 export function useClassifications() {
   return useQuery({

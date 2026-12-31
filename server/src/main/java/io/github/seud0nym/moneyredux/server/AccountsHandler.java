@@ -4,6 +4,8 @@ import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.ACCOUNT_GROUP;
 import static io.github.seud0nym.moneyredux.server.db.Tables.INSTITUTION;
 import static io.github.seud0nym.moneyredux.server.db.Tables.LOYALTY_PROGRAM;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN;
+import static io.github.seud0nym.moneyredux.server.db.Tables.TXN_SPLIT;
 import static io.github.seud0nym.moneyredux.server.db.Tables.V_ACCOUNT_BALANCE;
 
 import io.javalin.http.Context;
@@ -25,8 +27,9 @@ import org.jooq.Record;
 import org.jooq.Select;
 
 /**
- * {@code GET /api/accounts}, {@code GET /api/accounts/{uid}}, {@code POST /api/accounts} and {@code
- * PUT /api/accounts/{uid}}. A {@code PUT} sends the {@code version} read ({@link
+ * {@code GET /api/accounts}, {@code GET /api/accounts/{uid}}, {@code GET
+ * /api/accounts/{uid}/transfer-targets}, {@code POST /api/accounts} and {@code PUT
+ * /api/accounts/{uid}}. A {@code PUT} sends the {@code version} read ({@link
  * AccountDetail#version()}) and a different one is refused with {@code STALE}; closing an account
  * is setting {@code closedOn}, reopening is clearing it. Rules: {@link AccountStore}. Balances come
  * from the {@code v_account_balance} view: sums of integer cents in SQL. That is what is available;
@@ -38,6 +41,7 @@ final class AccountsHandler {
 
   static final String LIST_PATH = "/api/accounts";
   static final String ITEM_PATH = "/api/accounts/{uid}";
+  static final String TRANSFER_TARGETS_PATH = "/api/accounts/{uid}/transfer-targets";
 
   private AccountsHandler() {}
 
@@ -221,6 +225,53 @@ final class AccountsHandler {
     LocalDate today = today(ctx);
     String uid = ctx.pathParam("uid");
     ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> detail(tx.dsl(), uid, today)));
+  }
+
+  @OpenApi(
+      path = TRANSFER_TARGETS_PATH,
+      methods = HttpMethod.GET,
+      operationId = "getTransferTargets",
+      summary = "The accounts this one has transferred money to, the latest first",
+      tags = {"Accounts"},
+      pathParams = {@OpenApiParam(name = "uid", required = true)},
+      responses = {
+        @OpenApiResponse(
+            status = "200",
+            content = {@OpenApiContent(from = TransferTargets.class)}),
+        @OpenApiResponse(
+            status = "404",
+            content = {@OpenApiContent(from = ErrorBody.class)})
+      })
+  static void transferTargets(Context ctx) {
+    String uid = ctx.pathParam("uid");
+    ctx.json(ServerApp.dsl(ctx).transactionResult(tx -> targets(tx.dsl(), uid)));
+  }
+
+  private static TransferTargets targets(DSLContext dsl, String uid) {
+    Long id = dsl.select(ACCOUNT.ID).from(ACCOUNT).where(ACCOUNT.UID.eq(uid)).fetchOne(ACCOUNT.ID);
+    if (id == null) {
+      throw new ApiException(404, ErrorCode.NOT_FOUND, Map.of());
+    }
+    var own = TXN_SPLIT.as("own");
+    var other = TXN_SPLIT.as("other");
+    var otherTxn = TXN.as("other_txn");
+    // Money out of this account (its own side says which way), the latest transaction first. An
+    // account comes in the place of its latest one: only its first row is kept.
+    List<String> latestFirst =
+        dsl.select(ACCOUNT.UID)
+            .from(TXN)
+            .join(own)
+            .on(own.TXN_ID.eq(TXN.ID))
+            .join(other)
+            .on(other.ID.eq(own.TRANSFER_SPLIT_ID))
+            .join(otherTxn)
+            .on(otherTxn.ID.eq(other.TXN_ID))
+            .join(ACCOUNT)
+            .on(ACCOUNT.ID.eq(otherTxn.ACCOUNT_ID))
+            .where(TXN.ACCOUNT_ID.eq(id), TXN.IS_VOID.eq(0L), own.AMOUNT_CENTS.lt(0L))
+            .orderBy(TXN.POSTED_ON.desc(), TXN.ID.desc())
+            .fetch(ACCOUNT.UID);
+    return new TransferTargets(latestFirst.stream().distinct().toList());
   }
 
   @OpenApi(

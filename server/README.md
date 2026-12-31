@@ -693,6 +693,9 @@ share, and the realised gain the sum, over disposals, of rounded proceeds less r
 no parts: each of the two is rounded once, however many sales there were. Account totals add the
 holdings' figures, so they need no rounding. A figure that does not fit in 64 bits is null rather than an error.
 
+`GET /api/accounts/{uid}/transfer-targets` gives the accounts this one has transferred money to, the one of the latest
+transaction first (void ones and money received do not count), for the entry form's Common transfers.
+
 `GET /api/accounts/{uid}/investment-transactions` lists an account's investment activities (`InvestmentTxnsHandler`),
 paged and filtered by date as the register is. The register shows only their cash effect on the account itself.
 
